@@ -1996,7 +1996,7 @@
     "mixed_mic": "Archivo mezclado + mi micrófono",
     "mixed_all": "Archivo mezclado + todas las voces",
     "direct_only": "Solo directa (entre pares)",
-    "this_server_first": "primero este servidor",
+    "auto_route_hint": "directa en llamadas 1 a 1",
     "media_server_first": "Primero el servidor de medios",
     "through_server": "Solo a través de este servidor",
     "light_processing_now": "Usando procesamiento ligero por ahora, para mantener las llamadas fluidas en este dispositivo.",
@@ -2047,7 +2047,7 @@
     "stems_hint": "Las pistas de voz separadas usan más potencia de procesamiento y espacio en disco.",
     "conn_hint": "Latencia, pérdida de paquetes y la ruta en la página de Llamadas, desde tu próxima llamada. Durante una llamada, ábrelos desde las opciones de la llamada.",
     "call_route": "Ruta de llamada",
-    "route_hint": "Automático prueba primero el relé de este servidor y luego una conexión directa.",
+    "route_hint": "Automático conecta las llamadas 1 a 1 directamente cuando ambas personas lo permiten, con este servidor como alternativa; las llamadas de grupo prueban primero este servidor. Una llamada directa muestra la dirección IP de cada persona a la otra. «Solo a través de este servidor» nunca conecta una llamada 1 a 1 directamente.",
     "no_turn": "Este servidor no tiene relé TURN, así que las llamadas directas pueden fallar entre algunas redes.",
     "srt_gateway": "Puerta de enlace SRT",
     "srt_hint": "Transmite a través de los trabajadores de la puerta de enlace que proporciona tu host."

@@ -21,6 +21,10 @@ await new Promise(resolve => listener.close(resolve));
 const origin = `http://127.0.0.1:${port}`;
 const binary = process.env.WABI_CALL_TEST_BINARY || fileURLToPath(new URL('../../target/debug/wabi-server', import.meta.url));
 const transportMode = process.env.WABI_CALL_TEST_TRANSPORT || 'p2p-only';
+// Both accounts use the same Call route here. Two direct-only or two Automatic devices agree
+// on a direct 1:1 call (src/lib/callRouteHandshake.ts); only an explicit server route keeps it
+// on the relay. Mixed settings and the relay fallback are in dm-call-route-handshake-smoke.mjs.
+const directDm = transportMode === 'p2p-only' || transportMode === 'auto';
 const authority = spawn(binary, ['--data-dir', `${scratch}/data`, '--host', '127.0.0.1', '--port', String(port)], {
 	cwd: scratch,
 	env: { PATH: process.env.PATH, WABI_LOG_DIR: `${scratch}/logs` },
@@ -162,7 +166,7 @@ try {
 		let value; (await import('/src/lib/calling.ts')).isInCall.subscribe(next => { value = next; })();
 		return value;
 	});
-	if (transportMode === 'p2p-only') {
+	if (directDm) {
 		await caller.waitForFunction(() => window.__callSmokeOffers > 0);
 		await caller.waitForFunction(() => window.__callSmokePeerConnected > 0);
 		await callee.waitForFunction(() => window.__callSmokePeerConnected > 0);

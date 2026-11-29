@@ -4,6 +4,14 @@ Wabi's Socket.IO media relay uses the same reachable server connection as the
 application. It does **not** require coturn or LiveKit. TURN is an additional
 WebRTC/P2P path when direct connectivity cannot traverse NAT.
 
+Since 2026-11-29 a 1:1 call on the default Automatic route tries a direct
+WebRTC connection first. Without TURN, two people whose networks cannot reach
+each other directly wait about 8 seconds and then continue through the
+application relay, so the call still connects. With a working TURN server the
+direct attempt connects through TURN instead. Group calls and voice channels
+use the application relay first either way. See the
+[route handshake](../architecture/CALLING_TRANSPORT_ARCHITECTURE.md#direct-call-route-handshake-2026-11-29).
+
 An HTTP tunnel can expose Wabi behind CGNAT, but does not make that host's TURN
 listener and UDP relay ports publicly reachable. Keep `WABI_TURN_ENABLED=false`
 until you have tested a reachable TURN endpoint. Do not advertise a private

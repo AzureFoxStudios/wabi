@@ -207,6 +207,8 @@ import {
 
 // Phase 3 — spatial seat stage API
 export { captureIncomingMediaScope, screenShareTargetsCurrent, rejectScreenShare } from './calling_impl_core';
+// Direct-call route handshake (callRouteHandshake.ts)
+export { handleDirectRouteChange, DIRECT_ROUTE_MISMATCH_NOTICE } from './calling_impl_core';
 export {
 	applySpatialSeat,
 	applySpatialSeatToAudio,

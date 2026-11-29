@@ -145,6 +145,12 @@ jobs:
         working-directory: frontend
         run: xvfb-run -a node scripts/dm-call-end-to-end.mjs
 
+      # Two accounts with different Call route settings: which route they agree on, the
+      # relay fallback when direct cannot connect, and that server-only opens no peer connection.
+      - name: 1:1 call route handshake (fake media, direct and relay)
+        working-directory: frontend
+        run: xvfb-run -a node scripts/dm-call-route-handshake-smoke.mjs
+
       - name: Role reactions (set up from the message menu, press to get and give up a role)
         working-directory: frontend
         env:

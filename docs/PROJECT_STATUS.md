@@ -671,6 +671,8 @@ activation.
 
 Calling works, but performance and correctness work continues across browser/native clients, reconnects, larger calls, screenshare, media transport, and real two-device/network acceptance. Synthetic/headful browser coverage is valuable but is not a substitute for physical-device certification.
 
+- **1:1 call route (2026-11-29):** the two apps of a 1:1 call now [agree a route before connecting](architecture/CALLING_TRANSPORT_ARCHITECTURE.md#direct-call-route-handshake-2026-11-29). Automatic connects the two devices directly and falls back to this server's relay if the direct connection does not come up or is lost. "Direct only" has no server fallback. "Through this server only" opens no direct connection in a 1:1 call. Two settings with no route in common are refused with a reason instead of connecting in silence. A direct call gives each person's app the other's network address; that is disclosed next to the setting. Group calls and voice channels are unchanged: relay first, and voice channels never direct. Checked by unit tests, a socket contract test and a two-browser fake-media smoke on one machine. Calls between two real networks, TURN, the desktop and phone apps, and an older app against this server are not yet verified.
+
 ## Explicitly not claimed today
 
 - Independently verified end-to-end encryption for DMs/private rooms.

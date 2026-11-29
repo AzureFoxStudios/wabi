@@ -1996,7 +1996,7 @@
     "mixed_mic": "Mixed file + my microphone",
     "mixed_all": "Mixed file + every voice",
     "direct_only": "Direct (peer-to-peer) only",
-    "this_server_first": "this server first",
+    "auto_route_hint": "direct for 1:1 calls",
     "media_server_first": "Media server first",
     "through_server": "Through this server only",
     "light_processing_now": "Using light processing for now, to keep calls smooth on this device.",
@@ -2047,7 +2047,7 @@
     "stems_hint": "Separate voice tracks use more processing power and disk space.",
     "conn_hint": "Latency, packet loss and the route on the Calls page, from your next call. During a call, open them from the call's options.",
     "call_route": "Call route",
-    "route_hint": "Automatic tries this server's relay first, then a direct connection.",
+    "route_hint": "Automatic connects 1:1 calls directly when both people allow it, with this server as the fallback; group calls try this server first. A direct call shows each person's IP address to the other. Through this server only never connects a 1:1 call directly.",
     "no_turn": "This server has no TURN relay, so direct calls can fail between some networks.",
     "srt_gateway": "SRT gateway",
     "srt_hint": "Streams through gateway workers your host provides."
