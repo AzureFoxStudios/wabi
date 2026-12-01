@@ -4,8 +4,10 @@
 use anyhow::{bail, Context, Result};
 use axum::{
     body::Bytes,
-    extract::{DefaultBodyLimit, Path as AxumPath, Query, State},
+    extract::{DefaultBodyLimit, Path as AxumPath, Query, Request, State},
     http::{HeaderMap, StatusCode},
+    middleware::{self, Next},
+    response::Response,
     routing::{get, post, put},
     Json, Router,
 };
@@ -224,11 +226,21 @@ fn authorized(headers: &HeaderMap, token: &str) -> bool {
             == 0
 }
 
+/// A push carries whole segments as JSON number arrays, so one segment at the
+/// sender's 128 MiB cap needs several times that on the wire.
+const PUSH_BODY_MAX: usize = 1024 * 1024 * 1024;
+
 fn router(state: ReplicaState) -> Router {
     Router::new()
         .route("/livez", get(|| async { StatusCode::OK }))
         .route("/api/v1/sync/status", get(status))
-        .route("/api/v1/sync/push", post(push))
+        .route(
+            "/api/v1/sync/push",
+            post(push)
+                .layer(DefaultBodyLimit::max(PUSH_BODY_MAX))
+                // Outermost: refuse strangers before buffering a large body.
+                .layer(middleware::from_fn_with_state(state.clone(), require_token)),
+        )
         .route("/api/v1/sync/assets/missing", get(missing_assets))
         .route(
             "/api/v1/sync/assets/{filename}",
@@ -242,6 +254,17 @@ fn router(state: ReplicaState) -> Router {
                 .layer(DefaultBodyLimit::max(instance_sidecars::MAX_FILE_BYTES)),
         )
         .with_state(state)
+}
+
+async fn require_token(
+    State(state): State<ReplicaState>,
+    request: Request,
+    next: Next,
+) -> std::result::Result<Response, (StatusCode, &'static str)> {
+    if !authorized(request.headers(), &state.token) {
+        return Err((StatusCode::UNAUTHORIZED, "invalid sync token"));
+    }
+    Ok(next.run(request).await)
 }
 
 async fn status(
@@ -277,12 +300,8 @@ async fn status(
 
 async fn push(
     State(state): State<ReplicaState>,
-    headers: HeaderMap,
     Json(request): Json<SyncPushRequest>,
 ) -> std::result::Result<Json<SyncPushResponse>, (StatusCode, &'static str)> {
-    if !authorized(&headers, &state.token) {
-        return Err((StatusCode::UNAUTHORIZED, "invalid sync token"));
-    }
     let response = ingest_push_to_fenced_engine(&state.engine, &request).await?;
     Ok(Json(response))
 }
@@ -899,4 +918,57 @@ async fn put_asset(
         next_offset,
         complete,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use tower::ServiceExt;
+
+    const TOKEN: &str = "test-sync-token-0123456789abcdefghij";
+
+    async fn push_status(token: &str, body: Vec<u8>) -> StatusCode {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("writer-fenced-v1"), b"fenced\n").unwrap();
+        let config =
+            WabiDbConfig::new(dir.path().to_path_buf(), BootstrapSource::Provided([7; 32]));
+        let state = ReplicaState {
+            engine: Arc::new(WabiDbEngine::open(config).await.unwrap()),
+            token: TOKEN.into(),
+            uploads_dir: None,
+            asset_gate: Arc::new(Mutex::new(())),
+            upload_pruned_through: Arc::new(AtomicU64::new(0)),
+            instance_dir: None,
+            sidecar_gate: Arc::new(Mutex::new(())),
+        };
+        let request = Request::post("/api/v1/sync/push")
+            .header("content-type", "application/json")
+            .header("x-wabi-sync-token", token)
+            .body(Body::from(body))
+            .unwrap();
+        router(state).oneshot(request).await.unwrap().status()
+    }
+
+    /// Valid JSON of the wrong shape, larger than axum's 2 MB default.
+    fn large_body() -> Vec<u8> {
+        format!("{{\"padding\":\"{}\"}}", "x".repeat(3 * 1024 * 1024)).into_bytes()
+    }
+
+    #[tokio::test]
+    async fn push_reads_bodies_past_the_default_limit() {
+        // 422 means the whole body was read and parsed; the stall was a 413.
+        assert_eq!(
+            push_status(TOKEN, large_body()).await,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
+
+    #[tokio::test]
+    async fn push_refuses_a_wrong_token_before_reading_the_body() {
+        assert_eq!(
+            push_status("wrong", large_body()).await,
+            StatusCode::UNAUTHORIZED
+        );
+    }
 }

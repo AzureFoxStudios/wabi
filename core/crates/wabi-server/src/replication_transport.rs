@@ -26,6 +26,9 @@ use crate::instance_sidecars::{self, SidecarInventory};
 
 const SYNC_TOKEN_HEADER: &str = "x-wabi-sync-token";
 const SYNC_TIMEOUT: Duration = Duration::from_secs(10);
+/// A push can carry many megabytes of segments over a slow link; the short
+/// timeout would retry the same batch forever.
+const PUSH_TIMEOUT: Duration = Duration::from_secs(600);
 const SYNC_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const ASSET_CHUNK_MAX: usize = 1024 * 1024;
 const ASSET_TICK_BUDGET: u64 = 8 * 1024 * 1024;
@@ -667,7 +670,8 @@ impl SyncTransport for ReqwestTransport {
             segments: all_segments,
             target_prefix_fingerprint,
         };
-        let request = self.authorized(self.client.post(&url).json(&req))?;
+        let request =
+            self.authorized(self.client.post(&url).timeout(PUSH_TIMEOUT).json(&req))?;
         let response = Self::checked_response(request, "push").await?;
         let receipt: SyncPushResponse = response
             .json()
