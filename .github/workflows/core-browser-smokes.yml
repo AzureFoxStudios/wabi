@@ -151,6 +151,12 @@ jobs:
         working-directory: frontend
         run: xvfb-run -a node scripts/dm-call-route-handshake-smoke.mjs
 
+      # Two accounts in an encrypted DM; the Authority is stopped and they swap signed codes to
+      # talk directly. Checks the ML-KEM layer, matching fingerprints and that nothing is stored.
+      - name: Direct DM while the server is down (signed codes, nothing saved)
+        working-directory: frontend
+        run: xvfb-run -a node scripts/direct-dm-server-down-smoke.mjs
+
       - name: Role reactions (set up from the message menu, press to get and give up a role)
         working-directory: frontend
         env:

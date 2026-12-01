@@ -16,7 +16,7 @@
 	import AlbumsAgreement from './media-albums/AlbumsAgreement.svelte';
 	import { openMediaAlbumsSurface } from '$lib/mediaAlbumsWorkspace';
 	import { _ } from '$lib/i18n';
-  import { afterUpdate, onMount, tick } from 'svelte';
+  import { afterUpdate, onDestroy, onMount, tick } from 'svelte';
   import { get } from 'svelte/store';
   import { layoutStore } from '$lib/layoutStore';
   import { selectedDmChannelId, dmOtherUser, isMobile } from '$lib/layoutStoreStates';
@@ -40,6 +40,8 @@
   import ChatMessagesPane from './chat/ChatMessagesPane.svelte';
   import GroupSettingsPanel from './GroupSettingsPanel.svelte';
   import SharedConversationNotes from './SharedConversationNotes.svelte';
+  import DirectDmDialog from './DirectDmDialog.svelte';
+  import { hasPeerConnection } from '$lib/mediaCapabilities';
   import { formatTypingUsers } from './chat/typing';
   import { channelPaneInTransition, channelPaneOutTransition } from './chat/transitions';
   import { filterMessages } from './chat/search';
@@ -147,6 +149,37 @@
 
   // ── E2EE conversation state ──────────────────────────────────────────────
   let e2eeStatus: E2eeRoomStatus | null = null;
+
+  // Server unreachable for a few seconds: a 1:1 encrypted DM offers a direct, unsaved chat
+  // (lib/directDm, docs/plans/2026-12-01-direct-dm-when-server-down.md). The delay keeps a
+  // brief reconnect from flashing the notice.
+  const SERVER_DOWN_AFTER_MS = 4000;
+  let serverDown = false;
+  let serverDownTimer: ReturnType<typeof setTimeout> | null = null;
+  let directOpen = false;
+  let directChannelId: string | null = null;
+  $: trackServerReachability($connected);
+  function trackServerReachability(isConnected: boolean): void {
+    if (serverDownTimer) clearTimeout(serverDownTimer);
+    serverDownTimer = null;
+    if (isConnected) {
+      serverDown = false;
+      return;
+    }
+    serverDownTimer = setTimeout(() => { serverDown = true; }, SERVER_DOWN_AFTER_MS);
+  }
+  onDestroy(() => { if (serverDownTimer) clearTimeout(serverDownTimer); });
+  function directPeerUserId(user: User | null): number | null {
+    const raw = user?.dbUserId ?? (typeof user?.id === 'string' ? Number(user.id.replace(/^user-/, '')) : Number.NaN);
+    return typeof raw === 'number' && Number.isSafeInteger(raw) && raw > 0 ? raw : null;
+  }
+  $: directPeerId = isGroup ? null : directPeerUserId(otherUser);
+  $: canTalkDirectly = serverDown && e2eeEnabled && directPeerId !== null && hasPeerConnection();
+  // Another conversation closes the dialog, and the dialog ends the chat as it goes.
+  $: if (channelId !== directChannelId) {
+    directChannelId = channelId;
+    directOpen = false;
+  }
   let e2eeBusy = false;
   let e2eeChecking = false;
   let e2eeError: DmActionError | null = null;
@@ -644,6 +677,16 @@
 
   <div class="dm-composer" class:hidden={showGroupSettings || showNotes} class:gated={Boolean(sendGate)}>
     {#if channelId}<AlbumsAgreement {channelId} variant="notice" onOpenAlbums={openMediaAlbumsSurface} />{/if}
+    {#if canTalkDirectly}
+      <div class="w-notice w-notice--info dm-notice dm-direct-notice" role="status">
+        <Icon name="info" size={16} />
+        <p class="w-notice__title">{$_('direct_dm.notice_title')}</p>
+        <p class="w-notice__text">{$_('direct_dm.notice_text', { values: { name: channelDisplayName } })}</p>
+        <div class="w-notice__actions">
+          <button type="button" class="w-btn w-btn--sm" on:click={() => (directOpen = true)}>{$_('direct_dm.notice_action')}</button>
+        </div>
+      </div>
+    {/if}
     {#if showNoKeyNotice}
       <div class="w-notice dm-notice" role="status">
         <Icon name="alert" size={16} />
@@ -698,6 +741,9 @@
       </div>
     {/if}
   </div>
+  {#if directOpen && channelId && directPeerId !== null}
+    <DirectDmDialog channelId={channelId} peerUserId={directPeerId} peerName={channelDisplayName} onClose={() => (directOpen = false)} />
+  {/if}
 </div>
 
 <style>

@@ -150,6 +150,18 @@ The current worktree adds durable local account bans, per-channel bans and timeo
 
 Owner browser and desktop host setup can choose and edit starter text/voice channels. New Authorities use a server-level Reference Desk for arrival without creating a Reception channel; existing Reception channels remain valid and operators can still add one through channel creation. Server rules now have revisions, a readable member dialog, and optional acknowledgment before community messages, edits, reactions, several channel content routes, and upload publication. Reception guides members with room descriptions and operator-defined community roles. Registered members can select those roles themselves; the Authority persists the choices and gates linked rooms. Staff roles remain staff-assigned. Separate room switches personalize the client's sidebar and do not grant access; Reception also exposes the existing desktop server-rail preference. Admins can set a persisted minimum server role for ordinary channels; discovery, reads, joins, and live subscriptions use these gates. A time-bounded raid posture temporarily requires invitations for new accounts and pauses guest joins. Unsupported verified/email-verification admission is refused rather than presented as protection; an existing verified policy requires an admin to choose open, invite, or closed before new registration. These behaviors are unmerged and require disposable restart/browser acceptance before a release claim. Full participation-route coverage and robust ban-evasion defenses remain open. See [the implementation plan](plans/2026-09-27-moderation-and-arrival.md).
 
+## Direct DM when the server is down — branch candidate, not deployed
+
+On branch `claude/gifted-allen-tfldnd` (2026-12-01), a 1:1 DM that uses experimental encryption offers "Talk directly" once the server has been unreachable for a few seconds.
+- **How it connects:** the two people swap two short codes by hand (a text message, another messenger, or by showing them). Each code is signed with the device key the other app already pinned. The apps then connect over a WebRTC data channel.
+- **Encryption:** an extra ML-KEM-768 layer is added inside the connection when both browsers support it. The bundled Chromium 158 does; Firefox has it behind a setting; Safari is unknown.
+- **What is kept:** text only and nothing saved. The chat is not added to the conversation when the server returns.
+- **What it reveals:** connecting shows each person the other's IP address, and the dialog says so.
+- **Not covered:** group DMs, the Linux desktop app (no WebRTC), and QR scanning.
+- **Verification:** unit tests, plus a two-account headful Chromium smoke that stops a disposable Authority. Two real networks, NAT traversal without TURN, phones, other browsers and the desktop apps are not verified.
+
+See the [design](plans/2026-12-01-direct-dm-when-server-down.md) and the [encryption research](research/2026-12-01-encryption-baseline-rsa-signal-matrix.md).
+
 ## Friends and direct message repair — deployed on Tim, pending phone acceptance
 
 The `codex/friends-dm-release-20260925` branch adds server-local friend requests

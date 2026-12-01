@@ -346,6 +346,74 @@ export async function fingerprintDevice(device: Pick<E2eeDeviceBundle, 'encrypti
 	return [...digest.slice(0, 16)].map((b) => b.toString(16).padStart(2, '0')).join('').match(/.{1,4}/g)?.join(' ') || '';
 }
 
+// ---------------------------------------------------------------------------
+// Direct link (docs/plans/2026-12-01-direct-dm-when-server-down.md)
+//
+// Two devices that already pinned each other here set up a direct, unsaved chat while the
+// server is unreachable. These helpers only sign and check that chat's setup codes; they
+// never fetch, pin, create or replace keys.
+// ---------------------------------------------------------------------------
+
+/**
+ * Every direct-link signature covers this prefix and then the exact payload string. The
+ * other formats signed in this file start `wabi-e2ee-v1|` and `wabi-room-key-v1|`, so a
+ * direct-link signature can never pass as a message or room-key signature, or the reverse.
+ * The device key is deliberately not offered as a sign-anything helper.
+ */
+const DIRECT_LINK_DOMAIN = 'wabi-direct-link-v1|';
+
+export type DirectLinkVerdict = 'ok' | 'unknown-device' | 'bad-signature';
+
+function storedDeviceExists(): boolean {
+	return Boolean(safeLocalGet(deviceStorageKey()));
+}
+
+function pinnedDeviceKeys(userId: number, deviceId: string): { encryptionPublicKey: string; signingPublicKey: string } | null {
+	const raw = safeLocalGet(pinStorageKey(userId, deviceId));
+	if (!raw) return null;
+	try {
+		const value = JSON.parse(raw);
+		return typeof value?.encryptionPublicKey === 'string' && typeof value?.signingPublicKey === 'string' ? value : null;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * This account and this device's existing encryption identity, or null when the device never
+ * made one. It never creates an identity: a device that has not taken part in encrypted DMs
+ * has nothing the other side pinned, so it cannot vouch for a code.
+ */
+export async function directLinkLocalDevice(): Promise<{ userId: number; deviceId: string; fingerprint: string } | null> {
+	if (!storedDeviceExists()) return null;
+	const identity = await loadLocalIdentity();
+	return { userId: realm().userId, deviceId: identity.deviceId, fingerprint: await fingerprintDevice(identity) };
+}
+
+/** Sign one direct-link payload string with this device's existing signing key. */
+export async function signDirectLinkPayload(payload: string): Promise<string> {
+	if (!storedDeviceExists()) throw new Error('This device has no encryption identity.');
+	const identity = await loadLocalIdentity();
+	return sign(identity.signingPrivateKey, DIRECT_LINK_DOMAIN + payload);
+}
+
+/** Check a direct-link signature against the key this device pinned for that person's device. */
+export async function verifyDirectLinkPayload(userId: number, deviceId: string, payload: string, signature: string): Promise<DirectLinkVerdict> {
+	const device = pinnedDeviceKeys(userId, deviceId);
+	if (!device) return 'unknown-device';
+	try {
+		return await verify(device.signingPublicKey, DIRECT_LINK_DOMAIN + payload, signature) ? 'ok' : 'bad-signature';
+	} catch {
+		return 'bad-signature';
+	}
+}
+
+/** The fingerprint of a device this device pinned, for people to compare; null if never pinned. */
+export async function pinnedDeviceFingerprint(userId: number, deviceId: string): Promise<string | null> {
+	const device = pinnedDeviceKeys(userId, deviceId);
+	return device ? fingerprintDevice(device) : null;
+}
+
 async function pinDevice(device: E2eeDeviceBundle, allowNew: boolean): Promise<void> {
 	const key = pinStorageKey(device.userId, device.deviceId);
 	const raw = safeLocalGet(key);

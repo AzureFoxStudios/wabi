@@ -60,6 +60,7 @@ All of the server tests run in CI on every pull request (`test` job). They use t
 | No key verification; new devices are accepted without telling the user | Decided: ADR-0002 stage 1. Not built. |
 | A new device cannot read old messages; losing every device loses history | By design for now. Decided: ADR-0002 §9, answers 3 and 5. |
 | One room key covers all messages until the next key change (no forward secrecy inside a key period) | Addressed by the move to MLS, ADR-0002 stage 2. |
+| No post-quantum key exchange: someone who records traffic or keeps wrapped room keys could open them with a future quantum computer. P-256 is as exposed to that as RSA is. Wabi uses no RSA | Open. [The 2026-12-01 research](research/2026-12-01-encryption-baseline-rsa-signal-matrix.md) recommends making a hybrid ML-KEM ciphersuite a requirement of stage 2; owner decision. The direct DM for server outages already adds ML-KEM-768 when both browsers support it. |
 | Retention and deletion rules for ciphertext, keys and attachments are not defined | Open. Required before stage 3. |
 | The terminal client cannot read or send encrypted messages | Open. Arrives with the shared MLS library, stage 2. |
 
@@ -96,3 +97,5 @@ The owner has decided to plan for such a review (ADR-0002 §9, answer 9). Until 
 - Client rules for decrypted content: `frontend/src/lib/privacy/`
 - What users are told: `docs/PRIVACY_STANCE.md`
 - Direction and decisions: `docs/architecture/ADR-0002-dm-encryption-direction.md`
+- Comparison with Signal and Matrix, and the 2026 RSA news: `docs/research/2026-12-01-encryption-baseline-rsa-signal-matrix.md`
+- Direct DM while the server is down (signed codes, ML-KEM layer): `frontend/src/lib/directDm/`, `docs/plans/2026-12-01-direct-dm-when-server-down.md`
