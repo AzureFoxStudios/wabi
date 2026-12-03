@@ -14,6 +14,14 @@ export function markE2eeObserved<T extends object>(message: T): T {
 	return message;
 }
 
+/**
+ * True while a message's text is still the raw envelope: received, but not yet decrypted. The
+ * renderer shows a placeholder for it, never the envelope.
+ */
+export function isE2eeEnvelopeText(text: unknown): boolean {
+	return typeof text === 'string' && text.startsWith(E2EE_MESSAGE_PREFIX);
+}
+
 export function isE2eeObserved(message: unknown): boolean {
 	return Boolean(message && typeof message === 'object' && (message as Record<symbol, unknown>)[E2EE_OBSERVED] === true);
 }

@@ -217,8 +217,13 @@ try {
 	await aliceDialog.getByText('Code copied').waitFor();
 	assert.equal(await alicePage.evaluate(() => navigator.clipboard.readText()), aliceCode, 'Copy code puts the whole code on the clipboard');
 
-	// 3b. Bob pastes a tampered copy first: refused, with a reason, and no reply code is made.
-	await bobPage.locator('.dm-direct-notice').getByRole('button', { name: 'Talk directly' }).click();
+	// 3b. Bob closes the notice first: it stays closed, and the header still offers the chat.
+	await bobPage.locator('.dm-direct-notice').getByRole('button', { name: 'Dismiss' }).click();
+	await bobPage.locator('.dm-direct-notice').waitFor({ state: 'detached' });
+	await new Promise((resolve) => setTimeout(resolve, 6000));
+	assert.equal(await bobPage.locator('.dm-direct-notice').count(), 0, 'a closed notice stays closed during the outage');
+	// Then he pastes a tampered copy: refused, with a reason, and no reply code is made.
+	await bobPage.locator('.dm-header-direct').click();
 	const bobDialog = bobPage.locator('.direct-dm');
 	await bobDialog.getByRole('button', { name: 'I have a code' }).click();
 	const middle = Math.floor(aliceCode.length / 2);

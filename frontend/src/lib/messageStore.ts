@@ -18,6 +18,7 @@ import { E2EE_MESSAGE_PREFIX, encryptMessageForChannel, prepareIncomingE2eeMessa
 import { E2EE_OBSERVED } from './e2eeEnvelope';
 import { shouldAttemptE2eeForChannelType } from './e2eeChannelPolicy';
 import { showToast } from './toast';
+import { encryptionFailureText } from './e2eeSendFailure';
 
 export const channelMessages = writable<Record<string, Message[]>>({ general: [] });
 export const unreadCount = writable(0);
@@ -210,7 +211,8 @@ export async function sendMessage(
 				e2eeEpoch = encrypted.epoch;
 			}
 		} catch (error) {
-			showToast(error instanceof Error ? error.message : 'Could not encrypt this message.', 'error');
+			console.warn('[e2ee] send not encrypted:', error);
+			showToast(encryptionFailureText(error, 'message'), 'error');
 			return { ok: false, reason: 'queue_failed' };
 		}
 	}
@@ -352,7 +354,8 @@ export async function editMessage(channelId: string, messageId: string, newText:
 				...(encrypted ? { encrypted: true, e2ee: true, e2eeVerified: true, e2eeEpoch: encrypted.epoch, [E2EE_OBSERVED]: true } : {})
 			});
 		} catch (error) {
-			showToast(error instanceof Error ? error.message : 'Could not encrypt this edit.', 'error');
+			console.warn('[e2ee] edit not encrypted:', error);
+			showToast(encryptionFailureText(error, 'edit'), 'error');
 			return;
 		}
 	} else {

@@ -51,6 +51,14 @@ The server refuses; it does not trust the client to behave. Each row names where
 
 All of the server tests run in CI on every pull request (`test` job). They use the real router and a real data directory, not mocks.
 
+**Opening a conversation (2026-12-03).** The client opens a received message from what this device already holds: the sender's pinned device key and the cached room key for that epoch. Only when one of them is missing does it ask the server for the room status. That request is shared by every message opening at the same time, and asked again only for a device or key period it did not list. This is not a weaker check. When a pin exists, the server's copy of that device can only match it, because a change is refused. So the pinned key was the deciding key before as well.
+
+The renderer never shows a message whose text is still an envelope: it shows skeleton lines until the message opens.
+
+Proof:
+- `frontend/src/lib/e2eeHydration.test.ts` counts the requests. No requests when the keys are local; one per conversation otherwise; one more for a burst from a new device. A changed key still fails locally.
+- `frontend/scripts/e2ee-dm-open-speed-smoke.mjs`: 40 messages, 300 ms simulated latency. Before: raw envelopes on screen, 43 status requests, 2.9 s. After: no envelope ever in the page, 3 requests, about 1.2 s.
+
 ## Known gaps, with their state
 
 | Gap | State |
@@ -60,7 +68,7 @@ All of the server tests run in CI on every pull request (`test` job). They use t
 | No key verification; new devices are accepted without telling the user | Decided: ADR-0002 stage 1. Not built. |
 | A new device cannot read old messages; losing every device loses history | By design for now. Decided: ADR-0002 §9, answers 3 and 5. |
 | One room key covers all messages until the next key change (no forward secrecy inside a key period) | Addressed by the move to MLS, ADR-0002 stage 2. |
-| No post-quantum key exchange: someone who records traffic or keeps wrapped room keys could open them with a future quantum computer. P-256 is as exposed to that as RSA is. Wabi uses no RSA | Open. [The 2026-12-01 research](research/2026-12-01-encryption-baseline-rsa-signal-matrix.md) recommends making a hybrid ML-KEM ciphersuite a requirement of stage 2; owner decision. The direct DM for server outages already adds ML-KEM-768 when both browsers support it. |
+| No post-quantum key exchange: someone who records traffic or keeps wrapped room keys could open them with a future quantum computer. P-256 is as exposed to that as RSA is. Wabi uses no RSA | Decided 2026-12-03: a hybrid ML-KEM ciphersuite is a requirement of stage 2 (ADR-0002 §10, answer 10; background in [the 2026-12-01 research](research/2026-12-01-encryption-baseline-rsa-signal-matrix.md)). The direct DM for server outages already adds ML-KEM-768 when both browsers support it. |
 | Retention and deletion rules for ciphertext, keys and attachments are not defined | Open. Required before stage 3. |
 | The terminal client cannot read or send encrypted messages | Open. Arrives with the shared MLS library, stage 2. |
 

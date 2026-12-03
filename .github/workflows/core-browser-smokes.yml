@@ -157,6 +157,12 @@ jobs:
         working-directory: frontend
         run: xvfb-run -a node scripts/direct-dm-server-down-smoke.mjs
 
+      # 40 encrypted messages over a slow link: no raw envelope ever on screen, a fixed handful
+      # of status requests (not one per message), and failed background checks stay quiet.
+      - name: Encrypted DM opens fast without raw envelopes or nagging
+        working-directory: frontend
+        run: xvfb-run -a node scripts/e2ee-dm-open-speed-smoke.mjs
+
       - name: Role reactions (set up from the message menu, press to get and give up a role)
         working-directory: frontend
         env:

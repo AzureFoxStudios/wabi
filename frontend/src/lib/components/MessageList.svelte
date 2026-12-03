@@ -86,6 +86,7 @@
 	import AddToGalleryDialog from './AddToGalleryDialog.svelte';
 	import ReactionRolesDialog from './ReactionRolesDialog.svelte';
 	import { decryptAttachmentBlob } from '$lib/e2ee';
+	import { isE2eeEnvelopeText } from '$lib/e2eeEnvelope';
 	import { confirmAlbumsAgreed, e2eeStatusRevision, ensureE2eeStatus, roomAlbumsAgreed, roomContentKeepReason } from '$lib/dm/dmE2eeState';
 	import { albumsHint, keepReasonFor, mayTranslate } from '$lib/privacy/contentEgress';
 	import {
@@ -2284,7 +2285,8 @@
 	{@const translationLoading = translatingMessageIds.has(message.id)}
 		{@const filteredMessage = getFilteredIncomingMessage(message)}
 	{@const hideByFilter = filteredMessage.hidden}
-		{@const messageText = filteredMessage.text}
+		<!-- A message still being decrypted has no text to show yet: never the raw envelope. -->
+		{@const messageText = isE2eeEnvelopeText(filteredMessage.text) ? '' : filteredMessage.text}
 		{@const shouldAnimateMessage = !burstAnimationSuppressed && visibleMessages.length - localIndex <= ($animationPassStore.level === 'full' ? 48 : 24)}
 		{@const quickReactionEmojis = getQuickReactionEmojis(message)}
 

@@ -441,7 +441,8 @@
     "pinned_on_device": "ปักหมุดไว้บนอุปกรณ์นี้",
     "new_kicker": "ใหม่",
     "sending": "กำลังส่ง…",
-    "download_file": "ดาวน์โหลด {name}"
+    "download_file": "ดาวน์โหลด {name}",
+    "opening_encrypted": "กำลังเปิดข้อความนี้"
   },
   "context_menu": {
     "aria_label": "การกระทำของข้อความ",

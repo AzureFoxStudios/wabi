@@ -2,6 +2,7 @@
 	import type { Message, User } from '$lib/socket';
 	import { users, currentChannel, togglePinMessage, userLookup, getUserByUsername } from '$lib/socket';
 	import { _ } from '$lib/i18n';
+	import { isE2eeEnvelopeText } from '$lib/e2eeEnvelope';
 
 	export let pinnedMessages: Message[];
 
@@ -37,7 +38,7 @@
 						<span class="pinned-user" style="color: {getUserColor(message.user)}">
 							{message.user}
 						</span>
-						<span class="pinned-text">{message.text.substring(0, 100)}{message.text.length > 100 ? '...' : ''}</span>
+						<span class="pinned-text">{#if isE2eeEnvelopeText(message.text)}<span class="sr-only">{$_('messages.opening_encrypted')}</span>{:else}{message.text.substring(0, 100)}{message.text.length > 100 ? '...' : ''}{/if}</span>
 						<span class="pinned-time">{formatTime(message.timestamp)}</span>
 					</div>
 					<button class="unpin-btn" on:click={() => handleUnpin(message.id)} title={$_('pinned.actions.unpin_title')}>

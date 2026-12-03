@@ -441,7 +441,8 @@
     "pinned_on_device": "Pinned on this device",
     "new_kicker": "New",
     "sending": "Sending…",
-    "download_file": "Download {name}"
+    "download_file": "Download {name}",
+    "opening_encrypted": "Opening this message"
   },
   "context_menu": {
     "aria_label": "Message actions",

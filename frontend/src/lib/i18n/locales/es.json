@@ -441,7 +441,8 @@
     "pinned_on_device": "Fijado en este dispositivo",
     "new_kicker": "Nuevos",
     "sending": "Enviando…",
-    "download_file": "Descargar {name}"
+    "download_file": "Descargar {name}",
+    "opening_encrypted": "Abriendo este mensaje"
   },
   "context_menu": {
     "aria_label": "Acciones del mensaje",
