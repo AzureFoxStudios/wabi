@@ -35,6 +35,13 @@ export {
 import { initScreenShareDeps, cancelChannelScreenShare } from './callingScreenShare';
 import { connectWithFallback, refuseEmptyChain, COMMUNITY_VOICE_P2P_REFUSAL, type CallSurface } from './callingFallback';
 import { hasPeerConnection, requirePeerConnection } from './mediaCapabilities';
+import {
+	DirectRouteTracker,
+	agreeDirectRoute,
+	directRoutesFor,
+	type DirectCallRoute,
+	type DirectRoutePlan
+} from './callRouteHandshake';
 import { voiceChannelMembers, _updateVoiceChannelMember, _removeVoiceChannelMember } from './presenceStore';
 import { getStoredDbUserId, getStoredUsername } from './authSession';
 import { clearActiveAudioCaptureSession,
@@ -244,6 +251,123 @@ function groupCallSessionKey(channelId: string): string {
 	return `group:${channelId}`;
 }
 
+// ============================================================================
+// Direct-call route handshake (rules and timing live in callRouteHandshake.ts)
+// ============================================================================
+
+/** Shown to both people when their Call route settings share no route. */
+export const DIRECT_ROUTE_MISMATCH_NOTICE =
+	'This call cannot connect: one of you allows only direct calls and the other only calls through the server. ' +
+	'Change Call route in Settings › Audio & video.';
+
+let directRouteContext: { socket: Socket; displayName: string } | null = null;
+const directRoutes = new DirectRouteTracker({
+	switchToRelay: (peerId, byPeer) => { void moveDirectCallToRelay(peerId, byPeer); },
+	notifyPeer: (peerId, route) => {
+		const socket = directRouteContext?.socket;
+		if (socket?.connected) socket.emit('call-route-change', { targetId: peerId, route });
+	},
+	directOnlyFailed: (peerId) => {
+		if (!directCallCurrent(peerId)) return;
+		// A server-first call reaches here only after its relay already failed.
+		pushVoiceChannelNotice(directRoutes.planFor(peerId)?.primary === 'wabidb'
+			? 'This call could not connect through the server or directly.'
+			: 'Could not connect directly. This call allows direct connections only, so it cannot use the server instead.');
+	}
+});
+
+function directCallCurrent(peerId: string): boolean {
+	return get(callMode) === 'direct' && get(activeCallSessionId) === directCallSessionKey(peerId);
+}
+
+/** The route badge must name the route the call is really on, not the stored setting. */
+function noteDirectRoute(route: DirectCallRoute, isFallback: boolean, reason: string): void {
+	callTransportState.update((state) => ({
+		...state,
+		mode: getStoredCallTransportMode(),
+		activeTransport: route,
+		isFallback,
+		reason,
+		checkedAt: Date.now()
+	}));
+}
+
+function beginDirectRoute(socket: Socket, peerId: string, plan: DirectRoutePlan, displayName: string): void {
+	directRouteContext = { socket, displayName };
+	directRoutes.begin(peerId, plan);
+	noteDirectRoute(plan.primary, false, plan.primary === 'p2p' ? 'direct_agreed' : 'server_agreed');
+}
+
+function endDirectRoute(): void {
+	directRoutes.end();
+	directRouteContext = null;
+}
+
+/**
+ * Whether a direct call with this person may open any direct connection (call
+ * media, camera or screen share). A negotiated call follows its plan. An
+ * un-negotiated one (the other app or the server is older and skipped the
+ * handshake) follows this device's own setting, so "Through this server only"
+ * holds for 1:1 calls whatever the other side runs.
+ */
+export function directConnectionsAllowed(peerId: string): boolean {
+	return directRoutes.planFor(peerId)
+		? directRoutes.permitsDirect(peerId)
+		: directRoutesFor(getStoredCallTransportMode(), hasPeerConnection()).includes('p2p');
+}
+
+/** Whether a direct *call* offer from this person is answered. */
+function answersDirectCallOffer(peerId: string): boolean {
+	return directRoutes.planFor(peerId) ? directRoutes.acceptsDirectOffer(peerId) : directConnectionsAllowed(peerId);
+}
+
+/** The other side of a direct call reports that it left the agreed route. */
+export function handleDirectRouteChange(senderId: string, route: unknown): void {
+	if (directCallCurrent(senderId)) directRoutes.peerSwitched(senderId, route);
+}
+
+/**
+ * Direct could not connect, or the other side already moved: continue the same
+ * call through this server's relay. Both sides do this, so they meet on the
+ * relay session named after the two accounts.
+ */
+async function moveDirectCallToRelay(peerId: string, byPeer: boolean): Promise<void> {
+	const context = directRouteContext;
+	if (!context) return;
+	const { socket, displayName } = context;
+	const socketId = socket.id;
+	const current = () => directRouteContext === context && directCallCurrent(peerId) &&
+		directRoutes.routeFor(peerId) === 'wabidb' && socket.connected && socket.id === socketId;
+	if (!current()) return;
+	console.warn(`[Calling] Direct route unavailable (${byPeer ? 'the other side moved' : 'no direct connection'}); continuing through the server relay`);
+	cleanupPeerConnection(getConnectionKey(peerId, 'call'));
+	noteDirectRoute('wabidb', true, 'fallback_wabidb_after_p2p');
+	connectionState.set('connecting');
+	pushVoiceChannelNotice('Direct connection unavailable. This call now goes through the server.');
+	try {
+		await connectWabidbCall(socket, peerId, displayName, undefined, peerId);
+		if (!current()) return;
+		callSessionManager.markConnected(directCallSessionKey(peerId), 'wabidb');
+		const stream = get(localStream);
+		const cameraTracks = stream?.getVideoTracks() ?? [];
+		if (get(isVideoOff) || cameraTracks.length === 0) return;
+		const started = wabidbVideoTransportLive(peerId) && await wabidbStartVideo(
+			'camera', new MediaStream(cameraTracks.map(track => track.clone())), peerId, current
+		).catch(() => false);
+		if (started || !current()) return;
+		for (const track of cameraTracks) { stream?.removeTrack(track); track.stop(); }
+		isVideoOff.set(true);
+		pushVoiceChannelNotice('Camera relay unavailable; voice call continues');
+	} catch (error) {
+		if (!current()) return;
+		console.error('[Calling] Relay fallback failed:', error);
+		await disconnectWabidbChannel(peerId).catch(() => {});
+		if (!current()) return;
+		socket.emit('call-end', { participants: [peerId] });
+		handleDirectCallFailure(peerId, 'error', 'Could not connect this call directly or through the server.');
+	}
+}
+
 // A group call has one local owner from the user's click through teardown.
 // Membership revisions are not enough: remove -> re-add must not revive an
 // older permission request, peer negotiation, or transport fallback.
@@ -414,6 +538,7 @@ initScreenShareDeps({
 	addTrackWithOptimizations,
 	captureScope: captureCallMediaScope,
 	receiveScope: captureIncomingMediaScope,
+	directAllowed: directConnectionsAllowed,
 	syncSpatialAudioGraph: () => syncSpatialAudioGraph()
 });
 
@@ -587,18 +712,25 @@ function createPeerConnection(
 					callSessionManager.markConnected(state.channelId, 'p2p');
 				}
 				if (state.type === 'call' && !state.channelId && get(activeCallSessionId) === directCallSessionKey(state.targetId)) {
-					callSessionManager.markConnected(directCallSessionKey(state.targetId), 'p2p');
+					// A direct-first call that fell back to the relay keeps the
+					// relay label whatever a late event from the old attempt says.
+					const fellBack = directRoutes.planFor(state.targetId)?.primary === 'p2p' &&
+						directRoutes.routeFor(state.targetId) === 'wabidb';
+					if (!fellBack) callSessionManager.markConnected(directCallSessionKey(state.targetId), 'p2p');
+					directRoutes.directConnected(state.targetId);
 				}
 				break;
 			case 'disconnected':
 				state.lifecycleState = 'disconnected';
 				connectionState.set('disconnected');
 				callConnectionDiagnostics.update((current) => ({ ...current, connectionState: 'disconnected' }));
+				if (state.type === 'call' && !state.channelId) directRoutes.directDisconnected(state.targetId);
 				break;
 			case 'failed':
 				state.lifecycleState = 'failed';
 				connectionState.set('failed');
 				callConnectionDiagnostics.update((current) => ({ ...current, connectionState: 'failed' }));
+				if (state.type === 'call' && !state.channelId) directRoutes.directFailed(state.targetId);
 				break;
 			case 'closed':
 				cleanupPeerConnection(key);
@@ -813,6 +945,7 @@ function rememberVoiceParticipantLabel(userId: string, username?: string | null)
 
 
 function finalizeLocalCallEndState(): void {
+	endDirectRoute();
 	if (groupCallRun) revokeGroupCall(groupCallRun.channelId);
 	// Phase 2: full call teardown ends every session and audio chain.
 	callSessionManager.leaveAll();
@@ -891,6 +1024,7 @@ function finalizeLocalCallEndState(): void {
 // single-call behavior intact.
 function teardownCallSessionOnly(): void {
 	outgoingRingDeadline.clear();
+	endDirectRoute();
 	if (!activeVoiceChannelId) {
 		finalizeLocalCallEndState();
 		return;
@@ -1870,6 +2004,12 @@ export async function startCall(
 		isVideoOff.set(!isVideoCall);
 		connectionState.set('signaling');
 		const requestId = `direct-${Date.now()}-${++nextDirectCallRequest}`;
+		// Route handshake: say which routes this device's Call route setting
+		// permits. The person answering picks the plan both sides follow. An
+		// empty list (direct-only in an engine without WebRTC) offers nothing
+		// and leaves the call un-negotiated, as before the handshake existed.
+		const offeredRoutes = directRoutesFor(getStoredCallTransportMode(), hasPeerConnection());
+		const routes = offeredRoutes.length > 0 ? offeredRoutes : undefined;
 		outgoingCall.set({
 			targetUserId,
 			requestId,
@@ -1877,7 +2017,8 @@ export async function startCall(
 			isVideoCall,
 			startedAt: Date.now(),
 			status: 'connecting',
-			scope: 'direct'
+			scope: 'direct',
+			routes
 		});
 
 		const scope = options.scope ?? 'unknown';
@@ -1888,6 +2029,7 @@ export async function startCall(
 				targetUserId,
 				isVideoCall,
 				requestId,
+				routes,
 				experimental: {
 					label: 'experimental-wabidb-call',
 					route: 'desktop-wabidb',
@@ -1898,7 +2040,8 @@ export async function startCall(
 			socket.emit('call-initiate', {
 				targetUserId,
 				isVideoCall,
-				requestId
+				requestId,
+				routes
 			});
 		}
 		outgoingRingDeadline.arm(requestId, () => {
@@ -2201,6 +2344,23 @@ export async function answerCall(
 	if (options.channelId) return beginGroupCall(socket, options.channelId,
 		options.channelName || options.channelId, isVideoCall, options, callerId);
 	if (groupCallRun) throw new Error('A group call is already active or ringing');
+	// Route handshake: agree one plan from the caller's offer and this device's
+	// Call route setting, before asking for the microphone. `undefined` means
+	// the caller's app (or the server) is older and sent no offer: answer the
+	// way calls were answered before the handshake.
+	const ringing = get(incomingCall);
+	const callerRoutes = ringing?.userId === callerId && !ringing.channelId ? ringing.routes : undefined;
+	const plan = callerRoutes
+		? agreeDirectRoute(callerRoutes, directRoutesFor(getStoredCallTransportMode(), hasPeerConnection()))
+		: undefined;
+	if (plan === null) {
+		// One side is direct-only and the other server-only. Connecting anyway
+		// would break one person's explicit choice, so say why instead.
+		socket.emit('call-reject', { callerId, reason: 'route_mismatch' });
+		incomingCall.set(null);
+		callOfflineNotice.set(DIRECT_ROUTE_MISMATCH_NOTICE);
+		return null;
+	}
 	try {
 		await prefetchTurnCredentials().catch((err) => {
 			console.warn('[Calling] TURN prefetch failed, continuing without TURN', err);
@@ -2215,7 +2375,9 @@ export async function answerCall(
 		}
 
 		{
-			const activeTransport = await resolveActiveTransport();
+			// A negotiated call follows its plan; only an un-negotiated one
+			// reads this device's own setting.
+			const activeTransport = plan ? plan.primary : await resolveActiveTransport();
 			isInCall.set(true);
 			callMode.set('direct');
 			autoOpenChannelCallPanel();
@@ -2245,11 +2407,18 @@ export async function answerCall(
 			// Start monitoring local audio
 			startAudioMonitoring('local', stream, true);
 
+			const localName = options.localDisplayName?.trim() || `${brandName} User`;
+			if (plan) beginDirectRoute(socket, callerId, plan, localName);
 			// T2: DM callee joins via the same fallback chain. The caller (in
 			// createCallOffer) will have already connected with the shared DM
 			// session key when the relay head succeeds.
+			// With a plan the chain is the plan's: direct-first connects nothing
+			// here (the caller's offer follows; the tracker owns the fallback),
+			// server-first joins the relay and keeps direct only if the plan does.
 			const outcome = await connectWithFallback({
-				mode: activeTransport === 'wabidb' ? getStoredCallTransportMode() : (activeTransport === 'sfu' ? 'sfu-preferred' : 'p2p-only'),
+				mode: plan
+					? (plan.primary === 'p2p' ? 'p2p-only' : plan.fallback === 'p2p' ? 'auto' : 'wabidb')
+					: activeTransport === 'wabidb' ? getStoredCallTransportMode() : (activeTransport === 'sfu' ? 'sfu-preferred' : 'p2p-only'),
 				surface: 'direct' as CallSurface,
 				expectedParticipants: 2,
 				peerConnections: hasPeerConnection(),
@@ -2259,7 +2428,7 @@ export async function answerCall(
 							await connectWabidbCall(
 								socket,
 								callerId || 'direct-call',
-								options.localDisplayName?.trim() || `${brandName} User`,
+								localName,
 								undefined,
 								callerId,
 							);
@@ -2282,6 +2451,12 @@ export async function answerCall(
 						isVideoOff.set(true);
 						pushVoiceChannelNotice('Camera relay unavailable; voice call continues');
 					}
+				} else if (isVideoCall && stream.getVideoTracks().length && !directConnectionsAllowed(callerId)) {
+					// No relay video lane, and this call may not open the direct
+					// camera connection that would otherwise carry it.
+					for (const track of stream.getVideoTracks()) { stream.removeTrack(track); track.stop(); }
+					isVideoOff.set(true);
+					pushVoiceChannelNotice('Camera relay unavailable; voice call continues');
 				}
 			}
 			callSessionManager.setFocus(directCallSessionKey(callerId));
@@ -2290,7 +2465,9 @@ export async function answerCall(
 		if (!options.channelId) socket.emit('call-answer', {
 			callerId,
 			isVideoCall,
-			channelId: options.channelId
+			channelId: options.channelId,
+			// The agreed plan travels back to the caller, who follows it too.
+			...(plan ? { route: plan.primary, fallback: plan.fallback } : {})
 		});
 
 		incomingCall.set(null);
@@ -2298,6 +2475,7 @@ export async function answerCall(
 		callOfflineNotice.set(null);
 		return stream;
 	} catch (error) {
+		endDirectRoute();
 		if (socket.connected) socket.emit('call-reject', { callerId, reason: 'could_not_answer' });
 		console.error('Error answering call:', error);
 		callOfflineNotice.set('Could not answer the call. Check your connection and try again.');
@@ -2782,20 +2960,25 @@ export async function createCallOffer(
 	socket: Socket,
 	targetId: string,
 	username: string = '',
-	options?: { channelId?: string; forceTransport?: 'p2p'; stillWanted?: () => boolean }
+	options?: { channelId?: string; forceTransport?: 'p2p'; stillWanted?: () => boolean; plan?: DirectRoutePlan }
 ) {
 	const access = options?.channelId ? captureGroupAccess(options.channelId) : () => true;
 	const socketId = socket.id;
 	const wanted = () => access() && socket.connected && socket.id === socketId && (!options?.stillWanted || options.stillWanted());
 	const check = () => { if (!wanted()) throw new DOMException('Call offer cancelled', 'AbortError'); };
 	check();
+	// A direct call whose two sides agreed a plan follows it: the plan's
+	// primary route replaces this device's own setting. Group and channel
+	// offers are never negotiated here.
+	const plan = options?.channelId ? undefined : options?.plan;
+	if (plan) beginDirectRoute(socket, targetId, plan, username || `${brandName} User`);
 	// Check if wabidb relay is the active transport — if so, skip P2P/WebRTC
 	// offer creation entirely and connect the wabidb media relay with the
 	// peer's stable user ID for a deterministic shared session.
 	// forceTransport is the watchdog/swap escape hatch: the p2p rebuild MUST
 	// produce WebRTC offers even while the stored mode still routes to wabidb
 	// (previously the early-return reconnected the dying relay instead).
-	const activeTransport = options?.forceTransport ?? (await resolveActiveTransport(options?.channelId));
+	const activeTransport = options?.forceTransport ?? plan?.primary ?? (await resolveActiveTransport(options?.channelId));
 	check();
 	let relayAudioReady = false;
 	if (activeTransport === 'wabidb') {
@@ -2830,7 +3013,22 @@ export async function createCallOffer(
 			console.warn('[Calling] wabiDB direct relay failed, falling back to P2P:', err);
 			check();
 			await disconnectWabidbChannel(targetId || 'direct-call');
+			// A server-first plan that continues on its direct fallback: the
+			// badge must stop naming the server.
+			if (plan?.fallback === 'p2p' && directRoutes.relayFailed(targetId)) noteDirectRoute('p2p', true, 'fallback_p2p_after_wabidb');
 		}
+	}
+
+	if (!options?.channelId && !directConnectionsAllowed(targetId)) {
+		// Server-only (by the agreed plan, or by this device's own setting in an
+		// un-negotiated call): never open a direct connection, for audio or for
+		// a camera the relay could not carry.
+		if (!relayAudioReady) throw new Error('The server relay is unavailable and this call does not allow a direct connection');
+		const stream = get(localStream);
+		for (const track of stream?.getVideoTracks() ?? []) { stream?.removeTrack(track); track.stop(); }
+		isVideoOff.set(true);
+		pushVoiceChannelNotice('Camera relay unavailable; voice call continues');
+		return;
 	}
 
 	try {
@@ -2880,6 +3078,15 @@ export async function createCallOffer(
 	}
 	return pc;
 	} catch (error) {
+		// A direct-first plan with a server fallback does not end on a failed
+		// offer: hand it to the tracker, which tells the peer and moves both to
+		// the relay.
+		if (plan?.primary === 'p2p' && plan.fallback === 'wabidb' && wanted() &&
+			!(error instanceof DOMException && error.name === 'AbortError')) {
+			console.warn('[Calling] Direct offer failed; falling back to the server relay:', error);
+			directRoutes.directFailed(targetId);
+			return;
+		}
 		if (!relayAudioReady || !wanted()) throw error;
 		console.warn('[Calling] Optional direct camera connection failed:', error);
 		const stream = get(localStream);
@@ -2909,6 +3116,20 @@ export async function handleCallOffer(
 	const socketId = socket.id;
 	const wanted = () => access() && socket.connected && socket.id === socketId && (!run || groupRunCurrent(run));
 	if (!wanted()) return;
+	// A negotiated direct call answers a direct offer only where its plan
+	// allows one. Answering would hand this device's network addresses to the
+	// other side, which a server-only plan promises not to do.
+	if (!channelId && !answersDirectCallOffer(senderId)) {
+		console.warn('[Calling] Ignored a direct call offer: this call is not on a direct route');
+		// No plan means the other app skipped the handshake, so nothing told it
+		// why. Say it here: otherwise this side just hears silence.
+		if (!directRoutes.planFor(senderId) && directCallCurrent(senderId)) {
+			pushVoiceChannelNotice(hasPeerConnection()
+				? 'The other app asked for a direct connection, and your Call route is Through this server only.'
+				: 'The other app asked for a direct connection, which this app cannot make.');
+		}
+		return;
+	}
 	await prefetchTurnCredentials().catch((err) => {
 		console.warn('[Calling] TURN prefetch failed, continuing without TURN', err);
 	});
@@ -2999,6 +3220,7 @@ export function removeScreenShare(userId: string, channelId?: string, requestId?
 }
 
 export function cleanupAllConnections() {
+	endDirectRoute();
 	if (groupCallRun) revokeGroupCall(groupCallRun.channelId);
 	// Stop all local media
 	const stream = get(localStream);

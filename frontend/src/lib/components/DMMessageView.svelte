@@ -129,7 +129,7 @@
 	function runGateAction(id: DmSendGateActionId): void {
 		if (id === 'rekey') void updateEncryptionKeys();
 		else if (id === 'server-readable') void useServerReadable();
-		else void loadE2eeStatus(channelId);
+		else void loadE2eeStatus(channelId, { reportFailure: true });
 	}
 
 	$: paymentButtonEnabled = Boolean($currentUser?.dbUserId) && Boolean(getAuthToken()) && $paymentAccessStore.loaded && $paymentAccessStore.canCreate;
@@ -155,13 +155,14 @@
 		void loadE2eeStatus(requestedChannelId);
 	}
 
-	async function loadE2eeStatus(targetChannelId: string): Promise<void> {
+	/** A failed background check says nothing while the room's status is known (see DmConversationView). */
+	async function loadE2eeStatus(targetChannelId: string, { reportFailure = false } = {}): Promise<void> {
 		e2eeChecking = true;
 		try {
 			const status = await prepareNewConversationEncryption(targetChannelId);
 			if (mounted && channelId === targetChannelId) { e2eeStatus = status; e2eeError = null; }
 		} catch (error) {
-			if (mounted && channelId === targetChannelId) e2eeError = failed('check', error);
+			if (mounted && channelId === targetChannelId && (reportFailure || !e2eeStatus)) e2eeError = failed('check', error);
 		} finally {
 			if (mounted && channelId === targetChannelId) e2eeChecking = false;
 		}

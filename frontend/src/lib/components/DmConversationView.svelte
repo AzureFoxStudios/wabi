@@ -14,9 +14,10 @@
 -->
 <script lang="ts">
 	import AlbumsAgreement from './media-albums/AlbumsAgreement.svelte';
+	import { closedDmNotices } from '$lib/dm/dmClosedNotices';
 	import { openMediaAlbumsSurface } from '$lib/mediaAlbumsWorkspace';
 	import { _ } from '$lib/i18n';
-  import { afterUpdate, onMount, tick } from 'svelte';
+  import { afterUpdate, onDestroy, onMount, tick } from 'svelte';
   import { get } from 'svelte/store';
   import { layoutStore } from '$lib/layoutStore';
   import { selectedDmChannelId, dmOtherUser, isMobile } from '$lib/layoutStoreStates';
@@ -41,6 +42,8 @@
   import ChatMessagesPane from './chat/ChatMessagesPane.svelte';
   import GroupSettingsPanel from './GroupSettingsPanel.svelte';
   import SharedConversationNotes from './SharedConversationNotes.svelte';
+  import DirectDmDialog from './DirectDmDialog.svelte';
+  import { hasPeerConnection } from '$lib/mediaCapabilities';
   import { formatTypingUsers } from './chat/typing';
   import { channelPaneInTransition, channelPaneOutTransition } from './chat/transitions';
   import { filterMessages } from './chat/search';
@@ -148,9 +151,62 @@
 
   // ── E2EE conversation state ──────────────────────────────────────────────
   let e2eeStatus: E2eeRoomStatus | null = null;
+
+  // Server unreachable for a few seconds: a 1:1 encrypted DM offers a direct, unsaved chat
+  // (lib/directDm, docs/plans/2026-12-01-direct-dm-when-server-down.md). The delay keeps a
+  // brief reconnect from flashing the notice.
+  const SERVER_DOWN_AFTER_MS = 4000;
+  let serverDown = false;
+  let serverDownTimer: ReturnType<typeof setTimeout> | null = null;
+  let directOpen = false;
+  let directChannelId: string | null = null;
+  $: trackServerReachability($connected);
+  function trackServerReachability(isConnected: boolean): void {
+    if (serverDownTimer) clearTimeout(serverDownTimer);
+    serverDownTimer = null;
+    if (isConnected) {
+      serverDown = false;
+      // A closed "Can't reach the server" notice may come back once, at the next outage.
+      for (const key of [...closedDmNotices]) if (key.endsWith(':direct')) closedDmNotices.delete(key);
+      return;
+    }
+    serverDownTimer = setTimeout(() => { serverDown = true; }, SERVER_DOWN_AFTER_MS);
+  }
+  onDestroy(() => { if (serverDownTimer) clearTimeout(serverDownTimer); });
+  function directPeerUserId(user: User | null): number | null {
+    const raw = user?.dbUserId ?? (typeof user?.id === 'string' ? Number(user.id.replace(/^user-/, '')) : Number.NaN);
+    return typeof raw === 'number' && Number.isSafeInteger(raw) && raw > 0 ? raw : null;
+  }
+  $: directPeerId = isGroup ? null : directPeerUserId(otherUser);
+  $: canTalkDirectly = serverDown && e2eeEnabled && directPeerId !== null && hasPeerConnection();
+  // Another conversation closes the dialog, and the dialog ends the chat as it goes.
+  $: if (channelId !== directChannelId) {
+    directChannelId = channelId;
+    directOpen = false;
+  }
   let e2eeBusy = false;
   let e2eeChecking = false;
   let e2eeError: DmActionError | null = null;
+
+  // One notice above the composer at a time, each closable (owner, 2026-12-03: "one closable
+  // warning"). A failed action outranks the outage notice, which outranks the missing-keys notice;
+  // the albums request shows only when none of them does. Send gates are not notices: they stay,
+  // because sending really is paused.
+  type DmNotice = 'error' | 'direct' | 'no-key' | 'albums';
+  let closedRevision = 0;
+  function noticeOpen(id: string | null, kind: DmNotice, _revision: number): boolean {
+    return Boolean(id) && !closedDmNotices.has(`${id}:${kind}`);
+  }
+  function closeNotice(kind: DmNotice): void {
+    if (kind === 'error') e2eeError = null;
+    else if (channelId) closedDmNotices.add(`${channelId}:${kind}`);
+    closedRevision += 1;
+  }
+  $: errorNotice = Boolean(e2eeError && !(sendGate?.kind === 'checking' && e2eeError.action === 'check'));
+  $: dmNotice = (errorNotice ? 'error'
+    : canTalkDirectly && noticeOpen(channelId, 'direct', closedRevision) ? 'direct'
+    : showNoKeyNotice && noticeOpen(channelId, 'no-key', closedRevision) ? 'no-key'
+    : 'albums') as DmNotice;
 
   $: e2eeEnabled = !!e2eeStatus?.enabled;
   $: sendGate = dmSendGate(e2eeStatus, missingDeviceLabel);
@@ -186,13 +242,18 @@
   function runGateAction(id: DmSendGateActionId): void {
     if (id === 'rekey') void updateEncryptionKeys();
     else if (id === 'server-readable') void useServerReadable();
-    else void loadE2eeStatus(channelId);
+    else void loadE2eeStatus(channelId, { reportFailure: true });
   }
 
   // Both flags are named here, so the buttons re-render when a request ends or fails.
   $: gateActions = (sendGate?.actions ?? []).map((action) => dmGateActionView(action, { checking: e2eeChecking, busy: e2eeBusy }));
 
-  async function loadE2eeStatus(targetChannelId: string | null): Promise<void> {
+  /**
+   * Background checks (open, focus, reconnect, the poll) run often. A failed one changes nothing
+   * while this device already knows the room's status, so it says nothing; it is reported only
+   * when there is no status at all (the gate shows it) or when the person asked to check.
+   */
+  async function loadE2eeStatus(targetChannelId: string | null, { reportFailure = false } = {}): Promise<void> {
     if (!targetChannelId) {
       e2eeStatus = null;
       return;
@@ -206,7 +267,9 @@
         e2eeError = null;
       }
     } catch (error) {
-      if (channelId === targetChannelId) e2eeError = failed('check', error);
+      if (channelId !== targetChannelId) return;
+      if (reportFailure || !e2eeStatus) e2eeError = failed('check', error);
+      else console.warn('[DM] background privacy check failed; keeping the known status:', error);
     } finally {
       if (channelId === targetChannelId) e2eeChecking = false;
     }
@@ -468,6 +531,7 @@
       : []),
     { id: 'notes', label: showNotes ? $_('dm.back_to_messages') : $_('shared_notes.title'), icon: 'note', onSelect: toggleSharedNotes },
     ...(isGroup ? [{ id: 'group', label: showGroupSettings ? $_('dmconv.back_to_group_messages') : $_('dm.group_settings'), icon: 'users', onSelect: toggleGroupSettings } as MenuEntry] : []),
+    ...(canTalkDirectly ? [{ id: 'direct', label: $_('direct_dm.notice_action'), icon: 'link', keepCase: true, onSelect: () => { directOpen = true; } } as MenuEntry] : []),
     ...(canEncrypt ? [{ id: 'encrypt', label: e2eeBusy ? $_('dmconv.turning_on') : $_('dmconv.turn_on_encryption'), icon: 'lock', seal: true, disabled: e2eeBusy, keepCase: true, onSelect: () => void enableE2ee() } as MenuEntry] : []),
     ...(channelId && channel
       ? [{ id: 'kept', label: retentionWords, icon: 'clock', keepCase: true, hint: $_('login.auth.change_server_link'), onSelect: openKeptSheet } as MenuEntry]
@@ -557,6 +621,12 @@
           {/if}
         </p>
         <div class="dm-header-tools">
+          {#if canTalkDirectly}
+            <!-- Also reachable after the "Can't reach the server" notice is closed. -->
+            <button type="button" class="w-btn w-btn--sm dm-header-direct" on:click={() => (directOpen = true)}>
+              <Icon name="link" size={14} />{$_('direct_dm.notice_action')}
+            </button>
+          {/if}
           {#if canEncrypt}
             <Tooltip text={$_('dmconv.apply_new_messages')} placement="bottom">
               <button type="button" class="w-btn w-btn--sm dm-header-encrypt" aria-busy={e2eeBusy} disabled={e2eeBusy} on:click={() => void enableE2ee()}>
@@ -666,23 +736,36 @@
   {/if}
 
   <div class="dm-composer" class:hidden={showGroupSettings || showNotes} class:gated={Boolean(sendGate)}>
-    {#if channelId}<AlbumsAgreement {channelId} variant="notice" onOpenAlbums={openMediaAlbumsSurface} />{/if}
-    {#if showNoKeyNotice}
-      <div class="w-notice dm-notice" role="status">
-        <Icon name="alert" size={16} />
-        <p class="w-notice__title">{NO_KEY_NOTICE.title}</p>
-        <p class="w-notice__text">{NO_KEY_NOTICE.text}</p>
-      </div>
-    {/if}
-    {#if e2eeError && !(sendGate?.kind === 'checking' && e2eeError.action === 'check')}
-      <div class="w-notice dm-notice" role="alert">
+    {#if dmNotice === 'error' && e2eeError}
+      <div class="w-notice dm-notice" role="alert" data-dm-notice="error">
         <Icon name="alert" size={16} />
         <p class="w-notice__title">{e2eeError.title}</p>
         <p class="w-notice__text">{e2eeError.text}</p>
         <div class="w-notice__actions">
-          <button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('common.dismiss')} on:click={() => (e2eeError = null)}><Icon name="x" size={16} /></button>
+          <button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('common.dismiss')} on:click={() => closeNotice('error')}><Icon name="x" size={16} /></button>
         </div>
       </div>
+    {:else if dmNotice === 'direct'}
+      <div class="w-notice w-notice--info dm-notice dm-direct-notice" role="status" data-dm-notice="direct">
+        <Icon name="info" size={16} />
+        <p class="w-notice__title">{$_('direct_dm.notice_title')}</p>
+        <p class="w-notice__text">{$_('direct_dm.notice_text', { values: { name: channelDisplayName } })}</p>
+        <div class="w-notice__actions">
+          <button type="button" class="w-btn w-btn--sm" on:click={() => (directOpen = true)}>{$_('direct_dm.notice_action')}</button>
+          <button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('common.dismiss')} on:click={() => closeNotice('direct')}><Icon name="x" size={16} /></button>
+        </div>
+      </div>
+    {:else if dmNotice === 'no-key'}
+      <div class="w-notice dm-notice" role="status" data-dm-notice="no-key">
+        <Icon name="alert" size={16} />
+        <p class="w-notice__title">{NO_KEY_NOTICE.title}</p>
+        <p class="w-notice__text">{NO_KEY_NOTICE.text}</p>
+        <div class="w-notice__actions">
+          <button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('common.dismiss')} on:click={() => closeNotice('no-key')}><Icon name="x" size={16} /></button>
+        </div>
+      </div>
+    {:else if channelId}
+      <AlbumsAgreement {channelId} variant="notice" onOpenAlbums={openMediaAlbumsSurface} />
     {/if}
     {#if !sendGate}
     {#key `${context}:${$currentUser?.dbUserId || $currentUser?.id || ''}:${channelId}`}
@@ -721,6 +804,9 @@
       </div>
     {/if}
   </div>
+  {#if directOpen && channelId && directPeerId !== null}
+    <DirectDmDialog channelId={channelId} peerUserId={directPeerId} peerName={channelDisplayName} onClose={() => (directOpen = false)} />
+  {/if}
 </div>
 
 <style>

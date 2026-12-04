@@ -14,6 +14,14 @@ export function markE2eeObserved<T extends object>(message: T): T {
 	return message;
 }
 
+/**
+ * True while a message's text is still the raw envelope: received, but not yet decrypted. The
+ * renderer shows a placeholder for it, never the envelope.
+ */
+export function isE2eeEnvelopeText(text: unknown): boolean {
+	return typeof text === 'string' && text.startsWith(E2EE_MESSAGE_PREFIX);
+}
+
 export function isE2eeObserved(message: unknown): boolean {
 	return Boolean(message && typeof message === 'object' && (message as Record<symbol, unknown>)[E2EE_OBSERVED] === true);
 }
@@ -30,10 +38,6 @@ export function isE2eeObserved(message: unknown): boolean {
 export const E2EE_READ: unique symbol = Symbol('wabi.e2eeRead');
 
 type ReadRecord = { envelope: string; fields: Record<string, unknown> };
-
-export function isE2eeEnvelopeText(text: unknown): text is string {
-	return typeof text === 'string' && text.startsWith(E2EE_MESSAGE_PREFIX);
-}
 
 export function rememberE2eeRead<T extends object>(message: T, envelope: string, fields: Record<string, unknown>): T {
 	if (isE2eeEnvelopeText(envelope)) (message as Record<symbol, unknown>)[E2EE_READ] = { envelope, fields } satisfies ReadRecord;
@@ -53,11 +57,4 @@ export function keepE2eeRead<T extends object>(previous: unknown, incoming: T): 
 	const kept = { ...incoming, ...record.fields } as T;
 	(kept as Record<symbol, unknown>)[E2EE_READ] = record;
 	return markE2eeObserved(kept);
-}
-
-/** What a row shows while its envelope is still being read. Never the envelope. */
-export const E2EE_READING_TEXT = 'Decrypting…';
-
-export function displayTextForMessage(text: string | undefined | null): string {
-	return isE2eeEnvelopeText(text) ? E2EE_READING_TEXT : (text ?? '');
 }

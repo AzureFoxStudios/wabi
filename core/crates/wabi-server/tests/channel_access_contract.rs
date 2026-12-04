@@ -1359,6 +1359,113 @@ async fn direct_call_rings_invisible_account_and_unrelated_end_does_not_end_it()
 }
 
 #[tokio::test]
+async fn direct_call_route_handshake_carries_only_known_routes_between_the_two_callers() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_, _, stranger_id) = users(&state).await;
+    // The direct-call link registry is process-wide and keyed by stable ID, and
+    // every test database numbers its accounts from 1. Use accounts no other
+    // test in this binary calls, so a parallel test cannot add or drop the link.
+    let mut ids = Vec::new();
+    for name in ["route_caller", "route_recipient"] {
+        ids.push(state.wdb.create_user(name, None, "registered-test-hash").await.unwrap());
+    }
+    let (caller_id, recipient_id) = (ids[0], ids[1]);
+    let caller_stable = format!("user-{caller_id}");
+    let recipient_stable = format!("user-{recipient_id}");
+    let app = create_api_router(state.clone())
+        .with_state(state.clone())
+        .layer(wabi_server::socketio::create_socket_layer(state.clone()));
+    let mut caller = SocketClient::connect(&app, &jwt(&state, caller_id)).await;
+    let mut recipient = SocketClient::connect(&app, &jwt(&state, recipient_id)).await;
+    let stranger = SocketClient::connect(&app, &jwt(&state, stranger_id)).await;
+    let steer = json!({"targetId": recipient_stable, "route": "wabidb"});
+
+    // No call yet: nobody can steer a route.
+    caller.emit("call-route-change", steer.clone()).await;
+
+    // The caller's offer reaches the recipient, and the recipient's plan reaches the caller.
+    caller.emit("call-initiate", json!({
+        "targetUserId": recipient_stable, "requestId": "route-1", "routes": ["p2p", "wabidb"],
+    })).await;
+    caller.event("call-ringing").await;
+    assert_eq!(recipient.event("call-incoming").await["routes"], json!(["p2p", "wabidb"]));
+    recipient.emit("call-answer", json!({
+        "callerId": caller_stable, "route": "p2p", "fallback": "wabidb",
+    })).await;
+    let accepted = caller.event("call-accepted").await;
+    assert_eq!(accepted["route"], "p2p");
+    assert_eq!(accepted["fallback"], "wabidb");
+
+    // In the live call only its two accounts can steer, only with a known word,
+    // and only that word is carried: never the client's own JSON.
+    stranger.emit("call-route-change", steer.clone()).await;
+    caller.emit("call-route-change", json!({"targetId": recipient_stable, "route": "everything"})).await;
+    caller.emit("call-route-change", json!({
+        "targetId": recipient_stable, "route": "wabidb", "senderId": "user-999", "sdp": "v=0",
+    })).await;
+    assert_eq!(
+        recipient.event("call-route-change").await,
+        json!({"senderId": caller_stable, "route": "wabidb"})
+    );
+
+    caller.emit("call-end", json!({"participants": [recipient_stable]})).await;
+    recipient.event("call-ended").await;
+    // The call is over: its route can no longer be steered.
+    caller.emit("call-route-change", steer.clone()).await;
+
+    // A malformed offer is dropped, which leaves the call un-negotiated.
+    for (index, routes) in [
+        json!(["sfu"]), json!(["p2p", "p2p"]), json!("p2p"),
+        json!(["p2p", "wabidb", "p2p"]), json!([]), json!([{"route": "p2p"}]),
+    ].into_iter().enumerate() {
+        caller.emit("call-initiate", json!({
+            "targetUserId": recipient_stable, "requestId": format!("bad-{index}"), "routes": routes,
+        })).await;
+        caller.event("call-ringing").await;
+        let invite = recipient.event("call-incoming").await;
+        assert!(invite.get("routes").is_none(), "malformed offer {index} was forwarded: {invite}");
+        caller.emit("call-cancel", json!({"targetUserId": recipient_stable})).await;
+        recipient.event("call-cancelled").await;
+    }
+
+    // A plan is forwarded whole or not at all, so the two sides cannot hold different plans.
+    for (answer, expected) in [
+        (json!({"route": "wabidb"}), Some(json!({"route": "wabidb", "fallback": null}))),
+        (json!({"route": "p2p", "fallback": "p2p"}), None),
+        (json!({"route": "p2p", "fallback": "everything"}), None),
+        (json!({"route": "sfu"}), None),
+        (json!({"fallback": "wabidb"}), None),
+    ] {
+        caller.emit("call-initiate", json!({"targetUserId": recipient_stable, "routes": ["p2p", "wabidb"]})).await;
+        caller.event("call-ringing").await;
+        recipient.event("call-incoming").await;
+        let mut reply = answer.clone();
+        reply["callerId"] = json!(caller_stable);
+        recipient.emit("call-answer", reply).await;
+        let accepted = caller.event("call-accepted").await;
+        match expected {
+            Some(plan) => {
+                assert_eq!(accepted["route"], plan["route"], "{answer}");
+                assert_eq!(accepted.get("fallback"), plan.get("fallback"), "{answer}");
+            }
+            None => assert!(
+                accepted.get("route").is_none() && accepted.get("fallback").is_none(),
+                "invalid plan {answer} was forwarded: {accepted}"
+            ),
+        }
+        caller.emit("call-end", json!({"participants": [recipient_stable]})).await;
+        recipient.event("call-ended").await;
+    }
+
+    assert!(
+        recipient.events.iter().all(|event| event[0] != "call-route-change"),
+        "only the caller's one valid in-call route change may be delivered: {:?}",
+        recipient.events
+    );
+}
+
+#[tokio::test]
 async fn calls_can_start_for_offline_members_without_presence_admission() {
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;

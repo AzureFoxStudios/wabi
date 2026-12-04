@@ -35,6 +35,8 @@ import {
 export type ScreenShareDeps = {
 	captureScope: () => CallMediaScope | null;
 	receiveScope: (channelId: string | undefined, peerId: string) => CallMediaScope | null;
+	/** False when a direct call's agreed route plan forbids any direct connection. */
+	directAllowed: (peerId: string) => boolean;
 	peerConnections: Map<string, PeerConnectionState>;
 	cleanupPeerConnection: (key: string) => void;
 	createPeerConnection: (
@@ -96,6 +98,13 @@ export function startScreenShare(socket: Socket): Promise<MediaStream | null> {
 		return Promise.resolve(null);
 	}
 	if (!socket.connected || !scope?.current()) return Promise.resolve(null);
+	// A server-only direct call shares the screen through the relay or not at
+	// all. Refuse before the picker instead of opening a direct connection.
+	if (!scope.channelId && scope.peerUserId && !wabidbVideoTransportLive(scope.peerUserId) &&
+		!requireDeps().directAllowed(scope.peerUserId)) {
+		showToast('Screen sharing is unavailable here: this call goes through the server only, and the server relay cannot carry this screen share.', 'warning');
+		return Promise.resolve(null);
+	}
 	if (shareOwner) stopOwnedShare(shareOwner, true);
 	const room = getLivekitRoom();
 	const owner: ShareOwner = {
@@ -207,7 +216,8 @@ export function rejectScreenShare(requestId: string): void {
 export async function createScreenShareOffer(socket: Socket, targetId: string, requestId?: string) {
 	const owner = shareOwner;
 	if (!owner || !screenShareTargetsCurrent(requestId)) return;
-	const { peerConnections, createPeerConnection, cleanupPeerConnection, addTrackWithOptimizations } = requireDeps();
+	const { peerConnections, createPeerConnection, cleanupPeerConnection, addTrackWithOptimizations, directAllowed } = requireDeps();
+	if (!owner.scope.channelId && !directAllowed(targetId)) return;
 	await prefetchTurnCredentials();
 	if (!ownerCurrent(owner)) return;
 	const key = getConnectionKey(targetId, 'screen');
@@ -235,9 +245,11 @@ export async function handleScreenShareOffer(
 	socket: Socket, senderId: string, username: string, offer: RTCSessionDescriptionInit,
 	channelId?: string, requestId?: string
 ) {
-	const { peerConnections, createPeerConnection, cleanupPeerConnection, receiveScope } = requireDeps();
+	const { peerConnections, createPeerConnection, cleanupPeerConnection, receiveScope, directAllowed } = requireDeps();
 	const scope = receiveScope(channelId, senderId);
 	if (!scope?.current()) return;
+	// Answering would give this device's network addresses to the sharer.
+	if (!channelId && !directAllowed(senderId)) return;
 	const socketId = socket.id;
 	const current = () => scope.current() && socket.connected && socket.id === socketId;
 	await prefetchTurnCredentials();

@@ -152,6 +152,7 @@ import {
 import { _setTypingUsers, _clearTypingUsers } from './typingStore';
 import { restorePresence } from './presenceControl';
 import { incomingCall, outgoingCall, activeCallSessionId } from './callingStateStores';
+import { parseDirectRoutePlan, parseDirectRoutes, planWithinOffer } from './callRouteHandshake';
 
 /**
  * L2: normalize wire channel payloads so Chat routes to LoreChannel.
@@ -1553,7 +1554,7 @@ export class SocketManager {
 		// =====================================================================
 		// P2P / DM / Group call signaling
 		// =====================================================================
-		on('call-incoming', (payload: { userId?: string; username?: string; isVideoCall?: boolean; channelId?: string; channelName?: string }) => {
+		on('call-incoming', (payload: { userId?: string; username?: string; isVideoCall?: boolean; channelId?: string; channelName?: string; routes?: unknown }) => {
 			if (!payload?.userId) return;
 			if (get(incomingCall) || get(outgoingCall) || get(activeCallSessionId)) {
 				sock.emit('call-reject', { callerId: payload.userId, channelId: payload.channelId, reason: 'busy' });
@@ -1564,7 +1565,9 @@ export class SocketManager {
 				username: payload.username || 'User',
 				isVideoCall: Boolean(payload.isVideoCall),
 				channelId: payload.channelId,
-				channelName: payload.channelName
+				channelName: payload.channelName,
+				// Direct calls only: the caller's route offer for the handshake.
+				routes: payload.channelId ? undefined : parseDirectRoutes(payload.routes) ?? undefined
 			});
 		});
 
@@ -1575,18 +1578,28 @@ export class SocketManager {
 			).catch((error) => console.warn('[Socket] Failed to update call status:', error));
 		});
 
-		on('call-accepted', (payload: { userId?: string; username?: string; isVideoCall?: boolean }) => {
+		on('call-accepted', (payload: { userId?: string; username?: string; isVideoCall?: boolean; route?: unknown; fallback?: unknown }) => {
 			if (!payload?.userId) return;
 			const pending = get(outgoingCall);
 			const targetId = pending?.targetUserId || payload.userId;
+			// The answering app returns the route plan both sides follow. No plan
+			// means an older app or server: connect the way calls did before.
+			const plan = pending?.scope === 'direct' ? parseDirectRoutePlan(payload.route, payload.fallback) : null;
+			const planUsable = !plan || (!!pending?.routes && planWithinOffer(plan, pending.routes));
 			void import('./calling').then(async ({ beginEstablishedDirectCall, createCallOffer, handleDirectCallFailure }) => {
+				if (!planUsable) {
+					// A plan outside what this app offered would break its own setting.
+					if (sock.connected) sock.emit('call-end', { participants: [targetId] });
+					handleDirectCallFailure(targetId, 'error', 'Could not agree on a call route. Try the call again.');
+					return;
+				}
 				if (!beginEstablishedDirectCall()) return;
 				try {
 					await createCallOffer(
 						sock,
 						targetId,
 						payload.username || 'User',
-						pending?.channelId ? { channelId: pending.channelId } : {}
+						pending?.channelId ? { channelId: pending.channelId } : plan ? { plan } : {}
 						);
 				} catch (error) {
 					// Admission already linked both accounts. Tell the other side when
@@ -1622,6 +1635,15 @@ export class SocketManager {
 			).catch((error) => console.warn('[Socket] Failed to handle call ICE candidate:', error));
 		});
 
+		// The other side of a direct call left the agreed route (direct could
+		// not connect); follow it so both ends use the same one.
+		on('call-route-change', (payload: { senderId?: string; route?: unknown }) => {
+			if (!payload?.senderId) return;
+			void import('./calling').then(({ handleDirectRouteChange }) =>
+				currentConnection() ? handleDirectRouteChange(payload.senderId!, payload.route) : undefined
+			).catch((error) => console.warn('[Socket] Failed to handle call route change:', error));
+		});
+
 		on('call-ended', (payload: { userId?: string }) => {
 			const userId = payload?.userId;
 			if (userId) void import('./calling').then(({ handleRemoteDirectCallEnded }) => handleRemoteDirectCallEnded(userId))
@@ -1636,9 +1658,12 @@ export class SocketManager {
 
 		on('call-rejected', (payload: { userId?: string; callerId?: string; reason?: string }) => {
 			const id = payload?.callerId || payload?.userId || '';
-			void import('./calling').then(({ handleDirectCallFailure }) =>
-				handleDirectCallFailure(id, payload?.reason === 'busy' ? 'error' : payload?.reason === 'could_not_answer' ? 'error' : 'declined',
-					payload?.reason === 'busy' ? 'They are already in another call.' : 'They could not answer the call.')
+			const failed = payload?.reason === 'busy' || payload?.reason === 'could_not_answer' || payload?.reason === 'route_mismatch';
+			void import('./calling').then(({ handleDirectCallFailure, DIRECT_ROUTE_MISMATCH_NOTICE }) =>
+				handleDirectCallFailure(id, failed ? 'error' : 'declined',
+					payload?.reason === 'busy' ? 'They are already in another call.'
+						: payload?.reason === 'route_mismatch' ? DIRECT_ROUTE_MISMATCH_NOTICE
+						: 'They could not answer the call.')
 			)
 				.catch((error) => console.warn('[Socket] Failed to handle call rejected:', error));
 		});

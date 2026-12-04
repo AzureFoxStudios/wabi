@@ -5,6 +5,7 @@
 
 import type { AudioProcessingMode, EffectiveCallTransport, CallTransportMode, SpatialAudioMode } from './mediaRuntime';
 import type { SpatialRenderMode, SpatialPosition } from './audio/spatialEngine';
+import type { DirectCallRoute } from './callRouteHandshake';
 
 // ============================================================================
 // Interfaces
@@ -26,6 +27,8 @@ export interface IncomingCall {
 	isVideoCall: boolean;
 	channelId?: string;
 	channelName?: string;
+	/** Direct calls: the routes the caller's app permits. Absent from an older app or server. */
+	routes?: DirectCallRoute[];
 }
 
 export interface OutgoingCall {
@@ -39,6 +42,8 @@ export interface OutgoingCall {
 	status?: 'connecting' | 'ringing';
 	scope: 'direct' | 'group';
 	localDisplayName?: string;
+	/** Direct calls: the routes this app offered; the returned plan must stay within them. */
+	routes?: DirectCallRoute[];
 }
 
 export interface GroupCallRingingTarget {

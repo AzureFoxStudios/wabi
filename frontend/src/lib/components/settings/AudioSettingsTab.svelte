@@ -117,7 +117,7 @@
 		{ value: 'mixed-plus-all-audio', label: $_('audio_settings.mixed_all') }
 	];
 	const TRANSPORT_OPTIONS = [
-		{ value: 'auto', label: $_('audio_settings.automatic'), hint: $_('audio_settings.this_server_first') },
+		{ value: 'auto', label: $_('audio_settings.automatic'), hint: $_('audio_settings.auto_route_hint') },
 		{ value: 'p2p-only', label: $_('audio_settings.direct_only') },
 		{ value: 'sfu-preferred', label: $_('audio_settings.media_server_first') },
 		{ value: 'wabidb', label: $_('audio_settings.through_server') }
