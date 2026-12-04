@@ -152,6 +152,21 @@ try {
 	async function openApp(account) {
 		const context = await browser.newContext({ viewport: { width: 1360, height: 900 }, deviceScaleFactor: 2 });
 		await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: app });
+		// Evidence for a connection that never opens: what each side gathered and where it stopped.
+		await context.addInitScript(() => {
+			const Native = window.RTCPeerConnection;
+			const seen = window.__directDmRtc = { candidates: [], states: [] };
+			window.RTCPeerConnection = class extends Native {
+				constructor(...args) {
+					super(...args);
+					this.addEventListener('icecandidate', (event) => { if (event.candidate) seen.candidates.push(`${event.candidate.type} ${event.candidate.protocol} ${event.candidate.address}`); });
+					for (const name of ['iceconnectionstatechange', 'connectionstatechange', 'icegatheringstatechange']) {
+						this.addEventListener(name, () => seen.states.push(`${name}: ${this.iceGatheringState}/${this.iceConnectionState}/${this.connectionState}`));
+					}
+				}
+			};
+			window.RTCPeerConnection.generateCertificate = Native.generateCertificate.bind(Native);
+		});
 		await context.addInitScript(({ serverUrl, login }) => {
 			const scope = encodeURIComponent(serverUrl);
 			sessionStorage.setItem(`wabi_auth_token:${scope}`, login.accessToken);
@@ -247,7 +262,14 @@ try {
 
 	// 4. Open on both sides, with the ML-KEM layer, then messages both ways.
 	for (const page of [alicePage, bobPage]) {
-		await page.locator('.direct-dm[data-phase="open"]').waitFor({ timeout: 60000 });
+		await page.locator('.direct-dm[data-phase="open"]').waitFor({ timeout: 60000 }).catch(async (error) => {
+			for (const [who, each] of [['Alice', alicePage], ['Bob', bobPage]]) {
+				console.error(`${who}: phase ${await each.locator('.direct-dm').getAttribute('data-phase').catch(() => 'no dialog')}`);
+				console.error(`${who}: ${JSON.stringify(await each.evaluate(() => window.__directDmRtc).catch(() => null))}`);
+				console.error(`${who}: ${(await each.locator('.direct-dm').innerText().catch(() => '')).replace(/WABI-DIRECT-1:\S+/g, '<code>').slice(0, 600)}`);
+			}
+			throw error;
+		});
 		assert.equal(await page.locator('.direct-dm__facts dd[data-pq]').getAttribute('data-pq'), 'on', 'the ML-KEM layer is on in Chromium');
 		assert.equal(await factValue(page, 'Route').innerText(), 'Direct (peer-to-peer)');
 	}
