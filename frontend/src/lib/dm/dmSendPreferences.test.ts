@@ -1,0 +1,39 @@
+import { expect, test } from 'bun:test';
+import { automaticGateAction, automaticGateKey } from './dmSendPreferences';
+
+const base = {
+	enabled: false, needsRekey: false, pendingDefault: false, serverReadableSelected: false,
+	serverReadableAllowedByMe: false, missingUserIds: [] as number[], currentMembershipRevision: '7',
+	devices: [{ userId: 2, deviceId: 'b' }, { userId: 1, deviceId: 'a' }] as any,
+};
+const both = { autoUpdateKeys: true, readableByDefault: true };
+const neither = { autoUpdateKeys: false, readableByDefault: false };
+
+test('an encrypted conversation only ever gets a key update, never a step toward server-readable', () => {
+	const needs = { ...base, enabled: true, needsRekey: true };
+	expect(automaticGateAction(needs, both)).toBe('rekey');
+	expect(automaticGateAction(needs, { autoUpdateKeys: false, readableByDefault: true })).toBeNull();
+	expect(automaticGateAction({ ...needs, missingUserIds: [9] }, both)).toBeNull();
+	expect(automaticGateAction({ ...base, enabled: true }, both)).toBeNull();
+	// flags a lying or stale status might carry do not matter once encryption is on
+	expect(automaticGateAction({ ...base, enabled: true, pendingDefault: true, serverReadableSelected: true }, both)).toBeNull();
+});
+
+test('server-readable is chosen automatically only by the standing choice, off by default', () => {
+	const pending = { ...base, pendingDefault: true };
+	const confirm = { ...base, serverReadableSelected: true };
+	expect(automaticGateAction(pending, neither)).toBeNull();
+	expect(automaticGateAction(pending, { autoUpdateKeys: true, readableByDefault: false })).toBeNull();
+	expect(automaticGateAction(pending, both)).toBe('server-readable');
+	expect(automaticGateAction(confirm, both)).toBe('server-readable');
+	expect(automaticGateAction({ ...confirm, serverReadableAllowedByMe: true }, both)).toBeNull();
+	expect(automaticGateAction(null, both)).toBeNull();
+});
+
+test('one attempt per conversation state', () => {
+	const a = automaticGateKey('dm-1', 'rekey', base);
+	expect(automaticGateKey('dm-1', 'rekey', { ...base, devices: [...base.devices].reverse() })).toBe(a);
+	expect(automaticGateKey('dm-1', 'rekey', { ...base, devices: [...base.devices, { userId: 1, deviceId: 'c' }] as any })).not.toBe(a);
+	expect(automaticGateKey('dm-1', 'rekey', { ...base, currentMembershipRevision: '8' })).not.toBe(a);
+	expect(automaticGateKey('dm-2', 'rekey', base)).not.toBe(a);
+});

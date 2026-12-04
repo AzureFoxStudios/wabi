@@ -29,6 +29,7 @@
   import { showToast } from '$lib/toast';
   import { inkFor } from '$lib/theme/identity';
   import { NO_KEY_NOTICE, hasNoKeyMessages } from '$lib/e2eeUnreadable';
+  import { automaticGateAction, automaticGateKey, dmAutoUpdateKeys, dmReadableByDefault } from '$lib/dm/dmSendPreferences';
   import { dmCallStartError, dmEncryptionError, dmGateActionView, dmRetentionChoice, dmRetentionControlLabel, dmRetentionOptions, dmRetentionPhrase, dmSendGate, type DmActionError, type DmEncryptionAction, type DmSendGateActionId } from '$lib/dm/dmConversationCopy';
   import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
   import Icon from '$lib/components/ui/Icon.svelte';
@@ -153,6 +154,24 @@
 
   $: e2eeEnabled = !!e2eeStatus?.enabled;
   $: sendGate = dmSendGate(e2eeStatus, missingDeviceLabel);
+  // Standing choices (dm/dmSendPreferences.ts) that settle a pause without a click: one attempt
+  // per conversation state, and a failure leaves the gate and its button in place.
+  const autoGateTried = new Set<string>();
+  function settleGateAutomatically(status: E2eeRoomStatus | null, busy: boolean, autoUpdateKeys: boolean, readableByDefault: boolean): void {
+    if (!status || !channelId || busy) return;
+    const action = automaticGateAction(status, { autoUpdateKeys, readableByDefault });
+    if (!action) return;
+    const key = automaticGateKey(channelId, action, status);
+    if (autoGateTried.has(key)) return;
+    autoGateTried.add(key);
+    if (action === 'rekey') {
+      void updateEncryptionKeys().then(() => { if (!e2eeError) showToast('Encryption keys were updated for this conversation’s current devices.', 'info'); });
+    } else {
+      void useServerReadable();
+    }
+  }
+  $: settleGateAutomatically(e2eeStatus, e2eeBusy, $dmAutoUpdateKeys, $dmReadableByDefault);
+
   // An older server-readable room (or one this member chose server-readable) whose devices are
   // all ready can start experimental encryption for new messages.
   $: canEncrypt = Boolean(e2eeStatus && !e2eeStatus.enabled && !e2eeStatus.pendingDefault && e2eeStatus.missingUserIds.length === 0 && (!e2eeStatus.serverReadableSelected || e2eeStatus.serverReadableAllowedByMe));
