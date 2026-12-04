@@ -156,6 +156,7 @@ export const ICONS = {
 	columnAdd: '<rect x="4" y="3" width="7" height="18" rx="1"/><path d="M15 12h6M18 9v6"/>',
 	chart: '<path d="M3 3v18h18M8 17v-5M13 17V8M18 17v-9"/>',
 	play: '<path d="M7 4.5v15l12-7.5z"/>',
+	pause: '<path d="M9 5v14M15 5v14"/>',
 	shapeRect: '<rect x="4" y="6" width="16" height="12" rx="1"/>',
 	shapeEllipse: '<ellipse cx="12" cy="12" rx="8.5" ry="6.5"/>',
 	shapeLine: '<path d="M5 19 19 5"/>',

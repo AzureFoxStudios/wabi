@@ -2698,16 +2698,16 @@
     "always_wait": "Some app actions always wait for a connection; they can't be turned off."
   },
   "file_upload_preview": {
-    "cancel": "Cancel upload",
+    "play_file": "Play {name}",
     "remove_file": "Remove {name}",
     "album_toggle": "Turn this multi-photo upload into a shared album",
     "create_album_opt": "Create a new album…",
     "album_name": "Album name",
     "files_added": "Files are added to the chosen album and posted to chat.",
     "name_shows": "This name shows up in chat and in the Albums tab.",
-    "spoiler_channel": "🔒 Spoiler channel",
+    "spoiler_channel": "Spoiler channel",
     "mark_spoiler_aria": "Mark uploads as spoiler",
-    "unit_mb": "MB"
+    "pause_file": "Pause {name}"
   },
   "profile_art": {
     "heading": "Try a complete look",

@@ -70,7 +70,7 @@ export async function runComposerSendChecks(page) {
     assert.deepEqual(await page.evaluate(() => window.__polishSend.sent), [first, second, third, third], 'only the failed final chunk is retried');
 
     const files = page.locator('.chat-container input[type="file"].hidden');
-    const preview = page.locator('.chat-container .gallery-file-name');
+    const preview = page.locator('.chat-container .staged-file__name');
     async function prepareAttachment(caption, name = 'handoff-fixture.txt') {
       await composer.fill(caption);
       await files.setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from('Disposable upload fixture') });
@@ -110,13 +110,13 @@ export async function runComposerSendChecks(page) {
     await finishAttachment();
     assert.equal(await composer.inputValue(), 'Replacement caption', 'new caption survives old attachment settlement');
     assert.equal(await preview.textContent(), 'replacement-fixture.txt', 'new File survives old attachment settlement');
-    await page.locator('.chat-container .cancel-gallery').click();
+    await page.locator('.chat-container .staged-cancel').click();
 
     await prepareAttachment('Rejected attachment caption');
     await deferAttachment(true); await finishAttachment();
     assert.equal(await composer.inputValue(), 'Rejected attachment caption');
     assert.equal(await preview.textContent(), 'handoff-fixture.txt', 'queue rejection retains the attachment for retry');
-    await page.locator('.chat-container .cancel-gallery').click();
+    await page.locator('.chat-container .staged-cancel').click();
 
     await prepareAttachment('Upload failure caption');
     const beforeFailure = await page.evaluate(() => {
@@ -129,7 +129,7 @@ export async function runComposerSendChecks(page) {
     assert.equal(await composer.inputValue(), 'Upload failure caption');
     assert.equal(await preview.textContent(), 'handoff-fixture.txt', 'pre-send upload failure retains the attachment');
     assert.equal(await page.evaluate(() => window.__polishSend.sent.length), beforeFailure.sent, 'failed upload never hands off a message');
-    await page.locator('.chat-container .cancel-gallery').click();
+    await page.locator('.chat-container .staged-cancel').click();
     await composer.fill('');
 
     // No composer or draft-memory operation observes the temporary logged-out

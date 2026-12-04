@@ -2698,16 +2698,16 @@
     "always_wait": "Algunas acciones de la aplicación siempre esperan una conexión; no se pueden desactivar."
   },
   "file_upload_preview": {
-    "cancel": "Cancelar subida",
+    "play_file": "Reproducir {name}",
     "remove_file": "Quitar {name}",
     "album_toggle": "Convertir esta subida de varias fotos en un álbum compartido",
     "create_album_opt": "Crear un álbum nuevo…",
     "album_name": "Nombre del álbum",
     "files_added": "Los archivos se añaden al álbum elegido y se publican en el chat.",
     "name_shows": "Este nombre aparece en el chat y en la pestaña Álbumes.",
-    "spoiler_channel": "🔒 Canal con spoilers",
+    "spoiler_channel": "Canal con spoilers",
     "mark_spoiler_aria": "Marcar subidas como spoiler",
-    "unit_mb": "MB"
+    "pause_file": "Pausar {name}"
   },
   "profile_art": {
     "heading": "Pruebe un estilo completo",
