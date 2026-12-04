@@ -10,9 +10,14 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const output = resolve(process.env.POINTER_EFFECTS_SCREENSHOTS || fileURLToPath(new URL('../test-results/pointer-effects', import.meta.url)));
 mkdirSync(output, { recursive: true });
 const desktopCsp = JSON.parse(readFileSync(new URL('../../src-tauri/tauri.conf.json', import.meta.url), 'utf8')).app.security.csp;
-const server = await createServer({ root, configFile: false, optimizeDeps: { noDiscovery: true, include: ['svelte', 'dompurify'] },
+// No SvelteKit config is loaded here, so its `$lib` alias has to be given: the settings component
+// under test imports `$lib/i18n`.
+const server = await createServer({ root, configFile: false, resolve: { alias: { $lib: resolve(root, 'src/lib') } }, optimizeDeps: { noDiscovery: true, include: ['svelte', 'dompurify', 'svelte-i18n'] },
 	server: { host: '127.0.0.1', port: 0, open: false, hmr: false, watch: { ignored: ['**/.svelte-kit/**', '**/build/**'] }, fs: { allow: [root, output] } },
-	plugins: [svelte({ configFile: false }), { name: 'pointer-effects-harness', configureServer(vite) {
+	plugins: [svelte({ configFile: false }), { name: 'pointer-effects-environment',
+		resolveId(id) { if (id === '$app/environment') return '\0pointer-effects-environment'; },
+		load(id) { if (id === '\0pointer-effects-environment') return 'export const browser = true; export const dev = true; export const building = false; export const version = "pointer-effects";'; }
+	}, { name: 'pointer-effects-harness', configureServer(vite) {
 		vite.middlewares.use((request, response, next) => {
 			if (request.url !== '/__pointer_effects') return next();
 			response.setHeader('Content-Type', 'text/html'); response.setHeader('Content-Security-Policy', desktopCsp);
