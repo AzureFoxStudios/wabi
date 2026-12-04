@@ -307,7 +307,10 @@
       "spoiler_hint": "Sensitive content will be hidden until clicked",
       "upload_files_one": "Upload {count} file",
       "upload_files_many": "Upload {count} files",
-      "uploading": "Uploading files…"
+      "uploading": "Uploading files…",
+      "stopping": "Stopping…",
+      "stop": "Stop",
+      "stop_label": "Stop upload"
     }
   },
   "messages": {
@@ -6124,6 +6127,7 @@
     "photo_too_large": "Photo too large (max 10MB). Please try again.",
     "audio_too_large": "Audio too large (max 10MB). Please try again.",
     "upload_failed": "Failed to upload files. Please try again.",
+    "upload_stopped": "Upload stopped. Nothing was posted, and your files are still selected. What was already sent stays on the server.",
     "emoji_panel_failed": "The emoji and GIF panel didn't load.",
     "retry": "Retry",
     "unicode_preview": "Unicode preview: {text}",

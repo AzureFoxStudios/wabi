@@ -39,6 +39,8 @@ export interface UploadOrchestratorContext {
 	getCompressionMetadata: (file: File) => UploadVideoCompressionMetadata | undefined;
 	onProgress: (pct: number) => void;
 	isCurrent?: () => boolean;
+	/** The member's Stop; cancels the upload request in flight (see uploadFileResumable). */
+	signal?: AbortSignal;
 }
 
 export interface UploadMessageSpec {
@@ -108,7 +110,8 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 			},
 			persistentResume,
 			videoCompression,
-			ctx.isCurrent
+			ctx.isCurrent,
+			ctx.signal
 		);
 		assertCurrent();
 		completedFiles++;

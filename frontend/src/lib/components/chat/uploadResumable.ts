@@ -62,20 +62,25 @@ export async function uploadFileResumable(
 	onProgress: (fileProgressPercent: number) => void,
 	allowPersistentResume = true,
 	videoCompression?: UploadVideoCompressionMetadata,
-	isCurrent: () => boolean = () => true
+	isCurrent: () => boolean = () => true,
+	/**
+	 * The member's Stop: aborting cancels the request in flight and ends the upload. The resume
+	 * hint is kept, so uploading the same file again continues from the bytes the server holds.
+	 */
+	signal?: AbortSignal
 ): Promise<UploadFileResumableResult> {
 	const serverUrl = getServerUrl();
 	const realm = composerDraftRealm();
 	const groupCurrent = captureGroupAccess(channelId);
 	const assertCurrent = () => {
-		if (!isCurrent() || !groupCurrent() || composerDraftRealm() !== realm || getServerUrl() !== serverUrl) {
+		if (signal?.aborted || !isCurrent() || !groupCurrent() || composerDraftRealm() !== realm || getServerUrl() !== serverUrl) {
 			throw new Error('Upload context changed');
 		}
 	};
 	// Check both sides of every await, before another request can use credentials.
 	const scopedFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 		assertCurrent();
-		const response = await fetch(input, init);
+		const response = await fetch(input, signal ? { ...init, signal } : init);
 		assertCurrent();
 		return response;
 	};

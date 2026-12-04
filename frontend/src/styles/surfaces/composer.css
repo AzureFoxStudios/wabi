@@ -282,7 +282,8 @@
 	box-shadow: var(--w-shadow-1);
 }
 
-/* Upload progress: the words and a 2px accent line, where the field is. */
+/* Upload progress: the words and a 2px accent line, where the field is. While the bytes are
+   still going up the row ends with Stop (a word, not a glyph), after the count. */
 .composer .composer__progress {
 	display: grid;
 	gap: 6px;
@@ -291,15 +292,19 @@
 }
 .composer .composer__progress-words {
 	display: flex;
-	justify-content: space-between;
+	align-items: center;
 	gap: 12px;
 	color: var(--w-mute);
 	font: var(--w-t-caption);
 }
 .composer .composer__progress-count {
+	margin-inline-start: auto;
 	color: var(--w-faint);
 	font: var(--w-t-micro);
 	font-feature-settings: 'tnum';
+}
+.composer .composer__progress-stop {
+	flex: none;
 }
 .composer .composer__progress-track {
 	display: block;

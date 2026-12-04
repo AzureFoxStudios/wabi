@@ -307,7 +307,10 @@
       "spoiler_hint": "El contenido sensible se oculta hasta hacer clic",
       "upload_files_one": "Subir {count} archivo",
       "upload_files_many": "Subir {count} archivos",
-      "uploading": "Subiendo archivos…"
+      "uploading": "Subiendo archivos…",
+      "stopping": "Deteniendo…",
+      "stop": "Detener",
+      "stop_label": "Detener la subida"
     }
   },
   "messages": {
@@ -6124,6 +6127,7 @@
     "photo_too_large": "La foto es demasiado grande (máx. 10 MB). Inténtalo de nuevo.",
     "audio_too_large": "El audio es demasiado grande (máx. 10 MB). Inténtalo de nuevo.",
     "upload_failed": "No se pudieron subir los archivos. Inténtalo de nuevo.",
+    "upload_stopped": "Subida detenida. No se publicó nada y tus archivos siguen seleccionados. Lo que ya se envió permanece en el servidor.",
     "emoji_panel_failed": "El panel de emoji y GIF no se cargó.",
     "retry": "Reintentar",
     "unicode_preview": "Vista previa Unicode: {text}",
