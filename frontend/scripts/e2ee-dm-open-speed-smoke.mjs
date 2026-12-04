@@ -141,7 +141,7 @@ try {
 			return state?.some((channel) => channel.id === id);
 		}, dm.channelId);
 		await openDmConversation(page, dm.channelId);
-		await page.locator('.dm-conversation .dm-header-seal[data-state="experimental-encryption"]').waitFor({ state: 'visible' });
+		await page.locator('.dm-conversation .privacy-badge[data-state="experimental-encryption"]').waitFor({ state: 'visible' });
 	}
 
 	// 1. Forty encrypted messages from Alice; Bob's app reads them once.

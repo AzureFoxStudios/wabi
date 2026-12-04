@@ -188,7 +188,7 @@ try {
 			return state?.some((channel) => channel.id === id);
 		}, dm.channelId);
 		await openDmConversation(page, dm.channelId);
-		await page.locator('.dm-conversation .dm-header-seal[data-state="experimental-encryption"]').waitFor({ state: 'visible', timeout: 30000 });
+		await page.locator('.dm-conversation .privacy-badge[data-state="experimental-encryption"]').waitFor({ state: 'visible', timeout: 30000 });
 	}
 	await alicePage.locator('.dm-conversation .composer__input').fill('encrypted hello from Alice');
 	await alicePage.locator('.dm-conversation .composer__send').click();
