@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { displayTextForMessage } from '$lib/e2eeEnvelope';
 	import type { Message, User } from '$lib/socket';
 	import { users, currentChannel, togglePinMessage, userLookup, getUserByUsername } from '$lib/socket';
 	import { _ } from '$lib/i18n';
@@ -37,7 +38,7 @@
 						<span class="pinned-user" style="color: {getUserColor(message.user)}">
 							{message.user}
 						</span>
-						<span class="pinned-text">{message.text.substring(0, 100)}{message.text.length > 100 ? '...' : ''}</span>
+						<span class="pinned-text">{displayTextForMessage(message.text).substring(0, 100)}{displayTextForMessage(message.text).length > 100 ? '...' : ''}</span>
 						<span class="pinned-time">{formatTime(message.timestamp)}</span>
 					</div>
 					<button class="unpin-btn" on:click={() => handleUnpin(message.id)} title={$_('pinned.actions.unpin_title')}>

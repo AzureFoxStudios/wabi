@@ -7,7 +7,8 @@ import type { Message } from '$lib/socket-types';
 import { E2eeNoKeyError, classifyUnreadable, unreadableMessageText, type E2eeUnreadableClass } from './e2eeUnreadable';
 import type { AttachmentEncryptionMeta } from '../../../packages/wabi-protocol/src';
 
-import { E2EE_MESSAGE_PREFIX, markE2eeObserved } from './e2eeEnvelope';
+import { E2EE_MESSAGE_PREFIX, markE2eeObserved, rememberE2eeRead } from './e2eeEnvelope';
+import { describeDevice } from './e2eeDevices';
 export { E2EE_MESSAGE_PREFIX };
 const DEVICE_VERSION = 1;
 const FILE_CHUNK_SIZE = 1024 * 1024;
@@ -235,8 +236,7 @@ async function unwrapLocalBytes(value: WrappedLocalBytes): Promise<Uint8Array> {
 
 function defaultDeviceLabel(): string {
 	if (!browser) return 'Wabi device';
-	const platform = navigator.platform?.trim();
-	return platform ? `Wabi · ${platform}` : 'Wabi device';
+	return describeDevice(navigator.userAgent || '', navigator.platform || '', Boolean((globalThis as any).__TAURI_INTERNALS__));
 }
 
 async function createIdentity(): Promise<StoredDeviceIdentity> {
@@ -341,6 +341,50 @@ export async function revokeCurrentE2eeDevice(): Promise<void> {
 	deviceRegistrationSuccess.delete(e2eeClientRealmKey());
 }
 
+export type MyE2eeDevice = E2eeDeviceBundle & { fingerprint: string; current: boolean };
+
+/** The id of the key this browser or app holds for the signed-in account, without creating one. */
+function storedDeviceId(): string {
+	try { return String(JSON.parse(safeLocalGet(deviceStorageKey()) || '{}')?.deviceId || ''); } catch { return ''; }
+}
+
+/**
+ * Every device key registered to this account on this server, newest activity first, with the
+ * one held here marked. Each browser profile, installed app and cleared-storage restart makes
+ * its own key, so an account collects them; this is where they can be told apart and removed.
+ */
+export async function listMyE2eeDevices(): Promise<MyE2eeDevice[]> {
+	const body = await responseJson(await authorizedFetch('/api/e2ee/devices'));
+	const mine = storedDeviceId();
+	const devices = (Array.isArray(body?.devices) ? body.devices : []) as E2eeDeviceBundle[];
+	const listed = await Promise.all(devices.filter((device) => !device.revokedAt).map(async (device) => ({
+		...device, fingerprint: await fingerprintDevice(device), current: device.deviceId === mine,
+	})));
+	return listed.sort((a, b) => Number(b.current) - Number(a.current) || String(b.lastSeenAt).localeCompare(String(a.lastSeenAt)));
+}
+
+/**
+ * Remove one of this account's device keys. The server stops handing it new room keys;
+ * conversations it was in ask for a key update before the next send. It cannot be undone:
+ * that device makes a new key the next time it opens Wabi.
+ */
+export async function removeMyE2eeDevice(deviceId: string): Promise<void> {
+	await responseJson(await authorizedFetch(`/api/e2ee/devices/${encodeURIComponent(deviceId)}`, { method: 'DELETE' }));
+	if (deviceId === storedDeviceId()) deviceRegistrationSuccess.delete(e2eeClientRealmKey());
+}
+
+/** Name the key held here, so it can be recognised in the list from another device. */
+export async function renameThisE2eeDevice(label: string): Promise<void> {
+	const clean = label.trim().slice(0, 80);
+	if (!clean) throw new Error('Give this device a name.');
+	const key = deviceStorageKey();
+	const stored = JSON.parse(safeLocalGet(key) || 'null') as StoredDeviceIdentity | null;
+	if (!stored?.deviceId) throw new Error('This device has no encryption key yet.');
+	safeLocalSet(key, JSON.stringify({ ...stored, label: clean }));
+	deviceRegistrationSuccess.delete(e2eeClientRealmKey());
+	await registerCurrentDevice();
+}
+
 export async function fingerprintDevice(device: Pick<E2eeDeviceBundle, 'encryptionPublicKey' | 'signingPublicKey'>): Promise<string> {
 	const digest = new Uint8Array(await requireCrypto().digest('SHA-256', encoder.encode(`${device.encryptionPublicKey}|${device.signingPublicKey}`)));
 	return [...digest.slice(0, 16)].map((b) => b.toString(16).padStart(2, '0')).join('').match(/.{1,4}/g)?.join(' ') || '';
@@ -417,6 +461,43 @@ export async function getE2eeRoomStatus(channelId: string, allowCached = true): 
 		}
 		throw error;
 	}
+}
+
+/**
+ * Room status for reading messages. A conversation's history arrives as many envelopes at once,
+ * and each used to make its own request; they now share one, and its answer for a few seconds.
+ * A request that gets no answer in time falls back to this device's stored status, so a row is
+ * never left waiting on the network forever. Sending and key changes do not use this: they ask
+ * the server afresh.
+ */
+const READ_STATUS_TTL_MS = 5_000;
+const READ_STATUS_TIMEOUT_MS = 12_000;
+const readStatus = new Map<string, { at: number; pending: Promise<E2eeRoomStatus> }>();
+
+function roomStatusForReading(channelId: string): Promise<E2eeRoomStatus> {
+	const key = `${e2eeClientRealmKey()}|${channelId}`;
+	const held = readStatus.get(key);
+	if (held && Date.now() - held.at < READ_STATUS_TTL_MS) return held.pending;
+	const pending = (async () => {
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const late = new Promise<never>((_, reject) => {
+			timer = setTimeout(() => reject(new Error('Room status did not arrive in time.')), READ_STATUS_TIMEOUT_MS);
+		});
+		try {
+			return await Promise.race([getE2eeRoomStatus(channelId), late]);
+		} catch (error) {
+			const cached = cachedRoomStatus(channelId);
+			if (cached) return cached;
+			throw error;
+		} finally {
+			clearTimeout(timer);
+		}
+	})();
+	const entry = { at: Date.now(), pending };
+	readStatus.set(key, entry);
+	// A failure is not worth sharing past the callers already waiting on it.
+	pending.catch(() => { if (readStatus.get(key) === entry) readStatus.delete(key); });
+	return pending;
 }
 
 function roomKeyCanonical(channelId: string, epoch: number, revision: string, envelope: Omit<WrappedRoomKey, 'signature'>): string {
@@ -677,7 +758,7 @@ export async function prepareIncomingE2eeMessage(channelId: string, message: Mes
 		if (envelope.room !== channelId) throw new Error('Encrypted message room mismatch.');
 		const senderUserId = normalizeMessageUserId(message.userId);
 		if (!senderUserId) throw new Error('Encrypted message sender identity is missing.');
-		const status = await getE2eeRoomStatus(channelId);
+		const status = await roomStatusForReading(channelId);
 		let sender = status.devices.find((device) => device.userId === senderUserId && device.deviceId === envelope.senderDeviceId);
 		if (!sender) {
 			const pinRaw = safeLocalGet(pinStorageKey(senderUserId, envelope.senderDeviceId));
@@ -708,8 +789,7 @@ export async function prepareIncomingE2eeMessage(channelId: string, message: Mes
 		);
 		const payload = JSON.parse(decoder.decode(clear)) as E2eePayload;
 		if (payload?.v !== 1 || typeof payload.text !== 'string' || typeof payload.type !== 'string') throw new Error('Invalid decrypted message payload.');
-		return markE2eeObserved({
-			...message,
+		const read = {
 			...safeDecryptedOptions(payload.options || {}),
 			text: payload.text,
 			type: payload.type as Message['type'],
@@ -718,7 +798,11 @@ export async function prepareIncomingE2eeMessage(channelId: string, message: Mes
 			e2eeVerified: true,
 			e2eeEpoch: envelope.epoch,
 			e2eeSenderDeviceId: envelope.senderDeviceId,
-		});
+			// A row that could not be read earlier (a late key, a slow network) is readable now.
+			e2eeUnreadable: undefined,
+			e2eeError: undefined,
+		};
+		return rememberE2eeRead(markE2eeObserved({ ...message, ...read }), raw, read);
 	} catch (error) {
 		const detail = error instanceof Error ? error.message : 'Unable to decrypt message.';
 		return undecryptableMessage(message, detail, classifyUnreadable(error));

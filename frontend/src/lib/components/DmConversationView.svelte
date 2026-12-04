@@ -475,7 +475,10 @@
         <h2 class="dm-header-name">
           {channelDisplayName}
         </h2>
-        <PrivacyBadge
+<!-- Said once per screen: the composer's colophon carries the state while it is shown,
+             so the masthead chip appears only while sending is paused and there is no colophon. -->
+        {#if sendGate}
+                <PrivacyBadge
           variant="popover-trigger"
           input={{ channelType: isGroup ? 'group' : 'dm', policy: e2eeStatus }}
           retention={retentionPolicy}
@@ -484,6 +487,7 @@
           placement="bottom"
           class="dm-header-seal"
         />
+        {/if}
       </span>
       <div class="dm-header-actions" bind:this={headerActions}>
         {#if callActive && !phone}

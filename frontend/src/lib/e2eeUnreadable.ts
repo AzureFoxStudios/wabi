@@ -28,10 +28,10 @@ export function classifyUnreadable(error: unknown): E2eeUnreadableClass {
 	return error instanceof E2eeNoKeyError ? 'no-key' : 'failed-check';
 }
 
-export const NO_KEY_TEXT =
-	'[This message uses experimental encryption. This device does not have its key, so it cannot be shown]';
-export const FAILED_CHECK_TEXT =
-	'[This message uses experimental encryption. It failed a check on this device and is not shown]';
+// One short line per row. The row does not repeat the conversation's privacy state: the screen
+// already says it once, under the composer, and the no-key notice above the stream explains why.
+export const NO_KEY_TEXT = '[Can’t be shown on this device: it doesn’t have this message’s key]';
+export const FAILED_CHECK_TEXT = '[Not shown: this message failed a check on this device]';
 
 export function unreadableMessageText(kind: E2eeUnreadableClass): string {
 	return kind === 'no-key' ? NO_KEY_TEXT : FAILED_CHECK_TEXT;

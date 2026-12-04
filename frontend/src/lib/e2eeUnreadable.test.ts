@@ -28,8 +28,11 @@ test('wording keeps to what the client knows', () => {
 		expect(lower).not.toContain('verified');
 		if (/encrypt/.test(lower)) expect(lower).toContain('experimental encryption');
 	}
-	expect(unreadableMessageText('no-key')).toContain('experimental');
-	expect(unreadableMessageText('failed-check')).toContain('experimental');
+	// A row is one short line and does not restate the conversation's privacy state: the
+	// colophon says it once per screen, and the notice names it once when a key is missing.
+	expect(unreadableMessageText('no-key')).not.toMatch(/encrypt/i);
+	expect(unreadableMessageText('failed-check')).not.toMatch(/encrypt/i);
+	expect(NO_KEY_NOTICE.text).toContain('experimental encryption');
 	// possibilities, never a stated cause or a promise of recovery elsewhere
 	expect(NO_KEY_NOTICE.text).toContain('can happen');
 	expect(NO_KEY_NOTICE.text).toContain('can’t tell whether another device');

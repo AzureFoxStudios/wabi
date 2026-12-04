@@ -37,6 +37,7 @@
 	import NotificationsSettingsTab from './settings/NotificationsSettingsTab.svelte';
 	import ProfileSettingsTab from './settings/ProfileSettingsTab.svelte';
 	import ServerSettingsTab from './settings/ServerSettingsTab.svelte';
+	import EncryptionDevicesCard from './settings/EncryptionDevicesCard.svelte';
 	import SettingsSearch from './settings/SettingsSearch.svelte';
 	import {
 		FOOT_PAGE,
@@ -525,6 +526,7 @@
 							</div>
 						</div>
 					</section>
+					<EncryptionDevicesCard />
 					<ServerSettingsTab />
 				{:else if activeSettingsTab === 'games'}
 					<GamesSettingsEntry />

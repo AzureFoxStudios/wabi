@@ -15,7 +15,7 @@ import { getServerUrl, normalizeServerUrl } from './serverUrl';
 import { messageDeliveries, UNCONFIRMED_MESSAGE } from './messageDelivery';
 import { MESSAGE_QUEUE_OWNERSHIP_ERROR } from './wabidb/queue/groupPolicy';
 import { E2EE_MESSAGE_PREFIX, encryptMessageForChannel, prepareIncomingE2eeMessage } from './e2ee';
-import { E2EE_OBSERVED } from './e2eeEnvelope';
+import { E2EE_OBSERVED, E2EE_READ, rememberE2eeRead } from './e2eeEnvelope';
 import { shouldAttemptE2eeForChannelType } from './e2eeChannelPolicy';
 import { showToast } from './toast';
 
@@ -262,6 +262,12 @@ export async function sendMessage(
 		...(iv !== undefined ? { iv } : {}),
 		...(e2eeEpoch !== null ? { encrypted: true, e2ee: true, e2eeVerified: true, e2eeEpoch, [E2EE_OBSERVED]: true } : {})
 	};
+	// The server echoes this message back as its envelope; the sender's own text stays readable.
+	if (e2eeEpoch !== null) {
+		const { id: _id, clientMessageId: _cid, user: _user, userId: _uid, senderStableId: _sid, color: _color,
+			timestamp: _ts, deliveryState: _state, ...sent } = optimisticMessage;
+		rememberE2eeRead(optimisticMessage, wireText, sent);
+	}
 	appendOptimisticMessage(channelId, optimisticMessage);
 
 	if (db && !online) {
@@ -349,7 +355,8 @@ export async function editMessage(channelId: string, messageId: string, newText:
 			updateOptimisticMessage(channelId, matches, {
 				text: newText,
 				isEdited: true,
-				...(encrypted ? { encrypted: true, e2ee: true, e2eeVerified: true, e2eeEpoch: encrypted.epoch, [E2EE_OBSERVED]: true } : {})
+				...(encrypted ? { encrypted: true, e2ee: true, e2eeVerified: true, e2eeEpoch: encrypted.epoch, [E2EE_OBSERVED]: true,
+					[E2EE_READ]: { envelope: wireText, fields: { text: newText } } } : {})
 			});
 		} catch (error) {
 			showToast(error instanceof Error ? error.message : 'Could not encrypt this edit.', 'error');

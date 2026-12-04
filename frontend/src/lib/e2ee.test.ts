@@ -103,8 +103,8 @@ async function seedRoomKey(epoch: number, key: Uint8Array) {
 	store.set(`wabi:e2ee-room-key:v1:${REALM}:${channel}:${epoch}`, JSON.stringify({ iv: b64(iv), ciphertext: b64(ciphertext) }));
 }
 
-const NO_KEY_TEXT = '[This message uses experimental encryption. This device does not have its key, so it cannot be shown]';
-const FAILED_TEXT = '[This message uses experimental encryption. It failed a check on this device and is not shown]';
+const NO_KEY_TEXT = '[Can’t be shown on this device: it doesn’t have this message’s key]';
+const FAILED_TEXT = '[Not shown: this message failed a check on this device]';
 
 function expectNoKey(prepared: any) {
 	expect(prepared.e2eeUnreadable).toBe('no-key');
@@ -246,4 +246,14 @@ test('the prepared message keeps the id and clientMessageId it came in with', as
 	const prepared = await prepareIncomingE2eeMessage(channel, input);
 	expect(prepared.id).toBe('m1');
 	expect(prepared.clientMessageId).toBe('c-1');
+});
+
+test('a conversation full of envelopes asks for the room status once, not once per message', async () => {
+	let requests = 0;
+	const answer = roomStatus;
+	roomStatus = () => { requests += 1; return answer(); };
+	const envelopes = await Promise.all(Array.from({ length: 20 }, () => envelopeText()));
+	const prepared = await Promise.all(envelopes.map((text) => prepareIncomingE2eeMessage(channel, message(text))));
+	expect(requests).toBe(1);
+	for (const row of prepared) expect(row.text.startsWith(E2EE_MESSAGE_PREFIX)).toBe(false);
 });
