@@ -28,10 +28,10 @@ export function classifyUnreadable(error: unknown): E2eeUnreadableClass {
 	return error instanceof E2eeNoKeyError ? 'no-key' : 'failed-check';
 }
 
-// One short line per row. The row does not repeat the conversation's privacy state: the screen
-// already says it once, under the composer, and the no-key notice above the stream explains why.
-export const NO_KEY_TEXT = '[Can’t be shown on this device: it doesn’t have this message’s key]';
-export const FAILED_CHECK_TEXT = '[Not shown: this message failed a check on this device]';
+// One short line per row; "See more" (MessageContent) opens the explanation below. The row does
+// not repeat the conversation's privacy state: the screen already says it once, under the composer.
+export const NO_KEY_TEXT = 'This device doesn’t have the key';
+export const FAILED_CHECK_TEXT = 'This message failed a check on this device';
 
 export function unreadableMessageText(kind: E2eeUnreadableClass): string {
 	return kind === 'no-key' ? NO_KEY_TEXT : FAILED_CHECK_TEXT;
@@ -45,4 +45,12 @@ export const NO_KEY_NOTICE = {
 /** True when any message in the list is one this device holds no key for. */
 export function hasNoKeyMessages(messages: ReadonlyArray<Pick<Message, 'e2eeUnreadable'>>): boolean {
 	return messages.some((message) => message.e2eeUnreadable === 'no-key');
+}
+
+/** What "See more" on an unreadable row says. Possibilities only: the client cannot tell which. */
+export const FAILED_CHECK_DETAIL =
+	'This message uses experimental encryption, and this device could not confirm it with the keys it holds, so it is not shown. That can happen when the sender is on a device this one has not seen, when the connection dropped while checking, or when the message was changed on the way. Opening the conversation again checks it once more.';
+
+export function unreadableDetail(kind: E2eeUnreadableClass): string {
+	return kind === 'no-key' ? NO_KEY_NOTICE.text : FAILED_CHECK_DETAIL;
 }

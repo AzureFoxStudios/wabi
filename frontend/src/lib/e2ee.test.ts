@@ -103,8 +103,8 @@ async function seedRoomKey(epoch: number, key: Uint8Array) {
 	store.set(`wabi:e2ee-room-key:v1:${REALM}:${channel}:${epoch}`, JSON.stringify({ iv: b64(iv), ciphertext: b64(ciphertext) }));
 }
 
-const NO_KEY_TEXT = '[Can’t be shown on this device: it doesn’t have this message’s key]';
-const FAILED_TEXT = '[Not shown: this message failed a check on this device]';
+const NO_KEY_TEXT = 'This device doesn’t have the key';
+const FAILED_TEXT = 'This message failed a check on this device';
 
 function expectNoKey(prepared: any) {
 	expect(prepared.e2eeUnreadable).toBe('no-key');

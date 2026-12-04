@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import {
-	FAILED_CHECK_TEXT, NO_KEY_NOTICE, NO_KEY_TEXT, E2eeNoKeyError,
+	FAILED_CHECK_TEXT, NO_KEY_NOTICE, NO_KEY_TEXT, E2eeNoKeyError, unreadableDetail,
 	classifyUnreadable, hasNoKeyMessages, unreadableMessageText,
 } from './e2eeUnreadable';
 
@@ -17,7 +17,7 @@ test('the conversation notice appears only when a no-key message is present', ()
 });
 
 test('wording keeps to what the client knows', () => {
-	const all = [NO_KEY_TEXT, FAILED_CHECK_TEXT, NO_KEY_NOTICE.title, NO_KEY_NOTICE.text];
+	const all = [NO_KEY_TEXT, FAILED_CHECK_TEXT, NO_KEY_NOTICE.title, NO_KEY_NOTICE.text, unreadableDetail('no-key'), unreadableDetail('failed-check')];
 	for (const text of all) {
 		const lower = text.toLowerCase();
 		expect(lower).not.toContain('end-to-end');
