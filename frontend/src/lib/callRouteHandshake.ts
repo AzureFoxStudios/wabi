@@ -220,6 +220,24 @@ export class DirectRouteTracker {
 		if (call) this.directUnavailable(call, 'failed');
 	}
 
+	/**
+	 * A server-first call whose relay could not be set up continues on its direct fallback.
+	 * From here the direct connection is the call: it gets the same connect deadline, and its
+	 * failure is reported instead of leaving a call that looks active with no media.
+	 */
+	relayFailed(peerId: string): boolean {
+		const call = this.call;
+		if (!call || call.peerId !== peerId || call.route !== 'wabidb' || call.plan.primary !== 'wabidb' || call.plan.fallback !== 'p2p') return false;
+		this.clearTimers(call);
+		call.route = 'p2p';
+		call.connectTimer = this.setTimer(() => {
+			if (this.call !== call) return;
+			call.connectTimer = null;
+			this.directUnavailable(call, 'timeout');
+		}, DIRECT_CONNECT_DEADLINE_MS);
+		return true;
+	}
+
 	/** The other side reports it moved. Follow only onto a route the plan allows. */
 	peerSwitched(peerId: string, route: unknown): void {
 		const call = this.onDirect(peerId);

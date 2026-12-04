@@ -269,7 +269,10 @@ const directRoutes = new DirectRouteTracker({
 	},
 	directOnlyFailed: (peerId) => {
 		if (!directCallCurrent(peerId)) return;
-		pushVoiceChannelNotice('Could not connect directly. This call allows direct connections only, so it cannot use the server instead.');
+		// A server-first call reaches here only after its relay already failed.
+		pushVoiceChannelNotice(directRoutes.planFor(peerId)?.primary === 'wabidb'
+			? 'This call could not connect through the server or directly.'
+			: 'Could not connect directly. This call allows direct connections only, so it cannot use the server instead.');
 	}
 });
 
@@ -3012,7 +3015,7 @@ export async function createCallOffer(
 			await disconnectWabidbChannel(targetId || 'direct-call');
 			// A server-first plan that continues on its direct fallback: the
 			// badge must stop naming the server.
-			if (plan?.fallback === 'p2p') noteDirectRoute('p2p', true, 'fallback_p2p_after_wabidb');
+			if (plan?.fallback === 'p2p' && directRoutes.relayFailed(targetId)) noteDirectRoute('p2p', true, 'fallback_p2p_after_wabidb');
 		}
 	}
 

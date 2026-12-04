@@ -266,6 +266,45 @@ describe('when a direct call leaves the direct route', () => {
 		fire(DIRECT_CONNECT_DEADLINE_MS);
 		expect(log).toEqual(['notify:carol:wabidb', 'relay:carol:self']);
 	});
+
+	test('a server-first call whose relay fails is followed on its direct fallback', () => {
+		const { tracker, log, timers } = harness();
+		tracker.begin('bob', SERVER_FIRST);
+		// Still on the server: a direct failure is not this call's.
+		tracker.directFailed('bob');
+		expect(log).toEqual([]);
+		expect(tracker.relayFailed('bob')).toBe(true);
+		expect(tracker.routeFor('bob')).toBe('p2p');
+		expect([...timers.values()].map((timer) => timer.ms)).toEqual([DIRECT_CONNECT_DEADLINE_MS]);
+		tracker.directFailed('bob');
+		tracker.directFailed('bob');
+		expect(log).toEqual(['direct-only-failed:bob:failed']);
+		expect(timers.size).toBe(0);
+	});
+
+	test('the direct fallback of a server-first call has a connect deadline, cleared on connecting', () => {
+		const first = harness();
+		first.tracker.begin('bob', SERVER_FIRST);
+		first.tracker.relayFailed('bob');
+		first.fire(DIRECT_CONNECT_DEADLINE_MS);
+		expect(first.log).toEqual(['direct-only-failed:bob:timeout']);
+
+		const second = harness();
+		second.tracker.begin('bob', SERVER_FIRST);
+		second.tracker.relayFailed('bob');
+		second.tracker.directConnected('bob');
+		expect(second.timers.size).toBe(0);
+		expect(second.log).toEqual([]);
+	});
+
+	test('a failed relay moves no call that has no direct fallback', () => {
+		const { tracker, timers } = harness();
+		tracker.begin('bob', SERVER_ONLY);
+		expect(tracker.relayFailed('bob')).toBe(false);
+		expect(tracker.relayFailed('carol')).toBe(false);
+		expect(tracker.routeFor('bob')).toBe('wabidb');
+		expect(timers.size).toBe(0);
+	});
 });
 
 describe('which direct connections a plan allows', () => {
