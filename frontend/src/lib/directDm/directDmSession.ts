@@ -114,6 +114,8 @@ interface Session {
 	offerHash: string | null;
 	kem: DirectKemKeyPair | null;
 	sealed: SealedDirectChannel | null;
+	/** The channel's opening was handled. A channel that arrives already open also fires `open`. */
+	channelUp: boolean;
 	sentHello: boolean;
 	peerHello: boolean;
 	inbox: Promise<void>;
@@ -202,7 +204,7 @@ async function begin(target: DirectDmTarget, role: DirectRole): Promise<Session 
 	const session: Session = {
 		channelId: target.channelId, me: local.userId, myDevice: local.deviceId, peer: target.peerUserId, role, pc, dc: null,
 		localPq, pq: false, offerJson: null, answerJson: null, offerHash: null, kem: null, sealed: null,
-		sentHello: false, peerHello: false, inbox: Promise.resolve(), outbox: Promise.resolve(), timers: []
+		channelUp: false, sentHello: false, peerHello: false, inbox: Promise.resolve(), outbox: Promise.resolve(), timers: []
 	};
 	current = session;
 	patch(session, { myFingerprint: local.fingerprint });
@@ -320,7 +322,8 @@ function attachChannel(session: Session, channel: RTCDataChannel): void {
 }
 
 async function channelOpened(session: Session): Promise<void> {
-	if (current !== session) return;
+	if (current !== session || session.channelUp) return;
+	session.channelUp = true;
 	clearTimers(session);
 	patch(session, { phase: 'securing', myCode: null });
 	arm(session, SECURE_TIMEOUT_MS, 'not-secured');

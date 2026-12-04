@@ -152,6 +152,10 @@ try {
 	async function openApp(account) {
 		const context = await browser.newContext({ viewport: { width: 1360, height: 900 }, deviceScaleFactor: 2 });
 		await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: app });
+		// WABI_DIRECT_DM_NO_KEM=1 runs the pairing as an engine without ML-KEM does (plain over DTLS).
+		if (process.env.WABI_DIRECT_DM_NO_KEM === '1') {
+			await context.addInitScript(() => { delete SubtleCrypto.prototype.encapsulateBits; });
+		}
 		// Evidence for a connection that never opens: what each side gathered and where it stopped.
 		await context.addInitScript(() => {
 			const Native = window.RTCPeerConnection;
@@ -261,6 +265,7 @@ try {
 	await aliceDialog.getByRole('button', { name: 'Connect' }).click();
 
 	// 4. Open on both sides, with the ML-KEM layer, then messages both ways.
+	let pqLayer = 'off';
 	for (const page of [alicePage, bobPage]) {
 		await page.locator('.direct-dm[data-phase="open"]').waitFor({ timeout: 60000 }).catch(async (error) => {
 			for (const [who, each] of [['Alice', alicePage], ['Bob', bobPage]]) {
@@ -270,7 +275,10 @@ try {
 			}
 			throw error;
 		});
-		assert.equal(await page.locator('.direct-dm__facts dd[data-pq]').getAttribute('data-pq'), 'on', 'the ML-KEM layer is on in Chromium');
+		// The layer is on exactly when this engine has ML-KEM; without it the chat still opens.
+		const kem = await page.evaluate(() => typeof crypto.subtle.encapsulateBits === 'function');
+		pqLayer = kem ? 'on' : 'off';
+		assert.equal(await page.locator('.direct-dm__facts dd[data-pq]').getAttribute('data-pq'), pqLayer, `the ML-KEM layer is ${pqLayer} when the engine ${kem ? 'has' : 'lacks'} ML-KEM`);
 		assert.equal(await factValue(page, 'Route').innerText(), 'Direct (peer-to-peer)');
 	}
 	assert.equal(await factValue(alicePage, 'Your device').innerText(), await factValue(bobPage, 'Their device').innerText(), 'Alice\'s fingerprint is what Bob sees');
@@ -317,7 +325,7 @@ try {
 	await bobPage.getByRole('button', { name: 'Close dialog' }).click();
 	await bobPage.locator('.direct-dm').waitFor({ state: 'detached' });
 
-	console.log(`PASS: direct DM with the server down: notice, tampered code refused, codes swapped in the UI, ML-KEM layer on, messages both ways, fingerprints match, nothing stored, history unchanged after restart, peer-left notice. Artifacts: ${scratch}`);
+	console.log(`PASS: direct DM with the server down: notice, tampered code refused, codes swapped in the UI, ML-KEM layer ${pqLayer}, messages both ways, fingerprints match, nothing stored, history unchanged after restart, peer-left notice. Artifacts: ${scratch}`);
 } finally {
 	for (const socket of sockets) socket.close();
 	await browser?.close();

@@ -157,6 +157,14 @@ jobs:
         working-directory: frontend
         run: xvfb-run -a node scripts/direct-dm-server-down-smoke.mjs
 
+      # The same pairing as an engine without ML-KEM runs it: plain frames over DTLS. A channel
+      # that arrives already open used to be handled twice there, and the chat never opened.
+      - name: Direct DM while the server is down, without ML-KEM
+        working-directory: frontend
+        env:
+          WABI_DIRECT_DM_NO_KEM: '1'
+        run: xvfb-run -a node scripts/direct-dm-server-down-smoke.mjs
+
       # 40 encrypted messages over a slow link: no raw envelope ever on screen, a fixed handful
       # of status requests (not one per message), and failed background checks stay quiet.
       - name: Encrypted DM opens fast without raw envelopes or nagging
