@@ -447,7 +447,7 @@ Sizes 20 / 24 / 28 / 32 / 36 / 88. Fill `--disc`, initial `--on`. ≥28px: one i
 | Workspace | Row A |
 |---|---|
 | Chat / Threads / Wiki / Gallery | `#` (`--w-sig`, serif 400) + channel name `--w-t-title`; topic `--w-t-small` `--w-mute`, one line with ellipsis, a button that opens "About this channel"; actions: search, pinned, ⋯ |
-| DM / group | Avatar 28 + name `--w-t-title` + seal chip with the privacy state; actions: call, video, ⋯ |
+| DM / group | Avatar 28 + name `--w-t-title`; seal chip with the privacy state only while the composer and its colophon are not shown (sending paused), so the state is said once per screen (§2 rule 8); actions: call, video, ⋯ |
 | My Planner | "My Planner" + tag "Only you · this device" (or "Synced to server") + "Saved 09:41" `--w-t-micro`; actions: view seg (Calendar · Board · Journal · Projects), split "New task ▾", ⋯ |
 | Calls | "Calls" + `--w-t-micro` "3 rooms · mic in Studio lounge"; actions: Mic, Sound, Record (one control, §8.5), "Leave all" danger sm, ⋯ (Connection details) |
 | Notes / Files / Activity / Project | Name `--w-t-title` + one scope tag; one primary action at most |

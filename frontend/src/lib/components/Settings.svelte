@@ -20,6 +20,7 @@
 		type PrivacyState
 	} from '$lib/privacy/privacyState';
 	import { privateMediaToGallery, setPrivateMediaToGallery } from '$lib/privacy/privateMediaToGallery';
+	import { dmAutoUpdateKeys, dmReadableByDefault, setDmAutoUpdateKeys, setDmReadableByDefault } from '$lib/dm/dmSendPreferences';
 	import Switch from './ui/Switch.svelte';
 	import BaseModal from './BaseModal.svelte';
 	import Icon from './ui/Icon.svelte';
@@ -37,6 +38,7 @@
 	import NotificationsSettingsTab from './settings/NotificationsSettingsTab.svelte';
 	import ProfileSettingsTab from './settings/ProfileSettingsTab.svelte';
 	import ServerSettingsTab from './settings/ServerSettingsTab.svelte';
+	import EncryptionDevicesCard from './settings/EncryptionDevicesCard.svelte';
 	import SettingsSearch from './settings/SettingsSearch.svelte';
 	import {
 		FOOT_PAGE,
@@ -525,6 +527,30 @@
 							</div>
 						</div>
 					</section>
+					<section class="settings-block" aria-labelledby="privacy-dm-sending">
+						<h3 class="settings-block__title" id="privacy-dm-sending">Sending in DMs and groups</h3>
+						<div class="w-srows">
+							<div class="w-srow">
+								<div class="w-srow__text">
+									<p class="w-srow__label" id="privacy-auto-keys-label">Update encryption keys automatically</p>
+									<p class="w-srow__hint" id="privacy-auto-keys-hint">When someone's devices change, a conversation with experimental encryption needs a new key. On: Wabi accepts the devices the server lists and updates the key without asking. Off: sending pauses until you choose "Trust devices and update keys".</p>
+								</div>
+								<div class="w-srow__control">
+									<Switch labelledby="privacy-auto-keys-label" describedby="privacy-auto-keys-hint" checked={$dmAutoUpdateKeys} onchange={setDmAutoUpdateKeys} />
+								</div>
+							</div>
+							<div class="w-srow">
+								<div class="w-srow__text">
+									<p class="w-srow__label" id="privacy-readable-default-label">Start new conversations server-readable</p>
+									<p class="w-srow__hint" id="privacy-readable-default-hint">On: a new DM or group does not wait for encryption. Your messages there are sent server-readable, so the server operator can read them, and the conversation says "Server-readable by choice". Other members choose for themselves. Conversations that already use experimental encryption are not changed.</p>
+								</div>
+								<div class="w-srow__control">
+									<Switch labelledby="privacy-readable-default-label" describedby="privacy-readable-default-hint" checked={$dmReadableByDefault} onchange={setDmReadableByDefault} />
+								</div>
+							</div>
+						</div>
+					</section>
+					<EncryptionDevicesCard />
 					<ServerSettingsTab />
 				{:else if activeSettingsTab === 'games'}
 					<GamesSettingsEntry />

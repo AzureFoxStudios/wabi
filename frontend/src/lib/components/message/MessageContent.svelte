@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { unreadableDetail } from '$lib/e2eeUnreadable';
 	import { parseMessage } from '$lib/markdown';
 	import { _ } from '$lib/i18n';
 	import type { Channel, FileAttachment, Message } from '$lib/socket';
@@ -29,6 +30,7 @@
 
 	export let message: Message;
 	export let messageText: string;
+	let unreadableOpen = false;
 	export let albumAnnouncementUploadName: string | null;
 	export let translatedText: string | undefined;
 	export let translationLoading: boolean;
@@ -163,7 +165,14 @@
 			{/each}
 		</div>
 	{/if}
-	{#if isLocalDirectionsMessage(message)}
+	{#if message.e2eeUnreadable}
+		<p class="unreadable-row">
+			<span>{messageText}</span>
+			<button type="button" class="unreadable-row__more" aria-expanded={unreadableOpen}
+				on:click|stopPropagation={() => (unreadableOpen = !unreadableOpen)}>{unreadableOpen ? 'See less' : 'See more'}</button>
+		</p>
+		{#if unreadableOpen}<p class="unreadable-row__detail">{unreadableDetail(message.e2eeUnreadable)}</p>{/if}
+	{:else if isLocalDirectionsMessage(message)}
 		{@const directions = getDirectionsMeta(message)}
 		{#if directions}
 			<div class="directions-card">
@@ -453,6 +462,11 @@
 
 	<SteamJoinButton {messageText} />
 	<style>
+	.unreadable-row { margin: 0; color: var(--w-mute); }
+	.unreadable-row__more { margin-inline-start: var(--space-2, 8px); padding: 0; border: 0; background: none; color: var(--w-accent); font: inherit; cursor: pointer; text-decoration: underline; }
+	.unreadable-row__more:focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; }
+	.unreadable-row__detail { margin: var(--space-1, 4px) 0 0; color: var(--w-mute); max-width: 60ch; }
+
 		.chat-citation-list { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-bottom: var(--space-1); }
 	</style>
 </div>

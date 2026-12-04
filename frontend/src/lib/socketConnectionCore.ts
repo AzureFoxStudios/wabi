@@ -27,6 +27,7 @@ import { applyServerRoleUpdate, parseServerRoleUpdate } from './serverRoleUpdate
 import { isCurrentUserProfile } from './profileIdentity';
 import { messageDeliveries, parseMessageAcceptance, parseMessageFailure, isOwnMessage, isSameMessageIdentity } from './messageDelivery';
 import type { Channel, Message, User } from './socket-types';
+import { keepE2eeRead } from './e2eeEnvelope';
 import { channels, currentChannel, joinChannel, descendantIds, _updatePinnedChannels, readLastChannel, persistLastChannel } from './channelStore';
 import { channelAccessPolicyVersion } from './channelAccessPolicyVersion';
 import { refreshRoleHolders } from './serverRoles';
@@ -68,7 +69,9 @@ function scopedMessageCorrelation(message: Message): Message {
 	return { ...message, clientMessageId: undefined, clientNonce: undefined };
 }
 
-function mergeMessageRow(candidate: Message, incoming: Message): Message {
+function mergeMessageRow(candidate: Message, received: Message): Message {
+	// The server sends the envelope every time; a message already read keeps its text.
+	const incoming = keepE2eeRead(candidate, received);
 	return {
 		...candidate,
 		...incoming,
@@ -965,10 +968,12 @@ export class SocketManager {
 					if (m.clientMessageId && serverClientIds.has(m.clientMessageId)) return false;
 					return true;
 				});
+				const held = new Map(previous.filter((m) => m.id).map((m) => [String(m.id), m]));
+				const readable = sanitized.map((m) => keepE2eeRead(held.get(String(m.id || '')), m));
 				const merged =
 					pendingLocal.length > 0
-						? dedupeMessagesKeepOrder([...sanitized, ...pendingLocal])
-						: sanitized;
+						? dedupeMessagesKeepOrder([...readable, ...pendingLocal])
+						: readable;
 				return { ...state, [channelId]: merged };
 			});
 		});

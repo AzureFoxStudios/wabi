@@ -138,7 +138,7 @@ try {
 	const alicePage = await openApp(alice, group.channelId);
 	await alicePage.locator('.dm-conversation .dm-gate[data-gate="pending"]').waitFor({ state: 'visible' });
 	const bobPage = await openApp(bob, group.channelId);
-	for (const page of [alicePage, bobPage]) await page.locator('.dm-conversation .dm-header-seal[data-state="experimental-encryption"]').waitFor({ state: 'visible', timeout: 30000 });
+	for (const page of [alicePage, bobPage]) await page.locator('.dm-conversation .privacy-badge[data-state="experimental-encryption"]').waitFor({ state: 'visible', timeout: 30000 });
 	await alicePage.locator('.dm-conversation .composer__input').fill('group secret from Alice');
 	await alicePage.locator('.dm-conversation .composer__send').click();
 	await bobPage.locator('.dm-conversation').getByText('group secret from Alice').waitFor();
@@ -171,9 +171,9 @@ try {
 	const dm = await created;
 	assert.equal((await api(`/api/e2ee/channels/${dm.channelId}`, 'GET', null, alice.accessToken)).pendingDefault, true);
 	await openDmConversation(alicePage, dm.channelId);
-	await alicePage.locator('.dm-conversation .dm-header-seal[data-state="experimental-encryption"]').waitFor({ state: 'visible', timeout: 30000 });
+	await alicePage.locator('.dm-conversation .privacy-badge[data-state="experimental-encryption"]').waitFor({ state: 'visible', timeout: 30000 });
 	await openDmConversation(charliePage, dm.channelId);
-	await charliePage.locator('.dm-conversation .dm-header-seal[data-state="experimental-encryption"]').waitFor({ state: 'visible', timeout: 30000 });
+	await charliePage.locator('.dm-conversation .privacy-badge[data-state="experimental-encryption"]').waitFor({ state: 'visible', timeout: 30000 });
 	await charliePage.locator('.dm-conversation .composer__input').fill('DM secret from Charlie');
 	await charliePage.locator('.dm-conversation .composer__send').click();
 	await alicePage.locator('.dm-conversation').getByText('DM secret from Charlie').waitFor();
@@ -202,7 +202,7 @@ try {
 	const oldStatus = await api(`/api/e2ee/channels/${oldDm.channelId}`, 'GET', null, alice.accessToken);
 	assert.equal(oldStatus.pendingDefault, false, 'fixture is an existing server-readable room');
 	await openDmConversation(alicePage, oldDm.channelId);
-	await alicePage.locator('.dm-conversation .dm-header-seal[data-state="experimental-encryption"]').waitFor({ state: 'visible', timeout: 30000 });
+	await alicePage.locator('.dm-conversation .privacy-badge[data-state="experimental-encryption"]').waitFor({ state: 'visible', timeout: 30000 });
 	assert.equal((await api(`/api/e2ee/channels/${oldDm.channelId}`, 'GET', null, bob.accessToken)).enabled, true);
 
 	const lateCreated = event(aliceSocket, 'dm-created', (row) => row.otherUser?.id === `user-${david.user.id}`);
@@ -212,7 +212,7 @@ try {
 	await alicePage.locator('.dm-conversation .dm-gate[data-gate="pending"]').waitFor({ state: 'visible' });
 	assert.equal((await api(`/api/e2ee/channels/${lateDm.channelId}`, 'GET', null, alice.accessToken)).enabled, false);
 	await openApp(david, null);
-	await alicePage.locator('.dm-conversation .dm-header-seal[data-state="experimental-encryption"]').waitFor({ state: 'visible', timeout: 30000 });
+	await alicePage.locator('.dm-conversation .privacy-badge[data-state="experimental-encryption"]').waitFor({ state: 'visible', timeout: 30000 });
 	console.log('PASS: startup registers idle participants; new and existing conversations encrypt future messages; late participant setup enables a pending DM; two-account ciphertext exchange succeeds');
 } finally {
 	for (const socket of sockets) socket.disconnect();

@@ -143,7 +143,7 @@ try {
 
 	const alicePage = await openApp(alice);
 	const bobPage = await openApp(bob, true);
-	for (const page of [alicePage, bobPage]) await page.locator('.dm-conversation .dm-header-seal[data-state="experimental-encryption"]').waitFor({ state: 'visible', timeout: 45000 });
+	for (const page of [alicePage, bobPage]) await page.locator('.dm-conversation .privacy-badge[data-state="experimental-encryption"]').waitFor({ state: 'visible', timeout: 45000 });
 	await openSharedNotes(alicePage);
 	await openSharedNotes(bobPage);
 	await alicePage.getByRole('button', { name: 'New note' }).click();

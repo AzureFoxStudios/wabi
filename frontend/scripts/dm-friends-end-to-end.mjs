@@ -614,7 +614,7 @@ try {
 		await page.locator(`.dm-hub-conversation[data-dm-channel-id="${groupId}"]`).click();
 		await page.locator('.dm-conversation').waitFor({ state: 'visible' });
 	}
-	for (const page of [desktop, mobile]) await page.locator('.dm-conversation .dm-header-seal[data-state="experimental-encryption"]').waitFor({ state: 'visible', timeout: 30000 });
+	for (const page of [desktop, mobile]) await page.locator('.dm-conversation .privacy-badge[data-state="experimental-encryption"]').waitFor({ state: 'visible', timeout: 30000 });
 	await desktop.locator('.dm-conversation .composer__input').fill('one-layer group secret from Alice');
 	await desktop.locator('.dm-conversation .composer__send').click();
 	await mobile.locator('.dm-conversation').getByText('one-layer group secret from Alice').waitFor();
@@ -639,12 +639,12 @@ try {
 	const freshDm = await freshDmCreated;
 	assert.equal((await api(`/api/e2ee/channels/${freshDm.channelId}`, 'GET', null, alice.accessToken)).pendingDefault, true, 'fresh DM starts pending encryption');
 	const charliePage = await openApp(charlie, false, freshDm.channelId);
-	await charliePage.locator('.dm-conversation .dm-header-seal[data-state="experimental-encryption"]').waitFor({ state: 'visible', timeout: 30000 });
+	await charliePage.locator('.dm-conversation .privacy-badge[data-state="experimental-encryption"]').waitFor({ state: 'visible', timeout: 30000 });
 	await desktop.evaluate(async (id) => {
 		const { layoutStore } = await import('/src/lib/layoutStore.ts');
 		layoutStore.openCenterDm(id, null);
 	}, freshDm.channelId);
-	await desktop.locator('.dm-conversation .dm-header-seal[data-state="experimental-encryption"]').waitFor({ state: 'visible', timeout: 30000 });
+	await desktop.locator('.dm-conversation .privacy-badge[data-state="experimental-encryption"]').waitFor({ state: 'visible', timeout: 30000 });
 	await charliePage.locator('.dm-conversation .composer__input').fill('one-layer DM secret from Charlie');
 	await charliePage.locator('.dm-conversation .composer__send').click();
 	await desktop.locator('.dm-conversation').getByText('one-layer DM secret from Charlie').waitFor();

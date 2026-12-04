@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { displayTextForMessage } from '$lib/e2eeEnvelope';
 	import type { Message } from '$lib/socket';
 	import { _ } from '$lib/i18n';
 
@@ -29,7 +30,8 @@
 		</span>
 		<span class="reply-text">
 			{#if replyToMsg.text}
-				{replyToMsg.text.substring(0, 100)}{replyToMsg.text.length > 100 ? '...' : ''}
+				{@const replyText = displayTextForMessage(replyToMsg.text)}
+				{replyText.substring(0, 100)}{replyText.length > 100 ? '...' : ''}
 			{:else if replyToMsg.type === 'gif'}
 				GIF
 			{:else if replyToMsg.type === 'emoji'}

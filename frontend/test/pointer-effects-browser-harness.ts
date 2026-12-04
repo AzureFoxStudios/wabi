@@ -4,10 +4,14 @@ import MouseFeeler from '../src/lib/effects/MouseFeeler.svelte';
 import Harness from './pointer-effects-browser-harness.svelte';
 import * as config from '../src/lib/effects/mouseFeelerConfig';
 import * as library from '../src/lib/effects/localVisualEffects';
+import { initI18n } from '../src/lib/i18n';
 import '../src/styles/tokens.css';
 import '../src/styles/components/settings-core-part1.css';
 import '../src/styles/components/settings-core-part2.css';
 import '../src/styles/components/settings-controls.css';
+
+// The settings component reads its labels through i18n; the app sets the locale at boot.
+initI18n();
 
 // The application theme manager writes resolved tokens inline. tokens.css also
 // contains compatibility aliases, so reproduce that real initialization here.

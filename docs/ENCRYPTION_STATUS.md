@@ -51,13 +51,22 @@ The server refuses; it does not trust the client to behave. Each row names where
 
 All of the server tests run in CI on every pull request (`test` job). They use the real router and a real data directory, not mocks.
 
+## Member choices that affect sending
+
+Both are per device, in Settings › Privacy & security (`frontend/src/lib/dm/dmSendPreferences.ts`, tested in `dmSendPreferences.test.ts`):
+
+- **Update encryption keys automatically** (on by default). See the key-verification row below.
+- **Start new conversations server-readable** (off by default). The member's standing form of the per-sender server-readable choice: in a new, encryption-pending conversation it is made for them as the conversation opens. Other members still choose for themselves, the server rule is unchanged, and a conversation with encryption on is never touched (no downgrade).
+
+Each account's device keys can be listed, named and removed in the same place.
+
 ## Known gaps, with their state
 
 | Gap | State |
 |---|---|
 | If the registry file `e2ee_state.json` is lost or rolled back, readable sends reopen | Recorded on `main` by the test `known_gap_missing_registry_currently_readmits_plaintext`. Fix in review: PR 357 (a durable marker in WabiDB). Update this row when it merges. |
 | Attachments in encrypted messages: the server drops the file list (a naming mismatch between client and server), so what a recipient receives is unverified | Open. Next task after PR 357. |
-| No key verification; new devices are accepted without telling the user | Decided: ADR-0002 stage 1. Not built. |
+| No key verification; new devices are accepted without telling the user | Decided: ADR-0002 stage 1. Not built. Until then the client updates a conversation's key for the devices the server lists without asking (Settings › Privacy & security, "Update encryption keys automatically", on by default; off restores the "Trust devices and update keys" pause). The pause was a click, not a check: there is nothing yet to check a device against. Stage 1 replaces this with a real key-change warning. |
 | A new device cannot read old messages; losing every device loses history | By design for now. Decided: ADR-0002 §9, answers 3 and 5. |
 | One room key covers all messages until the next key change (no forward secrecy inside a key period) | Addressed by the move to MLS, ADR-0002 stage 2. |
 | Retention and deletion rules for ciphertext, keys and attachments are not defined | Open. Required before stage 3. |
