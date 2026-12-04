@@ -321,6 +321,24 @@ The owner answered the nine questions in their own words. Each entry gives the a
    - Plan for a paid outside review before any claim without "experimental". The label stays until then.
    - `docs/ENCRYPTION_STATUS.md` now records what "experimental" means here, what is enforced and tested, the reviews done so far, and what a review must contain to lift the label. AGENTS.md points to it.
 
+## 10. Owner decisions, 2026-12-03
+
+10. **Post-quantum protection.** The [encryption research of 2026-12-01](../research/2026-12-01-encryption-baseline-rsa-signal-matrix.md) recommended making a hybrid post-quantum ciphersuite a stated requirement of stage 2. The owner answered *"yes"*.
+    - Stage 2 uses an MLS ciphersuite that combines ML-KEM-768 with a classical key agreement (X25519 or P-256), where the client supports it. The candidates are in `draft-ietf-mls-pq-ciphersuites` or an X-Wing suite.
+    - The stage 2 library spike must check mls-rs's `post-quantum` feature in the desktop app and the terminal client. That feature sits on `aws-lc-rs/unstable`.
+    - In the browser, ML-KEM comes from WebCrypto where the engine has it. Today that means Chromium 158, and Firefox 157 behind a setting.
+    - What happens where a client cannot do ML-KEM must be decided and written down in stage 2: refuse, or fall back to classical with a visible label. That is not decided here.
+    - Until stage 2, today's design stays classical. The known-gaps table in `docs/ENCRYPTION_STATUS.md` says so.
+
+11. **Warnings.** *"The encryption just floods the screen and it's such a hassle with its nagging… I'm hoping next desktop push we can just have one closable warning."*
+    - This extends answer 7 to every encrypted conversation.
+    - Above a DM's composer, at most one notice shows at a time, and each one closes. Once closed, it stays closed for that conversation in this session.
+    - The privacy chip and the colophon stay: they are the truth labels of the design contract (§9.2), not warnings.
+    - A send gate stays when sending really is paused.
+    - A background check that fails while the conversation's status is known says nothing. Only a check the person asked for can report a failure.
+    - Raw envelopes never reach the screen.
+    - Send failures are explained in plain words, never as the raw error.
+
 ### Order of work after these decisions
 
 1. Finish stage 0: PR 357, then the attachment file-list fix.

@@ -1,0 +1,50 @@
+/**
+ * A failed encrypted send or edit says what happened in plain words. It never repeats the raw
+ * error, never says "E2EE", and never makes a claim the contract forbids (§9.2).
+ */
+import { expect, test } from 'bun:test';
+import { encryptionFailureText } from './e2eeSendFailure';
+
+// Every error e2ee.ts can throw on the send or edit path, word for word.
+const THROWN = [
+	'This client does not provide WebCrypto required for E2EE.',
+	'Sign in with a registered account to use E2EE.',
+	'E2EE requires a registered account.',
+	'This client cannot persist E2EE key material locally.',
+	'Your session expired. Sign in again before using E2EE.',
+	'Every participant must open an updated Wabi client before E2EE can start. Missing E2EE devices for user IDs: 4, 9',
+	'Encryption is pending. Wait for participants to prepare their devices, or explicitly choose server-readable messages.',
+	'Confirm server-readable messages on your own device before sending.',
+	'New or changed E2EE devices require verification before rekeying.',
+	'A previously known E2EE device changed identity keys. Wabi refused the change.',
+	'A new participant device needs verification before Wabi can rotate this room key.',
+	'Room-key signature verification failed. Wabi refused the key.',
+	'Invalid E2EE room key length.',
+	'E2EE request failed (429).'
+];
+
+test('no thrown message is ever shown as it is, and none says E2EE', () => {
+	for (const what of ['message', 'edit'] as const) {
+		for (const raw of [...THROWN, '', 'something unexpected']) {
+			const text = encryptionFailureText(new Error(raw), what);
+			expect(text).not.toContain('E2EE');
+			expect(text.toLowerCase()).not.toMatch(/end-to-end|operator-blind|\bsecure\b|verified/);
+			if (raw) expect(text).not.toContain(raw);
+			expect(text).toContain(what === 'message' ? 'Nothing was sent.' : 'The message was not changed.');
+		}
+	}
+});
+
+test('each cause gets its own plain sentence', () => {
+	const say = (raw: string) => encryptionFailureText(new Error(raw), 'message');
+	expect(say(THROWN[1])).toContain('registered account');
+	expect(say(THROWN[4])).toContain('Your session ended');
+	expect(say(THROWN[3])).toContain('can’t keep encryption keys');
+	expect(say(THROWN[5])).toContain('Some devices aren’t ready yet');
+	expect(say(THROWN[6])).toContain('Encryption pending');
+	expect(say(THROWN[7])).toContain('Confirm server-readable');
+	expect(say(THROWN[8])).toContain('A device in this conversation changed');
+	expect(say(THROWN[9])).toContain('A device in this conversation changed');
+	expect(say(THROWN[13])).toBe('This message couldn’t be sent with experimental encryption. Nothing was sent.');
+	expect(encryptionFailureText('not an error object', 'edit')).toBe('This edit couldn’t be saved with experimental encryption. The message was not changed.');
+});

@@ -407,6 +407,74 @@ export async function fingerprintDevice(device: Pick<E2eeDeviceBundle, 'encrypti
 	return [...digest.slice(0, 16)].map((b) => b.toString(16).padStart(2, '0')).join('').match(/.{1,4}/g)?.join(' ') || '';
 }
 
+// ---------------------------------------------------------------------------
+// Direct link (docs/plans/2026-12-01-direct-dm-when-server-down.md)
+//
+// Two devices that already pinned each other here set up a direct, unsaved chat while the
+// server is unreachable. These helpers only sign and check that chat's setup codes; they
+// never fetch, pin, create or replace keys.
+// ---------------------------------------------------------------------------
+
+/**
+ * Every direct-link signature covers this prefix and then the exact payload string. The
+ * other formats signed in this file start `wabi-e2ee-v1|` and `wabi-room-key-v1|`, so a
+ * direct-link signature can never pass as a message or room-key signature, or the reverse.
+ * The device key is deliberately not offered as a sign-anything helper.
+ */
+const DIRECT_LINK_DOMAIN = 'wabi-direct-link-v1|';
+
+export type DirectLinkVerdict = 'ok' | 'unknown-device' | 'bad-signature';
+
+function storedDeviceExists(): boolean {
+	return Boolean(safeLocalGet(deviceStorageKey()));
+}
+
+function pinnedDeviceKeys(userId: number, deviceId: string): { encryptionPublicKey: string; signingPublicKey: string } | null {
+	const raw = safeLocalGet(pinStorageKey(userId, deviceId));
+	if (!raw) return null;
+	try {
+		const value = JSON.parse(raw);
+		return typeof value?.encryptionPublicKey === 'string' && typeof value?.signingPublicKey === 'string' ? value : null;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * This account and this device's existing encryption identity, or null when the device never
+ * made one. It never creates an identity: a device that has not taken part in encrypted DMs
+ * has nothing the other side pinned, so it cannot vouch for a code.
+ */
+export async function directLinkLocalDevice(): Promise<{ userId: number; deviceId: string; fingerprint: string } | null> {
+	if (!storedDeviceExists()) return null;
+	const identity = await loadLocalIdentity();
+	return { userId: realm().userId, deviceId: identity.deviceId, fingerprint: await fingerprintDevice(identity) };
+}
+
+/** Sign one direct-link payload string with this device's existing signing key. */
+export async function signDirectLinkPayload(payload: string): Promise<string> {
+	if (!storedDeviceExists()) throw new Error('This device has no encryption identity.');
+	const identity = await loadLocalIdentity();
+	return sign(identity.signingPrivateKey, DIRECT_LINK_DOMAIN + payload);
+}
+
+/** Check a direct-link signature against the key this device pinned for that person's device. */
+export async function verifyDirectLinkPayload(userId: number, deviceId: string, payload: string, signature: string): Promise<DirectLinkVerdict> {
+	const device = pinnedDeviceKeys(userId, deviceId);
+	if (!device) return 'unknown-device';
+	try {
+		return await verify(device.signingPublicKey, DIRECT_LINK_DOMAIN + payload, signature) ? 'ok' : 'bad-signature';
+	} catch {
+		return 'bad-signature';
+	}
+}
+
+/** The fingerprint of a device this device pinned, for people to compare; null if never pinned. */
+export async function pinnedDeviceFingerprint(userId: number, deviceId: string): Promise<string | null> {
+	const device = pinnedDeviceKeys(userId, deviceId);
+	return device ? fingerprintDevice(device) : null;
+}
+
 async function pinDevice(device: E2eeDeviceBundle, allowNew: boolean): Promise<void> {
 	const key = pinStorageKey(device.userId, device.deviceId);
 	const raw = safeLocalGet(key);
@@ -481,40 +549,27 @@ export async function getE2eeRoomStatus(channelId: string, allowCached = true): 
 }
 
 /**
- * Room status for reading messages. A conversation's history arrives as many envelopes at once,
- * and each used to make its own request; they now share one, and its answer for a few seconds.
+ * One room-status request for reading messages (shared per conversation by hydrationRoomStatus).
  * A request that gets no answer in time falls back to this device's stored status, so a row is
  * never left waiting on the network forever. Sending and key changes do not use this: they ask
  * the server afresh.
  */
-const READ_STATUS_TTL_MS = 5_000;
 const READ_STATUS_TIMEOUT_MS = 12_000;
-const readStatus = new Map<string, { at: number; pending: Promise<E2eeRoomStatus> }>();
 
-function roomStatusForReading(channelId: string): Promise<E2eeRoomStatus> {
-	const key = `${e2eeClientRealmKey()}|${channelId}`;
-	const held = readStatus.get(key);
-	if (held && Date.now() - held.at < READ_STATUS_TTL_MS) return held.pending;
-	const pending = (async () => {
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		const late = new Promise<never>((_, reject) => {
-			timer = setTimeout(() => reject(new Error('Room status did not arrive in time.')), READ_STATUS_TIMEOUT_MS);
-		});
-		try {
-			return await Promise.race([getE2eeRoomStatus(channelId), late]);
-		} catch (error) {
-			const cached = cachedRoomStatus(channelId);
-			if (cached) return cached;
-			throw error;
-		} finally {
-			clearTimeout(timer);
-		}
-	})();
-	const entry = { at: Date.now(), pending };
-	readStatus.set(key, entry);
-	// A failure is not worth sharing past the callers already waiting on it.
-	pending.catch(() => { if (readStatus.get(key) === entry) readStatus.delete(key); });
-	return pending;
+async function roomStatusForReading(channelId: string): Promise<E2eeRoomStatus> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const late = new Promise<never>((_, reject) => {
+		timer = setTimeout(() => reject(new Error('Room status did not arrive in time.')), READ_STATUS_TIMEOUT_MS);
+	});
+	try {
+		return await Promise.race([getE2eeRoomStatus(channelId), late]);
+	} catch (error) {
+		const cached = cachedRoomStatus(channelId);
+		if (cached) return cached;
+		throw error;
+	} finally {
+		clearTimeout(timer);
+	}
 }
 
 function roomKeyCanonical(channelId: string, epoch: number, revision: string, envelope: Omit<WrappedRoomKey, 'signature'>): string {
@@ -764,6 +819,43 @@ function safeDecryptedOptions(options: Record<string, unknown>): Partial<Message
 	return out as Partial<Message>;
 }
 
+function pinnedSender(userId: number, deviceId: string, pinned: { encryptionPublicKey: string; signingPublicKey: string }): E2eeDeviceBundle {
+	return {
+		userId, deviceId, label: 'Previously verified device',
+		encryptionPublicKey: pinned.encryptionPublicKey, signingPublicKey: pinned.signingPublicKey,
+		createdAt: '', lastSeenAt: '', revokedAt: null,
+	};
+}
+
+/**
+ * Opening a conversation hydrates every loaded message at once. Asking the server for the room
+ * status once per message made 50 messages 50 requests, which the API rate limit (10/s, burst
+ * 20) and a remote connection turned into many seconds of raw envelopes on screen. One request
+ * per conversation is shared by every message that needs it, and reused briefly.
+ */
+const HYDRATION_STATUS_REUSE_MS = 15_000;
+type HydrationAnswer = { at: number; seq: number; status: Promise<E2eeRoomStatus> };
+const hydrationStatuses = new Map<string, HydrationAnswer>();
+let hydrationSeq = 0;
+
+/**
+ * The shared room status for hydrating messages in one conversation. With `newerThan`, a message
+ * that the shared answer could not serve (a device or key period it did not list yet) gets an
+ * answer started after that one: the first such message asks again, and every other message in
+ * the same burst shares that new request instead of making its own.
+ */
+function hydrationRoomStatus(channelId: string, newerThan?: number): HydrationAnswer {
+	const key = `${realm().key}|${channelId}`;
+	const now = Date.now();
+	const reuse = hydrationStatuses.get(key);
+	if (reuse && (newerThan === undefined ? now - reuse.at < HYDRATION_STATUS_REUSE_MS : reuse.seq > newerThan)) return reuse;
+	const answer: HydrationAnswer = { at: now, seq: ++hydrationSeq, status: roomStatusForReading(channelId) };
+	hydrationStatuses.set(key, answer);
+	// A failed request is not reused: the next message asks again.
+	answer.status.catch(() => { if (hydrationStatuses.get(key) === answer) hydrationStatuses.delete(key); });
+	return answer;
+}
+
 export async function prepareIncomingE2eeMessage(channelId: string, message: Message): Promise<E2eePreparedMessage> {
 	const raw = String(message.text || '');
 	// Without the envelope prefix this message is not ours to hydrate.
@@ -778,25 +870,34 @@ export async function prepareIncomingE2eeMessage(channelId: string, message: Mes
 		if (envelope.room !== channelId) throw new Error('Encrypted message room mismatch.');
 		const senderUserId = normalizeMessageUserId(message.userId);
 		if (!senderUserId) throw new Error('Encrypted message sender identity is missing.');
-		const status = await roomStatusForReading(channelId);
-		let sender = status.devices.find((device) => device.userId === senderUserId && device.deviceId === envelope.senderDeviceId);
-		if (!sender) {
-			const pinRaw = safeLocalGet(pinStorageKey(senderUserId, envelope.senderDeviceId));
-			if (!pinRaw) throw new Error('Sender device is not known to this E2EE conversation.');
-			const pin = JSON.parse(pinRaw);
-			sender = {
-				userId: senderUserId, deviceId: envelope.senderDeviceId, label: 'Previously verified device',
-				encryptionPublicKey: pin.encryptionPublicKey, signingPublicKey: pin.signingPublicKey,
-				createdAt: '', lastSeenAt: '', revokedAt: null,
-			};
+		// Local first. With the sender's device pinned and this epoch's room key cached, the
+		// message opens with no network at all. This is not a weaker check: when a pin exists,
+		// the server's copy of that device can only match it (pinDevice refuses a change), so the
+		// pinned key is the key either way. Only a missing pin or key needs the room status.
+		const pinned = pinnedDeviceKeys(senderUserId, envelope.senderDeviceId);
+		const cachedKey = pinned ? await cachedRoomKey(channelId, envelope.epoch) : null;
+		let status: E2eeRoomStatus | null = null;
+		let sender: E2eeDeviceBundle;
+		if (pinned && cachedKey) {
+			sender = pinnedSender(senderUserId, envelope.senderDeviceId, pinned);
+		} else {
+			// One status request per conversation serves every message opening at the same time.
+			// A device or key period newer than that answer asks once more, fresh.
+			const shared = hydrationRoomStatus(channelId);
+			status = await shared.status;
+			const findSender = (room: E2eeRoomStatus) => room.devices.find((device) => device.userId === senderUserId && device.deviceId === envelope.senderDeviceId);
+			if ((!findSender(status) && !pinned) || status.epoch < envelope.epoch) status = await hydrationRoomStatus(channelId, shared.seq).status;
+			const listed = findSender(status);
+			if (!listed && !pinned) throw new Error('Sender device is not known to this E2EE conversation.');
+			sender = listed ?? pinnedSender(senderUserId, envelope.senderDeviceId, pinned!);
+			await pinDevice(sender, true);
 		}
-		await pinDevice(sender, true);
 		const unsigned: Omit<E2eeMessageEnvelope, 'signature'> = { ...envelope } as any;
 		delete (unsigned as any).signature;
 		if (!await verify(sender.signingPublicKey, messageCanonical(unsigned), envelope.signature)) {
 			throw new Error('Encrypted message signature verification failed.');
 		}
-		const keyBytes = await currentRoomKey(channelId, envelope.epoch, status);
+		const keyBytes = cachedKey ?? await currentRoomKey(channelId, envelope.epoch, status ?? undefined);
 		const key = await requireCrypto().importKey('raw', keyBytes, { name: 'AES-GCM' }, false, ['decrypt']);
 		const clear = await requireCrypto().decrypt(
 			{

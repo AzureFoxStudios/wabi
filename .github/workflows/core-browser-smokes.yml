@@ -145,6 +145,24 @@ jobs:
         working-directory: frontend
         run: xvfb-run -a node scripts/dm-call-end-to-end.mjs
 
+      # Two accounts with different Call route settings: which route they agree on, the
+      # relay fallback when direct cannot connect, and that server-only opens no peer connection.
+      - name: 1:1 call route handshake (fake media, direct and relay)
+        working-directory: frontend
+        run: xvfb-run -a node scripts/dm-call-route-handshake-smoke.mjs
+
+      # Two accounts in an encrypted DM; the Authority is stopped and they swap signed codes to
+      # talk directly. Checks the ML-KEM layer, matching fingerprints and that nothing is stored.
+      - name: Direct DM while the server is down (signed codes, nothing saved)
+        working-directory: frontend
+        run: xvfb-run -a node scripts/direct-dm-server-down-smoke.mjs
+
+      # 40 encrypted messages over a slow link: no raw envelope ever on screen, a fixed handful
+      # of status requests (not one per message), and failed background checks stay quiet.
+      - name: Encrypted DM opens fast without raw envelopes or nagging
+        working-directory: frontend
+        run: xvfb-run -a node scripts/e2ee-dm-open-speed-smoke.mjs
+
       - name: Role reactions (set up from the message menu, press to get and give up a role)
         working-directory: frontend
         env:

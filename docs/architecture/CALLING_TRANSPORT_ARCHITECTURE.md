@@ -134,9 +134,13 @@ and limits. No call record/event encoding changed.
 
 ## Control, media, and persistence are different paths
 
-Wabi's default `auto` calling policy prefers the WabiDB-labelled relay with a
-P2P fallback; explicit P2P and optional LiveKit policies also exist. See
-`callingFallback.ts` and `callingTransport.ts` for policy and selection.
+For group calls and voice channels, Wabi's default `auto` calling policy prefers
+the WabiDB-labelled relay. Group calls keep a small-mesh P2P fallback; voice
+channels never use P2P (below). Explicit P2P and optional LiveKit policies also
+exist. See `callingFallback.ts` and `callingTransport.ts` for policy and
+selection. A 1:1 call is different: its two clients agree a route before either
+connects, and `auto` goes direct. See the
+[direct-call route handshake](#direct-call-route-handshake-2026-11-29).
 
 **Community voice channels never use direct P2P call media** (2026-11-13).
 Server mute, deafen and listen-only are enforced on the relay and SFU; they
@@ -157,6 +161,92 @@ live audio/video envelopes use authenticated Socket.IO rooms. The server
 maintains a bounded, ephemeral cache of initial Opus headers for late joiners.
 The event-sourced database remains responsible for persistent application
 state, not an append-only audio recording. Optional recording is separate.
+
+## Direct-call route handshake (2026-11-29)
+
+The Call route setting is stored per device. Until this handshake each side of a
+1:1 call read only its own setting, so an `auto` caller (relay) and a `p2p-only`
+callee ended up on different routes: the caller alone on the relay, the callee
+waiting for an offer, and a connected call with no sound. A two-browser check
+reproduced that on the previous code.
+
+A 1:1 call now agrees one plan first (`callRouteHandshake.ts`):
+
+1. `call-initiate` carries `routes`: the routes the caller's setting permits,
+   most preferred first.
+2. The answering client intersects that with its own list and returns `route`
+   (primary) and `fallback` on `call-answer`. The caller refuses a plan that
+   uses a route it did not offer.
+3. Both follow the plan. A side that leaves the direct route sends
+   `call-route-change`, and the other follows if the plan allows it.
+
+| Setting | Routes offered, in order |
+|---|---|
+| Automatic (`auto`) | direct (`p2p`), then this server (`wabidb`) |
+| Direct only (`p2p-only`) | direct |
+| Through this server only (`wabidb`) | this server |
+| Media server first (`sfu-preferred`) | this server, then direct (LiveKit has no 1:1 rooms) |
+| Any setting, in an engine without WebRTC | never direct |
+
+Agreement:
+
+- Both routes in common: direct first only when both lists start with direct,
+  otherwise this server first. The other route is the fallback.
+- One route in common: that route, with no fallback.
+- None in common (direct-only meets server-only): the call is refused when it
+  is answered and both people are told why. Nothing connects, because either
+  route would break one person's explicit choice.
+
+**Direct first, server fallback.** Each side allows 8 seconds for the peer
+connection to connect, and gives a connected call 5 seconds to recover from
+`disconnected`; `failed` falls back at once. The side that gives up closes its
+peer connection, tells the other, and joins the relay session named after the
+two accounts. A camera moves to the relay video lane. The call does not return
+to direct afterwards. A direct-only plan has no fallback: it shows a notice.
+
+**Server only.** By plan, or by this device's own setting when the other side
+sent no offer, no `RTCPeerConnection` is constructed for the 1:1 call. Direct
+call offers are not answered, a camera the relay cannot carry is turned off
+instead of moved to a direct connection, and screen share is refused unless the
+relay carries it.
+
+**What the Authority does.** It carries the words and nothing else. `routes`,
+`route`, `fallback` and `call-route-change` are checked against the two-word
+vocabulary; an invalid offer or plan is dropped whole, which leaves that call
+un-negotiated. `call-route-change` is relayed only between the two accounts of
+a live direct call. The Authority neither chooses nor enforces the route: relay
+admission and P2P signalling consent are unchanged.
+
+**What a direct call discloses.** WebRTC candidate exchange gives each client
+the other's network addresses. It happens only after the call is answered.
+"Through this server only" is the setting that avoids it, and that statement
+covers 1:1 calls only: in a group call a member's client may still answer a
+mesh or screen-share offer. This is about who learns a network address. It is
+not an encryption claim for either route.
+
+**Compatibility.** An older client or server sends no `routes` or `route`. The
+call is then un-negotiated and each side connects as it did before (for `auto`,
+relay first). Client and server should still ship together.
+
+**Verification.** `callRouteHandshake.test.ts` covers the agreement table and
+the fallback timing. The socket contract test
+`direct_call_route_handshake_carries_only_known_routes_between_the_two_callers`
+covers what the Authority forwards and to whom.
+`frontend/scripts/dm-call-route-handshake-smoke.mjs` places real calls between
+two headful Chromium accounts with fake media against a disposable Authority:
+Automatic with Automatic (direct, no relay session), Automatic with direct-only
+in both directions, Automatic with server-only in both directions (no peer
+connection constructed), direct-only with server-only (refused), a blocked
+direct path (both fall back, camera included), a direct call that loses its
+path (one side falls back, the other follows the notice), and a caller that
+sends no offer. It ran on one machine over loopback.
+
+Not verified: two real networks, NAT traversal, TURN, the Tauri apps, phones,
+audio quality, or an older client against this server.
+
+Not built: a server-first plan with a direct fallback still uses the earlier
+one-sided handling when the relay fails (the caller falls to an offer; a callee
+whose relay fails waits for one). Group calls are not negotiated.
 
 ## Microphone and screen sound
 

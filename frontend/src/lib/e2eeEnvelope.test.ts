@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import {
-	E2EE_READING_TEXT, displayTextForMessage, isE2eeObserved, keepE2eeRead, rememberE2eeRead
+	isE2eeObserved, keepE2eeRead, rememberE2eeRead
 } from './e2eeEnvelope';
 
 const envelope = 'wabi-e2ee-v1:{"v":1,"room":"dm-user-1-user-2"}';
@@ -30,10 +30,4 @@ test('the wire cannot claim a message was read', () => {
 	expect(keepE2eeRead(forged, serverCopy()).text).toBe(envelope);
 	// only an envelope can be remembered against
 	expect(keepE2eeRead(rememberE2eeRead({ id: 'm1' }, 'plain text', { text: 'x' }), { id: 'm1', text: 'plain text' }).text).toBe('plain text');
-});
-
-test('an envelope is never what a row displays', () => {
-	expect(displayTextForMessage(envelope)).toBe(E2EE_READING_TEXT);
-	expect(displayTextForMessage('hello')).toBe('hello');
-	expect(displayTextForMessage(undefined)).toBe('');
 });

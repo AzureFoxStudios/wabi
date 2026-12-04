@@ -7,6 +7,79 @@
 // The compat shim itself is a temporary layer and will be removed
 // once the last socketio file is migrated.
 
+// ---------------------------------------------------------------------------
+// Direct-call route handshake
+// ---------------------------------------------------------------------------
+//
+// The two clients of a 1:1 call agree whether its media goes directly between
+// their devices ("p2p") or through this server's relay ("wabidb"). The caller
+// offers the routes its settings permit, the answering client returns one plan,
+// and either side reports when it leaves the direct route. The Authority only
+// carries those words between the two accounts of a live direct call. It
+// forwards this fixed vocabulary, never client JSON, and it does not choose or
+// enforce the route: relay admission and P2P signalling consent are unchanged.
+
+/// One route word of the direct-call handshake.
+fn direct_call_route(value: &Value) -> Option<&'static str> {
+    match value.as_str()? {
+        "p2p" => Some("p2p"),
+        "wabidb" => Some("wabidb"),
+        _ => None,
+    }
+}
+
+/// A caller's ordered offer: one or two distinct known routes. Anything else is
+/// dropped, which leaves the call un-negotiated (the pre-handshake behaviour).
+fn direct_call_route_offer(value: Option<&Value>) -> Option<Vec<&'static str>> {
+    let list = value?.as_array()?;
+    if list.is_empty() || list.len() > 2 {
+        return None;
+    }
+    let mut routes = Vec::with_capacity(list.len());
+    for item in list {
+        let route = direct_call_route(item)?;
+        if routes.contains(&route) {
+            return None;
+        }
+        routes.push(route);
+    }
+    Some(routes)
+}
+
+/// The answering client's plan: a primary route and an optional, different
+/// fallback. An invalid fallback invalidates the whole plan rather than being
+/// silently narrowed, so the two sides cannot hold different plans.
+fn direct_call_route_plan(data: &Value) -> Option<(&'static str, Option<&'static str>)> {
+    let primary = direct_call_route(data.get("route")?)?;
+    let fallback = match data.get("fallback").filter(|value| !value.is_null()) {
+        Some(value) => Some(direct_call_route(value).filter(|route| *route != primary)?),
+        None => None,
+    };
+    Some((primary, fallback))
+}
+
+/// One side of a live direct call tells the other that it left the agreed
+/// route (direct could not connect, so it moved to the relay). Without this a
+/// one-sided fallback leaves the two clients on different routes in silence.
+#[allow(dead_code)]
+async fn on_call_route_change(socket: SocketRef, data: Value, state: SioState, io: SocketIo) {
+    if resolve_identity(&socket, &state).await.is_none() { return; }
+    let my_stable_id = get_my_stable_id(&socket, &state.app.config.jwt_secret);
+    let Some(target_id) = data.get("targetId").and_then(Value::as_str) else { return; };
+    let Some(route) = data.get("route").and_then(direct_call_route) else { return; };
+    // Only the two accounts of a live direct call may steer its route. The
+    // link is keyed by stable account IDs, so a channel or socket room named
+    // as the target never matches.
+    if !dm_link_exists(&my_stable_id, target_id) {
+        warn!("[sio] call-route-change denied: socket {} ({}) -> {}", socket.id, my_stable_id, target_id);
+        return;
+    }
+    let _ = io
+        .to(target_id.to_string())
+        .emit("call-route-change", &json!({ "senderId": my_stable_id, "route": route }))
+        .await;
+}
+
 #[allow(dead_code)]
 async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: SocketIo) {
     let rejoining = data.get("rejoin").and_then(Value::as_bool) == Some(true);
@@ -267,17 +340,15 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
                 my_username.clone(), my_stable_id.clone(),
             );
         }
-        let _ = io
-            .to(target_id)
-            .emit(
-                "call-incoming",
-                &json!({
-                    "userId": my_stable_id,
-                    "username": my_username,
-                    "isVideoCall": is_video_call
-                }),
-            )
-            .await;
+        let mut invite = json!({
+            "userId": my_stable_id,
+            "username": my_username,
+            "isVideoCall": is_video_call
+        });
+        if let Some(routes) = direct_call_route_offer(data.get("routes")) {
+            invite["routes"] = json!(routes);
+        }
+        let _ = io.to(target_id).emit("call-incoming", &invite).await;
     }
 }
 
@@ -390,17 +461,16 @@ async fn on_call_answer(socket: SocketRef, data: Value, state: SioState, io: Soc
         // SEC-3: the answer confirms the DM pair — keep the signaling link.
         dm_link_remember(&my_stable_id, &caller_id);
 
-        let _ = io
-            .to(caller_id)
-            .emit(
-                "call-accepted",
-                &json!({
-                    "userId": my_stable_id,
-                    "username": my_username,
-                    "isVideoCall": is_video_call
-                }),
-            )
-            .await;
+        let mut accepted = json!({
+            "userId": my_stable_id,
+            "username": my_username,
+            "isVideoCall": is_video_call
+        });
+        if let Some((route, fallback)) = direct_call_route_plan(&data) {
+            accepted["route"] = json!(route);
+            accepted["fallback"] = json!(fallback);
+        }
+        let _ = io.to(caller_id).emit("call-accepted", &accepted).await;
     }
 }
 

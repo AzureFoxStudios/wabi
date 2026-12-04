@@ -27,6 +27,7 @@
 	import { albumsHint, keepReasonFor } from '$lib/privacy/contentEgress';
 	import { isWabiServerMediaUrl, remoteAttachmentUrls } from '$lib/privacy/remoteMedia';
 	import { e2eeStatusRevision, roomContentKeepReason } from '$lib/dm/dmE2eeState';
+	import { isE2eeEnvelopeText } from '$lib/e2eeEnvelope';
 
 	export let message: Message;
 	export let messageText: string;
@@ -101,6 +102,8 @@
 	$: remoteAttachments = contentOnDevice ? remoteAttachmentUrls(message) : [];
 
 	$: albumAnnouncement = parseAlbumAnnouncement(message.text);
+	// Received but not decrypted yet (messageStore hydrates it in the background).
+	$: opening = isE2eeEnvelopeText(message.text);
 	// A deleted album must never show "Empty album" / "Add Media" — the empty
 	// state only applies while the album genuinely exists and has no files.
 	$: albumAnnouncementDeleted = albumAnnouncement
@@ -165,7 +168,14 @@
 			{/each}
 		</div>
 	{/if}
-	{#if message.e2eeUnreadable}
+	{#if opening}
+		<!-- Skeleton lines while the message decrypts (design contract §7.16): never the envelope. -->
+		<span class="message-opening" role="status" data-e2ee-opening="true">
+			<span class="sr-only">{$_('messages.opening_encrypted')}</span>
+			<span class="w-skel" aria-hidden="true"></span>
+			<span class="w-skel" aria-hidden="true"></span>
+		</span>
+	{:else if message.e2eeUnreadable}
 		<p class="unreadable-row">
 			<span>{messageText}</span>
 			<button type="button" class="unreadable-row__more" aria-expanded={unreadableOpen}
@@ -467,6 +477,19 @@
 	.unreadable-row__more:focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; }
 	.unreadable-row__detail { margin: var(--space-1, 4px) 0 0; color: var(--w-mute); max-width: 60ch; }
 
+	/* Two skeleton lines while a message decrypts; same rhythm as a short message. */
+	.message-opening {
+		display: grid;
+		gap: 6px;
+		max-width: 420px;
+		padding-block: 4px;
+	}
+	.message-opening .w-skel:nth-of-type(2) {
+		width: 86%;
+	}
+	.message-opening .w-skel:nth-of-type(3) {
+		width: 52%;
+	}
 		.chat-citation-list { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-bottom: var(--space-1); }
 	</style>
 </div>

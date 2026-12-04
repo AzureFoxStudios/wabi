@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { displayTextForMessage } from '$lib/e2eeEnvelope';
 	import type { Message } from '$lib/socket';
 	import { _ } from '$lib/i18n';
+	import { isE2eeEnvelopeText } from '$lib/e2eeEnvelope';
 
 	export let replyToMsg: Message;
 	export let onJumpToMessage: (messageId: string) => void;
@@ -29,9 +29,10 @@
 			{replyToMsg.user || $_('messages.unknown_user')}
 		</span>
 		<span class="reply-text">
-			{#if replyToMsg.text}
-				{@const replyText = displayTextForMessage(replyToMsg.text)}
-				{replyText.substring(0, 100)}{replyText.length > 100 ? '...' : ''}
+			{#if isE2eeEnvelopeText(replyToMsg.text)}
+				<span class="sr-only">{$_('messages.opening_encrypted')}</span>
+			{:else if replyToMsg.text}
+				{replyToMsg.text.substring(0, 100)}{replyToMsg.text.length > 100 ? '...' : ''}
 			{:else if replyToMsg.type === 'gif'}
 				GIF
 			{:else if replyToMsg.type === 'emoji'}
