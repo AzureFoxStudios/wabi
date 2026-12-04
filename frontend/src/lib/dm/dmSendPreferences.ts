@@ -13,7 +13,7 @@
  *   conversation is labelled "Server-readable by choice". Every other member still chooses for
  *   themselves, and a conversation that already has encryption on is never changed.
  */
-import { writable, type Writable } from 'svelte/store';
+import { get, writable, type Writable } from 'svelte/store';
 import type { E2eeRoomStatus } from '$lib/e2ee';
 
 function stored(key: string, fallback: boolean): { store: Writable<boolean>; set: (value: boolean) => void } {
@@ -38,6 +38,8 @@ const readable = stored('wabi.dm.readableByDefault', false);
 
 export const dmAutoUpdateKeys = autoKeys.store;
 export const setDmAutoUpdateKeys = autoKeys.set;
+/** For the send path, which is not a component. */
+export function autoUpdateKeysChosen(): boolean { return get(autoKeys.store); }
 export const dmReadableByDefault = readable.store;
 export const setDmReadableByDefault = readable.set;
 

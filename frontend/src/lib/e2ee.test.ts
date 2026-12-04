@@ -257,3 +257,36 @@ test('a conversation full of envelopes asks for the room status once, not once p
 	expect(requests).toBe(1);
 	for (const row of prepared) expect(row.text.startsWith(E2EE_MESSAGE_PREFIX)).toBe(false);
 });
+
+test('a device removed from the account registers again under a new identity', async () => {
+	const { renameThisE2eeDevice } = await import('./e2ee');
+	const original = (globalThis as any).fetch;
+	const posted: string[] = [];
+	let revoked = '';
+	(globalThis as any).fetch = async (url: string, init?: RequestInit) => {
+		if (!String(url).includes('/api/e2ee/devices')) return roomStatus();
+		const id = JSON.parse(String(init?.body)).deviceId as string;
+		posted.push(id);
+		return id === revoked
+			? new Response(JSON.stringify({ error: 'This device identity was revoked and cannot be silently restored.' }), { status: 409 })
+			: new Response('{}', { status: 200 });
+	};
+	try {
+		// another account, so no earlier registration in this file is remembered for it
+		token = jwt(77);
+		const key = `wabi:e2ee-device:v1:${SERVER}|77`;
+		const { ensureE2eeDeviceRegistered } = await import('./e2ee');
+		const before = (await ensureE2eeDeviceRegistered()).deviceId;
+		expect(JSON.parse(store.get(key)!).deviceId).toBe(before);
+		await renameThisE2eeDevice('Laptop');
+		revoked = before;
+		posted.length = 0;
+		await renameThisE2eeDevice('Laptop');
+		const after = JSON.parse(store.get(key)!);
+		expect(after.deviceId).not.toBe(before);
+		expect(after.label).toBe('Laptop');
+		expect(posted).toEqual([before, after.deviceId]);
+	} finally {
+		(globalThis as any).fetch = original;
+	}
+});

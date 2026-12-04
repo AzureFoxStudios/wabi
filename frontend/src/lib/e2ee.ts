@@ -9,6 +9,7 @@ import type { AttachmentEncryptionMeta } from '../../../packages/wabi-protocol/s
 
 import { E2EE_MESSAGE_PREFIX, markE2eeObserved, rememberE2eeRead } from './e2eeEnvelope';
 import { describeDevice } from './e2eeDevices';
+import { autoUpdateKeysChosen } from './dm/dmSendPreferences';
 export { E2EE_MESSAGE_PREFIX };
 const DEVICE_VERSION = 1;
 const FILE_CHUNK_SIZE = 1024 * 1024;
@@ -291,9 +292,8 @@ const deviceRegistrationInFlight = new Map<string, Promise<LocalIdentity>>();
 const deviceRegistrationSuccess = new Map<string, { identity: LocalIdentity; until: number }>();
 const DEVICE_REGISTRATION_TTL_MS = 30_000;
 
-async function registerCurrentDevice(): Promise<LocalIdentity> {
-	const identity = await loadLocalIdentity();
-	const response = await authorizedFetch('/api/e2ee/devices', {
+async function postDevice(identity: LocalIdentity): Promise<Response> {
+	return authorizedFetch('/api/e2ee/devices', {
 		method: 'POST',
 		body: JSON.stringify({
 			deviceId: identity.deviceId,
@@ -302,6 +302,23 @@ async function registerCurrentDevice(): Promise<LocalIdentity> {
 			signingPublicKey: identity.signingPublicKey,
 		})
 	});
+}
+
+async function registerCurrentDevice(): Promise<LocalIdentity> {
+	let identity = await loadLocalIdentity();
+	let response = await postDevice(identity);
+	if (response.status === 409) {
+		// The server will not take this identity back: it was removed from the account (from the
+		// device list, on this or another device), or its id is held with other keys. It never
+		// restores one silently, so this device starts over with a new identity under a new id.
+		// Room keys already cached here stay; new ones arrive at the next key update.
+		const previous = JSON.parse(safeLocalGet(deviceStorageKey()) || 'null') as StoredDeviceIdentity | null;
+		const fresh = await createIdentity();
+		if (previous?.label) fresh.label = previous.label;
+		safeLocalSet(deviceStorageKey(), JSON.stringify(fresh));
+		identity = await loadLocalIdentity();
+		response = await postDevice(identity);
+	}
 	await responseJson(response);
 	return identity;
 }
@@ -698,7 +715,10 @@ export async function encryptMessageForChannel(
 		if (status.serverReadableSelected && !status.serverReadableAllowedByMe) throw new Error('Confirm server-readable messages on your own device before sending.');
 		return null;
 	}
-	if (status.needsRekey) status = await rekeyE2eeRoom(channelId, false);
+	// The same standing choice the conversation view acts on (dm/dmSendPreferences.ts): a device
+	// that appeared since the view last looked must not fail the send when the member chose to
+	// have keys updated for the devices the server lists.
+	if (status.needsRekey) status = await rekeyE2eeRoom(channelId, autoUpdateKeysChosen());
 	const identity = await ensureE2eeDeviceRegistered();
 	const roomKeyBytes = await currentRoomKey(channelId, status.epoch, status);
 	const roomKey = await requireCrypto().importKey('raw', roomKeyBytes, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
@@ -847,7 +867,10 @@ export async function encryptAttachmentForChannel(
 		if (status.serverReadableSelected && !status.serverReadableAllowedByMe) throw new Error('Confirm server-readable messages before uploading a file.');
 		return null;
 	}
-	if (status.needsRekey) status = await rekeyE2eeRoom(channelId, false);
+	// The same standing choice the conversation view acts on (dm/dmSendPreferences.ts): a device
+	// that appeared since the view last looked must not fail the send when the member chose to
+	// have keys updated for the devices the server lists.
+	if (status.needsRekey) status = await rekeyE2eeRoom(channelId, autoUpdateKeysChosen());
 	const keyBytes = await currentRoomKey(channelId, status.epoch, status);
 	const key = await requireCrypto().importKey('raw', keyBytes, { name: 'AES-GCM' }, false, ['encrypt']);
 	const noncePrefix = crypto.getRandomValues(new Uint8Array(8));
