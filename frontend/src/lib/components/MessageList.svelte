@@ -32,7 +32,7 @@
 		isZipFile
 	} from './message/messageMediaUtils';
 	import {
-		getTranslatorSettings,
+		getTranslatorSettingsResolved,
 		requestTranslation,
 		type TranslatorSettings
 	} from './message/messageTranslator';
@@ -1400,7 +1400,7 @@
 	async function handleTranslate() {
 		if (!contextMenuMessage?.text?.trim()) return;
 		const targetMessage = contextMenuMessage;
-		const settings = getTranslatorSettings();
+		const settings = await getTranslatorSettingsResolved();
 		if (!settings.providerUrl) {
 			showToast(get(_)('msgl.translator_model'), 'warning');
 			contextMenuVisible = false;

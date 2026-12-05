@@ -13,6 +13,7 @@
 	import Icon from '../ui/Icon.svelte';
 	import Segmented from '../ui/Segmented.svelte';
 	import Switch from '../ui/Switch.svelte';
+	import CommunityTranslatorSettings from './CommunityTranslatorSettings.svelte';
 	import { guestSwitchAvailable, guestsAllowed, joinModeOf, needsEmailCheck, policyForJoinMode, type AuthPolicy, type JoinMode } from './adminJoinPolicy';
 	import { captureScope, request } from '$lib/workspaces/bridge';
 
@@ -240,6 +241,8 @@
 			<p class="admin-join__note" class:is-error={officeNote.error} role={officeNote.error ? 'alert' : 'status'}>{officeNote.text}</p>
 		{/if}
 	</section>
+
+	<CommunityTranslatorSettings />
 
 	<section class="settings-block admin-launcher" aria-labelledby="admin-launcher-title">
 		<h3 class="settings-block__title" id="admin-launcher-title">{$t('ast.overview')}</h3>

@@ -760,8 +760,64 @@ fn policy_default(key: &str) -> Value {
         "community_node_announcements" => {
             serde_json::to_value(CommunityNodeAnnouncementsPolicy::default()).unwrap()
         }
+        "translator_assist" => json!({ "communityTranslatorUrl": "", "label": "" }),
         _ => json!({}),
     }
+}
+
+/// Validate the Translator Assist community endpoint policy and return its
+/// normalized form. The server only advertises this URL to members; it never
+/// fetches or proxies it (translation stays client-direct, so no SSRF surface).
+pub(crate) fn normalize_translator_assist_policy(config: &Value) -> Result<Value, &'static str> {
+    let obj = config.as_object().ok_or("Invalid translator policy")?;
+    for key in obj.keys() {
+        if key != "communityTranslatorUrl" && key != "label" {
+            return Err("Unknown translator policy field");
+        }
+    }
+    let url = match obj.get("communityTranslatorUrl") {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(value)) => value.trim().to_string(),
+        Some(_) => return Err("communityTranslatorUrl must be a string"),
+    };
+    if !url.is_empty() {
+        if url.len() > 2048 {
+            return Err("Community translator URL is too long");
+        }
+        let uri = url
+            .parse::<axum::http::Uri>()
+            .map_err(|_| "Community translator URL must be a full https URL")?;
+        let host_ok = uri.host().is_some_and(|host| !host.is_empty());
+        let has_userinfo = uri.authority().is_some_and(|a| a.as_str().contains('@'));
+        if uri.scheme_str() != Some("https") || !host_ok || has_userinfo || url.contains('#') {
+            return Err("Community translator URL must be a full https URL");
+        }
+    }
+    let label = match obj.get("label") {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(value)) => value.trim().to_string(),
+        Some(_) => return Err("label must be a string"),
+    };
+    if label.chars().count() > 60 || label.chars().any(char::is_control) {
+        return Err("Translator label must be at most 60 characters");
+    }
+    Ok(json!({ "communityTranslatorUrl": url, "label": label }))
+}
+
+/// Member-visible, read-only Translator Assist configuration. Requires an
+/// authenticated member; the server never contacts the advertised endpoint.
+pub async fn member_translator_config(
+    _auth: AuthUser,
+    State(state): State<Arc<AppState>>,
+) -> Response {
+    let store = PolicyStore::load(PathBuf::from(&state.config.data_dir).join("admin_policies.json"));
+    let config = match store.get("translator_assist") {
+        Ok(value) => value.unwrap_or_else(|| policy_default("translator_assist")),
+        Err(error) => return policy_unavailable(&error),
+    };
+    let config = normalize_translator_assist_policy(&config)
+        .unwrap_or_else(|_| policy_default("translator_assist"));
+    Json(config).into_response()
 }
 
 fn is_valid_policy_key(key: &str) -> bool {
@@ -775,6 +831,7 @@ fn is_valid_policy_key(key: &str) -> bool {
             | "download_limits"
             | "community_node_access"
             | "community_node_announcements"
+            | "translator_assist"
     )
 }
 
@@ -1244,6 +1301,12 @@ async fn save_policy(
             }
         }
     }
+    if key == "translator_assist" {
+        merged = match normalize_translator_assist_policy(&merged) {
+            Ok(value) => value,
+            Err(message) => return json_error(StatusCode::BAD_REQUEST, message),
+        };
+    }
     if key == "auth_policy" {
         let policy = match serde_json::from_value::<AuthPolicy>(merged.clone()) {
             Ok(policy) => policy,
@@ -1513,6 +1576,47 @@ fn process_memory_bytes() -> Option<u64> {
     #[cfg(not(target_os = "linux"))]
     {
         None
+    }
+}
+
+#[cfg(test)]
+mod translator_policy_tests {
+    use super::normalize_translator_assist_policy;
+    use serde_json::json;
+
+    #[test]
+    fn accepts_empty_and_https_urls() {
+        let empty = normalize_translator_assist_policy(&json!({})).unwrap();
+        assert_eq!(empty["communityTranslatorUrl"], "");
+        let ok = normalize_translator_assist_policy(&json!({
+            "communityTranslatorUrl": " https://translate.example.com/translate ",
+            "label": "Example"
+        }))
+        .unwrap();
+        assert_eq!(ok["communityTranslatorUrl"], "https://translate.example.com/translate");
+        assert_eq!(ok["label"], "Example");
+    }
+
+    #[test]
+    fn rejects_non_https_hostless_userinfo_and_long_labels() {
+        for url in [
+            "http://translate.example.com/translate",
+            "https:///translate",
+            "/translate",
+            "translate.example.com",
+            "https://user:pw@translate.example.com/translate",
+            "https://translate.example.com/translate#x",
+            "javascript:alert(1)",
+        ] {
+            assert!(
+                normalize_translator_assist_policy(&json!({ "communityTranslatorUrl": url })).is_err(),
+                "{url}"
+            );
+        }
+        assert!(normalize_translator_assist_policy(&json!({ "communityTranslatorUrl": 5 })).is_err());
+        assert!(normalize_translator_assist_policy(&json!({ "label": "x".repeat(61) })).is_err());
+        assert!(normalize_translator_assist_policy(&json!({ "label": "x".repeat(60) })).is_ok());
+        assert!(normalize_translator_assist_policy(&json!({ "extra": true })).is_err());
     }
 }
 

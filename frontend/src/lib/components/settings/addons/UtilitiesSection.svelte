@@ -1,13 +1,19 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import { get } from 'svelte/store';
+	import { onMount } from 'svelte';
 	import { emojis } from '$lib/socket';
 	import { chatAliasesStore, chatFilterStore, customQuoteSettingsStore, addChatAlias, removeChatAlias, resetCustomQuoteTemplate, setChatFilterSettings, setCustomQuoteTemplate, updateChatAlias, type ChatAliasEntry, type ChatFilterMode } from '$lib/chatEnhancements';
 	import {
+		AUTO_TARGET_LANG,
+		ensureCommunityTranslatorConfig,
+		getCachedCommunityTranslator,
 		getTranslatorSettings,
 		probeTranslatorProvider,
-		resolveTranslatorProviderUrl,
 		saveTranslatorSettings,
+		TRANSLATOR_SETTINGS_CHANGED_EVENT,
+		type CommunityTranslatorConfig,
+		type ResolvedTranslatorModelId,
 		type TranslatorMode,
 		type TranslatorModelId
 	} from '$lib/components/message/messageTranslator';
@@ -21,32 +27,84 @@
 
 	const SECTION = ADDON_SECTION_LABELS.utilities;
 
-	const TRANSLATOR_MODEL_OPTIONS: Array<{ id: TranslatorModelId; label: string }> = [
-		{ id: 'libretranslate-local', label: $_('utilities.libre_local') },
-		{ id: 'libretranslate-self-hosted', label: $_('utilities.libre_self') }
-	];
 	const LOCAL_TRANSLATOR_DOCKER_COMMAND =
 		'docker run -d --name wabi-translate --restart unless-stopped -p 127.0.0.1:5000:5000 libretranslate/libretranslate:latest';
+	const TARGET_LANGUAGE_CODES = ['en', 'th', 'es', 'fr', 'de', 'it', 'pt', 'ru', 'ja', 'ko', 'zh-Hans', 'zh-Hant', 'vi', 'id', 'ms', 'hi', 'ar'];
+	const MAX_LISTED_LANGUAGES = 8;
 
 	let translatorMode: TranslatorMode = 'off';
-	let translatorModel: TranslatorModelId = 'libretranslate-local';
-	let translatorProviderUrl = resolveTranslatorProviderUrl('libretranslate-local');
-	let translatorTargetLang = 'en';
-	let translatorUnderstoodLanguages = 'en';
+	let translatorModel: TranslatorModelId = 'auto';
+	let translatorResolvedModel: ResolvedTranslatorModelId = 'libretranslate-local';
+	let translatorSelfHostedUrl = '';
+	let translatorProviderUrl = '';
+	let translatorTargetChoice = AUTO_TARGET_LANG;
+	let translatorEffectiveTarget = 'en';
+	let translatorUnderstoodLanguages = '';
 	let translatorSettingsSavedAt = '';
 	let translatorProbeState: 'idle' | 'checking' | 'ok' | 'error' = 'idle';
 	let translatorProbeMessage = '';
+	let translatorProbeLanguages: string[] = [];
+	let translatorTargetSupported = true;
+	let communityTranslator: CommunityTranslatorConfig | null = getCachedCommunityTranslator();
 	let chatAliasTriggerDraft = '';
 	let chatAliasReplacementDraft = '';
 	let quoteTemplateDraft = '';
+
+	function languageName(code: string): string {
+		try {
+			const names = new Intl.DisplayNames([document.documentElement.lang || 'en'], { type: 'language' });
+			return names.of(code) || code;
+		} catch {
+			return code;
+		}
+	}
+
+	function hostOf(url: string): string {
+		try {
+			return new URL(url).host;
+		} catch {
+			return url;
+		}
+	}
+
+	$: communityName = communityTranslator?.label || (communityTranslator ? hostOf(communityTranslator.url) : '');
+	$: translatorModelOptions = [
+		{ value: 'auto', label: $_('utilities.provider_auto') },
+		...(communityTranslator || translatorModel === 'community'
+			? [{ value: 'community', label: $_('utilities.provider_community') }]
+			: []),
+		{ value: 'libretranslate-local', label: $_('utilities.libre_local') },
+		{ value: 'libretranslate-self-hosted', label: $_('utilities.libre_self') }
+	];
+	$: translatorTargetOptions = [
+		{ value: AUTO_TARGET_LANG, label: $_('utilities.target_auto', { values: { language: languageName(translatorEffectiveTarget) } }) },
+		...[...new Set([...TARGET_LANGUAGE_CODES, ...(translatorTargetChoice === AUTO_TARGET_LANG ? [] : [translatorTargetChoice])])].map((code) => ({
+			value: code,
+			label: `${languageName(code)} (${code})`
+		}))
+	];
+	$: translatorProviderName =
+		translatorResolvedModel === 'community'
+			? $_('utilities.status_community', { values: { name: communityName } })
+			: translatorResolvedModel === 'libretranslate-local'
+				? $_('utilities.libre_local')
+				: $_('utilities.libre_self');
+	$: translatorListedLanguages = translatorProbeLanguages.slice(0, MAX_LISTED_LANGUAGES).map(languageName).join(', ') +
+		(translatorProbeLanguages.length > MAX_LISTED_LANGUAGES
+			? ' ' + $_('utilities.more_languages', { values: { count: translatorProbeLanguages.length - MAX_LISTED_LANGUAGES } })
+			: '');
 
 	function loadTranslatorAddonSettings(): void {
 		const settings = getTranslatorSettings();
 		translatorMode = settings.mode;
 		translatorModel = settings.model;
+		translatorResolvedModel = settings.resolvedModel ?? 'libretranslate-local';
 		translatorProviderUrl = settings.providerUrl;
-		translatorTargetLang = settings.targetLang;
-		translatorUnderstoodLanguages = settings.understoodLanguages.join(', ');
+		translatorSelfHostedUrl = settings.selfHostedUrl ?? '';
+		translatorTargetChoice = settings.targetLangChoice ?? settings.targetLang;
+		translatorEffectiveTarget = settings.targetLang;
+		translatorUnderstoodLanguages = (settings.understoodLanguagesChoice ?? settings.understoodLanguages).join(', ');
+		communityTranslator = getCachedCommunityTranslator();
 	}
 	loadTranslatorAddonSettings();
 
@@ -55,40 +113,44 @@
 			.split(',')
 			.map((value) => value.trim())
 			.filter(Boolean);
-		const providerUrl = translatorModel === 'libretranslate-local'
-			? resolveTranslatorProviderUrl('libretranslate-local')
-			: translatorProviderUrl.trim();
+		const current = getTranslatorSettings();
 		saveTranslatorSettings({
+			...current,
 			mode: translatorMode,
 			model: translatorModel,
-			providerUrl,
-			sourceLang: 'auto',
-			targetLang: translatorTargetLang.trim() || 'en',
+			providerUrl: translatorSelfHostedUrl.trim(),
+			selfHostedUrl: translatorSelfHostedUrl.trim(),
+			targetLang: translatorTargetChoice,
+			targetLangChoice: translatorTargetChoice,
 			understoodLanguages,
+			understoodLanguagesChoice: understoodLanguages,
 			useProxy: false
 		});
-		translatorProviderUrl = getTranslatorSettings().providerUrl;
+		loadTranslatorAddonSettings();
 		translatorSettingsSavedAt = new Date().toLocaleTimeString();
-		translatorProbeState = 'idle';
-		translatorProbeMessage = '';
 	}
 
 	function handleTranslatorModelChange(): void {
-		if (translatorModel === 'libretranslate-local') {
-			translatorProviderUrl = resolveTranslatorProviderUrl('libretranslate-local');
-		} else if (translatorProviderUrl === resolveTranslatorProviderUrl('libretranslate-local')) {
-			translatorProviderUrl = '';
-		}
 		saveTranslatorAddonSettings();
+		void checkTranslatorProvider();
 	}
 
+	// Only runs while this settings page is open (or when the member asks), so an
+	// Off addon makes no background requests.
 	async function checkTranslatorProvider(): Promise<void> {
-		saveTranslatorAddonSettings();
 		translatorProbeState = 'checking';
 		translatorProbeMessage = $_('utilities.checking_translator');
+		translatorProbeLanguages = [];
 		const result = await probeTranslatorProvider(getTranslatorSettings());
+		loadTranslatorAddonSettings();
 		translatorProbeState = result.ok ? 'ok' : 'error';
-		translatorProbeMessage = result.message;
+		translatorProbeLanguages = result.languages ?? [];
+		translatorTargetSupported = result.targetSupported !== false;
+		translatorProbeMessage = result.ok
+			? translatorTargetSupported
+				? ''
+				: $_('utilities.status_unsupported', { values: { language: languageName(translatorEffectiveTarget) } })
+			: result.message;
 	}
 
 	async function copyLocalTranslatorCommand(): Promise<void> {
@@ -106,6 +168,18 @@
 		translatorMode = translatorMode === 'off' ? 'on-demand' : 'off';
 		saveTranslatorAddonSettings();
 	}
+
+	onMount(() => {
+		const refresh = () => loadTranslatorAddonSettings();
+		window.addEventListener(TRANSLATOR_SETTINGS_CHANGED_EVENT, refresh);
+		if (localAddonControlMatches('translator_addon')) {
+			void ensureCommunityTranslatorConfig(true).then(() => {
+				loadTranslatorAddonSettings();
+				return checkTranslatorProvider();
+			});
+		}
+		return () => window.removeEventListener(TRANSLATOR_SETTINGS_CHANGED_EVENT, refresh);
+	});
 
 	function addChatAliasFromDraft(): void {
 		const trigger = chatAliasTriggerDraft.trim();
@@ -185,6 +259,19 @@
 		onToggle={toggleTranslatorAddon}
 	>
 		{#snippet preferences()}
+			<div class="addon-note" class:is-error={translatorProbeState === 'error' || !translatorTargetSupported} role="status">
+				{#if translatorProbeState === 'checking'}
+					{translatorProviderName}: {$_('utilities.checking')}
+				{:else if translatorProbeState === 'ok' && translatorProbeLanguages.length > 0}
+					{translatorProviderName}: {$_('utilities.status_online')} · {translatorListedLanguages}
+				{:else if translatorProbeState === 'ok'}
+					{translatorProviderName}: {$_('utilities.status_online')}
+				{:else if translatorProbeState === 'error'}
+					{translatorProviderName}: {$_('utilities.status_unreachable')}
+				{:else}
+					{translatorProviderName}
+				{/if}
+			</div>
 			<div class="addon-grid">
 				<div class="addon-field">
 					<span class="w-label">{$_('utilities.mode')}</span>
@@ -192,30 +279,44 @@
 				</div>
 				<div class="addon-field">
 					<span class="w-label">{$_('utilities.provider')}</span>
-					<Select ariaLabel={$_('utilities.provider')} options={TRANSLATOR_MODEL_OPTIONS.map((modelOption) => ({ value: String(modelOption.id), label: String(modelOption.label) }))} value={translatorModel} onchange={(value) => { translatorModel = value as TranslatorModelId; handleTranslatorModelChange(); }} />
+					<Select ariaLabel={$_('utilities.provider')} options={translatorModelOptions} value={translatorModel} onchange={(value) => { translatorModel = value as TranslatorModelId; handleTranslatorModelChange(); }} />
 				</div>
 				{#if translatorModel === 'libretranslate-self-hosted'}
 					<label class="addon-field">
 						<span class="w-label">{$_('utilities.endpoint')}</span>
 						<input class="w-field"
 							type="url"
-							bind:value={translatorProviderUrl}
+							bind:value={translatorSelfHostedUrl}
 							placeholder="https://translate.example.com/translate"
 							on:blur={saveTranslatorAddonSettings}
 						/>
 					</label>
 				{/if}
-				<label class="addon-field">
+				<div class="addon-field">
 					<span class="w-label">{$_('utilities.translate_into')}</span>
-					<input class="w-field" type="text" maxlength="16" bind:value={translatorTargetLang} placeholder="en" on:blur={saveTranslatorAddonSettings} />
-				</label>
+					<Select ariaLabel={$_('utilities.translate_into')} options={translatorTargetOptions} value={translatorTargetChoice} onchange={(value) => { translatorTargetChoice = String(value); saveTranslatorAddonSettings(); void checkTranslatorProvider(); }} />
+				</div>
 				<label class="addon-field">
 					<span class="w-label">{$_('utilities.understood')}</span>
 					<input class="w-field" type="text" maxlength="96" bind:value={translatorUnderstoodLanguages} placeholder="en, th" on:blur={saveTranslatorAddonSettings} />
 				</label>
 			</div>
 
-			{#if translatorModel === 'libretranslate-local'}
+			{#if translatorResolvedModel === 'community'}
+				<div class="addon-note">
+					{$_('utilities.community_note', { values: { name: communityName, host: hostOf(translatorProviderUrl) } })}
+				</div>
+				<div class="addon-actions">
+					<button class="w-btn w-btn--sm" type="button" on:click={checkTranslatorProvider} disabled={translatorProbeState === 'checking'}>
+						{translatorProbeState === 'checking' ? $_('utilities.checking') : $_('utilities.check_translator')}
+					</button>
+				</div>
+			{:else if translatorResolvedModel === 'libretranslate-local'}
+				{#if translatorModel === 'auto'}
+					<div class="addon-note">{$_('utilities.auto_no_community')}</div>
+				{:else if translatorModel === 'community'}
+					<div class="addon-note is-error">{$_('utilities.community_missing')}</div>
+				{/if}
 				<div class="addon-note">
 					{$_('utilities.local_a')} <code>127.0.0.1:5000</code>{$_('utilities.local_b')}
 				</div>

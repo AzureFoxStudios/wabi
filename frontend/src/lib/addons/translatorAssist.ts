@@ -8,15 +8,17 @@ import {
  * Translator Assist is intentionally frontend-only.
  *
  * Wabi ships no translation model and no cloud account/API dependency. The
- * addon talks directly to a translator selected by the user (localhost by
- * default, or an explicitly configured self-hosted LibreTranslate endpoint).
+ * addon talks directly to a translator selected by the user. "Auto" uses the
+ * community LibreTranslate endpoint this server advertises (if any), otherwise
+ * localhost; members may also pick an explicit self-hosted HTTPS endpoint. The
+ * server only advertises the URL; it never fetches or proxies translations.
  */
 export const translatorAssistAddon = {
 	id: 'translator-assist',
 	name: 'Translator Assist',
-	version: '0.2.0',
+	version: '0.3.0',
 	privacy: 'client-direct',
-	providers: ['libretranslate-local', 'libretranslate-self-hosted'] as const
+	providers: ['auto', 'community', 'libretranslate-local', 'libretranslate-self-hosted'] as const
 };
 
 export function getConfig(): TranslatorSettings {

@@ -1,5 +1,8 @@
 import {
+	ensureCommunityTranslatorConfig,
 	normalizeTranslatorLanguageCode,
+	translatorSupportsTarget,
+	withResolvedProvider,
 	sanitizeTranslatorProviderUrl,
 	type TranslationResult,
 	type TranslatorProbeResult,
@@ -26,12 +29,15 @@ export async function requestTranslationDetailed(
 	if (!input) throw new Error('Nothing to translate');
 	if (settings.mode === 'off') throw new Error('Translator Assist is disabled');
 
-	const providerUrl = sanitizeTranslatorProviderUrl(settings.providerUrl, settings.model);
+	settings = await resolveProvider(settings);
+	const providerUrl = effectiveProviderUrl(settings);
 	if (!providerUrl) {
 		throw new Error(
 			settings.model === 'libretranslate-self-hosted'
 				? 'Set a valid HTTPS LibreTranslate URL in Add-ons settings'
-				: 'Local LibreTranslate is not configured'
+				: settings.model === 'community'
+					? 'This server does not offer a community translator'
+					: 'Local LibreTranslate is not configured'
 		);
 	}
 
@@ -70,7 +76,8 @@ export async function requestLanguageDetection(
 ): Promise<string | undefined> {
 	const input = text.trim();
 	if (!input) return undefined;
-	const providerUrl = sanitizeTranslatorProviderUrl(settings.providerUrl, settings.model);
+	settings = await resolveProvider(settings);
+	const providerUrl = effectiveProviderUrl(settings);
 	if (!providerUrl) return undefined;
 	const detectUrl = resolveSiblingEndpoint(providerUrl, 'detect');
 	const response = await fetchWithTimeout(detectUrl, {
@@ -100,14 +107,17 @@ export async function requestLanguageDetection(
 export async function probeTranslatorProvider(
 	settings: TranslatorSettings
 ): Promise<TranslatorProbeResult> {
-	const providerUrl = sanitizeTranslatorProviderUrl(settings.providerUrl, settings.model);
+	settings = await resolveProvider(settings, true);
+	const providerUrl = effectiveProviderUrl(settings);
 	if (!providerUrl) {
 		return {
 			ok: false,
 			message:
 				settings.model === 'libretranslate-self-hosted'
 					? 'Enter a valid HTTPS LibreTranslate endpoint first.'
-					: 'Local translator URL is invalid.'
+					: settings.model === 'community'
+						? 'This server does not offer a community translator.'
+						: 'Local translator URL is invalid.'
 		};
 	}
 
@@ -131,8 +141,18 @@ export async function probeTranslatorProvider(
 					)
 					.filter(Boolean)
 			: [];
+		const target = normalizeTranslatorLanguageCode(settings.targetLang, 'en');
+		if (languages.length > 0 && !translatorSupportsTarget(languages, target)) {
+			return {
+				ok: true,
+				message: `Translating into "${target}" is not supported by this translator.`,
+				languages,
+				targetSupported: false
+			};
+		}
 		return {
 			ok: true,
+			targetSupported: true,
 			message:
 				languages.length > 0
 					? `Translator ready — ${languages.length} language${languages.length === 1 ? '' : 's'} available.`
@@ -144,11 +164,34 @@ export async function probeTranslatorProvider(
 		return {
 			ok: false,
 			message:
-				settings.model === 'libretranslate-local'
+				(settings.resolvedModel ?? settings.model) === 'libretranslate-local'
 					? `No local LibreTranslate service answered at 127.0.0.1:5000 (${detail}).`
-					: `Could not reach the self-hosted translator (${detail}).`
+					: (settings.resolvedModel ?? settings.model) === 'community'
+						? `The community translator is unreachable from this device (${detail}).`
+						: `Could not reach the self-hosted translator (${detail}).`
 		};
 	}
+}
+
+/**
+ * Auto and community choices are resolved against the server-advertised config
+ * at use time. Only reached while translating or checking, i.e. never while the
+ * addon is off.
+ */
+async function resolveProvider(
+	settings: TranslatorSettings,
+	force = false
+): Promise<TranslatorSettings> {
+	if (settings.model !== 'auto' && settings.model !== 'community') return settings;
+	await ensureCommunityTranslatorConfig(force);
+	return withResolvedProvider(settings);
+}
+
+function effectiveProviderUrl(settings: TranslatorSettings): string {
+	if (settings.model === 'auto' || settings.model === 'community') {
+		return settings.providerUrl;
+	}
+	return sanitizeTranslatorProviderUrl(settings.providerUrl, settings.model);
 }
 
 export function clearTranslationCache(): void {

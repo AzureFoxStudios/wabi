@@ -10,11 +10,13 @@ import {
 } from './messageTranslator';
 
 describe('Translator Assist settings', () => {
-	test('new installs are off and point local mode at loopback', () => {
+	test('new installs are off, automatic, and fall back to loopback without a community translator', () => {
 		const settings = defaultTranslatorSettings();
 		expect(settings.mode).toBe('off');
-		expect(settings.model).toBe('libretranslate-local');
+		expect(settings.model).toBe('auto');
+		expect(settings.resolvedModel).toBe('libretranslate-local');
 		expect(settings.providerUrl).toBe('http://127.0.0.1:5000/translate');
+		expect(settings.targetLangChoice).toBe('auto');
 		expect(settings.useProxy).toBe(false);
 	});
 

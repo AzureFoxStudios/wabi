@@ -2351,7 +2351,15 @@
     "aria_username": "Allowed username (optional)",
     "username_placeholder": "Username (optional)",
     "add": "Add",
-    "save_access": "Save Access Policy"
+    "save_access": "Save Access Policy",
+    "translator_title": "Community translator",
+    "translator_help": "Optionally recommend a LibreTranslate endpoint to members. Their devices send the text they translate straight to it; this server never contacts or relays it. Leave empty to recommend none.",
+    "translator_url": "Translator URL (https)",
+    "translator_label": "Name shown to members (optional)",
+    "save_translator": "Save translator",
+    "saved_translator": "Community translator saved.",
+    "err_load_translator": "Could not load the community translator setting.",
+    "err_save_translator": "Could not save the community translator setting."
   },
   "lore_local": {
     "err_account_changed": "Account or server changed. Reopen Local changes.",
@@ -4719,7 +4727,18 @@
     "placeholders": "Placeholders:",
     "save_template": "Save template",
     "use_default": "Use the default",
-    "translator_label": "Translator"
+    "translator_label": "Translator",
+    "provider_auto": "Automatic (recommended)",
+    "provider_community": "Community translator (provided by this server)",
+    "target_auto": "Same as Wabi ({language})",
+    "status_community": "Community translator (provided by this server: {name})",
+    "status_online": "online",
+    "status_unreachable": "unreachable from this device",
+    "status_unsupported": "Translating into {language} is not supported by this translator. Choose another language under \"Translate into\".",
+    "more_languages": "and {count} more",
+    "community_note": "Messages you translate are sent straight from your device to {host}, the translator this server recommends ({name}). That service sees the text you translate. The Wabi server itself does not relay or read it.",
+    "auto_no_community": "This server does not recommend a community translator, so Automatic uses LibreTranslate on this device.",
+    "community_missing": "This server no longer offers a community translator. Choose Automatic or another provider."
   },
   "payment_sheet": {
     "new_request": "New Payment Request",

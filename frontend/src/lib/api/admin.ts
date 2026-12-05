@@ -26,7 +26,8 @@ export type AdminPolicyKey =
 	| 'payments_access'
 	| 'community_node_announcements'
 	| 'community_node_access'
-	| 'frontend_app_metadata';
+	| 'frontend_app_metadata'
+	| 'translator_assist';
 
 export async function listAdminRelays(token: string | null | undefined): Promise<AdminRelayNode[]> {
 	const res = await fetchWithTimeout(`${getApiBase()}/api/relays/admin`, {
