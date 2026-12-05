@@ -3561,6 +3561,19 @@ fn parse_history_output(output: &str) -> Vec<LoreRevision> {
 mod tests {
     use super::*;
 
+    /// Installs a stand-in Lore CLI. The script is written under another name and copied into
+    /// place by a child process, so this process never holds the executable open for writing.
+    /// A test thread that forks while such a handle is open passes it to its child, and running
+    /// the script then fails with "Text file busy" until that child has exec'd.
+    #[cfg(unix)]
+    fn install_fixture_cli(path: &std::path::Path, script: impl AsRef<[u8]>) {
+        use std::os::unix::fs::PermissionsExt;
+        let source = path.with_extension("src");
+        std::fs::write(&source, script).unwrap();
+        assert!(std::process::Command::new("cp").arg(&source).arg(path).status().unwrap().success());
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
     async fn fixture_native_service(data: &std::path::Path) -> (LoreService, LoreRepo) {
         let service = LoreService::new(LoreConfig {
             mode: LoreMode::Embedded,
@@ -3602,11 +3615,9 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn health_check_passes_in_embedded_mode_with_a_working_binary() {
-        use std::os::unix::fs::PermissionsExt;
         let data = tempfile::tempdir().unwrap();
         let binary = data.path().join("lore-stand-in");
-        std::fs::write(&binary, "#!/bin/sh\n[ \"$1\" = --version ] && echo lore-stand-in 0\n").unwrap();
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+        install_fixture_cli(&binary, "#!/bin/sh\n[ \"$1\" = --version ] && echo lore-stand-in 0\n");
         let service = service_with_binary(LoreMode::Embedded, binary, data.path());
         service.health_check().await.unwrap();
     }
@@ -3704,7 +3715,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn git_import_rejects_unsafe_furniture_before_lore_cli_or_sidecar_write() {
-        use std::os::unix::fs::{symlink, PermissionsExt};
+        use std::os::unix::fs::symlink;
         for malicious_name in [".lore", ".wabi-repo.json", "linked-content"] {
             let data = tempfile::tempdir().unwrap();
             let source = tempfile::tempdir().unwrap();
@@ -3718,8 +3729,7 @@ mod tests {
             fixture_git_repo(source.path()).await;
             let cli = data.path().join("lore-fixture");
             let called = data.path().join("called");
-            std::fs::write(&cli, format!("#!/bin/sh\ntouch '{}'\nexit 0\n", called.display())).unwrap();
-            std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
+            install_fixture_cli(&cli, format!("#!/bin/sh\ntouch '{}'\nexit 0\n", called.display()));
             let service = LoreService::new(LoreConfig {
                 mode: LoreMode::Embedded,
                 lore_data_dir: data.path().join("repos"),
@@ -3736,15 +3746,13 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn real_git_import_adopts_empty_auto_created_native_repo() {
-        use std::os::unix::fs::PermissionsExt;
         let data = tempfile::tempdir().unwrap();
         let source = tempfile::tempdir().unwrap();
         std::fs::write(source.path().join("hello.txt"), b"real imported Git content").unwrap();
         fixture_git_repo(source.path()).await;
         let cli = data.path().join("lore-fixture");
         let calls = data.path().join("calls");
-        std::fs::write(&cli, format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexit 0\n", calls.display())).unwrap();
-        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
+        install_fixture_cli(&cli, format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexit 0\n", calls.display()));
         let service = LoreService::new(LoreConfig {
             mode: LoreMode::Embedded,
             lore_data_dir: data.path().join("repos"),
@@ -3770,11 +3778,9 @@ mod tests {
 
     #[cfg(unix)]
     async fn stub_service(data: &std::path::Path, body: &str) -> (LoreService, std::path::PathBuf) {
-        use std::os::unix::fs::PermissionsExt;
         let cli = data.join("lore-stub");
         let calls = data.join("calls");
-        std::fs::write(&cli, format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n{}\n", calls.display(), body)).unwrap();
-        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
+        install_fixture_cli(&cli, format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n{}\n", calls.display(), body));
         let service = LoreService::new(LoreConfig {
             mode: LoreMode::Embedded,
             lore_data_dir: data.join("repos"),
@@ -3947,14 +3953,12 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn import_refuses_and_keeps_a_detached_non_empty_tree() {
-        use std::os::unix::fs::PermissionsExt;
         let source = tempfile::tempdir().unwrap();
         let data = tempfile::tempdir().unwrap();
         std::fs::write(source.path().join("hello.txt"), b"upstream").unwrap();
         fixture_git_repo(source.path()).await;
         let cli = data.path().join("lore-fixture");
-        std::fs::write(&cli, "#!/bin/sh\nexit 0\n").unwrap();
-        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
+        install_fixture_cli(&cli, "#!/bin/sh\nexit 0\n");
         let service = LoreService::new(LoreConfig {
             mode: LoreMode::Embedded,
             lore_data_dir: data.path().join("repos"),
@@ -3977,14 +3981,12 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn import_refuses_when_the_existing_path_cannot_be_listed() {
-        use std::os::unix::fs::PermissionsExt;
         let source = tempfile::tempdir().unwrap();
         let data = tempfile::tempdir().unwrap();
         std::fs::write(source.path().join("hello.txt"), b"upstream").unwrap();
         fixture_git_repo(source.path()).await;
         let cli = data.path().join("lore-fixture");
-        std::fs::write(&cli, "#!/bin/sh\nexit 0\n").unwrap();
-        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
+        install_fixture_cli(&cli, "#!/bin/sh\nexit 0\n");
         let repos = data.path().join("repos");
         std::fs::create_dir_all(&repos).unwrap();
         let occupied = repos.join("42");
@@ -4076,12 +4078,10 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn batch_snapshot_pins_original_bytes_through_confined_revision_publication() {
-        use std::os::unix::fs::PermissionsExt;
         let data = tempfile::tempdir().unwrap();
         let (mut service, repo) = fixture_native_service(data.path()).await;
         let cli = data.path().join("lore-fixture");
-        std::fs::write(&cli, b"#!/bin/sh\nprintf 'Signature : abc123\\n'\n").unwrap();
-        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
+        install_fixture_cli(&cli, b"#!/bin/sh\nprintf 'Signature : abc123\\n'\n");
         service.config.lore_binary_path = cli;
         let upload = data.path().join("upload");
         std::fs::write(&upload, b"original").unwrap();
@@ -4097,7 +4097,6 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn review_upload_pins_review_bytes_before_restoring_mainline() {
-        use std::os::unix::fs::PermissionsExt;
         // Exercise replacement and brand-new files: mainline restores old
         // bytes in the first case, and removes the new path in the second.
         for mainline_has_file in [true, false] {
@@ -4111,7 +4110,7 @@ mod tests {
                 std::fs::write(repo.working_tree.join(".lore/mainline-file"), b"mainline").unwrap();
             }
             let cli = data.path().join("lore-fixture");
-            std::fs::write(&cli, br##"#!/bin/sh
+            install_fixture_cli(&cli, br##"#!/bin/sh
 if [ "$3" = branch ] && [ "$4" = list ]; then
   printf '* main\n'
 elif [ "$3" = branch ] && [ "$4" = switch ] && [ "$5" = main ]; then
@@ -4119,8 +4118,7 @@ elif [ "$3" = branch ] && [ "$4" = switch ] && [ "$5" = main ]; then
 else
   printf 'Signature : def456\n'
 fi
-"##).unwrap();
-            std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
+"##);
             service.config.lore_binary_path = cli;
             let upload = data.path().join("upload");
             std::fs::write(&upload, b"review-content").unwrap();
@@ -4145,7 +4143,6 @@ fi
     /// Creating `<dir>/fail-commit` makes `commit` exit non-zero.
     #[cfg(unix)]
     fn branch_tracking_cli(dir: &std::path::Path) -> std::path::PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         std::fs::write(dir.join("state-current"), "feature").unwrap();
         std::fs::write(dir.join("state-branches"), "feature\nmain\n").unwrap();
         let cli = dir.join("lore-branch-fixture");
@@ -4168,8 +4165,7 @@ esac
 "##,
             d = dir.display()
         );
-        std::fs::write(&cli, script).unwrap();
-        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
+        install_fixture_cli(&cli, script);
         cli
     }
 

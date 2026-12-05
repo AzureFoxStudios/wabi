@@ -339,7 +339,7 @@ pub async fn inspect_frozen(
         options.mode(0o600);
     }
     let lock = options.open(&lock_path)?;
-    inspect_frozen_locked(
+    let inspected = inspect_frozen_locked(
         data_dir,
         bootstrap_key,
         expected_seq,
@@ -347,7 +347,13 @@ pub async fn inspect_frozen(
         limits,
         &lock,
     )
-    .await
+    .await;
+    // Release explicitly instead of on close. The lock belongs to the open
+    // file description, and a child forked by another thread during the
+    // inspection holds a duplicate of it until it execs: closing this
+    // handle alone would leave the tree looking locked to the next caller.
+    let _ = FileExt::unlock(&lock);
+    inspected
 }
 
 /// Inspect while a containing whole-instance operation owns this engine's

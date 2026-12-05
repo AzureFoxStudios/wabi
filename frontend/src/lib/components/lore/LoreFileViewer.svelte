@@ -26,12 +26,18 @@
 		filePath: string; fileContent: string | null; fileInfo: LoreFileInfo | null; loading: boolean;
 		onClose: () => void; mediaUrl?: string | null; canEdit?: boolean; token?: string; channelId?: number;
 		onSaved?: () => void; onDirtyChange?: (dirty: boolean) => void; actions?: Snippet;
+		/**
+		 * The host draws the file's name, Download and Close in its own header (the Files page does),
+		 * so this one keeps only the reading tools. Read-only hosts only: with `canEdit` the viewer's
+		 * own Close is what guards unsaved edits.
+		 */
+		hostedHeader?: boolean;
 		/** Lines a post asked people to look at: scrolled into view and tinted. */
 		highlightLines?: { start: number; end: number } | null;
 		/** Called with the selected 1-based line range when the reader asks for a link to it. */
 		onLinkLines?: (start: number, end: number) => void;
 	}
-	let { filePath, fileContent, fileInfo, loading, onClose, mediaUrl = null, canEdit = false, token, channelId, onSaved, onDirtyChange, actions, highlightLines = null, onLinkLines }: Props = $props();
+	let { filePath, fileContent, fileInfo, loading, onClose, mediaUrl = null, canEdit = false, token, channelId, onSaved, onDirtyChange, actions, hostedHeader = false, highlightLines = null, onLinkLines }: Props = $props();
 	let viewer = $state<HTMLElement>();
 	let expanded = $state(false);
 	async function toggleFullscreen() { try { if (document.fullscreenElement === viewer) await document.exitFullscreen(); else await viewer?.requestFullscreen(); } catch { error = $_('lore_viewer.fullscreen_unavailable'); } }
@@ -163,10 +169,10 @@
 <svelte:window onbeforeunload={(event) => { if (dirty || busy) { event.preventDefault(); event.returnValue = ''; } }} />
 <svelte:document onfullscreenchange={() => expanded = document.fullscreenElement === viewer} />
 <section bind:this={viewer} class="lore-file-viewer" aria-label={$_('lore_viewer.file_label', { values: { path: filePath } })}>
-	<header class="viewer-header">
-		<div class="viewer-filename"><LoreIcon name="file" /><span title={filePath}>{filePath}</span>{#if fileInfo}<small>{formatBytes(fileInfo.size)}</small>{/if}</div>
+	<header class="viewer-header" class:hosted={hostedHeader}>
+		{#if !hostedHeader}<div class="viewer-filename"><LoreIcon name="file" /><span title={filePath}>{filePath}</span>{#if fileInfo}<small>{formatBytes(fileInfo.size)}</small>{/if}</div>{/if}
 		<div class="viewer-actions">
-			<button onclick={toggleFullscreen}>{expanded ? $_('lore_viewer.exit_fullscreen') : $_('lore_viewer.fullscreen')}</button>
+			<button class="viewer-fullscreen" onclick={toggleFullscreen}>{expanded ? $_('lore_viewer.exit_fullscreen') : $_('lore_viewer.fullscreen')}</button>
 			{#if actions}{@render actions()}{/if}
 			{#if mode === 'edit'}
 				<span class="viewer-save-state">{dirty ? $_('lore_viewer.unsaved_edits') : submittedContent === draft ? $_('lore_viewer.submitted_review_state') : $_('lore_viewer.no_unsaved')}</span>
@@ -178,8 +184,10 @@
 				{#if readable}<button aria-pressed={mode === 'source'} onclick={() => mode = mode === 'source' ? 'read' : 'source'}>{mode === 'source' ? $_('lore_viewer.read_document') : $_('lore_viewer.view_source')}</button>{/if}
 				{#if editable}<button disabled={busy} onclick={() => void enterEdit()}>{busy ? $_('lore_viewer.opening') : $_('office.editor.edit')}</button>{/if}
 			{/if}
-			<button class="viewer-icon" onclick={() => void download()} aria-label={$_('lore_viewer.download_this')} title={$_('lore_viewer.download_this')}><LoreIcon name="download" /></button>
-			<button class="viewer-icon" onclick={close} disabled={busy} aria-label={$_('lore_viewer.close_file')} title={$_('lore_viewer.close_file')}><LoreIcon name="close" /></button>
+			{#if !hostedHeader}
+				<button class="viewer-icon" onclick={() => void download()} aria-label={$_('lore_viewer.download_this')} title={$_('lore_viewer.download_this')}><LoreIcon name="download" /></button>
+				<button class="viewer-icon" onclick={close} disabled={busy} aria-label={$_('lore_viewer.close_file')} title={$_('lore_viewer.close_file')}><LoreIcon name="close" /></button>
+			{/if}
 		</div>
 	</header>
 	{#if error}<p class="viewer-notice error" role="alert">{error}</p>{/if}
@@ -203,6 +211,13 @@
 	.lore-file-viewer:fullscreen { width: 100vw; height: 100vh; background: var(--bg-primary, #172326); }
 	.lore-file-viewer { display:flex; flex-direction:column; height:100%; min-height:0; min-width:0; color:var(--text-primary, #e8eded); background:var(--bg-primary, #111b20); }
 	.viewer-header { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding:12px 18px; border-bottom:1px solid var(--border-color, #334047); }
+	/* Hosted (the Files page): only the reading tools remain, drawn like the host's own kit buttons. */
+	.viewer-header.hosted { justify-content:flex-end; gap:8px; padding:8px 12px; border-bottom:var(--w-bw, 1px) solid var(--w-line, var(--border-color, #334047)); }
+	.viewer-header.hosted button { min-height:28px; padding:0 10px; border:var(--w-bw, 1px) solid var(--w-line-strong, var(--border-color, #334047)); border-radius:var(--radius-md, 7px); background:transparent; color:var(--w-text, inherit); font:var(--w-t-label, inherit); }
+	.viewer-header.hosted button:hover:not(:disabled) { background:var(--w-raise, var(--bg-secondary, #1b292f)); }
+	@media (pointer:coarse), (max-width:640px) { .viewer-header.hosted button { min-height:44px; padding:0 14px; } }
+	/* The page already fills a phone, and browsers do not reliably fullscreen an element there. */
+	@media (max-width:640px) { .viewer-header.hosted .viewer-fullscreen { display:none; } }
 	.viewer-filename { display:flex; align-items:center; gap:10px; min-width:0; flex:1; font-size:14px; }
 	.viewer-filename span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 	small,.viewer-save-state { color:var(--text-secondary, #b7c3c9); font-size:12px; }
