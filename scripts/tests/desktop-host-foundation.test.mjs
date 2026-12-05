@@ -102,7 +102,7 @@ test('shared initialization retains desktop plugins and private access commands'
   assert.match(lib, /#\[cfg\(not\(mobile\)\)\]\s*desktop::setup\(app\)/);
 });
 test('Authority and Anchor use the shared bind policy and actual assigned port', async () => {
-  const source = await readFile(join(root, 'core/crates/wabi-server/src/main.rs'), 'utf8');
+  const source = await readFile(join(root, 'core/crates/wabi-server/src/startup.rs'), 'utf8');
   assert.equal(source.split('listener::bind_configured(&args.host, args.port)').length - 1, 2);
   assert.ok(!source.includes('SocketAddr::from(([0, 0, 0, 0, 0, 0, 0, 0]'));
   assert.ok(source.includes('port: bound_addr.port(),'));
