@@ -28,6 +28,7 @@ A host is its own executable, in its own repository, whose `main` is one call: `
 
 - `apply` depends only on the event and on what it reads back through the `DomainIndexes` it is given. No clock, no randomness, no outside state: a rebuild must give the same indexes.
 - Event payload formats are the module's to version. Events written today must stay readable by every later version of the module.
+- `event_types` lists every type the module has ever written, not only the ones it still writes. The engine hands `apply` only listed types, on replay and on a rebuild. A type removed from the list is left out of the rebuilt indexes without an error; its events stay in the log, and listing it again with a new `version` restores them.
 - One command writes at most one event per stream (an engine rule: the per-stream key and commit number form the encryption nonce).
 - Authorization inside the module is the module's own decision. The server supplies the caller's identity (`AuthUser`) and rechecks the credential at the write (`DomainContext::write`).
 

@@ -51,7 +51,12 @@ pub struct DomainModule {
     /// Version of the projection logic. A change rebuilds this module's
     /// indexes from the log at the next open.
     pub version: u32,
-    /// Every event type the module writes, each starting with `<id>.`.
+    /// Every event type the module writes or has ever written, each starting
+    /// with `<id>.`. Only listed types reach `apply`, on replay and on a
+    /// rebuild too, so a type that is no longer written stays listed for as
+    /// long as its events are in a log: removing it leaves those events out
+    /// of the rebuilt indexes. (The events stay in the log; listing the type
+    /// again and changing `version` brings them back.)
     pub event_types: &'static [&'static str],
     pub projection: Arc<dyn DomainProjection>,
 }
