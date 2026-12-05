@@ -1,8 +1,8 @@
 {
   "id": "translator-assist",
   "name": "Translator Assist",
-  "version": "0.2.0",
-  "description": "Optional local-first on-demand and automatic message translation using user-controlled LibreTranslate endpoints",
+  "version": "0.3.0",
+  "description": "Optional local-first on-demand and automatic message translation using a server-recommended community LibreTranslate endpoint or user-controlled LibreTranslate endpoints",
   "backend": null,
   "frontend": {
     "bundled": true,
@@ -22,6 +22,6 @@
     "defaultMode": "off",
     "serverProxy": false,
     "publicCloudProvider": false,
-    "notes": "Message text is sent only from the client to the translator endpoint the user explicitly selected. Local mode is pinned to loopback; remote self-hosted mode requires HTTPS."
+    "notes": "Message text is sent only from the client to a translator endpoint: the community LibreTranslate endpoint this server may advertise to signed-in members (used by the default Automatic provider), LibreTranslate on loopback, or an explicit HTTPS self-hosted endpoint. The server only advertises the community URL; it never fetches, proxies, or relays translation requests (serverProxy stays false). With the addon Off, no translator or config request is made."
   }
 }

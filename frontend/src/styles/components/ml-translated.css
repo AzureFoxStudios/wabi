@@ -5,37 +5,61 @@
 
 
 
-	.translated-content {
-		margin-top: 0.35rem;
-		padding: 0.4rem 0.5rem;
-		border: 1px dashed var(--border-subtle);
-		border-radius: var(--radius-md);
-		background: color-mix(in srgb, var(--surface-raised) 90%, var(--accent-primary-color) 10%);
-	}
-
-
-	.translated-content.loading {
-		opacity: 0.8;
-	}
-
-
-	.translated-label {
-		display: inline-block;
-		font-size: var(--text-xs);
-		text-transform: uppercase;
-		letter-spacing: 0.04em;
-		color: var(--text-secondary);
-		margin-bottom: 0.2rem;
-	}
-
-
+	/* Translator Assist renders a translation in place of the body (plain text, never markdown)
+	   with a quiet attribution line under it. */
 	.translated-text {
-		font-size: 0.88rem;
-		line-height: 1.45;
-		color: var(--text-heading);
 		white-space: pre-wrap;
-		max-height: min(22rem, 55vh);
-		overflow-y: auto;
-		scrollbar-width: thin;
-		scrollbar-color: color-mix(in srgb, var(--accent-primary-color) 24%, var(--border-subtle) 76%) transparent;
+		overflow-wrap: anywhere;
+	}
+
+	.translation-attribution {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 0.3rem;
+		margin-top: 0.15rem;
+		font-size: var(--text-xs);
+		line-height: 1.4;
+		color: var(--text-secondary);
+	}
+
+	.translation-attribution.is-loading {
+		opacity: 0;
+		animation: translation-hint-in 160ms ease-out 400ms forwards;
+	}
+
+	.translation-attribution.is-error {
+		color: var(--text-secondary);
+		font-style: italic;
+	}
+
+	.translation-toggle {
+		appearance: none;
+		background: none;
+		border: 0;
+		padding: 0;
+		font: inherit;
+		color: var(--accent-primary-color);
+		cursor: pointer;
+	}
+
+	.translation-toggle:hover {
+		text-decoration: underline;
+	}
+
+	.translation-toggle:focus-visible {
+		outline: 2px solid var(--accent-primary-color);
+		outline-offset: 2px;
+		border-radius: 2px;
+	}
+
+	@keyframes translation-hint-in {
+		to { opacity: 1; }
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.translation-attribution.is-loading {
+			animation: none;
+			opacity: 1;
+		}
 	}

@@ -307,7 +307,10 @@
       "spoiler_hint": "El contenido sensible se oculta hasta hacer clic",
       "upload_files_one": "Subir {count} archivo",
       "upload_files_many": "Subir {count} archivos",
-      "uploading": "Subiendo archivos…"
+      "uploading": "Subiendo archivos…",
+      "stopping": "Deteniendo…",
+      "stop": "Detener",
+      "stop_label": "Detener la subida"
     }
   },
   "messages": {
@@ -379,7 +382,12 @@
     "pinned_title": "Mensaje fijado",
     "edited_title": "Editado",
     "edited": "editado",
+    "translated_from": "Traducido del {language}",
     "translated_label": "Traducido",
+    "show_original": "Ver original",
+    "show_translation": "Ver traducción",
+    "translating": "Traduciendo…",
+    "translation_error": "No se pudo traducir: {error}",
     "deletion": {
       "scheduled_title": "Este mensaje conserva el plazo que tenía al enviarse. Cambiar el plazo de la sala solo afecta a los mensajes nuevos; pueden quedar copias en respaldos.",
       "deleting": "Saliendo del chat…",
@@ -2351,7 +2359,15 @@
     "aria_username": "Nombre de usuario permitido (opcional)",
     "username_placeholder": "Nombre de usuario (opcional)",
     "add": "Añadir",
-    "save_access": "Guardar política de acceso"
+    "save_access": "Guardar política de acceso",
+    "translator_title": "Traductor comunitario",
+    "translator_help": "Opcionalmente, recomienda a los miembros un servicio LibreTranslate. Sus dispositivos le envían directamente el texto que traducen; este servidor nunca lo contacta ni lo retransmite. Déjalo vacío para no recomendar ninguno.",
+    "translator_url": "URL del traductor (https)",
+    "translator_label": "Nombre visible para los miembros (opcional)",
+    "save_translator": "Guardar traductor",
+    "saved_translator": "Traductor comunitario guardado.",
+    "err_load_translator": "No se pudo cargar el traductor comunitario.",
+    "err_save_translator": "No se pudo guardar el traductor comunitario."
   },
   "lore_local": {
     "err_account_changed": "La cuenta o el servidor cambiaron. Vuelva a abrir Cambios locales.",
@@ -2696,16 +2712,16 @@
     "always_wait": "Algunas acciones de la aplicación siempre esperan una conexión; no se pueden desactivar."
   },
   "file_upload_preview": {
-    "cancel": "Cancelar subida",
+    "play_file": "Reproducir {name}",
     "remove_file": "Quitar {name}",
     "album_toggle": "Convertir esta subida de varias fotos en un álbum compartido",
     "create_album_opt": "Crear un álbum nuevo…",
     "album_name": "Nombre del álbum",
     "files_added": "Los archivos se añaden al álbum elegido y se publican en el chat.",
     "name_shows": "Este nombre aparece en el chat y en la pestaña Álbumes.",
-    "spoiler_channel": "🔒 Canal con spoilers",
+    "spoiler_channel": "Canal con spoilers",
     "mark_spoiler_aria": "Marcar subidas como spoiler",
-    "unit_mb": "MB"
+    "pause_file": "Pausar {name}"
   },
   "profile_art": {
     "heading": "Pruebe un estilo completo",
@@ -4719,7 +4735,18 @@
     "placeholders": "Marcadores:",
     "save_template": "Guardar plantilla",
     "use_default": "Usar el predeterminado",
-    "translator_label": "Traductor"
+    "translator_label": "Traductor",
+    "provider_auto": "Automático (recomendado)",
+    "provider_community": "Traductor comunitario (ofrecido por este servidor)",
+    "target_auto": "Igual que Wabi ({language})",
+    "status_community": "Traductor comunitario (ofrecido por este servidor: {name})",
+    "status_online": "en línea",
+    "status_unreachable": "inaccesible desde este dispositivo",
+    "status_unsupported": "Este traductor no admite traducir a {language}. Elige otro idioma en \"Traducir a\".",
+    "more_languages": "y {count} más",
+    "community_note": "Los mensajes que traduces se envían directamente desde tu dispositivo a {host}, el traductor que recomienda este servidor ({name}). Ese servicio ve el texto que traduces. El servidor de Wabi no lo retransmite ni lo lee.",
+    "auto_no_community": "Este servidor no recomienda un traductor comunitario, así que Automático usa LibreTranslate en este dispositivo.",
+    "community_missing": "Este servidor ya no ofrece un traductor comunitario. Elige Automático u otro proveedor."
   },
   "payment_sheet": {
     "new_request": "Nueva solicitud de pago",
@@ -6171,6 +6198,7 @@
     "photo_too_large": "La foto es demasiado grande (máx. 10 MB). Inténtalo de nuevo.",
     "audio_too_large": "El audio es demasiado grande (máx. 10 MB). Inténtalo de nuevo.",
     "upload_failed": "No se pudieron subir los archivos. Inténtalo de nuevo.",
+    "upload_stopped": "Subida detenida. No se publicó nada y tus archivos siguen seleccionados. Lo que ya se envió permanece en el servidor.",
     "emoji_panel_failed": "El panel de emoji y GIF no se cargó.",
     "retry": "Reintentar",
     "unicode_preview": "Vista previa Unicode: {text}",

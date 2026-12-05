@@ -76,7 +76,7 @@ describe('MessageList hands nothing kept to a server-readable feature', () => {
 		expect(ask).toBeGreaterThan(-1);
 		expect(body).toContain('reason: keepReasonFor(targetMessage, roomKeep)');
 		expect(body).toContain('if (!allowed) return;');
-		expect(ask).toBeLessThan(body.indexOf('requestTranslation('));
+		expect(ask).toBeLessThan(body.indexOf('requestTranslationDetailed('));
 	});
 
 	test('the room answer comes from the shared derivation and reaches the menu', () => {

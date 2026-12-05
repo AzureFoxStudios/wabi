@@ -53,7 +53,7 @@ const LOCAL_MANIFESTS: Record<string, AddonManifest> = {
 	'translator-assist': {
 		id: 'translator-assist',
 		name: 'Translator Assist',
-		version: '0.2.0',
+		version: '0.3.0',
 		frontendEntry: 'bundled:translator-assist',
 		dependencies: []
 	}

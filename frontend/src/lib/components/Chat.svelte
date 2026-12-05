@@ -53,6 +53,8 @@
 	import { isLiveRetention } from '../../../../shared/messageRetention.js';
 	import ChannelModePlaceholder from './ChannelModePlaceholder.svelte';
 	import ChatComposer from './chat/ChatComposer.svelte';
+	import FileDropOverlay from './chat/FileDropOverlay.svelte';
+	import { fileDropZone } from './chat/fileDropZone';
 	// Row A of the stage masthead (StageBar) shows the channel header and owns the search field;
 	// this stream filters by its query and reports the result facts back.
 	import { chatSearch, chatStageInfo, resetChatSearch, setChatSearchQuery } from './chat/ChatHeader.svelte';
@@ -170,26 +172,14 @@
 		chatComposer?.insertQuickMention(message.user);
 	}
 
-	// ── Drag and drop (delegates file handling to ChatComposer) ─────────────────
+	// ── Drag and drop (chat/fileDropZone; the composer stages the files) ─────────
+	// Dropped files join the ones already selected, as picked and pasted files do.
 	let isDragging = false;
-	let dragCounter = 0;
-
-	function handleDragEnter(e: DragEvent) {
-		e.preventDefault(); e.stopPropagation();
-		dragCounter++;
-		if (e.dataTransfer?.types.includes('Files')) isDragging = true;
-	}
-	function handleDragLeave(e: DragEvent) {
-		e.preventDefault(); e.stopPropagation();
-		if (--dragCounter === 0) isDragging = false;
-	}
-	function handleDragOver(e: DragEvent) { e.preventDefault(); e.stopPropagation(); }
-	async function handleDrop(e: DragEvent) {
-		e.preventDefault(); e.stopPropagation();
-		isDragging = false; dragCounter = 0;
-		const files = Array.from(e.dataTransfer?.files || []);
-		if (files.length) await chatComposer?.receiveFiles(files, 'replace');
-	}
+	const fileDrop = {
+		accepts: () => Boolean(chatComposer),
+		onActive: (active: boolean) => { isDragging = active; },
+		onFiles: (files: File[]) => chatComposer?.receiveFiles(files, 'append')
+	};
 
 	// ── Search ──────────────────────────────────────────────────────────────────
 	let chatContainer: HTMLElement;
@@ -393,20 +383,10 @@
 <div
 	class="chat-container"
 	role="presentation"
-	on:dragenter={handleDragEnter}
-	on:dragleave={handleDragLeave}
-	on:dragover={handleDragOver}
-	on:drop={handleDrop}
+	use:fileDropZone={fileDrop}
 >
 	{#if !companion}<VideoBackground />{/if}
-	{#if isDragging}
-		<div class="drag-overlay overlay">
-			<div class="drag-overlay-content">
-				<div class="drag-icon">📁</div>
-				<div class="drag-text">{$_('chat.drag.drop_to_upload')}</div>
-			</div>
-		</div>
-	{/if}
+	{#if isDragging}<FileDropOverlay />{/if}
 
 	{#if chatSurface === 'whiteboard'}
 		<div class="whiteboard-surface">

@@ -49,6 +49,8 @@ export function initI18n(): void {
 			} catch {
 				/* storage unavailable: the choice just won't persist */
 			}
+			// Lets Translator Assist's "same as Wabi" target follow the language live.
+			window.dispatchEvent(new CustomEvent('wabi:locale-changed', { detail: normalizeLocale(value) }));
 		});
 	}
 }

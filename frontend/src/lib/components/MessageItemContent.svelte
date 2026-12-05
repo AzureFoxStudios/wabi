@@ -38,6 +38,8 @@
 	export let retentionLife: number | null = null;
 	export let translatedText: string | undefined;
 	export let translationLoading: boolean;
+	export let translationSourceLang: string | undefined = undefined;
+	export let translationError: string | undefined = undefined;
 	export let filteredMessage: ChatFilterResult;
 	export let shouldAnimateMessage: boolean;
 	export let quickReactionEmojis: Emoji[];
@@ -339,6 +341,8 @@
 				{albumAnnouncementUploadName}
 				{translatedText}
 				{translationLoading}
+				{translationSourceLang}
+				{translationError}
 				{gifCaptionStyleClass}
 				{displayEnhancementSettingsStore}
 				{currentChannel}

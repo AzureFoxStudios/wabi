@@ -102,6 +102,11 @@ pub fn create_api_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
     let router = router
         // User directory for assignee pickers (kanban board / task panels)
         .route("/users", axum::routing::get(admin::list_users))
+        // Member-visible Translator Assist config (advertised URL only; never proxied)
+        .route(
+            "/translator-config",
+            axum::routing::get(admin::member_translator_config),
+        )
         // Media room routing (helper-node SFU assignment)
         .nest("/media", media::routes(state.clone()))
         // Job queue routes

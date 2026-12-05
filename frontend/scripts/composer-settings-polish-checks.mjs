@@ -10,13 +10,13 @@ export async function runComposerSettingsChecks(page) {
   const composer = page.locator('.chat-container textarea[rows="1"]');
   await composer.fill('Unsent draft survives workspace navigation');
   await page.locator('.chat-container input[type="file"].hidden').setInputFiles({ name: 'draft-fixture.txt', mimeType: 'text/plain', buffer: Buffer.from('Local disposable draft') });
-  await page.locator('.gallery-file-name').filter({ hasText: 'draft-fixture.txt' }).waitFor();
+  await page.locator('.staged-file__name').filter({ hasText: 'draft-fixture.txt' }).waitFor();
   for (const label of ['Planner', 'Notes', 'Files', 'Project', 'Whiteboard', 'Calls']) {
     await choose(label); await choose('Messages');
     assert.equal(await composer.inputValue(), 'Unsent draft survives workspace navigation', `${label}: draft preserved`);
-    assert.equal(await page.locator('.gallery-file-name').textContent(), 'draft-fixture.txt', `${label}: selected File preserved`);
+    assert.equal(await page.locator('.staged-file__name').textContent(), 'draft-fixture.txt', `${label}: selected File preserved`);
   }
-  await page.locator('.cancel-gallery').click();
+  await page.locator('.staged-cancel').click();
   await composer.fill('');
   // Real upload module, controlled delayed HTTP response: retire the editor
   // before init completes and prove no chunk/complete can follow it.

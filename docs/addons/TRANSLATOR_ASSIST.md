@@ -2,17 +2,19 @@
 
 **Status:** Optional bundled frontend addon  
 **Addon ID:** `translator-assist`  
-**Current manifest version:** `0.2.0`  
+**Current manifest version:** `0.3.0`  
 **Default state:** Off
 
 Translator Assist adds per-user message translation to Wabi without making translation infrastructure part of the normal Wabi server or startup path.
 
-The official Wabi implementation is deliberately local-first and vendor-neutral in the important sense: **Wabi does not configure Google, Azure, or another proprietary cloud translator.** The supported provider contract in this version is LibreTranslate, either on the user's own device or at a self-hosted HTTPS endpoint chosen by the user.
+The official Wabi implementation is deliberately local-first and vendor-neutral in the important sense: **Wabi does not configure Google, Azure, or another proprietary cloud translator.** The supported provider contract in this version is LibreTranslate: a community endpoint the server owner may recommend, the user's own device, or a self-hosted HTTPS endpoint chosen by the user.
+
+By default it needs no setup: the **Automatic** provider uses the community translator the server advertises (if any), and **Translate into** follows the Wabi interface language.
 
 ## Goals
 
 - Make multilingual communities usable without duplicating channels by language.
-- Provide X/LINE-style inline translations while always preserving the original message.
+- Provide X-style in-place translations while always preserving the original message one tap away.
 - Make automatic translation a per-user preference, not a server-wide rewrite of chat.
 - Keep translation off the Wabi Authority data path.
 - Add effectively zero runtime/network cost for users who leave the addon off.
@@ -41,7 +43,9 @@ This is the default.
 
 ### Translate when asked
 
-A user can open a message's context menu and choose **Translate**. The original message remains visible and the translated text is rendered below it.
+A user can open a message's context menu and choose **Translate**. The translated text then replaces the message body in place, with a quiet line under it: *Translated from Thai · Show original* (the language name follows the Wabi interface language; an unnamed code is shown as is, and an undetected source reads just *Translated*). **Show original** swaps the body back to the original text and the link becomes **Show translation**. Only one copy is ever shown. The toggle is per message, local view state only.
+
+While a manual request is in flight the original stays in place and a faint *Translating…* hint fades in only if the request takes a moment. A failed request leaves the original in place with a quiet error line under it.
 
 Selecting Translate again for a manually translated message hides that local translated view. The underlying Wabi message is never modified.
 
@@ -58,7 +62,7 @@ The client:
 5. asks the selected translator to detect the source language;
 6. skips the message when that language is in **Languages I understand**;
 7. translates remaining messages to **Translate into**;
-8. renders the result locally under the original.
+8. renders the result locally in place of the body, with the same *Translated from … · Show original* line as a manual translation. Automatic work shows no loading state.
 
 Failure to detect a language is fail-closed: the message is left untranslated rather than guessed.
 
@@ -67,11 +71,13 @@ Failure to detect a language is fail-closed: the message is left untranslated ra
 Translator Assist settings are per client/user and stored locally.
 
 - **Mode:** Off / Translate when asked / Automatic
-- **Provider:** LibreTranslate on this device / Self-hosted LibreTranslate
-- **Translate into:** target BCP-47-like language code such as `en`, `th`, or `ja`
-- **Languages I understand:** comma-separated language codes that Auto mode should leave alone
+- **Provider:** Automatic (default) / Community translator (provided by this server, shown when advertised) / LibreTranslate on this device / Self-hosted LibreTranslate
+- **Translate into:** "Same as Wabi" (default) or a fixed language code such as `en`, `th`, or `ja`
+- **Languages I understand:** comma-separated language codes that Auto mode should leave alone; the effective target language always counts as understood
 - **Translator endpoint:** shown for self-hosted mode
 - **Check translator:** checks provider reachability and available languages without sending chat text
+
+The settings page shows a status line such as *Community translator (provided by this server: Example): online · English, Thai* or *…: unreachable from this device*, and warns when the provider's `/languages` list lacks the target ("not supported by this translator"). The page checks the provider only while it is open; with the addon Off nothing else is requested.
 
 The settings key is:
 
@@ -79,7 +85,26 @@ The settings key is:
 addon.translator_assist.settings
 ```
 
+Stored settings carry `version: 2`. Version 1 settings are migrated on read: provider `libretranslate-local` becomes **Automatic** (loopback HTTP cannot be reached from an https Wabi page anyway, because its CSP `connect-src` allows `https:` but not `http://127.0.0.1`), and the old default target `en` becomes **Same as Wabi**. Explicit self-hosted endpoints and non-default targets are kept. The community URL is never written to local storage; it is resolved from the server config, cached in memory, at use time.
+
+### Automatic provider and target
+
+- **Automatic provider:** the community translator when the server advertises one, otherwise LibreTranslate on this device.
+- **Same as Wabi target:** the Wabi interface language (`wabi_locale`), falling back to the browser language, normalized to a LibreTranslate code (`th-TH` → `th`, `pt-BR` → `pt`, `zh-TW`/`zh-HK` → `zh-Hant`, other Chinese → `zh-Hans`). Changing the interface language updates the target live.
+
 ## Provider setup
+
+### Option 0: Community translator recommended by the server
+
+Owners and admins can set **Settings › Admin › Community translator**. This saves the admin policy `translator_assist`:
+
+```json
+{ "communityTranslatorUrl": "https://translate.example.org/translate", "label": "Example" }
+```
+
+`communityTranslatorUrl` must be empty or a full `https` URL with a host (a path such as `/translate` is allowed; no credentials or fragment). `label` is optional, at most 60 characters.
+
+Signed-in members read it, read-only, from `GET /api/translator-config` (authentication required; it is not part of the unauthenticated public branding routes). The server never fetches or proxies this URL, so it adds no SSRF surface; member devices connect to it directly, and that service sees the text they translate. The endpoint must allow CORS from the Wabi origin.
 
 ### Option A: LibreTranslate on this device
 
@@ -210,7 +235,7 @@ The original `Message` remains unchanged.
 
 Translation state is local UI state. It is not written back to WabiDB, broadcast over chat, or substituted into reply/edit/moderation data.
 
-The translated block is rendered as text. A translator producing text that looks like `@everyone`, `/ban`, a Wabi reference, or markdown does not turn that translation into an active command or canonical message entity.
+The translated body is rendered as plain text (never markdown; a translated long message shows as clamped plain text instead of the Reader preview). Reply, edit, copy and moderation always use the original. A translator producing text that looks like `@everyone`, `/ban`, a Wabi reference, or markdown does not turn that translation into an active command or canonical message entity.
 
 ## Failure behavior
 
@@ -238,6 +263,7 @@ The old archived `translator-assist` backend accepted a client-provided `provide
 
 The current implementation avoids that server-side arbitrary-fetch/SSRF-shaped boundary entirely:
 
+- community provider -> HTTPS URL validated by the server when saved and again by the client, fetched only by the client;
 - local provider -> loopback only;
 - self-hosted provider -> explicit HTTPS URL;
 - requests originate from the user's client;
@@ -276,10 +302,20 @@ frontend/src/lib/components/MessageContextMenu.svelte
 frontend/src/lib/components/message/MessageContent.svelte
 ```
 
+Server policy and member endpoint:
+
+```text
+core/crates/wabi-server/src/api/admin.rs        (translator_assist policy, member_translator_config)
+core/crates/wabi-server/src/api/routes.rs       (GET /api/translator-config)
+frontend/src/lib/components/settings/CommunityTranslatorSettings.svelte
+```
+
 Tests:
 
 ```text
 frontend/src/lib/components/message/messageTranslator.test.ts
+frontend/src/lib/components/message/messageTranslatorAuto.test.ts
+core/crates/wabi-server/src/api/admin.rs        (translator_policy_tests)
 ```
 
 ## Disable/uninstall behavior

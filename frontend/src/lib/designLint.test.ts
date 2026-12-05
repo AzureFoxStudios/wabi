@@ -62,7 +62,7 @@ const LEDGER: Record<string, Partial<Record<Rule, number>>> = {
 	'styles/components/ml-lightbox.css': { hex: 6, rgb: 27, legacy: 36, frost: 1 },
 	'styles/components/ml-mobile.css': { legacy: 13 },
 	'styles/components/ml-spoiler.css': { rgb: 1, legacy: 2 },
-	'styles/components/ml-translated.css': { legacy: 6 },
+	'styles/components/ml-translated.css': { legacy: 5 },
 	'styles/components/model-viewer-3d.css': { hex: 31, legacy: 5 },
 	'styles/components/payment-sheet.css': { hex: 11, rgb: 33, legacy: 18 },
 	'styles/components/reader-tab.css': { hex: 52, systemUi: 5 },
