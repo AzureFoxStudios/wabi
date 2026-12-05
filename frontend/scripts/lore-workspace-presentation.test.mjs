@@ -90,8 +90,11 @@ test('renderer is isolated from chat and permits structural tables but not activ
 });
 test('role edits and default access use explicit saves', () => {
   const source = text('components/lore/LoreRolesAdmin.svelte');
-  assert.match(source, /Server-wide roles/); assert.match(source, /System role/);
-  assert.match(source, /Save changes/); assert.match(source, /sameRoleDraft/);
+  // The screen's words live in the catalog: the component names the keys, English supplies the copy.
+  const copy = JSON.parse(text('i18n/locales/en.json')).lore_roles;
+  for (const key of ['title_help', 'system_role', 'save_changes']) assert.ok(source.includes(`lore_roles.${key}`), key);
+  assert.match(copy.title_help, /Server-wide roles/); assert.equal(copy.system_role, 'System role');
+  assert.equal(copy.save_changes, 'Save changes'); assert.match(source, /sameRoleDraft/);
   assert.doesNotMatch(source, /onchange=.*setLoreDefaultPolicy/);
 });
 test('writes retain conditional requests and confirmations; metadata reads cannot publish', () => {
