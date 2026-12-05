@@ -1,7 +1,9 @@
 // Isolated headful UI + real IndexedDB, under the actual desktop CSP.
 // No live accounts, real native commands, or user databases are touched.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
@@ -9,8 +11,13 @@ import { chromium } from 'playwright';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const csp = JSON.parse(readFileSync(new URL('../../src-tauri/tauri.conf.json', import.meta.url), 'utf8')).app.security.csp;
+// Its own dependency cache, with every package the harness imports bundled before the first
+// request. Found late, a package makes Vite re-bundle and reload mid-test, and the page's
+// modules are then answered with 504 (Outdated Optimize Dep).
+const cacheDir = mkdtempSync(join(tmpdir(), 'wabi-storage-boundary-vite-'));
 const server = await createServer({
-  root, configFile: false, resolve: { alias: { $lib: root + 'src/lib' } },
+  root, configFile: false, cacheDir, resolve: { alias: { $lib: root + 'src/lib' } },
+  optimizeDeps: { include: ['svelte', 'svelte/store', 'svelte-i18n'] },
   server: { host: '127.0.0.1', port: 0, open: false, fs: { allow: [root] } },
   plugins: [svelte({ configFile: false }), {
     name: 'storage-boundary-browser', enforce: 'pre',
@@ -98,4 +105,4 @@ try {
         'no unregistered sidecar calls; 390px viewport fits'] }, null, 2));
     await context.close();
   }
-} finally { await browser?.close(); await server.close(); }
+} finally { await browser?.close(); await server.close(); rmSync(cacheDir, { recursive: true, force: true }); }
