@@ -123,6 +123,8 @@ pub struct AppState {
     pub blob_registry: BlobRegistry,
     /// Bot account registry (opaque-token lifecycle: create/rotate/disable)
     pub bot_registry: BotRegistry,
+    /// Where bots may post without a trigger, and the bot audit log.
+    pub bot_policy: crate::bot_policy::BotPolicy,
     /// Ownership registry for files under `/uploads/` (ops metadata, not authz)
     pub upload_registry: UploadRegistry,
     /// Media room routing registry (voice/video assignment to helper nodes)
@@ -393,6 +395,7 @@ impl AppState {
         let bot_registry = BotRegistry::new_persistent_with_operations(
             PathBuf::from(&config.data_dir), instance_operations.clone(),
         )?;
+        let bot_policy = crate::bot_policy::BotPolicy::load(PathBuf::from(&config.data_dir))?;
         let upload_registry = UploadRegistry::new_for_authority(
             PathBuf::from(&config.data_dir),
             PathBuf::from(&config.uploads_dir),
@@ -588,6 +591,7 @@ impl AppState {
             job_queue,
             blob_registry,
             bot_registry,
+            bot_policy,
             upload_registry,
             media_registry,
             sio: std::sync::RwLock::new(None),
@@ -763,7 +767,15 @@ impl AppState {
 
     /// Returns true if the user is the server owner, is listed in the
     /// configured `admin_user_ids`, or holds the `Admin` (or higher) role.
+    ///
+    /// Bot accounts are never admins, whatever role or config entry they hold.
+    /// Bot tokens are accepted by `AuthUser` routes, and admin status widens
+    /// channel access, so a bot holding an admin role would otherwise reach
+    /// every ordinary channel without the owner granting each one.
     pub async fn is_admin(&self, user_id: i64) -> bool {
+        if user_id > 0 && self.bot_registry.is_bot(user_id as u64).await {
+            return false;
+        }
         if self.is_owner(user_id).await {
             return true;
         }

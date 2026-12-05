@@ -24,7 +24,7 @@ Lore credentials) established `channel_access::require_access` as the
 shared REST/Socket.IO channel policy. October's new surface is the
 `game:*` family; see the audit report for its per-event adjudication.
 
-## HTTP routes (351 declarations; 312 under `api/`)
+## HTTP routes (354 declarations; 315 under `api/`)
 
 Rows marked `other` come from `app_router.rs` (operational endpoints),
 the helper/inbox/replica binaries and `socket.rs`, plus test-fixture
@@ -89,11 +89,14 @@ scan, not a claim that a fixture router is production-exposed.
 | `core/crates/wabi-server/src/api/boosters.rs:175` | API | `/boosters` | `/tickets/{id}` | GET | `ticket` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/boosters.rs:176` | API | `/boosters` | `/tickets/{id}/answer` | POST | `answer` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/boosters.rs:177` | API | `/boosters` | `/tickets/{id}/receipt` | POST | `receipt` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/bots.rs:27` | API | `/bot` | `/create` | POST | `handle_create` | AuthUser bearer, owner |
-| `core/crates/wabi-server/src/api/bots.rs:28` | API | `/bot` | `/rotate` | POST | `handle_rotate` | AuthUser bearer, owner |
-| `core/crates/wabi-server/src/api/bots.rs:29` | API | `/bot` | `/disable` | POST | `handle_disable` | AuthUser bearer, owner |
-| `core/crates/wabi-server/src/api/bots.rs:30` | API | `/bot` | `/project-access` | POST | `handle_project_access` | AuthUser bearer, channel_access module, owner, membership gate, gate |
-| `core/crates/wabi-server/src/api/bots.rs:34` | API | `/bot` | `/send-message` | POST | `handle_send_message` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/bots.rs:39` | API | `/bot` | `/create` | POST | `handle_create` | AuthUser bearer, owner |
+| `core/crates/wabi-server/src/api/bots.rs:40` | API | `/bot` | `/rotate` | POST | `handle_rotate` | AuthUser bearer, owner |
+| `core/crates/wabi-server/src/api/bots.rs:41` | API | `/bot` | `/disable` | POST | `handle_disable` | AuthUser bearer, owner |
+| `core/crates/wabi-server/src/api/bots.rs:42` | API | `/bot` | `/project-access` | POST | `handle_project_access` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/bots.rs:46` | API | `/bot` | `/channel-access` | GET/POST | `handle_list_channel_access, handle_channel_access` | AuthUser bearer, owner |
+| `core/crates/wabi-server/src/api/bots.rs:50` | API | `/bot` | `/unprompted` | POST | `handle_unprompted` | AuthUser bearer, channel_access module, owner |
+| `core/crates/wabi-server/src/api/bots.rs:51` | API | `/bot` | `/audit` | GET | `handle_audit` | AuthUser bearer, owner |
+| `core/crates/wabi-server/src/api/bots.rs:52` | API | `/bot` | `/send-message` | POST | `handle_send_message` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/cad.rs:63` | API | `/cad` | `/capabilities` | GET | `capabilities` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/cad.rs:64` | API | `/cad` | `/dwg-to-dxf` | POST | `convert_dwg_to_dxf` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/calls.rs:20` | API | `/calls` | `/sessions` | POST | `create_session` | AuthUser bearer |
@@ -362,13 +365,13 @@ scan, not a claim that a fixture router is production-exposed.
 | `core/crates/wabi-server/src/app_router.rs:975` | other | `(root/helper/test)` | `/readyz` | GET | `readiness_check` | no handler-level token — REVIEW |
 | `core/crates/wabi-server/src/app_router.rs:978` | other | `(root/helper/test)` | `/metrics` | GET | `metrics_handler` | admin_auth (legacy admin extractor) |
 | `core/crates/wabi-server/src/app_router.rs:998` | other | `(root/helper/test)` | `/uploads/{filename}` | GET/HEAD | `serve_upload, head_upload` | AuthUser bearer |
-| `core/crates/wabi-server/src/bin/wabi-db-replica-dev.rs:229` | other | `(root/helper/test)` | `/livez` | GET | `(inline closure)` | inline closure — REVIEW (usually a test/router fixture) |
-| `core/crates/wabi-server/src/bin/wabi-db-replica-dev.rs:230` | other | `(root/helper/test)` | `/api/v1/sync/status` | GET | `status` | AuthUser bearer |
-| `core/crates/wabi-server/src/bin/wabi-db-replica-dev.rs:231` | other | `(root/helper/test)` | `/api/v1/sync/push` | POST | `push` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/bin/wabi-db-replica-dev.rs:232` | other | `(root/helper/test)` | `/api/v1/sync/assets/missing` | GET | `missing_assets` | gate |
-| `core/crates/wabi-server/src/bin/wabi-db-replica-dev.rs:233` | other | `(root/helper/test)` | `/api/v1/sync/assets/{filename}` | PUT | `put_asset` | gate |
-| `core/crates/wabi-server/src/bin/wabi-db-replica-dev.rs:237` | other | `(root/helper/test)` | `/api/v1/sync/sidecars` | GET | `sidecar_inventory` | gate |
-| `core/crates/wabi-server/src/bin/wabi-db-replica-dev.rs:238` | other | `(root/helper/test)` | `/api/v1/sync/sidecars/{name}` | PUT/DELETE | `put_sidecar, delete_sidecar` | gate |
+| `core/crates/wabi-server/src/bin/wabi-db-replica-dev.rs:235` | other | `(root/helper/test)` | `/livez` | GET | `(inline closure)` | inline closure — REVIEW (usually a test/router fixture) |
+| `core/crates/wabi-server/src/bin/wabi-db-replica-dev.rs:236` | other | `(root/helper/test)` | `/api/v1/sync/status` | GET | `status` | AuthUser bearer |
+| `core/crates/wabi-server/src/bin/wabi-db-replica-dev.rs:237` | other | `(root/helper/test)` | `/api/v1/sync/push` | POST | `push` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/bin/wabi-db-replica-dev.rs:244` | other | `(root/helper/test)` | `/api/v1/sync/assets/missing` | GET | `missing_assets` | gate |
+| `core/crates/wabi-server/src/bin/wabi-db-replica-dev.rs:245` | other | `(root/helper/test)` | `/api/v1/sync/assets/{filename}` | PUT | `put_asset` | gate |
+| `core/crates/wabi-server/src/bin/wabi-db-replica-dev.rs:249` | other | `(root/helper/test)` | `/api/v1/sync/sidecars` | GET | `sidecar_inventory` | gate |
+| `core/crates/wabi-server/src/bin/wabi-db-replica-dev.rs:250` | other | `(root/helper/test)` | `/api/v1/sync/sidecars/{name}` | PUT/DELETE | `put_sidecar, delete_sidecar` | gate |
 | `core/crates/wabi-server/src/bin/wabi-instance-inbox.rs:227` | other | `(root/helper/test)` | `/healthz` | GET | `(inline closure)` | inline closure — REVIEW (usually a test/router fixture) |
 | `core/crates/wabi-server/src/bin/wabi-instance-inbox.rs:228` | other | `(root/helper/test)` | `/archives/{id}` | GET/PUT | `receive_archive, download_archive` | no handler-level token — REVIEW |
 | `core/crates/wabi-server/src/bot_delivery.rs:233` | other | `(root/helper/test)` | `/` | POST | `fake_webhook_handler` | no handler-level token — REVIEW |
