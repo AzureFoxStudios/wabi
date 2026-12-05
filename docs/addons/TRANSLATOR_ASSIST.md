@@ -14,7 +14,7 @@ By default it needs no setup: the **Automatic** provider uses the community tran
 ## Goals
 
 - Make multilingual communities usable without duplicating channels by language.
-- Provide X/LINE-style inline translations while always preserving the original message.
+- Provide X-style in-place translations while always preserving the original message one tap away.
 - Make automatic translation a per-user preference, not a server-wide rewrite of chat.
 - Keep translation off the Wabi Authority data path.
 - Add effectively zero runtime/network cost for users who leave the addon off.
@@ -43,7 +43,9 @@ This is the default.
 
 ### Translate when asked
 
-A user can open a message's context menu and choose **Translate**. The original message remains visible and the translated text is rendered below it.
+A user can open a message's context menu and choose **Translate**. The translated text then replaces the message body in place, with a quiet line under it: *Translated from Thai · Show original* (the language name follows the Wabi interface language; an unnamed code is shown as is, and an undetected source reads just *Translated*). **Show original** swaps the body back to the original text and the link becomes **Show translation**. Only one copy is ever shown. The toggle is per message, local view state only.
+
+While a manual request is in flight the original stays in place and a faint *Translating…* hint fades in only if the request takes a moment. A failed request leaves the original in place with a quiet error line under it.
 
 Selecting Translate again for a manually translated message hides that local translated view. The underlying Wabi message is never modified.
 
@@ -60,7 +62,7 @@ The client:
 5. asks the selected translator to detect the source language;
 6. skips the message when that language is in **Languages I understand**;
 7. translates remaining messages to **Translate into**;
-8. renders the result locally under the original.
+8. renders the result locally in place of the body, with the same *Translated from … · Show original* line as a manual translation. Automatic work shows no loading state.
 
 Failure to detect a language is fail-closed: the message is left untranslated rather than guessed.
 
@@ -233,7 +235,7 @@ The original `Message` remains unchanged.
 
 Translation state is local UI state. It is not written back to WabiDB, broadcast over chat, or substituted into reply/edit/moderation data.
 
-The translated block is rendered as text. A translator producing text that looks like `@everyone`, `/ban`, a Wabi reference, or markdown does not turn that translation into an active command or canonical message entity.
+The translated body is rendered as plain text (never markdown; a translated long message shows as clamped plain text instead of the Reader preview). Reply, edit, copy and moderation always use the original. A translator producing text that looks like `@everyone`, `/ban`, a Wabi reference, or markdown does not turn that translation into an active command or canonical message entity.
 
 ## Failure behavior
 

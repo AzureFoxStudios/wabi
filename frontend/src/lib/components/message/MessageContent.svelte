@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { unreadableDetail } from '$lib/e2eeUnreadable';
 	import { parseMessage } from '$lib/markdown';
-	import { _ } from '$lib/i18n';
+	import { _, currentLocale } from '$lib/i18n';
+	import { translatorLanguageName } from './translatorLanguageName';
 	import type { Channel, FileAttachment, Message } from '$lib/socket';
 	import MessageFileContent from './MessageFileContent.svelte';
 	import MessageLinkEmbeds from './MessageLinkEmbeds.svelte';
@@ -35,6 +36,21 @@
 	export let albumAnnouncementUploadName: string | null;
 	export let translatedText: string | undefined;
 	export let translationLoading: boolean;
+	export let translationSourceLang: string | undefined = undefined;
+	export let translationError: string | undefined = undefined;
+
+	// Translator Assist, X-style: a translation replaces the body in place, with a quiet
+	// "Translated from … · Show original" line. Only one copy shows at a time. The toggle is local
+	// view state; the stored message, reply, edit and copy keep using the original text.
+	let showOriginal = false;
+	let lastTranslatedText: string | undefined;
+	$: if (translatedText !== lastTranslatedText) {
+		lastTranslatedText = translatedText;
+		showOriginal = false;
+	}
+	$: hasTranslation = Boolean(translatedText);
+	$: showTranslation = hasTranslation && !showOriginal;
+	$: translationLanguage = translatorLanguageName(translationSourceLang, $currentLocale);
 	export let gifCaptionStyleClass: string;
 	// Plain settings snapshot from parent (unwrapped store value) — NOT a store.
 	// Never auto-subscribe this prop or Svelte will throw.
@@ -360,7 +376,7 @@
 					class="markdown-content gif-caption {gifCaptionStyleClass}"
 					on:click={onHandleMarkdownContentClick}
 				>
-			{@html parseMessage(messageText, message.entities || [], { remoteImages: !contentOnDevice })}
+			{#if showTranslation}<span class="translated-text">{translatedText}</span>{:else}{@html parseMessage(messageText, message.entities || [], { remoteImages: !contentOnDevice })}{/if}
 		</div>
 			{/if}
 		</div>
@@ -413,7 +429,7 @@
 			<!-- svelte-ignore a11y-click-events-have-key-events -->
 			<!-- svelte-ignore a11y-no-static-element-interactions -->
 			<div class="markdown-content" on:click={onHandleMarkdownContentClick}>
-				{@html parseMessage(messageText, message.entities || [], { remoteImages: !contentOnDevice })}
+				{#if showTranslation}<span class="translated-text">{translatedText}</span>{:else}{@html parseMessage(messageText, message.entities || [], { remoteImages: !contentOnDevice })}{/if}
 			</div>
 		{/if}
 	{:else if message.type === 'emoji' && message.emojiUrl}
@@ -424,7 +440,8 @@
 		{:else}
 			<img src={message.emojiUrl} alt={message.emojiName || $_('message_content.emoji_alt')} class="emoji-large {effectiveSpoiler ? 'spoiler' : ''}" data-spoiler={effectiveSpoiler ? 'true' : 'false'} loading="lazy" decoding="async" />
 		{/if}
-	{:else if isLongReaderMessage}
+	{:else if isLongReaderMessage && !showTranslation}
+	<!-- A translated long message shows as clamped plain text below; the Reader renders markdown. -->
 		<LongMessagePreview
 			{message}
 			text={messageText}
@@ -437,7 +454,7 @@
 			<!-- svelte-ignore a11y-click-events-have-key-events -->
 			<!-- svelte-ignore a11y-no-static-element-interactions -->
 			<div class="markdown-content" on:click={onHandleMarkdownContentClick}>
-				{@html parseMessage(messageText, message.entities || [], { remoteImages: !contentOnDevice })}
+				{#if showTranslation}<span class="translated-text">{translatedText}</span>{:else}{@html parseMessage(messageText, message.entities || [], { remoteImages: !contentOnDevice })}{/if}
 			</div>
 		</div>
 		{#if textCollapsible}
@@ -446,11 +463,20 @@
 			</button>
 		{/if}
 	{/if}
-	{#if translatedText}
-		<div class="translated-content" class:loading={translationLoading}>
-			<span class="translated-label">{$_('messages.translated_label')}</span>
-			<div class="translated-text">{translatedText}</div>
+	{#if hasTranslation}
+		<div class="translation-attribution">
+			<span>{translationLanguage
+				? $_('messages.translated_from', { values: { language: translationLanguage } })
+				: $_('messages.translated_label')}</span>
+			<span aria-hidden="true">·</span>
+			<button type="button" class="translation-toggle" aria-pressed={showOriginal} on:click={() => (showOriginal = !showOriginal)}>
+				{showOriginal ? $_('messages.show_translation') : $_('messages.show_original')}
+			</button>
 		</div>
+	{:else if translationLoading}
+		<div class="translation-attribution is-loading" role="status">{$_('messages.translating')}</div>
+	{:else if translationError}
+		<div class="translation-attribution is-error" role="status">{$_('messages.translation_error', { values: { error: translationError } })}</div>
 	{/if}
 
 	{#if !isLongReaderMessage}

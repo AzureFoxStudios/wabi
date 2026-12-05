@@ -379,7 +379,12 @@
     "pinned_title": "ข้อความที่ปักหมุด",
     "edited_title": "แก้ไขแล้ว",
     "edited": "แก้ไขแล้ว",
+    "translated_from": "แปลจากภาษา{language}",
     "translated_label": "แปลแล้ว",
+    "show_original": "ดูต้นฉบับ",
+    "show_translation": "ดูคำแปล",
+    "translating": "กำลังแปล…",
+    "translation_error": "แปลไม่สำเร็จ: {error}",
     "deletion": {
       "scheduled_title": "ข้อความนี้ใช้ตัวจับเวลาที่ตั้งไว้ตอนส่ง การเปลี่ยนตัวจับเวลาของห้องมีผลกับข้อความใหม่เท่านั้น และอาจยังมีสำเนาอยู่ในข้อมูลสำรอง",
       "deleting": "กำลังออกจากแชท…",

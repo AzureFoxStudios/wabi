@@ -17,6 +17,7 @@
 		messageDomId = '',
 		translatedText = undefined,
 		translationLoading = false,
+		translationSourceLang = undefined,
 		ownMessage = false,
 		editText = '',
 		...rest
@@ -25,6 +26,7 @@
 		messageDomId?: string;
 		translatedText?: string;
 		translationLoading?: boolean;
+		translationSourceLang?: string;
 		ownMessage?: boolean;
 		editText?: string;
 		[key: string]: unknown;
@@ -33,7 +35,7 @@
 	let translatorSettings = $state<TranslatorSettings>(getTranslatorSettings());
 	let isNearViewport = $state(false);
 	let autoTranslatedText = $state<string | undefined>(undefined);
-	let autoTranslationLoading = $state(false);
+	let autoTranslatedSourceLang = $state<string | undefined>(undefined);
 	let lastAutoRequestKey = $state('');
 	let requestGeneration = 0;
 
@@ -46,8 +48,10 @@
 	let roomKeep = $derived(roomContentKeepReason(channelId, channelType, $e2eeStatusRevision));
 	let contentOnDevice = $derived(keepReasonFor(message, roomKeep) !== null);
 
+	// A manual translation wins over an automatic one. Only the manual request shows a loading
+	// hint: automatic mode checks every message scrolled into view, so its work stays silent.
 	let effectiveTranslatedText = $derived(translatedText ?? autoTranslatedText);
-	let effectiveTranslationLoading = $derived(translationLoading || autoTranslationLoading);
+	let effectiveSourceLang = $derived(translatedText !== undefined ? translationSourceLang : autoTranslatedSourceLang);
 
 	onMount(() => {
 		const element = document.getElementById(messageDomId || `message-${message.id}`);
@@ -63,7 +67,7 @@
 			if (translatorSettings.mode !== 'auto') {
 				requestGeneration += 1;
 				autoTranslatedText = undefined;
-				autoTranslationLoading = false;
+				autoTranslatedSourceLang = undefined;
 				lastAutoRequestKey = '';
 			}
 		};
@@ -93,7 +97,7 @@
 			// asked again if the room later turns out to be server-readable.
 			requestGeneration += 1;
 			autoTranslatedText = undefined;
-			autoTranslationLoading = false;
+			autoTranslatedSourceLang = undefined;
 			lastAutoRequestKey = '';
 			return;
 		}
@@ -112,20 +116,22 @@
 		if (requestKey === lastAutoRequestKey) return;
 		lastAutoRequestKey = requestKey;
 		autoTranslatedText = undefined;
+		autoTranslatedSourceLang = undefined;
 
 		const generation = ++requestGeneration;
-		autoTranslationLoading = true;
 		try {
 			const { requestAutoTranslation } = await import('$lib/addons/translatorAuto');
 			const result = await requestAutoTranslation(message.id, text, settings, { message, channelId, channelType });
 			if (generation !== requestGeneration) return;
 			autoTranslatedText = result?.translatedText || undefined;
+			autoTranslatedSourceLang = result?.detectedLanguage || undefined;
 		} catch {
 			// Auto translation is assistive UI. Provider failures stay quiet here;
 			// Settings > Add-ons exposes an explicit health check for diagnosis.
-			if (generation === requestGeneration) autoTranslatedText = undefined;
-		} finally {
-			if (generation === requestGeneration) autoTranslationLoading = false;
+			if (generation === requestGeneration) {
+				autoTranslatedText = undefined;
+				autoTranslatedSourceLang = undefined;
+			}
 		}
 	}
 </script>
@@ -136,6 +142,7 @@
 	{messageDomId}
 	{ownMessage}
 	translatedText={effectiveTranslatedText}
-	translationLoading={effectiveTranslationLoading}
+	{translationLoading}
+	translationSourceLang={effectiveSourceLang}
 	{editText}
 />

@@ -536,3 +536,4 @@ export function sanitizeTranslatorProviderUrl(raw: string, model: TranslatorMode
 		return '';
 	}
 }
+
