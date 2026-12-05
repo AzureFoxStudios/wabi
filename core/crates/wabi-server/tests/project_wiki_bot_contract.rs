@@ -1323,3 +1323,49 @@ async fn bot_posts_only_where_a_person_called_it_and_every_attempt_is_audited() 
     assert_eq!(newest["entries"].as_array().unwrap().len(), 1);
     assert_eq!(newest["entries"][0]["event"], "post_refused");
 }
+
+/// A revoke holds the membership writer. A bot post and an unprompted
+/// allow that arrive during it wait for it, then see the bot removed.
+#[tokio::test]
+async fn bot_post_and_unprompted_allow_wait_for_a_revoke_in_progress() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let owner = state.wdb.create_user("gate-owner", None, "test-hash").await.unwrap();
+    state.wdb.claim_owner(owner).await.unwrap();
+    *state.owner_user_id.write().await = Some(owner as i64);
+    let bot = state.wdb.create_user("gate-bot", None, "test-hash").await.unwrap();
+    let (token, _) = state.bot_registry.create(bot).await.unwrap();
+    let bot_credential = format!("Bot {token}");
+    let owner_credential = jwt(&state, owner);
+    let channel = state.wdb.create_channel("gated", ChannelKind::Text, owner, false).await.unwrap();
+    state.wdb.add_channel_member(&channel, owner, MemberRole::Member).await.unwrap();
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    assert_eq!(
+        request(&app, Method::POST, "/bot/channel-access", &owner_credential,
+            json!({"botUserId":bot, "channelId":channel, "allow":true})).await.0,
+        StatusCode::OK,
+    );
+    let mention = human_post(&app, &owner_credential, &channel, "@gate-bot hello").await;
+
+    let revoke = state.membership_gate.clone().write_owned().await;
+    let post = {
+        let (app, credential, channel, mention) = (app.clone(), bot_credential.clone(), channel.clone(), mention.clone());
+        tokio::spawn(async move { bot_reply(&app, &credential, &channel, "late", Some(&mention)).await })
+    };
+    let allow = {
+        let (app, credential, channel) = (app.clone(), owner_credential.clone(), channel.clone());
+        tokio::spawn(async move {
+            request(&app, Method::POST, "/bot/unprompted", &credential,
+                json!({"botUserId":bot, "channelId":channel, "allow":true})).await.0
+        })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(!post.is_finished(), "a bot post must wait for the revoke");
+    assert!(!allow.is_finished(), "an unprompted allow must wait for the revoke");
+    state.wdb.remove_channel_member(&channel, bot).await.unwrap();
+    drop(revoke);
+
+    assert_eq!(post.await.unwrap(), StatusCode::FORBIDDEN);
+    assert_eq!(allow.await.unwrap(), StatusCode::BAD_REQUEST);
+    assert!(!state.bot_policy.allows_unprompted(bot, &channel).await);
+}

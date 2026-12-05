@@ -141,6 +141,8 @@ impl BotPolicy {
 
     /// Allow or remove unprompted posts for one bot in one channel. The file
     /// is written before memory changes, so a failed write changes nothing.
+    /// Call it from an owned operation (`owner_bot_operation`): if the caller
+    /// is dropped during the write, memory would not follow the file.
     pub async fn set_unprompted(&self, bot_user_id: u64, channel_id: &str, allow: bool) -> Result<()> {
         let mut guard = self.policy.write().await;
         let mut candidate = guard.clone();

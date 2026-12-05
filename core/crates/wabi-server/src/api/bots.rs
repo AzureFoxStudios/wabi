@@ -299,23 +299,32 @@ async fn handle_unprompted(
 ) -> Result<Json<serde_json::Value>> {
     require_owner(&state, &auth).await?;
     let actor = auth.user_id;
-    if !state.bot_registry.is_bot(req.bot_user_id).await {
-        return Err(AppError::NotFound("Bot not found".into()));
-    }
-    if req.allow && !crate::channel_access::is_member(&state, req.bot_user_id as i64, &req.channel_id).await? {
-        return Err(AppError::BadRequest("Grant the bot this channel before allowing unprompted posts".into()));
-    }
-    state
-        .bot_policy
-        .set_unprompted(req.bot_user_id, &req.channel_id, req.allow)
-        .await
-        .map_err(|error| AppError::Internal(format!("bot post policy: {error}")))?;
-    let event = if req.allow { "unprompted_allowed" } else { "unprompted_removed" };
-    state
-        .bot_policy
-        .record(AuditEvent::new(req.bot_user_id, event).channel(&req.channel_id).actor(actor))
-        .await;
-    Ok(Json(json!({ "botUserId": req.bot_user_id, "channelId": req.channel_id, "unprompted": req.allow })))
+    // A revoke holds the membership writer while it removes the bot and
+    // clears this exception. Holding the reader from the membership check to
+    // the policy write keeps an allow from landing after that revoke. The
+    // operation is owned, so a caller that goes away mid-write cannot leave
+    // the file and the running server disagreeing.
+    let membership = state.membership_gate.clone().read_owned().await;
+    state.owner_bot_operation(auth, move |state| async move {
+        let _membership = membership;
+        if !state.bot_registry.is_bot(req.bot_user_id).await {
+            return Err(AppError::NotFound("Bot not found".into()));
+        }
+        if req.allow && !crate::channel_access::is_member(&state, req.bot_user_id as i64, &req.channel_id).await? {
+            return Err(AppError::BadRequest("Grant the bot this channel before allowing unprompted posts".into()));
+        }
+        state
+            .bot_policy
+            .set_unprompted(req.bot_user_id, &req.channel_id, req.allow)
+            .await
+            .map_err(|error| AppError::Internal(format!("bot post policy: {error}")))?;
+        let event = if req.allow { "unprompted_allowed" } else { "unprompted_removed" };
+        state
+            .bot_policy
+            .record(AuditEvent::new(req.bot_user_id, event).channel(&req.channel_id).actor(actor))
+            .await;
+        Ok(Json(json!({ "botUserId": req.bot_user_id, "channelId": req.channel_id, "unprompted": req.allow })))
+    }).await
 }
 
 #[derive(Debug, Deserialize)]
@@ -364,10 +373,15 @@ async fn handle_send_message(
     let sender_id = auth.user_id as u64;
     let sender_username = auth.username.clone();
 
+    // Hold channel admission from the membership check to the write, as
+    // /api/messages does: a revoke takes the writer, so it cannot return
+    // while this post is between its check and its commit.
+    let membership = state.membership_gate.clone().read_owned().await;
     // Reuse the same WDB write path as REST /api/messages.
     let retention_guard = state.retention_policy_lock.lock().await;
     if let Err(error) = authorize_bot_post(&state, &auth, &req).await {
         drop(retention_guard);
+        drop(membership);
         state
             .bot_policy
             .record(
@@ -399,6 +413,7 @@ async fn handle_send_message(
         .send_message(&req.channel_id, sender_id, &req.content, is_spoiler, &[])
         .await?;
     drop(retention_guard);
+    drop(membership);
     state
         .bot_policy
         .record(
