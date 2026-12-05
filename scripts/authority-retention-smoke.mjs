@@ -112,12 +112,14 @@ try {
     assert.ok(finalHistory.some(message => message.id === old.id), 'forever history survives another restart');
     assert.ok(finalHistory.some(message => message.id === long.id), 'one-hour history survives another restart');
     const bot = await api(instance, '/api/bot/create', 'POST', { username: 'retention_bot' }, account.accessToken);
-    // This is a normal Text channel, whose authenticated join endpoint admits
-    // bot participants too. Reach the retention boundary with real membership
-    // rather than stopping at the earlier participation denial.
-    const botJoin = await api(instance, `/api/channels/${channelId}/join`, 'POST', undefined, bot.botToken, 'Bot');
-    assert.equal(botJoin.joined, true, 'bot joins through the authenticated channel API');
-    assert.equal(botJoin.channelId, channelId, 'bot membership belongs to the tested channel');
+    // Bots never join by themselves: the owner grants each channel. Reach the
+    // retention boundary with real membership rather than stopping at the
+    // earlier participation denial.
+    const selfJoin = await fetch(`${instance.origin}/api/channels/${channelId}/join`, { method: 'POST', headers: { Authorization: `Bot ${bot.botToken}` } });
+    assert.equal(selfJoin.status, 403, 'a bot cannot join a channel by itself');
+    const botGrant = await api(instance, '/api/bot/channel-access', 'POST', { botUserId: bot.botUserId, channelId, allow: true }, account.accessToken);
+    assert.equal(botGrant.allowed, true, 'the owner grants the bot this channel');
+    assert.equal(botGrant.channelId, channelId, 'bot membership belongs to the tested channel');
     await api(instance, `/api/channels/${channelId}/retention`, 'PUT', { retention: 'live' }, account.accessToken);
     const botLiveSend = await fetch(`${instance.origin}/api/bot/send-message`, {
         method: 'POST',
