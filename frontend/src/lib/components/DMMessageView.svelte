@@ -32,6 +32,8 @@
 	import Menu from '$lib/components/ui/Menu.svelte';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
 	import ChatComposer from './chat/ChatComposer.svelte';
+	import FileDropOverlay from './chat/FileDropOverlay.svelte';
+	import { fileDropZone } from './chat/fileDropZone';
 	import ChatMessagesPane from './chat/ChatMessagesPane.svelte';
 	import { filterMessages } from './chat/search';
 	import { formatTypingUsers } from './chat/typing';
@@ -45,6 +47,14 @@
 
 	const dispatch = createEventDispatcher<{ openSettings: { paymentSurface: 'connections' } }>();
 	let chatComposer: ChatComposer;
+	// Files dragged in from the desktop are staged in this conversation's composer, as in a
+	// channel. Refused while there is no composer to take them (sending paused).
+	let isDraggingFiles = false;
+	const fileDrop = {
+		accepts: () => Boolean(chatComposer),
+		onActive: (active: boolean) => { isDraggingFiles = active; },
+		onFiles: (files: File[]) => chatComposer?.receiveFiles(files, 'append')
+	};
 	let messagesContainer: HTMLDivElement;
 	let replyingTo: Message | null = null;
 	let composerVisible = true;
@@ -388,7 +398,8 @@
 	</div>
 
 	<div class="dm-conversation-content" class:with-notes={showNotes}>
-		<div class="dm-conversation-main">
+		<div class="dm-conversation-main" use:fileDropZone={fileDrop}>
+			{#if isDraggingFiles}<FileDropOverlay />{/if}
 			<div class="dm-conversation-messages" bind:this={messagesContainer} on:scroll={handleScroll}>
 				{#if $channelHasMoreHistory[channelId]}
 					<button type="button" class="w-btn w-btn--quiet w-btn--sm dm-load-earlier" aria-busy={$channelHistoryLoading[channelId]} disabled={$channelHistoryLoading[channelId]} on:click={loadEarlier}>

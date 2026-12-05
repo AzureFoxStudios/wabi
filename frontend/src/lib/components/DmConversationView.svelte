@@ -39,6 +39,8 @@
   import PrivacyBadge from './PrivacyBadge.svelte';
   import GroupAvatar from './GroupAvatar.svelte';
   import ChatComposer from './chat/ChatComposer.svelte';
+  import FileDropOverlay from './chat/FileDropOverlay.svelte';
+  import { fileDropZone } from './chat/fileDropZone';
   import ChatMessagesPane from './chat/ChatMessagesPane.svelte';
   import GroupSettingsPanel from './GroupSettingsPanel.svelte';
   import SharedConversationNotes from './SharedConversationNotes.svelte';
@@ -147,6 +149,14 @@
   let showGroupSettings = false;
   let showNotes = false;
   let notesMounted = false;
+  // Files dragged in from the desktop are staged in this conversation's composer, as in a
+  // channel. Refused while there is no composer to take them (sending paused, settings or notes open).
+  let isDraggingFiles = false;
+  const fileDrop = {
+    accepts: () => Boolean(chatComposer) && !showGroupSettings && !showNotes,
+    onActive: (active: boolean) => { isDraggingFiles = active; },
+    onFiles: (files: File[]) => chatComposer?.receiveFiles(files, 'append')
+  };
   let olderAnchor: { channelId: string; firstId: string; height: number; top: number } | null = null;
 
   // ── E2EE conversation state ──────────────────────────────────────────────
@@ -539,7 +549,8 @@
   ];
 </script>
 
-<div class="dm-conversation" class:phone bind:clientWidth={conversationWidth}>
+<div class="dm-conversation" class:phone bind:clientWidth={conversationWidth} use:fileDropZone={fileDrop}>
+  {#if isDraggingFiles}<FileDropOverlay />{/if}
   <header class="dm-header" class:dm-header--phone={phone}>
     <div class="dm-header-a">
       <Tooltip text={context === 'center' ? $_('dmconv.back_conversations') : $_('dmconv.close_dm')} placement="bottom">

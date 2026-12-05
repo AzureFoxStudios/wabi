@@ -307,7 +307,10 @@
       "spoiler_hint": "El contenido sensible se oculta hasta hacer clic",
       "upload_files_one": "Subir {count} archivo",
       "upload_files_many": "Subir {count} archivos",
-      "uploading": "Subiendo archivos…"
+      "uploading": "Subiendo archivos…",
+      "stopping": "Deteniendo…",
+      "stop": "Detener",
+      "stop_label": "Detener la subida"
     }
   },
   "messages": {
@@ -2709,16 +2712,16 @@
     "always_wait": "Algunas acciones de la aplicación siempre esperan una conexión; no se pueden desactivar."
   },
   "file_upload_preview": {
-    "cancel": "Cancelar subida",
+    "play_file": "Reproducir {name}",
     "remove_file": "Quitar {name}",
     "album_toggle": "Convertir esta subida de varias fotos en un álbum compartido",
     "create_album_opt": "Crear un álbum nuevo…",
     "album_name": "Nombre del álbum",
     "files_added": "Los archivos se añaden al álbum elegido y se publican en el chat.",
     "name_shows": "Este nombre aparece en el chat y en la pestaña Álbumes.",
-    "spoiler_channel": "🔒 Canal con spoilers",
+    "spoiler_channel": "Canal con spoilers",
     "mark_spoiler_aria": "Marcar subidas como spoiler",
-    "unit_mb": "MB"
+    "pause_file": "Pausar {name}"
   },
   "profile_art": {
     "heading": "Pruebe un estilo completo",
@@ -6149,6 +6152,7 @@
     "photo_too_large": "La foto es demasiado grande (máx. 10 MB). Inténtalo de nuevo.",
     "audio_too_large": "El audio es demasiado grande (máx. 10 MB). Inténtalo de nuevo.",
     "upload_failed": "No se pudieron subir los archivos. Inténtalo de nuevo.",
+    "upload_stopped": "Subida detenida. No se publicó nada y tus archivos siguen seleccionados. Lo que ya se envió permanece en el servidor.",
     "emoji_panel_failed": "El panel de emoji y GIF no se cargó.",
     "retry": "Reintentar",
     "unicode_preview": "Vista previa Unicode: {text}",
