@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { ensureCommunityTranslatorConfig, TRANSLATOR_SETTINGS_CHANGED_EVENT } from '$lib/components/message/messageTranslator';
 	/**
 	 * Settings › Admin: the community translator this server recommends to Translator Assist.
 	 * Saved as the `translator_assist` admin policy and shown read-only to signed-in members.
@@ -47,6 +48,8 @@
 			});
 			draft = { communityTranslatorUrl: saved.communityTranslatorUrl ?? '', label: saved.label ?? '' };
 			note = { text: $t('server_policy.saved_translator'), error: false };
+			// Members' cached copy (this tab) must follow the new advert without a reload.
+			void ensureCommunityTranslatorConfig(true).then(() => window.dispatchEvent(new CustomEvent(TRANSLATOR_SETTINGS_CHANGED_EVENT)));
 		} catch (error) {
 			note = { text: (error as Error).message || $t('server_policy.err_save_translator'), error: true };
 		} finally {
