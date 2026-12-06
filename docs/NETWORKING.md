@@ -39,6 +39,8 @@ Start with localhost/LAN. Add only what the deployment needs.
 | VPS reverse proxy + private tunnel home | Home hidden | VPS + DNS/CA | Public host behind CGNAT without putting origin on the internet |
 | Cloudflare Tunnel | Home hidden | Cloudflare | Convenient public ingress |
 
+The owner setup guide on the server home (**Invite people**) builds invitation links for whichever of these modes the owner is already using. Opened on `localhost`, it asks the server for a home-network address (`http://192.168.x.x:port`); that link works only for devices on the same network, and browsers may refuse microphone and camera on plain `http`. It cannot make a link that works from the internet until one of the HTTPS or tunnel rows above is in place: open Wabi through that address and create the link there.
+
 Cloudflare is optional. Tailscale is optional. Tailcat is optional. Wabi's core chat/server model should not require one particular edge vendor.
 
 ### Recommended public pattern without exposing home

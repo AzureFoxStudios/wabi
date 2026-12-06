@@ -12,6 +12,7 @@
 	import { getServerUrl } from '$lib/serverUrl';
 	import ReceptionBoard from './ReceptionBoard.svelte';
 	import UserListTab from './UserListTab.svelte';
+	import OwnerSetupGuide from './OwnerSetupGuide.svelte';
 	let hubView: 'overview' | 'people' = 'overview';
 	export let welcome = false;
 
@@ -21,6 +22,13 @@
 	})();
 	function finishWelcome(): void { if (welcome) { welcome = false; dispatch('complete'); } }
 	function handleWelcomeKeydown(event: KeyboardEvent): void { if (welcome && event.key === 'Escape') finishWelcome(); }
+	$: isOwner = $currentUser?.highestRole === 'owner';
+	/** Shown to the owner on first arrival; afterwards only when asked for from the masthead. */
+	let setupGuide: 'roles' | 'invite' | null = null;
+	let setupGuideDismissed = false;
+	$: showSetupGuide = isOwner && (setupGuide !== null || (welcome && !setupGuideDismissed));
+	function closeSetupGuide(): void { setupGuide = null; setupGuideDismissed = true; }
+	function openSetupGuide(step: 'roles' | 'invite'): void { hubView = 'overview'; setupGuide = null; setupGuideDismissed = false; setupGuide = step; }
 	$: canManage = ['owner', 'admin', 'mod'].includes($currentUser?.highestRole || '');
 </script>
 
@@ -32,6 +40,8 @@
 			<h2 id="server-hub-title" class="server-hub-title">{welcome ? $_('server_hub.welcome') : $_('server_hub.server_home')}</h2>
 			<div class="server-tools">
 				<button type="button" class="w-btn w-btn--sm" on:click={() => dispatch('settings')}>{$_('server_hub.server_settings')}</button>
+				{#if isOwner}<button type="button" class="w-btn w-btn--sm" on:click={() => openSetupGuide('invite')}>{$_('owner_setup.open_invite')}</button>{/if}
+				{#if isOwner && !welcome}<button type="button" class="w-btn w-btn--sm" on:click={() => openSetupGuide('roles')}>{$_('owner_setup.open_guide')}</button>{/if}
 				{#if canManage}<button type="button" class="w-btn w-btn--sm" on:click={() => dispatch('manage')}>{$_('server_hub.manage_server')}</button>{/if}
 				{#if welcome}<button type="button" class="w-btn w-btn--primary w-btn--sm" on:click={finishWelcome}>{$_('server_hub.explore_server')}</button>{/if}
 			</div>
@@ -45,6 +55,9 @@
 	</header>
 	<div class="server-hub-content">
 		{#if welcome || hubView === 'overview'}
+			{#if showSetupGuide}
+				{#key setupGuide}<OwnerSetupGuide initialStep={setupGuide ?? 'roles'} onclose={closeSetupGuide} onmanage={() => dispatch('manage')} />{/key}
+			{/if}
 			<ReceptionBoard mode={welcome ? 'welcome' : 'desk'} on:openRoom={() => { finishWelcome(); dispatch('openRoom'); }} />
 		{:else}
 			<div class="hub-people"><UserListTab on:openSettings={() => dispatch('profileSettings')} /></div>
@@ -96,7 +109,10 @@
 	}
 	.server-tools {
 		display: flex;
-		flex: none;
+		flex: 0 1 auto;
+		min-width: 0;
+		flex-wrap: wrap;
+		justify-content: flex-end;
 		gap: 8px;
 	}
 	.hub-tabs {
@@ -151,6 +167,7 @@
 		.server-hub-mast {
 			height: auto;
 			min-height: var(--w-mast);
+			grid-template-rows: auto minmax(0, 1fr);
 			padding: env(safe-area-inset-top, 0px) 16px 0;
 		}
 		.server-hub-top {

@@ -144,6 +144,7 @@ async fn owner(state: &Arc<AppState>, headers: &HeaderMap) -> Result<i64> {
 pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
     Router::new()
         .route("/", get(list).post(create))
+        .route("/share-addresses", get(share_addresses))
         .route("/{id}", delete(revoke))
         .with_state(state)
 }
@@ -210,9 +211,97 @@ async fn revoke(
     save(&state.config.data_dir, &registry)?;
     Ok(Json(json!({"revoked":id})))
 }
+/// Where a guest on the same network might reach this server, for an owner
+/// who opened Wabi on `localhost` and has no domain. These are candidates read
+/// from this machine's own routing table: they are not a reachability promise,
+/// and they never include a public address.
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ShareAddresses {
+    addresses: Vec<String>,
+    /// The server only listens on loopback, so no other device can connect.
+    loopback_only: bool,
+    /// Inside a container the visible address is the container's, not the
+    /// host computer's, so it is withheld rather than offered as a link.
+    container: bool,
+}
+fn share_candidates(
+    bind_host: &str,
+    port: u16,
+    outbound: Option<std::net::Ipv4Addr>,
+    container: bool,
+) -> ShareAddresses {
+    let bind = bind_host.trim_matches(|c| c == '[' || c == ']');
+    let loopback_only = bind.eq_ignore_ascii_case("localhost")
+        || bind
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|address| address.is_loopback());
+    let addresses = match outbound {
+        // is_private is exactly RFC1918: never advertise public, CGNAT,
+        // link-local or loopback addresses as a LAN link.
+        Some(address) if !loopback_only && !container && port != 0 && address.is_private() => {
+            vec![format!("http://{address}:{port}")]
+        }
+        _ => vec![],
+    };
+    ShareAddresses {
+        addresses,
+        loopback_only,
+        container,
+    }
+}
+/// The IPv4 address this machine would use for outbound traffic. Connecting a
+/// UDP socket only selects a route; no packet is sent (192.0.2.1 is TEST-NET-1).
+fn outbound_ipv4() -> Option<std::net::Ipv4Addr> {
+    let socket = std::net::UdpSocket::bind(("0.0.0.0", 0)).ok()?;
+    socket.connect(("192.0.2.1", 9)).ok()?;
+    match socket.local_addr().ok()?.ip() {
+        std::net::IpAddr::V4(address) => Some(address),
+        std::net::IpAddr::V6(_) => None,
+    }
+}
+fn in_container() -> bool {
+    Path::new("/.dockerenv").exists() || Path::new("/run/.containerenv").exists()
+}
+async fn share_addresses(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<ShareAddresses>> {
+    owner(&state, &headers).await?;
+    Ok(Json(share_candidates(
+        &state.config.host,
+        state.config.port,
+        outbound_ipv4(),
+        in_container(),
+    )))
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn share_candidates_offer_only_a_reachable_private_address() {
+        let lan = Some(std::net::Ipv4Addr::new(192, 168, 1, 42));
+        assert_eq!(
+            share_candidates("0.0.0.0", 3001, lan, false).addresses,
+            ["http://192.168.1.42:3001"]
+        );
+        // A public or CGNAT route is not a LAN link.
+        for public in [[8, 8, 8, 8], [100, 64, 1, 2], [169, 254, 1, 2]] {
+            let address = Some(std::net::Ipv4Addr::from(public));
+            assert!(share_candidates("0.0.0.0", 3001, address, false)
+                .addresses
+                .is_empty());
+        }
+        for bind in ["127.0.0.1", "localhost", "::1", "[::1]"] {
+            let result = share_candidates(bind, 3001, lan, false);
+            assert!(result.loopback_only && result.addresses.is_empty());
+        }
+        let contained = share_candidates("0.0.0.0", 3001, lan, true);
+        assert!(contained.container && contained.addresses.is_empty());
+        assert!(share_candidates("0.0.0.0", 3001, None, false)
+            .addresses
+            .is_empty());
+    }
     fn grant() -> Grant {
         Grant {
             id: "test".into(),
