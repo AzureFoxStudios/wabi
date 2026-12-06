@@ -16,7 +16,7 @@ export async function runComposerSettingsChecks(page) {
     assert.equal(await composer.inputValue(), 'Unsent draft survives workspace navigation', `${label}: draft preserved`);
     assert.equal(await page.locator('.staged-file__name').textContent(), 'draft-fixture.txt', `${label}: selected File preserved`);
   }
-  await page.locator('.staged-cancel').click();
+  await page.locator('.staged-file__remove').click();
   await composer.fill('');
   // Real upload module, controlled delayed HTTP response: retire the editor
   // before init completes and prove no chunk/complete can follow it.

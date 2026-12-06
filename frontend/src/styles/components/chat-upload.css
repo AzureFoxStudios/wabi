@@ -7,8 +7,9 @@
    GalleryChannel's, whose padding and rule used to leak onto this card.
 
    Inside the card there are no boxes (§2.1): a quiet line saying what is staged, one row per
-   file, then one hairline above the options and the two actions. Buttons, switches and fields
-   are the kit's (.w-btn, .w-ibtn, .w-switch, .w-field), so their 44px touch sizes come along.
+   file, then one hairline above the options. There is no send action here: the composer's send
+   key sends the files (one primary per view, §2.4). Buttons, switches and fields are the kit's
+   (.w-btn, .w-ibtn, .w-switch, .w-field), so their 44px touch sizes come along.
    ========================================================================== */
 
 /* What is staged: the count, then the combined size once there is more than one file. */
@@ -25,6 +26,14 @@
 	color: var(--w-faint);
 	font: var(--w-t-mono);
 	font-feature-settings: 'tnum';
+}
+
+/* "Remove all", only with more than one file (one file has its own remove key). The negative
+   block margin keeps the line the height of its words; the inline one sets the label's edge
+   over the remove keys' glyphs below it. */
+.file-gallery .staged-head__clear {
+	margin-block: -6px;
+	margin-inline: auto -4px;
 }
 
 /* Rows fill as many columns as fit, so a phone gets one column and a wide stage several; with
@@ -146,27 +155,14 @@
 	color: var(--w-faint);
 }
 
-/* Options for the whole upload, then the actions: one hairline above them, not a tinted box. */
+/* Options for the whole upload: one hairline above them, not a tinted box. */
 .file-gallery .staged-foot {
 	display: grid;
+	justify-items: start;
 	gap: 12px;
 	margin-top: 12px;
 	padding-top: 12px;
 	border-top: var(--w-bw) solid var(--w-line);
-}
-
-.file-gallery .staged-foot__row {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: 10px 16px;
-}
-
-.file-gallery .staged-foot__actions {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	margin-inline-start: auto;
 }
 
 /* A switch and its words; the words are part of the target. Both are one line (20px) tall, so

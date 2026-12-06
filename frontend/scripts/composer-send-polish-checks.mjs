@@ -110,13 +110,13 @@ export async function runComposerSendChecks(page) {
     await finishAttachment();
     assert.equal(await composer.inputValue(), 'Replacement caption', 'new caption survives old attachment settlement');
     assert.equal(await preview.textContent(), 'replacement-fixture.txt', 'new File survives old attachment settlement');
-    await page.locator('.chat-container .staged-cancel').click();
+    await page.locator('.chat-container .staged-file__remove').click();
 
     await prepareAttachment('Rejected attachment caption');
     await deferAttachment(true); await finishAttachment();
     assert.equal(await composer.inputValue(), 'Rejected attachment caption');
     assert.equal(await preview.textContent(), 'handoff-fixture.txt', 'queue rejection retains the attachment for retry');
-    await page.locator('.chat-container .staged-cancel').click();
+    await page.locator('.chat-container .staged-file__remove').click();
 
     await prepareAttachment('Upload failure caption');
     const beforeFailure = await page.evaluate(() => {
@@ -129,7 +129,7 @@ export async function runComposerSendChecks(page) {
     assert.equal(await composer.inputValue(), 'Upload failure caption');
     assert.equal(await preview.textContent(), 'handoff-fixture.txt', 'pre-send upload failure retains the attachment');
     assert.equal(await page.evaluate(() => window.__polishSend.sent.length), beforeFailure.sent, 'failed upload never hands off a message');
-    await page.locator('.chat-container .staged-cancel').click();
+    await page.locator('.chat-container .staged-file__remove').click();
     await composer.fill('');
 
     // No composer or draft-memory operation observes the temporary logged-out

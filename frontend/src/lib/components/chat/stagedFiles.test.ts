@@ -8,9 +8,11 @@ import { stagedFileKind, stagedFileMeta, stagedTotalSize } from './stagedFiles';
 
 // The selected-files card above the composer: one row per file, described the way the sent
 // attachment will be, with every control drawn all the time (nothing appears only on hover).
+// The card has no send action of its own: the composer's send key sends the files.
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const card = read('./FileUploadPreview.svelte');
+const composer = read('./ChatComposer.svelte');
 const markup = card.slice(card.indexOf('</script>'));
 const sheet = read('../../../styles/components/chat-upload.css').replace(/\/\*[\s\S]*?\*\//g, '');
 const cardRules = sheet.slice(0, sheet.indexOf('.drag-overlay'));
@@ -89,15 +91,26 @@ describe('selected-files card markup', () => {
 		expect(markup).toContain('stagedFileKind(file, Boolean(preview), failed.has(file))');
 	});
 
-	test('the controls are the kit: one ink primary, a quiet Cancel beside it, icon keys, switches', () => {
-		expect(markup.match(/w-btn--primary/g)).toHaveLength(1);
-		expect(markup).toContain('<button type="button" class="w-btn w-btn--primary staged-upload" on:click={() => void onUploadSelectedFiles()}>');
-		expect(markup).toContain('<button type="button" class="w-btn w-btn--quiet staged-cancel" on:click={onCancelUpload}>');
-		expect(markup).toContain("{$_('common.cancel')}");
+	test('the card has no send action of its own: no primary, no Upload, no Cancel', () => {
+		expect(markup).not.toContain('w-btn--primary');
+		expect(markup).not.toContain("'common.cancel'");
+		expect(markup).not.toMatch(/upload_files_(one|many)/);
+		expect(card).not.toContain('onUploadSelectedFiles');
+	});
+
+	test('the controls are the kit: icon keys to remove, switches for the options', () => {
 		expect(markup).toContain('class="w-ibtn w-ibtn--sm staged-file__remove"');
 		expect(markup.match(/<Switch /g)).toHaveLength(2);
 		expect(markup).not.toContain('type="checkbox"');
 		expect(markup).not.toContain('settings-switch');
+	});
+
+	test('"Remove all" is words, and only offered when there is more than one file', () => {
+		const head = markup.slice(markup.indexOf('<div class="staged-head">'), markup.indexOf('<ul class="staged-list"'));
+		const clear = head.slice(head.indexOf('{#if count > 1}'));
+		expect(clear).toContain('<button type="button" class="w-btn w-btn--sm w-btn--quiet staged-head__clear" on:click={onCancelUpload}>');
+		expect(clear).toContain("{$_('file_upload_preview.remove_all')}");
+		expect(markup.match(/on:click=\{onCancelUpload\}/g)).toHaveLength(1);
 	});
 
 	test('each switch is named by the words beside it, and the words are part of its target', () => {
@@ -117,6 +130,30 @@ describe('selected-files card markup', () => {
 		expect(markup).toContain('<div class="file-gallery" role="group" aria-label={countLabel}>');
 		expect(markup).not.toMatch(/class="[^"]*\bgallery-(header|grid|item|count|footer|preview)\b/);
 		expect(cardRules).not.toMatch(/\.gallery-(header|grid|item)\b/);
+	});
+});
+
+describe('sending staged files', () => {
+	test('the send key is the one way to send them, and it is named for what it will do', () => {
+		expect(composer).toContain("const sendLabel = $derived(selectedFiles.length === 1 ? $_('chat.upload.upload_files_one', { values: { count: 1 } }) : selectedFiles.length > 1 ? $_('chat.upload.upload_files_many', { values: { count: selectedFiles.length } }) : $_('chat.compose.send_message'));");
+		expect(composer).toContain('aria-label={sendLabel}');
+		// Enter sends files too, so the tooltip says so whenever the key is ready.
+		expect(composer).toContain("<Tooltip text={sendLabel} shortcut={sendReady ? 'Enter' : undefined}>");
+		expect(composer).not.toContain('onUploadSelectedFiles');
+	});
+
+	test('files go through the same checks as a message: busy, stale editor, then the send cooldown', () => {
+		const submit = composer.slice(composer.indexOf('async function handleSubmit() {'), composer.indexOf('void uploadSelectedFiles();'));
+		expect(submit).toContain('if (isSending || commandBusy || isUploading || !operationCurrent()) return;');
+		expect(submit).toContain('if (sendCooldownUntil > Date.now()) {');
+		// Apart from handleSubmit, only the camera and the voice recorder upload (their own capture).
+		expect(composer.match(/void uploadSelectedFiles\(\);/g)).toHaveLength(1);
+		expect(composer.match(/await uploadSelectedFiles\(\);/g)).toHaveLength(2);
+		expect(composer.match(/uploadSelectedFiles\b/g)).toHaveLength(4);
+	});
+
+	test('staging files puts the cursor in the field on desktop, so a caption and Enter follow', () => {
+		expect(composer).toContain("if (!operationCurrent() || prepared.length === 0) return; applySelectedFiles(prepared, mode); if (!$isMobile) textareaElement?.focus(); }");
 	});
 });
 
@@ -153,8 +190,12 @@ describe('selected-files card words', () => {
 			expect(locale.file_upload_preview.play_file).toContain('{name}');
 			expect(locale.file_upload_preview.pause_file).toContain('{name}');
 			expect(locale.file_upload_preview.remove_file).toContain('{name}');
-			expect(typeof locale.common.cancel).toBe('string');
+			expect(typeof locale.file_upload_preview.remove_all).toBe('string');
+			// The send key's name with files selected.
+			expect(locale.chat.upload.upload_files_one).toContain('{count}');
+			expect(locale.chat.upload.upload_files_many).toContain('{count}');
 		}
+		expect(en.file_upload_preview.remove_all).toBe('Remove all');
 		expect(en.file_upload_preview.play_file).toBe('Play {name}');
 		expect(en.file_upload_preview.pause_file).toBe('Pause {name}');
 	});
