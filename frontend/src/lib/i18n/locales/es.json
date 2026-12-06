@@ -2706,7 +2706,7 @@
     "files_added": "Los archivos se añaden al álbum elegido y se publican en el chat.",
     "name_shows": "Este nombre aparece en el chat y en la pestaña Álbumes.",
     "spoiler_channel": "Canal con spoilers",
-    "mark_spoiler_aria": "Marcar subidas como spoiler",
+    "remove_all": "Quitar todo",
     "pause_file": "Pausar {name}"
   },
   "profile_art": {
@@ -6111,7 +6111,6 @@
   },
   "chat_composer": {
     "send_cooldown": "El envío se ha pausado un momento. Tu mensaje sigue aquí.",
-    "send_selected_media": "Enviar los archivos seleccionados",
     "create_payment_request": "Crear solicitud de pago",
     "empty_after_processing": "El mensaje está vacío después de procesarlo.",
     "command_not_sent": "No se pudo enviar el comando. Inténtalo de nuevo.",
