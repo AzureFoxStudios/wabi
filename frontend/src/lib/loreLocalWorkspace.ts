@@ -48,6 +48,10 @@ export class LocalWorkspace {
 		// Persist accepted writes to their ORIGINAL folder even if the view was unmounted meanwhile.
 		await native('lore_local_save_state', { ...this.args(), index: this.state });
 	}
+	async openFile(path: string, reveal: boolean): Promise<'file' | 'folder'> {
+		this.assertActive();
+		return native<'file' | 'folder'>('lore_local_open_file', { ...this.args(), path, reveal });
+	}
 	async openFolder(): Promise<void> { this.assertActive(); await native('lore_local_open', this.args()); }
 	private async remote(token: string): Promise<Manifest> {
 		const url = `${this.base}/api/addons/lore/repos/${this.channel}`;
@@ -153,7 +157,7 @@ export class LocalWorkspace {
 		this.state.staged[change.path] = keepLocal(this.state, change);
 		await this.save();
 	}
-	async publish(token: string, message: string, onProgress?: (done: number, total: number) => void) {
+	async publish(token: string, message: string, onProgress?: (done: number, total: number) => void, oneCommit = false) {
 		const snapshot = await this.refresh(token, true);
 		if (snapshot.readOnly) throw new Error('This is a read-only mirror. Local changes cannot be published here.');
 		if (snapshot.reviewRequired) throw new Error('This project requires review. Use the Repository review flow; desktop publishing does not bypass it.');
@@ -163,9 +167,10 @@ export class LocalWorkspace {
 		return publishStaged(this.state, snapshot.changes, message, {
 			active: this.active,
 			save: () => this.save(),
+			commit: oneCommit ? async (summary: string) => { await native('lore_local_commit', { ...this.args(), token, message: summary }); } : undefined,
 			publish: async (stage: Stage, summary: string) => {
 				const result = await native<Published>('lore_local_publish', {
-					...this.args(), path: stage.path, localHash: stage.localHash, remoteEtag: stage.remoteEtag, token, message: summary
+					...this.args(), path: stage.path, localHash: stage.localHash, remoteEtag: stage.remoteEtag, token, message: summary, stageOnly: oneCommit
 				});
 				onProgress?.(++done, total);
 				return result;

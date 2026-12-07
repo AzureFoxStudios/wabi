@@ -88,6 +88,16 @@ pub fn lore_local_open(
 }
 
 #[tauri::command]
+pub fn lore_local_open_file(
+    window: WebviewWindow,
+    state: State<'_, LocalWorkspaceState>,
+    handle: String, path: String, reveal: bool
+) -> Result<String, String> {
+    let _ = (window, state, handle);
+    unavailable()
+}
+
+#[tauri::command]
 pub async fn lore_local_publish(
     window: WebviewWindow,
     state: State<'_, LocalWorkspaceState>,
@@ -97,6 +107,7 @@ pub async fn lore_local_publish(
     remote_etag: Option<String>,
     token: String,
     message: String,
+    stage_only: Option<bool>,
 ) -> Result<Value, String> {
     let _ = (window, state, handle, path, local_hash, remote_etag, token, message);
     unavailable()
@@ -157,4 +168,16 @@ mod tests {
     fn mobile_boundary_is_explicit() {
         assert_eq!(unavailable::<()>().unwrap_err(), MOBILE_UNAVAILABLE);
     }
+}
+
+#[tauri::command]
+pub async fn lore_local_commit(
+    window: WebviewWindow,
+    state: State<'_, LocalWorkspaceState>,
+    handle: String,
+    token: String,
+    message: String,
+) -> Result<(), String> {
+    let _ = (window, state, handle, token, message);
+    unavailable()
 }

@@ -106,6 +106,8 @@ pub fn run() {
             lore_local::lore_local_scan,
             lore_local::lore_local_save_state,
             lore_local::lore_local_open,
+            lore_local::lore_local_open_file,
+            lore_local::lore_local_commit,
             lore_local::lore_local_publish,
             lore_local::lore_local_pull,
             lore_local::detection::lore_local_watch_poll,

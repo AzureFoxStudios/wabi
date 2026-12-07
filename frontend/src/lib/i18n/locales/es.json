@@ -2379,6 +2379,17 @@
     "err_save_translator": "No se pudo guardar el traductor comunitario."
   },
   "lore_local": {
+    "keep_all_mine": "Usar todos los míos",
+    "use_all_server": "Usar todos los del servidor",
+    "confirm_all_mine_title": "¿Conservar tu copia de {count} archivos?",
+    "confirm_all_mine_body": "Tus copias se quedan y quedan listas para publicarse sobre las del servidor: {files}",
+    "confirm_all_server_title": "¿Reemplazar {count} archivos con los del servidor?",
+    "confirm_all_server_body": "Antes se guarda una copia de seguridad de los tuyos en la carpeta del proyecto: {files}",
+    "file_actions": "Acciones para {path}",
+    "view_server": "Ver la copia del servidor en Wabi",
+    "open_editor": "Abrir en el editor",
+    "show_folder": "Mostrar en la carpeta",
+    "opened_folder_instead": "Ese tipo de archivo no se abre directamente, así que se abrió su carpeta.",
     "err_account_changed": "La cuenta o el servidor cambiaron. Vuelva a abrir Cambios locales.",
     "err_sign_in": "Inicie sesión antes de usar este proyecto.",
     "err_select_channel": "Seleccione un canal de proyecto válido.",
@@ -6649,9 +6660,8 @@
     "err_disconnect": "No se pudo desconectar."
   },
   "pw": {
+    "channel_bar": "Título del canal y vistas",
     "aria": "Espacio de trabajo del proyecto",
-    "eyebrow": "Espacio de proyecto compartido",
-    "subtitle": "El trabajo y el conocimiento que hay detrás, juntos.",
     "choose": "Elegir proyecto",
     "views": "Vistas del proyecto",
     "assistant": "Asistente",

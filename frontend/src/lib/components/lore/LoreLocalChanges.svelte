@@ -1,15 +1,15 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, untrack } from 'svelte';
 	import { getAuthToken, getStoredDbUserId, authSessionGeneration } from '$lib/authSession';
 	import { getApiBase } from '$lib/api/utils';
 	import { parseLoreChannelId } from '$lib/api/lore';
 	import { confirmAction } from '$lib/confirm';
 	import { LocalWorkspace, desktopAvailable, type LocalSnapshot } from '$lib/loreLocalWorkspace';
-	import { stageStillMatches, type Change, type Stage } from '$lib/loreLocalChanges';
+	import { type Change, type Stage } from '$lib/loreLocalChanges';
 	import { LocalDetection, type DetectionStatus } from '$lib/loreLocalDetection';
 
-	let { channelId, projectName, serverUrl, accountId, onCounts }: { channelId: string; projectName: string; serverUrl: string; accountId: string; onCounts?: (value: { outgoing: number; incoming: number; conflicts: number }) => void } = $props();
+	let { channelId, projectName, serverUrl, accountId, onCounts, pullRequest = 0, onView, canCommit = false }: { channelId: string; projectName: string; serverUrl: string; accountId: string; onCounts?: (value: { outgoing: number; incoming: number; conflicts: number }) => void; pullRequest?: number; onView?: (path: string) => void; canCommit?: boolean } = $props();
 	let workspace = $state<LocalWorkspace | null>(null);
 	let snapshot = $state<LocalSnapshot | null>(null);
 	let staged = $state<Record<string, Stage>>({});
@@ -46,13 +46,12 @@
 	let outgoing = $derived(snapshot?.changes.filter((c) => ['added', 'modified', 'deleted'].includes(c.kind)) ?? []);
 	let incoming = $derived(snapshot?.changes.filter((c) => c.kind === 'incoming') ?? []);
 	let conflicts = $derived(snapshot?.changes.filter((c) => c.kind === 'conflict') ?? []);
-	let stagedCount = $derived(Object.keys(staged).length);
+	// Everything changed here goes out unless it is unticked.
+	let held = $state<Record<string, true>>({});
+	let chosen = $derived((snapshot?.changes ?? []).filter((c) => ['added', 'modified', 'deleted'].includes(c.kind) && !held[c.path]));
+	let stagedCount = $derived(chosen.length);
 	$effect(() => { onCounts?.({ outgoing: outgoing.length, incoming: incoming.length, conflicts: conflicts.length }); });
-	let staleCount = $derived(Object.values(staged).filter((entry) => {
-		const change = snapshot?.changes.find((c) => c.path === entry.path);
-		return !change || !stageStillMatches(entry, change);
-	}).length);
-	let canPublish = $derived(!!snapshot?.online && !snapshot.readOnly && !snapshot.reviewRequired && stagedCount > 0 && staleCount === 0 && !!summary.trim());
+	let canPublish = $derived(!!snapshot?.online && !snapshot.readOnly && !snapshot.reviewRequired && stagedCount > 0 && !!summary.trim());
 	let canStage = $derived(!busy && !snapshot?.readOnly && !snapshot?.reviewRequired);
 	// A folder that has never matched the server and only has files to receive: the first download.
 	let firstDownload = $derived(!!workspace && incoming.length > 0 && outgoing.length === 0 && conflicts.length === 0
@@ -139,13 +138,16 @@
 	}
 	async function publish() {
 		if (!workspace) return;
-		const deletions = Object.values(staged).filter((item) => item.localHash === null);
+		const deletions = chosen.filter((item) => item.localHash === null);
 		if (deletions.length && !await confirmAction({
 			title: plural('confirm_delete_title', deletions.length, { project: projectName }),
 			body: $_('lore_local.confirm_delete_body', { values: { files: listed(deletions.map((item) => item.path)) } }),
 			confirm: $_('lore_local.confirm_delete_action'), cancel: $_('common.cancel'), danger: true
 		})) return;
-		const result = await workspace.publish(token(), summary, (done, total) => { progress = { verb: 'publishing', done, total }; });
+		const selection = [...chosen];
+		await workspace.unstageAll();
+		await workspace.stageMany(selection, true);
+		const result = await workspace.publish(token(), summary, (done, total) => { progress = { verb: 'publishing', done, total }; }, canCommit);
 		summary = '';
 		await refresh();
 		status = `${plural('published', result.completed.length)} ${result.warnings.join(' ')}`.trim();
@@ -161,10 +163,42 @@
 		})) return;
 		await pull(selection);
 	}
+	// The toolbar's "Get updates" asks for the pull itself, possibly before the
+	// remembered folder is back. With no folder or no connection the ask is dropped.
+	let pullHandled = 0;
+	$effect(() => {
+		const asked = pullRequest;
+		if (asked === pullHandled || restoring || busy || (workspace && !snapshot)) return;
+		pullHandled = asked;
+		if (workspace && snapshot?.online) untrack(() => void perform(() => getUpdates(incoming)));
+	});
 	async function pull(selection: Change[]) {
 		if (!workspace) return;
 		const count = await workspace.pull(token(), selection, (done, total) => { progress = { verb: 'downloading', done, total }; });
 		await refresh(); status = plural('applied', count);
+	}
+	async function openLocal(path: string, reveal: boolean) {
+		const opened = await workspace?.openFile(path, reveal);
+		if (!reveal && opened === 'folder') status = $_('lore_local.opened_folder_instead');
+	}
+	async function useAllServer() {
+		const all = [...conflicts];
+		if (!all.length || !await confirmAction({
+			title: $_('lore_local.confirm_all_server_title', { values: { count: all.length } }),
+			body: $_('lore_local.confirm_all_server_body', { values: { files: listed(all.map((c) => c.path)) } }),
+			confirm: $_('lore_local.use_all_server'), cancel: $_('common.cancel'), danger: true
+		})) return;
+		await pull(all);
+	}
+	async function keepAllMine() {
+		const all = [...conflicts];
+		if (!workspace || !all.length || !await confirmAction({
+			title: $_('lore_local.confirm_all_mine_title', { values: { count: all.length } }),
+			body: $_('lore_local.confirm_all_mine_body', { values: { files: listed(all.map((c) => c.path)) } }),
+			confirm: $_('lore_local.keep_all_mine'), cancel: $_('common.cancel')
+		})) return;
+		for (const change of all) await workspace.resolveKeepLocal(change);
+		await refresh();
 	}
 	async function useServer(change: Change) {
 		if (!await confirmAction({
@@ -212,7 +246,10 @@
 		return { update(next: boolean) { node.indeterminate = next; } };
 	}
 	function stageAll(changes: Change[], checked: boolean) {
-		void perform(async () => { await workspace?.stageMany(changes, checked); });
+		for (const change of changes) {
+			if (checked) delete held[change.path];
+			else held[change.path] = true;
+		}
 	}
 	let detectionWord = $derived(detectionStatus.paused ? $_('lore_local.paused') : detectionStatus.checking ? $_('lore_local.checking') : $_('lore_local.watching'));
 	let headline = $derived.by(() => {
@@ -227,11 +264,24 @@
 	});
 </script>
 
+{#snippet fileMenu(change: Change)}
+	<details class="ll-menu" onfocusout={(event) => { const menu = event.currentTarget; if (!menu.contains(event.relatedTarget as Node | null)) menu.open = false; }}>
+		<summary aria-label={$_('lore_local.file_actions', { values: { path: change.path } })}>⋯</summary>
+		<div class="ll-menu-list">
+			{#if onView && change.remoteEtag !== null}<button type="button" onclick={() => onView?.(change.path)}>{$_('lore_local.view_server')}</button>{/if}
+			{#if change.localHash !== null}
+				<button type="button" onclick={() => perform(() => openLocal(change.path, false), false)}>{$_('lore_local.open_editor')}</button>
+				<button type="button" onclick={() => perform(() => openLocal(change.path, true), false)}>{$_('lore_local.show_folder')}</button>
+			{/if}
+		</div>
+	</details>
+{/snippet}
+
 {#snippet fileGroups(changes: Change[], selectable: boolean)}
 	{@const list = groups(changes)}
 	<ul class="ll-groups">
 		{#each list as group (group.name)}
-			{@const picked = group.items.filter((c) => staged[c.path]).length}
+			{@const picked = group.items.filter((c) => !held[c.path]).length}
 			<li>
 				<details open={changes.length <= 12 || list.length === 1}>
 					<summary>
@@ -246,21 +296,23 @@
 					</summary>
 					<ul class="ll-files">
 						{#each group.items as change (change.path)}
-							<li>
+							<li class="ll-row">
 								{#if selectable}
 									<label class="ll-file">
-										<input class="w-check" type="checkbox" checked={!!staged[change.path]} disabled={!canStage}
-											onchange={(event) => { const checked = event.currentTarget.checked; void perform(async () => { await workspace?.stage(change, checked); }); }} />
+										<input class="w-check" type="checkbox" checked={!held[change.path]} disabled={!canStage}
+											onchange={(event) => stageAll([change], event.currentTarget.checked)} />
 										<span class="ll-kind" data-kind={change.kind}>{kindLabel(change)}</span>
-										<span class="ll-path">{inside(group.name, change.path)}{#if staged[change.path] && !stageStillMatches(staged[change.path], change)}<small>{$_('lore_local.changed_after')}</small>{/if}</span>
+										<span class="ll-path">{inside(group.name, change.path)}</span>
 										<span class="ll-size">{size(change.size)}</span>
 									</label>
+									{@render fileMenu(change)}
 								{:else}
 									<div class="ll-file">
 										<span class="ll-kind" data-kind={change.remoteEtag === null ? 'deleted' : 'added'}>{kindLabel(change)}</span>
 										<span class="ll-path">{inside(group.name, change.path)}</span>
 										<span class="ll-size">{change.remoteEtag === null ? '' : size(change.size)}</span>
 									</div>
+									{@render fileMenu(change)}
 								{/if}
 							</li>
 						{/each}
@@ -311,7 +363,7 @@
 				<h2>{headline}</h2>
 				{#if firstDownload}<p>{$_('lore_local.status_first_body', { values: { files: plural('files', incoming.length), size: size(incomingBytes) } })}</p>
 				{:else if upToDate}<p>{$_('lore_local.status_up_to_date_body')}</p>{/if}
-				{#if progress}
+				{#if progress?.verb === 'downloading'}
 					<div class="ll-progress" role="progressbar" aria-valuemin="0" aria-valuemax={progress.total} aria-valuenow={progress.done}>
 						<span style:width={`${progress.total ? (progress.done / progress.total) * 100 : 0}%`}></span>
 					</div>
@@ -334,7 +386,14 @@
 			{:else}
 				{#if conflicts.length}
 					<section class="ll-section" aria-labelledby="ll-conflicts">
-						<div class="ll-section-head"><h3 id="ll-conflicts">{$_('lore_local.conflicts_title')}<span class="w-count">{conflicts.length}</span></h3></div>
+						<div class="ll-section-head"><h3 id="ll-conflicts">{$_('lore_local.conflicts_title')}<span class="w-count">{conflicts.length}</span></h3>
+							{#if conflicts.length > 1}
+								<div class="ll-actions">
+									<button class="w-btn w-btn--sm" disabled={busy || !snapshot?.online || snapshot.readOnly || snapshot.reviewRequired} onclick={() => perform(keepAllMine)}>{$_('lore_local.keep_all_mine')}</button>
+									<button class="w-btn w-btn--sm" disabled={busy || !snapshot?.online} onclick={() => perform(useAllServer)}>{$_('lore_local.use_all_server')}</button>
+								</div>
+							{/if}
+						</div>
 						<p class="ll-help">{$_('lore_local.conflicts_body')}</p>
 						<ul class="ll-files">
 							{#each conflicts as change (change.path)}
@@ -344,6 +403,7 @@
 									<span class="ll-actions">
 										<button class="w-btn w-btn--sm" disabled={busy || !snapshot?.online || snapshot.readOnly || snapshot.reviewRequired} onclick={() => perform(() => keepMine(change))}>{$_('lore_local.keep_mine')}</button>
 										<button class="w-btn w-btn--sm" disabled={busy || !snapshot?.online} onclick={() => perform(() => useServer(change))}>{$_('lore_local.use_server')}</button>
+										{@render fileMenu(change)}
 									</span>
 								</li>
 							{/each}
@@ -368,14 +428,19 @@
 						{#if outgoing.length}
 							<div class="ll-actions">
 								<button class="w-btn w-btn--sm w-btn--quiet" disabled={!canStage || stagedCount === outgoing.length} onclick={() => stageAll(outgoing, true)}>{$_('lore_local.select_all')}</button>
-								<button class="w-btn w-btn--sm w-btn--quiet" disabled={busy || !stagedCount} onclick={() => perform(async () => { await workspace?.unstageAll(); })}>{$_('lore_local.clear_selection')}</button>
+								<button class="w-btn w-btn--sm w-btn--quiet" disabled={busy || !stagedCount} onclick={() => stageAll(outgoing, false)}>{$_('lore_local.clear_selection')}</button>
 							</div>
 						{/if}
 					</div>
 					{#if outgoing.length}
 						{@render fileGroups(outgoing, true)}
-						{#if staleCount}<p role="status" class="ll-notice">{plural('stale_note', staleCount)}</p>{/if}
 						<div class="ll-publish">
+							{#if progress?.verb === 'publishing'}
+								<div class="ll-progress" role="progressbar" aria-valuemin="0" aria-valuemax={progress.total} aria-valuenow={progress.done}>
+									<span style:width={`${progress.total ? (progress.done / progress.total) * 100 : 0}%`}></span>
+								</div>
+								<p class="ll-meta">{$_('lore_local.publishing', { values: { done: progress.done, total: progress.total } })}</p>
+							{/if}
 							<label class="ll-label" for="ll-summary">{$_('lore_local.summary_label')}</label>
 							<textarea id="ll-summary" class="w-field" rows="2" maxlength="2000" bind:value={summary} disabled={busy || snapshot?.readOnly || snapshot?.reviewRequired} placeholder={$_('lore_local.summary_placeholder')}></textarea>
 							<div class="ll-publish-row">
@@ -452,6 +517,15 @@
 	.ll-size { font: var(--w-t-micro, 400 11px/14px monospace); color: var(--w-faint, var(--lw-muted)); white-space: nowrap; }
 	label.ll-file { cursor: pointer; }
 
+	.ll-row { display: flex; align-items: center; gap: 4px; }
+	.ll-row > .ll-file { flex: 1; min-width: 0; }
+	.ll-menu { position: relative; flex: none; }
+	.ll-menu > summary { list-style: none; cursor: pointer; padding: 0 8px; min-height: 28px; display: flex; align-items: center; color: var(--w-mute, var(--lw-muted)); }
+	.ll-menu > summary::before { content: none !important; }
+	.ll-menu > summary::-webkit-details-marker { display: none; }
+	.ll-menu-list { position: absolute; right: 0; top: 100%; z-index: 5; display: grid; min-width: 190px; padding: 4px; border: 1px solid var(--w-line-strong, var(--lw-line)); border-radius: 6px; background: var(--w-raise, Canvas); }
+	.ll-menu-list button { text-align: left; background: none; border: 0; color: inherit; padding: 6px 10px; cursor: pointer; }
+	.ll-menu-list button:hover, .ll-menu-list button:focus-visible { background: var(--w-line, var(--lw-line)); }
 	.ll-publish { margin-top: 18px; display: grid; gap: 8px; max-width: 640px; }
 	.ll-label { font: var(--w-t-label, 500 14px/20px sans-serif); }
 	.ll-publish textarea { width: 100%; resize: vertical; min-height: 60px; }
