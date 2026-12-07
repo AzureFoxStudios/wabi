@@ -307,7 +307,7 @@ async fn upload_chunk(
     // The upload token is carried in a header (not the query string) so it is
     // not leaked into access logs / browser history.
     let upload_token = headers
-        .get("x-upload-token")
+        .get(crate::app_router::UPLOAD_TOKEN_HEADER)
         .and_then(|v| v.to_str().ok())
         .ok_or_else(|| anyhow::anyhow!("Missing x-upload-token header"))?;
 

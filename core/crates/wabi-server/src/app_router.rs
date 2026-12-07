@@ -300,6 +300,9 @@ mod embedded_immutable_tests {
 ///   local origin (localhost, 127.0.0.1, or a Tailscale 100.x address). This
 ///   keeps dev/self-host convenient without reflecting arbitrary attacker
 ///   origins on a publicly reachable, unconfigured server.
+/// The header that carries a resumable upload's per-upload token (api/upload.rs).
+pub(crate) const UPLOAD_TOKEN_HEADER: &str = "x-upload-token";
+
 fn build_cors_layer() -> CorsLayer {
     let allowed_origins = std::env::var("WABI_CORS_ORIGINS")
         .ok()
@@ -347,10 +350,19 @@ fn build_cors_layer() -> CorsLayer {
             axum::http::header::ORIGIN,
             axum::http::header::HeaderName::from_static("x-requested-with"),
             axum::http::header::RANGE,
+            // Every header the app sets must be listed, or a cross-origin client (the desktop
+            // app's tauri://localhost page) has the request refused before it is sent. Chat
+            // uploads send each chunk with x-upload-token; Lore saves send If-Match.
+            axum::http::header::HeaderName::from_static(UPLOAD_TOKEN_HEADER),
+            axum::http::header::IF_MATCH,
+            axum::http::header::IF_NONE_MATCH,
         ])
         .expose_headers([
             axum::http::header::CONTENT_RANGE,
             axum::http::header::ACCEPT_RANGES,
+            // Read by the app: Lore's conflict checks and download names.
+            axum::http::header::ETAG,
+            axum::http::header::CONTENT_DISPOSITION,
         ])
         .allow_credentials(true)
 }
@@ -396,6 +408,33 @@ fn is_safe_local_origin(origin: &str) -> bool {
 #[cfg(test)]
 mod cors_tests {
     use super::is_safe_local_origin;
+
+    /// The desktop app's page is another origin, so the webview asks first. A header the app
+    /// sends that is missing here makes the webview drop the request unsent: chat uploads made
+    /// an empty file on the server and failed with "Failed to upload files".
+    #[tokio::test]
+    async fn the_desktop_app_may_send_the_headers_uploads_and_lore_use() {
+        use tower::{Service, ServiceExt};
+        let mut service = tower::ServiceBuilder::new()
+            .layer(super::build_cors_layer())
+            .service_fn(|_req: axum::http::Request<axum::body::Body>| async {
+                Ok::<_, std::convert::Infallible>(axum::http::Response::new(axum::body::Body::empty()))
+            });
+        let request = axum::http::Request::builder()
+            .method("OPTIONS")
+            .uri("/api/upload/resumable/chunk?uploadId=x&offset=0")
+            .header("origin", "tauri://localhost")
+            .header("access-control-request-method", "PUT")
+            .header("access-control-request-headers", "authorization,x-upload-token,if-match")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let response = service.ready().await.unwrap().call(request).await.unwrap();
+        let allowed = response.headers().get("access-control-allow-headers").unwrap().to_str().unwrap().to_ascii_lowercase();
+        for header in ["authorization", "x-upload-token", "if-match", "if-none-match", "range"] {
+            assert!(allowed.split(',').any(|h| h.trim() == header), "{header} missing from {allowed}");
+        }
+        assert_eq!(response.headers().get("access-control-allow-origin").unwrap(), "tauri://localhost");
+    }
 
     #[test]
     fn native_webview_origins_are_exact_matches() {
