@@ -29,7 +29,6 @@
   import { getUserIdentityKey } from '$lib/localNicknames';
   import { showToast } from '$lib/toast';
   import { inkFor } from '$lib/theme/identity';
-  import { NO_KEY_NOTICE, hasNoKeyMessages } from '$lib/e2eeUnreadable';
   import { automaticGateAction, automaticGateKey, dmAutoUpdateKeys, dmReadableByDefault } from '$lib/dm/dmSendPreferences';
   import { dmCallStartError, dmEncryptionError, dmGateActionView, dmRetentionChoice, dmRetentionControlLabel, dmRetentionOptions, dmRetentionPhrase, dmSendGate, type DmActionError, type DmEncryptionAction, type DmSendGateActionId } from '$lib/dm/dmConversationCopy';
   import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
@@ -90,7 +89,6 @@
     showJumpToLatest = false;
   }
   $: messages = channelId ? ($channelMessages[channelId] || []) : [];
-  $: showNoKeyNotice = hasNoKeyMessages(messages);
   $: filteredMessages = filterMessages(messages, '', Number.POSITIVE_INFINITY);
   $: pinnedMessages = messages.filter((m: Message) => m.isPinned);
   $: channelDisplayName = isGroup ? (channel?.name || $_('dmconv.group_message')) : (otherUser?.username || otherUser?.handle || $_('dm_hub.recipient_unavailable'));
@@ -202,7 +200,7 @@
   // warning"). A failed action outranks the outage notice, which outranks the missing-keys notice;
   // the albums request shows only when none of them does. Send gates are not notices: they stay,
   // because sending really is paused.
-  type DmNotice = 'error' | 'direct' | 'no-key' | 'albums';
+  type DmNotice = 'error' | 'direct' | 'albums';
   let closedRevision = 0;
   function noticeOpen(id: string | null, kind: DmNotice, _revision: number): boolean {
     return Boolean(id) && !closedDmNotices.has(`${id}:${kind}`);
@@ -215,7 +213,6 @@
   $: errorNotice = Boolean(e2eeError && !(sendGate?.kind === 'checking' && e2eeError.action === 'check'));
   $: dmNotice = (errorNotice ? 'error'
     : canTalkDirectly && noticeOpen(channelId, 'direct', closedRevision) ? 'direct'
-    : showNoKeyNotice && noticeOpen(channelId, 'no-key', closedRevision) ? 'no-key'
     : 'albums') as DmNotice;
 
   $: e2eeEnabled = !!e2eeStatus?.enabled;
@@ -764,15 +761,6 @@
         <div class="w-notice__actions">
           <button type="button" class="w-btn w-btn--sm" on:click={() => (directOpen = true)}>{$_('direct_dm.notice_action')}</button>
           <button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('common.dismiss')} on:click={() => closeNotice('direct')}><Icon name="x" size={16} /></button>
-        </div>
-      </div>
-    {:else if dmNotice === 'no-key'}
-      <div class="w-notice dm-notice" role="status" data-dm-notice="no-key">
-        <Icon name="alert" size={16} />
-        <p class="w-notice__title">{NO_KEY_NOTICE.title}</p>
-        <p class="w-notice__text">{NO_KEY_NOTICE.text}</p>
-        <div class="w-notice__actions">
-          <button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('common.dismiss')} on:click={() => closeNotice('no-key')}><Icon name="x" size={16} /></button>
         </div>
       </div>
     {:else if channelId}
