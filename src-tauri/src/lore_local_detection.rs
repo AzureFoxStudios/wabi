@@ -186,7 +186,7 @@ mod tests {
     #[test]
     fn own_index_backups_secrets_builds_and_reads_do_not_invalidate() {
         let root = std::env::temp_dir().join("wabi-watch-test");
-        for path in [".wabi-workspace/state.json", ".wabi-workspace/backups/1", ".git/index", "node_modules/pkg/x", ".env"] {
+        for path in [".wabi-workspace/state.json", ".wabi-workspace/backups/1", ".git/index", "node_modules/pkg/x", ".godot/imported/tree.glb-1.scn", ".env"] {
             assert!(!relevant(&root, &event(&root, path)), "{path}");
         }
         assert!(!relevant(&root, &Event::new(EventKind::Access(AccessKind::Read)).add_path(root.join("art.png"))));

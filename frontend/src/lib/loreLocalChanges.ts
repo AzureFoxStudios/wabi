@@ -15,7 +15,7 @@ export interface WorkspaceState {
 const INTERNAL = new Set([
 	'.git', '.lore', '.wabi-sync', '.wabi-workspace', '.wabi-sync.json',
 	'.wabiignore', '.loreignore', '.wabi-repo.json', '.ssh', '.gnupg',
-	'node_modules', 'target', '.svelte-kit', 'build', 'dist', 'data', 'logs'
+	'node_modules', 'target', '.svelte-kit', '.godot', 'build', 'dist', 'data', 'logs'
 ]);
 
 export function safePath(path: string): boolean {

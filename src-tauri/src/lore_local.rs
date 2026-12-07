@@ -51,7 +51,7 @@ fn valid_path(path: &str) -> bool {
         })
 }
 fn internal(path: &str) -> bool {
-    path.split('/').any(|p| [".git", ".lore", ".wabi-sync", META, ".wabi-sync.json", ".wabiignore", ".loreignore", ".wabi-repo.json", ".ssh", ".gnupg", "node_modules", "target", ".svelte-kit", "build", "dist", "data", "logs", ".DS_Store"].contains(&p)
+    path.split('/').any(|p| [".git", ".lore", ".wabi-sync", META, ".wabi-sync.json", ".wabiignore", ".loreignore", ".wabi-repo.json", ".ssh", ".gnupg", "node_modules", "target", ".svelte-kit", ".godot", "build", "dist", "data", "logs", ".DS_Store"].contains(&p)
         || p.starts_with(".env") || p.contains(".wabi-conflict-"))
 }
 fn grant(state: &LocalWorkspaceState, window: &WebviewWindow, handle: &str) -> Result<Grant> {
