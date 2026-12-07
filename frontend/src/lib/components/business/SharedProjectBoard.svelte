@@ -242,7 +242,7 @@
 	}
 </script>
 
-<section class="shared-project-board" class:burn-open={showBurn} aria-label={$_('spb.aria_plan')}>
+<section class="shared-project-board" aria-label={$_('spb.aria_plan')}>
 	<div class="board-overview">
 		<header class="board-heading">
 			<div class="board-intro"><p class="board-eyebrow">{$_('spb.eyebrow')} <span>·</span> {$_('spb.live')}</p><h2>{$_('spb.heading')}</h2><p>{$_('spb.heading_desc')}</p></div>
@@ -324,9 +324,9 @@
     .burn-legend { display:flex; flex-wrap:wrap; gap:1rem; font-size:.75rem; color:var(--text-secondary); }
     .checklist-editor { border:1px solid var(--border-subtle); border-radius:var(--radius-md); padding:.75rem; } .checklist-editor p, .shared-task-editor small { font-weight:400; color:var(--text-secondary); font-size:.72rem; }
     .checklist-row { display:flex; align-items:center; gap:.5rem; margin-bottom:.5rem; } .checklist-row input[type=checkbox] { width:auto; }
-	.shared-project-board { display:flex; flex-direction:column; min-height:0; height:100%; background:var(--surface-base); color:var(--text-primary); }
-	.shared-project-board.burn-open { overflow:auto; }
-	.burn-open .board-scroll { flex:none; min-height:22rem; }
+	/* The page scrolls, not a strip under the overview: on a laptop screen the overview alone fills most of the height. */
+	.shared-project-board { display:flex; flex-direction:column; min-height:0; height:100%; overflow-y:auto; background:var(--surface-base); color:var(--text-primary); }
+	.shared-project-board > :global(*) { flex-shrink:0; }
 	.board-scroll :global(.assignee-chip-card) { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
 	.board-overview { padding:1.3rem 4rem 1.1rem clamp(1rem, 3vw, 2.25rem); background:linear-gradient(180deg, color-mix(in srgb, var(--surface-raised) 25%, var(--surface-base)), var(--surface-base)); }
 	.board-heading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:1rem; }
@@ -357,7 +357,7 @@
 	.board-section-bar button { border:0; padding:.4rem .5rem; border-radius:.45rem; background:transparent; color:var(--text-secondary); font-size:.75rem; }
 	.board-section-bar button:hover, .board-section-bar button.pressed { color:var(--text-primary); background:var(--surface-raised); }
 	.board-section-bar button span { margin-left:.2rem; color:var(--text-muted, var(--text-secondary)); }
-	.board-scroll { flex:1; min-height:0; overflow:auto; padding:.15rem 4rem 1.5rem clamp(.5rem, 2vw, 1.5rem); scrollbar-color:color-mix(in srgb, var(--accent-primary, #9b6bff) 45%, transparent) transparent; }
+	.board-scroll { flex:1 0 auto; overflow-x:auto; padding:.15rem 4rem 1.5rem clamp(.5rem, 2vw, 1.5rem); scrollbar-color:color-mix(in srgb, var(--accent-primary, #9b6bff) 45%, transparent) transparent; }
 	.board-scroll :global(.kanban-board) { align-items:flex-start; gap:.9rem; width:max-content; min-width:100%; height:auto; padding:.5rem; }
 	.board-scroll :global(.kanban-column) { flex:0 0 clamp(245px, 27vw, 305px); min-height:15rem; height:auto; overflow:hidden; border:1px solid color-mix(in srgb, var(--border-default) 75%, transparent); border-radius:1rem; background:color-mix(in srgb, var(--surface-raised) 45%, var(--surface-base)); box-shadow:0 8px 26px #00000012; }
 	.board-scroll :global(.kanban-column.drag-over) { border-color:var(--accent-primary, #9b6bff); background:color-mix(in srgb, var(--accent-primary, #9b6bff) 10%, var(--surface-base)); }
