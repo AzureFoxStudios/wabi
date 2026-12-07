@@ -69,12 +69,8 @@ export interface LoreFileInfo {
 	etag?: string | null;
 }
 
-export interface LoreRevision {
-	hash: string;
-	message: string;
-	authorId: number;
-	timestamp: number;
-}
+export { normalizeLoreRevisions, type LoreRevision } from '$lib/lore/revisions';
+import { normalizeLoreRevisions, type LoreRevision } from '$lib/lore/revisions';
 
 export interface LoreBranch {
 	name: string;
@@ -642,7 +638,7 @@ export async function getLoreFileHistory(token: string, channelId: number, path:
 		const err = await res.json().catch(() => ({}));
 		throw new Error((err as any).error || 'Failed to get file history');
 	}
-	return (await res.json()) as LoreRevision[];
+	return normalizeLoreRevisions(await res.json());
 }
 
 export async function getLoreFileDiff(token: string, channelId: number, path: string, from: string, to: string): Promise<string> {
@@ -667,7 +663,7 @@ export async function getLoreRepoHistory(token: string, channelId: number): Prom
 		const err = await res.json().catch(() => ({}));
 		throw new Error((err as any).error || 'Failed to get repo history');
 	}
-	return (await res.json()) as LoreRevision[];
+	return normalizeLoreRevisions(await res.json());
 }
 
 export async function getLoreBranches(token: string, channelId: number): Promise<LoreBranch[]> {

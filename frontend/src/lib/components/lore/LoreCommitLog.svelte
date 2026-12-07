@@ -10,7 +10,7 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import { onDestroy } from 'svelte';
-	import { serverMembers } from '$lib/presenceIdentity';
+	import { currentUser, users, serverMembers } from '$lib/socket';
 	import { resolveUserDisplayName } from '$lib/localNicknames';
 	import { copyToClipboard } from '$lib/shareToChannel';
 	import { getLoreChanges, getLoreFileHistory, getLoreFileDiff, getSignedLoreUrl, type LoreRevision, type LoreChangeEntry } from '$lib/api/lore';
@@ -42,7 +42,7 @@
 	onDestroy(() => requests.dispose());
 
 	let ordered = $derived(newestFirst(revisions));
-	let visible = $derived(ordered.filter((r) => `${r.message} ${r.hash} ${author(r.authorId)}`.toLowerCase().includes(query.trim().toLowerCase())));
+	let visible = $derived(ordered.filter((r) => `${r.message} ${r.hash} ${author(r)}`.toLowerCase().includes(query.trim().toLowerCase())));
 	let selected = $derived(ordered.find((r) => r.hash === selectedHash) ?? null);
 	let summary = $derived(selected ? revisionSummary(selected.message) : null);
 	let byRevision = $derived.by(() => {
@@ -67,9 +67,13 @@
 			if (isActive()) feed = result.changes;
 		} catch (e) { if (isActive()) { feed = []; feedError = e instanceof Error ? e.message : String(e); } }
 	}
-	function author(id: number) {
-		const user = $serverMembers.find((member) => member.dbUserId === id);
-		return resolveUserDisplayName(user ?? null, $_('lore_log.unknown_author', { values: { id } }));
+	function author(revision: LoreRevision) {
+		const id = revision.authorId;
+		// You, then people online, then the server's member list: whichever knows this id first.
+		const user = id ? [$currentUser, ...$users, ...$serverMembers].find((member) => member?.dbUserId === id) : undefined;
+		if (user) return resolveUserDisplayName(user, revision.authorName ?? $_('lore_log.unknown_author', { values: { id } }));
+		if (revision.authorName) return revision.authorName;
+		return id ? $_('lore_log.unknown_author', { values: { id } }) : $_('lore_history.author_unavailable');
 	}
 	function initial(name: string) { return (name.trim()[0] ?? '?').toUpperCase(); }
 	function shortTime(value: number) {
@@ -138,7 +142,7 @@
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 		<div class="cl-list" role="listbox" tabindex="0" aria-label={$_('lore_log.list_label')} aria-activedescendant={selectedHash ? `cl-${selectedHash}` : undefined} onkeydown={onKey} bind:this={listEl}>
 			{#each visible as revision, index (revision.hash)}
-				{@const name = author(revision.authorId)}
+				{@const name = author(revision)}
 				<div id={`cl-${revision.hash}`} data-hash={revision.hash} class="cl-row" role="option" tabindex="-1" aria-selected={revision.hash === selectedHash} onclick={() => select(revision.hash)} onkeydown={() => {}}>
 					<span class="cl-graph" class:first={index === 0} class:last={index === visible.length - 1} aria-hidden="true"><span class="cl-node"></span></span>
 					<span class="cl-message">
@@ -168,7 +172,7 @@
 			{#if pane === 'commit'}
 				<div class="cl-commit" role="tabpanel">
 					<dl class="cl-facts">
-						<dt>{$_('lore_log.author')}</dt><dd><span class="cl-stamp" aria-hidden="true">{initial(author(selected.authorId))}</span>{author(selected.authorId)}</dd>
+						<dt>{$_('lore_log.author')}</dt><dd><span class="cl-stamp" aria-hidden="true">{initial(author(selected))}</span>{author(selected)}</dd>
 						<dt>{$_('lore_log.date')}</dt><dd>{formatRevisionTime(selected.timestamp)}</dd>
 						<dt>{$_('lore_log.revision')}</dt><dd><code>{selected.hash}</code><button class="w-btn w-btn--sm w-btn--quiet" onclick={() => void copyToClipboard(selected!.hash)}>{$_('lore_log.copy')}</button></dd>
 					</dl>
