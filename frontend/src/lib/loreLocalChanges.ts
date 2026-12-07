@@ -157,6 +157,8 @@ export function stageStillMatches(stage: Stage, change: Change | undefined): boo
 
 export interface Published extends Baseline { pendingReview: boolean; warning?: string }
 export interface PublishPort {
+	/** Present when the person may commit: publish only stages, this seals. */
+	commit?(message: string): Promise<void>;
 	publish(stage: Stage, message: string): Promise<Published>;
 	save(state: WorkspaceState): Promise<void>;
 	active(): boolean;
@@ -174,21 +176,41 @@ export async function publishStaged(state: WorkspaceState, changes: Change[], me
 	}
 	const completed: string[] = [];
 	const warnings: string[] = [];
-	for (const stage of stages) {
-		if (!port.active()) throw new Error('The active account or project changed. Publishing stopped.');
-		const result = await port.publish(stage, message.trim());
-		if (result.pendingReview) {
-			state.staged[stage.path] = { ...stage, pendingReview: true };
-			await port.save(state);
-			throw new Error(`${stage.path} was sent for review, not published to the main project. Check Review before retrying.`);
-		}
+	// With `commit`, uploads are only staged and then sealed as one commit.
+	// Deletions cannot be staged, so they go first and never sweep up staged files.
+	const ordered = port.commit ? [...stages].sort((a, b) => Number(a.localHash !== null) - Number(b.localHash !== null)) : stages;
+	const waiting: Array<{ stage: Stage; result: Awaited<ReturnType<PublishPort['publish']>> }> = [];
+	const accept = async (stage: Stage, result: Awaited<ReturnType<PublishPort['publish']>>) => {
 		state.baselines[stage.path] = { localHash: result.localHash, remoteEtag: result.remoteEtag };
 		delete state.staged[stage.path];
 		// Persist EACH accepted write. A later failure must not re-publish successful files.
 		await port.save(state);
 		completed.push(stage.path);
 		if (result.warning) warnings.push(result.warning);
+	};
+	const seal = async () => {
+		if (!waiting.length || !port.commit) return;
+		await port.commit(message.trim());
+		for (const item of waiting.splice(0)) await accept(item.stage, { ...item.result, warning: undefined });
+	};
+	try {
+		for (const stage of ordered) {
+			if (!port.active()) throw new Error('The active account or project changed. Publishing stopped.');
+			const result = await port.publish(stage, message.trim());
+			if (result.pendingReview) {
+				state.staged[stage.path] = { ...stage, pendingReview: true };
+				await port.save(state);
+				throw new Error(`${stage.path} was sent for review, not published to the main project. Check Review before retrying.`);
+			}
+			if (port.commit && stage.localHash !== null) waiting.push({ stage, result });
+			else await accept(stage, result);
+		}
+	} catch (error) {
+		// Commit what did arrive rather than leaving it staged on the server.
+		if (port.active()) await seal().catch(() => {});
+		throw error;
 	}
+	await seal();
 	return { completed, warnings };
 }
 

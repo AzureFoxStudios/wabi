@@ -20,6 +20,7 @@
 	import { stageHeader, type StageHeaderAction, type StageHeaderTag } from '$lib/stageHeader';
 	import { channels, currentChannel } from '$lib/socket';
 	import { mobileTabQueue } from '$lib/mobileTabQueue';
+	import { projectChannelBar } from '$lib/projectChrome';
 	import { OFFICE_TAB_LABEL, workspaceToolFromTab } from '$lib/workspaces/bridge';
 	import { readerSelection } from '$lib/readerWorkspace';
 	import { modelViewportSelection } from '$lib/modelViewportTab';
@@ -46,6 +47,8 @@
 	// The channel views keep the channel's own row A (§7.10 group "This channel").
 	const channelView = $derived(view === 'messages' || view === 'whiteboard');
 	const header = $derived($stageHeader);
+	// A project channel is its own header: give it the height unless the person asks for the bar back.
+	const projectOnly = $derived(!phone && view === 'messages' && ((channelKind as string) === 'lore' || (channelKind as string) === 'planning') && !$projectChannelBar);
 	// Below a 760px stage a scope tag collapses to its dot only when row A has a ⋯ to carry its
 	// words (§7.23; the ⋯ owner lists them, see StageHeaderTag.title). Without one the words stay
 	// in the row: a truth label never shrinks to a bare glyph (Principle 8).
@@ -179,6 +182,7 @@
 	{/if}
 {/snippet}
 
+{#if !projectOnly}
 <div class="stage-bar" class:stage-bar--phone={phone} data-view={view}>
 	<div class="stage-bar__a stage-a">
 		{#if header?.component}
@@ -221,3 +225,4 @@
 		</div>
 	{/if}
 </div>
+{/if}

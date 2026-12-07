@@ -2379,6 +2379,17 @@
     "err_save_translator": "Could not save the community translator setting."
   },
   "lore_local": {
+    "keep_all_mine": "Use all mine",
+    "use_all_server": "Use all server",
+    "confirm_all_mine_title": "Keep your copy of {count} files?",
+    "confirm_all_mine_body": "Your copies stay and are ready to publish over the server's: {files}",
+    "confirm_all_server_title": "Replace {count} files with the server's?",
+    "confirm_all_server_body": "Your copies are backed up in the project folder first: {files}",
+    "file_actions": "File actions for {path}",
+    "view_server": "View server copy in Wabi",
+    "open_editor": "Open in editor",
+    "show_folder": "Show in folder",
+    "opened_folder_instead": "That file type is not opened directly, so its folder was opened.",
     "err_account_changed": "Account or server changed. Reopen Local changes.",
     "err_sign_in": "Sign in before using this project.",
     "err_select_channel": "Select a valid Project channel.",
@@ -6649,9 +6660,8 @@
     "err_disconnect": "Could not disconnect."
   },
   "pw": {
+    "channel_bar": "Channel title and views",
     "aria": "Project workspace",
-    "eyebrow": "Shared project space",
-    "subtitle": "The work and the knowledge behind it, together.",
     "choose": "Choose project",
     "views": "Project views",
     "assistant": "Assistant",

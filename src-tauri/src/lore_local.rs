@@ -161,6 +161,18 @@ fn endpoint(g: &Grant, path: &str) -> Result<Url> {
 fn client() -> Result<reqwest::Client> {
     Ok(reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(300)).build()?)
 }
+/// The server meters each route per address, and a project download asks for
+/// hundreds of files back to back. Wait out "slow down" instead of stopping.
+async fn send_patiently(request: reqwest::RequestBuilder) -> Result<reqwest::Response> {
+    for attempt in 1..=8u64 {
+        let this = request.try_clone().context("Request cannot be repeated")?;
+        let response = this.send().await?;
+        if response.status() != reqwest::StatusCode::TOO_MANY_REQUESTS { return Ok(response); }
+        tokio::time::sleep(std::time::Duration::from_millis(250 * attempt)).await;
+    }
+    Ok(request.send().await?)
+}
+
 async fn response_ok(resp: reqwest::Response) -> Result<reqwest::Response> {
     match resp.status().as_u16() {
         200..=299 => Ok(resp),
@@ -383,8 +395,32 @@ pub fn lore_local_open(window: WebviewWindow, state: State<'_, LocalWorkspaceSta
     open::that(g.root).map_err(|e| e.to_string())
 }
 
+/// Types whose default app views or edits them. Anything a desktop might *run*
+/// is left out: these files can come from other people's publishes.
+fn safe_to_open(path: &str) -> bool {
+    const SAFE: &[&str] = &["gd", "gdshader", "gdshaderinc", "tscn", "tres", "godot", "cfg", "import", "cut", "json",
+        "toml", "yaml", "yml", "md", "txt", "csv", "rs", "ts", "svelte", "css", "c", "h", "cpp", "cs",
+        "png", "jpg", "jpeg", "webp", "gif", "wav", "ogg", "mp3"];
+    Path::new(path).extension().and_then(|e| e.to_str()).is_some_and(|e| SAFE.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// Opens one project file in its default app, or shows its folder when asked to
+/// or when the type is not safe to hand to the desktop. Returns which it did.
 #[tauri::command]
-pub async fn lore_local_publish(window: WebviewWindow, state: State<'_, LocalWorkspaceState>, handle: String, path: String, local_hash: Option<String>, remote_etag: Option<String>, token: String, message: String) -> Result<Value, String> {
+pub fn lore_local_open_file(window: WebviewWindow, state: State<'_, LocalWorkspaceState>, handle: String, path: String, reveal: bool) -> Result<String, String> {
+    let g = grant(&state, &window, &handle).map_err(|e| e.to_string())?;
+    let target = checked(&g.root, &path, false).map_err(|e| e.to_string())?;
+    if !target.is_file() { return Err("That file is not on this computer.".into()); }
+    if !reveal && safe_to_open(&path) {
+        open::that(&target).map_err(|e| e.to_string())?;
+        return Ok("file".into());
+    }
+    open::that(target.parent().ok_or("No containing folder")?).map_err(|e| e.to_string())?;
+    Ok("folder".into())
+}
+
+#[tauri::command]
+pub async fn lore_local_publish(window: WebviewWindow, state: State<'_, LocalWorkspaceState>, handle: String, path: String, local_hash: Option<String>, remote_etag: Option<String>, token: String, message: String, stage_only: Option<bool>) -> Result<Value, String> {
     let g = grant(&state, &window, &handle).map_err(|e| e.to_string())?;
     let _guard = g.gate.lock().await;
     async {
@@ -394,15 +430,15 @@ pub async fn lore_local_publish(window: WebviewWindow, state: State<'_, LocalWor
         let mut repo_url = g.server.clone();
         repo_url.path_segments_mut().map_err(|_| anyhow!("Invalid server URL"))?.pop_if_empty()
             .extend(["api", "addons", "lore", "repos", &g.channel.to_string()]);
-        let repo: Value = response_ok(http.get(repo_url).bearer_auth(&token).send().await?).await?.json().await?;
+        let repo: Value = response_ok(send_patiently(http.get(repo_url).bearer_auth(&token)).await?).await?.json().await?;
         if repo["auto_branch_on_upload"].as_bool().or_else(|| repo["autoBranchOnUpload"].as_bool()).unwrap_or(false) {
             bail!("This project requires review. Use the Repository review workflow; manual desktop publishing does not bypass it.");
         }
         let url = endpoint(&g, &path)?;
         if local_hash.is_none() {
             let expected = remote_etag.as_ref().context("Cannot delete an untracked remote file")?;
-            response_ok(http.delete(url).bearer_auth(&token).header("If-Match", format!("\"{expected}\""))
-                .json(&json!({"message": message})).send().await?).await?;
+            response_ok(send_patiently(http.delete(url).bearer_auth(&token).header("If-Match", format!("\"{expected}\""))
+                .json(&json!({"message": message}))).await?).await?;
             return Ok(json!({"localHash": null, "remoteEtag": null, "pendingReview": false}));
         }
         if fs::metadata(&target)?.len() > MAX_TRANSFER { bail!("This desktop transfer exceeds the 1 GiB safety limit"); }
@@ -415,21 +451,51 @@ pub async fn lore_local_publish(window: WebviewWindow, state: State<'_, LocalWor
             Ok(temp)
         }).await??;
         let length = fs::metadata(&temp.0)?.len();
-        let file = tokio::fs::File::open(&temp.0).await?;
-        let stream = futures_util::stream::try_unfold(file, |mut file| async move {
-            let mut buffer = vec![0u8; 64 * 1024];
-            let n = file.read(&mut buffer).await?;
-            if n == 0 { Ok::<_, std::io::Error>(None) } else { buffer.truncate(n); Ok(Some((bytes::Bytes::from(buffer), file))) }
-        });
-        let resp = response_ok(http.put(url).query(&[("message", message.as_str())]).bearer_auth(&token)
-            .header("Content-Type", "application/octet-stream").header("Content-Length", length.to_string())
-            .header("If-Match", format!("\"{}\"", remote_etag.as_deref().unwrap_or("")))
-            .body(reqwest::Body::wrap_stream(stream)).send().await?).await?;
+        // A streamed body cannot be cloned, so each "slow down" reopens the snapshot.
+        let mut attempt = 0u64;
+        let sent = loop {
+            let file = tokio::fs::File::open(&temp.0).await?;
+            let stream = futures_util::stream::try_unfold(file, |mut file| async move {
+                let mut buffer = vec![0u8; 64 * 1024];
+                let n = file.read(&mut buffer).await?;
+                if n == 0 { Ok::<_, std::io::Error>(None) } else { buffer.truncate(n); Ok(Some((bytes::Bytes::from(buffer), file))) }
+            });
+            let sent = http.put(url.clone()).query(&[("message", message.as_str()), ("stageOnly", if stage_only == Some(true) { "true" } else { "false" })]).bearer_auth(&token)
+                .header("Content-Type", "application/octet-stream").header("Content-Length", length.to_string())
+                .header("If-Match", format!("\"{}\"", remote_etag.as_deref().unwrap_or("")))
+                .body(reqwest::Body::wrap_stream(stream)).send().await?;
+            attempt += 1;
+            if sent.status() != reqwest::StatusCode::TOO_MANY_REQUESTS || attempt > 8 { break sent; }
+            tokio::time::sleep(std::time::Duration::from_millis(250 * attempt)).await;
+        };
+        let resp = response_ok(sent).await?;
         let body: Value = resp.json().await?;
-        let etag = body["etag"].as_str().filter(|s| !s.is_empty()).context("Upload accepted without an ETag. Refresh before retrying.")?;
+        // `file.etag` is the tag the server lists; the top-level one differs over 4 MiB.
+        let etag = body["file"]["etag"].as_str().or_else(|| body["etag"].as_str()).filter(|s| !s.is_empty()).context("Upload accepted without an ETag. Refresh before retrying.")?;
         Ok(json!({"localHash": local_hash, "remoteEtag": etag,
             "pendingReview": body["pending_review"].as_bool().or_else(|| body["pendingReview"].as_bool()).unwrap_or(false),
             "warning": if body["wdbRecorded"] == false { Some("File accepted, but the server could not record its activity event.") } else { None }}))
+    }.await.map_err(|e: anyhow::Error| e.to_string())
+}
+
+/// A proxy that re-compresses a download (Cloudflare does) marks the ETag weak,
+/// `W/"..."`. It still names the same server version.
+fn bare_etag(header: &str) -> String {
+    header.strip_prefix("W/").unwrap_or(header).trim_matches('"').to_string()
+}
+
+/// Seals everything a batch publish staged into one commit.
+#[tauri::command]
+pub async fn lore_local_commit(window: WebviewWindow, state: State<'_, LocalWorkspaceState>, handle: String, token: String, message: String) -> Result<(), String> {
+    let g = grant(&state, &window, &handle).map_err(|e| e.to_string())?;
+    let _guard = g.gate.lock().await;
+    async {
+        if message.trim().is_empty() || message.len() > 8000 || token.is_empty() { bail!("A summary and active session are required"); }
+        let mut url = g.server.clone();
+        url.path_segments_mut().map_err(|_| anyhow!("Invalid server URL"))?.pop_if_empty()
+            .extend(["api", "addons", "lore", "repos", &g.channel.to_string(), "snapshot"]);
+        response_ok(send_patiently(client()?.post(url).bearer_auth(&token).json(&json!({"message": message}))).await?).await?;
+        Ok(())
     }.await.map_err(|e: anyhow::Error| e.to_string())
 }
 
@@ -439,7 +505,7 @@ pub async fn lore_local_pull(window: WebviewWindow, state: State<'_, LocalWorksp
     let _guard = g.gate.lock().await;
     async {
         let target = assert_local(&g, &path, &local_hash)?;
-        let resp = client()?.get(endpoint(&g, &path)?).bearer_auth(&token).send().await?;
+        let resp = send_patiently(client()?.get(endpoint(&g, &path)?).bearer_auth(&token)).await?;
         if remote_etag.is_none() {
             if local_hash.is_none() { bail!("No tracked local file to remove"); }
             // A hidden/unreadable repo may also return 404. Prove the repo is readable
@@ -447,7 +513,7 @@ pub async fn lore_local_pull(window: WebviewWindow, state: State<'_, LocalWorksp
             let mut manifest_url = g.server.clone();
             manifest_url.path_segments_mut().map_err(|_| anyhow!("Invalid server URL"))?.pop_if_empty()
                 .extend(["api", "addons", "lore", "repos", &g.channel.to_string(), "manifest"]);
-            let manifest: Value = response_ok(client()?.get(manifest_url).bearer_auth(&token).send().await?).await?.json().await?;
+            let manifest: Value = response_ok(send_patiently(client()?.get(manifest_url).bearer_auth(&token)).await?).await?.json().await?;
             let files = manifest["files"].as_array().context("Invalid remote manifest")?;
             if files.iter().any(|file| file["path"].as_str() == Some(path.as_str())) { bail!("Remote file is no longer deleted; refresh"); }
             if resp.status() != reqwest::StatusCode::NOT_FOUND { bail!("Remote deletion changed; refresh before pulling"); }
@@ -457,8 +523,11 @@ pub async fn lore_local_pull(window: WebviewWindow, state: State<'_, LocalWorksp
             return Ok(json!({"localHash":null,"remoteEtag":null}));
         }
         let resp = response_ok(resp).await?;
-        let etag = resp.headers().get("ETag").and_then(|v| v.to_str().ok()).map(|s| s.trim_matches('"').to_string());
-        if etag != remote_etag { bail!("Server version changed during download. Refresh and retry."); }
+        let etag = resp.headers().get("ETag").and_then(|v| v.to_str().ok()).map(bare_etag);
+        // Files over 4 MiB are listed under a sampled `q-` tag while the download
+        // is tagged with the SHA-256 of its bytes, so those are checked afterwards.
+        let sampled = remote_etag.as_deref().is_some_and(|tag| tag.starts_with("q-"));
+        if !sampled && etag != remote_etag { bail!("Server version changed during download. Refresh and retry."); }
         if resp.content_length().is_some_and(|n| n > MAX_TRANSFER) { bail!("This desktop transfer exceeds the 1 GiB safety limit"); }
         let (temp, file) = temp_file(&g)?; drop(file);
         let mut file = tokio::fs::OpenOptions::new().write(true).open(&temp.0).await?;
@@ -470,6 +539,16 @@ pub async fn lore_local_pull(window: WebviewWindow, state: State<'_, LocalWorksp
         }
         file.sync_all().await?; drop(file);
         let downloaded_hash = format!("{:x}", hash.finalize());
+        if sampled {
+            if etag.as_deref() != Some(downloaded_hash.as_str()) { bail!("Download did not arrive intact. Refresh and retry."); }
+            let mut manifest_url = g.server.clone();
+            manifest_url.path_segments_mut().map_err(|_| anyhow!("Invalid server URL"))?.pop_if_empty()
+                .extend(["api", "addons", "lore", "repos", &g.channel.to_string(), "manifest"]);
+            let manifest: Value = response_ok(send_patiently(client()?.get(manifest_url).bearer_auth(&token)).await?).await?.json().await?;
+            let listed = manifest["files"].as_array().context("Invalid remote manifest")?.iter()
+                .find(|file| file["path"].as_str() == Some(path.as_str())).and_then(|file| file["etag"].as_str());
+            if listed != remote_etag.as_deref() { bail!("Server version changed during download. Refresh and retry."); }
+        }
         // Editors may save while the network transfer runs. Check again immediately before replacing.
         assert_local(&g, &path, &local_hash)?;
         if let Some(parent) = target.parent() { fs::create_dir_all(parent)?; }
@@ -496,6 +575,15 @@ mod tests {
     }
     #[test] fn protects_internal_and_secret_files() {
         for p in [".env", "nested/.env.local", ".git/config", ".wabi-workspace/state.json", ".ssh/id_rsa", "target/bin"] { assert!(internal(p), "{p}"); }
+    }
+    #[test] fn weak_etag_names_the_same_version() {
+        assert_eq!(bare_etag("W/\"abc\""), "abc");
+        assert_eq!(bare_etag("\"abc\""), "abc");
+    }
+    #[test] fn only_viewable_types_open_in_their_default_app() {
+        assert!(safe_to_open("scripts/turf.gd"));
+        assert!(safe_to_open("a/Shot.PNG"));
+        for p in ["run.sh", "setup.exe", "x.desktop", "tool.py", "x.js", "x.bat", "x.html", "noextension"] { assert!(!safe_to_open(p), "{p}"); }
     }
     #[test] fn full_hash_known_vector() {
         assert_eq!(format!("{:x}", Sha256::digest(b"hello world")), "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9");
