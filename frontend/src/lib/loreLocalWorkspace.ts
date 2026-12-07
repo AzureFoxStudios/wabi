@@ -128,6 +128,15 @@ export class LocalWorkspace {
 		else delete this.state.staged[change.path];
 		await this.save();
 	}
+	/** Select or clear several files at once, saved once. */
+	async stageMany(changes: Change[], checked: boolean): Promise<void> {
+		this.assertActive();
+		for (const change of changes) {
+			if (checked) this.state.staged[change.path] = stageChange(change);
+			else delete this.state.staged[change.path];
+		}
+		await this.save();
+	}
 	async unstageAll(): Promise<void> { this.assertActive(); this.state.staged = Object.create(null); await this.save(); }
 	async resolveKeepLocal(change: Change): Promise<void> {
 		this.assertActive();
@@ -135,19 +144,26 @@ export class LocalWorkspace {
 		this.state.staged[change.path] = keepLocal(this.state, change);
 		await this.save();
 	}
-	async publish(token: string, message: string) {
+	async publish(token: string, message: string, onProgress?: (done: number, total: number) => void) {
 		const snapshot = await this.refresh(token, true);
 		if (snapshot.readOnly) throw new Error('This is a read-only mirror. Local changes cannot be published here.');
 		if (snapshot.reviewRequired) throw new Error('This project requires review. Use the Repository review flow; desktop publishing does not bypass it.');
+		const total = Object.keys(this.state.staged).length;
+		let done = 0;
+		onProgress?.(0, total);
 		return publishStaged(this.state, snapshot.changes, message, {
 			active: this.active,
 			save: () => this.save(),
-			publish: (stage: Stage, summary: string) => native<Published>('lore_local_publish', {
-				...this.args(), path: stage.path, localHash: stage.localHash, remoteEtag: stage.remoteEtag, token, message: summary
-			})
+			publish: async (stage: Stage, summary: string) => {
+				const result = await native<Published>('lore_local_publish', {
+					...this.args(), path: stage.path, localHash: stage.localHash, remoteEtag: stage.remoteEtag, token, message: summary
+				});
+				onProgress?.(++done, total);
+				return result;
+			}
 		});
 	}
-	async pull(token: string, selection: Change[]): Promise<number> {
+	async pull(token: string, selection: Change[], onProgress?: (done: number, total: number) => void): Promise<number> {
 		const snapshot = await this.refresh(token, true);
 		for (const selected of selection) {
 			const fresh = snapshot.changes.find((c) => c.path === selected.path);
@@ -163,6 +179,7 @@ export class LocalWorkspace {
 			this.state.baselines[selected.path] = result;
 			delete this.state.staged[selected.path];
 			await this.save(); count++;
+			onProgress?.(count, selection.length);
 		}
 		return count;
 	}
