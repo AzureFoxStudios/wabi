@@ -51,8 +51,21 @@ export function initI18n(): void {
 			}
 			// Lets Translator Assist's "same as Wabi" target follow the language live.
 			window.dispatchEvent(new CustomEvent('wabi:locale-changed', { detail: normalizeLocale(value) }));
+			rememberNativeLanguage(normalizeLocale(value));
 		});
 	}
+}
+
+/**
+ * The desktop app's own windows (the folder picker) follow the desktop's language list, which
+ * can put another language ahead of English. Tell the app which language Wabi uses; it applies
+ * it to those windows from the next launch. Websites have no such windows.
+ */
+function rememberNativeLanguage(code: string): void {
+	if (!('__TAURI_INTERNALS__' in window)) return;
+	void import('@tauri-apps/api/core')
+		.then(({ invoke }) => invoke('set_native_language', { code }))
+		.catch(() => { /* an older desktop build without the command: nothing to remember */ });
 }
 
 function applyDocumentLanguage(code: string, script: string): void {

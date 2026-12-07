@@ -44,7 +44,7 @@ export type PreviewKind = 'image' | 'audio' | 'video' | 'text' | 'download';
 const images = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'bmp', 'ico']);
 const audio = new Set(['mp3', 'wav', 'ogg', 'flac', 'm4a', 'aac']);
 const video = new Set(['mp4', 'webm', 'ogv', 'mov']);
-const text = new Set(['md', 'markdown', 'txt', 'rs', 'ts', 'tsx', 'js', 'jsx', 'json', 'css', 'html', 'svelte', 'vue', 'py', 'c', 'h', 'cpp', 'hpp', 'go', 'java', 'toml', 'yaml', 'yml', 'xml', 'svg', 'sh', 'bash', 'sql', 'csv', 'ini', 'cfg', 'glsl', 'gd', 'gitignore', 'dockerignore', 'gitattributes', 'mjs', 'cjs', 'cc', 'rb', 'php', 'swift', 'kt', 'scss', 'bat', 'ps1']);
+const text = new Set(['md', 'markdown', 'txt', 'rs', 'ts', 'tsx', 'js', 'jsx', 'json', 'css', 'html', 'svelte', 'vue', 'py', 'c', 'h', 'cpp', 'hpp', 'go', 'java', 'toml', 'yaml', 'yml', 'xml', 'svg', 'sh', 'bash', 'sql', 'csv', 'ini', 'cfg', 'glsl', 'gd', 'tscn', 'tres', 'gdshader', 'godotshader', 'godot', 'import', 'shader', 'gitignore', 'dockerignore', 'gitattributes', 'mjs', 'cjs', 'cc', 'rb', 'php', 'swift', 'kt', 'scss', 'bat', 'ps1']);
 export function previewKind(path: string): PreviewKind {
 	const name = path.split('/').pop()?.toLowerCase() ?? '';
 	const ext = name.includes('.') ? name.split('.').pop()! : '';

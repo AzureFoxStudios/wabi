@@ -3,6 +3,8 @@ pub fn run() {
     // Before GTK or any thread exists: this may set an environment variable.
     #[cfg(target_os = "linux")]
     linux_media::apply_rendering_workarounds();
+    #[cfg(target_os = "linux")]
+    native_language::apply_saved_language();
     let builder = tauri::Builder::default();
     // Register before other plugins so secondary launches never initialize resources.
     #[cfg(not(mobile))]
@@ -68,6 +70,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            native_language::set_native_language,
             secure_auth::secure_auth_get,
             secure_auth::secure_auth_set,
             secure_auth::secure_auth_delete,
@@ -98,6 +101,8 @@ pub fn run() {
             tailcat::tailcat_disconnect,
             tailcat::tailcat_status,
             lore_local::lore_local_choose,
+            lore_local::lore_local_restore,
+            lore_local::lore_local_forget,
             lore_local::lore_local_scan,
             lore_local::lore_local_save_state,
             lore_local::lore_local_open,
@@ -158,6 +163,7 @@ mod commands;
 mod desktop;
 #[cfg(target_os = "linux")]
 mod linux_media;
+mod native_language;
 #[cfg(not(mobile))]
 mod updater;
 #[cfg(not(mobile))]

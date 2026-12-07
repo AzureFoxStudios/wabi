@@ -32,6 +32,31 @@ pub async fn lore_local_choose(
 }
 
 #[tauri::command]
+pub async fn lore_local_restore(
+    app: tauri::AppHandle,
+    window: WebviewWindow,
+    state: State<'_, LocalWorkspaceState>,
+    server_url: String,
+    channel_id: i64,
+    account_id: String,
+) -> Result<Option<Value>, String> {
+    // Nothing to restore: mobile never grants a folder.
+    let _ = (app, window, state, server_url, channel_id, account_id);
+    Ok(None)
+}
+
+#[tauri::command]
+pub async fn lore_local_forget(
+    app: tauri::AppHandle,
+    window: WebviewWindow,
+    state: State<'_, LocalWorkspaceState>,
+    handle: String,
+) -> Result<(), String> {
+    let _ = (app, window, state, handle);
+    unavailable()
+}
+
+#[tauri::command]
 pub async fn lore_local_scan(
     window: WebviewWindow,
     state: State<'_, LocalWorkspaceState>,

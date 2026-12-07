@@ -4,6 +4,7 @@
 	import { getAuthToken, getStoredDbUserId, authSessionGeneration } from '$lib/authSession';
 	import { getApiBase } from '$lib/api/utils';
 	import { parseLoreChannelId } from '$lib/api/lore';
+	import { confirmAction } from '$lib/confirm';
 	import { LocalWorkspace, desktopAvailable, type LocalSnapshot } from '$lib/loreLocalWorkspace';
 	import { stageStillMatches, type Change, type Stage } from '$lib/loreLocalChanges';
 	import { LocalDetection, type DetectionStatus } from '$lib/loreLocalDetection';
@@ -13,6 +14,7 @@
 	let snapshot = $state<LocalSnapshot | null>(null);
 	let staged = $state<Record<string, Stage>>({});
 	let busy = $state(false);
+	let progress = $state<{ verb: 'downloading' | 'publishing'; done: number; total: number } | null>(null);
 	let error = $state('');
 	let status = $state('');
 	let summary = $state('');
@@ -23,9 +25,11 @@
 	let detectionStatus = $state<DetectionStatus>({ checking: false, paused: false, warning: '' });
 	let detector: LocalDetection | null = null;
 	let numericId = $derived(parseLoreChannelId(channelId));
+	let restoring = $state(false);
 
 	onMount(() => {
 		generation = authSessionGeneration(serverUrl); native = desktopAvailable();
+		if (native) void perform(restore, false);
 		const nudge = () => { if (document.visibilityState !== 'hidden') detector?.nudge(); };
 		window.addEventListener('focus', nudge);
 		window.addEventListener('online', nudge);
@@ -49,6 +53,14 @@
 		return !change || !stageStillMatches(entry, change);
 	}).length);
 	let canPublish = $derived(!!snapshot?.online && !snapshot.readOnly && !snapshot.reviewRequired && stagedCount > 0 && staleCount === 0 && !!summary.trim());
+	let canStage = $derived(!busy && !snapshot?.readOnly && !snapshot?.reviewRequired);
+	// A folder that has never matched the server and only has files to receive: the first download.
+	let firstDownload = $derived(!!workspace && incoming.length > 0 && outgoing.length === 0 && conflicts.length === 0
+		&& Object.keys(workspace.state.baselines).length === 0);
+	let upToDate = $derived(!!snapshot && !outgoing.length && !incoming.length && !conflicts.length);
+	let incomingBytes = $derived(incoming.reduce((sum, c) => sum + (c.remoteEtag === null ? 0 : c.size), 0));
+	// One primary action per view: what the person most likely wants next.
+	let primary = $derived<'publish' | 'updates'>(stagedCount > 0 || !incoming.length ? 'publish' : 'updates');
 
 	function token(): string {
 		if (!active()) throw new Error($_('lore_local.err_account_changed'));
@@ -57,6 +69,7 @@
 		return value;
 	}
 	function reflect() { if (active() && workspace) { staged = { ...workspace.state.staged }; snapshot = workspace.snapshot; } }
+	function stamp() { lastChecked = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
 	function startDetection(target: LocalWorkspace) {
 		detectionStatus = { checking: false, paused: false, warning: '' };
 		detector = new LocalDetection({
@@ -66,7 +79,7 @@
 			compare: async (scanLocal) => {
 				const result = await target.detect(token(), scanLocal);
 				if (!active() || workspace !== target) return;
-				reflect(); lastChecked = new Date().toLocaleTimeString();
+				reflect(); stamp();
 				if (!result.online) throw new Error(result.notice);
 			},
 			release: () => target.stopWatching(),
@@ -79,11 +92,11 @@
 		busy = true; error = ''; status = '';
 		try { if (serialize && detector) await detector.runManual(action); else await action(); }
 		catch (e) { if (alive) error = e instanceof Error ? e.message : String(e); }
-		finally { if (alive) { reflect(); busy = false; } }
+		finally { if (alive) { reflect(); busy = false; progress = null; } }
 	}
 	async function refresh() {
 		if (!workspace) return;
-		await workspace.refresh(token()); reflect(); lastChecked = new Date().toLocaleTimeString();
+		await workspace.refresh(token()); reflect(); stamp();
 	}
 	async function connect() {
 		if (!numericId) throw new Error($_('lore_local.err_select_channel'));
@@ -97,94 +110,358 @@
 			workspace = selected; snapshot = null; staged = {}; lastChecked = ''; summary = '';
 			await selected.save();
 			await refresh();
-			status = $_('lore_local.folder_connected');
 		} finally { if (workspace && active()) startDetection(workspace); }
+	}
+	function plural(key: string, count: number, values: Record<string, string | number> = {}) {
+		return $_(`lore_local.${key}_${count === 1 ? 'one' : 'other'}`, { values: { count, ...values } });
+	}
+	/** Reconnect the folder this project used last time. Nothing is written; it only compares. */
+	async function restore() {
+		if (!numericId || !getAuthToken(serverUrl)) return;
+		restoring = true;
+		try {
+			const found = await LocalWorkspace.restore(serverUrl, numericId, accountId, active);
+			if (!found || workspace) return;
+			workspace = found;
+			try { await refresh(); } finally { if (active()) startDetection(found); }
+		} finally { restoring = false; }
+	}
+	async function disconnect() {
+		if (!workspace || !await confirmAction({
+			title: $_('lore_local.confirm_disconnect_title', { values: { project: projectName } }),
+			body: $_('lore_local.confirm_disconnect_body', { values: { folder: workspace.folder } }),
+			confirm: $_('lore_local.disconnect'), cancel: $_('common.cancel')
+		})) return;
+		const previous = detector; detector = null;
+		await previous?.dispose();
+		await workspace.forget();
+		workspace = null; snapshot = null; staged = {}; lastChecked = ''; summary = '';
 	}
 	async function publish() {
 		if (!workspace) return;
 		const deletions = Object.values(staged).filter((item) => item.localHash === null);
-		if (deletions.length && !window.confirm($_('lore_local.confirm_publish', { values: { count: deletions.length, project: projectName, files: deletions.map((item) => item.path).join('\n') } }))) return;
-		const result = await workspace.publish(token(), summary);
+		if (deletions.length && !await confirmAction({
+			title: plural('confirm_delete_title', deletions.length, { project: projectName }),
+			body: $_('lore_local.confirm_delete_body', { values: { files: listed(deletions.map((item) => item.path)) } }),
+			confirm: $_('lore_local.confirm_delete_action'), cancel: $_('common.cancel'), danger: true
+		})) return;
+		const result = await workspace.publish(token(), summary, (done, total) => { progress = { verb: 'publishing', done, total }; });
 		summary = '';
 		await refresh();
-		status = $_('lore_local.published', { values: { count: result.completed.length, warnings: result.warnings.join(' ') } });
+		status = `${plural('published', result.completed.length)} ${result.warnings.join(' ')}`.trim();
+	}
+	/** Unchanged local files are simply updated (their old bytes go to backups); removals are asked about. */
+	async function getUpdates(selection: Change[]) {
+		if (!workspace || !selection.length) return;
+		const removals = selection.filter((c) => c.remoteEtag === null && c.localHash !== null);
+		if (removals.length && !await confirmAction({
+			title: plural('confirm_remove_title', removals.length),
+			body: $_('lore_local.confirm_remove_body', { values: { files: listed(removals.map((c) => c.path)) } }),
+			confirm: $_('lore_local.get_updates'), cancel: $_('common.cancel')
+		})) return;
+		await pull(selection);
 	}
 	async function pull(selection: Change[]) {
-		if (!workspace || !selection.length) return;
-		if (!window.confirm(`${$_('lore_local.confirm_pull', { values: { count: selection.length } })}\n\n${selection.map((c) => `${c.remoteEtag === null ? $_('lore_local.word_remove') : $_('context_menu.download')}: ${c.path}`).join('\n')}\n\n${$_('lore_local.pull_preserved')}`)) return;
-		const count = await workspace.pull(token(), selection);
-		await refresh(); status = $_('lore_local.applied', { values: { count } });
+		if (!workspace) return;
+		const count = await workspace.pull(token(), selection, (done, total) => { progress = { verb: 'downloading', done, total }; });
+		await refresh(); status = plural('applied', count);
 	}
-	async function resolveLocal(change: Change) {
-		if (!workspace || !window.confirm($_('lore_local.confirm_keep', { values: { path: change.path, what: change.localHash === null ? $_('lore_local.what_remote_deletion') : $_('lore_local.what_local_file') } }))) return;
+	async function useServer(change: Change) {
+		if (!await confirmAction({
+			title: $_('lore_local.confirm_use_server_title', { values: { path: change.path } }),
+			body: $_('lore_local.confirm_use_server_body'),
+			confirm: $_('lore_local.use_server'), cancel: $_('common.cancel'), danger: true
+		})) return;
+		await pull([change]);
+	}
+	async function keepMine(change: Change) {
+		if (!workspace || !await confirmAction({
+			title: $_('lore_local.confirm_keep_title', { values: { path: change.path } }),
+			body: change.localHash === null ? $_('lore_local.confirm_keep_deleted_body') : $_('lore_local.confirm_keep_body'),
+			confirm: $_('lore_local.keep_mine'), cancel: $_('common.cancel')
+		})) return;
 		await workspace.resolveKeepLocal(change); await refresh();
 	}
-	function size(bytes: number) { return bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} ${$_('lore_local.unit_mib')}` : `${Math.ceil(bytes / 1024)} ${$_('lore_local.unit_kib')}`; }
+	function listed(paths: string[]) {
+		const shown = paths.slice(0, 8).join(', ');
+		return paths.length > 8 ? $_('lore_local.and_more', { values: { files: shown, count: paths.length - 8 } }) : shown;
+	}
+	function size(bytes: number) {
+		if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} ${$_('lore_local.unit_gib')}`;
+		if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} ${$_('lore_local.unit_mib')}`;
+		return `${Math.max(1, Math.ceil(bytes / 1024))} ${$_('lore_local.unit_kib')}`;
+	}
+	function kindLabel(change: Change) {
+		if (change.kind === 'incoming') return $_(change.remoteEtag === null ? 'lore_local.kind_removed' : change.localHash === null ? 'lore_local.kind_new' : 'lore_local.kind_updated');
+		return $_(`lore_local.kind_${change.kind}`);
+	}
+	/** Group by top-level folder so a 500-file project reads as a handful of rows. */
+	function groups(changes: Change[]) {
+		const map = new Map<string, Change[]>();
+		for (const change of changes) {
+			const slash = change.path.indexOf('/');
+			const key = slash === -1 ? '' : change.path.slice(0, slash);
+			map.set(key, [...(map.get(key) ?? []), change]);
+		}
+		return [...map].sort(([a], [b]) => (a === '' ? -1 : b === '' ? 1 : a.localeCompare(b)))
+			.map(([name, items]) => ({ name, items, bytes: items.reduce((sum, c) => sum + c.size, 0) }));
+	}
+	function inside(group: string, path: string) { return group ? path.slice(group.length + 1) : path; }
+	function setIndeterminate(node: HTMLInputElement, value: boolean) {
+		node.indeterminate = value;
+		return { update(next: boolean) { node.indeterminate = next; } };
+	}
+	function stageAll(changes: Change[], checked: boolean) {
+		void perform(async () => { await workspace?.stageMany(changes, checked); });
+	}
+	let detectionWord = $derived(detectionStatus.paused ? $_('lore_local.paused') : detectionStatus.checking ? $_('lore_local.checking') : $_('lore_local.watching'));
+	let headline = $derived.by(() => {
+		if (!snapshot) return $_('lore_local.comparing');
+		if (firstDownload) return $_('lore_local.status_first', { values: { project: projectName } });
+		if (upToDate) return $_('lore_local.status_up_to_date');
+		const parts: string[] = [];
+		if (conflicts.length) parts.push(plural('status_conflicts', conflicts.length));
+		if (incoming.length) parts.push(plural('status_incoming', incoming.length));
+		if (outgoing.length) parts.push(plural('status_outgoing', outgoing.length));
+		return parts.join(' · ');
+	});
 </script>
 
-<section class="local-workspace" aria-label={$_('lore_local.aria_label')} aria-busy={busy}>
-	<header>
-		<div><h2>{projectName}: {$_('lore_local.heading')}</h2><p>{$_('lore_local.intro')}</p></div>
-		{#if native}<button disabled={busy} onclick={() => perform(connect, false)}>{workspace ? $_('lore_local.choose_folder') : $_('lore_local.use_on_computer')}</button>{/if}
-	</header>
-	{#if !native}
-		<div class="notice"><h3>{$_('lore_local.desktop_title')}</h3><p>{$_('lore_local.desktop_body')}</p><p>{$_('lore_local.zip_note')}</p></div>
-	{:else}
-		{#if error}<p role="alert" class="notice error">{error}</p>{/if}
-		{#if status}<p role="status" class="notice">{status}</p>{/if}
-		{#if workspace}
-			<div class="folder-bar"><div><strong>{$_('lore_local.folder_label')}</strong><code>{workspace.folder}</code><small>{lastChecked ? $_('lore_local.last_checked', { values: { time: lastChecked } }) : $_('lore_local.not_checked')} · {detectionStatus.paused ? $_('lore_local.detection_paused') : detectionStatus.checking ? $_('lore_local.checking') : $_('lore_local.detection_on')} · {$_('lore_local.manual_note')}</small></div><div class="actions"><button disabled={busy} onclick={() => perform(async () => { await workspace?.openFolder(); })}>{$_('lore_local.open_folder')}</button><button disabled={busy} onclick={() => perform(refresh)}>{$_('lore_local.check_now')}</button><button disabled={busy} aria-pressed={detectionStatus.paused} onclick={() => detector?.setPaused(!detectionStatus.paused)}>{detectionStatus.paused ? $_('lore_local.resume_detection') : $_('lore_local.pause_detection')}</button><button disabled={busy || !snapshot?.online || !incoming.length} onclick={() => perform(() => pull(incoming))}>{$_('lore_local.pull_incoming', { values: { count: incoming.length } })}</button></div></div>
-			{#if detectionStatus.warning}<p role="status" class="notice">{detectionStatus.warning}</p>{/if}
-			{#if snapshot?.notice}<p role="status" class="notice">{snapshot.notice}</p>{/if}
-			{#if incoming.length && snapshot?.online}<p role="status" class="notice">{$_('lore_local.incoming_available', { values: { count: incoming.length } })}</p>{/if}
-			{#if snapshot?.readOnly}<p class="notice">{$_('lore_local.read_only')}</p>{/if}
-			{#if snapshot?.reviewRequired}<p class="notice">{$_('lore_local.review_required')}</p>{/if}
-			<div class="changes-layout">
-				<div class="changes-list">
-					<h3>{$_('lore_local.your_changes', { values: { count: outgoing.length } })}</h3>
-					{#each outgoing as change (change.path)}
-						<label class="change-row"><input type="checkbox" checked={!!staged[change.path]} disabled={busy || snapshot?.readOnly || snapshot?.reviewRequired} onchange={(event) => { const checked = event.currentTarget.checked; void perform(async () => { await workspace?.stage(change, checked); }); }} /><span class="kind">{change.kind}</span><span class="filename">{change.path}{#if staged[change.path] && !stageStillMatches(staged[change.path], change)}<small>{$_('lore_local.changed_after')}</small>{/if}</span><span class="file-size">{size(change.size)}</span></label>
-					{:else}<p class="muted">{$_('lore_local.no_outgoing')}</p>{/each}
-					<h3>{$_('lore_local.incoming_h', { values: { count: incoming.length } })}</h3>
-					{#each incoming as change (change.path)}<div class="change-row"><span class="kind">{change.remoteEtag === null ? $_('lore_local.kind_removed') : $_('lore_local.kind_updated')}</span><span class="filename">{change.path}</span><span class="file-size">{size(change.size)}</span></div>{:else}<p class="muted">{$_('lore_local.no_incoming')}</p>{/each}
-					<h3>{$_('lore_local.conflicts_h', { values: { count: conflicts.length } })}</h3>
-					{#each conflicts as change (change.path)}<div class="conflict"><strong>{change.path}</strong><p>{$_('lore_local.conflict_body')}</p><div class="actions"><button disabled={busy || !snapshot?.online || snapshot.readOnly || snapshot.reviewRequired} onclick={() => perform(() => resolveLocal(change))}>{$_('lore_local.keep_local')}</button><button disabled={busy || !snapshot?.online} onclick={() => perform(() => pull([change]))}>{$_('lore_local.use_server')}</button></div></div>{:else}<p class="muted">{$_('lore_local.no_conflicts')}</p>{/each}
-				</div>
-				<aside class="publish-panel">
-					<h3>{$_('lore_local.staged_h', { values: { count: stagedCount } })}</h3>
-					<p>{$_('lore_local.staging_note')}</p>
-					{#if staleCount}<p role="status">{$_('lore_local.stale_note', { values: { count: staleCount } })}</p>{/if}
-					{#each Object.values(staged) as entry (entry.path)}<code>{entry.path}</code>{/each}
-					<button disabled={busy || !stagedCount} onclick={() => perform(async () => { await workspace?.unstageAll(); })}>{$_('lore_local.unstage_all')}</button>
-					<label for="local-publish-summary">{$_('lore_local.change_summary')}</label><textarea id="local-publish-summary" rows="3" maxlength="2000" bind:value={summary} disabled={busy} placeholder={$_('lore_local.summary_placeholder')}></textarea>
-					<button class="primary" disabled={busy || !canPublish} onclick={() => perform(publish)}>{busy ? $_('lore_local.working') : $_('lore_local.publish_staged', { values: { count: stagedCount } })}</button>
-					<small>{$_('lore_local.publish_note')}</small>
-				</aside>
+{#snippet fileGroups(changes: Change[], selectable: boolean)}
+	{@const list = groups(changes)}
+	<ul class="ll-groups">
+		{#each list as group (group.name)}
+			{@const picked = group.items.filter((c) => staged[c.path]).length}
+			<li>
+				<details open={changes.length <= 12 || list.length === 1}>
+					<summary>
+						{#if selectable}
+							<input class="w-check" type="checkbox" checked={picked === group.items.length} use:setIndeterminate={picked > 0 && picked < group.items.length}
+								disabled={!canStage} aria-label={$_('lore_local.select_group', { values: { folder: group.name || $_('lore_local.root_group') } })}
+								onclick={(event) => event.stopPropagation()}
+								onchange={(event) => stageAll(group.items, event.currentTarget.checked)} />
+						{/if}
+						<span class="ll-folder">{group.name ? `${group.name}/` : $_('lore_local.root_group')}</span>
+						<span class="ll-meta">{plural('files', group.items.length)} · {size(group.bytes)}</span>
+					</summary>
+					<ul class="ll-files">
+						{#each group.items as change (change.path)}
+							<li>
+								{#if selectable}
+									<label class="ll-file">
+										<input class="w-check" type="checkbox" checked={!!staged[change.path]} disabled={!canStage}
+											onchange={(event) => { const checked = event.currentTarget.checked; void perform(async () => { await workspace?.stage(change, checked); }); }} />
+										<span class="ll-kind" data-kind={change.kind}>{kindLabel(change)}</span>
+										<span class="ll-path">{inside(group.name, change.path)}{#if staged[change.path] && !stageStillMatches(staged[change.path], change)}<small>{$_('lore_local.changed_after')}</small>{/if}</span>
+										<span class="ll-size">{size(change.size)}</span>
+									</label>
+								{:else}
+									<div class="ll-file">
+										<span class="ll-kind" data-kind={change.remoteEtag === null ? 'deleted' : 'added'}>{kindLabel(change)}</span>
+										<span class="ll-path">{inside(group.name, change.path)}</span>
+										<span class="ll-size">{change.remoteEtag === null ? '' : size(change.size)}</span>
+									</div>
+								{/if}
+							</li>
+						{/each}
+					</ul>
+				</details>
+			</li>
+		{/each}
+	</ul>
+{/snippet}
+
+<section class="ll" aria-label={$_('lore_local.aria_label')} aria-busy={busy}>
+	<div class="ll-page">
+		{#if !native}
+			<div class="ll-empty">
+				<p class="ll-kicker">{$_('lore_local.kicker')}</p>
+				<h2>{$_('lore_local.desktop_title')}</h2>
+				<p class="ll-lead">{$_('lore_local.desktop_body')}</p>
+				<p class="ll-note">{$_('lore_local.zip_note')}</p>
 			</div>
-		{:else}<div class="notice"><p>{$_('lore_local.empty_folder')}</p><p>{$_('lore_local.separate_folder')}</p></div>{/if}
-	{/if}
+		{:else if !workspace && restoring}
+			<div class="ll-empty"><p class="ll-kicker">{$_('lore_local.kicker')}</p><h2>{$_('lore_local.reconnecting')}</h2></div>
+		{:else if !workspace}
+			<div class="ll-empty">
+				<p class="ll-kicker">{$_('lore_local.kicker')}</p>
+				<h2>{$_('lore_local.setup_title', { values: { project: projectName } })}</h2>
+				<p class="ll-lead">{$_('lore_local.setup_body')}</p>
+				{#if error}<p role="alert" class="ll-notice ll-error">{error}</p>{/if}
+				<button class="w-btn w-btn--primary w-btn--lg" disabled={busy} onclick={() => perform(connect, false)}>{busy ? $_('lore_local.choosing') : $_('lore_local.setup_action')}</button>
+				<p class="ll-note">{$_('lore_local.separate_folder')}</p>
+			</div>
+		{:else}
+			<header class="ll-head">
+				<div class="ll-where">
+					<p class="ll-kicker">{$_('lore_local.kicker')}</p>
+					<code class="ll-folder-path" title={workspace.folder}>{workspace.folder}</code>
+					<p class="ll-watch"><span class="w-dot" class:w-dot--ok={!detectionStatus.paused && snapshot?.online !== false} class:w-dot--off={detectionStatus.paused} class:w-dot--warn={snapshot?.online === false}></span>{detectionWord} · {lastChecked ? $_('lore_local.checked_at', { values: { time: lastChecked } }) : $_('lore_local.not_checked')}</p>
+				</div>
+				<div class="ll-tools">
+					<button class="w-btn w-btn--sm" disabled={busy} onclick={() => perform(async () => { await workspace?.openFolder(); })}>{$_('lore_local.open_folder')}</button>
+					<button class="w-btn w-btn--sm w-btn--quiet" disabled={busy} onclick={() => perform(refresh)}>{$_('lore_local.check_now')}</button>
+					<button class="w-btn w-btn--sm w-btn--quiet" disabled={busy} aria-pressed={detectionStatus.paused} onclick={() => detector?.setPaused(!detectionStatus.paused)}>{detectionStatus.paused ? $_('lore_local.resume_detection') : $_('lore_local.pause_detection')}</button>
+					<button class="w-btn w-btn--sm w-btn--quiet" disabled={busy} onclick={() => perform(connect, false)}>{$_('lore_local.change_folder')}</button>
+					<button class="w-btn w-btn--sm w-btn--quiet" disabled={busy} onclick={() => perform(disconnect, false)}>{$_('lore_local.disconnect')}</button>
+				</div>
+			</header>
+
+			<div class="ll-status" role="status">
+				<h2>{headline}</h2>
+				{#if firstDownload}<p>{$_('lore_local.status_first_body', { values: { files: plural('files', incoming.length), size: size(incomingBytes) } })}</p>
+				{:else if upToDate}<p>{$_('lore_local.status_up_to_date_body')}</p>{/if}
+				{#if progress}
+					<div class="ll-progress" role="progressbar" aria-valuemin="0" aria-valuemax={progress.total} aria-valuenow={progress.done}>
+						<span style:width={`${progress.total ? (progress.done / progress.total) * 100 : 0}%`}></span>
+					</div>
+					<p class="ll-meta">{$_(`lore_local.${progress.verb}`, { values: { done: progress.done, total: progress.total } })}</p>
+				{/if}
+			</div>
+
+			{#if error}<p role="alert" class="ll-notice ll-error">{error}</p>{/if}
+			{#if status && !error}<p class="ll-notice">{status}</p>{/if}
+			{#if detectionStatus.warning}<p role="status" class="ll-notice">{detectionStatus.warning}</p>{/if}
+			{#if snapshot?.notice}<p role="status" class="ll-notice">{snapshot.notice}</p>{/if}
+			{#if snapshot?.readOnly}<p class="ll-notice">{$_('lore_local.read_only')}</p>{/if}
+			{#if snapshot?.reviewRequired}<p class="ll-notice">{$_('lore_local.review_required')}</p>{/if}
+
+			{#if firstDownload}
+				<div class="ll-section">
+					<button class="w-btn w-btn--primary w-btn--lg" disabled={busy || !snapshot?.online} onclick={() => perform(() => getUpdates(incoming))}>{busy && progress ? $_('lore_local.working') : $_('lore_local.download_action', { values: { project: projectName } })}</button>
+					<details class="ll-peek"><summary>{$_('lore_local.see_files')}</summary>{@render fileGroups(incoming, false)}</details>
+				</div>
+			{:else}
+				{#if conflicts.length}
+					<section class="ll-section" aria-labelledby="ll-conflicts">
+						<div class="ll-section-head"><h3 id="ll-conflicts">{$_('lore_local.conflicts_title')}<span class="w-count">{conflicts.length}</span></h3></div>
+						<p class="ll-help">{$_('lore_local.conflicts_body')}</p>
+						<ul class="ll-files">
+							{#each conflicts as change (change.path)}
+								<li class="ll-file ll-conflict">
+									<span class="ll-kind" data-kind="conflict">{$_('lore_local.kind_conflict')}</span>
+									<span class="ll-path">{change.path}</span>
+									<span class="ll-actions">
+										<button class="w-btn w-btn--sm" disabled={busy || !snapshot?.online || snapshot.readOnly || snapshot.reviewRequired} onclick={() => perform(() => keepMine(change))}>{$_('lore_local.keep_mine')}</button>
+										<button class="w-btn w-btn--sm" disabled={busy || !snapshot?.online} onclick={() => perform(() => useServer(change))}>{$_('lore_local.use_server')}</button>
+									</span>
+								</li>
+							{/each}
+						</ul>
+					</section>
+				{/if}
+
+				{#if incoming.length}
+					<section class="ll-section" aria-labelledby="ll-incoming">
+						<div class="ll-section-head">
+							<h3 id="ll-incoming">{$_('lore_local.incoming_title')}<span class="w-count">{incoming.length}</span></h3>
+							<button class="w-btn" class:w-btn--primary={primary === 'updates'} disabled={busy || !snapshot?.online} onclick={() => perform(() => getUpdates(incoming))}>{$_('lore_local.get_updates')}</button>
+						</div>
+						<p class="ll-help">{$_('lore_local.updates_note')}</p>
+						{@render fileGroups(incoming, false)}
+					</section>
+				{/if}
+
+				<section class="ll-section" aria-labelledby="ll-outgoing">
+					<div class="ll-section-head">
+						<h3 id="ll-outgoing">{$_('lore_local.outgoing_title')}<span class="w-count">{outgoing.length}</span></h3>
+						{#if outgoing.length}
+							<div class="ll-actions">
+								<button class="w-btn w-btn--sm w-btn--quiet" disabled={!canStage || stagedCount === outgoing.length} onclick={() => stageAll(outgoing, true)}>{$_('lore_local.select_all')}</button>
+								<button class="w-btn w-btn--sm w-btn--quiet" disabled={busy || !stagedCount} onclick={() => perform(async () => { await workspace?.unstageAll(); })}>{$_('lore_local.clear_selection')}</button>
+							</div>
+						{/if}
+					</div>
+					{#if outgoing.length}
+						{@render fileGroups(outgoing, true)}
+						{#if staleCount}<p role="status" class="ll-notice">{plural('stale_note', staleCount)}</p>{/if}
+						<div class="ll-publish">
+							<label class="ll-label" for="ll-summary">{$_('lore_local.summary_label')}</label>
+							<textarea id="ll-summary" class="w-field" rows="2" maxlength="2000" bind:value={summary} disabled={busy || snapshot?.readOnly || snapshot?.reviewRequired} placeholder={$_('lore_local.summary_placeholder')}></textarea>
+							<div class="ll-publish-row">
+								<p class="ll-meta">{!stagedCount ? $_('lore_local.hint_select') : !summary.trim() ? $_('lore_local.hint_summary') : $_('lore_local.publish_note')}</p>
+								<button class="w-btn" class:w-btn--primary={primary === 'publish'} disabled={busy || !canPublish} onclick={() => perform(publish)}>{busy && progress?.verb === 'publishing' ? $_('lore_local.working') : stagedCount ? plural('publish_action', stagedCount) : $_('lore_local.publish')}</button>
+							</div>
+						</div>
+					{:else}
+						<p class="ll-help">{$_('lore_local.no_outgoing')}</p>
+					{/if}
+				</section>
+			{/if}
+		{/if}
+	</div>
 </section>
 
 <style>
-	.local-workspace { padding: 1rem; color: var(--text-primary); }
-	header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 1rem; align-items: center; }
-	h2 { font-size: 1.125rem; margin: 0 0 0.35rem; } h3 { font-size: 0.95rem; margin: 1rem 0 0.6rem; }
-	p { margin: 0.4rem 0; line-height: 1.5; } header p, .muted, small { color: var(--text-secondary); }
-	button { color: var(--text-primary); background: var(--bg-secondary); border: 1px solid var(--border-color); padding: 0.5rem 0.7rem; border-radius: 4px; cursor: pointer; }
-	button:disabled { opacity: 0.5; cursor: not-allowed; } button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent-color, currentColor); outline-offset: 2px; }
-	.notice, .folder-bar, .publish-panel, .conflict { border: 1px solid var(--border-color); background: var(--bg-secondary); padding: 0.85rem; margin-top: 1rem; border-radius: 4px; }
-	.error { border-color: var(--danger-color, #bc4b4b); }
-	.folder-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; }
-	code { display: block; overflow-wrap: anywhere; font-size: 0.8rem; margin: 0.35rem 0; }
-	.actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-	.changes-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(15rem, 20rem); gap: 1rem; }
-	.change-row { display: flex; gap: 0.6rem; align-items: center; border-bottom: 1px solid var(--border-color); padding: 0.7rem 0.2rem; }
-	.kind { min-width: 4.5rem; text-transform: capitalize; font-size: 0.8rem; color: var(--text-secondary); }
-	.filename { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 0.875rem; }.filename small { display: block; }
-	.file-size { white-space: nowrap; font-size: 0.75rem; color: var(--text-secondary); }
-	.publish-panel { align-self: start; } .publish-panel p, .conflict p { font-size: 0.8rem; }
-	.publish-panel label { display: block; margin-top: 1rem; font-size: 0.85rem; }
-	textarea { box-sizing: border-box; width: 100%; resize: vertical; margin: 0.5rem 0; padding: 0.6rem; background: var(--bg-primary); color: var(--text-primary); border: 1px solid var(--border-color); }
-	.primary { width: 100%; font-weight: 600; } .publish-panel small { display: block; margin-top: 0.6rem; line-height: 1.5; }
-	@media (max-width: 760px) { .changes-layout { grid-template-columns: minmax(0, 1fr); } .publish-panel { order: -1; } .file-size { display: none; } }
+	.ll { color: var(--w-text, var(--lw-text)); font: var(--w-t-ui, inherit); }
+	.ll-page { max-width: 880px; margin: 0 auto; padding: 32px clamp(18px, 4vw, 48px) 56px; }
+	h2 { font: var(--w-t-title, 600 22px/28px serif); margin: 0; color: var(--w-text, var(--lw-text)); }
+	h3 { font: var(--w-t-label, 600 14px/20px sans-serif); display: flex; align-items: baseline; gap: 8px; margin: 0; }
+	p { margin: 0; }
+	.ll-kicker { font: var(--w-t-kicker, 500 11px/16px monospace); text-transform: uppercase; letter-spacing: 0.1em; color: var(--w-faint, var(--lw-muted)); margin-bottom: 6px; }
+	.ll-lead { color: var(--w-mute, var(--lw-muted)); max-width: 60ch; margin: 10px 0 22px; }
+	.ll-note, .ll-help, .ll-meta { font: var(--w-t-small, 400 13px/18px sans-serif); color: var(--w-mute, var(--lw-muted)); }
+	.ll-meta { color: var(--w-faint, var(--lw-muted)); }
+	.ll-note { margin-top: 14px; }
+	.ll-empty { padding-top: 6vh; }
+
+	.ll-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 12px 20px; padding-bottom: 16px; border-bottom: var(--w-bw, 1px) solid var(--w-line, var(--lw-line)); }
+	.ll-where { min-width: 0; }
+	.ll-folder-path { display: block; font: var(--w-t-mono, 400 12px/16px monospace); font-size: 13px; color: var(--w-text, var(--lw-text)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 52ch; }
+	.ll-watch { display: flex; align-items: center; gap: 8px; margin-top: 6px; font: var(--w-t-small, 400 13px/18px sans-serif); color: var(--w-faint, var(--lw-muted)); }
+	.ll-tools, .ll-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+
+	.ll-status { padding: 26px 0 6px; }
+	.ll-status p { color: var(--w-mute, var(--lw-muted)); margin-top: 6px; }
+	.ll-progress { height: 4px; border-radius: 2px; background: var(--w-line-strong, var(--lw-line)); overflow: hidden; margin-top: 16px; max-width: 420px; }
+	.ll-progress span { display: block; height: 100%; background: var(--w-accent, var(--lw-accent)); transition: width var(--w-dur-1, 120ms) linear; }
+
+	.ll-notice { margin-top: 14px; padding: 10px 14px; border: var(--w-bw, 1px) solid var(--w-line-strong, var(--lw-line)); border-radius: var(--radius-md, 8px); font: var(--w-t-small, 400 13px/18px sans-serif); color: var(--w-text, var(--lw-text)); }
+	.ll-error { border-color: color-mix(in srgb, var(--w-danger) 45%, transparent); background: color-mix(in srgb, var(--w-danger) 8%, var(--w-bg)); }
+
+	.ll-section { padding: 22px 0; border-bottom: var(--w-bw, 1px) solid var(--w-line, var(--lw-line)); }
+	.ll-section:last-child { border-bottom: 0; }
+	.ll-section-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 32px; }
+	.ll-section-head + .ll-help { margin-top: 4px; }
+	.ll-help { margin-bottom: 10px; max-width: 64ch; }
+	.ll-peek { margin-top: 18px; }
+	.ll-peek > summary, details > summary { cursor: pointer; }
+	.ll-peek > summary { font: var(--w-t-small, 400 13px/18px sans-serif); color: var(--w-mute, var(--lw-muted)); }
+
+	.ll-groups, .ll-files { list-style: none; margin: 0; padding: 0; }
+	.ll-groups > li { border-top: var(--w-bw, 1px) solid var(--w-line, var(--lw-line)); }
+	.ll-groups > li:last-child { border-bottom: var(--w-bw, 1px) solid var(--w-line, var(--lw-line)); }
+	.ll-groups summary { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 6px; list-style: none; }
+	.ll-groups summary::-webkit-details-marker { display: none; }
+	.ll-groups summary::before { content: ''; width: 6px; height: 6px; border-right: 1.5px solid var(--w-faint, var(--lw-muted)); border-bottom: 1.5px solid var(--w-faint, var(--lw-muted)); transform: rotate(-45deg); transition: transform var(--w-dur-1, 120ms); flex: none; }
+	.ll-groups details[open] > summary::before { transform: rotate(45deg); }
+	.ll-groups summary:hover, .ll-file:hover { background: color-mix(in srgb, var(--w-raise) 70%, transparent); }
+	.ll-folder { font: var(--w-t-label, 500 14px/20px sans-serif); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.ll-files .ll-file { display: grid; grid-template-columns: auto 5.5rem minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 32px; padding: 0 6px 0 22px; }
+	.ll-section > .ll-files .ll-file { padding-left: 6px; }
+	.ll-files div.ll-file { grid-template-columns: 5.5rem minmax(0, 1fr) auto; }
+	.ll-conflict { grid-template-columns: 5.5rem minmax(0, 1fr) auto !important; border-top: var(--w-bw, 1px) solid var(--w-line, var(--lw-line)); min-height: 44px !important; }
+	.ll-kind { font: var(--w-t-caption, 500 12px/16px sans-serif); color: var(--w-mute, var(--lw-muted)); display: inline-flex; align-items: center; gap: 6px; }
+	.ll-kind::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--w-faint); flex: none; }
+	.ll-kind[data-kind='added']::before { background: var(--w-ok, var(--lw-accent)); }
+	.ll-kind[data-kind='modified']::before, .ll-kind[data-kind='incoming']::before { background: var(--w-info, var(--lw-accent)); }
+	.ll-kind[data-kind='deleted']::before { background: var(--w-danger); }
+	.ll-kind[data-kind='conflict']::before { background: var(--w-warn); }
+	.ll-path { font: var(--w-t-small, 400 13px/18px sans-serif); overflow-wrap: anywhere; min-width: 0; }
+	.ll-path small { display: block; color: var(--w-warn, var(--lw-muted)); }
+	.ll-size { font: var(--w-t-micro, 400 11px/14px monospace); color: var(--w-faint, var(--lw-muted)); white-space: nowrap; }
+	label.ll-file { cursor: pointer; }
+
+	.ll-publish { margin-top: 18px; display: grid; gap: 8px; max-width: 640px; }
+	.ll-label { font: var(--w-t-label, 500 14px/20px sans-serif); }
+	.ll-publish textarea { width: 100%; resize: vertical; min-height: 60px; }
+	.ll-publish-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+
+	@container (max-width: 640px) {
+		.ll-files .ll-file { grid-template-columns: auto 4.5rem minmax(0, 1fr); padding-left: 6px; }
+		.ll-files div.ll-file { grid-template-columns: 4.5rem minmax(0, 1fr); }
+		.ll-conflict { grid-template-columns: minmax(0, 1fr) auto !important; }
+		.ll-conflict .ll-kind, .ll-size { display: none; }
+		.ll-folder-path { max-width: 100%; }
+	}
 </style>

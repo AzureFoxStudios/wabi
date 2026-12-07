@@ -3,7 +3,7 @@
 use std::{collections::HashMap, fs, io::{Read, Write}, path::{Path, PathBuf}, sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}}, time::Duration};
 use anyhow::{anyhow, bail, Context, Result};
 use futures_util::StreamExt;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tauri::{State, WebviewWindow};
@@ -51,7 +51,7 @@ fn valid_path(path: &str) -> bool {
         })
 }
 fn internal(path: &str) -> bool {
-    path.split('/').any(|p| [".git", ".lore", ".wabi-sync", META, ".wabi-sync.json", ".wabiignore", ".loreignore", ".wabi-repo.json", ".ssh", ".gnupg", "node_modules", "target", ".svelte-kit", "build", "dist", "data", "logs", ".DS_Store"].contains(&p)
+    path.split('/').any(|p| [".git", ".lore", ".wabi-sync", META, ".wabi-sync.json", ".wabiignore", ".loreignore", ".wabi-repo.json", ".ssh", ".gnupg", "node_modules", "target", ".svelte-kit", ".godot", "build", "dist", "data", "logs", ".DS_Store"].contains(&p)
         || p.starts_with(".env") || p.contains(".wabi-conflict-"))
 }
 fn grant(state: &LocalWorkspaceState, window: &WebviewWindow, handle: &str) -> Result<Grant> {
@@ -182,33 +182,122 @@ async fn response_ok(resp: reqwest::Response) -> Result<reqwest::Response> {
 pub(crate) const LOCAL_FOLDER_MOBILE_UNSUPPORTED: &str =
     "Manual local-folder staging needs the desktop app: mobile builds have no local folder picker. Use the Repository review workflow instead.";
 
-#[cfg(not(mobile))]
-#[tauri::command]
-pub async fn lore_local_choose(app: tauri::AppHandle, window: WebviewWindow, state: State<'_, LocalWorkspaceState>, server_url: String, channel_id: i64, account_id: String) -> Result<Option<Connection>, String> {
-    let mut server = Url::parse(&server_url).map_err(|_| "Invalid server URL")?;
+/// The server, account and project a folder is linked for, checked the same way for every entry point.
+fn link_identity(server_url: &str, channel_id: i64, account_id: &str) -> Result<(Url, String), String> {
+    let mut server = Url::parse(server_url).map_err(|_| "Invalid server URL")?;
     if !["http", "https"].contains(&server.scheme()) || server.host_str().is_none() || !server.username().is_empty() || server.password().is_some() || server.query().is_some() || server.fragment().is_some() || channel_id <= 0 || account_id.is_empty() {
         return Err("A signed-in account and an HTTP(S) Wabi server are required".into());
     }
     let base_path = server.path().trim_end_matches('/').to_string();
     server.set_path(&base_path);
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    app.dialog().file().set_title("Choose a folder for manual Wabi staging").pick_folder(move |folder| { let _ = tx.send(folder); });
-    let Some(folder) = rx.await.map_err(|_| "Folder selection cancelled")? else { return Ok(None); };
-    let root = folder.into_path().map_err(|_| "A local filesystem folder is required")?.canonicalize().map_err(|e| e.to_string())?;
-    if !root.is_dir() { return Err("Choose a folder".into()); }
-    if fs::symlink_metadata(root.join(".wabi-sync.json")).is_ok() { return Err("This folder is linked to automatic wabi-sync. Choose a separate folder for manual staging; do not run both workflows on the same folder.".into()); }
-    let identity = serde_json::to_string(&(server.as_str(), &account_id, channel_id)).map_err(|e| e.to_string())?;
+    let identity = serde_json::to_string(&(server.as_str(), account_id, channel_id)).map_err(|e| e.to_string())?;
+    Ok((server, identity))
+}
+
+/// Register a grant for a folder that has already passed its checks.
+fn open_grant(state: &LocalWorkspaceState, window: &WebviewWindow, server: Url, channel_id: i64, identity: String, root: PathBuf) -> Result<Connection, String> {
     let mut grants = state.0.lock().map_err(|_| "Workspace registry unavailable")?;
     if let Some((handle, existing)) = grants.iter().find(|(_, g)| g.root == root) {
         if existing.identity != identity || existing.window != window.label() { return Err("This folder is already connected in another project or window".into()); }
-        return Ok(Some(Connection { handle: handle.clone(), folder: root.to_string_lossy().into(), identity, state: read_index(existing).map_err(|e| e.to_string())? }));
+        return Ok(Connection { handle: handle.clone(), folder: root.to_string_lossy().into(), identity, state: read_index(existing).map_err(|e| e.to_string())? });
     }
     if grants.len() >= 128 { return Err("Too many local folder grants. Restart Wabi to release them.".into()); }
     let g = Grant { root: root.clone(), window: window.label().into(), server, channel: channel_id, identity: identity.clone(), gate: Arc::new(tokio::sync::Mutex::new(())) };
     let saved = read_index(&g).map_err(|e| e.to_string())?;
     let handle = unique();
     grants.insert(handle.clone(), g);
-    Ok(Some(Connection { handle, folder: root.to_string_lossy().into(), identity, state: saved }))
+    Ok(Connection { handle, folder: root.to_string_lossy().into(), identity, state: saved })
+}
+
+/// Folders the person chose, remembered by the desktop app (never by the web page) so that a
+/// project reconnects its folder after a restart. Only the native chooser adds an entry.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+struct Remembered { identity: String, root: PathBuf }
+
+fn remembered_file(app: &tauri::AppHandle) -> Option<PathBuf> {
+    use tauri::Manager;
+    app.path().app_config_dir().ok().map(|dir| dir.join("local-folders.json"))
+}
+fn load_remembered(file: &Path) -> Vec<Remembered> {
+    fs::read(file).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+}
+fn store_remembered(file: &Path, list: &[Remembered]) -> Result<()> {
+    let dir = file.parent().context("No config directory")?;
+    fs::create_dir_all(dir)?;
+    let temp = dir.join(format!("local-folders.{}.tmp", unique()));
+    let mut options = fs::OpenOptions::new(); options.write(true).create_new(true);
+    #[cfg(unix)] { use std::os::unix::fs::OpenOptionsExt; options.mode(0o600); }
+    let mut out = options.open(&temp)?;
+    out.write_all(&serde_json::to_vec_pretty(list)?)?; out.sync_all()?; drop(out);
+    fs::rename(&temp, file).inspect_err(|_| { let _ = fs::remove_file(&temp); })?;
+    Ok(())
+}
+/// One folder per project link; the newest choice wins. Bounded so the file cannot grow forever.
+fn remember_entry(list: &mut Vec<Remembered>, identity: &str, root: &Path) {
+    list.retain(|entry| entry.identity != identity);
+    list.push(Remembered { identity: identity.to_string(), root: root.to_path_buf() });
+    if list.len() > 512 { let excess = list.len() - 512; list.drain(..excess); }
+}
+/// A remembered folder is reconnected only when it is still the same real directory and its
+/// own index says it belongs to this server, account and project.
+fn restorable(entry: &Remembered, identity: &str) -> Result<PathBuf> {
+    if entry.identity != identity { bail!("Not this project's folder"); }
+    let meta = fs::symlink_metadata(&entry.root)?;
+    if meta.file_type().is_symlink() || !meta.is_dir() { bail!("The remembered folder is not a plain directory"); }
+    if entry.root.canonicalize()? != entry.root { bail!("The remembered folder moved behind a link"); }
+    if fs::symlink_metadata(entry.root.join(".wabi-sync.json")).is_ok() { bail!("The folder is now linked to wabi-sync"); }
+    let index = entry.root.join(META).join("state.json");
+    let previous = entry.root.join(META).join("state.previous.json");
+    if !index.is_file() && !previous.is_file() { bail!("The folder has no Wabi index"); }
+    Ok(entry.root.clone())
+}
+
+#[cfg(not(mobile))]
+#[tauri::command]
+pub async fn lore_local_choose(app: tauri::AppHandle, window: WebviewWindow, state: State<'_, LocalWorkspaceState>, server_url: String, channel_id: i64, account_id: String) -> Result<Option<Connection>, String> {
+    let (server, identity) = link_identity(&server_url, channel_id, &account_id)?;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog().file().set_title("Choose a folder for manual Wabi staging").pick_folder(move |folder| { let _ = tx.send(folder); });
+    let Some(folder) = rx.await.map_err(|_| "Folder selection cancelled")? else { return Ok(None); };
+    let root = folder.into_path().map_err(|_| "A local filesystem folder is required")?.canonicalize().map_err(|e| e.to_string())?;
+    if !root.is_dir() { return Err("Choose a folder".into()); }
+    if fs::symlink_metadata(root.join(".wabi-sync.json")).is_ok() { return Err("This folder is linked to automatic wabi-sync. Choose a separate folder for manual staging; do not run both workflows on the same folder.".into()); }
+    let connection = open_grant(&state, &window, server, channel_id, identity.clone(), root.clone())?;
+    if let Some(file) = remembered_file(&app) {
+        let mut list = load_remembered(&file);
+        remember_entry(&mut list, &identity, &root);
+        if let Err(error) = store_remembered(&file, &list) { eprintln!("[wabi] could not remember the local folder: {error:#}"); }
+    }
+    Ok(Some(connection))
+}
+
+/// Reconnect the folder this project used last time, without a dialog. `None` when there is
+/// none, or when it no longer passes the checks in `restorable`: then the person chooses again.
+#[tauri::command]
+pub async fn lore_local_restore(app: tauri::AppHandle, window: WebviewWindow, state: State<'_, LocalWorkspaceState>, server_url: String, channel_id: i64, account_id: String) -> Result<Option<Connection>, String> {
+    let (server, identity) = link_identity(&server_url, channel_id, &account_id)?;
+    let Some(file) = remembered_file(&app) else { return Ok(None); };
+    let Some(entry) = load_remembered(&file).into_iter().find(|entry| entry.identity == identity) else { return Ok(None); };
+    let Ok(root) = restorable(&entry, &identity) else { return Ok(None); };
+    // read_index inside open_grant refuses an index written for another identity.
+    match open_grant(&state, &window, server, channel_id, identity, root) {
+        Ok(connection) if !connection.state.is_null() => Ok(Some(connection)),
+        _ => Ok(None),
+    }
+}
+
+/// Stop using this folder for the project: release the grant and forget it for next time.
+/// The folder and its files are not touched.
+#[tauri::command]
+pub async fn lore_local_forget(app: tauri::AppHandle, window: WebviewWindow, state: State<'_, LocalWorkspaceState>, handle: String) -> Result<(), String> {
+    let g = grant(&state, &window, &handle).map_err(|e| e.to_string())?;
+    state.0.lock().map_err(|_| "Workspace registry unavailable")?.remove(&handle);
+    if let Some(file) = remembered_file(&app) {
+        let mut list = load_remembered(&file);
+        list.retain(|entry| !(entry.identity == g.identity && entry.root == g.root));
+        store_remembered(&file, &list).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// Mobile stub: same command signature so `invoke_handler` registration and the
@@ -418,5 +507,66 @@ mod tests {
         std::os::unix::fs::symlink(std::env::temp_dir(), root.join("escape")).unwrap();
         assert!(checked(&root, "escape/secret", false).is_err());
         fs::remove_file(root.join("escape")).unwrap(); fs::remove_dir(root).unwrap();
+    }
+    fn linked_folder(identity: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("wabi-remember-test-{}", unique())).canonicalize_or_create();
+        fs::create_dir_all(root.join(META)).unwrap();
+        fs::write(root.join(META).join("state.json"), serde_json::to_vec(&json!({ "version": 1, "identity": identity, "baselines": {}, "staged": {} })).unwrap()).unwrap();
+        root
+    }
+    trait CanonicalizeOrCreate { fn canonicalize_or_create(self) -> PathBuf; }
+    impl CanonicalizeOrCreate for PathBuf { fn canonicalize_or_create(self) -> PathBuf { fs::create_dir_all(&self).unwrap(); self.canonicalize().unwrap() } }
+
+    #[test] fn the_newest_choice_for_a_project_replaces_the_old_one_and_the_list_is_bounded() {
+        let mut list = Vec::new();
+        remember_entry(&mut list, "a", Path::new("/one"));
+        remember_entry(&mut list, "b", Path::new("/two"));
+        remember_entry(&mut list, "a", Path::new("/three"));
+        assert_eq!(list, vec![Remembered { identity: "b".into(), root: "/two".into() }, Remembered { identity: "a".into(), root: "/three".into() }]);
+        for i in 0..600 { remember_entry(&mut list, &format!("p{i}"), Path::new("/x")); }
+        assert_eq!(list.len(), 512);
+        assert_eq!(list.last().unwrap().identity, "p599");
+    }
+    #[test] fn remembered_folders_survive_a_restart_and_junk_reads_as_none() {
+        let dir = std::env::temp_dir().join(format!("wabi-remember-file-{}", unique()));
+        let file = dir.join("local-folders.json");
+        assert!(load_remembered(&file).is_empty());
+        let list = vec![Remembered { identity: "id".into(), root: "/games/nightbloom".into() }];
+        store_remembered(&file, &list).unwrap();
+        assert_eq!(load_remembered(&file), list);
+        fs::write(&file, b"not json").unwrap();
+        assert!(load_remembered(&file).is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test] fn a_remembered_folder_reconnects_only_when_it_is_still_this_projects_folder() {
+        let root = linked_folder("mine");
+        let entry = Remembered { identity: "mine".into(), root: root.clone() };
+        assert_eq!(restorable(&entry, "mine").unwrap(), root);
+        // Another project's link is never used for this one.
+        assert!(restorable(&entry, "other").is_err());
+        // Once wabi-sync owns the folder, it is not reconnected here.
+        fs::write(root.join(".wabi-sync.json"), b"{}").unwrap();
+        assert!(restorable(&entry, "mine").is_err());
+        fs::remove_file(root.join(".wabi-sync.json")).unwrap();
+        // A folder without its Wabi index (emptied, replaced) asks the person to choose again.
+        fs::remove_dir_all(root.join(META)).unwrap();
+        assert!(restorable(&entry, "mine").is_err());
+        fs::remove_dir_all(&root).unwrap();
+        // A folder that is gone asks again too.
+        assert!(restorable(&entry, "mine").is_err());
+    }
+    #[test] fn a_remembered_path_that_became_a_symlink_is_refused() {
+        let real = linked_folder("mine");
+        let link = std::env::temp_dir().join(format!("wabi-remember-link-{}", unique()));
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert!(restorable(&Remembered { identity: "mine".into(), root: link.clone() }, "mine").is_err());
+        fs::remove_file(link).unwrap(); fs::remove_dir_all(real).unwrap();
+    }
+    #[test] fn restore_and_choose_share_one_identity_rule() {
+        let (_, a) = link_identity("https://wabi.chat/", 12197, "1").unwrap();
+        let (_, b) = link_identity("https://wabi.chat", 12197, "1").unwrap();
+        assert_eq!(a, b);
+        assert!(link_identity("https://wabi.chat", 12197, "").is_err());
+        assert!(link_identity("file:///etc", 12197, "1").is_err());
     }
 }
