@@ -643,6 +643,7 @@ mod tests {
         // A folder that is gone asks again too.
         assert!(restorable(&entry, "mine").is_err());
     }
+    #[cfg(unix)]
     #[test] fn a_remembered_path_that_became_a_symlink_is_refused() {
         let real = linked_folder("mine");
         let link = std::env::temp_dir().join(format!("wabi-remember-link-{}", unique()));
