@@ -33,6 +33,15 @@ export class LocalWorkspace {
 		if (!active()) throw new Error('Account or project changed while choosing a folder.');
 		return connection ? new LocalWorkspace(connection, base.replace(/\/+$/, ''), channel, active) : null;
 	}
+	/** The folder this project used last time on this computer, if it still checks out. No dialog. */
+	static async restore(base: string, channel: number, account: string, active: () => boolean): Promise<LocalWorkspace | null> {
+		if (!desktopAvailable()) return null;
+		const connection = await native<Connection | null>('lore_local_restore', { serverUrl: base, channelId: channel, accountId: account });
+		if (!active()) throw new Error('Account or project changed while reconnecting the folder.');
+		return connection ? new LocalWorkspace(connection, base.replace(/\/+$/, ''), channel, active) : null;
+	}
+	/** Stop using this folder for the project and forget it. Files in the folder are untouched. */
+	async forget(): Promise<void> { await this.stopWatching(); await native('lore_local_forget', this.args()); }
 	private assertActive() { if (!this.active()) throw new Error('The account, server, or project changed. Reconnect the local folder.'); }
 	private args() { return { handle: this.connection.handle }; }
 	async save(): Promise<void> {

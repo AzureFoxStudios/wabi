@@ -25,9 +25,11 @@
 	let detectionStatus = $state<DetectionStatus>({ checking: false, paused: false, warning: '' });
 	let detector: LocalDetection | null = null;
 	let numericId = $derived(parseLoreChannelId(channelId));
+	let restoring = $state(false);
 
 	onMount(() => {
 		generation = authSessionGeneration(serverUrl); native = desktopAvailable();
+		if (native) void perform(restore, false);
 		const nudge = () => { if (document.visibilityState !== 'hidden') detector?.nudge(); };
 		window.addEventListener('focus', nudge);
 		window.addEventListener('online', nudge);
@@ -112,6 +114,28 @@
 	}
 	function plural(key: string, count: number, values: Record<string, string | number> = {}) {
 		return $_(`lore_local.${key}_${count === 1 ? 'one' : 'other'}`, { values: { count, ...values } });
+	}
+	/** Reconnect the folder this project used last time. Nothing is written; it only compares. */
+	async function restore() {
+		if (!numericId || !getAuthToken(serverUrl)) return;
+		restoring = true;
+		try {
+			const found = await LocalWorkspace.restore(serverUrl, numericId, accountId, active);
+			if (!found || workspace) return;
+			workspace = found;
+			try { await refresh(); } finally { if (active()) startDetection(found); }
+		} finally { restoring = false; }
+	}
+	async function disconnect() {
+		if (!workspace || !await confirmAction({
+			title: $_('lore_local.confirm_disconnect_title', { values: { project: projectName } }),
+			body: $_('lore_local.confirm_disconnect_body', { values: { folder: workspace.folder } }),
+			confirm: $_('lore_local.disconnect'), cancel: $_('common.cancel')
+		})) return;
+		const previous = detector; detector = null;
+		await previous?.dispose();
+		await workspace.forget();
+		workspace = null; snapshot = null; staged = {}; lastChecked = ''; summary = '';
 	}
 	async function publish() {
 		if (!workspace) return;
@@ -256,6 +280,8 @@
 				<p class="ll-lead">{$_('lore_local.desktop_body')}</p>
 				<p class="ll-note">{$_('lore_local.zip_note')}</p>
 			</div>
+		{:else if !workspace && restoring}
+			<div class="ll-empty"><p class="ll-kicker">{$_('lore_local.kicker')}</p><h2>{$_('lore_local.reconnecting')}</h2></div>
 		{:else if !workspace}
 			<div class="ll-empty">
 				<p class="ll-kicker">{$_('lore_local.kicker')}</p>
@@ -277,6 +303,7 @@
 					<button class="w-btn w-btn--sm w-btn--quiet" disabled={busy} onclick={() => perform(refresh)}>{$_('lore_local.check_now')}</button>
 					<button class="w-btn w-btn--sm w-btn--quiet" disabled={busy} aria-pressed={detectionStatus.paused} onclick={() => detector?.setPaused(!detectionStatus.paused)}>{detectionStatus.paused ? $_('lore_local.resume_detection') : $_('lore_local.pause_detection')}</button>
 					<button class="w-btn w-btn--sm w-btn--quiet" disabled={busy} onclick={() => perform(connect, false)}>{$_('lore_local.change_folder')}</button>
+					<button class="w-btn w-btn--sm w-btn--quiet" disabled={busy} onclick={() => perform(disconnect, false)}>{$_('lore_local.disconnect')}</button>
 				</div>
 			</header>
 

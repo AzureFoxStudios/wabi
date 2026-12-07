@@ -2388,7 +2388,7 @@
     "desktop_body": "El sitio web puede explorar este proyecto y descargar copias, pero no puede vigilar una carpeta de su ordenador. Abra este proyecto en la aplicación de escritorio de Wabi para trabajar en una carpeta.",
     "zip_note": "Un ZIP descargado es una copia simple: sus cambios no se siguen.",
     "setup_title": "Trabajar en {project} en este ordenador",
-    "setup_body": "Elija una carpeta vacía para descargar el proyecto, o la carpeta donde ya lo guarda. Wabi compara ambas y no cambia nada hasta que usted lo indique.",
+    "setup_body": "Elija una carpeta vacía para descargar el proyecto, o la carpeta donde ya lo guarda. Wabi compara ambas y no cambia nada hasta que usted lo indique. Wabi recuerda la carpeta en este ordenador.",
     "setup_action": "Elegir una carpeta",
     "choosing": "Eligiendo…",
     "separate_folder": "Use una carpeta distinta de cualquier configuración de wabi-sync por línea de comandos. Su inicio de sesión nunca se guarda en la carpeta.",
@@ -2472,7 +2472,11 @@
     "kind_removed": "Eliminado",
     "kind_added": "Nuevo",
     "kind_modified": "Editado",
-    "kind_deleted": "Eliminado"
+    "kind_deleted": "Eliminado",
+    "reconnecting": "Reconectando su carpeta…",
+    "disconnect": "Desconectar",
+    "confirm_disconnect_title": "¿Dejar de usar esta carpeta para {project}?",
+    "confirm_disconnect_body": "{folder} queda exactamente como está. Wabi deja de vigilarla y no la reconectará la próxima vez."
   },
   "shared_notes": {
     "member": "Miembro {id}",

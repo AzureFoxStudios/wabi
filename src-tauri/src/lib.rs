@@ -101,6 +101,8 @@ pub fn run() {
             tailcat::tailcat_disconnect,
             tailcat::tailcat_status,
             lore_local::lore_local_choose,
+            lore_local::lore_local_restore,
+            lore_local::lore_local_forget,
             lore_local::lore_local_scan,
             lore_local::lore_local_save_state,
             lore_local::lore_local_open,

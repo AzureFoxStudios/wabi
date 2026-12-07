@@ -2388,7 +2388,7 @@
     "desktop_body": "The website can browse this project and download copies, but it can't watch a folder on your computer. Open this project in the Wabi desktop app to work in a folder.",
     "zip_note": "A downloaded ZIP is a plain copy: changes in it aren't tracked.",
     "setup_title": "Work on {project} on this computer",
-    "setup_body": "Choose an empty folder to download the project, or the folder where you already keep it. Wabi compares the two and changes nothing until you say so.",
+    "setup_body": "Choose an empty folder to download the project, or the folder where you already keep it. Wabi compares the two and changes nothing until you say so. Wabi remembers the folder on this computer.",
     "setup_action": "Choose a folder",
     "choosing": "Choosing…",
     "separate_folder": "Use a different folder from any wabi-sync command-line setup. Your sign-in is never saved in the folder.",
@@ -2472,7 +2472,11 @@
     "kind_removed": "Removed",
     "kind_added": "New",
     "kind_modified": "Edited",
-    "kind_deleted": "Deleted"
+    "kind_deleted": "Deleted",
+    "reconnecting": "Reconnecting your folder…",
+    "disconnect": "Disconnect",
+    "confirm_disconnect_title": "Stop using this folder for {project}?",
+    "confirm_disconnect_body": "{folder} stays exactly as it is. Wabi stops watching it and won't reconnect it next time."
   },
   "shared_notes": {
     "member": "Member {id}",
