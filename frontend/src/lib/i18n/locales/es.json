@@ -1976,7 +1976,16 @@
     "choose_files_aria": "Elegir archivos para subir",
     "choose_folder_aria": "Elegir carpeta para subir",
     "file_browser_aria": "Explorador de archivos del proyecto",
-    "upload_here": "Subir archivos aquí…"
+    "upload_here": "Subir archivos aquí…",
+    "tool_get": "Recibir",
+    "tool_publish": "Publicar",
+    "tool_branch": "Nueva rama",
+    "tool_zip": "Descargar ZIP",
+    "tool_refresh": "Actualizar",
+    "side_all_commits": "Todas las revisiones",
+    "side_branches": "Ramas",
+    "current_branch": "Rama actual",
+    "back_to_commits": "Volver a todas las revisiones"
   },
   "audio_settings": {
     "helper_name_required": "Elige un nombre de ayudante antes de usar el modo ayudante.",
@@ -8712,5 +8721,38 @@
       "protocol": "La otra app envió algo inesperado, así que se cerró la conexión.",
       "peer_left": "{name} salió del chat directo."
     }
+  },
+  "lore_log": {
+    "unknown_author": "Usuario {id}",
+    "filter_placeholder": "Filtrar revisiones",
+    "revision_count": "{count} mostradas",
+    "list_label": "Revisiones",
+    "no_match": "Ninguna revisión coincide con el filtro.",
+    "no_revisions": "Aún no hay revisiones.",
+    "resize": "Cambiar el tamaño de la lista",
+    "tab_commit": "Revisión",
+    "tab_changes": "Cambios",
+    "author": "Autor",
+    "date": "Fecha",
+    "revision": "Revisión",
+    "copy": "Copiar",
+    "files_heading": "Archivos cambiados",
+    "pick_file": "Elija un archivo para ver qué cambió.",
+    "open_file": "Abrir archivo",
+    "file_history": "Historial del archivo",
+    "loading_diff": "Cargando cambios…",
+    "before": "Antes",
+    "after": "Después",
+    "new_file": "Archivo nuevo en esta revisión.",
+    "no_text_change": "Sin diferencias de texto.",
+    "binary_changed": "Este archivo cambió. Su contenido no se puede comparar aquí.",
+    "binary_new": "Archivo nuevo en esta revisión. Su contenido no se puede mostrar aquí.",
+    "deleted_here": "Eliminado en esta revisión.",
+    "no_selection": "Elija una revisión para ver sus detalles.",
+    "loading_files": "Cargando la lista de archivos…",
+    "files_failed": "No se pudo cargar qué archivos cambiaron.",
+    "files_unrecorded": "Wabi no registró una lista de archivos para esta revisión (una instantánea, una importación o una revisión hecha fuera de Wabi).",
+    "action_changed": "Cambiado",
+    "action_deleted": "Eliminado"
   }
 }

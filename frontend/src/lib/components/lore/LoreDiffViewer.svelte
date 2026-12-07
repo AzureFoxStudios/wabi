@@ -302,12 +302,19 @@
 		margin: 0;
 		padding: 0;
 		overflow: visible;
+		/* The template's indentation between rows is not content. */
+		white-space: normal;
 	}
 
 	.diff-line {
 		display: flex;
 		padding: 0 var(--space-2) 0 0;
 		line-height: 1.6;
+		/* Only the code keeps its spacing: whitespace between the row's spans is markup. */
+		white-space: normal;
+	}
+
+	.diff-line .code {
 		white-space: pre;
 	}
 

@@ -1976,7 +1976,16 @@
     "choose_files_aria": "Choose files to upload",
     "choose_folder_aria": "Choose folder to upload",
     "file_browser_aria": "Project file browser",
-    "upload_here": "Upload files here…"
+    "upload_here": "Upload files here…",
+    "tool_get": "Get updates",
+    "tool_publish": "Publish",
+    "tool_branch": "New branch",
+    "tool_zip": "Download ZIP",
+    "tool_refresh": "Refresh",
+    "side_all_commits": "All commits",
+    "side_branches": "Branches",
+    "current_branch": "Current branch",
+    "back_to_commits": "Back to all commits"
   },
   "audio_settings": {
     "helper_name_required": "Pick a helper name before using helper mode.",
@@ -8712,5 +8721,38 @@
       "protocol": "The other app sent something unexpected, so the connection was closed.",
       "peer_left": "{name} left the direct chat."
     }
+  },
+  "lore_log": {
+    "unknown_author": "User {id}",
+    "filter_placeholder": "Filter commits",
+    "revision_count": "{count} shown",
+    "list_label": "Commits",
+    "no_match": "No commits match the filter.",
+    "no_revisions": "No commits yet.",
+    "resize": "Resize commit list",
+    "tab_commit": "Commit",
+    "tab_changes": "Changes",
+    "author": "Author",
+    "date": "Date",
+    "revision": "Revision",
+    "copy": "Copy",
+    "files_heading": "Files changed",
+    "pick_file": "Choose a file to see what changed.",
+    "open_file": "Open file",
+    "file_history": "File history",
+    "loading_diff": "Loading changes…",
+    "before": "Before",
+    "after": "After",
+    "new_file": "New file in this commit.",
+    "no_text_change": "No text differences.",
+    "binary_changed": "This file changed. Its contents can't be compared here.",
+    "binary_new": "New file in this commit. Its contents can't be shown here.",
+    "deleted_here": "Deleted in this commit.",
+    "no_selection": "Choose a commit to see its details.",
+    "loading_files": "Loading the file list…",
+    "files_failed": "Couldn't load which files changed.",
+    "files_unrecorded": "Wabi didn't record a file list for this commit (a snapshot, an import, or a commit made outside Wabi).",
+    "action_changed": "Changed",
+    "action_deleted": "Deleted"
   }
 }
