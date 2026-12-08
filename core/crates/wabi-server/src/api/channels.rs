@@ -234,10 +234,26 @@ async fn set_channel_retention(
 
     let retention = apply_channel_retention(&state, &id, &req.retention).await?;
     if let Some(io) = state.socket_io() {
-        let _ = io.broadcast().emit("channel-updated", &serde_json::json!({
+        let payload = serde_json::json!({
             "channelId": &id,
             "autoDeleteAfter": &retention,
-        })).await;
+        });
+        if crate::channel_access::is_conversation(channel.channel_kind) {
+            // A conversation's existence and retention are participant
+            // metadata: tell only its members, never every socket.
+            match state.wdb.list_channel_members(&id).await {
+                Ok(members) => {
+                    let rooms: Vec<_> = members.into_iter()
+                        .map(|member| format!("user-{}", member.user_id)).collect();
+                    if !rooms.is_empty() {
+                        let _ = io.to(rooms).emit("channel-updated", &payload).await;
+                    }
+                }
+                Err(e) => tracing::warn!(channel_id = %id, error = %e, "failed to load conversation members for retention update"),
+            }
+        } else {
+            let _ = io.broadcast().emit("channel-updated", &payload).await;
+        }
     }
     Ok(Json(serde_json::json!({ "channelId": id, "retention": retention })))
 }

@@ -2517,6 +2517,51 @@ async fn dm_identity_uses_persisted_offline_name_and_recipient_specific_payload(
 }
 
 #[tokio::test]
+async fn dm_retention_change_reaches_only_the_participants() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, outsider, owner) = users(&state).await;
+    let dm = channel(&state, member, ChannelKind::Dm).await;
+    state
+        .wdb
+        .add_channel_member(&dm, owner, MemberRole::Member)
+        .await
+        .unwrap();
+    let app = create_api_router(state.clone())
+        .with_state(state.clone())
+        .layer(wabi_server::socketio::create_socket_layer(state.clone()));
+    let mut peer = SocketClient::connect(&app, &jwt(&state, owner)).await;
+    let mut observer = SocketClient::connect(&app, &jwt(&state, outsider)).await;
+
+    let (status, body) = request(
+        &app,
+        Method::PUT,
+        &format!("/channels/{dm}/retention"),
+        &jwt(&state, member),
+        json!({"retention":"1h"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let update = peer.event("channel-updated").await;
+    assert_eq!(update["channelId"], dm);
+    assert_eq!(update["autoDeleteAfter"], "1h");
+
+    // Same-socket barrier: anything emitted to the observer before this
+    // reply is already queued ahead of the second init.
+    observer.emit("join", json!("flush")).await;
+    observer.event("init").await;
+    assert!(
+        !observer
+            .events
+            .iter()
+            .any(|e| e[0] == "channel-updated" && e[1]["channelId"] == dm),
+        "a non-participant learned of the DM and its retention: {:?}",
+        observer.events
+    );
+}
+
+#[tokio::test]
 async fn exact_retention_loads_before_requests_and_corruption_cannot_change_live_mode() {
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
