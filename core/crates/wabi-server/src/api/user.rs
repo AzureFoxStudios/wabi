@@ -368,6 +368,13 @@ async fn update_settings(
     State(state): State<Arc<AppState>>,
     Json(req): Json<UpdateSettingsRequest>,
 ) -> Result<Json<serde_json::Value>> {
+    // The trigger rule matches a bot's name, so the bot must not choose it;
+    // its owner names it.
+    if auth.is_bot && req.display_name.is_some() {
+        return Err(AppError::Forbidden(
+            "A bot cannot rename itself; the server owner names bots".into(),
+        ));
+    }
     let mut data = serde_json::Map::new();
     if let Some(value) = req.display_name {
         data.insert("username".into(), value.into());

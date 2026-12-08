@@ -3472,3 +3472,93 @@ async fn a_reaction_gives_and_takes_only_a_self_chosen_role() {
     }
     assert!(refused.is_some_and(|outcome| outcome["error"].as_str().unwrap().contains("Too many role changes")), "rapid role flipping is refused");
 }
+
+/// A conversation's retention is its human participants' choice; a bot a
+/// person added to the group cannot change it.
+#[tokio::test]
+async fn bot_member_cannot_change_conversation_retention() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, _, owner) = users(&state).await;
+    let group = channel(&state, member, ChannelKind::GroupDm).await;
+    state
+        .wdb
+        .add_channel_member(&group, owner, MemberRole::Member)
+        .await
+        .unwrap();
+    let bot = state
+        .wdb
+        .create_user("retention_bot", Some("retention_bot"), "dummy-bot-hash")
+        .await
+        .unwrap();
+    let (token, _) = state.bot_registry.create(bot).await.unwrap();
+    state
+        .wdb
+        .add_channel_member(&group, bot, MemberRole::Member)
+        .await
+        .unwrap();
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let endpoint = format!("/channels/{group}/retention");
+    let (status, body) = request(
+        &app,
+        Method::PUT,
+        &endpoint,
+        &jwt(&state, member),
+        json!({"retention":"live"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    for label in ["forever", "1m"] {
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::PUT)
+                    .uri(&endpoint)
+                    .header("content-type", "application/json")
+                    .header("authorization", format!("Bot {token}"))
+                    .body(Body::from(json!({"retention":label}).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN, "a bot set retention {label}");
+    }
+    assert_eq!(
+        state
+            .channel_auto_delete_label
+            .read()
+            .await
+            .get(&group)
+            .map(String::as_str),
+        Some("live"),
+        "a bot changed the members' retention choice"
+    );
+    assert_eq!(
+        wabi_server::api::retention_policy::label(dir.path().to_str().unwrap(), &group)
+            .unwrap()
+            .as_deref(),
+        Some("live"),
+    );
+
+    // The other human participant still decides.
+    let (status, body) = request(
+        &app,
+        Method::PUT,
+        &endpoint,
+        &jwt(&state, owner),
+        json!({"retention":"forever"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        state
+            .channel_auto_delete_label
+            .read()
+            .await
+            .get(&group)
+            .map(String::as_str),
+        Some("forever"),
+    );
+}

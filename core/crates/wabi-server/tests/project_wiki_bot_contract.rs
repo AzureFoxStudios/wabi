@@ -1406,3 +1406,53 @@ async fn bot_post_and_unprompted_allow_wait_for_a_revoke_in_progress() {
     assert_eq!(allow.await.unwrap(), StatusCode::BAD_REQUEST);
     assert!(!state.bot_policy.allows_unprompted(bot, &channel).await);
 }
+
+/// A bot must not pick the name the trigger rule matches on; only its
+/// owner names it. A person can still rename themselves.
+#[tokio::test]
+async fn bot_cannot_rename_itself_to_widen_its_trigger() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let owner = state.wdb.create_user("rn-owner", None, "test-hash").await.unwrap();
+    state.wdb.claim_owner(owner).await.unwrap();
+    *state.owner_user_id.write().await = Some(owner as i64);
+    let member = state.wdb.create_user("rn-member", None, "test-hash").await.unwrap();
+    let bot = state.wdb.create_user("rn-bot", None, "test-hash").await.unwrap();
+    let (token, _) = state.bot_registry.create(bot).await.unwrap();
+    let bot_credential = format!("Bot {token}");
+    let channel = state.wdb.create_channel("rn", ChannelKind::Text, owner, false).await.unwrap();
+    for user in [owner, member] {
+        state.wdb.add_channel_member(&channel, user, MemberRole::Member).await.unwrap();
+    }
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    assert_eq!(
+        request(&app, Method::POST, "/bot/channel-access", &jwt(&state, owner),
+            json!({"botUserId":bot, "channelId":channel, "allow":true})).await.0,
+        StatusCode::OK,
+    );
+
+    for method in [Method::PUT, Method::POST] {
+        let (status, body) =
+            request(&app, method, "/user/settings", &bot_credential, json!({"displayName":"everyone"})).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "a bot renamed itself: {body}");
+    }
+    assert_eq!(state.wdb.get_user(bot).await.unwrap().unwrap().username, "rn-bot");
+
+    // '@everyone' is not a call to this bot, so it still cannot post.
+    let broadcast = human_post(&app, &jwt(&state, member), &channel, "@everyone release is out").await;
+    assert_eq!(
+        bot_reply(&app, &bot_credential, &channel, "uncalled", Some(&broadcast)).await,
+        StatusCode::FORBIDDEN,
+    );
+
+    // The bot's other profile fields stay its own to set.
+    let (status, body) =
+        request(&app, Method::PUT, "/user/settings", &bot_credential, json!({"statusMessage":"idle"})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // A person renaming themselves is unchanged.
+    let (status, body) =
+        request(&app, Method::PUT, "/user/settings", &jwt(&state, member), json!({"displayName":"rn-member-2"})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(state.wdb.get_user(member).await.unwrap().unwrap().username, "rn-member-2");
+}

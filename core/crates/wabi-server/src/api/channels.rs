@@ -221,6 +221,13 @@ async fn set_channel_retention(
     Path(id): Path<String>,
     Json(req): Json<SetRetentionRequest>,
 ) -> Result<Json<serde_json::Value>> {
+    // A room's retention is its people's choice; a bot in it follows that
+    // choice rather than making it.
+    if auth.is_bot {
+        return Err(AppError::Forbidden(
+            "Bots cannot change a room's retention".into(),
+        ));
+    }
     let channel = state.wdb.get_channel(&id).await?
         .ok_or_else(|| AppError::NotFound(format!("Channel {id} not found")))?;
     if crate::channel_access::is_conversation(channel.channel_kind) {
