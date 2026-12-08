@@ -417,7 +417,9 @@ def render_route_table(routes) -> str:
         "_scope": "production HTTP routes under api::routes::create_api_router; paths omit the /api "
                   "prefix added by app_router.rs. gate: null = always mounted; feature:<f> = cargo "
                   "feature; env:<VAR> = mounted only when VAR is truthy at router build",
-        "routes": routes,
+        # The file only, without the line: the table should change when a route
+        # does, not every time an edit above one moves it down a line.
+        "routes": [dict(r, source=r["source"].rsplit(":", 1)[0]) for r in routes],
     }
     return json.dumps(doc, indent=1) + "\n"
 

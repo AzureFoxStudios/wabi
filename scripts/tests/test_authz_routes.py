@@ -54,7 +54,7 @@ class AuthzRouteTableTest(unittest.TestCase):
             self.assertIn(route["method"], {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "ANY"})
             self.assertTrue(route["path"].startswith("/"), route)
             self.assertFalse(route["path"].startswith("/api/"), route)
-            self.assertRegex(route["source"], r"^core/crates/wabi-server/src/api/.+\.rs:\d+$")
+            self.assertRegex(route["source"], r"^core/crates/wabi-server/src/api/.+\.rs$")
             key = (route["method"], route["path"], route["gate"])
             self.assertNotIn(key, seen)
             seen.add(key)

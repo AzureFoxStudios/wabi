@@ -51,6 +51,16 @@
       "path": "scripts/tests/desktop-host-invites.test.mjs",
       "values": ["192.168.1.2", "10.0.1.2"],
       "reason": "Unit-test fixtures: invite addresses must be private-LAN values for the code path under test."
+    },
+    {
+      "path": "docs/audits/evidence/2026-12-authz/results/findings.json",
+      "values": ["10.0.0.0", "10.255.255.255", "100.64.0.0", "100.127.255.255", "169.254.0.0", "169.254.255.255", "169.254.169.254", "172.16.0.0", "172.31.255.255", "192.168.0.0", "192.168.255.255"],
+      "reason": "First and last address of each private, shared and link-local range, and the cloud metadata address, quoted by audit findings about which destinations a relay or a server-side fetch should refuse. No real host. collect.py rewrites every other private address in this file to 192.0.2.0/24."
+    },
+    {
+      "path": "docs/audits/evidence/2026-12-authz/collect.py",
+      "values": ["10.0.0.0", "100.64.0.0", "169.254.0.0", "169.254.169.254", "172.16.0.0", "192.168.0.0"],
+      "reason": "The private ranges the collector rewrites to documentation addresses, and the metadata address it keeps. Range definitions, not hosts."
     }
   ]
 }

@@ -19,10 +19,18 @@ Finding ids are "<unit>#<n>" in the order the finder returned them.
 
 A unit finding that restates a lead (L01-L28) is not verified twice: it
 takes the lead's verdict and gets a "same_as" field naming the lead.
+
+Example addresses from private ranges that agents used in reproductions
+(a made-up LAN client, a made-up proxy hop) are rewritten to the
+documentation range 192.0.2.0/24, as scripts/security/private_details_check.py
+asks. The range boundaries themselves and the cloud metadata address are
+kept, because a finding about which destinations to refuse has to name them.
 """
 import collections
+import ipaddress
 import json
 import pathlib
+import re
 import sys
 
 SAME_AS_LEAD = {
@@ -33,6 +41,22 @@ SAME_AS_LEAD = {
     'sio-game#1': 'L22',
 }
 LEAD_STATUS = {'real': 'confirmed', 'real-but-deliberate': 'confirmed-deliberate', 'not-real': 'rejected'}
+
+PRIVATE_NETS = [ipaddress.ip_network(n) for n in ('10.0.0.0/8', '100.64.0.0/10', '169.254.0.0/16', '172.16.0.0/12', '192.168.0.0/16')]
+KEPT_ADDRESSES = {str(a) for n in PRIVATE_NETS for a in (n.network_address, n.broadcast_address)} | {'169.254.169.254'}
+
+
+def scrub(text):
+    def repl(m):
+        try:
+            ip = ipaddress.ip_address(m.group(0))
+        except ValueError:
+            return m.group(0)
+        if m.group(0) in KEPT_ADDRESSES or not any(ip in n for n in PRIVATE_NETS):
+            return m.group(0)
+        return '192.0.2.' + m.group(0).rsplit('.', 1)[1]
+    return re.sub(r'(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])', repl, text)
+
 
 args = [a for a in sys.argv[1:] if a != '-v']
 verbose = '-v' in sys.argv
@@ -144,11 +168,11 @@ for f in findings:
     f['status'], f['final_severity'] = verdict(f)
 
 leads.sort(key=lambda l: l['id'])
-(out_dir / 'rows.json').write_text(json.dumps(rows, indent=1, sort_keys=True))
-(out_dir / 'findings.json').write_text(json.dumps(findings, indent=1))
-(out_dir / 'leads.json').write_text(json.dumps({'leads': leads, 'extra': lead_extra}, indent=1, sort_keys=True))
+(out_dir / 'rows.json').write_text(scrub(json.dumps(rows, indent=1, sort_keys=True)))
+(out_dir / 'findings.json').write_text(scrub(json.dumps(findings, indent=1)))
+(out_dir / 'leads.json').write_text(scrub(json.dumps({'leads': leads, 'extra': lead_extra}, indent=1, sort_keys=True)))
 if examined:
-    (out_dir / 'examined.json').write_text(json.dumps(examined, indent=1, sort_keys=True))
+    (out_dir / 'examined.json').write_text(scrub(json.dumps(examined, indent=1, sort_keys=True)))
 
 vc = collections.Counter(r['verdict'] for u in rows.values() for r in u['rows'])
 print(f"units {len(rows)}  rows {sum(len(u['rows']) for u in rows.values())}  verdicts {dict(vc)}")
