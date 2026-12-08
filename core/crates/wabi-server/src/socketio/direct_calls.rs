@@ -120,6 +120,13 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
                 return;
             }
         }
+        let Some(blacklist) = state.app.get_blacklist().await else {
+            let _ = socket.emit("call-error", &json!({
+                "channelId": channel_id, "requestId": data.get("requestId"),
+                "code": "authorization_unavailable", "message": "Channel restrictions could not be checked.",
+            }));
+            return;
+        };
         // Group call — point lookups (t_6bbbc52a): row + members index.
         let channel_opt = state
             .app
@@ -135,15 +142,19 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
                     .and_then(|v| v.as_str())
                     .unwrap_or("")
                     .to_string();
-                let members: Vec<String> = state
+                // A channel-banned member keeps its row but is never rung.
+                let mut members: Vec<String> = Vec::new();
+                for m in state
                     .app
                     .wdb
                     .list_channel_members(&channel_id)
                     .await
                     .unwrap_or_default()
-                    .iter()
-                    .map(|m| format!("user-{}", m.user_id))
-                    .collect();
+                {
+                    if blacklist.is_channel_banned(&channel_id, m.user_id as i64).await.is_none() {
+                        members.push(format!("user-{}", m.user_id));
+                    }
+                }
                 (name, members)
             }
             None => {

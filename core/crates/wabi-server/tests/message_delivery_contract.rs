@@ -949,6 +949,160 @@ async fn direct_message_reaches_unopened_recipient_and_history_uses_latest_durab
     );
 }
 
+async fn drain_events(client: &mut Client) {
+    client.emit("get-role-definitions", json!(null)).await;
+    client.event("role-definitions-updated").await;
+}
+
+#[tokio::test]
+async fn a_channel_banned_dm_participant_receives_no_new_dm_messages() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let sender_id = state
+        .wdb
+        .create_user("sender", None, "registered-test-hash")
+        .await
+        .unwrap();
+    let banned_id = state
+        .wdb
+        .create_user("banned", None, "registered-test-hash")
+        .await
+        .unwrap();
+    let app = router(&state);
+    let mut sender = Client::connect(&app, &token(&state, sender_id)).await;
+    let mut banned = Client::connect(&app, &token(&state, banned_id)).await;
+    sender
+        .emit("create-dm", json!({"targetUserId": format!("user-{banned_id}")}))
+        .await;
+    let channel = sender.event("dm-created").await["channelId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    for user in [sender_id, banned_id] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/e2ee/channels/{channel}/allow-server-readable"))
+                    .header("authorization", format!("Bearer {}", token(&state, user)))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+    // Before the ban the participant receives the DM on its account room.
+    sender.emit("message", json!({"channelId":channel,"clientMessageId":"before-ban","text":"before the ban"})).await;
+    assert_eq!(sender.event("message-accepted").await["clientMessageId"], "before-ban");
+    assert_eq!(banned.event("message").await["message"]["text"], "before the ban");
+
+    state
+        .get_blacklist()
+        .await
+        .unwrap()
+        .restrict_channel(&channel, banned_id as i64, "safety ban", None)
+        .await
+        .unwrap();
+    wabi_server::socketio::evict_channel_user(
+        &state.socket_io().unwrap(),
+        &state,
+        &channel,
+        banned_id as i64,
+    )
+    .await;
+    drain_events(&mut sender).await;
+    sender.events.clear();
+    drain_events(&mut banned).await;
+    banned.events.clear();
+
+    sender.emit("message", json!({"channelId":channel,"clientMessageId":"after-ban","text":"private reply"})).await;
+    assert_eq!(sender.event("message-accepted").await["clientMessageId"], "after-ban");
+    // The unbanned participant still receives its own DM exactly once.
+    assert_eq!(sender.event("message").await["message"]["text"], "private reply");
+    drain_events(&mut sender).await;
+    assert!(
+        !sender.events.iter().any(|event| event[0] == "message"),
+        "{:?}",
+        sender.events
+    );
+    banned.assert_no_delivery().await;
+
+    // A reconnected socket rejoins its account room and still receives nothing.
+    let mut reconnected = Client::connect(&app, &token(&state, banned_id)).await;
+    reconnected.events.clear();
+    sender.emit("message", json!({"channelId":channel,"clientMessageId":"after-reconnect","text":"second reply"})).await;
+    assert_eq!(sender.event("message-accepted").await["clientMessageId"], "after-reconnect");
+    assert_eq!(sender.event("message").await["message"]["text"], "second reply");
+    reconnected.assert_no_delivery().await;
+}
+
+#[tokio::test]
+async fn a_channel_banned_group_member_is_not_rung_for_a_group_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let caller_id = state
+        .wdb
+        .create_user("caller", None, "registered-test-hash")
+        .await
+        .unwrap();
+    let peer_id = state
+        .wdb
+        .create_user("peer", None, "registered-test-hash")
+        .await
+        .unwrap();
+    let banned_id = state
+        .wdb
+        .create_user("banned", None, "registered-test-hash")
+        .await
+        .unwrap();
+    let group = state
+        .wdb
+        .create_channel("Group", ChannelKind::GroupDm, caller_id, false)
+        .await
+        .unwrap();
+    for user in [caller_id, peer_id, banned_id] {
+        state
+            .wdb
+            .add_channel_member(&group, user, MemberRole::Member)
+            .await
+            .unwrap();
+    }
+    state
+        .get_blacklist()
+        .await
+        .unwrap()
+        .restrict_channel(&group, banned_id as i64, "safety ban", None)
+        .await
+        .unwrap();
+    let app = router(&state);
+    let mut caller = Client::connect(&app, &token(&state, caller_id)).await;
+    let mut peer = Client::connect(&app, &token(&state, peer_id)).await;
+    let mut banned = Client::connect(&app, &token(&state, banned_id)).await;
+    banned.events.clear();
+
+    caller
+        .emit("call-initiate", json!({"channelId":group,"requestId":"start"}))
+        .await;
+    assert_eq!(caller.event("group-call-started").await["requestId"], "start");
+    let ring = peer.event("call-incoming").await;
+    assert_eq!(ring["channelId"], group);
+    assert_eq!(ring["userId"], format!("user-{caller_id}"));
+    drain_events(&mut peer).await;
+    assert!(
+        !peer.events.iter().any(|event| event[0] == "call-incoming"),
+        "{:?}",
+        peer.events
+    );
+    drain_events(&mut banned).await;
+    assert!(
+        !banned.events.iter().any(|event| event[0] == "call-incoming"),
+        "{:?}",
+        banned.events
+    );
+}
+
 #[tokio::test]
 async fn direct_message_history_pages_past_one_hundred_and_survives_reconnect() {
     let dir = tempfile::tempdir().unwrap();

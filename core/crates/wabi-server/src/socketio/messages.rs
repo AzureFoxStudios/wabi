@@ -299,7 +299,15 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
         // and newly connected devices receive a DM even before opening it.
         // Do not also emit to the channel room: that duplicates each message.
         match state.app.wdb.list_channel_members(&channel_id).await {
-            Ok(members) => {
+            Ok(all_members) => {
+                // A channel ban keeps the member row; the banned account must
+                // not keep receiving new messages on its account room.
+                let mut members = Vec::with_capacity(all_members.len());
+                for member in all_members {
+                    if blacklist.is_channel_banned(&channel_id, member.user_id as i64).await.is_none() {
+                        members.push(member);
+                    }
+                }
                 // Wake the other members' devices (browser push / UnifiedPush).
                 // Payload carries only the sender and conversation, never the
                 // text, and honours each account's push preferences.
