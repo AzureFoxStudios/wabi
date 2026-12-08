@@ -2,9 +2,11 @@ import { get } from 'svelte/store';
 import { getAuthToken } from './authSession';
 import { getServerUrl } from './serverUrl';
 import { groupMembership } from './groupAccess';
-import { publishPlaceRegistry } from './placeStore';
+import { publishPlaceRegistry, setPlaceRegistryBearer } from './placeStore';
 import type { PlaceRecord, PlaceDraft, PlacePoiDraft, PlaceMapLayerDraft, PlacePoiThemePreset, PlacePoiRecord, PlaceMapLayerRecord, PlacePoiIconPreset } from './placeRegistry';
 import { normalizeRegistryPayload, normalizeKey, normalizeRotationDegrees, clampNormalizedCoordinate, normalizePoiRenderMode, safeString, safeCoordinate } from './placeNormalization';
+
+setPlaceRegistryBearer((server) => getAuthToken(server));
 
 export function resolvePlaceAssetUrl(value: string | null | undefined): string | null {
 	const normalized = safeString(value);

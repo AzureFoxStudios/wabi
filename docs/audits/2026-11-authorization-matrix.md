@@ -222,13 +222,13 @@ scan, not a claim that a fixture router is production-exposed.
 | `core/crates/wabi-server/src/api/payments/mod.rs:35` | API | `(nested)` | `/access` | GET/POST | `handlers::get_payment_access, handlers::save_payment_access` | owner, authentication helper |
 | `core/crates/wabi-server/src/api/payments/mod.rs:39` | API | `(nested)` | `/account-links` | GET/POST | `handlers::list_account_links, handlers::create_account_link` | authentication helper |
 | `core/crates/wabi-server/src/api/payments/mod.rs:43` | API | `(nested)` | `/account-links/{plugin_id}` | DELETE | `handlers::delete_account_link` | authentication helper |
-| `core/crates/wabi-server/src/api/payments/mod.rs:47` | API | `(nested)` | `/donations` | GET/POST | `handlers::get_donation_config, handlers::save_donation_config` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/api/payments/mod.rs:47` | API | `(nested)` | `/donations` | GET/POST | `handlers::get_donation_config, handlers::save_donation_config` | authentication helper |
 | `core/crates/wabi-server/src/api/payments/mod.rs:51` | API | `(nested)` | `/user-blocks` | GET/POST | `handlers::list_user_blocks, handlers::create_user_block` | no handler-level token — REVIEW |
 | `core/crates/wabi-server/src/api/payments/mod.rs:55` | API | `(nested)` | `/user-blocks/{user_id}` | DELETE | `handlers::clear_user_block` | no handler-level token — REVIEW |
 | `core/crates/wabi-server/src/api/payments/mod.rs:57` | API | `(nested)` | `/intents` | GET/POST | `intents::list_intents, intents::create_intent` | authentication helper |
 | `core/crates/wabi-server/src/api/payments/mod.rs:61` | API | `(nested)` | `/intents/{id}/confirm` | POST | `intents::confirm_intent` | authentication helper |
 | `core/crates/wabi-server/src/api/payments/mod.rs:62` | API | `(nested)` | `/intents/{id}/reject` | POST | `intents::reject_intent` | authentication helper |
-| `core/crates/wabi-server/src/api/places.rs:30` | API | `/places` | `/` | GET | `list_places` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/api/places.rs:35` | API | `/places` | `/` | GET | `list_places` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/preview.rs:978` | API | `(root-level)` | `/echo` | GET | `(inline closure)` | inline closure — REVIEW (usually a test/router fixture) |
 | `core/crates/wabi-server/src/api/preview.rs:984` | API | `(root-level)` | `/redirect` | GET | `(inline closure)` | inline closure — REVIEW (usually a test/router fixture) |
 | `core/crates/wabi-server/src/api/preview.rs:993` | API | `(root-level)` | `/private` | GET | `(inline closure)` | inline closure — REVIEW (usually a test/router fixture) |

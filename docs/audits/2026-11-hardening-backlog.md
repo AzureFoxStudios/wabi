@@ -38,6 +38,10 @@ note and dependency diet; they are not the rank.
 | B-13 | P2 | Human-adjudicate the 85 HTTP + 27 Socket.IO `REVIEW` rows in `2026-11-authorization-matrix.md` | Security / Backend lead | `not-filed` | reviewed matrix with a guard or explicit no-guard rationale per row |
 | B-14 | P2 | Fix the 42 pre-existing `svelte-check` errors so `bun run check` is green | Frontend lead | `not-filed` | `npm run check` exit 0; CI `test` job green |
 | B-15 | P3 | Deduplicate `tokio 1.52.1/1.53.1`, `rand` 4 versions, `reqwest 0.12.28/0.13.4`; enforce `--ignore-scripts` repo-wide | Backend / Build lead | `not-filed` | `cargo tree --duplicates` + full build + 3-OS CI matrix |
+| B-16 | Owner decision | `GET /api/blobs/{hash}` serves any blob's bytes to an anonymous caller who knows the hash. Relied on by helper nodes: `helper_client.rs` `blob_mirror` downloads it with no credential. Listed in `OPEN_PENDING_OWNER_DECISION` (`tests/authz_default_deny_contract.rs`); not approved | Owner | `not-filed` | owner decision; then the entry leaves that list (into `PUBLIC_ROUTES`, or a helper credential plus a refusal test) |
+| B-17 | Owner decision | `GET /api/blobs/{hash}/meta` gives an anonymous caller the uploader user id, channel id, message id, original name, MIME type, size and storage nodes. Relied on by helper nodes: `blob_mirror` reads `originalName`/`mimeType` with no credential. Listed in `OPEN_PENDING_OWNER_DECISION`; not approved | Owner | `not-filed` | as B-16 |
+| B-18 | Owner decision | `GET /api/addons` lists every enabled add-on (ids, versions, enabled/compiled flags, runtime env names, frontend contributions) to an anonymous caller (F-08). No anonymous client caller found: frontend readers run signed in; `tests/workspace_contract.rs` reads it anonymously. Listed in `OPEN_PENDING_OWNER_DECISION`; not approved | Owner | `not-filed` | owner decision; if closed, `AuthUser` on the handler with a refusal test |
+| B-19 | Owner decision | `GET /api/addons/{id}` returns one add-on's capability record to an anonymous caller (F-08). No anonymous client caller found (`addons/loader.ts` runs signed in). Listed in `OPEN_PENDING_OWNER_DECISION`; not approved | Owner | `not-filed` | as B-18 |
 
 ## What is **not** backlog
 
@@ -49,7 +53,7 @@ bypass, Playwright freeze, npm lifecycle-script allowlist + gate.
 
 ## Export notes for launch prep
 
-- `2026-11-hardening-backlog.json` contains the same 15 items with `rank`,
+- `2026-11-hardening-backlog.json` contains the same 19 items with `rank`,
   `id`, `severity`, `owner`, `ifs`, `evidence`, `fix`, `proof_gate`, `target`.
 - All `ifs` values are `not-filed`: no issue tracker was written to from this
   audit. Import creates the issues; it does not assume they exist.

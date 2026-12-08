@@ -226,7 +226,13 @@ pub async fn delete_account_link(
         .await
 }
 
-pub async fn get_donation_config(State(state): State<Arc<AppState>>) -> Response {
+pub async fn get_donation_config(
+    State(state): State<Arc<AppState>>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    if let Err(response) = super::authenticate_account(&headers, &state).await {
+        return response;
+    }
     let config = match get_policy_row(&state, "policy:payments_donations").await {
         Ok(Some(value)) => match serde_json::from_value::<PaymentDonationConfig>(value) {
             Ok(config) => config,

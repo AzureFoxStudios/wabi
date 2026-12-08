@@ -1714,7 +1714,7 @@
    "method": "GET",
    "path": "/places",
    "handler": "list_places",
-   "source": "core/crates/wabi-server/src/api/places.rs:30",
+   "source": "core/crates/wabi-server/src/api/places.rs:35",
    "gate": null
   },
   {

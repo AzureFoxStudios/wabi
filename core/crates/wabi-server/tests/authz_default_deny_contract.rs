@@ -100,6 +100,30 @@ const NON_ACCOUNT_OR_BODY_FIRST: &[Listed] = &[
     ("PUT", "/server-center/safety", 422, Some((r#"{"enabled":true,"rules":[]}"#, 401)), "admin_auth after Json"),
 ];
 
+/// NOT AN APPROVAL. Routes that still answer an anonymous caller and whose
+/// openness waits on an owner decision nobody has taken yet
+/// (docs/plans/2026-12-08-authorization-adjudication.md, "Not asked, left
+/// unchanged"; docs/audits/2026-11-hardening-backlog.md). Being listed here
+/// does not mean the route is meant to be public. Each entry: what an anonymous
+/// caller gets, and who relies on the route being open. The suite passes for
+/// them but prints them on every run, and fails if an entry no longer names a
+/// route or the route starts refusing the anonymous caller (then move it out of
+/// this list: delete it, or into PUBLIC_ROUTES once the owner says it is public).
+const OPEN_PENDING_OWNER_DECISION: &[(&str, &str, &str, &str)] = &[
+    ("GET", "/addons",
+     "the add-on inventory: ids, names, versions, enabled/compiled flags, runtime env names and frontend contributions of every enabled add-on (F-08)",
+     "no anonymous caller found: frontend addonInventory.ts/addonDetection.ts run signed in and send a bearer when they have one; tests/workspace_contract.rs reads it anonymously; kept open because the adjudication plan reserves F-08 for the owner"),
+    ("GET", "/addons/{id}",
+     "one add-on's capability record, or 404 naming the id when it is not enabled (F-08)",
+     "no anonymous caller found: frontend addons/loader.ts fetchAddonManifest runs signed in and sends a bearer when it has one; kept open with GET /addons (F-08)"),
+    ("GET", "/blobs/{hash}",
+     "the stored file bytes of any blob whose hash the caller knows",
+     "helper nodes: helper_client.rs blob_mirror job downloads it from the primary with no credential"),
+    ("GET", "/blobs/{hash}/meta",
+     "the blob's metadata: original name, MIME type, size, upload time, uploader user id, channel id, message id, storage node ids",
+     "helper nodes: helper_client.rs blob_mirror job reads originalName/mimeType from it with no credential"),
+];
+
 /// Mount conditions (the `gate` column of the table). A route whose gate is
 /// not active in this build/environment must not be mounted: the suite
 /// asserts 404 for it instead of skipping it silently. When it is active the
@@ -248,6 +272,14 @@ async fn every_api_route_refuses_an_anonymous_caller_unless_listed() {
             failures.push(format!("{method} {path} is listed in more than one list"));
         }
     }
+    for (method, path, _, _) in OPEN_PENDING_OWNER_DECISION {
+        if !in_table.contains(&(method.to_string(), path.to_string())) {
+            failures.push(format!("stale OPEN_PENDING_OWNER_DECISION entry {method} {path}: no such route in authz-routes.json"));
+        }
+        if !listed.insert((method.to_string(), path.to_string())) {
+            failures.push(format!("{method} {path} is listed in more than one list"));
+        }
+    }
     let gates_in_table: BTreeSet<&str> = routes.iter().filter_map(|r| r["gate"].as_str()).collect();
     for (gate, _) in GATES {
         if !gates_in_table.contains(gate) {
@@ -270,6 +302,7 @@ async fn every_api_route_refuses_an_anonymous_caller_unless_listed() {
         .collect();
 
     let mut probed = 0usize;
+    let mut pending = Vec::new();
     for route in &routes {
         let (method, path) = key(route);
         let source = route["source"].as_str().unwrap();
@@ -312,6 +345,21 @@ async fn every_api_route_refuses_an_anonymous_caller_unless_listed() {
             }
             continue;
         }
+        if let Some((_, _, gets, relies)) = OPEN_PENDING_OWNER_DECISION
+            .iter()
+            .find(|(m, p, _, _)| *m == method && *p == path)
+        {
+            if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
+                failures.push(format!(
+                    "{method} {path} ({source}) is listed in OPEN_PENDING_OWNER_DECISION but now refuses an anonymous caller ({status}); remove the entry"
+                ));
+            } else {
+                pending.push(format!(
+                    "{method} {path} answered {status}; anonymous caller gets: {gets}; relied on by: {relies}"
+                ));
+            }
+            continue;
+        }
         if status != StatusCode::UNAUTHORIZED && status != StatusCode::FORBIDDEN {
             failures.push(format!(
                 "{method} {path} ({source}) answered {status} to a request with no credential: {body}\n    \
@@ -319,6 +367,17 @@ async fn every_api_route_refuses_an_anonymous_caller_unless_listed() {
                  or, only if it is meant to be public, add it to PUBLIC_ROUTES with the reason."
             ));
         }
+    }
+    // Written to stderr directly, not through eprintln!, so the test harness
+    // does not capture it: these routes stay visible on every run.
+    if !pending.is_empty() {
+        use std::io::Write;
+        let _ = writeln!(
+            std::io::stderr(),
+            "authz default-deny: {} route(s) open to an anonymous caller PENDING OWNER DECISION (not approved):\n  {}",
+            pending.len(),
+            pending.join("\n  ")
+        );
     }
     assert!(probed > 250, "only {probed} routes were probed");
     assert!(failures.is_empty(), "{} default-deny failures:\n  {}", failures.len(), failures.join("\n  "));

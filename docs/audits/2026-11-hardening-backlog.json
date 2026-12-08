@@ -133,6 +133,38 @@
       "evidence": "cargo tree --duplicates not run; 6 lifecycle scripts remain allowlisted",
       "fix": "version auction + CI flag",
       "proof_gate": "cargo tree --duplicates + full build + 3-OS CI matrix", "target": "backlog"
+    },
+    {
+      "rank": null, "id": "B-16", "severity": "Owner decision",
+      "title": "GET /api/blobs/{hash} serves any blob's bytes to an anonymous caller who knows the hash",
+      "owner": "Owner", "ifs": "not-filed", "tracker": null,
+      "evidence": "helper_client.rs blob_mirror downloads it with no credential; listed in OPEN_PENDING_OWNER_DECISION in tests/authz_default_deny_contract.rs, not approved",
+      "fix": "owner decision: PUBLIC_ROUTES, or a helper credential plus a refusal test",
+      "proof_gate": "the entry leaves OPEN_PENDING_OWNER_DECISION", "target": "backlog"
+    },
+    {
+      "rank": null, "id": "B-17", "severity": "Owner decision",
+      "title": "GET /api/blobs/{hash}/meta gives an anonymous caller uploader id, channel id, message id, name, MIME type, size and storage nodes",
+      "owner": "Owner", "ifs": "not-filed", "tracker": null,
+      "evidence": "helper_client.rs blob_mirror reads originalName/mimeType with no credential; listed in OPEN_PENDING_OWNER_DECISION, not approved",
+      "fix": "as B-16",
+      "proof_gate": "the entry leaves OPEN_PENDING_OWNER_DECISION", "target": "backlog"
+    },
+    {
+      "rank": null, "id": "B-18", "severity": "Owner decision",
+      "title": "GET /api/addons lists every enabled add-on to an anonymous caller (F-08)",
+      "owner": "Owner", "ifs": "not-filed", "tracker": null,
+      "evidence": "no anonymous client caller found; frontend readers run signed in; tests/workspace_contract.rs reads it anonymously; listed in OPEN_PENDING_OWNER_DECISION, not approved",
+      "fix": "owner decision; if closed, AuthUser on the handler with a refusal test",
+      "proof_gate": "the entry leaves OPEN_PENDING_OWNER_DECISION", "target": "backlog"
+    },
+    {
+      "rank": null, "id": "B-19", "severity": "Owner decision",
+      "title": "GET /api/addons/{id} returns one add-on's capability record to an anonymous caller (F-08)",
+      "owner": "Owner", "ifs": "not-filed", "tracker": null,
+      "evidence": "no anonymous client caller found (addons/loader.ts runs signed in); listed in OPEN_PENDING_OWNER_DECISION, not approved",
+      "fix": "as B-18",
+      "proof_gate": "the entry leaves OPEN_PENDING_OWNER_DECISION", "target": "backlog"
     }
   ]
 }

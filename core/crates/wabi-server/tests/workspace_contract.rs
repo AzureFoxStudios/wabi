@@ -476,3 +476,19 @@ async fn optional_workspace_inventory_keeps_sharing_separate_from_compilation() 
     assert_eq!(addons.iter().find(|a| a["id"] == "sheets").unwrap()["enabled"], true);
     assert_eq!(addons.iter().find(|a| a["id"] == "present").unwrap()["enabled"], false);
 }
+
+/// The place registry is read only from signed-in views (composer mentions,
+/// message list, map workspace). A caller with no credential is refused; a
+/// member still gets the registry.
+#[tokio::test]
+async fn place_registry_is_read_only_with_an_account_credential() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let member = state.wdb.create_user("place-reader", None, "hash").await.unwrap();
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let (status, _) = request(&app, Method::GET, "/places", "", Value::Null).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "GET /places must refuse a caller with no credential");
+    let (status, body) = request(&app, Method::GET, "/places", &jwt(&state, member), Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["places"], json!([]));
+}

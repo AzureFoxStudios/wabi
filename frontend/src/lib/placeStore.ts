@@ -18,6 +18,11 @@ export function publishPlaceRegistry(records: PlaceRecord[], scope: {server: str
  return true;
 }
 
+// The server answers GET /api/places only for a signed-in account. placeDraft
+// (which owns the auth import for places) supplies the bearer source.
+let bearer: (server: string) => string | null = () => null;
+export function setPlaceRegistryBearer(source: (server: string) => string | null): void { bearer = source; }
+
 let loadPromise: Promise<PlaceRecord[]> | null = null;
 let generation = 0;
 let cachedServer: string | null = null;
@@ -53,8 +58,10 @@ export async function loadPlaceRegistry(force = false): Promise<PlaceRecord[]> {
 		}
 
 		try {
+			const token = bearer(server);
 			const response = await fetch(placesUrl, {
-				credentials: 'include'
+				credentials: 'include',
+				headers: token ? { Authorization: `Bearer ${token}` } : undefined
 			});
 			if (!isCurrent()) return [];
 			if (!response.ok) {

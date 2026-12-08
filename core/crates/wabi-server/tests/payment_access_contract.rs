@@ -680,6 +680,30 @@ async fn admin_and_creation_reject_non_account_and_revoked_credentials() {
     );
 }
 
+/// The donation summary is read only by the signed-in donation sheet
+/// (frontend ServerDonationModal, inside Settings). A caller with no account
+/// credential, or with a non-account token, is refused; a member still reads it.
+#[tokio::test]
+async fn donation_summary_is_read_only_with_an_account_credential() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let state = server(tmp.path()).await;
+    let app = router(&state);
+    let (owner, member) = seed(&state).await;
+    let mut lore = claims(owner);
+    lore.token_type = "lore".into();
+    for credential in ["".to_string(), "lore_scoped_tool_token".to_string(), sign(&state, &lore)] {
+        assert_eq!(
+            request(&app, "GET", "/payments/donations", &credential, None).await.0,
+            StatusCode::UNAUTHORIZED,
+            "GET /payments/donations must refuse a caller without an account credential"
+        );
+    }
+    let (status, body) = request(&app, "GET", "/payments/donations", &token(&state, member), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["success"], true);
+    assert_eq!(body["config"]["enabled"], false);
+}
+
 #[tokio::test]
 async fn actual_owner_moderator_and_guest_roles_drive_both_actor_and_creation() {
     let tmp = tempfile::TempDir::new().unwrap();

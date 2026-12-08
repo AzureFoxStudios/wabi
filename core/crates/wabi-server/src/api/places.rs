@@ -10,6 +10,7 @@ use axum::{extract::State, Json, Router};
 use serde::Serialize;
 use std::sync::Arc;
 
+use crate::auth_extractor::AuthUser;
 use crate::error::Result;
 use crate::state::AppState;
 
@@ -19,8 +20,12 @@ pub struct PlacesListResponse {
     pub places: Vec<serde_json::Value>,
 }
 
-/// GET /api/places — empty registry stub (real store later).
-async fn list_places(State(_state): State<Arc<AppState>>) -> Result<Json<PlacesListResponse>> {
+/// GET /api/places — empty registry stub (real store later). Signed-in
+/// callers only: every client reader runs inside the signed-in app.
+async fn list_places(
+    _auth: AuthUser,
+    State(_state): State<Arc<AppState>>,
+) -> Result<Json<PlacesListResponse>> {
     Ok(Json(PlacesListResponse { places: vec![] }))
 }
 
