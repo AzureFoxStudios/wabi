@@ -2857,3 +2857,110 @@ async fn restricted_voice_rosters_reach_only_accounts_that_can_access_the_room()
         assert!(init["voiceState"][channel.as_str()].is_array(), "staff lost the roster of {channel}");
     }
 }
+
+async fn staff_account(state: &Arc<AppState>, name: &str, role: &str, owner: u64) -> u64 {
+    let uid = state.wdb.create_user(name, None, "registered-test-hash").await.unwrap();
+    state
+        .wdb
+        .ingest_event(
+            "rbac",
+            "assign_role",
+            &json!({"userId": uid, "workspaceId": "default-workspace", "role": role, "assignedBy": owner}),
+        )
+        .await
+        .unwrap();
+    uid
+}
+
+async fn connect_guest(app: &Router, state: &AppState, uid: u64) -> SocketClient {
+    SocketClient::connect(app, &jwt(state, &claims(uid, true))).await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn voice_mute_deafen_and_kick_refuse_targets_of_equal_or_higher_rank() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let admin = staff_account(&state, "admin", "Admin", owner).await;
+    let peer_admin = staff_account(&state, "peer admin", "Admin", owner).await;
+    let moderator = staff_account(&state, "moderator", "Moderator", owner).await;
+    let peer_moderator = staff_account(&state, "peer moderator", "Moderator", owner).await;
+    assert!(state.is_admin(peer_admin as i64).await && !state.is_admin(moderator as i64).await);
+    let room = unique_relay_channel(&state, "rank room", owner).await;
+    for uid in [member, owner, admin, peer_admin, moderator, peer_moderator] {
+        state.wdb.add_channel_member(&room, uid, MemberRole::Member).await.unwrap();
+    }
+    let app = app(&state);
+    let connect = |uid: u64| {
+        let app = app.clone();
+        let token = jwt(&state, &claims(uid, false));
+        async move { SocketClient::connect(&app, &token).await }
+    };
+
+    // Kick: a moderator cannot eject the owner, an admin or a peer moderator.
+    let mut owner_c = connect(owner).await;
+    let mut admin_c = connect(admin).await;
+    let mut peer_mod_c = connect(peer_moderator).await;
+    let mut member_c = connect(member).await;
+    let mut mod_c = connect(moderator).await;
+    for client in [&mut owner_c, &mut admin_c, &mut peer_mod_c, &mut member_c] {
+        client.emit("voice-channel-join", json!({"channelId": room})).await;
+        client.event("voice-channel-admitted").await;
+    }
+    for target in [owner, admin, peer_moderator] {
+        mod_c.emit("voice-channel-kick", json!({"channelId": room, "targetUserId": format!("user-{target}")})).await;
+        mod_c.barrier().await;
+        for client in [&mut owner_c, &mut admin_c, &mut peer_mod_c] {
+            client.barrier().await;
+            assert!(
+                !client.events.iter().any(|e| e[0] == "voice-self-kicked"),
+                "a moderator kicked user-{target}, who holds equal or higher rank"
+            );
+        }
+        assert!(mod_c.events.iter().any(|e| e[0] == "voice-channel-kick-error"));
+        mod_c.events.retain(|e| e[0] != "voice-channel-kick-error");
+    }
+    // The right principals still kick: a moderator a member, an admin a moderator.
+    mod_c.emit("voice-channel-kick", json!({"channelId": room, "targetUserId": format!("user-{member}")})).await;
+    assert_eq!(member_c.event("voice-self-kicked").await["channelId"], room);
+    admin_c.emit("voice-channel-kick", json!({"channelId": room, "targetUserId": format!("user-{peer_moderator}")})).await;
+    assert_eq!(peer_mod_c.event("voice-self-kicked").await["channelId"], room);
+    // A guest session is refused by its signed guest flag, whatever its account's role.
+    member_c.emit("voice-channel-join", json!({"channelId": room})).await;
+    member_c.event("voice-channel-admitted").await;
+    let mut guest_c = connect_guest(&app, &state, moderator).await;
+    guest_c.emit("voice-channel-kick", json!({"channelId": room, "targetUserId": format!("user-{member}")})).await;
+    guest_c.barrier().await;
+    member_c.barrier().await;
+    assert!(!member_c.events.iter().any(|e| e[0] == "voice-self-kicked"), "a guest session kicked a voice member");
+    assert!(guest_c.events.iter().any(|e| e[0] == "voice-channel-kick-error"));
+
+    // Mute/deafen: an admin cannot restrict the owner or a peer admin.
+    for target in [owner, peer_admin] {
+        for (command, error) in [("voice-mute", "voice-mute-error"), ("voice-deafen", "voice-deafen-error")] {
+            let seq = state.wdb.engine().projection_state().applied_commit_seq();
+            admin_c.emit(command, json!({"channelId": room, "targetUserId": target})).await;
+            admin_c.barrier().await;
+            assert!(!state.wdb.is_user_muted(&room, target).await.unwrap(), "an admin muted user {target}");
+            assert!(!state.wdb.is_user_deafened(&room, target).await.unwrap(), "an admin deafened user {target}");
+            assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), seq);
+            assert!(admin_c.event(error).await["error"].as_str().unwrap().contains("rank"));
+        }
+    }
+    // The right principals still restrict: an admin a moderator, the owner an admin.
+    admin_c.emit("voice-mute", json!({"channelId": room, "targetUserId": moderator})).await;
+    assert_eq!(admin_c.event("voice-user-muted").await["dbUserId"], moderator);
+    assert!(state.wdb.is_user_muted(&room, moderator).await.unwrap());
+    owner_c.emit("voice-deafen", json!({"channelId": room, "targetUserId": peer_admin})).await;
+    assert_eq!(owner_c.event("voice-user-deafened").await["dbUserId"], peer_admin);
+    assert!(state.wdb.is_user_deafened(&room, peer_admin).await.unwrap());
+    // Lifting is not rank-limited: a peer admin's deafen is lifted by an admin.
+    admin_c.emit("voice-undeafen", json!({"channelId": room, "targetUserId": peer_admin})).await;
+    assert_eq!(admin_c.event("voice-user-undeafened").await["dbUserId"], peer_admin);
+    assert!(!state.wdb.is_user_deafened(&room, peer_admin).await.unwrap());
+    // Acting on yourself is unchanged.
+    admin_c.emit("voice-mute", json!({"channelId": room, "targetUserId": admin})).await;
+    assert_eq!(admin_c.event("voice-user-muted").await["dbUserId"], admin);
+    admin_c.emit("voice-unmute", json!({"channelId": room, "targetUserId": admin})).await;
+    assert_eq!(admin_c.event("voice-user-unmuted").await["dbUserId"], admin);
+}

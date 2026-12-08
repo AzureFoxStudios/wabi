@@ -16,6 +16,20 @@ async fn synchronize_voice_moderation_roster(state: &SioState, io: &SocketIo, ch
     emit_voice_roster(io, &state.app, &[channel_id], None, "voice-channel-state", &json!({"channelId":channel_id,"members":members})).await;
 }
 
+// Voice mute, deafen and kick reach only a target of lower rank (owner above
+// admin above moderator above member), using the same owner/admin predicates
+// as admin-ban-user plus the moderator role. A bot holds no staff rank there.
+// Acting on yourself is not a rank question and stays allowed.
+async fn voice_moderator_outranks(state: &SioState, actor: i64, target: i64) -> bool {
+    async fn rank(state: &SioState, user_id: i64) -> u8 {
+        if state.app.is_owner(user_id).await { 3 }
+        else if state.app.is_admin(user_id).await { 2 }
+        else if state.app.has_role(user_id, "Moderator").await { 1 }
+        else { 0 }
+    }
+    actor == target || rank(state, actor).await > rank(state, target).await
+}
+
 // Commit canonical WabiDB restrictions before updating local voice state and
 // queueing optional LiveKit permission refreshes. Queueing is not a helper
 // enforcement receipt; failures preserve the saved restriction and report it.
@@ -40,6 +54,10 @@ async fn on_voice_mute(socket: SocketRef, data: Value, state: SioState, io: Sock
     let my_user_id = identity.user_id;
     if identity.is_guest || !state.app.is_admin(my_user_id).await {
         let _ = socket.emit("voice-mute-error", &json!({ "error": "Only admins can mute users" }));
+        return;
+    }
+    if !voice_moderator_outranks(&state, my_user_id, target_user_id).await {
+        let _ = socket.emit("voice-mute-error", &json!({ "error": "You can only mute members of lower rank" }));
         return;
     }
 
@@ -140,6 +158,10 @@ async fn on_voice_deafen(socket: SocketRef, data: Value, state: SioState, io: So
     let my_user_id = identity.user_id;
     if identity.is_guest || !state.app.is_admin(my_user_id).await {
         let _ = socket.emit("voice-deafen-error", &json!({ "error": "Only admins can deafen users" }));
+        return;
+    }
+    if !voice_moderator_outranks(&state, my_user_id, target_user_id).await {
+        let _ = socket.emit("voice-deafen-error", &json!({ "error": "You can only deafen members of lower rank" }));
         return;
     }
 
