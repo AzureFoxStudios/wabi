@@ -506,7 +506,10 @@ async fn on_disconnect(socket: SocketRef, state: SioState, io: SocketIo) {
         other.id != socket.id && other.connected()
             && get_my_stable_id(other, &state.app.config.jwt_secret) == departed_stable);
     let direct_call_peers = if account_still_connected { Vec::new() } else {
-        let peers = dm_link_peers(&departed_stable);
+        let mut peers = dm_link_peers(&departed_stable);
+        for peer in dm_ring_peers(&departed_stable) {
+            if !peers.contains(&peer) { peers.push(peer); }
+        }
         dm_link_clear_user(&departed_stable);
         peers
     };

@@ -229,8 +229,9 @@ pub fn json_size_hint(value: &serde_json::Value) -> usize {
 // DM call link registry (signaling consent for direct calls)
 // ---------------------------------------------------------------------------
 
-/// Sorted (stable_id, stable_id) pairs with an active DM call — created by
-/// call-initiate, cleared by answer/leave flows and disconnect cleanup.
+/// Sorted (stable_id, stable_id) pairs with an active DM call — created when
+/// the callee answers, cleared by leave flows and disconnect cleanup. A ring
+/// alone never creates one: see `dm_ring_*`.
 fn dm_call_links() -> &'static std::sync::RwLock<HashSet<(String, String)>> {
     static LINKS: std::sync::OnceLock<std::sync::RwLock<HashSet<(String, String)>>> =
         std::sync::OnceLock::new();
@@ -284,12 +285,65 @@ pub fn dm_link_peers(stable_id: &str) -> Vec<String> {
         .collect()
 }
 
-/// Remove every link mentioning `stable_id` (disconnect cleanup).
+/// Remove every link and ring mentioning `stable_id` (disconnect cleanup).
 pub fn dm_link_clear_user(stable_id: &str) {
     dm_call_links()
         .write()
         .expect("dm link lock")
         .retain(|(a, b)| a != stable_id && b != stable_id);
+    dm_call_rings()
+        .write()
+        .expect("dm ring lock")
+        .retain(|(caller, callee)| caller != stable_id && callee != stable_id);
+}
+
+/// Directional (caller, callee) pairs of a DM call that is still ringing.
+/// A ring lets the callee answer or decline and the caller cancel; it is not
+/// signalling consent. Only the callee's answer turns it into a call link.
+fn dm_call_rings() -> &'static std::sync::RwLock<HashSet<(String, String)>> {
+    static RINGS: std::sync::OnceLock<std::sync::RwLock<HashSet<(String, String)>>> =
+        std::sync::OnceLock::new();
+    RINGS.get_or_init(|| std::sync::RwLock::new(HashSet::new()))
+}
+
+pub fn dm_ring_remember(caller: &str, callee: &str) {
+    if caller == callee || caller.is_empty() || callee.is_empty() {
+        return;
+    }
+    dm_call_rings()
+        .write()
+        .expect("dm ring lock")
+        .insert((caller.to_string(), callee.to_string()));
+}
+
+/// Forget the ring; true when `caller` was ringing `callee`.
+pub fn dm_ring_forget(caller: &str, callee: &str) -> bool {
+    dm_call_rings()
+        .write()
+        .expect("dm ring lock")
+        .remove(&(caller.to_string(), callee.to_string()))
+}
+
+pub fn dm_ring_exists(caller: &str, callee: &str) -> bool {
+    dm_call_rings()
+        .read()
+        .expect("dm ring lock")
+        .contains(&(caller.to_string(), callee.to_string()))
+}
+
+/// Accounts this account is ringing or being rung by, so a disconnect can
+/// stop a ring the same way it ends a call.
+pub fn dm_ring_peers(stable_id: &str) -> Vec<String> {
+    dm_call_rings()
+        .read()
+        .expect("dm ring lock")
+        .iter()
+        .filter_map(|(caller, callee)| {
+            if caller == stable_id { Some(callee.clone()) }
+            else if callee == stable_id { Some(caller.clone()) }
+            else { None }
+        })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------

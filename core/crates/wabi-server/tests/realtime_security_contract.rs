@@ -2235,6 +2235,9 @@ async fn recorder_disconnect_tells_only_the_call_audience_and_own_devices() {
     recorder.emit("call-initiate", json!({"targetUserId": format!("user-{owner}"), "requestId": "rec-call"})).await;
     recorder.event("call-ringing").await;
     peer.event("call-incoming").await;
+    // Ringing alone is not a call: only the peer's answer links the two.
+    peer.emit("call-answer", json!({"callerId": format!("user-{member}")})).await;
+    recorder.event("call-accepted").await;
 
     recorder.emit("call-recording-set-active", json!({"active": true, "scope": "direct"})).await;
     assert_eq!(recorder.event("call-recording-presence-changed").await["active"], true);

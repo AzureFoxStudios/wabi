@@ -1526,6 +1526,123 @@ async fn direct_call_route_handshake_carries_only_known_routes_between_the_two_c
 }
 
 #[tokio::test]
+async fn direct_call_signalling_reaches_the_callee_only_after_accept() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    // The direct-call registries are process-wide and keyed by stable ID, and
+    // every test database numbers its accounts from 1. Skip past the ids the
+    // other direct-call tests in this binary use, so they cannot touch this pair.
+    let mut ids = Vec::new();
+    for name in ["pre_1", "pre_2", "pre_3", "pre_4", "pre_5", "pre_6", "preanswer_caller", "preanswer_callee"] {
+        ids.push(state.wdb.create_user(name, None, "registered-test-hash").await.unwrap());
+    }
+    let (caller_id, callee_id) = (ids[6], ids[7]);
+    let caller_stable = format!("user-{caller_id}");
+    let callee_stable = format!("user-{callee_id}");
+    let app = create_api_router(state.clone())
+        .with_state(state.clone())
+        .layer(wabi_server::socketio::create_socket_layer(state.clone()));
+    let mut caller = SocketClient::connect(&app, &jwt(&state, caller_id)).await;
+    let mut callee = SocketClient::connect(&app, &jwt(&state, callee_id)).await;
+
+    // Every signalling event of a direct call, in both directions, carrying
+    // `tag` (the route word too: it is the only thing a route change carries).
+    async fn signal_both_ways(caller: &SocketClient, callee: &SocketClient, caller_stable: &str, callee_stable: &str, tag: &str, route: &str) {
+        for (event, field) in [
+            ("call-offer", "offer"),
+            ("call-ice-candidate", "candidate"),
+            ("webrtc-offer", "offer"),
+            ("webrtc-ice-candidate", "candidate"),
+        ] {
+            caller.emit(event, json!({"targetId": callee_stable, field: {"canary": tag}})).await;
+        }
+        caller.emit("call-route-change", json!({"targetId": callee_stable, "route": route})).await;
+        for (event, field) in [
+            ("call-answer-sdp", "answer"),
+            ("call-ice-candidate", "candidate"),
+            ("webrtc-answer", "answer"),
+            ("webrtc-ice-candidate", "candidate"),
+        ] {
+            callee.emit(event, json!({"targetId": caller_stable, field: {"canary": tag}})).await;
+        }
+        // Handlers run concurrently; let refused ones finish before the next step.
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    }
+    // Events are kept in arrival order and `event` takes the first match, so
+    // each first delivery must be the accepted call's: anything sent while
+    // ringing or after the call ended would be found first.
+    async fn expect_accepted_signalling(caller: &mut SocketClient, callee: &mut SocketClient, tag: &str) {
+        for (event, field) in [
+            ("call-offer", "offer"),
+            ("call-ice-candidate", "candidate"),
+            ("webrtc-offer", "offer"),
+            ("webrtc-ice-candidate", "candidate"),
+        ] {
+            assert_eq!(callee.event(event).await[field]["canary"], tag, "caller -> callee {event}");
+        }
+        assert_eq!(callee.event("call-route-change").await["route"], "wabidb", "only the accepted call's route change");
+        for (event, field) in [
+            ("call-answer-sdp", "answer"),
+            ("call-ice-candidate", "candidate"),
+            ("webrtc-answer", "answer"),
+            ("webrtc-ice-candidate", "candidate"),
+        ] {
+            assert_eq!(caller.event(event).await[field]["canary"], tag, "callee -> caller {event}");
+        }
+    }
+
+    // Ringing: only the ring gets through. Neither side's SDP, ICE or route
+    // reaches the other before the callee accepts.
+    caller.emit("call-initiate", json!({"targetUserId": callee_stable, "requestId": "pre-1"})).await;
+    caller.event("call-ringing").await;
+    callee.event("call-incoming").await;
+    signal_both_ways(&caller, &callee, &caller_stable, &callee_stable, "ringing", "p2p").await;
+
+    // Accepted: offer, answer and ICE flow both ways.
+    callee.emit("call-answer", json!({"callerId": caller_stable})).await;
+    caller.event("call-accepted").await;
+    signal_both_ways(&caller, &callee, &caller_stable, &callee_stable, "accepted-1", "wabidb").await;
+    expect_accepted_signalling(&mut caller, &mut callee, "accepted-1").await;
+
+    // Ended: nothing is left behind.
+    caller.emit("call-end", json!({"participants": [callee_stable]})).await;
+    callee.event("call-ended").await;
+    signal_both_ways(&caller, &callee, &caller_stable, &callee_stable, "after-end", "p2p").await;
+
+    // Declined: the ring is gone and grants nothing, before or after.
+    caller.emit("call-initiate", json!({"targetUserId": callee_stable, "requestId": "pre-2"})).await;
+    callee.event("call-incoming").await;
+    // The caller cannot answer its own ring on the callee's behalf.
+    caller.emit("call-answer", json!({"callerId": callee_stable})).await;
+    assert_eq!(caller.event("call-error").await["code"], "caller_unavailable");
+    callee.emit("call-reject", json!({"callerId": caller_stable})).await;
+    caller.event("call-rejected").await;
+    signal_both_ways(&caller, &callee, &caller_stable, &callee_stable, "after-decline", "p2p").await;
+    callee.emit("call-answer", json!({"callerId": caller_stable})).await;
+    assert_eq!(callee.event("call-error").await["code"], "caller_unavailable", "a declined ring cannot be answered later");
+
+    // Missed: the caller gives up while it rings.
+    caller.emit("call-initiate", json!({"targetUserId": callee_stable, "requestId": "pre-3"})).await;
+    callee.event("call-incoming").await;
+    caller.emit("call-cancel", json!({"targetUserId": callee_stable})).await;
+    callee.event("call-cancelled").await;
+    signal_both_ways(&caller, &callee, &caller_stable, &callee_stable, "after-missed", "p2p").await;
+    callee.emit("call-answer", json!({"callerId": caller_stable})).await;
+    assert_eq!(callee.event("call-error").await["code"], "caller_unavailable", "a missed ring cannot be answered later");
+
+    // A new accepted call still works, and its signalling is the first to
+    // arrive since the previous call ended.
+    caller.emit("call-initiate", json!({"targetUserId": callee_stable, "requestId": "pre-4"})).await;
+    callee.event("call-incoming").await;
+    callee.emit("call-answer", json!({"callerId": caller_stable})).await;
+    caller.event("call-accepted").await;
+    signal_both_ways(&caller, &callee, &caller_stable, &callee_stable, "accepted-2", "wabidb").await;
+    expect_accepted_signalling(&mut caller, &mut callee, "accepted-2").await;
+    caller.emit("call-end", json!({"participants": [callee_stable]})).await;
+    callee.event("call-ended").await;
+}
+
+#[tokio::test]
 async fn calls_can_start_for_offline_members_without_presence_admission() {
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;

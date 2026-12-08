@@ -324,9 +324,9 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
             return;
         }
 
-        // SEC-3: remember the active DM pair so webrtc/SDP signaling consent
-        // checks can validate this relationship until the call ends.
-        dm_link_remember(&my_stable_id, &target_id);
+        // SEC-3: a ring is not signalling consent. Only the callee's answer
+        // links the pair; until then nothing but the ring reaches the callee.
+        dm_ring_remember(&my_stable_id, &target_id);
 
         let _ = socket.emit("call-ringing", &json!({
             "targetUserId": target_id,
@@ -446,7 +446,7 @@ async fn on_call_answer(socket: SocketRef, data: Value, state: SioState, io: Soc
             is_stable_connected(&connected, &caller_id)
         };
 
-        if !is_connected || !dm_link_exists(&my_stable_id, &caller_id) {
+        if !is_connected || !dm_ring_exists(&caller_id, &my_stable_id) {
             let _ = socket.emit(
                 "call-error",
                 &json!({
@@ -458,7 +458,8 @@ async fn on_call_answer(socket: SocketRef, data: Value, state: SioState, io: Soc
             return;
         }
 
-        // SEC-3: the answer confirms the DM pair — keep the signaling link.
+        // SEC-3: the callee's answer is what links the DM pair for signalling.
+        dm_ring_forget(&caller_id, &my_stable_id);
         dm_link_remember(&my_stable_id, &caller_id);
 
         let mut accepted = json!({
@@ -538,8 +539,9 @@ async fn on_call_reject(socket: SocketRef, data: Value, state: SioState, io: Soc
         .map(String::from)
     {
         // DM call reject
-        // SEC-3: the call is over — drop the signaling consent link.
-        if !dm_link_exists(&my_stable_id, &caller_id) { return; }
+        // SEC-3: the call is over — drop the ring and the signaling consent link.
+        let rang = dm_ring_forget(&caller_id, &my_stable_id);
+        if !rang && !dm_link_exists(&my_stable_id, &caller_id) { return; }
         dm_link_forget(&my_stable_id, &caller_id);
         let _ = io
             .to(caller_id)
@@ -606,8 +608,9 @@ async fn on_call_cancel(socket: SocketRef, data: Value, state: SioState, io: Soc
         .map(String::from)
     {
         // DM call cancel
-        // SEC-3: the call is over — drop the signaling consent link.
-        if !dm_link_exists(&my_stable_id, &target_id) { return; }
+        // SEC-3: the call is over — drop the ring and the signaling consent link.
+        let rang = dm_ring_forget(&my_stable_id, &target_id);
+        if !rang && !dm_link_exists(&my_stable_id, &target_id) { return; }
         dm_link_forget(&my_stable_id, &target_id);
         let _ = io
             .to(target_id)
@@ -639,9 +642,14 @@ async fn on_call_end(socket: SocketRef, data: Value, state: SioState, io: Socket
         // SEC-3: the call is over — drop DM signaling consent with each
         // participant so no further offers/answers/ICE flow between them.
         let authorized_peers: Vec<String> = participant_ids.into_iter()
-            .filter(|peer| dm_link_exists(&my_stable_id, peer))
+            .filter(|peer| dm_link_exists(&my_stable_id, peer)
+                || dm_ring_exists(&my_stable_id, peer) || dm_ring_exists(peer, &my_stable_id))
             .collect();
-        for peer in &authorized_peers { dm_link_forget(&my_stable_id, peer); }
+        for peer in &authorized_peers {
+            dm_link_forget(&my_stable_id, peer);
+            dm_ring_forget(&my_stable_id, peer);
+            dm_ring_forget(peer, &my_stable_id);
+        }
         // Round 5 hot-mic fix: the DM's wabidb media room membership dies
         // with the call — room membership is the relay's only authorization,
         // so a lingering room means a still-emitting client keeps streaming
