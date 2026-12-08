@@ -1,0 +1,4794 @@
+[
+ {
+  "id": "lore-1",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/lore.rs",
+    "line": 320,
+    "prefix": "(nested)",
+    "path": "/repos",
+    "methods": "POST",
+    "handlers": "create_repo",
+    "matrix_guard": "AuthUser bearer, channel_access module, gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/lore.rs",
+    "line": 321,
+    "prefix": "(nested)",
+    "path": "/repos/import",
+    "methods": "POST",
+    "handlers": "import_repo",
+    "matrix_guard": "AuthUser bearer, channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/lore.rs",
+    "line": 322,
+    "prefix": "(nested)",
+    "path": "/repos/{channel_id}/link",
+    "methods": "POST",
+    "handlers": "link_repo",
+    "matrix_guard": "AuthUser bearer, channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/lore.rs",
+    "line": 323,
+    "prefix": "(nested)",
+    "path": "/repos/{channel_id}",
+    "methods": "GET/DELETE/PATCH",
+    "handlers": "get_repo, update_repo, delete_repo",
+    "matrix_guard": "channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/lore.rs",
+    "line": 329,
+    "prefix": "(nested)",
+    "path": "/repos/{channel_id}/external",
+    "methods": "POST",
+    "handlers": "register_external_mirror",
+    "matrix_guard": "AuthUser bearer, channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/lore.rs",
+    "line": 333,
+    "prefix": "(nested)",
+    "path": "/repos/{channel_id}/mirror/refresh",
+    "methods": "POST",
+    "handlers": "refresh_mirror_cache",
+    "matrix_guard": "AuthUser bearer, channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/lore.rs",
+    "line": 337,
+    "prefix": "(nested)",
+    "path": "/repos/{channel_id}/snapshot",
+    "methods": "POST",
+    "handlers": "snapshot",
+    "matrix_guard": "channel_access module"
+   }
+  ]
+ },
+ {
+  "id": "lore-2",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/lore.rs",
+    "line": 342,
+    "prefix": "(nested)",
+    "path": "/repos/{channel_id}/files",
+    "methods": "GET",
+    "handlers": "list_files",
+    "matrix_guard": "channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/lore.rs",
+    "line": 343,
+    "prefix": "(nested)",
+    "path": "/repos/{channel_id}/archive",
+    "methods": "GET",
+    "handlers": "repo_archive",
+    "matrix_guard": "channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/lore.rs",
+    "line": 347,
+    "prefix": "(nested)",
+    "path": "/repos/{channel_id}/files/{*path}",
+    "methods": "GET/PUT/DELETE",
+    "handlers": "upload_file, download_file, delete_file",
+    "matrix_guard": "channel_access module, gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/lore.rs",
+    "line": 354,
+    "prefix": "(nested)",
+    "path": "/repos/{channel_id}/manifest",
+    "methods": "GET",
+    "handlers": "repo_manifest",
+    "matrix_guard": "channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/lore.rs",
+    "line": 358,
+    "prefix": "(nested)",
+    "path": "/repos/{channel_id}/changes",
+    "methods": "GET",
+    "handlers": "repo_changes",
+    "matrix_guard": "channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/lore.rs",
+    "line": 363,
+    "prefix": "(nested)",
+    "path": "/repos/{channel_id}/connect-tokens",
+    "methods": "GET/POST",
+    "handlers": "mint_connect_token, list_connect_tokens",
+    "matrix_guard": "AuthUser bearer, channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/lore.rs",
+    "line": 367,
+    "prefix": "(nested)",
+    "path": "/repos/{channel_id}/connect-tokens/{token_hash}",
+    "methods": "DELETE",
+    "handlers": "revoke_connect_token",
+    "matrix_guard": "AuthUser bearer, membership gate, gate"
+   }
+  ]
+ },
+ {
+  "id": "lore-3",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/lore.rs",
+    "line": 372,
+    "prefix": "(nested)",
+    "path": "/repos/{channel_id}/lock/{*path}",
+    "methods": "POST/DELETE",
+    "handlers": "lock_file, unlock_file",
+    "matrix_guard": "channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/lore.rs",
+    "line": 376,
+    "prefix": "(nested)",
+    "path": "/repos/{channel_id}/history/{*path}",
+    "methods": "GET",
+    "handlers": "file_level_history",
+    "matrix_guard": "channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/lore.rs",
+    "line": 380,
+    "prefix": "(nested)",
+    "path": "/repos/{channel_id}/diff/{*path}",
+    "methods": "GET",
+    "handlers": "file_diff",
+    "matrix_guard": "channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/lore.rs",
+    "line": 385,
+    "prefix": "(nested)",
+    "path": "/repos/{channel_id}/signed-url",
+    "methods": "GET",
+    "handlers": "signed_download_url",
+    "matrix_guard": "AuthUser bearer, channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/lore.rs",
+    "line": 390,
+    "prefix": "(nested)",
+    "path": "/repos/{channel_id}/history",
+    "methods": "GET",
+    "handlers": "repo_history",
+    "matrix_guard": "channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/lore.rs",
+    "line": 395,
+    "prefix": "(nested)",
+    "path": "/repos/{channel_id}/branches",
+    "methods": "GET/POST",
+    "handlers": "list_branches, create_branch",
+    "matrix_guard": "channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/lore.rs",
+    "line": 399,
+    "prefix": "(nested)",
+    "path": "/repos/{channel_id}/branches/{branch_name}/merge",
+    "methods": "POST",
+    "handlers": "merge_branch",
+    "matrix_guard": "AuthUser bearer, channel_access module"
+   }
+  ]
+ },
+ {
+  "id": "lore-4",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/lore.rs",
+    "line": 404,
+    "prefix": "(nested)",
+    "path": "/repos/{channel_id}/review/{branch_name}/approve",
+    "methods": "POST",
+    "handlers": "approve_review_branch",
+    "matrix_guard": "AuthUser bearer, channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/lore.rs",
+    "line": 408,
+    "prefix": "(nested)",
+    "path": "/repos/{channel_id}/review/{branch_name}/reject",
+    "methods": "POST",
+    "handlers": "reject_review_branch",
+    "matrix_guard": "AuthUser bearer, channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/lore.rs",
+    "line": 413,
+    "prefix": "(nested)",
+    "path": "/binding/{channel_id}",
+    "methods": "GET/PUT/DELETE",
+    "handlers": "get_binding, set_binding, delete_binding",
+    "matrix_guard": "AuthUser bearer, channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/lore.rs",
+    "line": 420,
+    "prefix": "(nested)",
+    "path": "/promote/from-message",
+    "methods": "POST",
+    "handlers": "promote_from_message",
+    "matrix_guard": "AuthUser bearer, channel_access module, gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/lore.rs",
+    "line": 424,
+    "prefix": "(nested)",
+    "path": "/promotes/{message_id}",
+    "methods": "GET",
+    "handlers": "promotes_for_message",
+    "matrix_guard": "AuthUser bearer, channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/lore.rs",
+    "line": 429,
+    "prefix": "(nested)",
+    "path": "/health",
+    "methods": "GET",
+    "handlers": "health_check",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/lore.rs",
+    "line": 431,
+    "prefix": "(nested)",
+    "path": "/recordings",
+    "methods": "POST",
+    "handlers": "upload_recording",
+    "matrix_guard": "AuthUser bearer, channel_access module"
+   }
+  ]
+ },
+ {
+  "id": "server-center-1",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/server_center.rs",
+    "line": 373,
+    "prefix": "/server-center",
+    "path": "/privacy",
+    "methods": "GET/PUT",
+    "handlers": "get_privacy, put_privacy",
+    "matrix_guard": "admin_auth (legacy admin extractor)"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/server_center.rs",
+    "line": 374,
+    "prefix": "/server-center",
+    "path": "/safety",
+    "methods": "GET/PUT",
+    "handlers": "get_safety, put_safety",
+    "matrix_guard": "admin_auth (legacy admin extractor)"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/server_center.rs",
+    "line": 375,
+    "prefix": "/server-center",
+    "path": "/reports",
+    "methods": "GET/POST",
+    "handlers": "list_reports, create_report",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/server_center.rs",
+    "line": 376,
+    "prefix": "/server-center",
+    "path": "/reports/mine",
+    "methods": "GET",
+    "handlers": "list_my_reports",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/server_center.rs",
+    "line": 377,
+    "prefix": "/server-center",
+    "path": "/reports/{report_id}/comment",
+    "methods": "POST",
+    "handlers": "add_staff_comment",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/server_center.rs",
+    "line": 378,
+    "prefix": "/server-center",
+    "path": "/reports/{report_id}/status",
+    "methods": "PUT",
+    "handlers": "update_report_status",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/server_center.rs",
+    "line": 379,
+    "prefix": "/server-center",
+    "path": "/reports/{report_id}/action",
+    "methods": "POST",
+    "handlers": "apply_report_action",
+    "matrix_guard": "owner"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/server_center.rs",
+    "line": 380,
+    "prefix": "/server-center",
+    "path": "/reports/{report_id}/evidence",
+    "methods": "DELETE",
+    "handlers": "delete_report_evidence",
+    "matrix_guard": "admin_auth (legacy admin extractor), owner"
+   }
+  ]
+ },
+ {
+  "id": "server-center-2",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/server_center.rs",
+    "line": 381,
+    "prefix": "/server-center",
+    "path": "/rules",
+    "methods": "GET/PUT",
+    "handlers": "get_community_rules, put_community_rules",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/server_center.rs",
+    "line": 382,
+    "prefix": "/server-center",
+    "path": "/rules/ack",
+    "methods": "POST",
+    "handlers": "ack_community_rules",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/server_center.rs",
+    "line": 383,
+    "prefix": "/server-center",
+    "path": "/raid-mode",
+    "methods": "GET/PUT",
+    "handlers": "get_raid_mode, put_raid_mode",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/server_center.rs",
+    "line": 384,
+    "prefix": "/server-center",
+    "path": "/bans",
+    "methods": "GET",
+    "handlers": "list_account_bans",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/server_center.rs",
+    "line": 385,
+    "prefix": "/server-center",
+    "path": "/channel-gates",
+    "methods": "GET",
+    "handlers": "list_channel_gates",
+    "matrix_guard": "admin_auth (legacy admin extractor), role"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/server_center.rs",
+    "line": 386,
+    "prefix": "/server-center",
+    "path": "/channel-gates/{channel_id}",
+    "methods": "PUT",
+    "handlers": "set_channel_gate",
+    "matrix_guard": "channel_access module, admin_auth (legacy admin extractor), role, membership gate, gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/server_center.rs",
+    "line": 387,
+    "prefix": "/server-center",
+    "path": "/community-roles",
+    "methods": "GET/PUT",
+    "handlers": "list_community_roles, put_community_roles",
+    "matrix_guard": "admin_auth (legacy admin extractor)"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/server_center.rs",
+    "line": 388,
+    "prefix": "/server-center",
+    "path": "/reception",
+    "methods": "GET",
+    "handlers": "get_reception",
+    "matrix_guard": "AuthUser bearer, role, gate"
+   }
+  ]
+ },
+ {
+  "id": "server-center-3",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/server_center.rs",
+    "line": 389,
+    "prefix": "/server-center",
+    "path": "/reception/complete",
+    "methods": "POST",
+    "handlers": "complete_reception",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/server_center.rs",
+    "line": 390,
+    "prefix": "/server-center",
+    "path": "/reception/roles",
+    "methods": "PUT",
+    "handlers": "put_my_community_roles",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/server_center.rs",
+    "line": 391,
+    "prefix": "/server-center",
+    "path": "/role-holders",
+    "methods": "GET",
+    "handlers": "list_role_holders",
+    "matrix_guard": "AuthUser bearer, channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/server_center.rs",
+    "line": 392,
+    "prefix": "/server-center",
+    "path": "/members/{user_id}/roles",
+    "methods": "PUT",
+    "handlers": "put_member_roles",
+    "matrix_guard": "admin_auth (legacy admin extractor)"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/server_center.rs",
+    "line": 393,
+    "prefix": "/server-center",
+    "path": "/reaction-roles/{message_id}",
+    "methods": "PUT",
+    "handlers": "put_reaction_roles",
+    "matrix_guard": "channel_access module, admin_auth (legacy admin extractor)"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/server_center.rs",
+    "line": 394,
+    "prefix": "/server-center",
+    "path": "/storage",
+    "methods": "GET",
+    "handlers": "list_storage",
+    "matrix_guard": "admin_auth (legacy admin extractor)"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/server_center.rs",
+    "line": 395,
+    "prefix": "/server-center",
+    "path": "/storage/{filename}",
+    "methods": "DELETE",
+    "handlers": "delete_storage_file",
+    "matrix_guard": "admin_auth (legacy admin extractor), owner"
+   }
+  ]
+ },
+ {
+  "id": "admin-1",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/admin.rs",
+    "line": 847,
+    "prefix": "/admin",
+    "path": "/policies/{key}",
+    "methods": "GET/POST",
+    "handlers": "get_policy, save_policy",
+    "matrix_guard": "admin_auth (legacy admin extractor)"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/admin.rs",
+    "line": 848,
+    "prefix": "/admin",
+    "path": "/compression-config",
+    "methods": "GET",
+    "handlers": "get_compression_config",
+    "matrix_guard": "admin_auth (legacy admin extractor)"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/admin.rs",
+    "line": 849,
+    "prefix": "/admin",
+    "path": "/compression-metrics",
+    "methods": "GET",
+    "handlers": "get_compression_metrics",
+    "matrix_guard": "admin_auth (legacy admin extractor)"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/admin.rs",
+    "line": 850,
+    "prefix": "/admin",
+    "path": "/compression-metrics/reset",
+    "methods": "POST",
+    "handlers": "reset_compression_metrics",
+    "matrix_guard": "admin_auth (legacy admin extractor)"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/admin.rs",
+    "line": 854,
+    "prefix": "/admin",
+    "path": "/runtime-guardrails",
+    "methods": "GET",
+    "handlers": "get_runtime_guardrails",
+    "matrix_guard": "admin_auth (legacy admin extractor)"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/admin.rs",
+    "line": 855,
+    "prefix": "/admin",
+    "path": "/network-health",
+    "methods": "GET",
+    "handlers": "super::network_health::get",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/admin.rs",
+    "line": 856,
+    "prefix": "/admin",
+    "path": "/payments/blocks",
+    "methods": "GET/POST",
+    "handlers": "list_payment_blocks, create_payment_block",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/admin.rs",
+    "line": 860,
+    "prefix": "/admin",
+    "path": "/payments/blocks/{user_id}",
+    "methods": "DELETE",
+    "handlers": "clear_payment_block",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/admin.rs",
+    "line": 861,
+    "prefix": "/admin",
+    "path": "/stats",
+    "methods": "GET",
+    "handlers": "get_dashboard_stats",
+    "matrix_guard": "admin_auth (legacy admin extractor), owner"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/admin.rs",
+    "line": 862,
+    "prefix": "/admin",
+    "path": "/revoke/user",
+    "methods": "POST",
+    "handlers": "revoke_user",
+    "matrix_guard": "admin_auth (legacy admin extractor), owner"
+   }
+  ]
+ },
+ {
+  "id": "admin-2",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/admin.rs",
+    "line": 863,
+    "prefix": "/admin",
+    "path": "/revoke/all",
+    "methods": "POST",
+    "handlers": "revoke_all",
+    "matrix_guard": "admin_auth (legacy admin extractor)"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/admin.rs",
+    "line": 864,
+    "prefix": "/admin",
+    "path": "/revoke/token",
+    "methods": "POST",
+    "handlers": "revoke_token",
+    "matrix_guard": "admin_auth (legacy admin extractor)"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/admin.rs",
+    "line": 865,
+    "prefix": "/admin",
+    "path": "/transfer-ownership",
+    "methods": "POST",
+    "handlers": "transfer_ownership",
+    "matrix_guard": "admin_auth (legacy admin extractor), owner"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/admin.rs",
+    "line": 866,
+    "prefix": "/admin",
+    "path": "/recovery-codes",
+    "methods": "POST",
+    "handlers": "recovery_codes",
+    "matrix_guard": "admin_auth (legacy admin extractor), owner"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/admin.rs",
+    "line": 867,
+    "prefix": "/admin",
+    "path": "/users/reset-password",
+    "methods": "POST",
+    "handlers": "reset_user_password",
+    "matrix_guard": "admin_auth (legacy admin extractor), owner"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/admin.rs",
+    "line": 868,
+    "prefix": "/admin",
+    "path": "/users/clear-login-lockout",
+    "methods": "POST",
+    "handlers": "clear_login_lockout",
+    "matrix_guard": "admin_auth (legacy admin extractor)"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/admin.rs",
+    "line": 869,
+    "prefix": "/admin",
+    "path": "/uploads/revoke",
+    "methods": "POST",
+    "handlers": "revoke_upload",
+    "matrix_guard": "admin_auth (legacy admin extractor)"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/admin.rs",
+    "line": 870,
+    "prefix": "/admin",
+    "path": "/uploads",
+    "methods": "GET",
+    "handlers": "list_uploads",
+    "matrix_guard": "admin_auth (legacy admin extractor)"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/admin.rs",
+    "line": 871,
+    "prefix": "/admin",
+    "path": "/jobs/dead-lettered",
+    "methods": "GET",
+    "handlers": "list_dead_lettered",
+    "matrix_guard": "admin_auth (legacy admin extractor)"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/admin.rs",
+    "line": 872,
+    "prefix": "/admin",
+    "path": "/jobs/{job_id}/requeue",
+    "methods": "POST",
+    "handlers": "requeue_job",
+    "matrix_guard": "admin_auth (legacy admin extractor)"
+   }
+  ]
+ },
+ {
+  "id": "payments-1",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/payments/mod.rs",
+    "line": 35,
+    "prefix": "(nested)",
+    "path": "/access",
+    "methods": "GET/POST",
+    "handlers": "handlers::get_payment_access, handlers::save_payment_access",
+    "matrix_guard": "owner, authentication helper"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/payments/mod.rs",
+    "line": 39,
+    "prefix": "(nested)",
+    "path": "/account-links",
+    "methods": "GET/POST",
+    "handlers": "handlers::list_account_links, handlers::create_account_link",
+    "matrix_guard": "authentication helper"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/payments/mod.rs",
+    "line": 43,
+    "prefix": "(nested)",
+    "path": "/account-links/{plugin_id}",
+    "methods": "DELETE",
+    "handlers": "handlers::delete_account_link",
+    "matrix_guard": "authentication helper"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/payments/mod.rs",
+    "line": 47,
+    "prefix": "(nested)",
+    "path": "/donations",
+    "methods": "GET/POST",
+    "handlers": "handlers::get_donation_config, handlers::save_donation_config",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/payments/mod.rs",
+    "line": 51,
+    "prefix": "(nested)",
+    "path": "/user-blocks",
+    "methods": "GET/POST",
+    "handlers": "handlers::list_user_blocks, handlers::create_user_block",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   }
+  ]
+ },
+ {
+  "id": "payments-2",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/payments/mod.rs",
+    "line": 55,
+    "prefix": "(nested)",
+    "path": "/user-blocks/{user_id}",
+    "methods": "DELETE",
+    "handlers": "handlers::clear_user_block",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/payments/mod.rs",
+    "line": 57,
+    "prefix": "(nested)",
+    "path": "/intents",
+    "methods": "GET/POST",
+    "handlers": "intents::list_intents, intents::create_intent",
+    "matrix_guard": "authentication helper"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/payments/mod.rs",
+    "line": 61,
+    "prefix": "(nested)",
+    "path": "/intents/{id}/confirm",
+    "methods": "POST",
+    "handlers": "intents::confirm_intent",
+    "matrix_guard": "authentication helper"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/payments/mod.rs",
+    "line": 62,
+    "prefix": "(nested)",
+    "path": "/intents/{id}/reject",
+    "methods": "POST",
+    "handlers": "intents::reject_intent",
+    "matrix_guard": "authentication helper"
+   }
+  ]
+ },
+ {
+  "id": "boosters",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/boosters.rs",
+    "line": 166,
+    "prefix": "/boosters",
+    "path": "/status",
+    "methods": "GET",
+    "handlers": "status",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/boosters.rs",
+    "line": 167,
+    "prefix": "/boosters",
+    "path": "/admin",
+    "methods": "GET",
+    "handlers": "admin",
+    "matrix_guard": "authentication helper, gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/boosters.rs",
+    "line": 168,
+    "prefix": "/boosters",
+    "path": "/policy",
+    "methods": "PUT",
+    "handlers": "policy",
+    "matrix_guard": "gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/boosters.rs",
+    "line": 169,
+    "prefix": "/boosters",
+    "path": "/sessions",
+    "methods": "POST",
+    "handlers": "start",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/boosters.rs",
+    "line": 170,
+    "prefix": "/boosters",
+    "path": "/sessions/{id}",
+    "methods": "DELETE",
+    "handlers": "stop",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/boosters.rs",
+    "line": 171,
+    "prefix": "/boosters",
+    "path": "/sessions/{id}/heartbeat",
+    "methods": "POST",
+    "handlers": "heartbeat",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/boosters.rs",
+    "line": 172,
+    "prefix": "/boosters",
+    "path": "/sessions/{id}/offers",
+    "methods": "GET",
+    "handlers": "offers",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/boosters.rs",
+    "line": 173,
+    "prefix": "/boosters",
+    "path": "/file",
+    "methods": "POST",
+    "handlers": "file",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/boosters.rs",
+    "line": 174,
+    "prefix": "/boosters",
+    "path": "/tickets",
+    "methods": "POST",
+    "handlers": "offer",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/boosters.rs",
+    "line": 175,
+    "prefix": "/boosters",
+    "path": "/tickets/{id}",
+    "methods": "GET",
+    "handlers": "ticket",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/boosters.rs",
+    "line": 176,
+    "prefix": "/boosters",
+    "path": "/tickets/{id}/answer",
+    "methods": "POST",
+    "handlers": "answer",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/boosters.rs",
+    "line": 177,
+    "prefix": "/boosters",
+    "path": "/tickets/{id}/receipt",
+    "methods": "POST",
+    "handlers": "receipt",
+    "matrix_guard": "AuthUser bearer"
+   }
+  ]
+ },
+ {
+  "id": "media",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/media.rs",
+    "line": 86,
+    "prefix": "/media",
+    "path": "/rooms",
+    "methods": "POST",
+    "handlers": "create_room",
+    "matrix_guard": "AuthUser bearer, channel policy, channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/media.rs",
+    "line": 87,
+    "prefix": "/media",
+    "path": "/rooms",
+    "methods": "GET",
+    "handlers": "list_rooms",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/media.rs",
+    "line": 88,
+    "prefix": "/media",
+    "path": "/rooms/{room_id}",
+    "methods": "GET",
+    "handlers": "get_room",
+    "matrix_guard": "AuthUser bearer, channel policy, channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/media.rs",
+    "line": 89,
+    "prefix": "/media",
+    "path": "/rooms/by-channel/{channel_id}",
+    "methods": "GET",
+    "handlers": "find_by_channel",
+    "matrix_guard": "AuthUser bearer, channel policy, channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/media.rs",
+    "line": 90,
+    "prefix": "/media",
+    "path": "/rooms/{room_id}/assign",
+    "methods": "POST",
+    "handlers": "assign_room",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/media.rs",
+    "line": 91,
+    "prefix": "/media",
+    "path": "/rooms/{room_id}/active",
+    "methods": "POST",
+    "handlers": "mark_active",
+    "matrix_guard": "authentication helper"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/media.rs",
+    "line": 92,
+    "prefix": "/media",
+    "path": "/rooms/{room_id}/close",
+    "methods": "POST",
+    "handlers": "close_room",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/media.rs",
+    "line": 93,
+    "prefix": "/media",
+    "path": "/rooms/{room_id}/endpoint",
+    "methods": "GET",
+    "handlers": "get_endpoint",
+    "matrix_guard": "AuthUser bearer, channel policy, channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/media.rs",
+    "line": 94,
+    "prefix": "/media",
+    "path": "/livekit/token",
+    "methods": "POST",
+    "handlers": "create_livekit_token",
+    "matrix_guard": "AuthUser bearer, channel policy, channel_access module, membership gate, gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/media.rs",
+    "line": 95,
+    "prefix": "/media",
+    "path": "/turn-credentials",
+    "methods": "GET",
+    "handlers": "handle_turn_credentials",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/media.rs",
+    "line": 96,
+    "prefix": "/media",
+    "path": "/runtime",
+    "methods": "GET",
+    "handlers": "media_runtime_snapshot",
+    "matrix_guard": "gate"
+   }
+  ]
+ },
+ {
+  "id": "field",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/field.rs",
+    "line": 224,
+    "prefix": "/field",
+    "path": "/capability",
+    "methods": "GET",
+    "handlers": "pilot_disabled",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/field.rs",
+    "line": 230,
+    "prefix": "/field",
+    "path": "/capability",
+    "methods": "GET",
+    "handlers": "pilot_capability",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/field.rs",
+    "line": 231,
+    "prefix": "/field",
+    "path": "/sessions",
+    "methods": "GET/POST",
+    "handlers": "list_sessions, create_session",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/field.rs",
+    "line": 232,
+    "prefix": "/field",
+    "path": "/sessions/{session_id}",
+    "methods": "GET",
+    "handlers": "get_session",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/field.rs",
+    "line": 233,
+    "prefix": "/field",
+    "path": "/sessions/{session_id}/consent",
+    "methods": "POST",
+    "handlers": "consent",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/field.rs",
+    "line": 234,
+    "prefix": "/field",
+    "path": "/sessions/{session_id}/checkins",
+    "methods": "POST",
+    "handlers": "checkin",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/field.rs",
+    "line": 235,
+    "prefix": "/field",
+    "path": "/sessions/{session_id}/checkins/{checkin_id}/ack",
+    "methods": "POST",
+    "handlers": "acknowledge",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/field.rs",
+    "line": 239,
+    "prefix": "/field",
+    "path": "/sessions/{session_id}/leave",
+    "methods": "POST",
+    "handlers": "leave",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/field.rs",
+    "line": 240,
+    "prefix": "/field",
+    "path": "/sessions/{session_id}/participants/{user_id}/revoke",
+    "methods": "POST",
+    "handlers": "revoke",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/field.rs",
+    "line": 244,
+    "prefix": "/field",
+    "path": "/sessions/{session_id}/end",
+    "methods": "POST",
+    "handlers": "end_session",
+    "matrix_guard": "AuthUser bearer, channel_access module"
+   }
+  ]
+ },
+ {
+  "id": "user",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/user.rs",
+    "line": 230,
+    "prefix": "/user",
+    "path": "/me",
+    "methods": "GET",
+    "handlers": "get_current_user",
+    "matrix_guard": "AuthUser bearer, owner"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/user.rs",
+    "line": 232,
+    "prefix": "/user",
+    "path": "/settings",
+    "methods": "GET/POST/PUT",
+    "handlers": "get_settings, update_settings",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/user.rs",
+    "line": 238,
+    "prefix": "/user",
+    "path": "/profile/{id}",
+    "methods": "GET",
+    "handlers": "get_user_profile",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/user.rs",
+    "line": 239,
+    "prefix": "/user",
+    "path": "/layout",
+    "methods": "GET/POST/PUT",
+    "handlers": "get_layout, save_layout",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/user.rs",
+    "line": 245,
+    "prefix": "/user",
+    "path": "/theme",
+    "methods": "GET/POST",
+    "handlers": "get_theme, save_theme",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/user.rs",
+    "line": 246,
+    "prefix": "/user",
+    "path": "/theme/reset",
+    "methods": "POST",
+    "handlers": "reset_theme",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/user.rs",
+    "line": 247,
+    "prefix": "/user",
+    "path": "/profile-media",
+    "methods": "GET/POST",
+    "handlers": "get_profile_media, save_profile_media",
+    "matrix_guard": "AuthUser bearer"
+   }
+  ]
+ },
+ {
+  "id": "auth",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/auth.rs",
+    "line": 91,
+    "prefix": "/auth",
+    "path": "/register",
+    "methods": "POST",
+    "handlers": "handle_register",
+    "matrix_guard": "AuthUser (body)"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/auth.rs",
+    "line": 92,
+    "prefix": "/auth",
+    "path": "/login",
+    "methods": "POST",
+    "handlers": "handle_login",
+    "matrix_guard": "AuthUser (body), authentication helper"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/auth.rs",
+    "line": 93,
+    "prefix": "/auth",
+    "path": "/guest",
+    "methods": "POST",
+    "handlers": "handle_guest",
+    "matrix_guard": "AuthUser (body), authentication helper"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/auth.rs",
+    "line": 94,
+    "prefix": "/auth",
+    "path": "/logout",
+    "methods": "POST",
+    "handlers": "handle_logout",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/auth.rs",
+    "line": 95,
+    "prefix": "/auth",
+    "path": "/refresh",
+    "methods": "POST",
+    "handlers": "handle_refresh",
+    "matrix_guard": "AuthUser (body), authentication helper"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/auth.rs",
+    "line": 96,
+    "prefix": "/auth",
+    "path": "/recover",
+    "methods": "POST",
+    "handlers": "handle_recover",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/auth.rs",
+    "line": 97,
+    "prefix": "/auth",
+    "path": "/change-password",
+    "methods": "POST",
+    "handlers": "handle_change_password",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/auth.rs",
+    "line": 101,
+    "prefix": "/auth",
+    "path": "/stepup",
+    "methods": "POST",
+    "handlers": "handle_stepup",
+    "matrix_guard": "AuthUser bearer, authentication helper"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/auth.rs",
+    "line": 102,
+    "prefix": "/auth",
+    "path": "/turn-credentials",
+    "methods": "POST",
+    "handlers": "handle_turn_credentials",
+    "matrix_guard": "AuthUser bearer"
+   }
+  ]
+ },
+ {
+  "id": "tailcat",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/tailcat.rs",
+    "line": 59,
+    "prefix": "(nested)",
+    "path": "/status",
+    "methods": "GET",
+    "handlers": "status",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/tailcat.rs",
+    "line": 60,
+    "prefix": "(nested)",
+    "path": "/audit",
+    "methods": "GET",
+    "handlers": "audit_tail",
+    "matrix_guard": "admin_auth (legacy admin extractor), gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/tailcat.rs",
+    "line": 61,
+    "prefix": "(nested)",
+    "path": "/enable",
+    "methods": "POST",
+    "handlers": "enable",
+    "matrix_guard": "admin_auth (legacy admin extractor), gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/tailcat.rs",
+    "line": 62,
+    "prefix": "(nested)",
+    "path": "/disable",
+    "methods": "POST",
+    "handlers": "disable",
+    "matrix_guard": "admin_auth (legacy admin extractor), gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/tailcat.rs",
+    "line": 63,
+    "prefix": "(nested)",
+    "path": "/keys",
+    "methods": "GET/POST",
+    "handlers": "list_keys, register_key",
+    "matrix_guard": "admin_auth (legacy admin extractor), gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/tailcat.rs",
+    "line": 64,
+    "prefix": "(nested)",
+    "path": "/keys/{key_id}",
+    "methods": "DELETE",
+    "handlers": "revoke_key",
+    "matrix_guard": "admin_auth (legacy admin extractor), gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/tailcat.rs",
+    "line": 65,
+    "prefix": "(nested)",
+    "path": "/connect",
+    "methods": "GET",
+    "handlers": "connect_info",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/tailcat.rs",
+    "line": 66,
+    "prefix": "(nested)",
+    "path": "/port",
+    "methods": "PUT",
+    "handlers": "set_port",
+    "matrix_guard": "admin_auth (legacy admin extractor), gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/tailcat.rs",
+    "line": 67,
+    "prefix": "(nested)",
+    "path": "/keys/{key_id}/access",
+    "methods": "PUT",
+    "handlers": "set_key_access",
+    "matrix_guard": "admin_auth (legacy admin extractor), gate"
+   }
+  ]
+ },
+ {
+  "id": "bots",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/bots.rs",
+    "line": 39,
+    "prefix": "/bot",
+    "path": "/create",
+    "methods": "POST",
+    "handlers": "handle_create",
+    "matrix_guard": "AuthUser bearer, owner"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/bots.rs",
+    "line": 40,
+    "prefix": "/bot",
+    "path": "/rotate",
+    "methods": "POST",
+    "handlers": "handle_rotate",
+    "matrix_guard": "AuthUser bearer, owner"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/bots.rs",
+    "line": 41,
+    "prefix": "/bot",
+    "path": "/disable",
+    "methods": "POST",
+    "handlers": "handle_disable",
+    "matrix_guard": "AuthUser bearer, owner"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/bots.rs",
+    "line": 42,
+    "prefix": "/bot",
+    "path": "/project-access",
+    "methods": "POST",
+    "handlers": "handle_project_access",
+    "matrix_guard": "AuthUser bearer, channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/bots.rs",
+    "line": 46,
+    "prefix": "/bot",
+    "path": "/channel-access",
+    "methods": "GET/POST",
+    "handlers": "handle_list_channel_access, handle_channel_access",
+    "matrix_guard": "AuthUser bearer, owner"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/bots.rs",
+    "line": 50,
+    "prefix": "/bot",
+    "path": "/unprompted",
+    "methods": "POST",
+    "handlers": "handle_unprompted",
+    "matrix_guard": "AuthUser bearer, channel_access module, owner, membership gate, gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/bots.rs",
+    "line": 51,
+    "prefix": "/bot",
+    "path": "/audit",
+    "methods": "GET",
+    "handlers": "handle_audit",
+    "matrix_guard": "AuthUser bearer, owner"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/bots.rs",
+    "line": 52,
+    "prefix": "/bot",
+    "path": "/send-message",
+    "methods": "POST",
+    "handlers": "handle_send_message",
+    "matrix_guard": "AuthUser bearer, membership gate, gate"
+   }
+  ]
+ },
+ {
+  "id": "channels",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/channels.rs",
+    "line": 56,
+    "prefix": "/channels",
+    "path": "/",
+    "methods": "GET",
+    "handlers": "list_channels",
+    "matrix_guard": "AuthUser bearer, channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/channels.rs",
+    "line": 57,
+    "prefix": "/channels",
+    "path": "/",
+    "methods": "POST",
+    "handlers": "create_channel",
+    "matrix_guard": "AuthUser bearer, channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/channels.rs",
+    "line": 58,
+    "prefix": "/channels",
+    "path": "/{id}",
+    "methods": "GET",
+    "handlers": "get_channel",
+    "matrix_guard": "AuthUser bearer, channel policy, channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/channels.rs",
+    "line": 59,
+    "prefix": "/channels",
+    "path": "/{id}",
+    "methods": "PATCH",
+    "handlers": "update_channel",
+    "matrix_guard": "AuthUser bearer, channel policy, channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/channels.rs",
+    "line": 60,
+    "prefix": "/channels",
+    "path": "/{id}",
+    "methods": "DELETE",
+    "handlers": "delete_channel",
+    "matrix_guard": "AuthUser bearer, channel policy, channel_access module, membership gate, gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/channels.rs",
+    "line": 61,
+    "prefix": "/channels",
+    "path": "/{id}/join",
+    "methods": "POST",
+    "handlers": "join_channel",
+    "matrix_guard": "AuthUser bearer, channel_access module, role"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/channels.rs",
+    "line": 62,
+    "prefix": "/channels",
+    "path": "/{id}/retention",
+    "methods": "GET/PUT",
+    "handlers": "get_channel_retention_epochs, set_channel_retention",
+    "matrix_guard": "AuthUser bearer, channel policy, channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/channels.rs",
+    "line": 63,
+    "prefix": "/channels",
+    "path": "/{channel_id}/reactions",
+    "methods": "GET",
+    "handlers": "list_channel_reactions",
+    "matrix_guard": "AuthUser bearer, channel policy, channel_access module"
+   }
+  ]
+ },
+ {
+  "id": "routes-inline-voice-policy",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/routes.rs",
+    "line": 104,
+    "prefix": "(nested)",
+    "path": "/users",
+    "methods": "GET",
+    "handlers": "admin::list_users",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/routes.rs",
+    "line": 106,
+    "prefix": "(nested)",
+    "path": "/translator-config",
+    "methods": "GET",
+    "handlers": "admin::member_translator_config",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/routes.rs",
+    "line": 137,
+    "prefix": "(nested)",
+    "path": "/url-preview",
+    "methods": "GET",
+    "handlers": "preview::url_preview",
+    "matrix_guard": "AuthUser bearer, gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/routes.rs",
+    "line": 138,
+    "prefix": "(nested)",
+    "path": "/image-proxy",
+    "methods": "GET",
+    "handlers": "preview::image_proxy",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/routes.rs",
+    "line": 140,
+    "prefix": "(nested)",
+    "path": "/upload-profile-media",
+    "methods": "POST",
+    "handlers": "upload::upload_profile_media",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/routes.rs",
+    "line": 145,
+    "prefix": "(nested)",
+    "path": "/upload-profile-picture",
+    "methods": "POST",
+    "handlers": "upload::upload_profile_picture",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/routes.rs",
+    "line": 150,
+    "prefix": "(nested)",
+    "path": "/upload-background-image",
+    "methods": "POST",
+    "handlers": "upload::upload_background_image",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/routes.rs",
+    "line": 166,
+    "prefix": "(nested)",
+    "path": "/turn-credentials",
+    "methods": "GET",
+    "handlers": "super::auth::handle_turn_credentials",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/voice_policy.rs",
+    "line": 298,
+    "prefix": "/voice-policy",
+    "path": "/{channel_id}",
+    "methods": "PUT",
+    "handlers": "put_policy_route",
+    "matrix_guard": "AuthUser bearer, channel policy, channel_access module, membership gate, gate"
+   }
+  ]
+ },
+ {
+  "id": "steam",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/steam.rs",
+    "line": 89,
+    "prefix": "/steam",
+    "path": "/capabilities",
+    "methods": "GET",
+    "handlers": "capabilities",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/steam.rs",
+    "line": 90,
+    "prefix": "/steam",
+    "path": "/link/start",
+    "methods": "POST",
+    "handlers": "start",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/steam.rs",
+    "line": 91,
+    "prefix": "/steam",
+    "path": "/link/callback",
+    "methods": "GET",
+    "handlers": "callback",
+    "matrix_guard": "authentication helper"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/steam.rs",
+    "line": 92,
+    "prefix": "/steam",
+    "path": "/link/complete",
+    "methods": "POST",
+    "handlers": "complete",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/steam.rs",
+    "line": 93,
+    "prefix": "/steam",
+    "path": "/unlink",
+    "methods": "POST",
+    "handlers": "unlink",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/steam.rs",
+    "line": 94,
+    "prefix": "/steam",
+    "path": "/library",
+    "methods": "POST",
+    "handlers": "library",
+    "matrix_guard": "AuthUser bearer, gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/steam.rs",
+    "line": 95,
+    "prefix": "/steam",
+    "path": "/status",
+    "methods": "GET",
+    "handlers": "retired_status",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/steam.rs",
+    "line": 96,
+    "prefix": "/steam",
+    "path": "/rich-presence",
+    "methods": "GET",
+    "handlers": "retired_status",
+    "matrix_guard": "AuthUser bearer"
+   }
+  ]
+ },
+ {
+  "id": "games-emoji-places-following",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/games.rs",
+    "line": 15,
+    "prefix": "/games",
+    "path": "/me",
+    "methods": "GET/PUT",
+    "handlers": "me, save",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/games.rs",
+    "line": 16,
+    "prefix": "/games",
+    "path": "/profile/{id}",
+    "methods": "GET",
+    "handlers": "profile",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/games.rs",
+    "line": 17,
+    "prefix": "/games",
+    "path": "/match",
+    "methods": "POST",
+    "handlers": "matches",
+    "matrix_guard": "AuthUser bearer, channel policy, channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/games.rs",
+    "line": 18,
+    "prefix": "/games",
+    "path": "/members/{channel_id}",
+    "methods": "GET",
+    "handlers": "members",
+    "matrix_guard": "AuthUser bearer, channel policy, channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/emoji.rs",
+    "line": 253,
+    "prefix": "/emoji",
+    "path": "/upload",
+    "methods": "POST",
+    "handlers": "upload_emoji",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/places.rs",
+    "line": 30,
+    "prefix": "/places",
+    "path": "/",
+    "methods": "GET",
+    "handlers": "list_places",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/following.rs",
+    "line": 24,
+    "prefix": "/following",
+    "path": "/poll",
+    "methods": "POST",
+    "handlers": "poll",
+    "matrix_guard": "AuthUser bearer, channel policy, channel_access module, membership gate, gate"
+   }
+  ]
+ },
+ {
+  "id": "calls",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/calls.rs",
+    "line": 20,
+    "prefix": "/calls",
+    "path": "/sessions",
+    "methods": "POST",
+    "handlers": "create_session",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/calls.rs",
+    "line": 21,
+    "prefix": "/calls",
+    "path": "/sessions/{id}",
+    "methods": "GET",
+    "handlers": "get_session",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/calls.rs",
+    "line": 22,
+    "prefix": "/calls",
+    "path": "/sessions/{id}/join",
+    "methods": "POST",
+    "handlers": "join_session",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/calls.rs",
+    "line": 23,
+    "prefix": "/calls",
+    "path": "/sessions/{id}/leave",
+    "methods": "POST",
+    "handlers": "leave_session",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/calls.rs",
+    "line": 24,
+    "prefix": "/calls",
+    "path": "/sessions/{id}/end",
+    "methods": "POST",
+    "handlers": "end_session",
+    "matrix_guard": "AuthUser bearer, channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/calls.rs",
+    "line": 25,
+    "prefix": "/calls",
+    "path": "/sessions/{id}/signals",
+    "methods": "GET/POST",
+    "handlers": "emit_signal, list_signals",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/calls.rs",
+    "line": 29,
+    "prefix": "/calls",
+    "path": "/sessions/{id}/participants",
+    "methods": "GET",
+    "handlers": "list_participants",
+    "matrix_guard": "AuthUser bearer"
+   }
+  ]
+ },
+ {
+  "id": "e2ee",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/e2ee.rs",
+    "line": 273,
+    "prefix": "/e2ee",
+    "path": "/devices",
+    "methods": "GET/POST",
+    "handlers": "list_my_devices, register_device",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/e2ee.rs",
+    "line": 274,
+    "prefix": "/e2ee",
+    "path": "/devices/{device_id}",
+    "methods": "DELETE",
+    "handlers": "revoke_device",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/e2ee.rs",
+    "line": 275,
+    "prefix": "/e2ee",
+    "path": "/channels/{channel_id}",
+    "methods": "GET",
+    "handlers": "room_status",
+    "matrix_guard": "AuthUser bearer, membership gate, gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/e2ee.rs",
+    "line": 276,
+    "prefix": "/e2ee",
+    "path": "/channels/{channel_id}/enable",
+    "methods": "POST",
+    "handlers": "enable_room",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/e2ee.rs",
+    "line": 277,
+    "prefix": "/e2ee",
+    "path": "/channels/{channel_id}/rekey",
+    "methods": "POST",
+    "handlers": "rekey_room",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/e2ee.rs",
+    "line": 278,
+    "prefix": "/e2ee",
+    "path": "/channels/{channel_id}/allow-server-readable",
+    "methods": "POST",
+    "handlers": "allow_server_readable",
+    "matrix_guard": "AuthUser bearer, channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/e2ee.rs",
+    "line": 279,
+    "prefix": "/e2ee",
+    "path": "/channels/{channel_id}/albums-agreement",
+    "methods": "POST",
+    "handlers": "set_albums_agreement",
+    "matrix_guard": "AuthUser bearer, channel_access module"
+   }
+  ]
+ },
+ {
+  "id": "nodes",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/nodes.rs",
+    "line": 31,
+    "prefix": "/nodes",
+    "path": "/",
+    "methods": "GET",
+    "handlers": "list_nodes",
+    "matrix_guard": "admin"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/nodes.rs",
+    "line": 32,
+    "prefix": "/nodes",
+    "path": "/pairing-tokens",
+    "methods": "GET/POST",
+    "handlers": "list_pairing_tokens, create_pairing_token",
+    "matrix_guard": "admin"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/nodes.rs",
+    "line": 36,
+    "prefix": "/nodes",
+    "path": "/join",
+    "methods": "POST",
+    "handlers": "join_node",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/nodes.rs",
+    "line": 37,
+    "prefix": "/nodes",
+    "path": "/media-advertisements",
+    "methods": "GET",
+    "handlers": "list_media_advertisements",
+    "matrix_guard": "admin"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/nodes.rs",
+    "line": 38,
+    "prefix": "/nodes",
+    "path": "/{node_id}/heartbeat",
+    "methods": "POST",
+    "handlers": "record_heartbeat",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/nodes.rs",
+    "line": 39,
+    "prefix": "/nodes",
+    "path": "/{node_id}/media-advertisement",
+    "methods": "POST",
+    "handlers": "record_media_advertisement",
+    "matrix_guard": "authentication helper"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/nodes.rs",
+    "line": 43,
+    "prefix": "/nodes",
+    "path": "/{node_id}/revoke",
+    "methods": "POST",
+    "handlers": "revoke_node",
+    "matrix_guard": "admin"
+   }
+  ]
+ },
+ {
+  "id": "standby-mesh",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/standby.rs",
+    "line": 32,
+    "prefix": "/standby",
+    "path": "/snapshots",
+    "methods": "POST",
+    "handlers": "receive_snapshot",
+    "matrix_guard": "authentication helper"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/standby.rs",
+    "line": 33,
+    "prefix": "/standby",
+    "path": "/snapshots/export",
+    "methods": "POST",
+    "handlers": "export_snapshot",
+    "matrix_guard": "admin"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/standby.rs",
+    "line": 34,
+    "prefix": "/standby",
+    "path": "/snapshots/import",
+    "methods": "POST",
+    "handlers": "manual_import_stub",
+    "matrix_guard": "admin"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/standby.rs",
+    "line": 35,
+    "prefix": "/standby",
+    "path": "/promote",
+    "methods": "POST",
+    "handlers": "manual_promote_stub",
+    "matrix_guard": "admin"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/standby.rs",
+    "line": 36,
+    "prefix": "/standby",
+    "path": "/status",
+    "methods": "GET",
+    "handlers": "status",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/mesh.rs",
+    "line": 58,
+    "prefix": "(nested)",
+    "path": "/status",
+    "methods": "GET",
+    "handlers": "get_mesh_status",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/mesh.rs",
+    "line": 59,
+    "prefix": "(nested)",
+    "path": "/config",
+    "methods": "GET",
+    "handlers": "get_mesh_config",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/mesh.rs",
+    "line": 60,
+    "prefix": "(nested)",
+    "path": "/heartbeat",
+    "methods": "POST",
+    "handlers": "post_heartbeat",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   }
+  ]
+ },
+ {
+  "id": "operator-jobs",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/operator.rs",
+    "line": 161,
+    "prefix": "/operator",
+    "path": "/status",
+    "methods": "GET",
+    "handlers": "operator_status",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/operator.rs",
+    "line": 162,
+    "prefix": "/operator",
+    "path": "/reset-owner",
+    "methods": "POST",
+    "handlers": "reset_owner",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/operator.rs",
+    "line": 163,
+    "prefix": "/operator",
+    "path": "/revoke-all",
+    "methods": "POST",
+    "handlers": "revoke_all",
+    "matrix_guard": "admin_auth (legacy admin extractor)"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/jobs.rs",
+    "line": 45,
+    "prefix": "/jobs",
+    "path": "/",
+    "methods": "GET/POST",
+    "handlers": "list_jobs, submit_job",
+    "matrix_guard": "AuthUser bearer, admin"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/jobs.rs",
+    "line": 46,
+    "prefix": "/jobs",
+    "path": "/claim",
+    "methods": "POST",
+    "handlers": "claim_job",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/jobs.rs",
+    "line": 47,
+    "prefix": "/jobs",
+    "path": "/{job_id}/result",
+    "methods": "POST",
+    "handlers": "report_result",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/jobs.rs",
+    "line": 48,
+    "prefix": "/jobs",
+    "path": "/{job_id}/cancel",
+    "methods": "POST",
+    "handlers": "cancel_job",
+    "matrix_guard": "AuthUser bearer, admin"
+   }
+  ]
+ },
+ {
+  "id": "project-runs",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/project_runs.rs",
+    "line": 24,
+    "prefix": "(nested)",
+    "path": "/{channel_id}/workers",
+    "methods": "GET/POST",
+    "handlers": "workers, register_worker",
+    "matrix_guard": "AuthUser bearer, channel_access module, owner"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/project_runs.rs",
+    "line": 28,
+    "prefix": "(nested)",
+    "path": "/{channel_id}/workers/{worker_id}/heartbeat",
+    "methods": "POST",
+    "handlers": "worker_heartbeat",
+    "matrix_guard": "AuthUser bearer, channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/project_runs.rs",
+    "line": 32,
+    "prefix": "(nested)",
+    "path": "/{channel_id}/workers/{worker_id}",
+    "methods": "DELETE",
+    "handlers": "disable_worker",
+    "matrix_guard": "AuthUser bearer, channel_access module, owner"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/project_runs.rs",
+    "line": 36,
+    "prefix": "(nested)",
+    "path": "/{channel_id}/runs",
+    "methods": "GET/POST",
+    "handlers": "list, create",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/project_runs.rs",
+    "line": 37,
+    "prefix": "(nested)",
+    "path": "/{channel_id}/runs/{run_id}/control",
+    "methods": "POST",
+    "handlers": "control",
+    "matrix_guard": "AuthUser bearer, channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/project_runs.rs",
+    "line": 41,
+    "prefix": "(nested)",
+    "path": "/{channel_id}/runs/{run_id}/claim",
+    "methods": "POST",
+    "handlers": "claim",
+    "matrix_guard": "AuthUser bearer, channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/project_runs.rs",
+    "line": 45,
+    "prefix": "(nested)",
+    "path": "/{channel_id}/runs/{run_id}/step",
+    "methods": "POST",
+    "handlers": "step",
+    "matrix_guard": "AuthUser bearer, channel_access module"
+   }
+  ]
+ },
+ {
+  "id": "project-tasks",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/project_tasks.rs",
+    "line": 21,
+    "prefix": "/projects",
+    "path": "/{channel_id}/tasks",
+    "methods": "GET/POST",
+    "handlers": "list_tasks, create_task",
+    "matrix_guard": "AuthUser bearer, channel policy, channel_access module, membership gate, gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/project_tasks.rs",
+    "line": 25,
+    "prefix": "/projects",
+    "path": "/{channel_id}/tasks/{task_id}/claim",
+    "methods": "POST",
+    "handlers": "claim_task",
+    "matrix_guard": "AuthUser bearer, channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/project_tasks.rs",
+    "line": 29,
+    "prefix": "/projects",
+    "path": "/{channel_id}/tasks/{task_id}",
+    "methods": "GET/PUT",
+    "handlers": "get_task, update_task",
+    "matrix_guard": "AuthUser bearer, channel policy, channel_access module, membership gate, gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/project_tasks.rs",
+    "line": 33,
+    "prefix": "/projects",
+    "path": "/{channel_id}/history",
+    "methods": "GET",
+    "handlers": "history",
+    "matrix_guard": "AuthUser bearer, channel policy, channel_access module, membership gate, gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/project_tasks.rs",
+    "line": 34,
+    "prefix": "/projects",
+    "path": "/{channel_id}/members",
+    "methods": "GET",
+    "handlers": "list_members",
+    "matrix_guard": "AuthUser bearer, channel policy, channel_access module, membership gate, gate"
+   }
+  ]
+ },
+ {
+  "id": "albums",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/albums.rs",
+    "line": 94,
+    "prefix": "/albums",
+    "path": "/",
+    "methods": "GET/POST",
+    "handlers": "list_albums, create_album",
+    "matrix_guard": "AuthUser bearer, membership gate, gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/albums.rs",
+    "line": 95,
+    "prefix": "/albums",
+    "path": "/{id}",
+    "methods": "GET/DELETE",
+    "handlers": "get_album, delete_album",
+    "matrix_guard": "AuthUser bearer, membership gate, gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/albums.rs",
+    "line": 96,
+    "prefix": "/albums",
+    "path": "/{id}/items",
+    "methods": "GET/POST",
+    "handlers": "list_items, add_item",
+    "matrix_guard": "AuthUser bearer, membership gate, gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/albums.rs",
+    "line": 97,
+    "prefix": "/albums",
+    "path": "/{id}/items/reorder",
+    "methods": "PUT",
+    "handlers": "reorder_items",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/albums.rs",
+    "line": 98,
+    "prefix": "/albums",
+    "path": "/{id}/items/{item_id}",
+    "methods": "DELETE",
+    "handlers": "delete_item",
+    "matrix_guard": "AuthUser bearer, channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/albums.rs",
+    "line": 99,
+    "prefix": "/albums",
+    "path": "/{id}/featured",
+    "methods": "PUT",
+    "handlers": "set_featured",
+    "matrix_guard": "AuthUser bearer"
+   }
+  ]
+ },
+ {
+  "id": "preview-cad",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/preview.rs",
+    "line": 978,
+    "prefix": "(root-level)",
+    "path": "/echo",
+    "methods": "GET",
+    "handlers": "(inline closure)",
+    "matrix_guard": "inline closure \u2014 REVIEW (usually a test/router fixture)"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/preview.rs",
+    "line": 984,
+    "prefix": "(root-level)",
+    "path": "/redirect",
+    "methods": "GET",
+    "handlers": "(inline closure)",
+    "matrix_guard": "inline closure \u2014 REVIEW (usually a test/router fixture)"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/preview.rs",
+    "line": 993,
+    "prefix": "(root-level)",
+    "path": "/private",
+    "methods": "GET",
+    "handlers": "(inline closure)",
+    "matrix_guard": "inline closure \u2014 REVIEW (usually a test/router fixture)"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/preview.rs",
+    "line": 1088,
+    "prefix": "(root-level)",
+    "path": "/start",
+    "methods": "GET",
+    "handlers": "(inline closure)",
+    "matrix_guard": "inline closure \u2014 REVIEW (usually a test/router fixture)"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/preview.rs",
+    "line": 1097,
+    "prefix": "(root-level)",
+    "path": "/landed",
+    "methods": "GET",
+    "handlers": "(inline closure)",
+    "matrix_guard": "inline closure \u2014 REVIEW (usually a test/router fixture)"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/preview.rs",
+    "line": 1127,
+    "prefix": "(root-level)",
+    "path": "/loop",
+    "methods": "GET",
+    "handlers": "(inline closure)",
+    "matrix_guard": "inline closure \u2014 REVIEW (usually a test/router fixture)"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/cad.rs",
+    "line": 63,
+    "prefix": "/cad",
+    "path": "/capabilities",
+    "methods": "GET",
+    "handlers": "capabilities",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/cad.rs",
+    "line": 64,
+    "prefix": "/cad",
+    "path": "/dwg-to-dxf",
+    "methods": "POST",
+    "handlers": "convert_dwg_to_dxf",
+    "matrix_guard": "AuthUser bearer"
+   }
+  ]
+ },
+ {
+  "id": "public-invites-addons",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/public.rs",
+    "line": 14,
+    "prefix": "/public",
+    "path": "/build-info",
+    "methods": "GET",
+    "handlers": "get_build_info",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/public.rs",
+    "line": 15,
+    "prefix": "/public",
+    "path": "/launch-page",
+    "methods": "GET",
+    "handlers": "get_launch_page",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/public.rs",
+    "line": 16,
+    "prefix": "/public",
+    "path": "/frontend-app-metadata",
+    "methods": "GET",
+    "handlers": "get_frontend_metadata",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/public.rs",
+    "line": 20,
+    "prefix": "/public",
+    "path": "/backend-endpoints",
+    "methods": "GET",
+    "handlers": "get_backend_endpoints",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/public.rs",
+    "line": 24,
+    "prefix": "/public",
+    "path": "/auth-policy",
+    "methods": "GET",
+    "handlers": "get_auth_policy",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/public.rs",
+    "line": 71,
+    "prefix": "/public",
+    "path": "/status",
+    "methods": "GET",
+    "handlers": "get_setup_status",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/invites.rs",
+    "line": 146,
+    "prefix": "/invites",
+    "path": "/",
+    "methods": "GET/POST",
+    "handlers": "list, create",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/invites.rs",
+    "line": 147,
+    "prefix": "/invites",
+    "path": "/{id}",
+    "methods": "DELETE",
+    "handlers": "revoke",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/addons.rs",
+    "line": 433,
+    "prefix": "/addons",
+    "path": "/",
+    "methods": "GET",
+    "handlers": "list_addons",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/addons.rs",
+    "line": 436,
+    "prefix": "/addons",
+    "path": "/{id}",
+    "methods": "GET",
+    "handlers": "get_addon",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/addons.rs",
+    "line": 438,
+    "prefix": "/addons",
+    "path": "/{id}/switch",
+    "methods": "POST",
+    "handlers": "switch_addon",
+    "matrix_guard": "admin_auth (legacy admin extractor)"
+   }
+  ]
+ },
+ {
+  "id": "workspace",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/workspace.rs",
+    "line": 132,
+    "prefix": "/workspace",
+    "path": "/capabilities",
+    "methods": "GET/PUT",
+    "handlers": "capabilities, set_capabilities",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/workspace.rs",
+    "line": 133,
+    "prefix": "/workspace",
+    "path": "/artifacts",
+    "methods": "GET/POST",
+    "handlers": "list_artifacts, create_artifact",
+    "matrix_guard": "AuthUser bearer, channel_access module, gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/workspace.rs",
+    "line": 134,
+    "prefix": "/workspace",
+    "path": "/artifacts/{id}/sync",
+    "methods": "POST",
+    "handlers": "sync_artifact",
+    "matrix_guard": "AuthUser bearer, channel_access module, gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/workspace.rs",
+    "line": 135,
+    "prefix": "/workspace",
+    "path": "/artifacts/{id}/access",
+    "methods": "POST",
+    "handlers": "set_access",
+    "matrix_guard": "AuthUser bearer, channel policy, channel_access module, gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/workspace.rs",
+    "line": 136,
+    "prefix": "/workspace",
+    "path": "/artifacts/{id}/protection",
+    "methods": "POST",
+    "handlers": "set_protection",
+    "matrix_guard": "AuthUser bearer, channel_access module, gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/workspace.rs",
+    "line": 140,
+    "prefix": "/workspace",
+    "path": "/artifacts/{id}/reviews",
+    "methods": "POST",
+    "handlers": "review",
+    "matrix_guard": "AuthUser bearer, channel_access module, gate"
+   }
+  ]
+ },
+ {
+  "id": "workspace-present-conversion-notes",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/workspace_present.rs",
+    "line": 222,
+    "prefix": "(nested)",
+    "path": "/presentations",
+    "methods": "POST",
+    "handlers": "start",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/workspace_present.rs",
+    "line": 223,
+    "prefix": "(nested)",
+    "path": "/presentations/{id}",
+    "methods": "GET/POST",
+    "handlers": "read, control",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/workspace_present.rs",
+    "line": 227,
+    "prefix": "(nested)",
+    "path": "/presentations/{id}/heartbeat",
+    "methods": "POST",
+    "handlers": "heartbeat",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/workspace_present.rs",
+    "line": 231,
+    "prefix": "(nested)",
+    "path": "/presentations/{id}/questions",
+    "methods": "POST",
+    "handlers": "question",
+    "matrix_guard": "AuthUser bearer, channel_access module, gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/workspace_conversion.rs",
+    "line": 59,
+    "prefix": "(nested)",
+    "path": "/conversion",
+    "methods": "GET/POST",
+    "handlers": "status, convert",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/conversation_notes.rs",
+    "line": 52,
+    "prefix": "/conversation-notes",
+    "path": "/{channel_id}",
+    "methods": "GET/POST",
+    "handlers": "list_notes, create_note",
+    "matrix_guard": "AuthUser bearer, membership gate, gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/conversation_notes.rs",
+    "line": 53,
+    "prefix": "/conversation-notes",
+    "path": "/{channel_id}/{note_id}",
+    "methods": "PUT/DELETE",
+    "handlers": "update_note, delete_note",
+    "matrix_guard": "AuthUser bearer, membership gate, gate"
+   }
+  ]
+ },
+ {
+  "id": "forum-incidents",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/forum.rs",
+    "line": 46,
+    "prefix": "/forum",
+    "path": "/{channel_id}/threads",
+    "methods": "GET/POST",
+    "handlers": "list_threads, create_thread",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/forum.rs",
+    "line": 50,
+    "prefix": "/forum",
+    "path": "/{channel_id}/threads/{thread_id}/posts",
+    "methods": "GET/POST",
+    "handlers": "list_posts, create_post",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/forum.rs",
+    "line": 54,
+    "prefix": "/forum",
+    "path": "/{channel_id}/threads/{thread_id}/posts/{post_id}",
+    "methods": "PUT/DELETE",
+    "handlers": "update_post, delete_post",
+    "matrix_guard": "AuthUser bearer, channel policy, channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/forum.rs",
+    "line": 58,
+    "prefix": "/forum",
+    "path": "/{channel_id}/threads/{thread_id}/posts/{post_id}/vote",
+    "methods": "POST",
+    "handlers": "vote_post",
+    "matrix_guard": "AuthUser bearer, channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/forum.rs",
+    "line": 62,
+    "prefix": "/forum",
+    "path": "/{channel_id}/threads/{thread_id}/posts/{post_id}/solution",
+    "methods": "POST",
+    "handlers": "mark_solution",
+    "matrix_guard": "AuthUser bearer, channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/incidents.rs",
+    "line": 14,
+    "prefix": "/incidents",
+    "path": "/{channel_id}",
+    "methods": "GET/POST",
+    "handlers": "list_incidents, create_incident",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/incidents.rs",
+    "line": 15,
+    "prefix": "/incidents",
+    "path": "/{channel_id}/{incident_id}",
+    "methods": "GET/PUT",
+    "handlers": "get_incident, update_incident",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/incidents.rs",
+    "line": 19,
+    "prefix": "/incidents",
+    "path": "/{channel_id}/{incident_id}/resolve",
+    "methods": "POST",
+    "handlers": "resolve_incident",
+    "matrix_guard": "AuthUser bearer, channel_access module"
+   }
+  ]
+ },
+ {
+  "id": "wiki-gallery",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/wiki.rs",
+    "line": 14,
+    "prefix": "/wiki",
+    "path": "/{channel_id}/pages",
+    "methods": "GET/POST",
+    "handlers": "list_pages, create_page",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/wiki.rs",
+    "line": 18,
+    "prefix": "/wiki",
+    "path": "/{channel_id}/pages/{page_id}",
+    "methods": "GET/PUT/DELETE",
+    "handlers": "get_page, update_page, delete_page",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/wiki.rs",
+    "line": 24,
+    "prefix": "/wiki",
+    "path": "/{channel_id}/pages/{page_id}/revisions",
+    "methods": "GET",
+    "handlers": "list_revisions",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/wiki.rs",
+    "line": 28,
+    "prefix": "/wiki",
+    "path": "/{channel_id}/pages/{page_id}/revisions/{revision_id}",
+    "methods": "GET",
+    "handlers": "get_revision",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/gallery.rs",
+    "line": 36,
+    "prefix": "/gallery",
+    "path": "/{channel_id}/works",
+    "methods": "GET/POST",
+    "handlers": "list_works, upload_work",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/gallery.rs",
+    "line": 40,
+    "prefix": "/gallery",
+    "path": "/{channel_id}/works/{work_id}",
+    "methods": "GET/PUT/DELETE",
+    "handlers": "get_work, edit_work, delete_work",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/gallery.rs",
+    "line": 46,
+    "prefix": "/gallery",
+    "path": "/{channel_id}/works/{work_id}/feedback",
+    "methods": "GET/POST",
+    "handlers": "list_feedback, add_feedback",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/gallery.rs",
+    "line": 50,
+    "prefix": "/gallery",
+    "path": "/{channel_id}/works/{work_id}/feedback/{feedback_id}",
+    "methods": "DELETE",
+    "handlers": "delete_feedback",
+    "matrix_guard": "AuthUser bearer, channel_access module"
+   }
+  ]
+ },
+ {
+  "id": "friends-privacy-community-lan",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/friends.rs",
+    "line": 24,
+    "prefix": "/friends",
+    "path": "/",
+    "methods": "GET",
+    "handlers": "list",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/friends.rs",
+    "line": 25,
+    "prefix": "/friends",
+    "path": "/requests",
+    "methods": "POST",
+    "handlers": "request",
+    "matrix_guard": "AuthUser bearer, membership gate, gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/friends.rs",
+    "line": 26,
+    "prefix": "/friends",
+    "path": "/requests/{id}/accept",
+    "methods": "POST",
+    "handlers": "accept",
+    "matrix_guard": "AuthUser bearer, membership gate, gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/friends.rs",
+    "line": 27,
+    "prefix": "/friends",
+    "path": "/requests/{id}",
+    "methods": "DELETE",
+    "handlers": "cancel_or_decline",
+    "matrix_guard": "AuthUser bearer, membership gate, gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/friends.rs",
+    "line": 28,
+    "prefix": "/friends",
+    "path": "/{user_id}",
+    "methods": "DELETE",
+    "handlers": "remove",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/privacy.rs",
+    "line": 56,
+    "prefix": "/privacy",
+    "path": "/",
+    "methods": "GET",
+    "handlers": "summary",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/privacy.rs",
+    "line": 57,
+    "prefix": "/privacy",
+    "path": "/channels/{channel_id}",
+    "methods": "GET",
+    "handlers": "channel_summary",
+    "matrix_guard": "AuthUser bearer, channel policy, channel_access module"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/community.rs",
+    "line": 16,
+    "prefix": "/community",
+    "path": "/roster",
+    "methods": "GET/PUT",
+    "handlers": "get_roster, put_roster",
+    "matrix_guard": "AuthUser bearer, membership gate, gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/lan.rs",
+    "line": 78,
+    "prefix": "/lan",
+    "path": "/discover",
+    "methods": "GET",
+    "handlers": "get_lan_discover",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/lan.rs",
+    "line": 79,
+    "prefix": "/lan",
+    "path": "/route",
+    "methods": "GET",
+    "handlers": "get_lan_route",
+    "matrix_guard": "AuthUser bearer"
+   }
+  ]
+ },
+ {
+  "id": "push-messages",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/push.rs",
+    "line": 52,
+    "prefix": "/push",
+    "path": "/vapid-public-key",
+    "methods": "GET",
+    "handlers": "get_vapid_public_key",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/push.rs",
+    "line": 53,
+    "prefix": "/push",
+    "path": "/subscribe",
+    "methods": "POST/DELETE",
+    "handlers": "subscribe, unsubscribe",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/push.rs",
+    "line": 54,
+    "prefix": "/push",
+    "path": "/preferences",
+    "methods": "GET/PUT",
+    "handlers": "get_preferences, put_preferences",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/push.rs",
+    "line": 55,
+    "prefix": "/push",
+    "path": "/channels",
+    "methods": "GET/PUT",
+    "handlers": "get_push_channels, put_push_channels",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/push.rs",
+    "line": 59,
+    "prefix": "/push",
+    "path": "/test",
+    "methods": "POST",
+    "handlers": "test_push",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/messages.rs",
+    "line": 53,
+    "prefix": "/messages",
+    "path": "/{channel_id}",
+    "methods": "GET",
+    "handlers": "get_messages",
+    "matrix_guard": "AuthUser bearer, channel policy, channel_access module, membership gate, gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/messages.rs",
+    "line": 54,
+    "prefix": "/messages",
+    "path": "/",
+    "methods": "POST",
+    "handlers": "send_message",
+    "matrix_guard": "AuthUser bearer, channel policy, channel_access module, owner, gate"
+   }
+  ]
+ },
+ {
+  "id": "upload-and-root-routes",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/upload.rs",
+    "line": 69,
+    "prefix": "/upload",
+    "path": "/resumable/init",
+    "methods": "POST",
+    "handlers": "init_upload",
+    "matrix_guard": "AuthUser bearer, channel_access module, gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/upload.rs",
+    "line": 70,
+    "prefix": "/upload",
+    "path": "/resumable/chunk",
+    "methods": "PUT",
+    "handlers": "upload_chunk",
+    "matrix_guard": "gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/upload.rs",
+    "line": 74,
+    "prefix": "/upload",
+    "path": "/resumable/complete",
+    "methods": "POST",
+    "handlers": "complete_upload",
+    "matrix_guard": "AuthUser bearer, channel_access module, gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/upload.rs",
+    "line": 75,
+    "prefix": "/upload",
+    "path": "/group-avatar",
+    "methods": "POST",
+    "handlers": "upload_group_avatar",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/upload.rs",
+    "line": 76,
+    "prefix": "/upload",
+    "path": "/",
+    "methods": "POST",
+    "handlers": "upload_simple",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/app_router.rs",
+    "line": 1010,
+    "prefix": "(root/helper/test)",
+    "path": "/health",
+    "methods": "GET",
+    "handlers": "health_check",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/app_router.rs",
+    "line": 1012,
+    "prefix": "(root/helper/test)",
+    "path": "/livez",
+    "methods": "GET",
+    "handlers": "liveness_check",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/app_router.rs",
+    "line": 1014,
+    "prefix": "(root/helper/test)",
+    "path": "/readyz",
+    "methods": "GET",
+    "handlers": "readiness_check",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/app_router.rs",
+    "line": 1017,
+    "prefix": "(root/helper/test)",
+    "path": "/metrics",
+    "methods": "GET",
+    "handlers": "metrics_handler",
+    "matrix_guard": "admin_auth (legacy admin extractor)"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/app_router.rs",
+    "line": 1037,
+    "prefix": "(root/helper/test)",
+    "path": "/uploads/{filename}",
+    "methods": "GET/HEAD",
+    "handlers": "serve_upload, head_upload",
+    "matrix_guard": "AuthUser bearer"
+   }
+  ]
+ },
+ {
+  "id": "blobs-sync-service-access",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/blobs.rs",
+    "line": 57,
+    "prefix": "/blobs",
+    "path": "/upload",
+    "methods": "POST",
+    "handlers": "upload_blob",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/blobs.rs",
+    "line": 58,
+    "prefix": "/blobs",
+    "path": "/",
+    "methods": "GET",
+    "handlers": "list_blobs",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/blobs.rs",
+    "line": 59,
+    "prefix": "/blobs",
+    "path": "/{hash}",
+    "methods": "GET",
+    "handlers": "download_blob",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/blobs.rs",
+    "line": 60,
+    "prefix": "/blobs",
+    "path": "/{hash}/meta",
+    "methods": "GET",
+    "handlers": "blob_meta",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/sync.rs",
+    "line": 155,
+    "prefix": "/sync",
+    "path": "/pull",
+    "methods": "POST",
+    "handlers": "handle_pull",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/sync.rs",
+    "line": 156,
+    "prefix": "/sync",
+    "path": "/push",
+    "methods": "POST",
+    "handlers": "handle_push",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/sync.rs",
+    "line": 157,
+    "prefix": "/sync",
+    "path": "/status",
+    "methods": "GET",
+    "handlers": "handle_status",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/service_access.rs",
+    "line": 434,
+    "prefix": "(nested)",
+    "path": "/admin/service-access",
+    "methods": "GET/PUT",
+    "handlers": "admin_get, admin_save",
+    "matrix_guard": "membership gate, gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/service_access.rs",
+    "line": 435,
+    "prefix": "(nested)",
+    "path": "/services",
+    "methods": "GET",
+    "handlers": "list",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/service_access.rs",
+    "line": 436,
+    "prefix": "(nested)",
+    "path": "/services/{id}/connect",
+    "methods": "GET",
+    "handlers": "connect",
+    "matrix_guard": "AuthUser bearer, membership gate, gate"
+   }
+  ]
+ },
+ {
+  "id": "whiteboard",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/whiteboard.rs",
+    "line": 64,
+    "prefix": "/whiteboard",
+    "path": "/boards/{board_id}/images",
+    "methods": "POST",
+    "handlers": "upload_whiteboard_image",
+    "matrix_guard": "AuthUser bearer, channel policy, channel_access module, gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/whiteboard.rs",
+    "line": 65,
+    "prefix": "/whiteboard",
+    "path": "/boards/{board_id}/fonts",
+    "methods": "GET/POST",
+    "handlers": "list_whiteboard_fonts, upload_whiteboard_font",
+    "matrix_guard": "AuthUser bearer, channel policy, membership gate, gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/whiteboard.rs",
+    "line": 69,
+    "prefix": "/whiteboard",
+    "path": "/boards/{board_id}/files/{file_id}",
+    "methods": "GET",
+    "handlers": "serve_whiteboard_file",
+    "matrix_guard": "AuthUser bearer, channel policy, membership gate, gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/api/whiteboard.rs",
+    "line": 73,
+    "prefix": "/whiteboard",
+    "path": "/boards/{board_id}/document",
+    "methods": "GET/PUT",
+    "handlers": "get_board_document, put_board_document",
+    "matrix_guard": "AuthUser bearer, channel policy, membership gate, gate"
+   }
+  ]
+ },
+ {
+  "id": "checkpoint-jobs",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/checkpoint_jobs.rs",
+    "line": 1011,
+    "prefix": "(root/helper/test)",
+    "path": "/api/operator/checkpoints",
+    "methods": "GET/POST",
+    "handlers": "status, start",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/checkpoint_jobs.rs",
+    "line": 1012,
+    "prefix": "(root/helper/test)",
+    "path": "/api/operator/checkpoints/",
+    "methods": "GET/POST",
+    "handlers": "status, start",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/checkpoint_jobs.rs",
+    "line": 1013,
+    "prefix": "(root/helper/test)",
+    "path": "/api/operator/checkpoints/peer-verifications",
+    "methods": "GET/POST",
+    "handlers": "peer_verification_status, start_peer_verification",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/checkpoint_jobs.rs",
+    "line": 1014,
+    "prefix": "(root/helper/test)",
+    "path": "/api/operator/checkpoints/publications",
+    "methods": "GET/POST",
+    "handlers": "publication_status, start_publication",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/checkpoint_jobs.rs",
+    "line": 1015,
+    "prefix": "(root/helper/test)",
+    "path": "/api/operator/checkpoints/{id}/source-context",
+    "methods": "GET",
+    "handlers": "source_context",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   }
+  ]
+ },
+ {
+  "id": "helper-fixtures",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/helper_api.rs",
+    "line": 53,
+    "prefix": "(root/helper/test)",
+    "path": "/health",
+    "methods": "GET",
+    "handlers": "health_check",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/helper_api.rs",
+    "line": 54,
+    "prefix": "(root/helper/test)",
+    "path": "/verify-token",
+    "methods": "GET",
+    "handlers": "verify_token_handler",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/helper_client.rs",
+    "line": 733,
+    "prefix": "(root/helper/test)",
+    "path": "/credential-sink",
+    "methods": "POST",
+    "handlers": "(inline closure)",
+    "matrix_guard": "inline closure \u2014 REVIEW (usually a test/router fixture)"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/helper_client.rs",
+    "line": 744,
+    "prefix": "(root/helper/test)",
+    "path": "/join",
+    "methods": "POST",
+    "handlers": "(inline closure)",
+    "matrix_guard": "inline closure \u2014 REVIEW (usually a test/router fixture)"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/bot_delivery.rs",
+    "line": 233,
+    "prefix": "(root/helper/test)",
+    "path": "/",
+    "methods": "POST",
+    "handlers": "fake_webhook_handler",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/rate_limit.rs",
+    "line": 267,
+    "prefix": "(root/helper/test)",
+    "path": "/channels/{channel}/messages/{id}",
+    "methods": "GET",
+    "handlers": "(inline closure)",
+    "matrix_guard": "inline closure \u2014 REVIEW (usually a test/router fixture)"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/rate_limit.rs",
+    "line": 268,
+    "prefix": "(root/helper/test)",
+    "path": "/users/{id}",
+    "methods": "GET",
+    "handlers": "(inline closure)",
+    "matrix_guard": "inline closure \u2014 REVIEW (usually a test/router fixture)"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/rate_limit.rs",
+    "line": 270,
+    "prefix": "(root/helper/test)",
+    "path": "/uploads/{filename}",
+    "methods": "GET",
+    "handlers": "(inline closure)",
+    "matrix_guard": "inline closure \u2014 REVIEW (usually a test/router fixture)"
+   }
+  ]
+ },
+ {
+  "id": "bins",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/bin/wabi-db-replica-dev.rs",
+    "line": 235,
+    "prefix": "(root/helper/test)",
+    "path": "/livez",
+    "methods": "GET",
+    "handlers": "(inline closure)",
+    "matrix_guard": "inline closure \u2014 REVIEW (usually a test/router fixture)"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/bin/wabi-db-replica-dev.rs",
+    "line": 236,
+    "prefix": "(root/helper/test)",
+    "path": "/api/v1/sync/status",
+    "methods": "GET",
+    "handlers": "status",
+    "matrix_guard": "AuthUser bearer"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/bin/wabi-db-replica-dev.rs",
+    "line": 237,
+    "prefix": "(root/helper/test)",
+    "path": "/api/v1/sync/push",
+    "methods": "POST",
+    "handlers": "push",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/bin/wabi-db-replica-dev.rs",
+    "line": 244,
+    "prefix": "(root/helper/test)",
+    "path": "/api/v1/sync/assets/missing",
+    "methods": "GET",
+    "handlers": "missing_assets",
+    "matrix_guard": "gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/bin/wabi-db-replica-dev.rs",
+    "line": 245,
+    "prefix": "(root/helper/test)",
+    "path": "/api/v1/sync/assets/{filename}",
+    "methods": "PUT",
+    "handlers": "put_asset",
+    "matrix_guard": "gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/bin/wabi-db-replica-dev.rs",
+    "line": 249,
+    "prefix": "(root/helper/test)",
+    "path": "/api/v1/sync/sidecars",
+    "methods": "GET",
+    "handlers": "sidecar_inventory",
+    "matrix_guard": "gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/bin/wabi-db-replica-dev.rs",
+    "line": 250,
+    "prefix": "(root/helper/test)",
+    "path": "/api/v1/sync/sidecars/{name}",
+    "methods": "PUT/DELETE",
+    "handlers": "put_sidecar, delete_sidecar",
+    "matrix_guard": "gate"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/bin/wabi-instance-inbox.rs",
+    "line": 227,
+    "prefix": "(root/helper/test)",
+    "path": "/healthz",
+    "methods": "GET",
+    "handlers": "(inline closure)",
+    "matrix_guard": "inline closure \u2014 REVIEW (usually a test/router fixture)"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/bin/wabi-instance-inbox.rs",
+    "line": 228,
+    "prefix": "(root/helper/test)",
+    "path": "/archives/{id}",
+    "methods": "GET/PUT",
+    "handlers": "receive_archive, download_archive",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   }
+  ]
+ },
+ {
+  "id": "anchor",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/anchor.rs",
+    "line": 203,
+    "prefix": "(root/helper/test)",
+    "path": "/health",
+    "methods": "GET",
+    "handlers": "anchor_health",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/anchor.rs",
+    "line": 770,
+    "prefix": "(root/helper/test)",
+    "path": "/uploads/art.bin",
+    "methods": "ANY",
+    "handlers": "cacheable_asset",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/anchor.rs",
+    "line": 1131,
+    "prefix": "(root/helper/test)",
+    "path": "/api/users/{id}",
+    "methods": "GET",
+    "handlers": "(inline closure)",
+    "matrix_guard": "inline closure \u2014 REVIEW (usually a test/router fixture)"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/anchor.rs",
+    "line": 1291,
+    "prefix": "(root/helper/test)",
+    "path": "/redirect",
+    "methods": "GET",
+    "handlers": "(inline closure)",
+    "matrix_guard": "inline closure \u2014 REVIEW (usually a test/router fixture)"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/anchor.rs",
+    "line": 1327,
+    "prefix": "(root/helper/test)",
+    "path": "/stream",
+    "methods": "GET",
+    "handlers": "(inline closure)",
+    "matrix_guard": "inline closure \u2014 REVIEW (usually a test/router fixture)"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/anchor.rs",
+    "line": 1380,
+    "prefix": "(root/helper/test)",
+    "path": "/upload",
+    "methods": "POST",
+    "handlers": "(inline closure)",
+    "matrix_guard": "inline closure \u2014 REVIEW (usually a test/router fixture)"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/anchor.rs",
+    "line": 1466,
+    "prefix": "(root/helper/test)",
+    "path": "/socket.io/",
+    "methods": "GET",
+    "handlers": "echo",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/anchor.rs",
+    "line": 1520,
+    "prefix": "(root/helper/test)",
+    "path": "/socket.io/",
+    "methods": "GET",
+    "handlers": "close_with_reason",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/anchor.rs",
+    "line": 1550,
+    "prefix": "(root/helper/test)",
+    "path": "/socket.io/",
+    "methods": "GET",
+    "handlers": "(inline closure)",
+    "matrix_guard": "inline closure \u2014 REVIEW (usually a test/router fixture)"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/anchor.rs",
+    "line": 1597,
+    "prefix": "(root/helper/test)",
+    "path": "/socket.io/",
+    "methods": "GET",
+    "handlers": "(inline closure)",
+    "matrix_guard": "inline closure \u2014 REVIEW (usually a test/router fixture)"
+   }
+  ]
+ },
+ {
+  "id": "ws-roots",
+  "kind": "http",
+  "entries": [
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/socket.rs",
+    "line": 19,
+    "prefix": "(root/helper/test)",
+    "path": "/",
+    "methods": "ANY",
+    "handlers": "socket_handler",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   },
+   {
+    "kind": "http",
+    "file": "core/crates/wabi-server/src/websocket.rs",
+    "line": 61,
+    "prefix": "(root/helper/test)",
+    "path": "/",
+    "methods": "GET",
+    "handlers": "ws_handler",
+    "matrix_guard": "no handler-level token \u2014 REVIEW"
+   }
+  ]
+ },
+ {
+  "id": "sio-presence-inline",
+  "kind": "socket",
+  "entries": [
+   {
+    "kind": "socket",
+    "event": "join",
+    "handlers": "on_join",
+    "wiring_line": "wiring.rs:44",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "channel_access module, socket identity, authentication helper, gate",
+    "handler_file": "core/crates/wabi-server/src/socketio/presence.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "update-profile",
+    "handlers": "on_update_profile",
+    "wiring_line": "wiring.rs:52",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "socket identity",
+    "handler_file": "core/crates/wabi-server/src/socketio/presence.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "n",
+    "handlers": "on_update_profile",
+    "wiring_line": "wiring.rs:61",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "socket identity",
+    "handler_file": "core/crates/wabi-server/src/socketio/presence.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "set-presence",
+    "handlers": "on_set_presence",
+    "wiring_line": "wiring.rs:72",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "socket identity",
+    "handler_file": "core/crates/wabi-server/src/socketio/presence.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "join-channel",
+    "handlers": "on_join_channel",
+    "wiring_line": "wiring.rs:84",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "channel policy, DM policy, channel_access module, socket identity, authentication helper, role, gate",
+    "handler_file": "core/crates/wabi-server/src/socketio/presence.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "rejoin",
+    "handlers": "(inline)",
+    "wiring_line": "wiring.rs:80",
+    "outer_guard": "REVIEW: no scoped wrapper",
+    "matrix_guard": "router-level only",
+    "handler_file": "INLINE(wiring.rs)"
+   },
+   {
+    "kind": "socket",
+    "event": "wabidb-ping",
+    "handlers": "(inline)",
+    "wiring_line": "wiring.rs:367",
+    "outer_guard": "REVIEW: no scoped wrapper",
+    "matrix_guard": "router-level only",
+    "handler_file": "INLINE(wiring.rs)"
+   },
+   {
+    "kind": "socket",
+    "event": "call-answer-sdp",
+    "handlers": "(inline)",
+    "wiring_line": "wiring.rs:384",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "router-level only",
+    "handler_file": "INLINE(wiring.rs)"
+   },
+   {
+    "kind": "socket",
+    "event": "call-ice-candidate",
+    "handlers": "(inline)",
+    "wiring_line": "wiring.rs:408",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "router-level only",
+    "handler_file": "INLINE(wiring.rs)"
+   }
+  ]
+ },
+ {
+  "id": "sio-messages",
+  "kind": "socket",
+  "entries": [
+   {
+    "kind": "socket",
+    "event": "message",
+    "handlers": "on_message",
+    "wiring_line": "wiring.rs:92",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "channel policy, DM policy, channel_access module, socket identity, owner, gate",
+    "handler_file": "core/crates/wabi-server/src/socketio/messages.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "load-history",
+    "handlers": "on_load_history",
+    "wiring_line": "wiring.rs:100",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "channel policy, DM policy, socket identity",
+    "handler_file": "core/crates/wabi-server/src/socketio/messages.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "delete-message",
+    "handlers": "on_delete_message",
+    "wiring_line": "wiring.rs:108",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "channel policy",
+    "handler_file": "core/crates/wabi-server/src/socketio/messages.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "typing",
+    "handlers": "on_typing",
+    "wiring_line": "wiring.rs:116",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "channel policy",
+    "handler_file": "core/crates/wabi-server/src/socketio/messages.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "clear-channel-messages",
+    "handlers": "on_clear_channel_messages",
+    "wiring_line": "wiring.rs:124",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "channel policy, owner",
+    "handler_file": "core/crates/wabi-server/src/socketio/messages.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "retry-message",
+    "handlers": "on_retry_message",
+    "wiring_line": "wiring.rs:729",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "no handler-level token \u2014 REVIEW",
+    "handler_file": "core/crates/wabi-server/src/socketio/message_ops.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "mark-messages-as-read",
+    "handlers": "on_mark_messages_as_read",
+    "wiring_line": "wiring.rs:737",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "no handler-level token \u2014 REVIEW",
+    "handler_file": "core/crates/wabi-server/src/socketio/message_ops.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "mark-channel-as-read",
+    "handlers": "on_mark_channel_as_read",
+    "wiring_line": "wiring.rs:745",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "no handler-level token \u2014 REVIEW",
+    "handler_file": "core/crates/wabi-server/src/socketio/message_ops.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "sync-newer",
+    "handlers": "on_sync_newer",
+    "wiring_line": "wiring.rs:753",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "channel policy",
+    "handler_file": "core/crates/wabi-server/src/socketio/message_ops.rs"
+   }
+  ]
+ },
+ {
+  "id": "sio-channel-ops",
+  "kind": "socket",
+  "entries": [
+   {
+    "kind": "socket",
+    "event": "create-thread",
+    "handlers": "on_create_thread",
+    "wiring_line": "wiring.rs:697",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "channel policy, channel_access module",
+    "handler_file": "core/crates/wabi-server/src/socketio/channel_ops.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "pin-channel",
+    "handlers": "on_pin_channel",
+    "wiring_line": "wiring.rs:705",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "channel policy",
+    "handler_file": "core/crates/wabi-server/src/socketio/channel_ops.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "unpin-channel",
+    "handlers": "on_unpin_channel",
+    "wiring_line": "wiring.rs:713",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "channel policy",
+    "handler_file": "core/crates/wabi-server/src/socketio/channel_ops.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "reorder-channels",
+    "handlers": "on_reorder_channels",
+    "wiring_line": "wiring.rs:721",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "channel_access module, socket identity, gate",
+    "handler_file": "core/crates/wabi-server/src/socketio/channel_ops.rs"
+   }
+  ]
+ },
+ {
+  "id": "sio-voice-channels",
+  "kind": "socket",
+  "entries": [
+   {
+    "kind": "socket",
+    "event": "voice-channel-join",
+    "handlers": "on_voice_channel_join",
+    "wiring_line": "wiring.rs:132",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "channel_access module, gate",
+    "handler_file": "core/crates/wabi-server/src/socketio/voice_channels.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "voice-channel-subscribe",
+    "handlers": "on_voice_channel_subscribe",
+    "wiring_line": "wiring.rs:140",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "channel_access module, gate",
+    "handler_file": "core/crates/wabi-server/src/socketio/voice_channels.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "voice-channel-unsubscribe",
+    "handlers": "on_voice_channel_unsubscribe",
+    "wiring_line": "wiring.rs:148",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "channel_access module, socket identity, gate",
+    "handler_file": "core/crates/wabi-server/src/socketio/voice_channels.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "voice-channel-leave",
+    "handlers": "on_voice_channel_leave",
+    "wiring_line": "wiring.rs:156",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "channel_access module, socket identity, gate",
+    "handler_file": "core/crates/wabi-server/src/socketio/voice_channels.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "voice-channel-kick",
+    "handlers": "on_voice_channel_kick",
+    "wiring_line": "wiring.rs:164",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "channel_access module, gate",
+    "handler_file": "core/crates/wabi-server/src/socketio/voice_channels.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "set-voice-transmit-mode",
+    "handlers": "on_set_voice_transmit_mode",
+    "wiring_line": "wiring.rs:172",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "socket identity",
+    "handler_file": "core/crates/wabi-server/src/socketio/voice_channels.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "voice-self-state",
+    "handlers": "on_voice_self_state",
+    "wiring_line": "wiring.rs:180",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "socket identity",
+    "handler_file": "core/crates/wabi-server/src/socketio/voice_channels.rs"
+   }
+  ]
+ },
+ {
+  "id": "sio-voice-moderation-breakout",
+  "kind": "socket",
+  "entries": [
+   {
+    "kind": "socket",
+    "event": "voice-mute",
+    "handlers": "on_voice_mute",
+    "wiring_line": "wiring.rs:284",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "no handler-level token \u2014 REVIEW",
+    "handler_file": "core/crates/wabi-server/src/socketio/voice_moderation.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "voice-unmute",
+    "handlers": "on_voice_unmute",
+    "wiring_line": "wiring.rs:292",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "no handler-level token \u2014 REVIEW",
+    "handler_file": "core/crates/wabi-server/src/socketio/voice_moderation.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "voice-deafen",
+    "handlers": "on_voice_deafen",
+    "wiring_line": "wiring.rs:300",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "no handler-level token \u2014 REVIEW",
+    "handler_file": "core/crates/wabi-server/src/socketio/voice_moderation.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "voice-undeafen",
+    "handlers": "on_voice_undeafen",
+    "wiring_line": "wiring.rs:308",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "no handler-level token \u2014 REVIEW",
+    "handler_file": "core/crates/wabi-server/src/socketio/voice_moderation.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "create-breakout-rooms",
+    "handlers": "on_create_breakout_rooms",
+    "wiring_line": "wiring.rs:761",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "gate",
+    "handler_file": "core/crates/wabi-server/src/socketio/breakout_ops.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "close-breakout-rooms",
+    "handlers": "on_close_breakout_rooms",
+    "wiring_line": "wiring.rs:769",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "channel policy",
+    "handler_file": "core/crates/wabi-server/src/socketio/breakout_ops.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "move-user-to-breakout",
+    "handlers": "on_move_user_to_breakout",
+    "wiring_line": "wiring.rs:777",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "no handler-level token \u2014 REVIEW",
+    "handler_file": "core/crates/wabi-server/src/socketio/breakout_ops.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "move-user-to-voice-channel",
+    "handlers": "on_move_user_to_voice_channel",
+    "wiring_line": "wiring.rs:785",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "no handler-level token \u2014 REVIEW",
+    "handler_file": "core/crates/wabi-server/src/socketio/breakout_ops.rs"
+   }
+  ]
+ },
+ {
+  "id": "sio-calls",
+  "kind": "socket",
+  "entries": [
+   {
+    "kind": "socket",
+    "event": "call-initiate",
+    "handlers": "on_call_initiate",
+    "wiring_line": "wiring.rs:188",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "socket identity",
+    "handler_file": "core/crates/wabi-server/src/socketio/direct_calls.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "call-answer",
+    "handlers": "on_call_answer",
+    "wiring_line": "wiring.rs:196",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "socket identity",
+    "handler_file": "core/crates/wabi-server/src/socketio/direct_calls.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "call-reject",
+    "handlers": "on_call_reject",
+    "wiring_line": "wiring.rs:204",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "socket identity",
+    "handler_file": "core/crates/wabi-server/src/socketio/direct_calls.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "call-cancel",
+    "handlers": "on_call_cancel",
+    "wiring_line": "wiring.rs:212",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "socket identity",
+    "handler_file": "core/crates/wabi-server/src/socketio/direct_calls.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "call-end",
+    "handlers": "on_call_end",
+    "wiring_line": "wiring.rs:220",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "socket identity",
+    "handler_file": "core/crates/wabi-server/src/socketio/direct_calls.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "call-route-change",
+    "handlers": "on_call_route_change",
+    "wiring_line": "wiring.rs:228",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "socket identity",
+    "handler_file": "core/crates/wabi-server/src/socketio/direct_calls.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "group-call-leave",
+    "handlers": "on_group_call_leave",
+    "wiring_line": "wiring.rs:236",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "socket identity",
+    "handler_file": "core/crates/wabi-server/src/socketio/group_calls.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "group-call-stop-ringing",
+    "handlers": "on_group_call_stop_ringing",
+    "wiring_line": "wiring.rs:244",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "socket identity",
+    "handler_file": "core/crates/wabi-server/src/socketio/group_calls.rs"
+   }
+  ]
+ },
+ {
+  "id": "sio-groups",
+  "kind": "socket",
+  "entries": [
+   {
+    "kind": "socket",
+    "event": "create-group",
+    "handlers": "on_create_group",
+    "wiring_line": "wiring.rs:260",
+    "outer_guard": "scoped_socket_event",
+    "matrix_guard": "membership gate, gate",
+    "handler_file": "core/crates/wabi-server/src/socketio/group_membership.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "kick-group-member",
+    "handlers": "on_kick_group_member",
+    "wiring_line": "wiring.rs:316",
+    "outer_guard": "scoped_socket_event",
+    "matrix_guard": "no handler-level token \u2014 REVIEW",
+    "handler_file": "core/crates/wabi-server/src/socketio/group_members_messages.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "leave-group",
+    "handlers": "on_leave_group",
+    "wiring_line": "wiring.rs:324",
+    "outer_guard": "scoped_socket_event",
+    "matrix_guard": "no handler-level token \u2014 REVIEW",
+    "handler_file": "core/crates/wabi-server/src/socketio/group_members_messages.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "add-group-member",
+    "handlers": "on_add_group_member",
+    "wiring_line": "wiring.rs:332",
+    "outer_guard": "scoped_socket_event",
+    "matrix_guard": "no handler-level token \u2014 REVIEW",
+    "handler_file": "core/crates/wabi-server/src/socketio/group_members_messages.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "update-group-avatar",
+    "handlers": "on_update_group_avatar",
+    "wiring_line": "wiring.rs:340",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "no handler-level token \u2014 REVIEW",
+    "handler_file": "core/crates/wabi-server/src/socketio/group_members_messages.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "edit-message",
+    "handlers": "on_edit_message",
+    "wiring_line": "wiring.rs:348",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "channel policy, channel_access module",
+    "handler_file": "core/crates/wabi-server/src/socketio/group_members_messages.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "toggle-pin-message",
+    "handlers": "on_toggle_pin",
+    "wiring_line": "wiring.rs:356",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "channel policy, owner",
+    "handler_file": "core/crates/wabi-server/src/socketio/group_members_messages.rs"
+   }
+  ]
+ },
+ {
+  "id": "sio-dm-moderation-badges",
+  "kind": "socket",
+  "entries": [
+   {
+    "kind": "socket",
+    "event": "create-dm",
+    "handlers": "on_create_dm",
+    "wiring_line": "wiring.rs:252",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "socket identity",
+    "handler_file": "core/crates/wabi-server/src/socketio/dm_moderation.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "delete-dm",
+    "handlers": "on_delete_dm",
+    "wiring_line": "wiring.rs:268",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "channel policy",
+    "handler_file": "core/crates/wabi-server/src/socketio/dm_moderation.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "ban-user",
+    "handlers": "on_ban_user",
+    "wiring_line": "wiring.rs:276",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "socket identity",
+    "handler_file": "core/crates/wabi-server/src/socketio/dm_moderation.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "get-badge-catalog",
+    "handlers": "handle_get_badge_catalog",
+    "wiring_line": "wiring.rs:565",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "socket identity",
+    "handler_file": "core/crates/wabi-server/src/socketio/badges_ops.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "assign-badge",
+    "handlers": "handle_assign_badge",
+    "wiring_line": "wiring.rs:573",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "socket identity",
+    "handler_file": "core/crates/wabi-server/src/socketio/badges_ops.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "remove-badge",
+    "handlers": "handle_remove_badge",
+    "wiring_line": "wiring.rs:581",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "socket identity",
+    "handler_file": "core/crates/wabi-server/src/socketio/badges_ops.rs"
+   }
+  ]
+ },
+ {
+  "id": "sio-media-reactions-signaling-1",
+  "kind": "socket",
+  "entries": [
+   {
+    "kind": "socket",
+    "event": "call-offer",
+    "handlers": "on_call_offer",
+    "wiring_line": "wiring.rs:376",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "no handler-level token \u2014 REVIEW",
+    "handler_file": "core/crates/wabi-server/src/socketio/media_reactions_signaling.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "add-emoji-reaction",
+    "handlers": "on_add_emoji_reaction",
+    "wiring_line": "wiring.rs:448",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "channel policy",
+    "handler_file": "core/crates/wabi-server/src/socketio/media_reactions_signaling.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "remove-emoji-reaction",
+    "handlers": "on_remove_emoji_reaction",
+    "wiring_line": "wiring.rs:463",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "channel policy",
+    "handler_file": "core/crates/wabi-server/src/socketio/media_reactions_signaling.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "join-wabidb-call",
+    "handlers": "on_join_wabidb_call",
+    "wiring_line": "wiring.rs:605",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "channel policy, channel_access module, socket identity",
+    "handler_file": "core/crates/wabi-server/src/socketio/media_reactions_signaling.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "wabidb-media",
+    "handlers": "on_wabidb_media",
+    "wiring_line": "wiring.rs:615",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "authentication helper",
+    "handler_file": "core/crates/wabi-server/src/socketio/media_reactions_signaling.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "start-screen-share",
+    "handlers": "on_start_screen_share",
+    "wiring_line": "wiring.rs:623",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "no handler-level token \u2014 REVIEW",
+    "handler_file": "core/crates/wabi-server/src/socketio/media_reactions_signaling.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "stop-screen-share",
+    "handlers": "on_stop_screen_share",
+    "wiring_line": "wiring.rs:631",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "no handler-level token \u2014 REVIEW",
+    "handler_file": "core/crates/wabi-server/src/socketio/media_reactions_signaling.rs"
+   }
+  ]
+ },
+ {
+  "id": "sio-media-reactions-signaling-2",
+  "kind": "socket",
+  "entries": [
+   {
+    "kind": "socket",
+    "event": "call-recording-set-active",
+    "handlers": "on_call_recording_set_active",
+    "wiring_line": "wiring.rs:641",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "no handler-level token \u2014 REVIEW",
+    "handler_file": "core/crates/wabi-server/src/socketio/media_reactions_signaling.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "webrtc-offer",
+    "handlers": "on_webrtc_offer",
+    "wiring_line": "wiring.rs:649",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "no handler-level token \u2014 REVIEW",
+    "handler_file": "core/crates/wabi-server/src/socketio/media_reactions_signaling.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "webrtc-answer",
+    "handlers": "on_webrtc_answer",
+    "wiring_line": "wiring.rs:657",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "no handler-level token \u2014 REVIEW",
+    "handler_file": "core/crates/wabi-server/src/socketio/media_reactions_signaling.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "webrtc-ice-candidate",
+    "handlers": "on_webrtc_ice_candidate",
+    "wiring_line": "wiring.rs:665",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "no handler-level token \u2014 REVIEW",
+    "handler_file": "core/crates/wabi-server/src/socketio/media_reactions_signaling.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "p2p-offer",
+    "handlers": "on_p2p_offer",
+    "wiring_line": "wiring.rs:673",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "no handler-level token \u2014 REVIEW",
+    "handler_file": "core/crates/wabi-server/src/socketio/media_reactions_signaling.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "p2p-answer",
+    "handlers": "on_p2p_answer",
+    "wiring_line": "wiring.rs:681",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "no handler-level token \u2014 REVIEW",
+    "handler_file": "core/crates/wabi-server/src/socketio/media_reactions_signaling.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "p2p-ice-candidate",
+    "handlers": "on_p2p_ice_candidate",
+    "wiring_line": "wiring.rs:689",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "no handler-level token \u2014 REVIEW",
+    "handler_file": "core/crates/wabi-server/src/socketio/media_reactions_signaling.rs"
+   }
+  ]
+ },
+ {
+  "id": "sio-wiring-handlers-1",
+  "kind": "socket",
+  "entries": [
+   {
+    "kind": "socket",
+    "event": "get-emojis",
+    "handlers": "handle_get_emojis",
+    "wiring_line": "wiring.rs:432",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "socket identity",
+    "handler_file": "core/crates/wabi-server/src/socketio/wiring_handlers.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "delete-emoji",
+    "handlers": "handle_delete_emoji",
+    "wiring_line": "wiring.rs:440",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "socket identity",
+    "handler_file": "core/crates/wabi-server/src/socketio/wiring_handlers.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "get-role-definitions",
+    "handlers": "handle_get_role_definitions",
+    "wiring_line": "wiring.rs:478",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "socket identity",
+    "handler_file": "core/crates/wabi-server/src/socketio/wiring_handlers.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "assign-role",
+    "handlers": "handle_assign_role",
+    "wiring_line": "wiring.rs:486",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "channel_access module, socket identity, owner, gate",
+    "handler_file": "core/crates/wabi-server/src/socketio/wiring_handlers.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "admin-ban-user",
+    "handlers": "handle_admin_ban_user",
+    "wiring_line": "wiring.rs:496",
+    "outer_guard": "membership_gate.read_owned() + instance_operations::scoped",
+    "matrix_guard": "socket identity, owner, authentication helper",
+    "handler_file": "core/crates/wabi-server/src/socketio/wiring_handlers.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "admin-unban-user",
+    "handlers": "handle_admin_unban_user",
+    "wiring_line": "wiring.rs:506",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "socket identity",
+    "handler_file": "core/crates/wabi-server/src/socketio/wiring_handlers.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "toggle-reception",
+    "handlers": "handle_toggle_reception",
+    "wiring_line": "wiring.rs:515",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "socket identity, owner",
+    "handler_file": "core/crates/wabi-server/src/socketio/wiring_handlers.rs"
+   }
+  ]
+ },
+ {
+  "id": "sio-wiring-handlers-2",
+  "kind": "socket",
+  "entries": [
+   {
+    "kind": "socket",
+    "event": "remove-role",
+    "handlers": "handle_remove_role",
+    "wiring_line": "wiring.rs:523",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "channel_access module, socket identity, owner, gate",
+    "handler_file": "core/crates/wabi-server/src/socketio/wiring_handlers.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "lore-roles-list",
+    "handlers": "handle_lore_roles_list",
+    "wiring_line": "wiring.rs:531",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "no handler-level token \u2014 REVIEW",
+    "handler_file": "core/crates/wabi-server/src/socketio/wiring_handlers.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "lore-roles-upsert",
+    "handlers": "handle_lore_roles_upsert",
+    "wiring_line": "wiring.rs:540",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "no handler-level token \u2014 REVIEW",
+    "handler_file": "core/crates/wabi-server/src/socketio/wiring_handlers.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "lore-roles-delete",
+    "handlers": "handle_lore_roles_delete",
+    "wiring_line": "wiring.rs:549",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "no handler-level token \u2014 REVIEW",
+    "handler_file": "core/crates/wabi-server/src/socketio/wiring_handlers.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "lore-roles-set-default",
+    "handlers": "handle_lore_roles_set_default",
+    "wiring_line": "wiring.rs:557",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "no handler-level token \u2014 REVIEW",
+    "handler_file": "core/crates/wabi-server/src/socketio/wiring_handlers.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "update-channel-settings",
+    "handlers": "handle_update_channel_settings",
+    "wiring_line": "wiring.rs:589",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "channel policy, gate",
+    "handler_file": "core/crates/wabi-server/src/socketio/wiring_handlers.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "set-role-display-name",
+    "handlers": "handle_set_role_display_name",
+    "wiring_line": "wiring.rs:597",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "no handler-level token \u2014 REVIEW",
+    "handler_file": "core/crates/wabi-server/src/socketio/wiring_handlers.rs"
+   }
+  ]
+ },
+ {
+  "id": "sio-whiteboard",
+  "kind": "socket",
+  "entries": [
+   {
+    "kind": "socket",
+    "event": "whiteboard:join",
+    "handlers": "on_whiteboard_join",
+    "wiring_line": "wiring.rs:793",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "socket identity, gate",
+    "handler_file": "core/crates/wabi-server/src/socketio/whiteboard_ops.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "whiteboard:leave",
+    "handlers": "on_whiteboard_leave",
+    "wiring_line": "wiring.rs:801",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "no handler-level token \u2014 REVIEW",
+    "handler_file": "core/crates/wabi-server/src/socketio/whiteboard_ops.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "whiteboard:snapshot",
+    "handlers": "on_whiteboard_snapshot",
+    "wiring_line": "wiring.rs:809",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "channel_access module, socket identity, gate",
+    "handler_file": "core/crates/wabi-server/src/socketio/whiteboard_ops.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "whiteboard:patch",
+    "handlers": "on_whiteboard_patch",
+    "wiring_line": "wiring.rs:817",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "channel_access module, socket identity, gate",
+    "handler_file": "core/crates/wabi-server/src/socketio/whiteboard_ops.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "whiteboard:cursor",
+    "handlers": "on_whiteboard_cursor",
+    "wiring_line": "wiring.rs:825",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "channel policy, socket identity, gate",
+    "handler_file": "core/crates/wabi-server/src/socketio/whiteboard_ops.rs"
+   }
+  ]
+ },
+ {
+  "id": "sio-game",
+  "kind": "socket",
+  "entries": [
+   {
+    "kind": "socket",
+    "event": "game:join",
+    "handlers": "on_game_join",
+    "wiring_line": "wiring.rs:834",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "channel policy, runtime add-on gate",
+    "handler_file": "core/crates/wabi-server/src/socketio/game_ops.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "game:leave",
+    "handlers": "on_game_leave",
+    "wiring_line": "wiring.rs:841",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "no resource guard by design: only removes the caller's own socket from a broadcast room; runtime add-on gate + bounded channelId applied. Refusing to leave on revoked access would keep a removed user subscribed (2026-11 audit F-08)",
+    "handler_file": "core/crates/wabi-server/src/socketio/game_ops.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "game:create",
+    "handlers": "on_game_create",
+    "wiring_line": "wiring.rs:848",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "channel policy, runtime add-on gate",
+    "handler_file": "core/crates/wabi-server/src/socketio/game_ops.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "game:claim",
+    "handlers": "on_game_claim",
+    "wiring_line": "wiring.rs:855",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "channel policy, runtime add-on gate",
+    "handler_file": "core/crates/wabi-server/src/socketio/game_ops.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "game:move",
+    "handlers": "on_game_move",
+    "wiring_line": "wiring.rs:862",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "channel policy, runtime add-on gate",
+    "handler_file": "core/crates/wabi-server/src/socketio/game_ops.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "game:pass",
+    "handlers": "on_game_pass",
+    "wiring_line": "wiring.rs:869",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "channel policy, runtime add-on gate",
+    "handler_file": "core/crates/wabi-server/src/socketio/game_ops.rs"
+   },
+   {
+    "kind": "socket",
+    "event": "game:resign",
+    "handlers": "on_game_resign",
+    "wiring_line": "wiring.rs:876",
+    "outer_guard": "scoped_socket_event + membership_gate.read_owned()",
+    "matrix_guard": "channel policy, runtime add-on gate",
+    "handler_file": "core/crates/wabi-server/src/socketio/game_ops.rs"
+   }
+  ]
+ }
+]
