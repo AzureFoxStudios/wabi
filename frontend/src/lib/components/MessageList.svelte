@@ -1470,7 +1470,9 @@
 
 	function isOwnMessage(message: Message): boolean {
 		if (!$currentUser) return false;
-		if (message.user === $currentUser.username) return true;
+		// Authorship is the account id, as the server decides it; display names are reusable.
+		// REST live sends carry the bare account id.
+		if ($currentUser.dbUserId && message.userId === String($currentUser.dbUserId)) return true;
 		return ownIdentityIds.has(message.userId);
 	}
 

@@ -54,7 +54,6 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
         return;
     }
     let my_user_id = identity.user_id;
-    let my_username = identity.username;
     if let Err(error) = crate::channel_access::require_participation(&state.app, my_user_id, &channel_id).await {
         let _ = socket.emit("edit-error", &json!({ "messageId": message_id, "error": error.to_string() }));
         return;
@@ -77,16 +76,16 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
     let is_admin = my_user_id > 0 && state.app.is_admin(my_user_id).await;
     let mut owns_message = false;
 
-    // Session cache identity check covers live messages and guests.
+    // Session cache identity check covers live messages. Authorship is the
+    // account id only (`user-<id>` from socket sends, the bare id from REST
+    // live sends); display names are reusable and never prove authorship.
     {
         let session = state.app.session_messages.read().await;
         if let Some(msgs) = session.get(&channel_id) {
             if let Some(m) = msgs.iter().find(|m| m.get("id").and_then(|v| v.as_str()) == Some(message_id.as_str())) {
-                let author = m.get("user").and_then(|v| v.as_str()).unwrap_or("");
                 let author_uid = m.get("userId").and_then(|v| v.as_str()).unwrap_or("");
-                if (!my_username.is_empty() && author == my_username)
-                    || author_uid == socket.id.to_string()
-                    || (my_user_id > 0 && author_uid == format!("user-{}", my_user_id))
+                if my_user_id > 0
+                    && (author_uid == format!("user-{}", my_user_id) || author_uid == my_user_id.to_string())
                 {
                     owns_message = true;
                 }

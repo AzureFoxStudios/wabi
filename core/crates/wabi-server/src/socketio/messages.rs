@@ -451,7 +451,6 @@ async fn on_delete_message(socket: SocketRef, cmd: Value, state: SioState, io: S
         return;
     }
     let user_id = identity.user_id;
-    let username = identity.username;
     let is_private_conversation = matches!(state.app.wdb.get_channel_kind(&channel_id).await.as_deref(), Some("dm" | "group"));
     let can_moderate_messages = if user_id > 0 && !is_private_conversation {
         state.app.is_admin(user_id).await || state.app.has_role(user_id, "Moderator").await
@@ -462,10 +461,11 @@ async fn on_delete_message(socket: SocketRef, cmd: Value, state: SioState, io: S
             let session = state.app.session_messages.read().await;
             if let Some(msgs) = session.get(&channel_id) {
                 if let Some(m) = msgs.iter().find(|m| m.get("id").and_then(|v| v.as_str()) == Some(message_id.as_str())) {
-                    let author = m.get("user").and_then(|v| v.as_str()).unwrap_or("");
+                    // Authorship is the account id only: socket sends cache
+                    // `user-<id>`, REST live sends the bare id. Display names
+                    // are reusable and never prove authorship.
                     let author_uid = m.get("userId").and_then(|v| v.as_str()).unwrap_or("");
-                    if (!username.is_empty() && author == username) || author_uid == socket.id.to_string()
-                        || (user_id > 0 && author_uid == format!("user-{}", user_id)) { allowed = true; }
+                    if user_id > 0 && (author_uid == format!("user-{}", user_id) || author_uid == user_id.to_string()) { allowed = true; }
                 }
             }
         }

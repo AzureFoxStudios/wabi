@@ -1865,3 +1865,147 @@ async fn voice_capacity_devices_and_permission_jobs_are_authority_scoped() {
     assert_eq!(second_jobs.len(), 2, "the other Authority retains its admitted device");
     assert_eq!(device_identity(&second_jobs), surviving_device);
 }
+
+#[tokio::test]
+async fn a_reused_username_cannot_edit_or_delete_the_earlier_authors_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, guest) = accounts(&state).await;
+    let room = state
+        .wdb
+        .create_channel("names", ChannelKind::Text, owner, false)
+        .await
+        .unwrap();
+    for uid in [member, guest] {
+        state
+            .wdb
+            .add_channel_member(&room, uid, MemberRole::Member)
+            .await
+            .unwrap();
+    }
+    let app = app(&state);
+    let named = |uid: u64, name: &str, is_guest: bool| {
+        let mut credential = claims(uid, is_guest);
+        credential.username = name.into();
+        jwt(&state, &credential)
+    };
+    let rename = |name: &str| wabidb::domain::UserUpdate {
+        username: Some(name.into()),
+        ..Default::default()
+    };
+
+    // The author posts as "member", then changes name; a guest takes the freed name.
+    let mut author = SocketClient::connect(&app, &named(member, "member", false)).await;
+    let mut messages = Vec::new();
+    for (client_id, text) in [("c1", "original"), ("c2", "second")] {
+        author
+            .emit(
+                "message",
+                json!({"channelId": room, "text": text, "clientMessageId": client_id}),
+            )
+            .await;
+        messages.push(
+            author.event("message-accepted").await["messageId"]
+                .as_str()
+                .unwrap()
+                .to_string(),
+        );
+    }
+    let message = messages[0].clone();
+    state
+        .wdb
+        .update_user(member, rename("member-renamed"))
+        .await
+        .unwrap();
+    state.wdb.update_user(guest, rename("member")).await.unwrap();
+
+    // What /auth/guest or /auth/refresh would now mint for the namesake.
+    let mut thief = SocketClient::connect(&app, &named(guest, "member", true)).await;
+    thief.emit("join-channel", json!(room)).await;
+    assert_eq!(thief.event("channel-messages").await["channelId"], room);
+    // The thief is in the room, so an accepted change would reach it as the
+    // broadcast instead of the error.
+    async fn outcome(client: &mut SocketClient, refused: &str, accepted: &str) -> Value {
+        for _ in 0..20 {
+            if let Some(event) = client
+                .events
+                .iter()
+                .find(|event| event[0] == refused || event[0] == accepted)
+            {
+                return event.clone();
+            }
+            let result = SocketClient::transport(&client.app, Method::GET, &client.path(), String::new()).await;
+            for packet in result.split('\u{1e}') {
+                if let Some(event) = packet.strip_prefix("42") {
+                    client.events.push(serde_json::from_str(event).unwrap());
+                } else if packet == "2" {
+                    SocketClient::transport(&client.app, Method::POST, &client.path(), "3".into()).await;
+                }
+            }
+        }
+        panic!("neither {refused} nor {accepted}");
+    }
+    thief
+        .emit(
+            "edit-message",
+            json!({"channelId": room, "messageId": message, "newText": "forged"}),
+        )
+        .await;
+    assert_eq!(
+        outcome(&mut thief, "edit-error", "message-edited").await,
+        json!(["edit-error", {"messageId": message, "error": "Cannot edit others' messages"}])
+    );
+    thief.events.clear();
+    thief
+        .emit(
+            "delete-message",
+            json!({"channelId": room, "messageId": message}),
+        )
+        .await;
+    assert_eq!(
+        outcome(&mut thief, "delete-error", "message-deleted").await,
+        json!(["delete-error", {"messageId": message, "error": "Cannot delete others' messages"}])
+    );
+    let stored = state.wdb.get_message_typed(&message).await.unwrap().unwrap();
+    assert_eq!((stored.content.as_str(), stored.is_deleted), ("original", false));
+    if let Some(cached) = state.session_messages.read().await.get(&room) {
+        let cached = cached
+            .iter()
+            .find(|m| m["id"] == message.as_str())
+            .expect("the cached copy is kept");
+        assert_eq!(cached["text"], "original");
+    }
+
+    // The author, under a renamed claim, still edits and deletes by account id.
+    let mut renamed = SocketClient::connect(&app, &named(member, "member-renamed", false)).await;
+    renamed.emit("join-channel", json!(room)).await;
+    assert_eq!(renamed.event("channel-messages").await["channelId"], room);
+    renamed
+        .emit(
+            "edit-message",
+            json!({"channelId": room, "messageId": message, "newText": "edited"}),
+        )
+        .await;
+    renamed.event("message-edited").await;
+    let stored = state.wdb.get_message_typed(&message).await.unwrap().unwrap();
+    assert_eq!(stored.content, "edited");
+    renamed
+        .emit(
+            "delete-message",
+            json!({"channelId": room, "messageId": message}),
+        )
+        .await;
+    renamed.event("message-deleted").await;
+    assert!(state.wdb.get_message_typed(&message).await.unwrap().unwrap().is_deleted);
+
+    // Staff moderation of someone else's message is unchanged.
+    let mut staff = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    staff
+        .emit(
+            "delete-message",
+            json!({"channelId": room, "messageId": messages[1]}),
+        )
+        .await;
+    staff.event("message-deleted").await;
+    assert!(state.wdb.get_message_typed(&messages[1]).await.unwrap().unwrap().is_deleted);
+}
