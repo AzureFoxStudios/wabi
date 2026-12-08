@@ -21,10 +21,19 @@ async fn server(path: &Path) -> Arc<AppState> {
 }
 
 async fn configured_server(path: &Path, admin_user_ids: Vec<i64>) -> Arc<AppState> {
+    listening_server(path, admin_user_ids, "127.0.0.1", 0).await
+}
+
+async fn listening_server(
+    path: &Path,
+    admin_user_ids: Vec<i64>,
+    host: &str,
+    port: u16,
+) -> Arc<AppState> {
     Arc::new(
         AppState::new(ServerConfig {
-            host: "127.0.0.1".into(),
-            port: 0,
+            host: host.into(),
+            port,
             data_dir: path.to_string_lossy().into_owned(),
             uploads_dir: path.join("uploads").to_string_lossy().into_owned(),
             jwt_secret: "admin-role-contract-only".into(),
@@ -289,6 +298,92 @@ async fn ws_connect(
     tokio_tungstenite::connect_async(req)
         .await
         .map(|(socket, _)| socket)
+}
+#[tokio::test]
+async fn registry_refuses_the_authoritys_own_listener() {
+    // A tunnel into the Authority's own listener would arrive as a loopback
+    // peer with no forwarding header, which the operator guard reads as a
+    // console caller. Such an entry must make the registry unavailable.
+    let dir = tempfile::tempdir().unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let state = listening_server(dir.path(), vec![], "127.0.0.1", address.port()).await;
+    let (owner, member, _) = seed(&state).await;
+    let app = router(&state);
+    let http = tokio::spawn(axum::serve(listener, app.clone()).into_future());
+    let admin = token(&state, owner);
+    let ordinary = token(&state, member);
+    register(dir.path(), "127.0.0.1:9100".parse().unwrap(), true);
+    let mut data = catalog(&app, &admin).await;
+    custom(&mut data, member);
+    assert_eq!(save(&app, &admin, &data).await.0, StatusCode::OK);
+    let (status, _) =
+        request(&app, Method::GET, "/services", Some(&ordinary), Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    for target in [
+        address.to_string(),
+        format!("127.0.0.2:{}", address.port()),
+        format!("[::1]:{}", address.port()),
+        format!("[::ffff:127.0.0.1]:{}", address.port()),
+    ] {
+        register(dir.path(), target.parse().unwrap(), true);
+        let (status, body) =
+            request(&app, Method::GET, "/services", Some(&ordinary), Value::Null).await;
+        assert_eq!(
+            status,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{target} is the Authority's own listener: {body}"
+        );
+        let error = ws_connect(address, "printer", &ordinary).await.unwrap_err();
+        assert!(
+            matches!(error, tokio_tungstenite::tungstenite::Error::Http(ref r) if r.status() == StatusCode::SERVICE_UNAVAILABLE),
+            "{target}: {error:?}"
+        );
+    }
+    http.abort();
+    // A wildcard bind listens on every local address, and an exact bind on
+    // its own address, so the same port there is the Authority too.
+    for (host, target) in [
+        ("0.0.0.0", "192.0.2.10:39001"),
+        ("::", "192.0.2.10:39001"),
+        ("192.0.2.10", "192.0.2.10:39001"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let state = listening_server(dir.path(), vec![], host, 39001).await;
+        let (_, member, _) = seed(&state).await;
+        let app = router(&state);
+        register(dir.path(), target.parse().unwrap(), true);
+        let (status, body) = request(
+            &app,
+            Method::GET,
+            "/services",
+            Some(&token(&state, member)),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{target} under host {host}: {body}"
+        );
+    }
+    // Another port on loopback, or the same port on another host, stays usable.
+    let dir = tempfile::tempdir().unwrap();
+    let state = listening_server(dir.path(), vec![], "127.0.0.1", 39001).await;
+    let (_, member, _) = seed(&state).await;
+    let app = router(&state);
+    for target in ["127.0.0.1:39002", "192.0.2.10:39001"] {
+        register(dir.path(), target.parse().unwrap(), true);
+        let (status, body) = request(
+            &app,
+            Method::GET,
+            "/services",
+            Some(&token(&state, member)),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{target}: {body}");
+    }
 }
 #[tokio::test]
 async fn real_tcp_gateway_denies_ungranted_and_stops_after_revocation() {

@@ -321,9 +321,20 @@ Both guards must pass or the request is rejected:
 1. **Loopback only** — `is_loopback` checks `ConnectInfo` source IP
    (`operator.rs:47`). Routed via `into_make_service_with_connect_info` in
    `main.rs`. A request that carries a forwarding header (`Forwarded`,
-   `X-Forwarded-For`, `X-Forwarded-Host`, `X-Real-IP`, `CF-Connecting-IP`) is
-   refused even from a loopback peer, because a same-host Caddy, cloudflared or
-   Anchor relays internet clients from `127.0.0.1`.
+   `X-Forwarded-For`, `X-Forwarded-Host`, `X-Real-IP`, `CF-Connecting-IP`) or a
+   Tailcat pipe tag (`x-wabi-pipe-auth`, `x-wabi-pipe-client`) is refused even
+   from a loopback peer (`FORWARDING_HEADERS`, `operator.rs:80`). A same-host
+   Caddy, cloudflared or Anchor relays internet clients from `127.0.0.1`, and
+   the in-process Tailcat forwarder relays Tailcat members and enrolled guests
+   from `127.0.0.1` marked only by those pipe tags.
+   The guard can only see relays that add one of these headers. A same-host
+   proxy that adds none (a bare nginx `proxy_pass` sets no `X-Forwarded-For`
+   or `X-Real-IP`) makes every client it relays look like a console caller,
+   leaving only the secret. Such a proxy must set `X-Forwarded-For` or
+   `X-Real-IP`, or must not proxy `/api/operator`. The built-in service
+   gateway refuses a `service_endpoints.json` entry that points at the
+   Authority's own listener (`service_access.rs`, `registry`), so it cannot
+   tunnel a member into these routes.
 2. **Operator secret** — `x-operator-secret` header must equal `WABI_OPERATOR_SECRET`
    (compared as SHA-256 digests in constant time, so the length does not leak,
    `operator.rs:52`). If the env var is unset/empty the endpoints are disabled.

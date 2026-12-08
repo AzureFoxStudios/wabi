@@ -63,6 +63,23 @@ async fn registry(state: &AppState) -> ApiResult<Vec<RegisteredService>> {
         return Err(unavailable());
     }
     let rows: Vec<RegisteredService> = serde_json::from_slice(&bytes).map_err(|_| unavailable())?;
+    // A tunnel into the Authority's own listener arrives as a loopback peer
+    // with no forwarding header, which operator_auth reads as a console caller.
+    // Refuse the bound port on loopback, on the bound address, and on any
+    // address when the bind is a wildcard or not a literal IP.
+    let bound = state
+        .config
+        .host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .parse::<std::net::IpAddr>()
+        .ok();
+    let is_self = |address: &SocketAddr| {
+        let ip = address.ip().to_canonical();
+        address.port() == state.config.port
+            && (ip.is_loopback()
+                || bound.is_none_or(|b| b.is_unspecified() || b.to_canonical() == ip))
+    };
     let mut ids = HashSet::new();
     if rows.len() > 128
         || rows.iter().any(|r| {
@@ -74,6 +91,7 @@ async fn registry(state: &AppState) -> ApiResult<Vec<RegisteredService>> {
                 || r.address.port() == 0
                 || r.address.ip().is_unspecified()
                 || r.address.ip().is_multicast()
+                || is_self(&r.address)
         })
     {
         return Err(unavailable());
