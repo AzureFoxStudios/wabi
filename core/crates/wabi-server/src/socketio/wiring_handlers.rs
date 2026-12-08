@@ -631,17 +631,9 @@ pub async fn handle_update_channel_settings(socket: SocketRef, data: Value, stat
         Some(id) => id.to_string(),
         None => return,
     };
-    // Moving a Voice room changes who may access it and its breakouts when
-    // either parent is Voice: hold the admission writer across the write and
-    // the evictions. Every other settings change keeps the shared reader.
-    let relink = data.get("settings").unwrap_or(&data).get("parentId").is_some_and(|p| p.is_string() || p.is_null())
-        && matches!(state.app.wdb.get_channel(&channel_id).await,
-            Ok(Some(c)) if c.channel_kind == wabidb::domain::ChannelKind::Voice);
-    let (_shared_membership, relink_membership) = if relink {
-        (None, Some(state.app.membership_gate.write().await))
-    } else {
-        (Some(state.app.membership_gate.clone().read_owned().await), None)
-    };
+    // Check the caller under the shared reader; only an admin's relink of a
+    // Voice room upgrades to the writer below.
+    let mut shared_membership = Some(state.app.membership_gate.clone().read_owned().await);
 
     let Some(identity) = require_socket_channel(&socket, state, &channel_id, "channel-settings-error").await else { return; };
     let caller_id = identity.user_id;
@@ -668,6 +660,25 @@ pub async fn handle_update_channel_settings(socket: SocketRef, data: Value, stat
         }));
         return;
     }
+
+    // Moving a Voice room changes who may access it and its breakouts when
+    // either parent is Voice: hold the admission writer across the write and
+    // the evictions. Every other settings change keeps the shared reader.
+    let relink = settings.get("parentId").is_some_and(|p| p.is_string() || p.is_null())
+        && matches!(state.app.wdb.get_channel(&channel_id).await,
+            Ok(Some(c)) if c.channel_kind == wabidb::domain::ChannelKind::Voice);
+    let relink_membership = if relink {
+        shared_membership.take();
+        let writer = state.app.membership_gate.write().await;
+        // A demotion may have landed between dropping the reader and the writer.
+        if !state.app.is_admin(caller_id).await {
+            warn!("[sio] update-channel-settings: user {} not authorized", caller_id);
+            return;
+        }
+        Some(writer)
+    } else {
+        None
+    };
 
     let mut row = serde_json::Map::new();
     row.insert("channel_id".to_string(), json!(channel_id.clone()));

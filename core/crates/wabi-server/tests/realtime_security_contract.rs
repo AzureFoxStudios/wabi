@@ -3539,3 +3539,31 @@ async fn attaching_a_voice_room_under_a_voice_parent_evicts_receivers_who_lose_a
         mallory.events
     );
 }
+
+#[tokio::test]
+async fn non_admin_voice_parent_setting_never_queues_the_membership_writer() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let room = state.wdb.create_channel("open voice", ChannelKind::Voice, owner, false).await.unwrap();
+    state.wdb.add_channel_member(&room, member, MemberRole::Member).await.unwrap();
+    let app = app(&state);
+    let mut mallory = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+
+    // Hold a shared reader the way an in-flight admission would.
+    let held = state.membership_gate.clone().read_owned().await;
+    mallory
+        .emit("update-channel-settings", json!({"channelId": room, "settings": {"parentId": null}}))
+        .await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    // Tokio's RwLock is fair: a queued writer would make this reader wait.
+    assert!(
+        state.membership_gate.try_read().is_ok(),
+        "a non-admin settings request must not queue the server-wide membership writer"
+    );
+    drop(held);
+
+    mallory.barrier().await;
+    assert!(state.wdb.get_channel(&room).await.unwrap().unwrap().parent_id.is_none());
+    assert!(state.membership_gate.try_write().is_ok());
+}

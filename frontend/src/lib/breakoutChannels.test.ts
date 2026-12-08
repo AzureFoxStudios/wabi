@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { upsertBreakoutRooms, removeBreakoutRooms } from './breakoutChannels';
+import { sharedReorderBatch } from './channelReorder';
 import type { Channel } from './socket-types';
 
 function textChannel(id: string): Channel {
@@ -65,5 +66,34 @@ describe('removeBreakoutRooms', () => {
 		expect(removeBreakoutRooms(list, [])).toBe(list);
 		expect(removeBreakoutRooms(list, [{ name: 'no-id' }])).toBe(list);
 		expect(removeBreakoutRooms(list, undefined)).toBe(list);
+	});
+});
+
+describe('breakout rows keep their voice parent for reorders', () => {
+	test('breakout-rooms-created sets parentId to the voice parent', () => {
+		const voice = { id: 'V', name: 'voice-V', type: 'voice' } as Channel;
+		const out = upsertBreakoutRooms([voice], {
+			parentChannelId: 'V',
+			rooms: [{ id: 'br1', name: 'V 1', breakoutIndex: 1 }]
+		});
+		const br1 = out.find((c) => c.id === 'br1')!;
+		// Without this a root reorder sends parentId: null for the breakout:
+		// the server refuses a moderator's batch and detaches it for an admin.
+		expect(br1.parentId).toBe('V');
+		expect(br1.parentChannelId).toBe('V');
+		const batch = sharedReorderBatch(
+			out.map((channel, index) => ({ id: channel.id, position: index, parentId: channel.parentId ?? null })),
+			out
+		);
+		expect(batch.find((order) => order.id === 'br1')?.parentId).toBe('V');
+	});
+
+	test('room-level parentChannelId wins and is mirrored into parentId', () => {
+		const out = upsertBreakoutRooms([], {
+			parentChannelId: 'V',
+			rooms: [{ id: 'br2', parentChannelId: 'W' }]
+		});
+		expect(out[0].parentId).toBe('W');
+		expect(out[0].parentChannelId).toBe('W');
 	});
 });

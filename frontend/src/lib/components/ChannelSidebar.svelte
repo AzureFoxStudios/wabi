@@ -796,7 +796,7 @@
 		const orders = nextRoot.map((channel, index) => ({
 			id: channel.id,
 			position: index,
-			parentId: channel.parentId ?? null
+			parentId: channel.parentId ?? channel.parentChannelId ?? null
 		}));
 		for (const item of extra) {
 			if (!orders.some((order) => order.id === item.id)) orders.push(item);
