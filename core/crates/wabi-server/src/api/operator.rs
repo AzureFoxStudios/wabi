@@ -74,14 +74,17 @@ fn operator_secret_ok(headers: &HeaderMap) -> bool {
     diff == 0
 }
 
-/// Headers a reverse proxy, tunnel or Anchor adds. A loopback socket peer that
-/// carries one is relaying someone else's request, not a console operator.
-const FORWARDING_HEADERS: [&str; 5] = [
+/// Headers a reverse proxy, tunnel, Anchor or the in-process Tailcat pipe
+/// forwarder adds. A loopback socket peer that carries one is relaying someone
+/// else's request, not a console operator.
+const FORWARDING_HEADERS: [&str; 7] = [
     "forwarded",
     "x-forwarded-for",
     "x-forwarded-host",
     "x-real-ip",
     "cf-connecting-ip",
+    wabi_tailcat::forwarder::PIPE_AUTH_HEADER,
+    wabi_tailcat::forwarder::PIPE_CLIENT_HEADER,
 ];
 
 fn is_forwarded(headers: &HeaderMap) -> bool {

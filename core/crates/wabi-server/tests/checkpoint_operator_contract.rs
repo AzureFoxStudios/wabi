@@ -215,6 +215,55 @@ async fn proxied_loopback_request_with_the_secret_is_not_an_operator() {
 }
 
 #[tokio::test]
+async fn tailcat_pipe_tagged_loopback_request_with_the_secret_is_not_an_operator() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = Arc::new(AppState::new(config(temp.path())).await.unwrap());
+    let app = build_app_router(state.clone());
+    let owner_before = *state.owner_user_id.read().await;
+    let token = state.tailcat.pipe_auth_token_for_tests().to_owned();
+    let send = |method: &str, uri: &str, pipe: &[(&str, &str)], body: &str| {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("content-type", "application/json")
+            .header("x-operator-secret", SECRET);
+        for (name, value) in pipe {
+            request = request.header(*name, *value);
+        }
+        let mut request = request.body(Body::from(body.to_owned())).unwrap();
+        request
+            .extensions_mut()
+            .insert(ConnectInfo("127.0.0.1:33001".parse::<SocketAddr>().unwrap()));
+        app.clone().oneshot(request)
+    };
+    // What the in-process Tailcat forwarder adds, and each tag on its own.
+    let both = [
+        ("x-wabi-pipe-auth", token.as_str()),
+        ("x-wabi-pipe-client", "127.0.0.1:41000"),
+    ];
+    for pipe in [&both[..], &both[..1], &both[1..]] {
+        for (method, uri, body) in [
+            ("GET", "/api/operator/status", ""),
+            ("GET", "/api/operator/checkpoints/", ""),
+            ("POST", "/api/operator/reset-owner", "{\"userId\":424242}"),
+        ] {
+            let status = send(method, uri, pipe, body).await.unwrap().status();
+            assert_eq!(
+                status,
+                StatusCode::FORBIDDEN,
+                "{method} {uri} via the Tailcat pipe ({pipe:?}) must be refused"
+            );
+        }
+    }
+    assert_eq!(*state.owner_user_id.read().await, owner_before);
+    // The console caller on the loopback socket with the secret still works.
+    for uri in ["/api/operator/status", "/api/operator/checkpoints/"] {
+        let status = send("GET", uri, &[], "").await.unwrap().status();
+        assert_eq!(status, StatusCode::OK, "{uri} must admit a direct console caller");
+    }
+}
+
+#[tokio::test]
 async fn accepted_owned_job_drains_without_deadlock_restores_state_and_retains_safe_receipt() {
     let temp = tempfile::tempdir().unwrap();
     let mut app_state = AppState::new(config(temp.path())).await.unwrap();
