@@ -72,13 +72,18 @@ async fn voice_relocation_allowed(socket: &SocketRef, state: &SioState, actor: &
     let mut allowed = (self_move || can_moderate)
         && crate::auth_extractor::ensure_active_principal(&state.app, target_uid).await.is_ok()
         && can_access_channel(state, target_uid, destination).await;
+    // A relocation takes the target off its room like a kick, so it reaches
+    // only a member of lower rank.
+    if allowed && !self_move && !voice_moderator_outranks(state, actor.user_id, target_uid).await {
+        allowed = false;
+    }
     if allowed && !self_move {
         for source in source_channels {
             if !can_access_channel(state, actor.user_id, &source).await { allowed = false; break; }
         }
     }
     if !allowed {
-        let _ = socket.emit(error_event, &json!({ "error": "Voice relocation requires current channel access and permission to move this member" }));
+        let _ = socket.emit(error_event, &json!({ "error": "Voice relocation requires current channel access and permission to move this member of lower rank" }));
     }
     allowed
 }

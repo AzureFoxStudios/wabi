@@ -2964,3 +2964,79 @@ async fn voice_mute_deafen_and_kick_refuse_targets_of_equal_or_higher_rank() {
     admin_c.emit("voice-unmute", json!({"channelId": room, "targetUserId": admin})).await;
     assert_eq!(admin_c.event("voice-user-unmuted").await["dbUserId"], admin);
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn voice_relocation_refuses_targets_of_equal_or_higher_rank() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let admin = staff_account(&state, "admin", "Admin", owner).await;
+    let moderator = staff_account(&state, "moderator", "Moderator", owner).await;
+    let peer_moderator = staff_account(&state, "peer moderator", "Moderator", owner).await;
+    let room = unique_relay_channel(&state, "rank room", owner).await;
+    let other = unique_relay_channel(&state, "other room", owner).await;
+    for channel in [&room, &other] {
+        for uid in [member, owner, admin, moderator, peer_moderator] {
+            state.wdb.add_channel_member(channel, uid, MemberRole::Member).await.unwrap();
+        }
+    }
+    let app = app(&state);
+    let connect = |uid: u64| {
+        let app = app.clone();
+        let token = jwt(&state, &claims(uid, false));
+        async move { SocketClient::connect(&app, &token).await }
+    };
+    let mut owner_c = connect(owner).await;
+    let mut admin_c = connect(admin).await;
+    let mut peer_mod_c = connect(peer_moderator).await;
+    let mut member_c = connect(member).await;
+    let mut mod_c = connect(moderator).await;
+    // The member joins last, so auto-assignment reaches it only after the
+    // higher-ranked participants it has to pass over.
+    for client in [&mut owner_c, &mut admin_c, &mut peer_mod_c, &mut member_c] {
+        client.emit("voice-channel-join", json!({"channelId": room})).await;
+        client.event("voice-channel-admitted").await;
+    }
+
+    // A moderator cannot relocate the owner, an admin or a peer moderator.
+    for target in [owner, admin, peer_moderator] {
+        mod_c.emit("move-user-to-voice-channel", json!({"targetUserId": format!("user-{target}"), "toChannelId": other})).await;
+        mod_c.barrier().await;
+        for client in [&mut owner_c, &mut admin_c, &mut peer_mod_c] {
+            client.barrier().await;
+            assert!(
+                !client.events.iter().any(|e| e[0] == "voice-self-moved"),
+                "a moderator relocated user-{target}, who holds equal or higher rank"
+            );
+        }
+        let error = mod_c.event("move-user-to-voice-channel-error").await;
+        assert!(error["error"].as_str().unwrap().contains("rank"), "{error}");
+    }
+
+    // Auto-assignment passes over them and still places the member.
+    mod_c.emit("create-breakout-rooms", json!({"parentChannelId": room, "roomCount": 2, "autoAssign": true})).await;
+    let rooms = mod_c.event("breakout-rooms-created").await;
+    let breakout = rooms["rooms"][0]["id"].as_str().unwrap().to_string();
+    assert_eq!(member_c.event("voice-self-moved").await["fromChannelId"], room);
+    for client in [&mut owner_c, &mut admin_c, &mut peer_mod_c] {
+        client.barrier().await;
+        assert!(
+            !client.events.iter().any(|e| e[0] == "voice-self-moved"),
+            "breakout auto-assignment relocated a participant of equal or higher rank"
+        );
+    }
+
+    // Nor can the moderator move the owner into a breakout by hand.
+    mod_c.events.retain(|e| e[0] != "breakout-rooms-error");
+    mod_c.emit("move-user-to-breakout", json!({"parentChannelId": room, "targetUserId": format!("user-{owner}"), "toChannelId": breakout})).await;
+    mod_c.barrier().await;
+    owner_c.barrier().await;
+    assert!(!owner_c.events.iter().any(|e| e[0] == "voice-self-moved"), "a moderator moved the owner into a breakout");
+    assert!(mod_c.event("breakout-rooms-error").await["error"].as_str().unwrap().contains("rank"));
+
+    // The right principals still relocate: a moderator a member, an admin a peer moderator.
+    mod_c.emit("move-user-to-voice-channel", json!({"targetUserId": format!("user-{member}"), "toChannelId": other})).await;
+    assert_eq!(member_c.event("voice-self-moved").await["toChannelId"], other);
+    admin_c.emit("move-user-to-voice-channel", json!({"targetUserId": format!("user-{peer_moderator}"), "toChannelId": other})).await;
+    assert_eq!(peer_mod_c.event("voice-self-moved").await["toChannelId"], other);
+}
