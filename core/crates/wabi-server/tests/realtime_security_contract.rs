@@ -2665,6 +2665,95 @@ async fn channel_eviction_removes_the_evicted_socket_from_the_channel_game_room(
 }
 
 #[tokio::test]
+async fn group_kick_removes_the_removed_socket_from_the_group_game_room() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let bob = state
+        .wdb
+        .create_user("bob", None, "registered-test-hash")
+        .await
+        .unwrap();
+    state.set_addon_enabled("game-sync", true).await.unwrap();
+    let group = format!("group-{}", uuid::Uuid::new_v4());
+    let revision = state
+        .wdb
+        .create_group(&group, "go night", owner, &[owner, bob, member])
+        .await
+        .unwrap();
+    let app = app(&state);
+    let mut alice = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let mut bobby = SocketClient::connect(&app, &jwt(&state, &claims(bob, false))).await;
+    let mut mallory = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    for client in [&mut alice, &mut bobby, &mut mallory] {
+        client.emit("game:join", json!({"channelId": group})).await;
+        assert_eq!(client.event("game:state").await["channelId"], group.as_str());
+    }
+    alice
+        .emit("game:create", json!({"channelId": group, "size": 9}))
+        .await;
+    alice.barrier().await;
+    let game_room = format!("game:{group}");
+    let io = state.socket_io().unwrap();
+    let socket_of = |id: &str| {
+        io.sockets()
+            .into_iter()
+            .find(|socket| socket.id.to_string() == id)
+            .unwrap()
+    };
+    let in_game_room = |id: &str| {
+        socket_of(id)
+            .rooms()
+            .iter()
+            .any(|room| room.as_ref() == game_room)
+    };
+    assert!(in_game_room(&mallory.socket_id));
+
+    let request_id = uuid::Uuid::new_v4().to_string();
+    alice
+        .emit(
+            "kick-group-member",
+            json!({"channelId": group, "requestId": request_id,
+                "expectedRevision": revision.to_string(),
+                "targetUserId": format!("user-{member}")}),
+        )
+        .await;
+    let result = alice.event("group-operation-result").await;
+    assert_eq!(result["ok"], true, "{result}");
+    mallory.event("group-removed").await;
+
+    assert!(
+        !in_game_room(&mallory.socket_id),
+        "a removed group member must leave the group's game room"
+    );
+    // Only the room is left: the remaining members keep their room and the
+    // game they were playing.
+    assert!(in_game_room(&alice.socket_id));
+    assert!(in_game_room(&bobby.socket_id));
+    bobby.emit("game:join", json!({"channelId": group})).await;
+    let session = bobby.event("game:state").await;
+    assert_eq!(session["status"], "waiting", "{session}");
+    assert_eq!(session["seats"], json!([owner, null]));
+    bobby.emit("game:claim", json!({"channelId": group})).await;
+    bobby.barrier().await;
+    assert!(bobby.events.iter().all(|event| event[0] != "game:error"), "{:?}", bobby.events);
+    alice.emit("game:join", json!({"channelId": group})).await;
+    let session = alice.event("game:state").await;
+    assert_eq!(session["status"], "active", "{session}");
+    assert_eq!(session["seats"], json!([owner, bob]));
+
+    // The removed socket cannot rejoin and has received no game state.
+    mallory.emit("game:join", json!({"channelId": group})).await;
+    assert_eq!(mallory.event("game:error").await["error"], "Channel access denied");
+    assert!(!in_game_room(&mallory.socket_id));
+    assert!(
+        mallory.events.iter().all(|event| event[0] != "game:state"),
+        "a removed group member must not receive the group's game state: {:?}",
+        mallory.events
+    );
+}
+
+#[tokio::test]
 async fn signed_guest_reaction_is_refused_and_not_stored() {
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;

@@ -472,6 +472,8 @@ async fn revoke_group_devices(
             format!("wb:{id}"),
             format!("wb:channel:{id}"),
             format!("wabidb-call-channel:{id}"),
+            // Leave only the room: the remaining members keep their game.
+            format!("game:{id}"),
         ] {
             device.leave(room);
         }
