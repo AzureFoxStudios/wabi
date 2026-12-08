@@ -116,7 +116,8 @@
   "id": "albums#1",
   "unit": "albums",
   "source": "unit",
-  "status": "unverified",
+  "same_as": "L24",
+  "status": "confirmed",
   "final_severity": "medium"
  },
  {
@@ -136,7 +137,8 @@
   "id": "albums#2",
   "unit": "albums",
   "source": "unit",
-  "status": "unverified",
+  "same_as": "L25",
+  "status": "confirmed",
   "final_severity": "low"
  },
  {
@@ -176,7 +178,8 @@
   "id": "albums#4",
   "unit": "albums",
   "source": "unit",
-  "status": "unverified",
+  "same_as": "L26",
+  "status": "confirmed",
   "final_severity": "low"
  },
  {
@@ -1656,7 +1659,8 @@
   "id": "sio-game#1",
   "unit": "sio-game",
   "source": "unit",
-  "status": "unverified",
+  "same_as": "L22",
+  "status": "confirmed",
   "final_severity": "low"
  },
  {
@@ -1696,7 +1700,8 @@
   "id": "sio-groups#1",
   "unit": "sio-groups",
   "source": "unit",
-  "status": "unverified",
+  "same_as": "L10",
+  "status": "confirmed",
   "final_severity": "medium"
  },
  {
@@ -1796,7 +1801,8 @@
   "id": "sio-media-reactions-signaling-2#1",
   "unit": "sio-media-reactions-signaling-2",
   "source": "unit",
-  "status": "unverified",
+  "same_as": "L01",
+  "status": "confirmed",
   "final_severity": "low"
  },
  {
@@ -1856,7 +1862,8 @@
   "id": "sio-messages#1",
   "unit": "sio-messages",
   "source": "unit",
-  "status": "unverified",
+  "same_as": "L10",
+  "status": "confirmed",
   "final_severity": "medium"
  },
  {
@@ -2036,7 +2043,8 @@
   "id": "sio-voice-moderation-breakout#1",
   "unit": "sio-voice-moderation-breakout",
   "source": "unit",
-  "status": "unverified",
+  "same_as": "L12",
+  "status": "confirmed",
   "final_severity": "medium"
  },
  {

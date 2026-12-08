@@ -15,11 +15,23 @@ a {"type": "started", "agentId", "label"} line, then a {"type": "result",
     sweep:<lens>:r<round>    findings from one whole-server sweep
 
 Finding ids are "<unit>#<n>" in the order the finder returned them.
+
+A unit finding that restates a lead (L01-L28) is not verified twice: it
+takes the lead's verdict and gets a "same_as" field naming the lead.
 """
 import collections
 import json
 import pathlib
 import sys
+
+SAME_AS_LEAD = {
+    'albums#1': 'L24', 'albums#2': 'L25', 'albums#4': 'L26',
+    'sio-messages#1': 'L10', 'sio-groups#1': 'L10',
+    'sio-media-reactions-signaling-2#1': 'L01',
+    'sio-voice-moderation-breakout#1': 'L12',
+    'sio-game#1': 'L22',
+}
+LEAD_STATUS = {'real': 'confirmed', 'real-but-deliberate': 'confirmed-deliberate', 'not-real': 'rejected'}
 
 args = [a for a in sys.argv[1:] if a != '-v']
 verbose = '-v' in sys.argv
@@ -52,6 +64,10 @@ examined = {}
 
 def verdict(f):
     fid = f['id']
+    lead = lead_by_id.get(SAME_AS_LEAD.get(fid))
+    if lead:
+        f['same_as'] = lead['id']
+        return LEAD_STATUS.get(lead['verdict'], 'uncertain'), lead['severity']
     v = results.get(f'verify:{fid}')
     if v:
         f['verify'] = v
@@ -115,6 +131,7 @@ for lens in sorted({l.split(':')[1] for l in results if l.startswith('sweep:')})
         if not res['findings']:
             break
 
+lead_by_id = {l['id']: l for l in leads}
 for f in findings:
     f['status'], f['final_severity'] = verdict(f)
 
