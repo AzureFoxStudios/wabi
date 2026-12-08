@@ -1059,6 +1059,90 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn non_owner_admin_reset_of_a_peer_admin_is_refused_under_the_lock() {
+        let (_directory, state, owner) = fixture().await;
+        let admin = state
+            .wdb
+            .create_user("peer-admin-a", None, "a-hash")
+            .await
+            .unwrap();
+        let target = state
+            .wdb
+            .create_user("peer-admin-b", None, "b-hash")
+            .await
+            .unwrap();
+        let member = state
+            .wdb
+            .create_user("plain-member-c", None, "c-hash")
+            .await
+            .unwrap();
+        for uid in [admin, target] {
+            state.wdb.ingest_event("rbac", "assign_role", &serde_json::json!({
+                "userId":uid, "workspaceId":"default-workspace", "role":"Admin", "assignedBy":owner.user_id,
+            })).await.unwrap();
+        }
+        let mut actor = owner.clone();
+        actor.user_id = admin as i64;
+        actor.username = "peer-admin-a".into();
+        actor.jti = "peer-admin-a-session".into();
+        // The proof is taken after the promotion, so the watermark matches and
+        // only the peer-admin rule under the lock can refuse the commit. This
+        // stands in for a target promoted after the HTTP pre-check.
+        let proof = state.password_proof(&actor, target as i64).await.unwrap();
+        let cutoff = state
+            .revocations
+            .read()
+            .await
+            .account_watermark(target as i64);
+        assert!(matches!(
+            state
+                .replace_password(
+                    actor.clone(),
+                    target as i64,
+                    proof,
+                    "attacker-chosen-hash".into(),
+                    true
+                )
+                .await,
+            Err(AppError::Forbidden(_))
+        ));
+        assert_eq!(
+            state
+                .wdb
+                .get_user(target)
+                .await
+                .unwrap()
+                .unwrap()
+                .password_hash,
+            "b-hash"
+        );
+        assert_eq!(
+            state
+                .revocations
+                .read()
+                .await
+                .account_watermark(target as i64),
+            cutoff
+        );
+        // The same non-owner admin may still reset an ordinary member.
+        let proof = state.password_proof(&actor, member as i64).await.unwrap();
+        state
+            .replace_password(actor, member as i64, proof, "member-new-hash".into(), true)
+            .await
+            .unwrap();
+        assert_eq!(
+            state
+                .wdb
+                .get_user(member)
+                .await
+                .unwrap()
+                .unwrap()
+                .password_hash,
+            "member-new-hash"
+        );
+    }
+
+    #[tokio::test]
     async fn failed_credential_commit_publishes_neither_password_nor_denial() {
         let (_directory, state, actor) = fixture().await;
         let target = actor.user_id;
