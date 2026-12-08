@@ -83,6 +83,33 @@ async fn voice_relocation_allowed(socket: &SocketRef, state: &SioState, actor: &
     allowed
 }
 
+/// What a self-move takes on from its destination, read the same way
+/// `voice-channel-join` reads it. A moderator's relocation carries none.
+struct SelfMoveEntry {
+    user_id: i64,
+    policy: crate::api::voice_policy::VoiceChannelPolicy,
+    server_muted: bool,
+    server_deafened: bool,
+}
+
+/// `Ok(None)` for a moderator moving someone else; `Ok(Some)` for a self-move,
+/// which must be admitted under the destination's policy like a join.
+async fn self_move_entry(socket: &SocketRef, state: &SioState, actor: &SocketIdentity, target: &str, destination: &str, error_event: &str) -> Result<Option<SelfMoveEntry>, ()> {
+    if target != format!("user-{}", actor.user_id) { return Ok(None); }
+    let policy = match crate::api::voice_policy::get(&state.app.config.data_dir, destination) {
+        Ok(policy) => policy,
+        Err(_) => { let _ = socket.emit(error_event, &json!({ "channelId": destination, "error": "Channel voice policy unavailable" })); return Err(()); }
+    };
+    let (Ok(server_muted), Ok(server_deafened)) = (
+        state.app.wdb.is_user_muted(destination, actor.user_id as u64).await,
+        state.app.wdb.is_user_deafened(destination, actor.user_id as u64).await,
+    ) else {
+        let _ = socket.emit(error_event, &json!({ "channelId": destination, "error": "Channel moderation state unavailable" }));
+        return Err(());
+    };
+    Ok(Some(SelfMoveEntry { user_id: actor.user_id, policy, server_muted, server_deafened }))
+}
+
 /// Emit a fresh `voice-channel-state` roster for a channel to all clients.
 async fn emit_voice_channel_state(state: &SioState, io: &SocketIo, channel_id: &str) {
     let members: Vec<Value> = state
@@ -111,15 +138,31 @@ struct MovedParticipant {
 /// Move a user's primary voice presence into `to_channel_id`, removing them
 /// from whatever voice channel they were in. Returns the affected channels
 /// with their post-move rosters, plus the moved participant when one was found.
+/// A self-move (`entry`) is admitted like a join: it is refused with the
+/// destination's user limit when full and takes on its entry mode.
 async fn move_voice_participant(
     state: &SioState,
     target_user_id: &str,
     to_channel_id: &str,
-) -> (Vec<(String, Vec<Value>)>, Option<MovedParticipant>) {
+    entry: Option<&SelfMoveEntry>,
+) -> Result<(Vec<(String, Vec<Value>)>, Option<MovedParticipant>), u32> {
     let mut changed: Vec<(String, Vec<Value>)> = Vec::new();
     let mut moved_info: Option<MovedParticipant> = None;
     {
         let mut voice = state.voice_channels.write().await;
+        // Count stable users under the roster lock, as voice-channel-join does.
+        if let Some(limit) = entry.and_then(|entry| entry.policy.user_limit) {
+            let members = voice.get(to_channel_id).map(Vec::as_slice).unwrap_or_default();
+            let already_present = members.iter().any(|p| p.stable_id == target_user_id);
+            let unique_count = members
+                .iter()
+                .map(|p| p.stable_id.as_str())
+                .collect::<HashSet<_>>()
+                .len();
+            if !already_present && unique_count >= limit as usize {
+                return Err(limit);
+            }
+        }
         let mut moved: Option<VoiceParticipant> = None;
         let mut source_channels: Vec<String> = Vec::new();
         for (channel_id, members) in voice.iter_mut() {
@@ -147,10 +190,19 @@ async fn move_voice_participant(
                 });
             }
         }
-        if let Some(p) = moved {
-            let entry = voice.entry(to_channel_id.to_string()).or_default();
-            entry.retain(|m| m.socket_id != p.socket_id);
-            entry.push(p);
+        if let Some(mut p) = moved {
+            if let Some(entry) = entry {
+                let forced_listen_only = matches!(entry.policy.entry_mode, crate::api::voice_policy::VoiceEntryMode::ListenOnly);
+                let muted_on_entry = matches!(entry.policy.entry_mode, crate::api::voice_policy::VoiceEntryMode::Muted);
+                p.is_muted = entry.server_muted || muted_on_entry;
+                p.is_deafened = entry.server_deafened;
+                p.transmit_mode = if forced_listen_only { "listening" } else { "primary" }.to_string();
+                p.is_listening_only = forced_listen_only;
+                if let Some(info) = moved_info.as_mut() { info.participant = p.clone(); }
+            }
+            let members = voice.entry(to_channel_id.to_string()).or_default();
+            members.retain(|m| m.socket_id != p.socket_id);
+            members.push(p);
         }
         for channel_id in source_channels {
             changed.push((
@@ -169,7 +221,29 @@ async fn move_voice_participant(
                 .unwrap_or_default(),
         ));
     }
-    (changed, moved_info)
+    // The moved device holds the destination's admission, not the source's.
+    if let (Some(entry), Some(moved)) = (entry, &moved_info) {
+        let data_dir = &state.app.config.data_dir;
+        let socket_id = &moved.participant.socket_id;
+        let muted_on_entry = matches!(entry.policy.entry_mode, crate::api::voice_policy::VoiceEntryMode::Muted);
+        crate::api::voice_policy::remove_admission(data_dir, &moved.from_channel_id, socket_id);
+        crate::api::voice_self_state::remove(&moved.from_channel_id, socket_id);
+        crate::api::voice_policy::record_admission(data_dir, to_channel_id, crate::api::voice_policy::VoiceAdmission {
+            user_id: entry.user_id,
+            channel_id: to_channel_id.to_string(),
+            socket_id: socket_id.clone(),
+            listening_only: moved.participant.is_listening_only,
+            policy_listening_only: matches!(entry.policy.entry_mode, crate::api::voice_policy::VoiceEntryMode::ListenOnly),
+            muted_on_entry,
+            server_muted: entry.server_muted,
+            server_deafened: entry.server_deafened,
+        });
+        crate::api::voice_self_state::set(to_channel_id, socket_id, crate::api::voice_self_state::SelfVoiceState {
+            muted: muted_on_entry,
+            deafened: false,
+        });
+    }
+    Ok((changed, moved_info))
 }
 
 /// Tell the moved user's client to re-tune its media session. The roster move
@@ -376,7 +450,7 @@ async fn on_create_breakout_rooms(socket: SocketRef, data: Value, state: SioStat
         for (member, room_idx) in primary_members.iter().zip(assignments) {
             let Some(room) = created.get(room_idx) else { continue };
             if !voice_relocation_allowed(&socket, &state, &identity, member, &room.id, "breakout-rooms-error").await { continue; }
-            let (changed, moved) = move_voice_participant(&state, member, &room.id).await;
+            let Ok((changed, moved)) = move_voice_participant(&state, member, &room.id, None).await else { continue; };
             if let Some(m) = &moved {
                 emit_voice_self_moved(&io, m, &room.id).await;
             }
@@ -518,9 +592,20 @@ async fn on_move_user_to_breakout(socket: SocketRef, data: Value, state: SioStat
     if require_call_channel(&socket, &state, &payload.to_channel_id,
         wabidb::domain::ChannelKind::Voice, "breakout-rooms-error", None).await.is_none() { return; }
     if !voice_relocation_allowed(&socket, &state, &identity, &payload.target_user_id, &payload.to_channel_id, "breakout-rooms-error").await { return; }
+    let Ok(entry) = self_move_entry(&socket, &state, &identity, &payload.target_user_id, &payload.to_channel_id, "breakout-rooms-error").await else { return; };
 
     let (changed, moved) =
-        move_voice_participant(&state, &payload.target_user_id, &payload.to_channel_id).await;
+        match move_voice_participant(&state, &payload.target_user_id, &payload.to_channel_id, entry.as_ref()).await {
+            Ok(result) => result,
+            Err(limit) => {
+                let _ = socket.emit("breakout-rooms-error", &json!({
+                    "channelId": payload.to_channel_id,
+                    "code": "voice_full",
+                    "error": format!("Voice channel is full ({limit}/{limit})"),
+                }));
+                return;
+            }
+        };
 
     if let Some(m) = &moved {
         emit_voice_self_moved(&io, m, &payload.to_channel_id).await;
@@ -560,9 +645,20 @@ async fn on_move_user_to_voice_channel(socket: SocketRef, data: Value, state: Si
     let Some(identity) = require_call_channel(&socket, &state, &payload.to_channel_id,
         wabidb::domain::ChannelKind::Voice, "move-user-to-voice-channel-error", None).await else { return; };
     if !voice_relocation_allowed(&socket, &state, &identity, &payload.target_user_id, &payload.to_channel_id, "move-user-to-voice-channel-error").await { return; }
+    let Ok(entry) = self_move_entry(&socket, &state, &identity, &payload.target_user_id, &payload.to_channel_id, "move-user-to-voice-channel-error").await else { return; };
 
     let (changed, moved) =
-        move_voice_participant(&state, &payload.target_user_id, &payload.to_channel_id).await;
+        match move_voice_participant(&state, &payload.target_user_id, &payload.to_channel_id, entry.as_ref()).await {
+            Ok(result) => result,
+            Err(limit) => {
+                let _ = socket.emit("move-user-to-voice-channel-error", &json!({
+                    "channelId": payload.to_channel_id,
+                    "code": "voice_full",
+                    "error": format!("Voice channel is full ({limit}/{limit})"),
+                }));
+                return;
+            }
+        };
 
     if let Some(m) = &moved {
         emit_voice_self_moved(&io, m, &payload.to_channel_id).await;

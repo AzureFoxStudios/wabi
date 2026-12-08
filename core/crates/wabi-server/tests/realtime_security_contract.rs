@@ -2114,3 +2114,91 @@ async fn ban_broadcast_names_the_account_but_not_the_staff_reason_or_actor() {
     assert_public(&visitor.event("user-banned").await, member);
     assert_public(&staff.event("user-banned").await, member);
 }
+
+async fn put_voice_policy(state: &Arc<AppState>, app: &Router, owner: u64, channel: &str, settings: Value) {
+    let response = app.clone().oneshot(Request::put(format!("/voice-policy/{channel}"))
+        .header("authorization", format!("Bearer {}", jwt(state, &claims(owner, false))))
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"voiceSettings": settings}).to_string())).unwrap()).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn self_move_cannot_bypass_destination_listen_only_policy() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let open = unique_relay_channel(&state, "open source", owner).await;
+    let stage = unique_relay_channel(&state, "listen-only stage", owner).await;
+    for channel in [&open, &stage] {
+        for uid in [member, owner] {
+            state.wdb.add_channel_member(channel, uid, MemberRole::Member).await.unwrap();
+        }
+    }
+    let app = app(&state);
+    put_voice_policy(&state, &app, owner, &stage, json!({"entryMode": "listen_only"})).await;
+    let mut mover = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let mut listener = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let session = format!("channel:{stage}");
+    listener.emit("voice-channel-join", json!({"channelId": stage})).await;
+    assert_eq!(listener.event("voice-channel-admitted").await["listeningOnly"], true);
+    listener.emit("join-wabidb-call", json!({"channelId": stage, "sessionId": session, "requestId": "l"})).await;
+    listener.event("wabidb-call-joined").await;
+
+    mover.emit("voice-channel-join", json!({"channelId": open})).await;
+    assert_eq!(mover.event("voice-channel-admitted").await["listeningOnly"], false);
+    mover.emit("move-user-to-voice-channel", json!({"targetUserId": format!("user-{member}"), "toChannelId": stage})).await;
+    // The self-move itself still succeeds; it only lands as a listener.
+    mover.event("breakout-user-moved").await;
+    mover.emit("join-wabidb-call", json!({"channelId": stage, "sessionId": session, "requestId": "m"})).await;
+    mover.event("wabidb-call-joined").await;
+    for (seq, kind) in ["audio", "video"].into_iter().enumerate() {
+        mover.emit("wabidb-media", json!({"sessionId": session, "kind": kind, "seq": seq, "data": "stage-bypass"})).await;
+    }
+    listener.barrier().await;
+    assert!(
+        !listener.events.iter().any(|event| event[0] == "wabidb-media" && event[1]["data"] == "stage-bypass"),
+        "a self-move published into a listen-only room: {:?}",
+        listener.events
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn self_move_respects_destination_capacity_but_moderators_may_still_move_members() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let open = unique_relay_channel(&state, "open source", owner).await;
+    let full = unique_relay_channel(&state, "one-seat room", owner).await;
+    for channel in [&open, &full] {
+        for uid in [member, owner] {
+            state.wdb.add_channel_member(channel, uid, MemberRole::Member).await.unwrap();
+        }
+    }
+    let app = app(&state);
+    put_voice_policy(&state, &app, owner, &full, json!({"userLimit": 1})).await;
+    let mut mover = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let mut moderator = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    moderator.emit("voice-channel-join", json!({"channelId": full})).await;
+    moderator.event("voice-channel-admitted").await;
+    mover.emit("voice-channel-join", json!({"channelId": open})).await;
+    mover.event("voice-channel-admitted").await;
+
+    mover.emit("move-user-to-voice-channel", json!({"targetUserId": format!("user-{member}"), "toChannelId": full})).await;
+    mover.barrier().await;
+    assert!(
+        !mover.events.iter().any(|event| event[0] == "breakout-user-moved" || event[0] == "voice-self-moved"),
+        "a self-move overfilled a full room: {:?}",
+        mover.events
+    );
+    assert_eq!(mover.event("move-user-to-voice-channel-error").await["code"], "voice_full");
+    let rosters = |client: &SocketClient, channel: &str| client.events.iter()
+        .filter(|event| event[0] == "voice-channel-state" && event[1]["channelId"] == channel)
+        .map(|event| event[1]["members"].as_array().unwrap().len()).last();
+    assert_ne!(rosters(&mover, &full), Some(2), "{:?}", mover.events);
+
+    // A moderator's relocation is a staff decision and is not capacity-gated.
+    moderator.emit("move-user-to-voice-channel", json!({"targetUserId": format!("user-{member}"), "toChannelId": full})).await;
+    moderator.event("breakout-user-moved").await;
+    assert_eq!(mover.event("voice-self-moved").await["toChannelId"], full);
+}
