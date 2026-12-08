@@ -1,0 +1,1098 @@
+{
+ "albums": {
+  "other_observations": [
+   "add_item stores attachmentUrl, attachmentName, mime and caption verbatim with no scheme, host or length validation (albums.rs:299-307); external tracker or javascript:/data: URLs reach every viewer's client. XSS / client-side fetch class, out of scope here.",
+   "list_albums does one list_items scan per album, up to 500 albums per request (albums.rs:113-114, 170-175); delete_item and add_item also re-scan the whole album. DoS class.",
+   "Existence oracle: authorized_album returns 404 for an unknown or deleted id but 403 for a live album in a channel or DM the caller cannot open (albums.rs:79-90), and ids are sequential alb_<commit seq>. The 403 is pinned by tests/channel_access_contract.rs:712-754, so it looks deliberate.",
+   "reorder_items and set_featured skip admit_current and the membership gate (albums.rs:353-376). Harmless while they return 501; both need admit_mutation, require_participation and an owner-or-moderator check before they are implemented.",
+   "Doc drift: docs/features/FEATURE_SPEC_MEDIA_ALBUMS.md:76,123,128 and docs/features/PLUGIN_PORTING_MASTER_PLAN.md:221 describe ownership/moderator guards on item delete and server-persisted reorder/featured; the Rust handlers implement none of that.",
+   "Bots: an owner-granted bot (or one that people added to a DM/group) can create albums and add or delete items with no trigger rule and no bot audit line; consistent with 'other workspace writes are bounded by channel grants only' (docs/SECURITY-MODEL.md:209-210).",
+   "delete_album soft-deletes only the album row; its item rows stay undeleted but unreachable because authorized_album and gallery resolve_feedback_work filter deleted albums.",
+   "AddItemPayload.message_id is accepted and ignored (albums.rs:139-140); create_album stores the caller's scopeType even when it disagrees with the channel kind, which only affects which listing shows the album."
+  ],
+  "rows": [
+   {
+    "denial_test": "tests/channel_access_contract.rs::album_ids_resolve_to_their_persisted_channel_before_access",
+    "entry": "GET /api/albums/",
+    "file_line": "/home/user/wabi/core/crates/wabi-server/src/api/albums.rs:156",
+    "guard": "AuthUser; membership_gate read + admit_current (albums.rs:161-162); require_scope -> channel_access::require_access on the queried scopeId (albums.rs:163, 70-76; channel_access.rs:159-189).",
+    "handler": "list_albums",
+    "id_source": "query: scopeType + scopeId",
+    "notes": "No router layer; nested unconditionally (routes.rs:61, api/mod.rs:5). scopeType is caller-chosen but only selects a key prefix under an already-authorized scopeId; persisted channel kind decides privacy. Length-prefixed prefix scan, no cross-scope bleed. Also covered by resource_ownership_contract::pending_private_content_readers_recheck_after_membership_removal.",
+    "principals": "Any account (guests, owner-granted bots included) that is a member of the scope channel; admins on ordinary channels only. Lore tokens and anonymous get 401.",
+    "resource": "Reads the albums of one channel/DM scope, each with item count and up to 4 preview items.",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/channel_access_contract.rs::album_ids_resolve_to_their_persisted_channel_before_access",
+    "entry": "POST /api/albums/",
+    "file_line": "/home/user/wabi/core/crates/wabi-server/src/api/albums.rs:179",
+    "guard": "admit_mutation (albums.rs:184); require_scope -> require_access (188); require_participation on the same scopeId (189; channel_access.rs:252-266); e2ee::admit_album_write (191; e2ee.rs:735-766).",
+    "handler": "create_album",
+    "id_source": "body: scopeType, scopeId, name; owner from caller identity",
+    "notes": "Owner is auth.user_id (albums.rs:198), never from the body. Body scopeType is stored but carries no authority. Removal/revocation during body covered by resource_ownership_contract::removal_during_streamed_body_denies_all_workspace_mutations and ::revoked_credential_during_body_cannot_publish_even_while_member. Bots: grant-bounded by design (docs/SECURITY-MODEL.md:209-210).",
+    "principals": "Any account (guests, granted bots included) that is a participating member of the scope channel; admins on ordinary channels.",
+    "resource": "Creates an album record under (scopeType, scopeId); owner_user_id is the caller.",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/channel_access_contract.rs::album_ids_resolve_to_their_persisted_channel_before_access",
+    "entry": "GET /api/albums/{id}",
+    "file_line": "/home/user/wabi/core/crates/wabi-server/src/api/albums.rs:213",
+    "guard": "membership_gate read + admit_current (albums.rs:218-219); authorized_album resolves the persisted scope by id, drops deleted, then require_access on album.scope_id (albums.rs:220, 79-90).",
+    "handler": "get_album",
+    "id_source": "path: album id (globally sequence-assigned alb_<seq>)",
+    "notes": "Parent is derived from the stored record, not the request. 404 for unknown/deleted id vs 403 for an existing album in an inaccessible channel is an existence oracle over sequential ids; the 403 is pinned by the test (lines 712-754).",
+    "principals": "Any account that currently has read access to the album's persisted channel (member; admin on ordinary channels).",
+    "resource": "Reads one album's metadata plus up to 4 preview items.",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/channel_access_contract.rs::authorized_album_lifecycle_is_truthful_and_cannot_change_a_different_parent",
+    "entry": "DELETE /api/albums/{id}",
+    "file_line": "/home/user/wabi/core/crates/wabi-server/src/api/albums.rs:227",
+    "guard": "admit_mutation (albums.rs:232); authorized_album -> require_access only (236); owner_user_id == caller OR is_admin OR has_role(Moderator) (237-244).",
+    "handler": "delete_album",
+    "id_source": "path: album id; scope from the stored album",
+    "notes": "Peer member 403 and DM outsider/owner 403 are tested. Gaps: staff branch has no is_conversation / is_guest / is_bot exclusion (siblings forum.rs:24-27, gallery.rs:22-25 have them); never calls require_participation, so timeout and rules-ack are skipped. No denial test for either gap.",
+    "principals": "Album owner with read access to its channel; plus any Admin/Moderator-role account with read access, including inside a Dm/GroupDm they belong to, and a bot holding a Moderator role.",
+    "resource": "Soft-deletes the album (its items become unreachable).",
+    "verdict": "INSUFFICIENT"
+   },
+   {
+    "denial_test": "tests/channel_access_contract.rs::album_ids_resolve_to_their_persisted_channel_before_access",
+    "entry": "GET /api/albums/{id}/items",
+    "file_line": "/home/user/wabi/core/crates/wabi-server/src/api/albums.rs:259",
+    "guard": "membership_gate read + admit_current (albums.rs:264-265); authorized_album -> require_access on stored scope (266); items keyed by (album_id, item_id) (wabidb projections/album_items.rs:47-54).",
+    "handler": "list_items",
+    "id_source": "path: album id",
+    "notes": "Test also proves a removed member gets 403 (lines 771-783). uploaded_by is resolved from the item's caller-supplied URL (albums.rs:48-64), which is spoofable and an uploader-id oracle; see the attribution finding.",
+    "principals": "Any account that currently has read access to the album's persisted channel.",
+    "resource": "Reads all items of one album (URL, name, size, mime, caption) plus uploaded_by taken from the upload registry.",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/channel_access_contract.rs::album_ids_resolve_to_their_persisted_channel_before_access",
+    "entry": "POST /api/albums/{id}/items",
+    "file_line": "/home/user/wabi/core/crates/wabi-server/src/api/albums.rs:283",
+    "guard": "admit_mutation (albums.rs:289); authorized_album (293); require_participation on album.scope_id (294); e2ee::admit_album_write (296); adapter re-resolves the live parent (adapter/mod.rs:259-274, 2383).",
+    "handler": "add_item",
+    "id_source": "path: album id; body: attachmentUrl, attachmentName, caption, size, mime",
+    "notes": "Channel access is correct; adding to another member's album is the collaborative design (docs/features/FEATURE_SPEC_MEDIA_ALBUMS.md:21). attachmentUrl is unvalidated and later drives uploaded_by attribution (finding). Deleted album gives 404 (lifecycle test lines 920-931). body messageId is ignored.",
+    "principals": "Any participating member of the album's channel (guests, granted bots included); admins on ordinary channels. Not limited to the album owner.",
+    "resource": "Adds an item (free-text URL, name, size, mime, caption) to the album.",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/channel_access_contract.rs::album_ids_resolve_to_their_persisted_channel_before_access",
+    "entry": "PUT /api/albums/{id}/items/reorder",
+    "file_line": "/home/user/wabi/core/crates/wabi-server/src/api/albums.rs:353",
+    "guard": "AuthUser; authorized_album -> require_access on stored scope (albums.rs:359).",
+    "handler": "reorder_items",
+    "id_source": "path: album id; body itemIds (discarded)",
+    "notes": "No mutation, so the missing admit_current / membership gate / require_participation is harmless today. When implemented it needs admit_mutation, require_participation and an owner-or-moderator check (spec says owner/mod scoped, FEATURE_SPEC_MEDIA_ALBUMS.md:128). 501 asserted at channel_access_contract.rs:883-895.",
+    "principals": "Any account with read access to the album's channel reaches the stub; everyone else gets 401/403/404.",
+    "resource": "Nothing: returns 501 NOT_IMPLEMENTED, no store call.",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/channel_access_contract.rs::album_ids_resolve_to_their_persisted_channel_before_access",
+    "entry": "DELETE /api/albums/{id}/items/{item_id}",
+    "file_line": "/home/user/wabi/core/crates/wabi-server/src/api/albums.rs:323",
+    "guard": "admit_mutation (albums.rs:328); authorized_album (332); require_participation on album.scope_id (333); item must exist in this album (335-343). No owner/uploader/staff comparison.",
+    "handler": "delete_item",
+    "id_source": "path: album id + item id",
+    "notes": "Tests cover outsiders (401/403) and an item id from another album (404, lifecycle test lines 870-882). None covers a fellow member deleting someone else's item, which returns 204. Client gates this in UI only (MediaAlbumsTabImpl.svelte:247-252).",
+    "principals": "Any participating member of the album's channel (guest who self-joined an ungated ordinary channel, granted bot, any DM/group member), regardless of who owns the album or added the item.",
+    "resource": "Soft-deletes one album item.",
+    "verdict": "INSUFFICIENT"
+   },
+   {
+    "denial_test": "tests/channel_access_contract.rs::album_ids_resolve_to_their_persisted_channel_before_access",
+    "entry": "PUT /api/albums/{id}/featured",
+    "file_line": "/home/user/wabi/core/crates/wabi-server/src/api/albums.rs:366",
+    "guard": "AuthUser; authorized_album -> require_access on stored scope (albums.rs:372).",
+    "handler": "set_featured",
+    "id_source": "path: album id; body featured (discarded)",
+    "notes": "No mutation today. When persisted it needs admit_mutation, require_participation and the owner-or-moderator rule the client already assumes (canFeatureAlbum, MediaAlbumsTabImpl.svelte:240-245), with conversations excluded from the staff branch.",
+    "principals": "Any account with read access to the album's channel reaches the stub; everyone else gets 401/403/404.",
+    "resource": "Nothing: returns 501 NOT_IMPLEMENTED, no store call.",
+    "verdict": "SUFFICIENT"
+   }
+  ]
+ },
+ "sio-calls": {
+  "other_observations": [
+   "group-call-stop-ringing sends the caller's socket id as \"userId\" in call-cancelled (group_calls.rs:138), and group-call-leave forwards last_invite_sender_id (a socket id) the same way (group_calls.rs:42,79): socket ids double as rooms; info only.",
+   "call-initiate direct path: no rate limit on push notifications via spawn_notify to arbitrary accounts (direct_calls.rs:336-342) - DoS/spam, out of scope.",
+   "dm_call_links is a process-wide static (call_security.rs:234-238) shared across AppState instances; tests note cross-test interference (channel_access_contract.rs:1366-1368).",
+   "call-reject, call-cancel, group-call-leave, group-call-stop-ringing have no wrong-principal denial tests.",
+   "All eight handlers are registered in wiring.rs:188-250 under scoped_socket_event + membership_gate read and each calls resolve_identity before acting (group-call-leave advances its own voice intent first, harmless)."
+  ],
+  "rows": [
+   {
+    "denial_test": "tests/channel_access_contract.rs::group_answer_requires_current_membership_even_when_call_exists (outsider start refused; group path only)",
+    "entry": "socket:call-initiate",
+    "file_line": "core/crates/wabi-server/src/socketio/direct_calls.rs:84",
+    "guard": "group: require_call_channel(GroupDm) -> require_access membership-only (call_security.rs:302-320) + member list check (direct_calls.rs:163); direct: resolve_identity, target is existing user-N (direct_calls.rs:311-325)",
+    "handler": "on_call_initiate",
+    "id_source": "body channelId / targetUserId",
+    "notes": "Direct path rings any existing account with no relationship/block check and creates signaling link unilaterally; documented as deliberate for presence (direct_calls.rs:295-298, call_access.rs:47-48). See design_question.",
+    "principals": "any authenticated socket incl. guests (namespace auth, shared.rs:135-165)",
+    "resource": "group: in-memory group_call_sessions[channelId] + call-incoming to members; direct: dm_call_links pair + call-incoming/push to target",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/channel_access_contract.rs::group_answer_requires_current_membership_even_when_call_exists",
+    "entry": "socket:call-answer",
+    "file_line": "core/crates/wabi-server/src/socketio/direct_calls.rs:356",
+    "guard": "group: require_call_channel GroupDm (direct_calls.rs:379-380); direct: dm_link_exists(me, callerId) + caller connected (direct_calls.rs:449)",
+    "handler": "on_call_answer",
+    "id_source": "body channelId / callerId",
+    "notes": "Link is symmetric, so the initiator can 'answer' itself toward the callee (emits call-accepted to callee); harmless spoof, no new access.",
+    "principals": "any authenticated socket",
+    "resource": "group: joins caller's socket into connected_participants of existing session; direct: emits call-accepted to callerId",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "socket:call-reject",
+    "file_line": "core/crates/wabi-server/src/socketio/direct_calls.rs:478",
+    "guard": "group: invited_participants.remove(my_stable_id) must succeed (direct_calls.rs:495); direct: dm_link_exists (direct_calls.rs:542)",
+    "handler": "on_call_reject",
+    "id_source": "body channelId / callerId; actor from SioIdentity",
+    "notes": "Acts only on the caller's own invite/link. No channel re-check, but group kicks clear invites (group_membership.rs:446).",
+    "principals": "any authenticated socket",
+    "resource": "removes own entry from invited_participants; notifies connected participants; direct: forgets own dm link and emits call-rejected to caller",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "socket:call-cancel",
+    "file_line": "core/crates/wabi-server/src/socketio/direct_calls.rs:558",
+    "guard": "group: connected_participants.contains_socket(me, this socket) and not established (direct_calls.rs:576-579); direct: dm_link_exists (direct_calls.rs:610)",
+    "handler": "on_call_cancel",
+    "id_source": "body channelId / targetUserId",
+    "notes": "Only the sole connected initiator's own socket can cancel. Positive tests only (channel_access_contract.rs:1428,1496,1521).",
+    "principals": "any authenticated socket",
+    "resource": "group: removes own socket from pre-established session, cancels invites; direct: forgets link, emits call-cancelled",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/channel_access_contract.rs::direct_call_rings_invisible_account_and_unrelated_end_does_not_end_it (weak: stranger sends empty participants)",
+    "entry": "socket:call-end",
+    "file_line": "core/crates/wabi-server/src/socketio/direct_calls.rs:625",
+    "guard": "participants filtered by dm_link_exists(me, peer) (direct_calls.rs:641-643)",
+    "handler": "on_call_end",
+    "id_source": "body participants[]",
+    "notes": "socket.leave only on caller's own socket; unrelated participant ids are dropped.",
+    "principals": "any authenticated socket",
+    "resource": "dm_call_links for caller's pairs, caller's own wabidb-call-dm room, call-ended to peers",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/channel_access_contract.rs::direct_call_route_handshake_carries_only_known_routes_between_the_two_callers",
+    "entry": "socket:call-route-change",
+    "file_line": "core/crates/wabi-server/src/socketio/direct_calls.rs:65",
+    "guard": "dm_link_exists(my_stable_id, targetId) (direct_calls.rs:73); route restricted to p2p|wabidb",
+    "handler": "on_call_route_change",
+    "id_source": "body targetId",
+    "notes": "senderId is server-derived; link is created only with validated user-N ids.",
+    "principals": "any authenticated socket",
+    "resource": "emits fixed route word to targetId room",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "socket:group-call-leave",
+    "file_line": "core/crates/wabi-server/src/socketio/group_calls.rs:2",
+    "guard": "resolve_identity (group_calls.rs:16); leave_socket(this socket.id) or invited.remove(me) must hit (group_calls.rs:25-31)",
+    "handler": "on_group_call_leave",
+    "id_source": "body channelId; actor socket id",
+    "notes": "Self-only removal. Emits participant-left only to remaining connected participants. advance_voice_intent before identity check only cancels own pending intent.",
+    "principals": "any authenticated socket",
+    "resource": "removes this socket / own invite from group_call_sessions[channelId]; leaves own media room",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "socket:group-call-stop-ringing",
+    "file_line": "core/crates/wabi-server/src/socketio/group_calls.rs:95",
+    "guard": "connected_participants.contains_socket(me, socket.id) (group_calls.rs:122) and target in invited set (:125)",
+    "handler": "on_group_call_stop_ringing",
+    "id_source": "body channelId, targetUserId",
+    "notes": "Any connected participant may stop any invitee's ringing (UX intent). No live require_access re-check; relies on eviction keeping sessions current (see hardening). Sends caller socket id as userId.",
+    "principals": "connected participant (this socket) of the group call",
+    "resource": "removes target from invited_participants; call-cancelled to target; invite-cleared to participants",
+    "verdict": "SUFFICIENT"
+   }
+  ]
+ },
+ "sio-channel-ops": {
+  "other_observations": [
+   "DoS (out of scope): a Moderator can create a parent cycle via reorder-channels (e.g. Voice A parentId=A, or A<->B); channel_role_allows then returns Internal 'Cyclic voice parent policy' (channel_access.rs:78-79), and discoverable_channels propagates it with ? (:219), likely failing channel listing for every account.",
+   "reorder-channels uses get_user_highest_role (state.rs:747), so WABI_ADMIN_USER_IDS config admins are denied while RBAC Moderators are allowed: inconsistent with is_admin elsewhere (false negative, not a leak).",
+   "pin-channel / unpin-channel are functional no-ops: ingest_event('channel','pin'/'unpin') falls to the unhandled arm (adapter/mod.rs:1978-1983), yet the server confirms channel-pinned to the client.",
+   "reorder-channels performs N independent update_channel writes after validation with only membership_gate read; a partial failure is only logged (channel_ops.rs:179) and the broadcast still reports every entry as reordered.",
+   "All four handlers are wired in socketio/wiring.rs:697-727 with scoped_socket_event + membership_gate.read_owned(); neither wrapper authorizes anything, guards are in the handlers."
+  ],
+  "rows": [
+   {
+    "denial_test": "tests/channel_access_contract.rs::group_revocation::revoked_devices_cannot_write_via_adjacent_private_socket_surfaces",
+    "entry": "socket:create-thread",
+    "file_line": "core/crates/wabi-server/src/socketio/channel_ops.rs:5",
+    "guard": "require_socket_channel (shared.rs:953-960 -> resolve_identity + require_access) then require_participation (channel_ops.rs:23; channel_access.rs:252-266: timeout + rules-ack) + admit_readable_text (:32)",
+    "handler": "on_create_thread",
+    "id_source": "body parentChannelId",
+    "notes": "Same checks as REST POST forum create_thread (api/forum.rs:96-105). Membership-only for Dm/GroupDm via require_access. Emit scoped to the channel room. Under membership_gate read (wiring.rs:701).",
+    "principals": "member of the channel (any authenticated socket incl. guest; admin on ordinary kinds)",
+    "resource": "creates a forum thread in parentChannelId; emits thread-created to room <channelId>",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/channel_access_contract.rs::group_revocation::revoked_devices_cannot_write_via_adjacent_private_socket_surfaces",
+    "entry": "socket:pin-channel",
+    "file_line": "core/crates/wabi-server/src/socketio/channel_ops.rs:63",
+    "guard": "require_socket_channel (shared.rs:953-960 -> channel_access.rs:159-189)",
+    "handler": "on_pin_channel",
+    "id_source": "body channelId; user id from resolve_identity",
+    "notes": "Effectively a no-op; userId comes from identity, not body. Emits only to the caller's own rooms.",
+    "principals": "anyone passing require_access on channelId",
+    "resource": "nothing durable: ingest_event(\"channel\",\"pin\") hits the unhandled arm (adapter/mod.rs:1981-1983); echoes to caller and own user-N room",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/channel_access_contract.rs::group_revocation::revoked_devices_cannot_write_via_adjacent_private_socket_surfaces",
+    "entry": "socket:unpin-channel",
+    "file_line": "core/crates/wabi-server/src/socketio/channel_ops.rs:86",
+    "guard": "require_socket_channel (shared.rs:953-960 -> channel_access.rs:159-189)",
+    "handler": "on_unpin_channel",
+    "id_source": "body channelId; user id from resolve_identity",
+    "notes": "Mirror of pin-channel; no durable effect.",
+    "principals": "anyone passing require_access on channelId",
+    "resource": "nothing durable: ingest_event(\"channel\",\"unpin\") unhandled (adapter/mod.rs:1981-1983); echo to caller/user-N",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "none found (group_revocation fixture only proves a conversation id is refused, not a non-moderator)",
+    "entry": "socket:reorder-channels",
+    "file_line": "core/crates/wabi-server/src/socketio/channel_ops.rs:109",
+    "guard": "resolve_identity + !is_guest (:115-120); get_user_highest_role in owner/admin/moderator (:126-134); ids/parents must be existing non-Dm/GroupDm (:139-146)",
+    "handler": "on_reorder_channels",
+    "id_source": "body channels[].id / parentId",
+    "notes": "Moderators can rewrite parent_id, which update-channel-settings and channel creation reserve to admins (wiring_handlers.rs:624, api/channels.rs:250). On Voice channels parent_id is access policy (channel_access.rs:89-115). No eviction; only membership_gate read.",
+    "principals": "non-guest socket whose get_user_highest_role is Owner/Admin/Moderator (config admins denied)",
+    "resource": "position AND parent_id of any non-conversation channel (update_channel); broadcast channels-reordered to all sockets",
+    "verdict": "INSUFFICIENT"
+   }
+  ]
+ },
+ "sio-dm-moderation-badges": {
+  "other_observations": [
+   "Work-list says create-dm and delete-dm wrap membership_gate.read_owned(); current wiring.rs:256 and :272 take write_owned(). ban-user, get-badge-catalog, assign-badge, remove-badge take read_owned (wiring.rs:280,569,577,585).",
+   "on_create_dm accepts a registered bot account as target because bots carry a dummy bcrypt hash (dm_moderation.rs:43); primer cites api/bots.rs:202-205 and tests/project_wiki_bot_contract.rs:1132 as evidence members deciding DM bot membership is intended.",
+   "assign-badge/remove-badge accept any positive targetUserId without checking the user exists, and never compare rank (an Admin can add or strip badges on the owner). Badges are cosmetic; no authorization code reads list_user_badges (only badges_ops.rs and adapter).",
+   "user-badges-updated is broadcast namespace-wide via io.emit (badges_ops.rs:132,189); the payload is the public badge list with no assignedBy, asserted by tests/admin_role_contract.rs:561.",
+   "create-dm has no block/friend/consent check: any non-guest can open a DM with and notify any active registered account (spam, out of scope).",
+   "delete-dm leaves both participants' sockets in the '<channelId>' room after deletion; harmless because the canonical id can only be recreated for the same pair (adapter/group_commands.rs:66-77)."
+  ],
+  "rows": [
+   {
+    "denial_test": "none found (only unknown-target error at tests/channel_access_contract.rs::dm_identity_uses_persisted_offline_name_and_recipient_specific_payload; no guest denial test)",
+    "entry": "socket:create-dm",
+    "file_line": "core/crates/wabi-server/src/socketio/dm_moderation.rs:11",
+    "guard": "resolve_identity (dm_moderation.rs:17) + !is_guest (:21); target active with non-empty hash (:42-43); existing Dm must have exactly caller+target (:61-71); adapter re-validates pair/owner (adapter/group_commands.rs:66-77)",
+    "handler": "on_create_dm",
+    "id_source": "body targetUserId; caller from resolve_identity",
+    "notes": "Membership comes from caller identity, never body. Bot targets accepted (dummy hash) \u2014 documented DM-with-bot path. Wiring takes membership_gate write, not read. No block/friend check; DMs to any account appear intended.",
+    "principals": "any non-guest authenticated socket account",
+    "resource": "creates Dm channel dm-user-A-user-B with exactly {caller, target}; joins caller to room; emits to user-A/user-B rooms",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/channel_access_contract.rs::conversation_events_reach_only_participants_and_legacy_changes_do_not_lie",
+    "entry": "socket:delete-dm",
+    "file_line": "core/crates/wabi-server/src/socketio/dm_moderation.rs:162",
+    "guard": "kind == \"dm\" (dm_moderation.rs:168) then require_socket_channel -> require_access, membership-only for Dm, no admin bypass (channel_access.rs:183-184); !is_guest (:176)",
+    "handler": "on_delete_dm",
+    "id_source": "body channelId",
+    "notes": "Read guard on a write: channel timeout (require_participation) not checked; see hardening finding. Recipients list non-empty because caller is a member. Membership_gate write held.",
+    "principals": "member of the Dm (non-guest)",
+    "resource": "deletes the Dm channel for both participants plus shared-notes sidecar; emits dm-deleted to member user-N rooms",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/admin_role_contract.rs::legacy_ban_rejects_without_persistence_disconnect_or_false_broadcasts",
+    "entry": "socket:ban-user",
+    "file_line": "core/crates/wabi-server/src/socketio/dm_moderation.rs:199",
+    "guard": "resolve_identity (:209) + !is_guest && is_admin (:211)",
+    "handler": "on_ban_user",
+    "id_source": "body targetUserId (echoed only)",
+    "notes": "Inert legacy stub; test asserts non-admin denied and no commit. Real ban is admin-ban-user.",
+    "principals": "any socket account; only non-guest admins pass",
+    "resource": "nothing: always emits ban-error 'unsupported', no state change",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "socket:get-badge-catalog",
+    "file_line": "core/crates/wabi-server/src/socketio/badges_ops.rs:75",
+    "guard": "resolve_identity (badges_ops.rs:76)",
+    "handler": "handle_get_badge_catalog",
+    "id_source": "none",
+    "notes": "Returns compile-time constant data; no private data. Effectively public to any connected account.",
+    "principals": "any authenticated socket incl. guests",
+    "resource": "static BADGE_CATALOG constant, emitted to caller only",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/admin_role_contract.rs::badges_broadcast_authoritative_changes_and_revoked_admins_cannot_mutate (guest and revoked admin; no plain-member case)",
+    "entry": "socket:assign-badge",
+    "file_line": "core/crates/wabi-server/src/socketio/badges_ops.rs:81",
+    "guard": "resolve_identity (:103) + !is_guest && is_admin (:108); badge must be in catalog (:98)",
+    "handler": "handle_assign_badge",
+    "id_source": "body targetUserId, badgeId; assignedBy from identity",
+    "notes": "Target id not checked for existence; rank not compared (admin may badge owner). Badges are cosmetic; no authz reads list_user_badges. Broadcast payload is public badge list only.",
+    "principals": "non-guest admin (owner, config admin, RBAC Admin)",
+    "resource": "ingests badges/assign_badge for target user; broadcasts user-badges-updated to namespace",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/admin_role_contract.rs::badges_broadcast_authoritative_changes_and_revoked_admins_cannot_mutate (guest and revoked admin; no plain-member case)",
+    "entry": "socket:remove-badge",
+    "file_line": "core/crates/wabi-server/src/socketio/badges_ops.rs:145",
+    "guard": "resolve_identity (:161) + !is_guest && is_admin (:166)",
+    "handler": "handle_remove_badge",
+    "id_source": "body targetUserId, badgeId",
+    "notes": "No catalog check on removal (lets admins clear legacy ids). Cosmetic only; rank not compared.",
+    "principals": "non-guest admin",
+    "resource": "ingests badges/remove_badge for target; broadcasts user-badges-updated",
+    "verdict": "SUFFICIENT"
+   }
+  ]
+ },
+ "sio-groups": {
+  "other_observations": [
+   "toggle-pin-message only flips the in-memory session cache; for a durable message that is not cached it emits isPinned:false to the room (group_members_messages.rs:186-204). This is a correctness issue, not an authorization one.",
+   "edit-message emits message-edited even when the WDB edit failed, provided the session copy was updated (group_members_messages.rs:131-141).",
+   "create-group / add-group-member accept bot accounts as members because require_group_user tests only for a non-empty password hash (group_membership.rs:44-52). The primer notes this is deliberate (members decide)."
+  ],
+  "rows": [
+   {
+    "denial_test": "none found (only same-caller retry/CONFLICT in tests/fixtures/group_revocation.rs::owner_succession_last_leave_and_creation_retry_are_durable_not_duplicate_groups)",
+    "entry": "socket:create-group",
+    "file_line": "core/crates/wabi-server/src/socketio/group_membership.rs:128",
+    "guard": "group_actor (resolve_identity, !is_guest, require_group_user) group_membership.rs:32-52; members validated :157-163; existing id owned by other -> CONFLICT :194",
+    "handler": "on_create_group",
+    "id_source": "body requestId (uuid -> group-<uuid>), userIds; actor from caller identity",
+    "notes": "Takes membership_gate write itself. Adds any active registered user (bots included, members-decide by design) without consent; emits only to resulting members' sockets.",
+    "principals": "any authenticated socket; guests refused (non-guest active account with password hash)",
+    "resource": "new GroupDm channel + member rows; group-channel-added to listed members",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/fixtures/group_revocation.rs::only_current_group_owner_can_change_membership_and_competing_intents_conflict",
+    "entry": "socket:kick-group-member",
+    "file_line": "core/crates/wabi-server/src/socketio/group_members_messages.rs:12",
+    "guard": "change_group_admitted: group_actor :247, require_access (membership-only for GroupDm) :253, kind GroupDm :256, owner==actor :267, revision :278",
+    "handler": "on_kick_group_member",
+    "id_source": "body channelId, targetUserId, expectedRevision",
+    "notes": "No admin bypass (correct). revoke_group_devices leaves channel/wb/call rooms on every device of target; empty room lists guarded (:485,:496).",
+    "principals": "registered non-guest account who is current group owner",
+    "resource": "GroupDm membership row of target; evicts target's rooms/call state",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "none found (outsider leave not tested; tests send leave without requestId only)",
+    "entry": "socket:leave-group",
+    "file_line": "core/crates/wabi-server/src/socketio/group_members_messages.rs:17",
+    "guard": "change_group_admitted group_membership.rs:247-256; target forced to actor :290",
+    "handler": "on_leave_group",
+    "id_source": "body channelId, expectedRevision; target = actor",
+    "notes": "Owner leaving hands ownership to oldest member :316-323. Socket eviction via revoke_group_devices.",
+    "principals": "registered non-guest current group member",
+    "resource": "caller's own GroupDm membership row; owner succession",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/fixtures/group_revocation.rs::only_current_group_owner_can_change_membership_and_competing_intents_conflict (outsider add -> UNAVAILABLE)",
+    "entry": "socket:add-group-member",
+    "file_line": "core/crates/wabi-server/src/socketio/group_members_messages.rs:22",
+    "guard": "change_group_admitted owner check group_membership.rs:267; target require_group_user :296",
+    "handler": "on_add_group_member",
+    "id_source": "body channelId, userId, expectedRevision",
+    "notes": "Target ban status not checked (harmless: banned account cannot connect). Bots addable by design (api/bots.rs:202-205).",
+    "principals": "registered non-guest current group owner",
+    "resource": "new GroupDm member row; group-channel-added to target",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/channel_access_contract.rs::unsupported_group_avatar_upload_cannot_rewrite_group_or_store_a_file",
+    "entry": "socket:update-group-avatar",
+    "file_line": "core/crates/wabi-server/src/socketio/group_members_messages.rs:27",
+    "guard": "require_socket_channel group_members_messages.rs:4 (shared.rs:953)",
+    "handler": "on_update_group_avatar",
+    "id_source": "body channelId",
+    "notes": "Stub; mutates nothing, only emits error to caller.",
+    "principals": "any authenticated socket with channel access",
+    "resource": "none (NOT_IMPLEMENTED reply)",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/dm_encryption_contract.rs::staff_cannot_replace_a_members_ciphertext_even_with_a_valid_envelope (E2EE only); no plaintext non-author test",
+    "entry": "socket:edit-message",
+    "file_line": "core/crates/wabi-server/src/socketio/group_members_messages.rs:32",
+    "guard": "require_socket_channel :46, message_in_channel :52, require_participation :58; authorship :81-106 matches session-cache 'user' == token username",
+    "handler": "on_edit_message",
+    "id_source": "body channelId, messageId, newText",
+    "notes": "Username-string authorship: an account now holding a vacated username edits the former holder's cached messages; wdb.edit_message (adapter/mod.rs:1334) has no author check.",
+    "principals": "channel participant (guests included); admins for non-E2EE rooms",
+    "resource": "durable message content (wdb.edit_message) and session cache; message-edited to channel room",
+    "verdict": "INSUFFICIENT"
+   },
+   {
+    "denial_test": "tests/channel_access_contract.rs::socket_discovery_sync_and_message_mutations_obey_private_membership (cross-channel id only); no non-admin pin test",
+    "entry": "socket:toggle-pin-message",
+    "file_line": "core/crates/wabi-server/src/socketio/group_members_messages.rs:152",
+    "guard": "require_socket_channel :162, message_in_channel :168, is_owner||is_admin :173-175",
+    "handler": "on_toggle_pin",
+    "id_source": "body channelId, messageId",
+    "notes": "Read guard only (no timeout/rules), acceptable for staff-only. Not durable.",
+    "principals": "server owner or admin with channel access",
+    "resource": "in-memory isPinned flag in session cache; message-pinned to channel room",
+    "verdict": "SUFFICIENT"
+   }
+  ]
+ },
+ "sio-media-reactions-signaling-1": {
+  "other_observations": [
+   "add-emoji-reaction's 'Guests cannot react' check is user_id <= 0 (media_reactions_signaling.rs:316), so signed guests can react; message is stale relative to behaviour (guests can also post). apply_reaction_role still refuses guests (empty hash, server_center.rs:918).",
+   "remove-emoji-reaction uses only the read guard (no timeout/rules-ack); impact limited to the caller's own reaction and self-assignable role.",
+   "No denial tests for remove-emoji-reaction or stop-screen-share.",
+   "call-offer target may be any socket id or user-N room; channel-less consent relies on a dm link created unilaterally by call-initiate before the callee answers (known primer sharp edge 7), so an offer SDP can reach any account the caller rang.",
+   "Screen-share notifications go to the peer's whole user-N room (all devices), not only the device in the call; presence-only leak to the peer's own devices."
+  ],
+  "rows": [
+   {
+    "denial_test": "tests/channel_access_contract.rs::community_voice_never_relays_p2p_call_signaling",
+    "entry": "socket:call-offer",
+    "file_line": "core/crates/wabi-server/src/socketio/media_reactions_signaling.rs:487",
+    "guard": "scoped_call_p2p_consent -> signaling_consent (media_reactions_signaling.rs:440-484): resolve_identity; no channel => dm_link_exists(sender,target) (call_security.rs:265); GroupDm => require_access for both + connected participants; Voice => refused",
+    "handler": "on_call_offer",
+    "id_source": "body targetId, optional channelId, membershipRevision",
+    "notes": "Target string maps via connected_users to stable id; dm links only hold user-N pairs created by call-initiate (direct_calls.rs:311-329). Unilateral link before answer is the known, deliberate 'ring any account' design.",
+    "principals": "any authenticated socket incl. guests (JWT handshake; bots have no JWT)",
+    "resource": "relays SDP offer to target room (user-N stable room or a socket id)",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/channel_access_contract.rs::socket_discovery_sync_and_message_mutations_obey_private_membership",
+    "entry": "socket:add-emoji-reaction",
+    "file_line": "core/crates/wabi-server/src/socketio/media_reactions_signaling.rs:288",
+    "guard": "require_socket_channel (shared.rs:953) + message_in_channel (:310) + inline rules-ack (:320-327) + timeout (:332) = require_participation equivalent; user_id from identity",
+    "handler": "on_add_emoji_reaction",
+    "id_source": "body channelId, messageId, emojiId",
+    "notes": "apply_reaction_role (server_center.rs:912) re-ties message to channel, needs registered human and self_assignable role. 'Guests cannot react' check is user_id<=0, so guests can react (consistent with guest posting).",
+    "principals": "channel member (or admin on ordinary channels), incl. guests",
+    "resource": "stores caller's reaction on a message; fans out to <channelId> room; then apply_reaction_role for caller",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "socket:remove-emoji-reaction",
+    "file_line": "core/crates/wabi-server/src/socketio/media_reactions_signaling.rs:368",
+    "guard": "require_socket_channel (shared.rs:953) + message_in_channel (:383); remove_reaction keyed by identity.user_id (:394)",
+    "handler": "on_remove_emoji_reaction",
+    "id_source": "body channelId, messageId, emojiId",
+    "notes": "Read guard only (no timeout/rules-ack) but it only removes the caller's own reaction; role removal affects only the caller.",
+    "principals": "channel member (or admin on ordinary channels), incl. guests",
+    "resource": "removes caller's own reaction; fan-out to <channelId>; may drop caller's self-assignable role",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/channel_access_contract.rs::voice_consent_is_device_owned_and_kick_revokes_only_that_channels_media",
+    "entry": "socket:join-wabidb-call",
+    "file_line": "core/crates/wabi-server/src/socketio/media_reactions_signaling.rs:5",
+    "guard": "channel: require_access + kind Voice/GroupDm + not deafened (:33-41) and authorize_wabidb_session_join roster/socket check (call_security.rs:368-421); dm: caller named in key (call_security.rs:383-394)",
+    "handler": "on_join_wabidb_call",
+    "id_source": "body sessionId, channelId",
+    "notes": "channelId absent with channel: session -> 'unsupported' denial. DM rooms need no active call link (deliberate, test direct_relay_accepts_both_named_peers_with_legacy_ui_channel_hints_only); see hardening finding.",
+    "principals": "authenticated socket; channel sessions: rostered voice/group participant; dm sessions: either named account",
+    "resource": "joins wabidb-call-<session> relay room; replays cached header envelopes",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/realtime_security_contract.rs::persisted_channel_ban_denies_queued_relay_joins_header_replay_and_idle_media_receivers",
+    "entry": "socket:wabidb-media",
+    "file_line": "core/crates/wabi-server/src/socketio/media_reactions_signaling.rs:144",
+    "guard": "resolve_identity (:146); channel: can_access_channel + mute/deafen (:162-168), authorize_wabidb_session_join (:175), listen-only (:178), room membership (:187), per-recipient access/deafen/roster (:233-250); dm: named + room",
+    "handler": "on_wabidb_media",
+    "id_source": "body sessionId",
+    "notes": "userId/senderSocket server-stamped. Empty recipients guarded (:251). Channel timeout not enforced (only durable mute) - prior audit finding, voice join is the primary gate.",
+    "principals": "authenticated socket already admitted to the session room",
+    "resource": "relays media envelope to room members; header cache",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/channel_access_contract.rs::screen_and_peer_signaling_stay_in_one_call_and_reject_old_membership",
+    "entry": "socket:start-screen-share",
+    "file_line": "core/crates/wabi-server/src/socketio/media_reactions_signaling.rs:533",
+    "guard": "scoped_screen_share_audience (:592-603): scoped_signaling_consent for sender, then per-peer signaling_consent (require_access, roster/participant, dm link)",
+    "handler": "on_start_screen_share",
+    "id_source": "body channelId, targetUserId, membershipRevision",
+    "notes": "Room list always contains the sender's stable id, so never empty (no namespace broadcast). channelId/requestId echoed verbatim only.",
+    "principals": "authenticated socket in a voice roster / group call / DM call link",
+    "resource": "notifies call peers that sender is sharing (screen-share-started)",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "socket:stop-screen-share",
+    "file_line": "core/crates/wabi-server/src/socketio/media_reactions_signaling.rs:572",
+    "guard": "same scoped_screen_share_audience (:574, :592-603)",
+    "handler": "on_stop_screen_share",
+    "id_source": "body channelId, targetUserId",
+    "notes": "Only happy-path stop is tested; non-empty room list (sender pushed :577).",
+    "principals": "authenticated socket in a voice roster / group call / DM call link",
+    "resource": "notifies call peers sharing stopped",
+    "verdict": "SUFFICIENT"
+   }
+  ]
+ },
+ "sio-media-reactions-signaling-2": {
+  "other_observations": [
+   "scoped_screen_share_audience/screen_share_audience (used for live recording presence audience) is the union of all call relationships via signaling_consent_allowed (call_security.rs:428-470), so a DM-call peer may learn voice channelIds of a 'channel' recording; voice rosters are globally visible by design, so not reported.",
+   "p2p-* and webrtc-* relays have no rate limit; an account can flood any user-N room with offers (out of scope: DoS).",
+   "on_call_recording_set_active with active=false emits only to the recorder's own room (Vec::new() + stable_id), so no empty-room broadcast on that path.",
+   "webrtc-* Voice branch allows target matched by stable_id, so io.to(\"user-N\") reaches all of N's sockets, including devices not in the voice channel; client-side scope check filters."
+  ],
+  "rows": [
+   {
+    "denial_test": "none found",
+    "entry": "socket:call-recording-set-active",
+    "file_line": "core/crates/wabi-server/src/socketio/media_reactions_signaling.rs:658",
+    "guard": "resolve_identity :665, !is_guest :669, group: connected_participants.contains_socket :705-708; live emits to consent audience + own room :748-750",
+    "handler": "on_call_recording_set_active",
+    "id_source": "body scope + channelId (group); channel list derived from server rosters",
+    "notes": "Live emits are scoped, but scope \"direct\" (or empty channel/ended group) stores an entry whose disconnect cleanup emits io.to([]) = whole namespace (presence.rs:510-518, :791-815).",
+    "principals": "any non-guest socket account (bots with JWT if any)",
+    "resource": "in-memory recording-presence registry; call-recording-presence-changed fan-out",
+    "verdict": "INSUFFICIENT"
+   },
+   {
+    "denial_test": "tests/channel_access_contract.rs::screen_and_peer_signaling_stay_in_one_call_and_reject_old_membership",
+    "entry": "socket:webrtc-offer",
+    "file_line": "core/crates/wabi-server/src/socketio/media_reactions_signaling.rs:818",
+    "guard": "scoped_signaling_consent \u2192 signaling_consent :440-484: resolve_identity, require_access, both in voice roster / group connected participants, or dm_link_exists when channel-less",
+    "handler": "on_webrtc_offer",
+    "id_source": "body targetId, channelId",
+    "notes": "Channel-less path trusts dm_link created unilaterally by call-initiate (direct_calls.rs:329); client refuses unless directAllowed (callingScreenShare.ts:252). See hardening finding.",
+    "principals": "any socket account incl. guests",
+    "resource": "relays SDP offer to targetId socket/stable room",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/channel_access_contract.rs::screen_and_peer_signaling_stay_in_one_call_and_reject_old_membership",
+    "entry": "socket:webrtc-answer",
+    "file_line": "core/crates/wabi-server/src/socketio/media_reactions_signaling.rs:863",
+    "guard": "scoped_signaling_consent :875 \u2192 signaling_consent :440-484",
+    "handler": "on_webrtc_answer",
+    "id_source": "body targetId, channelId",
+    "notes": "Same consent as offer; target must be in same call or have dm link.",
+    "principals": "any socket account incl. guests",
+    "resource": "relays SDP answer to targetId",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/channel_access_contract.rs::screen_and_peer_signaling_stay_in_one_call_and_reject_old_membership",
+    "entry": "socket:webrtc-ice-candidate",
+    "file_line": "core/crates/wabi-server/src/socketio/media_reactions_signaling.rs:898",
+    "guard": "scoped_signaling_consent :910 \u2192 signaling_consent :440-484",
+    "handler": "on_webrtc_ice_candidate",
+    "id_source": "body targetId, channelId",
+    "notes": "Same consent as offer.",
+    "principals": "any socket account incl. guests",
+    "resource": "relays ICE candidate to targetId",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/realtime_security_contract.rs::transfer_signaling_cannot_address_channel_rooms_and_attests_the_sender",
+    "entry": "socket:p2p-offer",
+    "file_line": "core/crates/wabi-server/src/socketio/media_reactions_signaling.rs:933",
+    "guard": "resolve_identity :934; p2p_account_target :952/:1047-1051 (canonical user-N, active account)",
+    "handler": "on_p2p_offer",
+    "id_source": "body targetId, transferId",
+    "notes": "No relationship/consent check; documented as open item F7 (docs/plans/2026-08-26-smoke-remediation-handoff.md:269-271). Client queues an accept prompt only. Intent unresolved.",
+    "principals": "any socket account incl. guests",
+    "resource": "relays file-transfer offer (fileName, fileSize, sender username) to user-N room",
+    "verdict": "UNCERTAIN"
+   },
+   {
+    "denial_test": "tests/realtime_security_contract.rs::transfer_signaling_cannot_address_channel_rooms_and_attests_the_sender",
+    "entry": "socket:p2p-answer",
+    "file_line": "core/crates/wabi-server/src/socketio/media_reactions_signaling.rs:984",
+    "guard": "resolve_identity :985; p2p_account_target :995",
+    "handler": "on_p2p_answer",
+    "id_source": "body targetId, transferId",
+    "notes": "No server transfer state binds answer to a prior offer from the target; client handleP2PAnswer ignores senderId (p2pFileTransfer.ts:547-555). Exploit needs guessing a live transferId.",
+    "principals": "any socket account incl. guests",
+    "resource": "relays SDP answer for a transferId to user-N",
+    "verdict": "UNCERTAIN"
+   },
+   {
+    "denial_test": "tests/realtime_security_contract.rs::transfer_signaling_cannot_address_channel_rooms_and_attests_the_sender",
+    "entry": "socket:p2p-ice-candidate",
+    "file_line": "core/crates/wabi-server/src/socketio/media_reactions_signaling.rs:1015",
+    "guard": "resolve_identity :1016; p2p_account_target :1026",
+    "handler": "on_p2p_ice_candidate",
+    "id_source": "body targetId, transferId",
+    "notes": "Same as p2p-answer; client handleP2PIceCandidate ignores senderId (p2pFileTransfer.ts:557-567).",
+    "principals": "any socket account incl. guests",
+    "resource": "relays ICE candidate for a transferId to user-N",
+    "verdict": "UNCERTAIN"
+   }
+  ]
+ },
+ "sio-messages": {
+  "other_observations": [
+   "on_message non-E2EE path copies client-supplied 'encrypted', 'iv', 'type', 'replyTo', 'files', 'fileUrl', 'entities' into the broadcast and session cache (messages.rs:253-263); load-history serves cached views over durable rows (:417), so a sender can label a server-readable message encrypted:true or type:'system' and fabricate a replyTo quote. Privacy-label / spoofing concern, not authz.",
+   "on_message checks timeout and mute before publication_gate and only rechecks require_access under it (messages.rs:77-89 vs 170-171); a timeout applied in between is not observed for that message.",
+   "REST send (api/messages.rs:154-222) has no mute check while socket on_message does (messages.rs:81) - sibling inconsistency outside this unit.",
+   "REST live session entries use userId as bare number (api/messages.rs:246) while socket uses 'user-N'; the authorship comparison in delete-message therefore falls back to the username string for REST live messages.",
+   "delete-message, typing and clear use the read guard (require_access): timed-out members can still delete their own messages and emit typing; low impact."
+  ],
+  "rows": [
+   {
+    "denial_test": "tests/message_delivery_contract.rs::prewrite_validation_auth_access_and_mute_denials_are_correlated_rejections",
+    "entry": "socket:message",
+    "file_line": "core/crates/wabi-server/src/socketio/messages.rs:14",
+    "guard": "resolve_identity (messages.rs:40) + require_access via can_access_channel (:63-66), rules-ack (:52-62), timeout (:77), mute (:81), recheck require_socket_channel under publication_gate (:170-171)",
+    "handler": "on_message",
+    "id_source": "body channelId",
+    "notes": "Equivalent to require_participation plus mute. Timeout/mute not rechecked under the gate (small TOCTOU). Client-supplied type/encrypted/replyTo/files echoed into broadcast and session cache (see observations). DM member list cannot be empty since sender passed membership.",
+    "principals": "any admitted socket account incl. guests; member of the channel",
+    "resource": "durable/live message in channelId; fan-out to channel room or DM members' user-N rooms",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "socket:load-history",
+    "file_line": "core/crates/wabi-server/src/socketio/messages.rs:345",
+    "guard": "resolve_identity (messages.rs:347) + can_access_channel -> channel_access::require_access (:352-356; channel_access.rs:159-189)",
+    "handler": "on_load_history",
+    "id_source": "body channelId; cursor ids beforeMessageId/afterMessageId",
+    "notes": "Read guard is correct for a read. Cursor ids resolved within channel_id only (wabidb projections/messages.rs:512-516). Deleted rows excluded from tail (include_deleted=false).",
+    "principals": "any admitted socket account; member of the channel (admin for non-conversation)",
+    "resource": "durable message page / session cache of channelId",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/channel_access_contract.rs::socket_discovery_sync_and_message_mutations_obey_private_membership (cross-channel id only; no 'others' message' denial)",
+    "entry": "socket:delete-message",
+    "file_line": "core/crates/wabi-server/src/socketio/messages.rs:440",
+    "guard": "require_socket_channel (:443), message_in_channel (:449), authorship: session-cache username string OR userId, else durable author_user_id (:459-479)",
+    "handler": "on_delete_message",
+    "id_source": "body channelId + messageId",
+    "notes": "Session-cache match on author == identity.username (JWT username claim) short-circuits the durable author check; WdbAdapter::delete_message (adapter/mod.rs:1304) checks no actor. Username reuse after rename lets another account delete. Moderator rank vs owner/admin authors not compared.",
+    "principals": "channel member; admin/Moderator in non-conversation channels",
+    "resource": "durable message soft delete + session cache entry",
+    "verdict": "INSUFFICIENT"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "socket:typing",
+    "file_line": "core/crates/wabi-server/src/socketio/messages.rs:539",
+    "guard": "require_socket_channel (messages.rs:541; shared.rs:953-960)",
+    "handler": "on_typing",
+    "id_source": "body channelId",
+    "notes": "Emits only the caller's own JWT username to the room of a channel the caller can read. Timed-out members can still emit typing (trivial).",
+    "principals": "channel member",
+    "resource": "typing indicator broadcast to channel room (excluding sender)",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "socket:clear-channel-messages",
+    "file_line": "core/crates/wabi-server/src/socketio/messages.rs:507",
+    "guard": "require_socket_channel (:509), conversation kind refused (:510-513), is_owner||is_admin live (:516)",
+    "handler": "on_clear_channel_messages",
+    "id_source": "body channelId",
+    "notes": "Kind strings verified: GroupDm -> \"group\" (adapter/mod.rs:4125). Admin bypass applies only to non-conversation channels. No denial test that a non-admin member is refused.",
+    "principals": "server owner or admin with channel access; DM/group refused",
+    "resource": "durable clear of all channel messages + session cache",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "socket:retry-message",
+    "file_line": "core/crates/wabi-server/src/socketio/message_ops.rs:4",
+    "guard": "none needed; no read/mutation. Namespace admission sio/shared.rs:135-165",
+    "handler": "on_retry_message",
+    "id_source": "body channelId/messageId (echo only)",
+    "notes": "Deliberate stub: comment message_ops.rs:5-6; tests/message_delivery_contract.rs::legacy_persistence_retry_reports_unsupported_without_acknowledging_or_mutating asserts no mutation.",
+    "principals": "any admitted socket",
+    "resource": "none; emits 'unsupported' error echoing caller's own ids to caller socket only",
+    "verdict": "PUBLIC_BY_DESIGN"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "socket:mark-messages-as-read",
+    "file_line": "core/crates/wabi-server/src/socketio/message_ops.rs:16",
+    "guard": "none needed; touches no state (message_ops.rs:17)",
+    "handler": "on_mark_messages_as_read",
+    "id_source": "none",
+    "notes": "No-op stub; no state read or written, emit goes only to the calling socket.",
+    "principals": "any admitted socket",
+    "resource": "none; emits empty ack to caller",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "socket:mark-channel-as-read",
+    "file_line": "core/crates/wabi-server/src/socketio/message_ops.rs:21",
+    "guard": "none needed; touches no state (message_ops.rs:22-26)",
+    "handler": "on_mark_channel_as_read",
+    "id_source": "body channelId (echo only)",
+    "notes": "No-op stub; no existence oracle since nothing is looked up.",
+    "principals": "any admitted socket",
+    "resource": "none; echoes channelId to caller",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/channel_access_contract.rs::socket_discovery_sync_and_message_mutations_obey_private_membership",
+    "entry": "socket:sync-newer",
+    "file_line": "core/crates/wabi-server/src/socketio/message_ops.rs:30",
+    "guard": "require_socket_channel (message_ops.rs:35; shared.rs:953-960 -> require_access)",
+    "handler": "on_sync_newer",
+    "id_source": "body channelId",
+    "notes": "Test asserts stranger and removed member get sync-error for a DM.",
+    "principals": "channel member",
+    "resource": "in-memory session_messages of channelId + reactions",
+    "verdict": "SUFFICIENT"
+   }
+  ]
+ },
+ "sio-presence-inline": {
+  "other_observations": [
+   "join init sends serverMembers (all users with bio, status, roles, badges) and voiceState of every voice channel (incl. role-gated) to any socket incl. guests; consistent with documented public roster (admin.rs:956-961) and call_security.rs:299-301, owner may confirm.",
+   "update-profile frees an old username for reuse (uniqueness is only on current names, wabidb projections/users.rs:178-183); combined with username-based authorship in delete-message/edit-message (sio/messages.rs:462-470, group_members_messages.rs:80-95) this may let a new holder of a name act on old messages; belongs to those handlers' unit.",
+   "update-profile/n accept arbitrary https:// image URLs for avatar/banner/overlay (api/user.rs:63-65): third-party tracking of viewers' IPs; out of scope (privacy/XSS class).",
+   "join-channel takes publication_gate(channel_id) on a client-supplied id before access check (presence.rs:688); lock/map growth per arbitrary id is a DoS question, out of scope.",
+   "on_set_presence broadcasts identity.username, a connect-time snapshot, so after a rename the presence event carries the stale name (display only).",
+   "wabidb-ping does not call resolve_identity, so a revoked/banned socket not yet evicted can still get echoes; harmless."
+  ],
+  "rows": [
+   {
+    "denial_test": "tests/channel_access_contract.rs::socket_discovery_sync_and_message_mutations_obey_private_membership",
+    "entry": "socket:join",
+    "file_line": "core/crates/wabi-server/src/socketio/presence.rs:22",
+    "guard": "resolve_identity presence.rs:25; rooms from discoverable_channels channel_access.rs:193-225 (conversations membership-only :210), join only conversations :106-110",
+    "handler": "on_join",
+    "id_source": "caller identity (client username ignored; name re-read from DB :43)",
+    "notes": "Room admission is correct. But init.users (:85-92) lists every connected socket incl. Invisible users with status \"active\" (shared.rs:1655), and user-joined broadcasts them; defeats invisible masking. See finding.",
+    "principals": "any authenticated socket incl. guests (namespace middleware shared.rs:135-165, attached wiring.rs:894)",
+    "resource": "own user-N room, auto-join of own DM/GroupDm rooms, init roster/channels/voiceState, user-joined broadcast",
+    "verdict": "INSUFFICIENT"
+   },
+   {
+    "denial_test": "tests/profile_appearance_contract.rs::profile_replay_fixture_child (targetUserId:other ignored); tests/realtime_security_contract.rs::cached_event_identities_cannot_mutate_after_current_revocation",
+    "entry": "socket:update-profile",
+    "file_line": "core/crates/wabi-server/src/socketio/presence.rs:335",
+    "guard": "resolve_identity presence.rs:352 + user_id>0 :357; writes keyed by identity.user_id :409,:416; username uniqueness wabidb projections/users.rs:178-183",
+    "handler": "on_update_profile",
+    "id_source": "caller identity only; body targetUserId ignored",
+    "notes": "No client-supplied target id. Inputs validated by api/user.rs:134-158. Broadcast of public profile view to all is by design.",
+    "principals": "any authenticated socket incl. guests",
+    "resource": "caller's own user row (username, color, avatar, bio, status, font) and layout profile_media",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "none found (alias; same handler covered via update-profile tests)",
+    "entry": "socket:n",
+    "file_line": "core/crates/wabi-server/src/socketio/presence.rs:335",
+    "guard": "same as update-profile: resolve_identity presence.rs:352, writes keyed by identity.user_id :409,:416",
+    "handler": "on_update_profile",
+    "id_source": "caller identity only",
+    "notes": "Registered at wiring.rs:61 with identical wrapper; same function body.",
+    "principals": "any authenticated socket incl. guests",
+    "resource": "caller's own profile (legacy alias)",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/realtime_security_contract.rs::cached_event_identities_cannot_mutate_after_current_revocation",
+    "entry": "socket:set-presence",
+    "file_line": "core/crates/wabi-server/src/socketio/presence.rs:442",
+    "guard": "resolve_identity presence.rs:443; only entries with db_user_id == identity.user_id mutated :465-468",
+    "handler": "on_set_presence",
+    "id_source": "caller identity",
+    "notes": "Broadcast namespace-wide by design (public presence). Uses connect-time username snapshot (display only). Masking undermined elsewhere (join), see finding.",
+    "principals": "any authenticated socket incl. guests",
+    "resource": "in-memory presence of caller's own sockets; presence-changed broadcast",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/channel_access_contract.rs::socket_discovery_sync_and_message_mutations_obey_private_membership; tests/realtime_security_contract.rs::persisted_channel_ban_denies_queued_ordinary_joins_and_idle_message_receivers",
+    "entry": "socket:join-channel",
+    "file_line": "core/crates/wabi-server/src/socketio/presence.rs:678",
+    "guard": "resolve_identity :680; can_access_dm/can_access_channel -> channel_access::require_access (channel_access.rs:159-189) at presence.rs:694-697, before socket.join :727",
+    "handler": "on_join_channel",
+    "id_source": "event payload (channel id string)",
+    "notes": "Both kind branches use same require_access (DM/GroupDm membership-only, no admin bypass). Ban and role gate checked. Timed-out members may read by design (CA:254-256). Legacy min_role gate inert.",
+    "principals": "any authenticated socket; must pass require_access",
+    "resource": "<channelId> room membership + last 50 messages / live buffer",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "socket:rejoin",
+    "file_line": "core/crates/wabi-server/src/socketio/wiring.rs:80",
+    "guard": "none needed; namespace connect gate shared.rs:135-165",
+    "handler": "rejoin (inline)",
+    "id_source": "payload session id ignored",
+    "notes": "No-op stub: body only emits {reason:\"sessions not persisted\"} to the caller (wiring.rs:81). Touches no state, no other socket.",
+    "principals": "any authenticated socket (namespace middleware wiring.rs:894)",
+    "resource": "none; emits constant rejoin-failed to caller",
+    "verdict": "PUBLIC_BY_DESIGN"
+   },
+   {
+    "denial_test": "none found (namespace rejection: tests/realtime_security_contract.rs::namespace_admission_rejects_anonymous_scoped_revoked_and_inactive_credentials_but_allows_signed_guests)",
+    "entry": "socket:wabidb-ping",
+    "file_line": "core/crates/wabi-server/src/socketio/wiring.rs:367",
+    "guard": "namespace connect gate shared.rs:135-165 via wiring.rs:894",
+    "handler": "wabidb-ping (inline)",
+    "id_source": "none",
+    "notes": "Comment wiring.rs:364-366 \"Stateless by design \u2014 no DB/state IO\"; socket.emit to self only. No resolve_identity, so a revoked socket can still echo (harmless).",
+    "principals": "any authenticated socket (anonymous rejected at namespace middleware)",
+    "resource": "none; echoes payload to caller only",
+    "verdict": "PUBLIC_BY_DESIGN"
+   },
+   {
+    "denial_test": "tests/channel_access_contract.rs::screen_and_peer_signaling_stay_in_one_call_and_reject_old_membership; tests/channel_access_contract.rs::community_voice_never_relays_p2p_call_signaling",
+    "entry": "socket:call-answer-sdp",
+    "file_line": "core/crates/wabi-server/src/socketio/wiring.rs:384",
+    "guard": "scoped_call_p2p_consent -> signaling_consent media_reactions_signaling.rs:440-484 (resolve_identity; channel-less needs dm_link_exists; GroupDm needs require_access for both + connected participants; Voice refused) before emit wiring.rs:398",
+    "handler": "call-answer-sdp (inline)",
+    "id_source": "payload targetId (socket id or user-N) and channelId",
+    "notes": "targetId cannot address a channel room: consent requires user-N peer link or group participant. Link is created unilaterally by call-initiate (hardening finding). senderId server-derived.",
+    "principals": "any authenticated socket with a call relationship to target",
+    "resource": "relays SDP answer to client-chosen target room",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/channel_access_contract.rs::screen_and_peer_signaling_stay_in_one_call_and_reject_old_membership; tests/channel_access_contract.rs::community_voice_never_relays_p2p_call_signaling",
+    "entry": "socket:call-ice-candidate",
+    "file_line": "core/crates/wabi-server/src/socketio/wiring.rs:408",
+    "guard": "scoped_call_p2p_consent -> signaling_consent media_reactions_signaling.rs:440-484 before emit wiring.rs:422",
+    "handler": "call-ice-candidate (inline)",
+    "id_source": "payload targetId and channelId",
+    "notes": "Same consent as call-answer-sdp; same unilateral-link caveat. Candidates may carry caller IPs, but only to a peer the caller chose to ring.",
+    "principals": "any authenticated socket with a call relationship to target",
+    "resource": "relays ICE candidate to client-chosen target room",
+    "verdict": "SUFFICIENT"
+   }
+  ]
+ },
+ "sio-voice-channels": {
+  "other_observations": [
+   "voice-channel-join/subscribe advance_voice_intent bounds per-socket state to 256 entries (call_security.rs:334); invalid-channel floods otherwise only cost an access check per event (DoS, out of scope).",
+   "Eviction helpers evict_channel_user/evict_channel_disallowed (shared.rs:49-85) remove admission and media room but leave the in-memory voice roster entry; media relay re-checks access per envelope (media_reactions_signaling.rs:163, 239) so no media leaks, but the stale roster entry stays visible.",
+   "set-voice-transmit-mode broadcasts the caller's userId/socketId to all sockets even when the caller is in no voice channel (voice_channels.rs:490).",
+   "Voice handlers run on the Socket.IO identity; bots cannot connect (JWT-only handshake), so has_role's missing bot exclusion is unreachable here."
+  ],
+  "rows": [
+   {
+    "denial_test": "tests/channel_access_contract.rs::voice_admission_rejects_private_missing_and_nonmember_channels",
+    "entry": "socket:voice-channel-join",
+    "file_line": "core/crates/wabi-server/src/socketio/voice_channels.rs:4",
+    "guard": "require_call_channel (call_security.rs:302-320: resolve_identity + require_access + kind==Voice) at voice_channels.rs:11, rechecked under publication_gate at :15; capacity under roster lock :80-97",
+    "handler": "on_voice_channel_join",
+    "id_source": "body channelId",
+    "notes": "Read guard only: timed-out members and rules-unacknowledged members can join as primary (see design_question). Join/user-joined broadcast to every socket (deliberate 'globally visible voice-roster', call_security.rs:299-301).",
+    "principals": "any connected socket account incl. guests (handshake JWT); must be member (or admin) of a Voice channel",
+    "resource": "in-memory voice roster, voice admission registry, self voice state; global roster broadcasts",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/channel_access_contract.rs::voice_admission_rejects_private_missing_and_nonmember_channels",
+    "entry": "socket:voice-channel-subscribe",
+    "file_line": "core/crates/wabi-server/src/socketio/voice_channels.rs:169",
+    "guard": "require_call_channel at voice_channels.rs:176 and :180 (after publication_gate)",
+    "handler": "on_voice_channel_subscribe",
+    "id_source": "body channelId",
+    "notes": "Access check is right, but the admission it records ignores the channel's entry_mode: policy_listening_only hard-coded false (:275), so a ListenOnly channel's policy can be bypassed via subscribe + all-listening transmit mode. See finding.",
+    "principals": "any connected account that can access the Voice channel",
+    "resource": "listen-only roster slot and VoiceAdmission for this socket; io.emit roster",
+    "verdict": "INSUFFICIENT"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "socket:voice-channel-unsubscribe",
+    "file_line": "core/crates/wabi-server/src/socketio/voice_channels.rs:308",
+    "guard": "resolve_identity (:315); mutation limited to entries with p.socket_id == socket.id (voice_channels.rs:329-333); admission removal keyed by own socket id (:344)",
+    "handler": "on_voice_channel_unsubscribe",
+    "id_source": "body channelId; socket id from server",
+    "notes": "No channel access check needed: only removes caller's own socket. Roster emit to all sockets only when something was removed.",
+    "principals": "any connected account",
+    "resource": "the caller's own listen-only roster entry/admission in the named channel",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/channel_access_contract.rs::voice_consent_is_device_owned_and_kick_revokes_only_that_channels_media (listener's stray leave does not eject)",
+    "entry": "socket:voice-channel-leave",
+    "file_line": "core/crates/wabi-server/src/socketio/voice_channels.rs:370",
+    "guard": "resolve_identity (:377); removal limited to p.socket_id == socket.id (voice_channels.rs:393-397); returns if nothing removed (:403)",
+    "handler": "on_voice_channel_leave",
+    "id_source": "body channelId; socket id from server",
+    "notes": "Self-scoped; cannot affect another socket or user.",
+    "principals": "any connected account",
+    "resource": "the caller's own primary roster entry/admission",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "socket:voice-channel-kick",
+    "file_line": "core/crates/wabi-server/src/socketio/voice_channels.rs:596",
+    "guard": "require_call_channel (:606, :628 under gate) + is_admin||has_role(Moderator) (:617-618)",
+    "handler": "on_voice_channel_kick",
+    "id_source": "body channelId, targetUserId",
+    "notes": "Guest check `my_user_id <= 0` (:609) is dead; target rank never compared (moderator can kick owner/admin). Effect is transient (target may rejoin). See hardening.",
+    "principals": "admin or RBAC Moderator with access to the Voice channel",
+    "resource": "every roster slot, admission and media room of target stable id in that channel",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/channel_access_contract.rs::voice_policy_listener_capacity_and_mute_are_authority_decisions",
+    "entry": "socket:set-voice-transmit-mode",
+    "file_line": "core/crates/wabi-server/src/socketio/voice_channels.rs:434",
+    "guard": "resolve_identity (:456); only entries with p.socket_id == socket.id (:469); policy-forced listeners pinned to listening (:470-471)",
+    "handler": "on_set_voice_transmit_mode",
+    "id_source": "none (caller socket id)",
+    "notes": "Self-scoped, but the forced-listener pin relies on admission.policy_listening_only, which subscribe never sets (subscribe finding). Broadcasts userId/socketId/mode to every socket (:490).",
+    "principals": "any connected account",
+    "resource": "transmit_mode of the caller's own roster entries in all channels",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/channel_access_contract.rs::voice_policy_listener_capacity_and_mute_are_authority_decisions (self-state cannot clear durable mute)",
+    "entry": "socket:voice-self-state",
+    "file_line": "core/crates/wabi-server/src/socketio/voice_channels.rs:510",
+    "guard": "resolve_identity (:517); channels filtered to p.socket_id == socket_id (:526, :564); durable mute/deafen OR-ed in, fail closed unwrap_or(true) (:539-549)",
+    "handler": "on_voice_self_state",
+    "id_source": "none (caller socket id)",
+    "notes": "`user_id_num <= 0` is not a guest check but nothing here needs guest exclusion.",
+    "principals": "any connected account",
+    "resource": "caller's own self mute/deafen in channels where its socket is rostered",
+    "verdict": "SUFFICIENT"
+   }
+  ]
+ },
+ "sio-voice-moderation-breakout": {
+  "other_observations": [
+   "Work-list says membership_gate.read_owned() for the four voice-* events and create/close-breakout; code takes write_owned (wiring.rs:288,296,304,312,765,773). move-user-* take read_owned.",
+   "voice-user-muted/-unmuted/-deafened/-undeafened and voice-channel-state (voice_moderation.rs:16,70-80; breakout_ops.rs:95-100,384-386,539-541,579-582) go to every socket, including non-members of role-gated voice channels; call_security.rs:299-301 calls voice rosters globally visible by design.",
+   "breakout-rooms-created/-closed are socket.broadcast() to all sockets (breakout_ops.rs:359,473), disclosing parent channel name and child ids of gated voice channels.",
+   "Moderator/admin relocation of other users (create auto-assign, move-user-*) also skips destination voice policy; moderators are trusted, but owner should confirm (primer sharp edge 11).",
+   "voice-mute removes the target from the roster but does not advance_voice_intent or leave wabidb-call-channel room the way voice-channel-kick does (voice_channels.rs:642-645); relay still blocks via durable mute and roster checks, so no leak found.",
+   "voice_relocation_allowed reads source channels before move_voice_participant takes the roster write lock (breakout_ops.rs:69-71 vs 122), a small TOCTOU under only a membership read gate for move-user-* events.",
+   "Durable voice mute is per channel id; a user muted in a parent voice channel is not muted in its breakout children (they can voice-channel-join or self-move there). Owner may want mutes to inherit like bans."
+  ],
+  "rows": [
+   {
+    "denial_test": "tests/realtime_security_contract.rs::livekit_voice_moderation_queues_current_grants_and_denies_non_admins_and_corrupt_policy",
+    "entry": "socket:voice-mute",
+    "file_line": "core/crates/wabi-server/src/socketio/voice_moderation.rs:24",
+    "guard": "require_call_channel (resolve_identity + require_access + kind==Voice) call_security.rs:302-320; !is_guest && is_admin voice_moderation.rs:41",
+    "handler": "on_voice_mute",
+    "id_source": "body channelId, body targetUserId (>0 only)",
+    "notes": "Wiring holds membership_gate write (wiring.rs:288), not read as work-list says. No rank compare: an RBAC Admin can mute the owner/peer admin. Target membership not checked (harmless).",
+    "principals": "connected non-guest admin (owner/config/RBAC Admin) with access to the Voice channel",
+    "resource": "durable per-channel voice mute (wdb.mute_user), roster removal, global voice-user-muted emit",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/realtime_security_contract.rs::livekit_voice_moderation_queues_current_grants_and_denies_non_admins_and_corrupt_policy",
+    "entry": "socket:voice-unmute",
+    "file_line": "core/crates/wabi-server/src/socketio/voice_moderation.rs:84",
+    "guard": "require_call_channel call_security.rs:302; !is_guest && is_admin voice_moderation.rs:101",
+    "handler": "on_voice_unmute",
+    "id_source": "body channelId, body targetUserId",
+    "notes": "Admin can lift a mute another admin/owner set; no rank compare. membership_gate write at wiring.rs:296.",
+    "principals": "connected non-guest admin with Voice channel access",
+    "resource": "removes durable voice mute record",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/realtime_security_contract.rs::livekit_voice_moderation_queues_current_grants_and_denies_non_admins_and_corrupt_policy",
+    "entry": "socket:voice-deafen",
+    "file_line": "core/crates/wabi-server/src/socketio/voice_moderation.rs:136",
+    "guard": "require_call_channel call_security.rs:302; !is_guest && is_admin voice_moderation.rs:153",
+    "handler": "on_voice_deafen",
+    "id_source": "body channelId, body targetUserId",
+    "notes": "No rank compare (admin may deafen owner). membership_gate write at wiring.rs:304.",
+    "principals": "connected non-guest admin with Voice channel access",
+    "resource": "durable per-channel deafen record, roster flag, global emit",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/realtime_security_contract.rs::livekit_voice_moderation_queues_current_grants_and_denies_non_admins_and_corrupt_policy",
+    "entry": "socket:voice-undeafen",
+    "file_line": "core/crates/wabi-server/src/socketio/voice_moderation.rs:198",
+    "guard": "require_call_channel call_security.rs:302; !is_guest && is_admin voice_moderation.rs:215",
+    "handler": "on_voice_undeafen",
+    "id_source": "body channelId, body targetUserId",
+    "notes": "membership_gate write at wiring.rs:312.",
+    "principals": "connected non-guest admin with Voice channel access",
+    "resource": "removes durable deafen record",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/realtime_security_contract.rs::breakout_controls_require_moderation_and_preserve_self_move_and_parent_access",
+    "entry": "socket:create-breakout-rooms",
+    "file_line": "core/crates/wabi-server/src/socketio/breakout_ops.rs:243",
+    "guard": "breakout_moderator breakout_ops.rs:52-61 (require_call_channel Voice + !is_guest && (is_admin||has_role Moderator)); per-move voice_relocation_allowed :378",
+    "handler": "on_create_breakout_rooms",
+    "id_source": "body parentChannelId",
+    "notes": "Children inherit parent gates (:324) and parent_id; access also inherits parent ban/membership (channel_access.rs:89-115). breakout-rooms-created broadcast to all sockets (:359). membership_gate write wiring.rs:765.",
+    "principals": "connected non-guest admin or Moderator with access to the parent Voice channel",
+    "resource": "creates Voice child channels, copies parent members, inherits gates, auto-assign roster moves",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/realtime_security_contract.rs::breakout_controls_require_moderation_and_preserve_self_move_and_parent_access",
+    "entry": "socket:close-breakout-rooms",
+    "file_line": "core/crates/wabi-server/src/socketio/breakout_ops.rs:395",
+    "guard": "breakout_moderator breakout_ops.rs:408; returning users re-checked can_access_channel parent :429-430",
+    "handler": "on_close_breakout_rooms",
+    "id_source": "body parentChannelId (rooms looked up from server map keyed by parent)",
+    "notes": "Room ids come from server state, not client. Users lacking parent access are kicked from relay room (:451-456). membership_gate write wiring.rs:773.",
+    "principals": "connected non-guest admin or Moderator with parent Voice access",
+    "resource": "deletes breakout channels keyed under parent, returns/kicks roster entries",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/realtime_security_contract.rs::breakout_controls_require_moderation_and_preserve_self_move_and_parent_access",
+    "entry": "socket:move-user-to-breakout",
+    "file_line": "core/crates/wabi-server/src/socketio/breakout_ops.rs:484",
+    "guard": "require_call_channel parent :496 and destination :518; breakout map check :499-516; voice_relocation_allowed :63-84",
+    "handler": "on_move_user_to_breakout",
+    "id_source": "body parentChannelId, toChannelId (must be server-known child), targetUserId",
+    "notes": "Self-move by design (test). Like the sibling, skips voice-policy entry mode/capacity of the destination; breakout children's voice policy unknown, so impact rated under move-user-to-voice-channel.",
+    "principals": "any connected account with parent+breakout access (self-move, guests incl.); moderator/admin for others",
+    "resource": "in-memory voice roster relocation and relay room eviction",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/channel_access_contract.rs::voice_consent_is_device_owned_and_kick_revokes_only_that_channels_media (private destination only)",
+    "entry": "socket:move-user-to-voice-channel",
+    "file_line": "core/crates/wabi-server/src/socketio/breakout_ops.rs:548",
+    "guard": "require_call_channel destination :560; voice_relocation_allowed :562 (self or moderator, target can access destination, actor can access sources)",
+    "handler": "on_move_user_to_voice_channel",
+    "id_source": "body toChannelId, targetUserId",
+    "notes": "Channel access is checked, but the move inserts a primary participant without voice-policy entry mode, user_limit or record_admission (contrast voice_channels.rs:16-116), so listen-only/capacity restrictions are bypassed by self-move.",
+    "principals": "any connected account (guests incl.) moving itself into any Voice channel it can access; moderator/admin for others",
+    "resource": "in-memory voice roster of the destination (relay admission proof)",
+    "verdict": "INSUFFICIENT"
+   }
+  ]
+ }
+}
