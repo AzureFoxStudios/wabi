@@ -86,6 +86,10 @@ async fn on_join(socket: SocketRef, username: String, state: SioState, io: Socke
         let connected = state.connected_users.read().await;
         let mut views = Vec::new();
         for u in connected.values() {
+            // An Invisible account is listed only to its own sockets.
+            if u.presence == UserPresence::Invisible && u.db_user_id != Some(user_id_num) {
+                continue;
+            }
             views.push(connected_user_to_view(u, owner_id, &state).await);
         }
         views
@@ -167,9 +171,12 @@ async fn on_join(socket: SocketRef, username: String, state: SioState, io: Socke
         warn!("[sio] init emit failed: {}", e);
     }
 
-    // Broadcast arrival to all other connected sockets
-    let user_view = connected_user_to_view(&connected_user, owner_id, &state).await;
-    let _ = socket.broadcast().emit("user-joined", &user_view).await;
+    // Broadcast arrival to all other connected sockets, unless the account is
+    // Invisible: a new tab must not reveal it is online.
+    if inherited_presence != UserPresence::Invisible {
+        let user_view = connected_user_to_view(&connected_user, owner_id, &state).await;
+        let _ = socket.broadcast().emit("user-joined", &user_view).await;
+    }
     let _ = io; // keep io alive
 }
 
@@ -527,7 +534,11 @@ async fn on_disconnect(socket: SocketRef, state: SioState, io: SocketIo) {
         connected.remove(&socket_id)
     };
 
-    if let Some(user) = departed.as_ref().filter(|_| !account_still_connected) {
+    // An Invisible account already reads as offline; its leave stays silent.
+    if let Some(user) = departed
+        .as_ref()
+        .filter(|u| !account_still_connected && u.presence != UserPresence::Invisible)
+    {
         let _ = io
             .emit(
                 "user-left",

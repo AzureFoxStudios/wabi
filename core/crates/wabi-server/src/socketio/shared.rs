@@ -1671,11 +1671,14 @@ async fn connected_user_to_view(user: &ConnectedUser, _owner_id: Option<i64>, st
         _ => false,
     };
 
+    // Same masking as set-presence: Invisible reads as offline, with no status.
+    let invisible = user.presence == UserPresence::Invisible;
+    let status_message = if invisible { None } else { status_message };
     json!({
         "id":          user.stable_id,
         "username":    user.username,
         "color":       user.color,
-        "status":      "active",
+        "status":      if invisible { "offline" } else { user.presence.as_str() },
         "handle":      null,
         "profilePicture": profile_picture,
         "bannerUrl":   banner_url,

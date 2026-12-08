@@ -1359,6 +1359,66 @@ async fn direct_call_rings_invisible_account_and_unrelated_end_does_not_end_it()
 }
 
 #[tokio::test]
+async fn invisible_account_is_absent_from_other_rosters_but_sees_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (observer_id, hidden_id, stranger_id) = users(&state).await;
+    let app = create_api_router(state.clone())
+        .with_state(state.clone())
+        .layer(wabi_server::socketio::create_socket_layer(state.clone()));
+    let hidden = SocketClient::connect(&app, &jwt(&state, hidden_id)).await;
+    hidden
+        .emit("set-presence", json!({"presence":"invisible"}))
+        .await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+    let mut observer = SocketClient::connect(&app, &jwt(&state, observer_id)).await;
+    observer.events.clear();
+    let mut roster_probe = SocketClient::handshake(&app, &jwt(&state, observer_id)).await;
+    roster_probe.emit("join", json!("observer")).await;
+    let init = roster_probe.event("init").await;
+    assert!(
+        init["users"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|u| u["dbUserId"] != json!(hidden_id)),
+        "an Invisible account must not appear in another account's join roster: {}",
+        init["users"]
+    );
+
+    // A second tab of the Invisible account still finds itself, masked.
+    let mut second_tab = SocketClient::handshake(&app, &jwt(&state, hidden_id)).await;
+    second_tab.emit("join", json!("second tab")).await;
+    let own = second_tab.event("init").await;
+    let me = own["users"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|u| u["dbUserId"] == json!(hidden_id))
+        .cloned()
+        .expect("the Invisible account's own tab must see itself");
+    assert_eq!(me["status"], "offline");
+    assert_eq!(me["statusMessage"], Value::Null);
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+    // A later visible arrival bounds the wait: no user-joined for the hidden
+    // account may arrive before it.
+    let _stranger = SocketClient::connect(&app, &jwt(&state, stranger_id)).await;
+    loop {
+        let joined = observer.event("user-joined").await;
+        assert_ne!(
+            joined["dbUserId"],
+            json!(hidden_id),
+            "a new tab of an Invisible account must not announce it: {joined}"
+        );
+        if joined["dbUserId"] == json!(stranger_id) {
+            break;
+        }
+    }
+}
+
+#[tokio::test]
 async fn direct_call_route_handshake_carries_only_known_routes_between_the_two_callers() {
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
