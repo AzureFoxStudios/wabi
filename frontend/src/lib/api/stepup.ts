@@ -19,7 +19,8 @@ export async function requestStepupToken(server: string, accessToken: string, pa
 		} catch {
 			// Use the status when the server did not send JSON.
 		}
-		throw new Error(message);
+		// The status lets callers tell a refused password from a lost connection.
+		throw Object.assign(new Error(message), { status: response.status, stage: 'stepup' });
 	}
 	const proof = await response.json() as { stepupToken?: unknown };
 	if (typeof proof.stepupToken !== 'string' || !proof.stepupToken) {

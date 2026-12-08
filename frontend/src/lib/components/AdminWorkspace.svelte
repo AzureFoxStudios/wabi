@@ -272,8 +272,15 @@
 		return true;
 	}
 
+	// The server refuses a non-owner resetting another administrator's password.
+	function canResetTargetPassword(user: User): boolean {
+		if (!canManageTargetUser(user)) return false;
+		const latest = rosterUsers.find((entry) => entry.dbUserId === user.dbUserId) ?? user;
+		return $currentUser?.highestRole === 'owner' || !userHasRole(latest, 'admin');
+	}
+
 	function openPasswordReset(user: User) {
-		if (canManageTargetUser(user)) passwordResetTarget = user;
+		if (canResetTargetPassword(user)) passwordResetTarget = user;
 	}
 
 	function isCurrentUserEntry(user: User): boolean {
@@ -809,6 +816,7 @@
 			{searchQuery}
 			{canManageRoles}
 			{canManageTargetUser}
+			{canResetTargetPassword}
 			{getRoleLabel}
 			{getManagedUserRole}
 			{manageableUserRoleOptions}
@@ -852,6 +860,7 @@
 		{searchQuery}
 		{canManageRoles}
 		{canManageTargetUser}
+		{canResetTargetPassword}
 		{getRoleLabel}
 		{getManagedUserRole}
 		{manageableUserRoleOptions}
@@ -959,6 +968,6 @@
 
 {/if}
 
-{#if passwordResetTarget && canManageTargetUser(passwordResetTarget)}
-	<AdminPasswordReset user={passwordResetTarget} {canManageTargetUser} onClose={() => passwordResetTarget = null} />
+{#if passwordResetTarget && canResetTargetPassword(passwordResetTarget)}
+	<AdminPasswordReset user={passwordResetTarget} canManageTargetUser={canResetTargetPassword} onClose={() => passwordResetTarget = null} />
 {/if}

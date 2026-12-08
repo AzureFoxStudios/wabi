@@ -59,3 +59,15 @@ test('admin reset sends nothing without the acting admin password and stops when
 	await expect(adminResetUserPassword('admin-access', 7, 'member-new-pass', false, 'wrong')).rejects.toThrow('Invalid password');
 	expect(calls).toEqual(['https://app.example/api/auth/stepup']);
 });
+
+test('a refused step-up and a refused reset carry their status for the dialog', async () => {
+	stubFetch(async () => Response.json({ error: 'invalid password' }, { status: 401 }));
+	await expect(adminResetUserPassword('admin-access', 7, 'member-new-pass', false, 'wrong'))
+		.rejects.toMatchObject({ status: 401, stage: 'stepup' });
+	let calls = 0;
+	stubFetch(async () => (++calls === 1
+		? Response.json({ stepupToken: 'short-lived-proof' })
+		: Response.json({ error: 'Only the server owner can reset another administrator\'s password' }, { status: 403 })));
+	await expect(adminResetUserPassword('admin-access', 7, 'member-new-pass', false, 'admin-own-pass'))
+		.rejects.toMatchObject({ status: 403 });
+});

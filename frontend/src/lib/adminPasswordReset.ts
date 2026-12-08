@@ -20,6 +20,14 @@ export function validateAdminPassword(password: string, confirmation: string): s
 	return null;
 }
 
+/** Name a refusal by its HTTP status. Never echo server text, which may carry internals. */
+function resetFailureMessage(failure: unknown): string {
+	const { status, stage } = (failure ?? {}) as { status?: unknown; stage?: unknown };
+	if (status === 401 && stage === 'stepup') return 'Your own password was not accepted. Check it and try again.';
+	if (status === 403) return 'You are not allowed to reset this account’s password.';
+	return 'The password reset could not be confirmed. Check the connection before trying again.';
+}
+
 /** Own one explicit reset request. Never retain passwords or settle into another account/server. */
 export function createAdminPasswordReset(
 	targetUserId: number,
@@ -57,8 +65,8 @@ export function createAdminPasswordReset(
 				complete = true;
 				publish({ pending: false, complete: true, error: '' });
 				return true;
-			} catch {
-				if (current()) publish({ pending: false, complete: false, error: 'The password reset could not be confirmed. Check the connection before trying again.' });
+			} catch (failure) {
+				if (current()) publish({ pending: false, complete: false, error: resetFailureMessage(failure) });
 				return false;
 			} finally { pending = false; }
 		},

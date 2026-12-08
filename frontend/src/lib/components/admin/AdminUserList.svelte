@@ -8,13 +8,13 @@
 
 	type ManagedUserRole = 'member' | 'mod' | 'admin';
 
-	let { sortedUsers, searchQuery, canManageRoles, canManageTargetUser, getRoleLabel,
+	let { sortedUsers, searchQuery, canManageRoles, canManageTargetUser, canResetTargetPassword = canManageTargetUser, getRoleLabel,
 		getManagedUserRole, manageableUserRoleOptions, isUserPaymentBlocked, paymentBlockBusyUserId, paymentControlsReady = false,
 		onSearchInput, onMessage, onUserRoleChange, onTogglePaymentBlock, onResetPassword, roleBusyUserIds = [], messagePendingUserId = null,
 		badgeCatalog = [], onAssignBadge = null, onRemoveBadge = null,
 		badgeMutationState = { pending: null, error: '', status: '' }, badgeControlsOnline = false }: {
 		sortedUsers: User[]; searchQuery: string; canManageRoles: boolean;
-		canManageTargetUser: (user: User) => boolean; getRoleLabel: (roleName?: string) => string;
+		canManageTargetUser: (user: User) => boolean; canResetTargetPassword?: (user: User) => boolean; getRoleLabel: (roleName?: string) => string;
 		getManagedUserRole: (user: User) => ManagedUserRole; manageableUserRoleOptions: ManagedUserRole[];
 		isUserPaymentBlocked: (user: User) => boolean; paymentBlockBusyUserId: number | null;
 		paymentControlsReady?: boolean;
@@ -112,7 +112,9 @@
 						</label>
 						{#if roleBusyUserIds.includes(user.dbUserId ?? 0)}<span class="admin-person-status" role="status">{$_('aul.updating_role')}</span>{/if}
 						{#if canManageTargetUser(user)}
-							<button class="admin-person-action admin-reset-password" type="button" aria-label={$_('aul.reset_pw_for', { values: { username: user.username } })} onclick={() => onResetPassword(user)}>{$_('apr.reset')}</button>
+							{#if canResetTargetPassword(user)}
+								<button class="admin-person-action admin-reset-password" type="button" aria-label={$_('aul.reset_pw_for', { values: { username: user.username } })} onclick={() => onResetPassword(user)}>{$_('apr.reset')}</button>
+							{/if}
 							<button
 								class="admin-person-action admin-pay-toggle"
 								type="button"

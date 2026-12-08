@@ -125,7 +125,7 @@ export async function adminResetUserPassword(
 
 	if (!res.ok) {
 		const error = (await safeJsonParse(res)) as Record<string, any>;
-		throw new Error(error.error || 'Failed to reset user password');
+		throw Object.assign(new Error(error.error || 'Failed to reset user password'), { status: res.status });
 	}
 }
 
