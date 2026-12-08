@@ -500,7 +500,9 @@ pub async fn handle_admin_ban_user(socket: SocketRef, data: Value, state: &SioSt
     }
 
     let _ = socket.emit("admin-ban-success", &json!({ "requestId": request_id, "targetUserId": target_user_id, "reason": reason }));
-    let _ = io.broadcast().emit("user-banned", &json!({ "targetUserId": target_user_id, "bannedByUserId": caller_id, "reason": reason })).await;
+    // Every socket (guests included) keeps its ban mirror in sync; the staff
+    // reason and acting account stay in the requester's own ack above.
+    let _ = io.broadcast().emit("user-banned", &json!({ "targetUserId": target_user_id })).await;
 }
 
 /// Admin unban surface: removes the target from the durable blacklist.

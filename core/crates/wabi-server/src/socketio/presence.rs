@@ -507,15 +507,19 @@ async fn on_disconnect(socket: SocketRef, state: SioState, io: SocketIo) {
     // Recording transparency cleanup (2026-08-27 round 5): a disconnected
     // recorder stops recording — tell the members of every channel they
     // recorded so no stale REC badge survives on other screens.
+    // A direct-call recorder's audience is the DM peer. The recorder's own
+    // stable-id room is always added, so this never becomes a namespace-wide
+    // emit (socketioxide treats an empty room list as "every socket").
     if let Some(entry) = recording_presence_remove(&socket_id) {
-        let rooms = recording_presence_departure_rooms(&state, &entry).await;
-        let _ = io
-            .to(rooms)
-            .emit(
-                "call-recording-presence-changed",
-                &recording_presence_payload(&entry, false),
-            )
-            .await;
+        let mut rooms = recording_presence_departure_rooms(&state, &entry).await;
+        if entry.scope == "direct" {
+            if account_still_connected {
+                rooms.extend(dm_link_peers(&departed_stable));
+            } else {
+                rooms.extend(direct_call_peers.iter().cloned());
+            }
+        }
+        broadcast_recording_presence(&io, &entry, false, rooms).await;
     }
 
     let departed = {

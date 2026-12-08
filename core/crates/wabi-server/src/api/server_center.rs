@@ -1424,7 +1424,7 @@ async fn apply_report_action(
         }
         if let Some(io) = state.socket_io() {
             crate::socketio::evict_server_user(&io, target_user_id);
-            let _ = io.broadcast().emit("user-banned", &json!({ "targetUserId": target_user_id, "bannedByUserId": actor_user_id, "reason": reason })).await;
+            let _ = io.broadcast().emit("user-banned", &json!({ "targetUserId": target_user_id })).await;
         }
     }
     if result.is_ok() && matches!(action.kind, CaseActionKind::LiftServerBan) {

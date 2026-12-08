@@ -2009,3 +2009,108 @@ async fn a_reused_username_cannot_edit_or_delete_the_earlier_authors_message() {
     staff.event("message-deleted").await;
     assert!(state.wdb.get_message_typed(&messages[1]).await.unwrap().unwrap().is_deleted);
 }
+
+#[tokio::test]
+async fn recorder_disconnect_tells_only_the_call_audience_and_own_devices() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, guest) = accounts(&state).await;
+    let stranger = state.wdb.create_user("stranger", None, "registered-test-hash").await.unwrap();
+    let app = app(&state);
+    let member_token = jwt(&state, &claims(member, false));
+    let mut recorder = SocketClient::connect(&app, &member_token).await;
+    let mut other_device = SocketClient::connect(&app, &member_token).await;
+    let mut peer = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let mut bystander = SocketClient::connect(&app, &jwt(&state, &claims(stranger, false))).await;
+    let mut visitor = SocketClient::connect(&app, &jwt(&state, &claims(guest, true))).await;
+
+    // A real direct call relationship with `peer`.
+    recorder.emit("call-initiate", json!({"targetUserId": format!("user-{owner}"), "requestId": "rec-call"})).await;
+    recorder.event("call-ringing").await;
+    peer.event("call-incoming").await;
+
+    recorder.emit("call-recording-set-active", json!({"active": true, "scope": "direct"})).await;
+    assert_eq!(recorder.event("call-recording-presence-changed").await["active"], true);
+    assert_eq!(other_device.event("call-recording-presence-changed").await["active"], true);
+    assert_eq!(peer.event("call-recording-presence-changed").await["active"], true);
+
+    // One device drops while the account stays connected elsewhere.
+    SocketClient::transport(&recorder.app, Method::POST, &recorder.path(), "41".into()).await;
+    let stopped = other_device.event("call-recording-presence-changed").await;
+    assert_eq!(stopped["active"], false);
+    assert_eq!(stopped["recorder"]["userId"], format!("user-{member}"));
+    assert_eq!(peer.event("call-recording-presence-changed").await["active"], false);
+    for client in [&mut bystander, &mut visitor] {
+        client.barrier().await;
+        assert!(
+            !client.events.iter().any(|event| event[0] == "call-recording-presence-changed"),
+            "a socket with no call relationship received the recorder's direct-call recording state"
+        );
+    }
+
+    // The last device drops: the DM peer is still told, nobody else is.
+    other_device.emit("call-recording-set-active", json!({"active": true, "scope": "direct"})).await;
+    assert_eq!(other_device.event("call-recording-presence-changed").await["active"], true);
+    assert_eq!(peer.event("call-recording-presence-changed").await["active"], true);
+    SocketClient::transport(&other_device.app, Method::POST, &other_device.path(), "41".into()).await;
+    let cleared = peer.event("call-recording-presence-changed").await;
+    assert_eq!(cleared["active"], false);
+    assert_eq!(cleared["recorder"]["userId"], format!("user-{member}"));
+    for client in [&mut bystander, &mut visitor] {
+        // Control: the deliberate namespace-wide departure event arrives.
+        assert_eq!(client.event("user-left").await["dbUserId"], member);
+        client.barrier().await;
+        assert!(
+            !client.events.iter().any(|event| event[0] == "call-recording-presence-changed"),
+            "a socket with no call relationship received the recorder's direct-call recording state"
+        );
+    }
+}
+
+#[tokio::test]
+async fn ban_broadcast_names_the_account_but_not_the_staff_reason_or_actor() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, guest) = accounts(&state).await;
+    let stranger = state.wdb.create_user("stranger", None, "registered-test-hash").await.unwrap();
+    let room = state.wdb.create_channel("reported", ChannelKind::Text, owner, false).await.unwrap();
+    state.wdb.add_channel_member(&room, member, MemberRole::Member).await.unwrap();
+    let app = app(&state);
+    let owner_token = jwt(&state, &claims(owner, false));
+    let mut staff = SocketClient::connect(&app, &owner_token).await;
+    let mut author = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let mut visitor = SocketClient::connect(&app, &jwt(&state, &claims(guest, true))).await;
+    let assert_public = |event: &Value, target: u64| {
+        assert_eq!(event["targetUserId"], target);
+        assert!(event.get("reason").is_none(), "user-banned carries the staff reason: {event}");
+        assert!(event.get("bannedByUserId").is_none(), "user-banned names the acting staff member: {event}");
+    };
+
+    // Socket ban: the requester still gets the reason in its own ack.
+    staff.emit("admin-ban-user", json!({
+        "requestId": "public-ban", "targetUserId": stranger, "reason": "socket reason canary"
+    })).await;
+    assert_eq!(staff.event("admin-ban-success").await["reason"], "socket reason canary");
+    assert_public(&visitor.event("user-banned").await, stranger);
+    assert_public(&author.event("user-banned").await, stranger);
+    assert_public(&staff.event("user-banned").await, stranger);
+
+    // Report case action ban.
+    author.emit("message", json!({"channelId": room, "text": "reported", "clientMessageId": "r1"})).await;
+    let message = author.event("message-accepted").await["messageId"].as_str().unwrap().to_string();
+    let request = |path: String, body: Value| Request::post(path)
+        .header("authorization", format!("Bearer {owner_token}"))
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string())).unwrap();
+    let response = app.clone().oneshot(request("/server-center/reports".into(),
+        json!({"channelId": room, "messageId": message, "reason": "spam"}))).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let report: Value = serde_json::from_slice(&to_bytes(response.into_body(), 1 << 20).await.unwrap()).unwrap();
+    let report_id = report["report"]["id"].as_str().unwrap();
+    let response = app.clone().oneshot(request(format!("/server-center/reports/{report_id}/action"),
+        json!({"kind": "server_ban", "reason": "case reason canary"}))).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(state.get_blacklist().await.unwrap().is_user_banned(member as i64).await.is_some());
+    assert_public(&visitor.event("user-banned").await, member);
+    assert_public(&staff.event("user-banned").await, member);
+}
