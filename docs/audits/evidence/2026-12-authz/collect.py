@@ -13,6 +13,7 @@ a {"type": "started", "agentId", "label"} line, then a {"type": "result",
     refute:/attack:/judge:/check:<unit>#<n>   the earlier three-agent form
     verify:<group>           verdicts on a group of leads (no '#')
     sweep:<lens>:r<round>    findings from one whole-server sweep
+    triage:sweeps            which sweep findings repeat earlier ones or are fixed
 
 Finding ids are "<unit>#<n>" in the order the finder returned them.
 
@@ -64,6 +65,12 @@ examined = {}
 
 def verdict(f):
     fid = f['id']
+    t = triage.get(fid)
+    if t and t['decision'] != 'new':
+        f['triage'] = t
+        if t['decision'] == 'duplicate':
+            f['same_as'] = t['of']
+        return {'duplicate': 'duplicate', 'fixed': 'already-fixed', 'owner-decided': 'owner-decided'}[t['decision']], f['severity']
     lead = lead_by_id.get(SAME_AS_LEAD.get(fid))
     if lead:
         f['same_as'] = lead['id']
@@ -132,6 +139,7 @@ for lens in sorted({l.split(':')[1] for l in results if l.startswith('sweep:')})
             break
 
 lead_by_id = {l['id']: l for l in leads}
+triage = {t['id']: t for t in (results.get('triage:sweeps') or {}).get('items', [])}
 for f in findings:
     f['status'], f['final_severity'] = verdict(f)
 
