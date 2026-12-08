@@ -113,6 +113,16 @@ async fn require_conversation(state: &AppState, user_id: i64, channel_id: &str) 
     Ok(())
 }
 
+/// Writes also honour channel timeouts; reads keep require_conversation so a
+/// timed-out member can still see the notes.
+async fn require_conversation_write(state: &AppState, user_id: i64, channel_id: &str) -> Result<()> {
+    let channel = crate::channel_access::require_participation(state, user_id, channel_id).await?;
+    if !crate::channel_access::is_conversation(channel.channel_kind) {
+        return Err(AppError::BadRequest("Shared notes belong to a DM or group conversation".into()));
+    }
+    Ok(())
+}
+
 async fn validate_content(state: &AppState, user_id: i64, channel_id: &str, content: &str) -> Result<bool> {
     if content.is_empty() || content.len() > MAX_CONTENT_BYTES {
         return Err(AppError::BadRequest("Shared note is empty or too large".into()));
@@ -148,7 +158,7 @@ async fn list_notes(State(state): State<Arc<AppState>>, auth: AuthUser, Path(cha
 
 async fn create_note(State(state): State<Arc<AppState>>, auth: AuthUser, Path(channel_id): Path<String>, Json(input): Json<NoteInput>) -> Result<Json<ConversationNote>> {
     let _membership = state.membership_gate.read().await;
-    require_conversation(&state, auth.user_id, &channel_id).await?;
+    require_conversation_write(&state, auth.user_id, &channel_id).await?;
     let _policy = state.retention_policy_lock.lock().await;
     let encrypted = validate_content(&state, auth.user_id, &channel_id, &input.content).await?;
     let now = chrono::Utc::now().timestamp_millis();
@@ -171,7 +181,7 @@ async fn create_note(State(state): State<Arc<AppState>>, auth: AuthUser, Path(ch
 
 async fn update_note(State(state): State<Arc<AppState>>, auth: AuthUser, Path((channel_id, note_id)): Path<(String, String)>, Json(input): Json<NoteInput>) -> Result<Json<ConversationNote>> {
     let _membership = state.membership_gate.read().await;
-    require_conversation(&state, auth.user_id, &channel_id).await?;
+    require_conversation_write(&state, auth.user_id, &channel_id).await?;
     let expected_revision = input.revision.ok_or_else(|| AppError::BadRequest("A note revision is required".into()))?;
     let _policy = state.retention_policy_lock.lock().await;
     let encrypted = validate_content(&state, auth.user_id, &channel_id, &input.content).await?;
@@ -193,7 +203,7 @@ async fn update_note(State(state): State<Arc<AppState>>, auth: AuthUser, Path((c
 
 async fn delete_note(State(state): State<Arc<AppState>>, auth: AuthUser, Path((channel_id, note_id)): Path<(String, String)>, Json(input): Json<ClearNote>) -> Result<Json<serde_json::Value>> {
     let _membership = state.membership_gate.read().await;
-    require_conversation(&state, auth.user_id, &channel_id).await?;
+    require_conversation_write(&state, auth.user_id, &channel_id).await?;
     mutate_store(&state.config.data_dir, |data| {
         let index = data.notes.iter().position(|item| item.channel_id == channel_id && item.id == note_id)
             .ok_or_else(|| AppError::NotFound("Shared note not found".into()))?;

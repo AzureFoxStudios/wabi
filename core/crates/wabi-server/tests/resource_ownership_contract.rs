@@ -1354,6 +1354,49 @@ async fn album_delete_needs_write_access_and_staff_cannot_moderate_private_album
 }
 
 #[tokio::test]
+async fn timed_out_member_cannot_write_conversation_notes_but_can_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (author, member, _) = users(&state).await;
+    let group = channel(&state, &[author, member], ChannelKind::GroupDm).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let path = format!("/conversation-notes/{group}");
+    let readable = json!({"title":"t","text":"before"}).to_string();
+    let (status, created) = request(&app, Method::POST, &path, &jwt(&state, author),
+        json!({"content": readable})).await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let note_id = created["id"].as_str().unwrap().to_string();
+
+    let until = chrono::Utc::now().timestamp() as u64 + 600;
+    state.get_blacklist().await.unwrap()
+        .restrict_channel(&group, author as i64, "timeout", Some(until)).await.unwrap();
+
+    let blocked = json!({"title":"t","text":"during timeout"}).to_string();
+    let (status, body) = request(&app, Method::POST, &path, &jwt(&state, author),
+        json!({"content": blocked.clone()})).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = request(&app, Method::PUT, &format!("{path}/{note_id}"), &jwt(&state, author),
+        json!({"content": blocked, "revision": 1})).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = request(&app, Method::DELETE, &format!("{path}/{note_id}"), &jwt(&state, author),
+        json!({"revision": 1})).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+
+    // Timed-out members keep read access, and nothing changed.
+    let (status, list) = request(&app, Method::GET, &path, &jwt(&state, author), Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list["notes"].as_array().unwrap().len(), 1);
+    assert_eq!(list["notes"][0]["revision"], 1);
+    assert!(list["notes"][0]["content"].as_str().unwrap().contains("before"));
+
+    // A member who is not timed out can still write.
+    let other = json!({"title":"m","text":"member note"}).to_string();
+    let (status, body) = request(&app, Method::POST, &path, &jwt(&state, member),
+        json!({"content": other})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
 async fn another_member_cannot_rewrite_or_resolve_someone_elses_incident() {
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
