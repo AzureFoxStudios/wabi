@@ -2932,6 +2932,56 @@ async fn voice_policy_listener_capacity_and_mute_are_authority_decisions() {
     assert!(state.wdb.is_user_muted(&voice, outsider).await.unwrap());
 }
 
+/// A listen-only voice policy binds every admission path: a socket admitted
+/// by voice-channel-subscribe instead of voice-channel-join is still pinned to
+/// "listening" and its channel media is not relayed.
+#[tokio::test]
+async fn policy_listener_admitted_by_subscribe_cannot_publish_microphone_via_all_listening() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, outsider, owner) = users(&state).await;
+    let voice = channel(&state, member, ChannelKind::Voice).await;
+    state.wdb.add_channel_member(&voice, outsider, MemberRole::Member).await.unwrap();
+    let app = create_api_router(state.clone()).with_state(state.clone())
+        .layer(wabi_server::socketio::create_socket_layer(state.clone()));
+    let (status, _) = request(&app, Method::PUT, &format!("/voice-policy/{voice}"), &jwt(&state, owner), json!({"entryMode":"listen_only"})).await;
+    assert_eq!(status, StatusCode::OK);
+    let mut listener = SocketClient::connect(&app, &jwt(&state, member)).await;
+    let mut speaker = SocketClient::connect(&app, &jwt(&state, outsider)).await;
+    listener.emit("voice-channel-join", json!({"channelId":voice})).await;
+    assert_eq!(listener.event("voice-channel-admitted").await["listeningOnly"], true);
+    speaker.emit("voice-channel-subscribe", json!({"channelId":voice})).await;
+    assert_eq!(speaker.event("voice-channel-admitted").await["listeningOnly"], true);
+    // Drop the admission's roster so the next one is the transmit-mode reply.
+    speaker.emit("get-role-definitions", json!(null)).await;
+    speaker.event("role-definitions-updated").await;
+    speaker.events.clear();
+    speaker.emit("set-voice-transmit-mode", json!({"mode":"all-listening"})).await;
+    speaker.event("voice-transmit-mode-updated").await;
+    let roster = speaker.event("voice-channel-state").await;
+    let speaker_id = format!("user-{outsider}");
+    let entry = roster["members"].as_array().unwrap().iter()
+        .find(|p| p["userId"] == speaker_id.as_str()).cloned()
+        .expect("speaker appears in the voice roster");
+    assert_eq!(entry["isListeningOnly"], true);
+    assert_eq!(entry["transmitMode"], "listening");
+    let session = format!("channel:{voice}");
+    for device in [&mut listener, &mut speaker] {
+        device.emit("join-wabidb-call", json!({"channelId":voice,"sessionId":session,"requestId":"subscribe-relay"})).await;
+        device.event("wabidb-call-joined").await;
+    }
+    speaker.emit("wabidb-media", json!({"sessionId":session,"kind":"audio","payload":"SUBSCRIBE-LISTENER-MUST-NOT-PUBLISH","seq":0})).await;
+    speaker.emit("get-role-definitions", json!(null)).await;
+    speaker.event("role-definitions-updated").await;
+    listener.emit("get-role-definitions", json!(null)).await;
+    listener.event("role-definitions-updated").await;
+    assert!(!listener.events.iter().any(|event| event[0] == "wabidb-media" && event[1]["payload"] == "SUBSCRIBE-LISTENER-MUST-NOT-PUBLISH"));
+    // Leaving the subscription still works for a policy listener.
+    speaker.emit("voice-channel-unsubscribe", json!({"channelId":voice})).await;
+    speaker.emit("get-role-definitions", json!(null)).await;
+    speaker.event("role-definitions-updated").await;
+}
+
 #[tokio::test]
 
 async fn album_item_media_metadata_survives_rest_write_and_restart() {

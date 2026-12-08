@@ -182,6 +182,7 @@ async fn on_voice_channel_subscribe(socket: SocketRef, data: Value, state: SioSt
         Ok(policy) => policy,
         Err(_) => { let _ = socket.emit("voice-channel-error", &json!({ "channelId": channel_id, "requestId": data.get("requestId"), "error": "Channel voice policy unavailable" })); return; }
     };
+    let forced_listen_only = matches!(policy.entry_mode, crate::api::voice_policy::VoiceEntryMode::ListenOnly);
 
     let stable_id = if user_id_num > 0 {
         format!("user-{}", user_id_num)
@@ -272,7 +273,7 @@ async fn on_voice_channel_subscribe(socket: SocketRef, data: Value, state: SioSt
             channel_id: channel_id.clone(),
             socket_id: socket_id.clone(),
             listening_only: actual_listening_only,
-            policy_listening_only: false,
+            policy_listening_only: forced_listen_only,
             muted_on_entry: false,
             server_muted,
             server_deafened,
