@@ -115,6 +115,22 @@ async fn update_incident(
                 .get_incident(&channel_id, &incident_id)
                 .await?
                 .ok_or_else(|| AppError::NotFound("incident not found".into()))?;
+            // The assignee may move an incident along, but only the reporter
+            // or a moderator may replace the text shown under the reporter.
+            let changes_text = payload.title.as_deref().is_some_and(|t| t != existing.title)
+                || payload
+                    .description
+                    .as_deref()
+                    .is_some_and(|d| d != existing.description);
+            if changes_text || existing.assigned_user_id != Some(auth.user_id as u64) {
+                crate::api::gallery::require_author_or_moderator(
+                    &state,
+                    &auth,
+                    &channel_id,
+                    existing.reporter_user_id,
+                )
+                .await?;
+            }
             state
                 .wdb
                 .update_incident(
@@ -151,6 +167,20 @@ async fn resolve_incident(
     admission
         .run(&operation_state, async move {
             crate::channel_access::require_participation(&state, auth.user_id, &channel_id).await?;
+            let existing = state
+                .wdb
+                .get_incident(&channel_id, &incident_id)
+                .await?
+                .ok_or_else(|| AppError::NotFound("incident not found".into()))?;
+            if existing.assigned_user_id != Some(auth.user_id as u64) {
+                crate::api::gallery::require_author_or_moderator(
+                    &state,
+                    &auth,
+                    &channel_id,
+                    existing.reporter_user_id,
+                )
+                .await?;
+            }
             state
                 .wdb
                 .resolve_incident(&channel_id, &incident_id, auth.user_id as u64)

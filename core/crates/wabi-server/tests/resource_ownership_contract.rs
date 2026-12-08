@@ -1352,3 +1352,126 @@ async fn album_delete_needs_write_access_and_staff_cannot_moderate_private_album
     assert!(state.wdb.list_albums("dm", &group).await.unwrap().is_empty());
     assert!(state.wdb.list_albums("channel", &room).await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn another_member_cannot_rewrite_or_resolve_someone_elses_incident() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (author, other, staff) = users(&state).await;
+    let assignee = state
+        .wdb
+        .create_user("assignee", None, "registered-test-hash")
+        .await
+        .unwrap();
+    role(&state, staff, "Moderator").await;
+    let ch = channel(&state, &[author, other, staff, assignee], ChannelKind::Incident).await;
+    let inc = state
+        .wdb
+        .create_incident(&ch, "original", "original body", "low", author)
+        .await
+        .unwrap();
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let token = jwt(&state, other);
+    let seq = state.wdb.engine().projection_state().applied_commit_seq();
+    for (method, path, body) in [
+        (
+            Method::PUT,
+            format!("/incidents/{ch}/{inc}"),
+            json!({"title": "forged", "description": "forged text"}),
+        ),
+        (
+            Method::PUT,
+            format!("/incidents/{ch}/{inc}"),
+            json!({"status": "closed", "assignedUserId": other}),
+        ),
+        (
+            Method::POST,
+            format!("/incidents/{ch}/{inc}/resolve"),
+            Value::Null,
+        ),
+    ] {
+        assert_eq!(
+            request(&app, method, &path, &token, body).await.0,
+            StatusCode::FORBIDDEN,
+            "{path}"
+        );
+    }
+    assert_eq!(
+        state.wdb.engine().projection_state().applied_commit_seq(),
+        seq
+    );
+    let stored = state.wdb.get_incident(&ch, &inc).await.unwrap().unwrap();
+    assert_eq!(stored.title, "original");
+    assert_eq!(stored.description, "original body");
+    assert_eq!(stored.assigned_user_id, None);
+    assert_ne!(stored.status, "resolved");
+
+    // The reporter edits and assigns; the assignee may move the status but
+    // not rewrite the reporter's text; staff and the assignee can resolve.
+    let (status, body) = request(
+        &app,
+        Method::PUT,
+        &format!("/incidents/{ch}/{inc}"),
+        &jwt(&state, author),
+        json!({"title": "reporter edit", "assignedUserId": assignee}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let assignee_token = jwt(&state, assignee);
+    assert_eq!(
+        request(
+            &app,
+            Method::PUT,
+            &format!("/incidents/{ch}/{inc}"),
+            &assignee_token,
+            json!({"description": "assignee forged text"}),
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    let (status, body) = request(
+        &app,
+        Method::PUT,
+        &format!("/incidents/{ch}/{inc}"),
+        &assignee_token,
+        json!({"status": "investigating"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = request(
+        &app,
+        Method::PUT,
+        &format!("/incidents/{ch}/{inc}"),
+        &jwt(&state, staff),
+        json!({"description": "moderator note"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = request(
+        &app,
+        Method::POST,
+        &format!("/incidents/{ch}/{inc}/resolve"),
+        &assignee_token,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let stored = state.wdb.get_incident(&ch, &inc).await.unwrap().unwrap();
+    assert_eq!(stored.title, "reporter edit");
+    assert_eq!(stored.description, "moderator note");
+    assert_eq!(stored.reporter_user_id, author);
+    assert_eq!(stored.status, "resolved");
+    assert_eq!(
+        request(
+            &app,
+            Method::POST,
+            &format!("/incidents/{ch}/missing/resolve"),
+            &token,
+            Value::Null,
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+}
