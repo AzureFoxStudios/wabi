@@ -499,6 +499,88 @@ async fn nonexistent_solution_target_cannot_clear_the_existing_solution() {
 }
 
 #[tokio::test]
+async fn only_thread_author_or_moderator_can_choose_a_solution() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (author, member, staff) = users(&state).await;
+    let ch = channel(&state, &[author, member, staff], ChannelKind::Forum).await;
+    let thread = state
+        .wdb
+        .create_forum_thread(&ch, "question", author, Some("original title"), None, None)
+        .await
+        .unwrap();
+    let mine = state
+        .wdb
+        .create_forum_post(&ch, &thread, "my answer", member, None)
+        .await
+        .unwrap();
+    let theirs = state
+        .wdb
+        .create_forum_post(&ch, &thread, "other answer", staff, None)
+        .await
+        .unwrap();
+    let own = state
+        .wdb
+        .create_forum_post(&ch, &thread, "author's own answer", author, None)
+        .await
+        .unwrap();
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let seq = state.wdb.engine().projection_state().applied_commit_seq();
+    let path = |post: &str| format!("/forum/{ch}/threads/{thread}/posts/{post}/solution");
+    for (uid, post) in [
+        (member, &mine),
+        (member, &theirs),
+        (member, &thread),
+        (author, &own),
+    ] {
+        assert_eq!(
+            request(&app, Method::POST, &path(post), &jwt(&state, uid), Value::Null)
+                .await
+                .0,
+            StatusCode::FORBIDDEN,
+            "user {uid} must not choose {post} as the solution"
+        );
+    }
+    assert_eq!(
+        state.wdb.engine().projection_state().applied_commit_seq(),
+        seq
+    );
+    for post in [&mine, &theirs, &own, &thread] {
+        assert!(
+            !state
+                .wdb
+                .get_forum_post(&ch, &thread, post)
+                .await
+                .unwrap()
+                .unwrap()
+                .is_solution
+        );
+    }
+    assert_eq!(
+        request(&app, Method::POST, &path(&theirs), &jwt(&state, author), Value::Null)
+            .await
+            .0,
+        StatusCode::OK
+    );
+    role(&state, staff, "Moderator").await;
+    assert_eq!(
+        request(&app, Method::POST, &path(&mine), &jwt(&state, staff), Value::Null)
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert!(
+        state
+            .wdb
+            .get_forum_post(&ch, &thread, &mine)
+            .await
+            .unwrap()
+            .unwrap()
+            .is_solution
+    );
+}
+
+#[tokio::test]
 async fn foreign_nested_ids_cannot_alias_into_a_permitted_channel() {
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;

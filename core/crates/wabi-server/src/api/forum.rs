@@ -337,12 +337,18 @@ async fn mark_solution(
             let _thread = thread_locks()
                 .lock(&format!("{channel_id}:{thread_id}"))
                 .await;
-            live_post(&state, &channel_id, &thread_id, &post_id).await?;
-            live_post(&state, &channel_id, &thread_id, &thread_id)
-                .await?
-                .is_thread_starter
-                .then_some(())
+            let target = live_post(&state, &channel_id, &thread_id, &post_id).await?;
+            let starter = Some(live_post(&state, &channel_id, &thread_id, &thread_id).await?)
+                .filter(|starter| starter.is_thread_starter)
                 .ok_or_else(|| AppError::NotFound("forum thread not found".into()))?;
+            let caller = auth.user_id as u64;
+            if (starter.author_user_id != caller || target.author_user_id == caller)
+                && !can_moderate(&state, &auth, &channel_id).await?
+            {
+                return Err(AppError::Forbidden(
+                    "Only the thread's author or a moderator can choose its solution, and not on their own reply".into(),
+                ));
+            }
             state
                 .wdb
                 .mark_forum_solution(&channel_id, &thread_id, &post_id, auth.user_id as u64)
