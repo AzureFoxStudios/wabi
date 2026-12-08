@@ -269,10 +269,12 @@ fn get_room(channel_id: &str) -> Option<Room> {
     rooms().lock().ok().and_then(|g| g.get(channel_id).cloned())
 }
 
-fn broadcast_state(io: &socketioxide::SocketIo, channel_id: &str, sess: &GameSession) {
+async fn broadcast_state(io: &socketioxide::SocketIo, channel_id: &str, sess: &GameSession) {
     let room = format!("game:{}", channel_id);
     let payload = session_json(sess);
-    let _ = io.to(room).emit("game:state", &payload);
+    if let Err(e) = io.to(room).emit("game:state", &payload).await {
+        warn!("Failed to broadcast game state for {}: {}", channel_id, e);
+    }
 }
 
 pub fn evict_channel_games(channel_id: &str) {
@@ -353,7 +355,7 @@ pub async fn on_game_create(socket: SocketRef, data: serde_json::Value, state: S
         g.insert(channel_id.clone(), Room { session: Some(sess.clone()) });
     }
     socket.join(format!("game:{}", channel_id));
-    broadcast_state(&io, &channel_id, &sess);
+    broadcast_state(&io, &channel_id, &sess).await;
 }
 
 pub async fn on_game_claim(socket: SocketRef, data: serde_json::Value, state: SioState, io: socketioxide::SocketIo) {
@@ -361,20 +363,21 @@ pub async fn on_game_claim(socket: SocketRef, data: serde_json::Value, state: Si
     if !channel_id_ok(&channel_id) { game_error(&socket, "invalid channelId"); return; }
     if !game_sync_enabled(&state).await { game_error(&socket, "Game Sync is disabled on this server"); return; }
     let Some(ident) = require_socket_channel(&socket, &state, &channel_id, "game:error").await else { return; };
-    let mut g = match rooms().lock() { Ok(g)=>g, Err(_)=>{ game_error(&socket,"lock"); return; } };
-    let room = match g.get_mut(&channel_id) { Some(r)=>r, None=>{ drop(g); game_error(&socket,"no game"); return; } };
-    let sess = match room.session.as_mut() { Some(s)=>s, None=>{ drop(g); game_error(&socket,"no game"); return; } };
-    if sess.status != GameStatus::Waiting { drop(g); game_error(&socket, "game already started"); return; }
-    if sess.seats[0] == Some(ident.user_id) || sess.seats[1] == Some(ident.user_id) { drop(g); game_error(&socket, "already seated"); return; }
-    if sess.seats[1].is_some() { drop(g); game_error(&socket, "no open seat"); return; }
-    sess.seats[1] = Some(ident.user_id);
-    sess.seat_names[1] = Some(ident.username.clone());
-    sess.status = GameStatus::Active;
-    sess.revision += 1;
-    let sess_clone = sess.clone();
-    drop(g);
+    let sess_clone = {
+        let mut g = match rooms().lock() { Ok(g)=>g, Err(_)=>{ game_error(&socket,"lock"); return; } };
+        let room = match g.get_mut(&channel_id) { Some(r)=>r, None=>{ drop(g); game_error(&socket,"no game"); return; } };
+        let sess = match room.session.as_mut() { Some(s)=>s, None=>{ drop(g); game_error(&socket,"no game"); return; } };
+        if sess.status != GameStatus::Waiting { drop(g); game_error(&socket, "game already started"); return; }
+        if sess.seats[0] == Some(ident.user_id) || sess.seats[1] == Some(ident.user_id) { drop(g); game_error(&socket, "already seated"); return; }
+        if sess.seats[1].is_some() { drop(g); game_error(&socket, "no open seat"); return; }
+        sess.seats[1] = Some(ident.user_id);
+        sess.seat_names[1] = Some(ident.username.clone());
+        sess.status = GameStatus::Active;
+        sess.revision += 1;
+        sess.clone()
+    };
     socket.join(format!("game:{}", channel_id));
-    broadcast_state(&io, &channel_id, &sess_clone);
+    broadcast_state(&io, &channel_id, &sess_clone).await;
 }
 
 pub async fn on_game_move(socket: SocketRef, data: serde_json::Value, state: SioState, io: socketioxide::SocketIo) {
@@ -387,31 +390,32 @@ pub async fn on_game_move(socket: SocketRef, data: serde_json::Value, state: Sio
     let x_raw = match data.get("x").and_then(serde_json::Value::as_u64) { Some(v)=>v, None=>{ game_error(&socket,"missing x"); return; } };
     let y_raw = match data.get("y").and_then(serde_json::Value::as_u64) { Some(v)=>v, None=>{ game_error(&socket,"missing y"); return; } };
 
-    let mut g = match rooms().lock() { Ok(g)=>g, Err(_)=>{ game_error(&socket,"lock"); return; } };
-    let room = match g.get_mut(&channel_id) { Some(r)=>r, None=>{ drop(g); game_error(&socket,"no game"); return; } };
-    let sess = match room.session.as_mut() { Some(s)=>s, None=>{ drop(g); game_error(&socket,"no game"); return; } };
-    if sess.status != GameStatus::Active { drop(g); game_error(&socket, "game not active"); return; }
-    if move_log_full(sess.moves.len()) { drop(g); game_error(&socket, "game move limit reached"); return; }
-    if x_raw >= sess.size as u64 || y_raw >= sess.size as u64 { drop(g); game_error(&socket, "out of bounds"); return; }
-    let x = x_raw as u8;
-    let y = y_raw as u8;
-    let seat = if sess.seats[0] == Some(ident.user_id) { 0usize }
-        else if sess.seats[1] == Some(ident.user_id) { 1usize }
-        else { drop(g); game_error(&socket, "not a player"); return; };
-    if seat != sess.to_play { drop(g); game_error(&socket, "not your turn"); return; }
-    let color: i8 = if seat == 0 { 0 } else { 1 };
-    let mut ko = sess.ko;
-    if let Err(e) = apply_go_move(&mut sess.board, sess.size, x, y, color, &mut ko) {
-        drop(g); game_error(&socket, &e); return;
-    }
-    sess.ko = ko;
-    sess.moves.push(GoMove { x, y, pass: false });
-    sess.consecutive_passes = 0;
-    sess.to_play = 1 - sess.to_play;
-    sess.revision += 1;
-    let sess_clone = sess.clone();
-    drop(g);
-    broadcast_state(&io, &channel_id, &sess_clone);
+    let sess_clone = {
+        let mut g = match rooms().lock() { Ok(g)=>g, Err(_)=>{ game_error(&socket,"lock"); return; } };
+        let room = match g.get_mut(&channel_id) { Some(r)=>r, None=>{ drop(g); game_error(&socket,"no game"); return; } };
+        let sess = match room.session.as_mut() { Some(s)=>s, None=>{ drop(g); game_error(&socket,"no game"); return; } };
+        if sess.status != GameStatus::Active { drop(g); game_error(&socket, "game not active"); return; }
+        if move_log_full(sess.moves.len()) { drop(g); game_error(&socket, "game move limit reached"); return; }
+        if x_raw >= sess.size as u64 || y_raw >= sess.size as u64 { drop(g); game_error(&socket, "out of bounds"); return; }
+        let x = x_raw as u8;
+        let y = y_raw as u8;
+        let seat = if sess.seats[0] == Some(ident.user_id) { 0usize }
+            else if sess.seats[1] == Some(ident.user_id) { 1usize }
+            else { drop(g); game_error(&socket, "not a player"); return; };
+        if seat != sess.to_play { drop(g); game_error(&socket, "not your turn"); return; }
+        let color: i8 = if seat == 0 { 0 } else { 1 };
+        let mut ko = sess.ko;
+        if let Err(e) = apply_go_move(&mut sess.board, sess.size, x, y, color, &mut ko) {
+            drop(g); game_error(&socket, &e); return;
+        }
+        sess.ko = ko;
+        sess.moves.push(GoMove { x, y, pass: false });
+        sess.consecutive_passes = 0;
+        sess.to_play = 1 - sess.to_play;
+        sess.revision += 1;
+        sess.clone()
+    };
+    broadcast_state(&io, &channel_id, &sess_clone).await;
 }
 
 pub async fn on_game_pass(socket: SocketRef, data: serde_json::Value, state: SioState, io: socketioxide::SocketIo) {
@@ -419,36 +423,37 @@ pub async fn on_game_pass(socket: SocketRef, data: serde_json::Value, state: Sio
     if !channel_id_ok(&channel_id) { game_error(&socket, "invalid channelId"); return; }
     if !game_sync_enabled(&state).await { game_error(&socket, "Game Sync is disabled on this server"); return; }
     let Some(ident) = require_socket_channel(&socket, &state, &channel_id, "game:error").await else { return; };
-    let mut g = match rooms().lock() { Ok(g)=>g, Err(_)=>{ game_error(&socket,"lock"); return; } };
-    let room = match g.get_mut(&channel_id) { Some(r)=>r, None=>{ drop(g); game_error(&socket,"no game"); return; } };
-    let sess = match room.session.as_mut() { Some(s)=>s, None=>{ drop(g); game_error(&socket,"no game"); return; } };
-    if sess.status != GameStatus::Active { drop(g); game_error(&socket, "game not active"); return; }
-    if move_log_full(sess.moves.len()) { drop(g); game_error(&socket, "game move limit reached"); return; }
-    let seat = if sess.seats[0] == Some(ident.user_id) { 0usize }
-        else if sess.seats[1] == Some(ident.user_id) { 1usize }
-        else { drop(g); game_error(&socket, "not a player"); return; };
-    if seat != sess.to_play { drop(g); game_error(&socket, "not your turn"); return; }
-    sess.moves.push(GoMove { x: 0, y: 0, pass: true });
-    sess.consecutive_passes += 1;
-    sess.to_play = 1 - sess.to_play;
-    // A pass lifts the ko ban (it only binds the immediately following move).
-    sess.ko = None;
-    if sess.consecutive_passes >= 2 {
-        sess.status = GameStatus::Finished;
-        let (b, w) = score_go(&sess.board, sess.size);
-        let white_with_komi = w + 13; // doubled counts; 13 = 2 x komi 6.5
-        let (winner, reason) = decide_winner(b, white_with_komi);
-        sess.winner = Some(winner);
-        sess.reason = reason.into();
-        sess.score = Some(GoScore {
-            black: b as f64 / 2.0,
-            white: w as f64 / 2.0 + 6.5,
-        });
-    }
-    sess.revision += 1;
-    let sess_clone = sess.clone();
-    drop(g);
-    broadcast_state(&io, &channel_id, &sess_clone);
+    let sess_clone = {
+        let mut g = match rooms().lock() { Ok(g)=>g, Err(_)=>{ game_error(&socket,"lock"); return; } };
+        let room = match g.get_mut(&channel_id) { Some(r)=>r, None=>{ drop(g); game_error(&socket,"no game"); return; } };
+        let sess = match room.session.as_mut() { Some(s)=>s, None=>{ drop(g); game_error(&socket,"no game"); return; } };
+        if sess.status != GameStatus::Active { drop(g); game_error(&socket, "game not active"); return; }
+        if move_log_full(sess.moves.len()) { drop(g); game_error(&socket, "game move limit reached"); return; }
+        let seat = if sess.seats[0] == Some(ident.user_id) { 0usize }
+            else if sess.seats[1] == Some(ident.user_id) { 1usize }
+            else { drop(g); game_error(&socket, "not a player"); return; };
+        if seat != sess.to_play { drop(g); game_error(&socket, "not your turn"); return; }
+        sess.moves.push(GoMove { x: 0, y: 0, pass: true });
+        sess.consecutive_passes += 1;
+        sess.to_play = 1 - sess.to_play;
+        // A pass lifts the ko ban (it only binds the immediately following move).
+        sess.ko = None;
+        if sess.consecutive_passes >= 2 {
+            sess.status = GameStatus::Finished;
+            let (b, w) = score_go(&sess.board, sess.size);
+            let white_with_komi = w + 13; // doubled counts; 13 = 2 x komi 6.5
+            let (winner, reason) = decide_winner(b, white_with_komi);
+            sess.winner = Some(winner);
+            sess.reason = reason.into();
+            sess.score = Some(GoScore {
+                black: b as f64 / 2.0,
+                white: w as f64 / 2.0 + 6.5,
+            });
+        }
+        sess.revision += 1;
+        sess.clone()
+    };
+    broadcast_state(&io, &channel_id, &sess_clone).await;
 }
 
 pub async fn on_game_resign(socket: SocketRef, data: serde_json::Value, state: SioState, io: socketioxide::SocketIo) {
@@ -456,20 +461,21 @@ pub async fn on_game_resign(socket: SocketRef, data: serde_json::Value, state: S
     if !channel_id_ok(&channel_id) { game_error(&socket, "invalid channelId"); return; }
     if !game_sync_enabled(&state).await { game_error(&socket, "Game Sync is disabled on this server"); return; }
     let Some(ident) = require_socket_channel(&socket, &state, &channel_id, "game:error").await else { return; };
-    let mut g = match rooms().lock() { Ok(g)=>g, Err(_)=>{ game_error(&socket,"lock"); return; } };
-    let room = match g.get_mut(&channel_id) { Some(r)=>r, None=>{ drop(g); game_error(&socket,"no game"); return; } };
-    let sess = match room.session.as_mut() { Some(s)=>s, None=>{ drop(g); game_error(&socket,"no game"); return; } };
-    if sess.status != GameStatus::Active { drop(g); game_error(&socket, "game not active"); return; }
-    let seat = if sess.seats[0] == Some(ident.user_id) { 0usize }
-        else if sess.seats[1] == Some(ident.user_id) { 1usize }
-        else { drop(g); game_error(&socket, "not a player"); return; };
-    sess.status = GameStatus::Finished;
-    sess.winner = Some(1 - seat);
-    sess.reason = "resign".into();
-    sess.revision += 1;
-    let sess_clone = sess.clone();
-    drop(g);
-    broadcast_state(&io, &channel_id, &sess_clone);
+    let sess_clone = {
+        let mut g = match rooms().lock() { Ok(g)=>g, Err(_)=>{ game_error(&socket,"lock"); return; } };
+        let room = match g.get_mut(&channel_id) { Some(r)=>r, None=>{ drop(g); game_error(&socket,"no game"); return; } };
+        let sess = match room.session.as_mut() { Some(s)=>s, None=>{ drop(g); game_error(&socket,"no game"); return; } };
+        if sess.status != GameStatus::Active { drop(g); game_error(&socket, "game not active"); return; }
+        let seat = if sess.seats[0] == Some(ident.user_id) { 0usize }
+            else if sess.seats[1] == Some(ident.user_id) { 1usize }
+            else { drop(g); game_error(&socket, "not a player"); return; };
+        sess.status = GameStatus::Finished;
+        sess.winner = Some(1 - seat);
+        sess.reason = "resign".into();
+        sess.revision += 1;
+        sess.clone()
+    };
+    broadcast_state(&io, &channel_id, &sess_clone).await;
 }
 
 #[cfg(test)]

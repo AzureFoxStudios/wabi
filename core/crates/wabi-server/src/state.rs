@@ -138,6 +138,12 @@ pub struct AppState {
     /// by `create_socket_layer` at startup; lets HTTP handlers (admin
     /// metrics) read online-socket counts without going through SioState.
     pub connected_users: crate::socketio::ConnectedUsers,
+    /// The Socket.IO layer's live group-call sessions, installed with the
+    /// layer. A channel ban runs from HTTP and automatic paths that hold only
+    /// AppState, and must still take the banned account out of a call in
+    /// progress. Type-erased because the socket module is compiled twice
+    /// (`crate::socketio` and `crate::socketio_impl`); each downcasts to its own.
+    pub group_call_sessions: std::sync::RwLock<Option<Arc<dyn std::any::Any + Send + Sync>>>,
     /// Blacklist manager for bans
     pub blacklist: RwLock<Option<Arc<BlacklistManager>>>,
     /// One serialized Server Center policy/case store shared by HTTP and live sends.
@@ -634,6 +640,7 @@ impl AppState {
             media_registry,
             sio: std::sync::RwLock::new(None),
             connected_users: Arc::new(RwLock::new(HashMap::new())),
+            group_call_sessions: std::sync::RwLock::new(None),
             blacklist: RwLock::new(Some(Arc::new(blacklist))),
             server_center,
             addon_switches,

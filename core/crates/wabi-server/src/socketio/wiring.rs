@@ -5,11 +5,15 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
     // Publish the presence map so non-socket handlers (admin stats
     // "online now") can read it. Same OnceLock pattern as whiteboard_versions.
     publish_connected_users(connected_users.clone());
+    let group_call_sessions: GroupCallSessions = Arc::new(RwLock::new(HashMap::new()));
+    // Channel-ban eviction runs with only AppState; let it reach the live calls.
+    *app.group_call_sessions.write().expect("group call handle lock poisoned") =
+        Some(Arc::new(group_call_sessions.clone()));
     let state = SioState {
         app,
         connected_users,
         voice_channels: Arc::new(RwLock::new(HashMap::new())),
-        group_call_sessions: Arc::new(RwLock::new(HashMap::new())),
+        group_call_sessions,
         breakout_rooms: Arc::new(RwLock::new(HashMap::new())),
         roster_cache: Arc::new(tokio::sync::Mutex::new(None)),
     };

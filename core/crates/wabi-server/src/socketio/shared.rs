@@ -65,7 +65,30 @@ pub async fn evict_channel_user(io: &SocketIo, state: &AppState, channel_id: &st
             let _ = device.emit("channel-access-revoked", &json!({ "channelId": channel_id }));
         }
     }
+    // A banned account leaves a group call in progress as group removal does:
+    // the remaining participants drop it as a peer and later joiners are not
+    // announced to it.
+    let stable = format!("user-{user_id}");
+    let sessions = state.group_call_sessions.read().expect("group call handle lock poisoned").clone()
+        .and_then(|sessions| sessions.downcast_ref::<GroupCallSessions>().cloned());
+    let departure = match &sessions {
+        Some(sessions) => {
+            let mut groups = sessions.write().await;
+            groups.get(channel_id)
+                .is_some_and(|session| session.connected_participants.contains(&stable)
+                    || session.invited_participants.contains(&stable))
+                .then(|| remove_group_call_participant(&mut groups, channel_id, &stable))
+        }
+        None => None,
+    };
     drop(channel);
+    if let Some((remaining, cancelled)) = departure {
+        let socket_ids: Vec<String> = io.sockets().into_iter()
+            .filter(|device| device.extensions.get::<SioIdentity>().is_some_and(|identity| identity.user_id == user_id))
+            .map(|device| device.id.to_string())
+            .collect();
+        announce_group_call_departure(io, channel_id, &stable, &socket_ids, remaining, cancelled).await;
+    }
     // Existing breakouts inherit a Voice parent's policy (channel_role_allows),
     // so a parent ban must also revoke their receive rooms. Fail closed for
     // this account when the children cannot be listed.

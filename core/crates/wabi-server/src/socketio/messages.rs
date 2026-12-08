@@ -67,6 +67,30 @@ async fn apply_safety_rules(
     }
 }
 
+/// Members to wake for a new channel message: everyone but the sender who can
+/// still open the channel. A channel ban (or a role gate) keeps the member row,
+/// so the row alone does not entitle an account to push. Fails closed per
+/// recipient when access cannot be checked.
+pub async fn push_recipients(state: &AppState, channel_id: &str, sender: i64) -> Vec<i64> {
+    let members = match state.wdb.list_channel_members(channel_id).await {
+        Ok(members) => members,
+        Err(error) => {
+            warn!("Failed to load channel push recipients for {}: {}", channel_id, error);
+            return Vec::new();
+        }
+    };
+    let mut recipients = Vec::with_capacity(members.len());
+    for member in members {
+        let recipient = member.user_id as i64;
+        if recipient != sender
+            && crate::channel_access::require_access(state, recipient, channel_id).await.is_ok()
+        {
+            recipients.push(recipient);
+        }
+    }
+    recipients
+}
+
 #[allow(dead_code)]
 async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo) {
     let client_message_id = cmd.get("clientMessageId").and_then(Value::as_str).map(String::from);
@@ -343,20 +367,12 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
         // payload still carries no message text. Mentions / followed-channel
         // push remain separate, unwired work.
         if !e2ee || user_id_num > 0 {
-            match state.app.wdb.list_channel_members(&channel_id).await {
-                Ok(members) => {
-                    for member in &members {
-                        let recipient = member.user_id as i64;
-                        if recipient != user_id_num {
-                            crate::api::push::spawn_notify(
-                                state.app.clone(), recipient,
-                                crate::api::push::PushKind::ChannelMessage,
-                                username.clone(), channel_id.clone(),
-                            );
-                        }
-                    }
-                }
-                Err(error) => warn!("Failed to load channel push recipients for {}: {}", channel_id, error),
+            for recipient in push_recipients(&state.app, &channel_id, user_id_num).await {
+                crate::api::push::spawn_notify(
+                    state.app.clone(), recipient,
+                    crate::api::push::PushKind::ChannelMessage,
+                    username.clone(), channel_id.clone(),
+                );
             }
         }
         if let Err(error) = io.to(channel_id).emit("message", &payload).await {

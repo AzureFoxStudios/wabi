@@ -423,6 +423,64 @@ pub(crate) async fn delete_user_announcing_groups(
     Ok(())
 }
 
+/// The group call's remaining connected participants, and, when nobody is
+/// left, the session's outstanding invitees and last caller.
+type GroupCallDeparture = (HashSet<String>, Option<(HashSet<String>, String)>);
+
+/// Drop an account from a group's live call session (invited and connected).
+/// An emptied session is removed. Callers hold the sessions writer.
+fn remove_group_call_participant(
+    groups: &mut HashMap<String, GroupCallSession>,
+    id: &str,
+    stable: &str,
+) -> GroupCallDeparture {
+    let mut remaining = HashSet::new();
+    let mut cancelled = None;
+    if let Some(session) = groups.get_mut(id) {
+        session.invited_participants.remove(stable);
+        session.connected_participants.remove(stable);
+        remaining = session.connected_participants.iter().cloned().collect();
+        if remaining.is_empty() {
+            cancelled = Some((
+                session.invited_participants.clone(),
+                session.last_invite_sender_id.clone(),
+            ));
+            groups.remove(id);
+        }
+    }
+    (remaining, cancelled)
+}
+
+/// Tell the call's remaining participants that `stable` left, or cancel the
+/// outstanding rings of a call that has emptied.
+async fn announce_group_call_departure(
+    io: &SocketIo,
+    id: &str,
+    stable: &str,
+    socket_ids: &[String],
+    remaining: HashSet<String>,
+    cancelled: Option<(HashSet<String>, String)>,
+) {
+    if !remaining.is_empty() {
+        // Group joins announce an account-keyed peer, not a device-keyed peer.
+        // Match that identity even if all removed devices already disconnected;
+        // otherwise remaining clients retain a stale P2P participant.
+        let _ = io.to(remaining.into_iter().collect::<Vec<_>>()).emit(
+            "group-call-participant-left",
+            &json!({"channelId":id, "stableUserId":stable, "userId":stable,
+                "socketIds":socket_ids}),
+        ).await;
+    }
+    if let Some((invitees, caller)) = cancelled {
+        if !invitees.is_empty() {
+            let _ = io
+                .to(invitees.into_iter().collect::<Vec<_>>())
+                .emit("call-cancelled", &json!({"channelId":id, "userId":caller}))
+                .await;
+        }
+    }
+}
+
 async fn revoke_group_devices(
     state: &SioState,
     io: &SocketIo,
@@ -440,21 +498,7 @@ async fn revoke_group_devices(
         if let Some(roster) = voice.get_mut(id) {
             roster.retain(|p| p.stable_id != stable);
         }
-        let mut remaining = HashSet::new();
-        let mut cancelled = None;
-        if let Some(session) = groups.get_mut(id) {
-            session.invited_participants.remove(&stable);
-            session.connected_participants.remove(&stable);
-            remaining = session.connected_participants.iter().cloned().collect();
-            if remaining.is_empty() {
-                cancelled = Some((
-                    session.invited_participants.clone(),
-                    session.last_invite_sender_id.clone(),
-                ));
-                groups.remove(id);
-            }
-        }
-        (remaining, cancelled)
+        remove_group_call_participant(&mut groups, id, &stable)
     };
     let devices: Vec<_> = io
         .sockets()
@@ -484,24 +528,8 @@ async fn revoke_group_devices(
             &json!({"channelId":id, "membershipRevision":revision.to_string(), "reason":reason}),
         );
     }
-    if !remaining.is_empty() {
-        // Group joins announce an account-keyed peer, not a device-keyed peer.
-        // Match that identity even if all removed devices already disconnected;
-        // otherwise remaining clients retain a stale P2P participant.
-        let _ = io.to(remaining.into_iter().collect::<Vec<_>>()).emit(
-            "group-call-participant-left",
-            &json!({"channelId":id, "stableUserId":stable, "userId":stable,
-                "socketIds":devices.iter().map(|device| device.id.to_string()).collect::<Vec<_>>()}),
-        ).await;
-    }
-    if let Some((invitees, caller)) = cancelled {
-        if !invitees.is_empty() {
-            let _ = io
-                .to(invitees.into_iter().collect::<Vec<_>>())
-                .emit("call-cancelled", &json!({"channelId":id, "userId":caller}))
-                .await;
-        }
-    }
+    let socket_ids: Vec<String> = devices.iter().map(|device| device.id.to_string()).collect();
+    announce_group_call_departure(io, id, &stable, &socket_ids, remaining, cancelled).await;
     // Wake raw-WS subscribers immediately, including those with no active
     // participant row. Delivery rechecks current membership before exposing data.
     match state.app.wdb.list_channel_call_sessions(id).await {

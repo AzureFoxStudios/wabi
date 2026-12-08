@@ -1168,6 +1168,147 @@ async fn a_channel_banned_group_member_is_not_rung_for_a_group_call() {
 }
 
 #[tokio::test]
+async fn a_member_channel_banned_during_a_group_call_is_removed_from_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let mut ids = Vec::new();
+    for name in ["alpha", "bravo", "charlie", "delta"] {
+        ids.push(
+            state
+                .wdb
+                .create_user(name, None, "registered-test-hash")
+                .await
+                .unwrap(),
+        );
+    }
+    let (a, b, c, d) = (ids[0], ids[1], ids[2], ids[3]);
+    let group = state
+        .wdb
+        .create_channel("Group", ChannelKind::GroupDm, a, false)
+        .await
+        .unwrap();
+    for user in [a, b, c, d] {
+        state
+            .wdb
+            .add_channel_member(&group, user, MemberRole::Member)
+            .await
+            .unwrap();
+    }
+    let app = router(&state);
+    let mut ca = Client::connect(&app, &token(&state, a)).await;
+    let mut cb = Client::connect(&app, &token(&state, b)).await;
+    let mut cc = Client::connect(&app, &token(&state, c)).await;
+    let mut cd = Client::connect(&app, &token(&state, d)).await;
+
+    ca.emit("call-initiate", json!({"channelId":group,"requestId":"start"}))
+        .await;
+    assert_eq!(ca.event("group-call-started").await["requestId"], "start");
+    cb.event("call-incoming").await;
+    cc.event("call-incoming").await;
+    cb.emit("call-answer", json!({"channelId":group})).await;
+    cb.event("group-call-admitted").await;
+    cc.emit("call-answer", json!({"channelId":group})).await;
+    cc.event("group-call-admitted").await;
+    for client in [&mut ca, &mut cb, &mut cc, &mut cd] {
+        drain_events(client).await;
+        client.events.clear();
+    }
+
+    state
+        .get_blacklist()
+        .await
+        .unwrap()
+        .restrict_channel(&group, c as i64, "safety ban", None)
+        .await
+        .unwrap();
+    let io = state.socket_io().unwrap();
+    wabi_server::socketio::evict_channel_user(&io, &state, &group, c as i64).await;
+
+    // The remaining participants are told the banned account left the call.
+    for client in [&mut ca, &mut cb] {
+        let left = client.event("group-call-participant-left").await;
+        assert_eq!(left["channelId"], group);
+        assert_eq!(left["stableUserId"], format!("user-{c}"));
+    }
+
+    // A later joiner is announced to the remaining participants only.
+    cc.events.clear();
+    cd.emit("call-answer", json!({"channelId":group})).await;
+    cd.event("group-call-admitted").await;
+    let joined = ca.event("group-call-participant-joined").await;
+    assert_eq!(joined["stableUserId"], format!("user-{d}"));
+    assert_eq!(
+        cb.event("group-call-participant-joined").await["stableUserId"],
+        format!("user-{d}")
+    );
+    drain_events(&mut cc).await;
+    assert!(
+        !cc.events
+            .iter()
+            .any(|event| event[0] == "group-call-participant-joined"),
+        "a channel-banned account must not be told who joins the call: {:?}",
+        cc.events
+    );
+}
+
+#[tokio::test]
+async fn a_channel_banned_group_member_gets_no_channel_message_push() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let sender_id = state
+        .wdb
+        .create_user("sender", None, "registered-test-hash")
+        .await
+        .unwrap();
+    let peer_id = state
+        .wdb
+        .create_user("peer", None, "registered-test-hash")
+        .await
+        .unwrap();
+    let banned_id = state
+        .wdb
+        .create_user("banned", None, "registered-test-hash")
+        .await
+        .unwrap();
+    let group = state
+        .wdb
+        .create_channel("Group", ChannelKind::GroupDm, sender_id, false)
+        .await
+        .unwrap();
+    for user in [sender_id, peer_id, banned_id] {
+        state
+            .wdb
+            .add_channel_member(&group, user, MemberRole::Member)
+            .await
+            .unwrap();
+    }
+
+    let before = wabi_server::socketio::push_recipients(&state, &group, sender_id as i64).await;
+    assert!(before.contains(&(banned_id as i64)), "{before:?}");
+    assert!(before.contains(&(peer_id as i64)), "{before:?}");
+    assert!(!before.contains(&(sender_id as i64)), "{before:?}");
+
+    state
+        .get_blacklist()
+        .await
+        .unwrap()
+        .restrict_channel(&group, banned_id as i64, "safety ban", None)
+        .await
+        .unwrap();
+
+    // The banned member keeps its row but is no longer woken by new messages.
+    assert!(state
+        .wdb
+        .list_channel_members(&group)
+        .await
+        .unwrap()
+        .iter()
+        .any(|member| member.user_id == banned_id));
+    let after = wabi_server::socketio::push_recipients(&state, &group, sender_id as i64).await;
+    assert_eq!(after, vec![peer_id as i64]);
+}
+
+#[tokio::test]
 async fn direct_message_history_pages_past_one_hundred_and_survives_reconnect() {
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;

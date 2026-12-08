@@ -2681,6 +2681,20 @@ async fn channel_eviction_removes_the_evicted_socket_from_the_channel_game_room(
         .rooms()
         .iter()
         .any(|room| room.as_ref() == game_room));
+
+    // A later broadcast to the room reaches the remaining player only.
+    banned.events.clear();
+    player
+        .emit("game:create", json!({"channelId": channel, "size": 9}))
+        .await;
+    let created = player.event("game:state").await;
+    assert_eq!(created["status"], "waiting", "{created}");
+    banned.barrier().await;
+    assert!(
+        banned.events.iter().all(|event| event[0] != "game:state"),
+        "an evicted socket must not receive later game:state broadcasts: {:?}",
+        banned.events
+    );
 }
 
 #[tokio::test]
@@ -2711,7 +2725,11 @@ async fn group_kick_removes_the_removed_socket_from_the_group_game_room() {
     alice
         .emit("game:create", json!({"channelId": group, "size": 9}))
         .await;
-    alice.barrier().await;
+    // Before the kick every member of the room receives the new game.
+    for client in [&mut alice, &mut bobby, &mut mallory] {
+        let created = client.event("game:state").await;
+        assert_eq!(created["status"], "waiting", "{created}");
+    }
     let game_room = format!("game:{group}");
     let io = state.socket_io().unwrap();
     let socket_of = |id: &str| {
@@ -2740,6 +2758,8 @@ async fn group_kick_removes_the_removed_socket_from_the_group_game_room() {
     let result = alice.event("group-operation-result").await;
     assert_eq!(result["ok"], true, "{result}");
     mallory.event("group-removed").await;
+    // What mallory received before the kick was legitimate.
+    mallory.events.clear();
 
     assert!(
         !in_game_room(&mallory.socket_id),
@@ -2754,17 +2774,32 @@ async fn group_kick_removes_the_removed_socket_from_the_group_game_room() {
     assert_eq!(session["status"], "waiting", "{session}");
     assert_eq!(session["seats"], json!([owner, null]));
     bobby.emit("game:claim", json!({"channelId": group})).await;
+    // Delivered to both remaining players by broadcast, not by rejoining.
+    let claimed = alice.event("game:state").await;
+    assert_eq!(claimed["status"], "active", "{claimed}");
+    assert_eq!(bobby.event("game:state").await["seats"], json!([owner, bob]));
     bobby.barrier().await;
     assert!(bobby.events.iter().all(|event| event[0] != "game:error"), "{:?}", bobby.events);
     alice.emit("game:join", json!({"channelId": group})).await;
     let session = alice.event("game:state").await;
     assert_eq!(session["status"], "active", "{session}");
     assert_eq!(session["seats"], json!([owner, bob]));
+    alice
+        .emit("game:move", json!({"channelId": group, "x": 2, "y": 2}))
+        .await;
+    let moved = bobby.event("game:state").await;
+    assert_eq!(
+        moved["revision"],
+        claimed["revision"].as_u64().unwrap() + 1,
+        "{moved}"
+    );
+    assert_eq!(alice.event("game:state").await["revision"], moved["revision"]);
 
     // The removed socket cannot rejoin and has received no game state.
     mallory.emit("game:join", json!({"channelId": group})).await;
     assert_eq!(mallory.event("game:error").await["error"], "Channel access denied");
     assert!(!in_game_room(&mallory.socket_id));
+    mallory.barrier().await;
     assert!(
         mallory.events.iter().all(|event| event[0] != "game:state"),
         "a removed group member must not receive the group's game state: {:?}",
