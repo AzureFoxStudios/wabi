@@ -1,0 +1,61 @@
+# Authorization adjudication — plan
+
+**Date:** 2026-12-08
+
+**Branch:** `claude/bold-pasteur-gfch5s`, cut from main `827ba24`.
+
+**Status:** in progress. This page is the working plan; results go in `docs/audits/` when they exist. Nothing here is deployed.
+
+## Goal
+
+Answer one question for every way into `wabi-server`: **can someone reach this who should not, and is there a test that would catch it if they could?**
+
+"Every way in" means the 355 HTTP route declarations and 98 Socket.IO events in the generated matrix, plus the surfaces the matrix does not describe: the native `/ws` protocol, the Anchor proxy, helper and node endpoints, and the plugin loader.
+
+## What already exists, and what is missing
+
+The November audit (`docs/audits/2026-11-backend-security-audit.md`) built the inventory and stopped there:
+
+- `scripts/security/generate_authz_matrix.py` lists every route and event with the guard *keywords* found in its handler. The matrix says of itself that it "does not prove that a guard is correct".
+- 84 HTTP rows and 29 Socket.IO rows are still marked `REVIEW` (backlog item B-13).
+- That audit had no Rust toolchain. Its regression tests were written and never run.
+
+So the inventory is done. The missing work is judgement and proof:
+
+1. read each handler and decide whether its check actually ties the caller to the resource;
+2. confirm every suspected hole by trying to refute it;
+3. fix the confirmed ones with a test that fails before the fix;
+4. leave a fence that fails when a new route is added without a decision.
+
+## Rounds
+
+Each round is one or more workflows. Results are committed and pushed between rounds so a lost session loses at most one round.
+
+| # | Round | What runs | Output |
+|---|---|---|---|
+| 0 | Scout | Inline. Read prior audits, regenerate the matrix, compile the test suite, record the baseline test result. | This plan; baseline log |
+| 1 | Guard model | 5 readers, one per layer (HTTP sign-in and roles; bots, Lore and service tokens; channel, DM and call checks; realtime; router layers, node principals and the test harness). | One primer every later agent reads first |
+| 2 | Pilot | 3–4 units end to end, to check the prompts produce usable verdicts before the bulk is spent. | Adjusted prompts |
+| 3 | Adjudicate | Every route and event, in units of about ten handlers. One agent per unit traces each handler from router layer to store call and gives a verdict with file and line. | A verdict for every entry point |
+| 4 | Sweep | About a dozen agents, each hunting one class across the whole server (bot reach, guests, REST versus socket parity, nested IDs, DM privacy, uploads, role ladder, revocation, node secrets, broadcast leaks, unauthenticated surface, alternate write paths around room protection). Each is blind to round 3. | Findings round 3 could miss |
+| 5 | Verify | Every finding gets two independent checks: one tries to find the guard that makes it wrong, one must write the exact attack. They must agree; a third decides when they do not. | Confirmed findings only |
+| 6 | Report | Inline. Merge duplicates, write the report, record a rationale for every `REVIEW` row. | `docs/audits/2026-12-authorization-adjudication.md` |
+| 7 | Fix | One finding at a time (the build is too heavy to run several at once): regression test first, then the fix, then the affected suites. | Commits, one per finding or tight group |
+| 8 | Fence | A table-driven contract test that probes every route with no credential and with an unrelated account, against an explicit allowlist of public routes. A new route without a decision fails it. | `tests/authz_default_deny_contract.rs` |
+| 9 | Review | Independent review of the whole diff, full test run, status docs updated. | Final push |
+
+## Rules for this work
+
+- A finding counts only when it names the attacker, the request and what they gain. "Looks unguarded" is not a finding.
+- Fixes tighten checks. No check is loosened to make a client path pass (`AGENTS.md`, contribution rules).
+- No durable record changes. If a fix would need one, it stops and is reported (`AGENTS.md` rule 5).
+- Tests are never skipped or weakened to get green.
+- Behaviour that looks deliberate (for example the public add-on list, F-08) is reported as an owner decision, not changed.
+- No pull request, deploy or merge is part of this plan.
+
+## Not covered
+
+- Rate limiting, denial of service, dependency advisories and browser-side issues, except where one directly bypasses a permission check.
+- The frontend. A check that exists only in the client is treated as absent.
+- Physical-device and live-server testing. Everything here is source review plus tests against a local build.
+- Independent verification of the experimental encryption. This audit asks who may call what; it does not review the cryptography.
