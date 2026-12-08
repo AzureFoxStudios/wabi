@@ -58,6 +58,21 @@ The rounds are unchanged in purpose and reordered by value per agent:
 
 One workflow runs at a time, two agents at most, so a limit can cut off two agents and no more. Finished agents are cached; a cut-off round resumes from its journal.
 
+### Which model does what
+
+The owner's Fable allowance will run out before the Opus one (stated 2026-12-08), so the agent work moved to Opus:
+
+| Work | Model |
+|---|---|
+| Lead verification: first three groups | Fable (finished before the change) |
+| Lead verification: remaining eight groups | Opus |
+| Adjudicating the 59 remaining units, and verifying their findings | Opus |
+| Fix agents and the default-deny fence | Opus |
+| Checkpoint commits of evidence | Haiku |
+| Orchestration between rounds; choosing which verified findings to fix | Fable, kept to as few turns as possible |
+
+The adjudication workflow checkpoints itself: every six units a small agent rebuilds `docs/audits/evidence/2026-12-authz/results/` from the journals, commits and pushes. It therefore keeps making durable progress with no Fable turn at all. Because it only reads, it runs alongside the lead verification and, later, the fix round; that is the one exception to "one workflow at a time".
+
 ## Rules for this work
 
 - A finding counts only when it names the attacker, the request and what they gain. "Looks unguarded" is not a finding.
