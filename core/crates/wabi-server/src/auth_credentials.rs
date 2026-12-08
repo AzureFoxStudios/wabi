@@ -367,10 +367,14 @@ impl AppState {
                     let admin = *owner == Some(actor.user_id)
                         || state.config.admin_user_ids.contains(&actor.user_id)
                         || matches!(actor_role.as_deref(), Some("Owner" | "Admin"));
+                    // Only the owner may reset another administrator.
+                    let target_admin = state.config.admin_user_ids.contains(&target)
+                        || target_role.as_deref() == Some("Admin");
                     if !admin
                         || actor.user_id == target
                         || *owner == Some(target)
                         || target_role.as_deref() == Some("Owner")
+                        || (target_admin && *owner != Some(actor.user_id))
                     {
                         return Err(AppError::Forbidden(
                             "Password reset is no longer authorized".into(),

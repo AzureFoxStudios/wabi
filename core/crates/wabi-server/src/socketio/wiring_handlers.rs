@@ -582,6 +582,15 @@ pub async fn handle_remove_role(socket: SocketRef, data: Value, state: &SioState
         return;
     }
 
+    // Same hierarchy as `handle_admin_ban_user`: a non-owner admin may not
+    // strip another administrator's role.
+    if !state.app.is_owner(caller_id).await && state.app.is_admin(target_user_id).await {
+        warn!("[sio] remove-role: non-owner admin {} tried to change admin {}", caller_id, target_user_id);
+        let _ = socket.emit("remove-role-error", &json!({ "targetUserId": target_user_id,
+            "error": "Only the server owner can change another administrator's role" }));
+        return;
+    }
+
     if !matches!(state.app.wdb.get_user(target_user_id as u64).await,
         Ok(Some(user)) if !user.password_hash.is_empty() && user.is_active) {
         let _ = socket.emit("remove-role-error", &json!({ "error": "Choose an active registered member" }));

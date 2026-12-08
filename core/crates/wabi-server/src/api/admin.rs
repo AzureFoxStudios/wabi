@@ -1019,6 +1019,12 @@ async fn reset_user_password(
             "The server owner's password cannot be reset here",
         );
     }
+    if !state.is_owner(actor_id).await && state.is_admin(req.target_user_id).await {
+        return json_error(
+            StatusCode::FORBIDDEN,
+            "Only the server owner can reset another administrator's password",
+        );
+    }
     match state
         .wdb
         .get_user_role("default-workspace", req.target_user_id as u64)
@@ -1922,11 +1928,21 @@ async fn revoke_user(
     headers: axum::http::HeaderMap,
     Json(input): Json<RevokeUserInput>,
 ) -> Response {
-    if let Err(resp) = admin_auth_stepup(&headers, &state).await {
-        return resp;
-    }
+    let actor_id = match admin_auth_stepup(&headers, &state).await {
+        Ok(actor_id) => actor_id,
+        Err(resp) => return resp,
+    };
     if state.is_owner(input.user_id).await {
         return json_error(StatusCode::FORBIDDEN, "Cannot revoke the server owner");
+    }
+    if input.user_id != actor_id
+        && !state.is_owner(actor_id).await
+        && state.is_admin(input.user_id).await
+    {
+        return json_error(
+            StatusCode::FORBIDDEN,
+            "Only the server owner can revoke another administrator's sessions",
+        );
     }
     if state.revoke_user(input.user_id).await.is_err() {
         return json_error(StatusCode::INTERNAL_SERVER_ERROR, "Failed to durably revoke sessions");

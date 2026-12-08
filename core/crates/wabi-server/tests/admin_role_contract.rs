@@ -404,6 +404,68 @@ async fn role_assignment_survives_process_restart() {
     assert!(stats["recentAudit"][0]["createdAt"].is_null());
 }
 
+async fn admin_post(app: &Router, token: &str, stepup: Option<&str>, path: &str, body: Value) -> StatusCode {
+    let mut request = Request::post(path).header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json");
+    if let Some(stepup) = stepup { request = request.header("x-stepup-token", stepup); }
+    app.clone().oneshot(request.body(Body::from(body.to_string())).unwrap()).await.unwrap().status()
+}
+
+fn session(state: &AppState, uid: u64, stepup: bool) -> (JwtClaims, String) {
+    let now = chrono::Utc::now().timestamp();
+    let claims = JwtClaims {
+        sub: uid.to_string(), username: format!("user-{uid}"), is_guest: false,
+        exp: now + 600, iat: now, jti: uuid::Uuid::new_v4().to_string(), stepup, token_type: "access".into(),
+    };
+    let token = jsonwebtoken::encode(&jsonwebtoken::Header::default(), &claims,
+        &jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes())).unwrap();
+    (claims, token)
+}
+
+#[tokio::test]
+async fn non_owner_admin_cannot_reset_revoke_or_remove_a_peer_admin() {
+    let dir = tempfile::tempdir().unwrap(); let state = server(dir.path()).await;
+    let (owner, first_admin, _) = seed(&state).await;
+    let second_admin = state.wdb.create_user("second-admin", None, "registered-test-hash").await.unwrap();
+    let member = state.wdb.create_user("plain-member", None, "registered-test-hash").await.unwrap();
+    for admin in [first_admin, second_admin] {
+        state.wdb.ingest_event("rbac", "assign_role", &json!({
+            "userId":admin,"workspaceId":"default-workspace","role":"Admin","assignedBy":owner,
+        })).await.unwrap();
+    }
+    let app = router(&state);
+    let (victim_session, _) = session(&state, second_admin, false);
+    let (_, attacker_stepup) = session(&state, first_admin, true);
+    let attacker = token(&state, first_admin);
+    let mut attacker_socket = Client::connect(&app, &attacker).await;
+    let before = state.wdb.engine().projection_state().applied_commit_seq();
+
+    assert_eq!(admin_post(&app, &attacker, None, "/admin/users/reset-password",
+        json!({"targetUserId":second_admin,"newPassword":"attacker-chosen-pass-1"})).await, StatusCode::FORBIDDEN);
+    assert_eq!(admin_post(&app, &attacker, Some(&attacker_stepup), "/admin/revoke/user",
+        json!({"userId":second_admin})).await, StatusCode::FORBIDDEN);
+    attacker_socket.emit("remove-role", json!({"targetUserId":second_admin,"roleName":"admin"})).await;
+    attacker_socket.event("remove-role-error").await;
+
+    assert_eq!(state.wdb.get_user(second_admin).await.unwrap().unwrap().password_hash, "registered-test-hash");
+    assert!(!state.is_token_revoked(&victim_session.jti, second_admin as i64, victim_session.iat).await);
+    assert!(state.is_admin(second_admin as i64).await);
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), before);
+
+    // The rule is about peers: the same admin still manages ordinary members,
+    // and the owner still manages administrators.
+    assert_eq!(admin_post(&app, &attacker, Some(&attacker_stepup), "/admin/revoke/user",
+        json!({"userId":member})).await, StatusCode::OK);
+    let (_, owner_stepup) = session(&state, owner, true);
+    let owner_token = token(&state, owner);
+    assert_eq!(admin_post(&app, &owner_token, Some(&owner_stepup), "/admin/revoke/user",
+        json!({"userId":second_admin})).await, StatusCode::OK);
+    assert!(state.is_token_revoked(&victim_session.jti, second_admin as i64, victim_session.iat).await);
+    assert_eq!(admin_post(&app, &owner_token, None, "/admin/users/reset-password",
+        json!({"targetUserId":second_admin,"newPassword":"owner-chosen-pass-1"})).await, StatusCode::OK);
+    assert_ne!(state.wdb.get_user(second_admin).await.unwrap().unwrap().password_hash, "registered-test-hash");
+}
+
 async fn dashboard(app: &Router, token: Option<&str>) -> (StatusCode, Value) {
     let mut request = Request::get("/admin/stats");
     if let Some(token) = token { request = request.header("authorization", format!("Bearer {token}")); }
