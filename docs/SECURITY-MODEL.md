@@ -310,10 +310,13 @@ codes are unavailable.
 Both guards must pass or the request is rejected:
 1. **Loopback only** — `is_loopback` checks `ConnectInfo` source IP
    (`operator.rs:47`). Routed via `into_make_service_with_connect_info` in
-   `main.rs`.
+   `main.rs`. A request that carries a forwarding header (`Forwarded`,
+   `X-Forwarded-For`, `X-Forwarded-Host`, `X-Real-IP`, `CF-Connecting-IP`) is
+   refused even from a loopback peer, because a same-host Caddy, cloudflared or
+   Anchor relays internet clients from `127.0.0.1`.
 2. **Operator secret** — `x-operator-secret` header must equal `WABI_OPERATOR_SECRET`
-   (constant-time compare, `operator.rs:52`). If the env var is unset/empty the
-   endpoints are disabled.
+   (compared as SHA-256 digests in constant time, so the length does not leak,
+   `operator.rs:52`). If the env var is unset/empty the endpoints are disabled.
 
 Endpoints:
 - `GET  /api/operator/status` — shows current owner + whether enabled.

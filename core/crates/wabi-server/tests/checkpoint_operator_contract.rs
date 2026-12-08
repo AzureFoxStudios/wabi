@@ -165,6 +165,56 @@ async fn full_router_requires_loopback_and_secret_and_keeps_control_reachable_du
 }
 
 #[tokio::test]
+async fn proxied_loopback_request_with_the_secret_is_not_an_operator() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = Arc::new(AppState::new(config(temp.path())).await.unwrap());
+    let app = build_app_router(state.clone());
+    let owner_before = *state.owner_user_id.read().await;
+    let send = |method: &str, uri: &str, forwarded: Option<(&str, &str)>, body: &str| {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("content-type", "application/json")
+            .header("x-operator-secret", SECRET);
+        if let Some((name, value)) = forwarded {
+            request = request.header(name, value);
+        }
+        let mut request = request.body(Body::from(body.to_owned())).unwrap();
+        request
+            .extensions_mut()
+            .insert(ConnectInfo("127.0.0.1:33001".parse::<SocketAddr>().unwrap()));
+        app.clone().oneshot(request)
+    };
+    for header in [
+        ("x-forwarded-for", "203.0.113.9"),
+        ("forwarded", "for=203.0.113.9"),
+        ("x-real-ip", "203.0.113.9"),
+        ("cf-connecting-ip", "203.0.113.9"),
+        ("x-forwarded-host", "chat.example"),
+    ] {
+        for (method, uri, body) in [
+            ("GET", "/api/operator/status", ""),
+            ("GET", "/api/operator/checkpoints/", ""),
+            ("POST", "/api/operator/reset-owner", "{\"userId\":424242}"),
+        ] {
+            let status = send(method, uri, Some(header), body).await.unwrap().status();
+            assert_eq!(
+                status,
+                StatusCode::FORBIDDEN,
+                "{method} {uri} with {} must refuse a proxied caller",
+                header.0
+            );
+        }
+    }
+    assert_eq!(*state.owner_user_id.read().await, owner_before);
+    // The console caller on the loopback socket with the secret still works.
+    for uri in ["/api/operator/status", "/api/operator/checkpoints/"] {
+        let status = send("GET", uri, None, "").await.unwrap().status();
+        assert_eq!(status, StatusCode::OK, "{uri} must admit a direct console caller");
+    }
+}
+
+#[tokio::test]
 async fn accepted_owned_job_drains_without_deadlock_restores_state_and_retains_safe_receipt() {
     let temp = tempfile::tempdir().unwrap();
     let mut app_state = AppState::new(config(temp.path())).await.unwrap();

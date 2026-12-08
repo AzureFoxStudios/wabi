@@ -62,15 +62,32 @@ fn operator_secret_ok(headers: &HeaderMap) -> bool {
     else {
         return false;
     };
-    // Constant-time-ish compare to avoid trivial timing leaks.
-    if expected.len() != provided.len() {
-        return false;
-    }
+    // Compare fixed-length digests so neither the content nor the length of
+    // the secret shows in the timing.
+    use sha2::{Digest, Sha256};
+    let expected = Sha256::digest(expected.as_bytes());
+    let provided = Sha256::digest(provided.as_bytes());
     let mut diff = 0u8;
-    for (a, b) in expected.bytes().zip(provided.bytes()) {
+    for (a, b) in expected.iter().zip(provided.iter()) {
         diff |= a ^ b;
     }
     diff == 0
+}
+
+/// Headers a reverse proxy, tunnel or Anchor adds. A loopback socket peer that
+/// carries one is relaying someone else's request, not a console operator.
+const FORWARDING_HEADERS: [&str; 5] = [
+    "forwarded",
+    "x-forwarded-for",
+    "x-forwarded-host",
+    "x-real-ip",
+    "cf-connecting-ip",
+];
+
+fn is_forwarded(headers: &HeaderMap) -> bool {
+    FORWARDING_HEADERS
+        .iter()
+        .any(|name| headers.contains_key(*name))
 }
 
 /// Guard used by every operator endpoint.
@@ -78,7 +95,7 @@ pub(crate) fn operator_auth(
     headers: &HeaderMap,
     connect_info: ConnectInfo<SocketAddr>,
 ) -> Result<(), Response> {
-    if !is_loopback(connect_info) {
+    if !is_loopback(connect_info) || is_forwarded(headers) {
         return Err(json_error(
             StatusCode::FORBIDDEN,
             "Operator endpoints are only available from loopback",
