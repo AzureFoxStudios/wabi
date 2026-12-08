@@ -73,6 +73,22 @@ The owner's Fable allowance will run out before the Opus one (stated 2026-12-08)
 
 The adjudication workflow checkpoints itself: every six units a small agent rebuilds `docs/audits/evidence/2026-12-authz/results/` from the journals, commits and pushes. It therefore keeps making durable progress with no Fable turn at all. Because it only reads, it runs alongside the lead verification and, later, the fix round; that is the one exception to "one workflow at a time".
 
+## Progress
+
+Updated 2026-12-08, start of the third usage window. A window has paid for about 45 minutes of agent work (roughly 50 Opus agents) before the limit cuts it off; finished agents are kept and the cut-off ones are re-run from the journal.
+
+| Step | State |
+|---|---|
+| Guard model | Done. `docs/audits/evidence/2026-12-authz/guard-model-primer.md` |
+| Leads | Done. 27 checked: 19 real, 2 real but deliberate, 6 not real. `results/leads.json` |
+| Lead fixes | 4 of 10 groups committed, each with a test that failed first: album deletes (`da74b14`), message authorship by account id (`4922788`), incident updates (`34b47a2`), administrator hierarchy (`1c2e1fe`). Remaining: bots, recording-presence broadcast, voice relocation, operator forwarding headers, two small hardening items, eviction gaps. |
+| Units | 50 of 60 adjudicated, 446 entry points: 369 sufficient, 37 public by design, 25 insufficient, 9 uncertain, 6 not in a production build. `results/rows.json` |
+| Unit findings | 123, of which 23 are classed as vulnerabilities. 8 of those restate a lead and take its verdict (`same_as` in `results/findings.json`); 15 are being verified against the current code. The 100 hardening and design notes are not verified yet. |
+| Fence, full suite | Not started. |
+| Sweeps, report, review | Not started. |
+
+The fix chain now continues by itself past the leads. After the default-deny fence it asks one planning agent to sort the verified unit findings into "fix now" and "owner decides", fixes the first kind one at a time under the same rules, and only then runs the full suite. A finding goes to the owner, unfixed, when its fix would change a persisted record, change behaviour a doc or test describes as intended, need a real device or browser to validate, or need more than a small client change.
+
 ## Rules for this work
 
 - A finding counts only when it names the attacker, the request and what they gain. "Looks unguarded" is not a finding.
