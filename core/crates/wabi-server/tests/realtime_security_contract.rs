@@ -2202,3 +2202,154 @@ async fn self_move_respects_destination_capacity_but_moderators_may_still_move_m
     moderator.event("breakout-user-moved").await;
     assert_eq!(mover.event("voice-self-moved").await["toChannelId"], full);
 }
+
+#[tokio::test]
+async fn channel_ban_in_voice_parent_evicts_existing_breakout_child_receivers() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let retained = state
+        .wdb
+        .create_user("retained breakout member", None, "registered-test-hash")
+        .await
+        .unwrap();
+    let parent = state
+        .wdb
+        .create_channel("banned parent", ChannelKind::Voice, owner, false)
+        .await
+        .unwrap();
+    for uid in [member, retained] {
+        state
+            .wdb
+            .add_channel_member(&parent, uid, MemberRole::Member)
+            .await
+            .unwrap();
+    }
+    let app = app(&state);
+    let mut moderator = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let mut allowed = SocketClient::connect(&app, &jwt(&state, &claims(retained, false))).await;
+    let mut banned = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    moderator
+        .emit(
+            "create-breakout-rooms",
+            json!({"parentChannelId": parent, "roomCount": 1}),
+        )
+        .await;
+    let rooms = moderator.event("breakout-rooms-created").await;
+    let child = rooms["rooms"][0]["id"].as_str().unwrap().to_string();
+    for client in [&mut moderator, &mut allowed, &mut banned] {
+        client.emit("join-channel", json!(child)).await;
+        assert_eq!(client.event("channel-messages").await["channelId"], child.as_str());
+    }
+    state
+        .get_blacklist()
+        .await
+        .unwrap()
+        .restrict_channel(&parent, member as i64, "parent channel ban", None)
+        .await
+        .unwrap();
+    let io = state.socket_io().unwrap();
+    wabi_server::socketio::evict_channel_user(&io, &state, &parent, member as i64).await;
+    assert!(
+        wabi_server::channel_access::require_access(&state, member as i64, &child)
+            .await
+            .is_err()
+    );
+    let receiver = io
+        .sockets()
+        .into_iter()
+        .find(|socket| socket.id.to_string() == banned.socket_id)
+        .unwrap();
+    assert!(
+        !receiver.rooms().iter().any(|room| room.as_ref() == child.as_str()),
+        "a socket banned in the Voice parent must leave its existing breakout child room"
+    );
+    banned.barrier().await;
+    banned.events.clear();
+    moderator
+        .emit(
+            "message",
+            json!({"channelId": child, "text": "after parent ban",
+        "clientMessageId": "after-parent-ban"}),
+        )
+        .await;
+    moderator.event("message-accepted").await;
+    assert_eq!(
+        allowed.event("message").await["message"]["text"],
+        "after parent ban"
+    );
+    banned.barrier().await;
+    assert!(
+        !banned
+            .events
+            .iter()
+            .any(|event| event[0] == "message" && event[1]["channelId"] == child.as_str()),
+        "banned-in-parent receiver still got breakout messages: {:?}",
+        banned.events
+    );
+    // The retained member still holds the child room after the eviction.
+    let kept = io
+        .sockets()
+        .into_iter()
+        .find(|socket| socket.id.to_string() == allowed.socket_id)
+        .unwrap();
+    assert!(kept.rooms().iter().any(|room| room.as_ref() == child.as_str()));
+}
+
+#[tokio::test]
+async fn channel_eviction_removes_the_evicted_socket_from_the_channel_game_room() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    state.set_addon_enabled("game-sync", true).await.unwrap();
+    let channel = state
+        .wdb
+        .create_channel("game channel", ChannelKind::Text, owner, false)
+        .await
+        .unwrap();
+    for uid in [owner, member] {
+        state
+            .wdb
+            .add_channel_member(&channel, uid, MemberRole::Member)
+            .await
+            .unwrap();
+    }
+    let app = app(&state);
+    let mut player = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let mut banned = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    for client in [&mut player, &mut banned] {
+        client.emit("game:join", json!({"channelId": channel})).await;
+        assert_eq!(client.event("game:state").await["channelId"], channel.as_str());
+    }
+    let game_room = format!("game:{channel}");
+    let io = state.socket_io().unwrap();
+    let socket_of = |id: &str| {
+        io.sockets()
+            .into_iter()
+            .find(|socket| socket.id.to_string() == id)
+            .unwrap()
+    };
+    assert!(socket_of(&banned.socket_id)
+        .rooms()
+        .iter()
+        .any(|room| room.as_ref() == game_room));
+    state
+        .get_blacklist()
+        .await
+        .unwrap()
+        .restrict_channel(&channel, member as i64, "game channel ban", None)
+        .await
+        .unwrap();
+    wabi_server::socketio::evict_channel_user(&io, &state, &channel, member as i64).await;
+    assert!(
+        !socket_of(&banned.socket_id)
+            .rooms()
+            .iter()
+            .any(|room| room.as_ref() == game_room),
+        "an evicted socket must leave the channel's game room"
+    );
+    assert!(socket_of(&player.socket_id)
+        .rooms()
+        .iter()
+        .any(|room| room.as_ref() == game_room));
+}

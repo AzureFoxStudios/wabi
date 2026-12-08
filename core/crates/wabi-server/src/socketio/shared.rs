@@ -50,12 +50,14 @@ pub async fn evict_channel_user(io: &SocketIo, state: &AppState, channel_id: &st
     // Some automatic bans hold only a membership reader. Order their completed
     // eviction against receive admission/publication for this channel; those
     // operations recheck access after acquiring this same gate.
-    let _channel = crate::channel_access::publication_gate(state, channel_id).lock().await;
+    let channel = crate::channel_access::publication_gate(state, channel_id).lock().await;
     let media_room = format!("wabidb-call-channel:{channel_id}");
+    let game_room = format!("game:{channel_id}");
     for device in io.sockets() {
         if device.extensions.get::<SioIdentity>().is_some_and(|identity| identity.user_id == user_id) {
             let _ = device.leave(channel_id.to_string());
             let _ = device.leave(media_room.clone());
+            let _ = device.leave(game_room.clone());
             crate::api::voice_policy::remove_admission(&state.config.data_dir, channel_id, &device.id.to_string());
             crate::api::voice_self_state::remove(channel_id, &device.id.to_string());
             evict_channel_whiteboards(&device, channel_id);
@@ -63,12 +65,32 @@ pub async fn evict_channel_user(io: &SocketIo, state: &AppState, channel_id: &st
             let _ = device.emit("channel-access-revoked", &json!({ "channelId": channel_id }));
         }
     }
+    drop(channel);
+    // Existing breakouts inherit a Voice parent's policy (channel_role_allows),
+    // so a parent ban must also revoke their receive rooms. Fail closed for
+    // this account when the children cannot be listed.
+    match state.wdb.list_channels(None).await {
+        Ok(channels) => for child in channels.into_iter().filter(|child|
+            child.channel_kind == wabidb::domain::ChannelKind::Voice
+                && child.parent_id.as_deref() == Some(channel_id)) {
+            if !matches!(crate::channel_access::channel_role_allows(state, user_id, &child.channel_id).await, Ok(true)) {
+                Box::pin(evict_channel_user(io, state, &child.channel_id, user_id)).await;
+            }
+        },
+        Err(_) => for device in io.sockets() {
+            if device.extensions.get::<SioIdentity>().is_some_and(|identity| identity.user_id == user_id) {
+                let _ = device.emit("auth-revoked", &json!({ "reason": "Channel policy enforcement unavailable" }));
+                let _ = device.disconnect();
+            }
+        },
+    }
 }
 
 /// Remove only viewers who fail the newly saved role gate. Members whose role
 /// still permits access keep their voice session and media room intact.
 pub async fn evict_channel_disallowed(io: &SocketIo, state: &AppState, channel_id: &str) {
     let media_room = format!("wabidb-call-channel:{channel_id}");
+    let game_room = format!("game:{channel_id}");
     for device in io.sockets() {
         let Some(identity) = device.extensions.get::<SioIdentity>() else { continue; };
         if matches!(crate::channel_access::channel_role_allows(state, identity.user_id, channel_id).await, Ok(true)) {
@@ -76,6 +98,7 @@ pub async fn evict_channel_disallowed(io: &SocketIo, state: &AppState, channel_i
         }
         let _ = device.leave(channel_id.to_string());
         let _ = device.leave(media_room.clone());
+        let _ = device.leave(game_room.clone());
             crate::api::voice_policy::remove_admission(&state.config.data_dir, channel_id, &device.id.to_string());
             crate::api::voice_self_state::remove(channel_id, &device.id.to_string());
         evict_channel_whiteboards(&device, channel_id);
