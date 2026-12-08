@@ -39,7 +39,13 @@ async fn apply_safety_rules(
             let minutes = rule.timeout_minutes.unwrap_or(10).max(1) as i64;
             let expires_at = (chrono::Utc::now().timestamp() as u64).saturating_add((minutes as u64).saturating_mul(60));
             match blacklist.restrict_channel(channel_id, user_id_num, &reason, Some(expires_at)).await {
-                Ok(()) => Err(("safety_timeout", format!("Timed out for {minutes} minute(s): {reason}"))),
+                Ok(()) => {
+                    // A timeout also stops a member already speaking in the room's SFU call.
+                    if crate::api::media_permissions::refresh_participant_permissions(&state.app, channel_id, user_id_num).await.is_err() {
+                        warn!("[safety] timeout rule '{}' saved, but media permission refresh failed for user {}", rule.name, user_id_num);
+                    }
+                    Err(("safety_timeout", format!("Timed out for {minutes} minute(s): {reason}")))
+                }
                 Err(error) => {
                     warn!("[safety] timeout rule '{}' failed to mute user {}: {}", rule.name, user_id_num, error);
                     Err(("safety_rule_failed", "A server safety rule matched, but its action could not be completed.".into()))

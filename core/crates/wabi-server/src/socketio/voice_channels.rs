@@ -29,7 +29,10 @@ async fn on_voice_channel_join(socket: SocketRef, data: Value, state: SioState, 
         let _ = socket.emit("voice-channel-error", &json!({ "channelId": channel_id, "requestId": data.get("requestId"), "error": "Channel restrictions could not be checked" }));
         return;
     };
-    let forced_listen_only = timed_out || matches!(policy.entry_mode, crate::api::voice_policy::VoiceEntryMode::ListenOnly);
+    // The timeout holds this presence as a listener only while it lasts; it is
+    // not recorded as the channel's listen-only policy.
+    let policy_listen_only = matches!(policy.entry_mode, crate::api::voice_policy::VoiceEntryMode::ListenOnly);
+    let forced_listen_only = timed_out || policy_listen_only;
     let muted_on_entry = matches!(policy.entry_mode, crate::api::voice_policy::VoiceEntryMode::Muted);
 
     // Server mute is a publication restriction, not an eviction. Keep the
@@ -79,6 +82,7 @@ async fn on_voice_channel_join(socket: SocketRef, data: Value, state: SioState, 
         is_deafened: server_deafened,
         transmit_mode: if forced_listen_only { "listening" } else { "primary" }.to_string(),
         is_listening_only: forced_listen_only,
+        timeout_listener: timed_out && !policy_listen_only,
         profile_picture,
     };
 
@@ -121,7 +125,7 @@ async fn on_voice_channel_join(socket: SocketRef, data: Value, state: SioState, 
         channel_id: channel_id.clone(),
         socket_id: socket_id.clone(),
         listening_only: participant.is_listening_only,
-        policy_listening_only: forced_listen_only,
+        policy_listening_only: policy_listen_only,
         muted_on_entry,
         server_muted,
         server_deafened,
@@ -182,11 +186,13 @@ async fn on_voice_channel_subscribe(socket: SocketRef, data: Value, state: SioSt
         Ok(policy) => policy,
         Err(_) => { let _ = socket.emit("voice-channel-error", &json!({ "channelId": channel_id, "requestId": data.get("requestId"), "error": "Channel voice policy unavailable" })); return; }
     };
-    let Some(timed_out) = voice_timed_out(&state, &channel_id, user_id_num).await else {
+    // A subscription never transmits by itself; a timeout is checked live on
+    // the relay and transmit mode rather than recorded as listen-only policy.
+    if voice_timed_out(&state, &channel_id, user_id_num).await.is_none() {
         let _ = socket.emit("voice-channel-error", &json!({ "channelId": channel_id, "requestId": data.get("requestId"), "error": "Channel restrictions could not be checked" }));
         return;
-    };
-    let forced_listen_only = timed_out || matches!(policy.entry_mode, crate::api::voice_policy::VoiceEntryMode::ListenOnly);
+    }
+    let forced_listen_only = matches!(policy.entry_mode, crate::api::voice_policy::VoiceEntryMode::ListenOnly);
 
     let stable_id = if user_id_num > 0 {
         format!("user-{}", user_id_num)
@@ -231,7 +237,7 @@ async fn on_voice_channel_subscribe(socket: SocketRef, data: Value, state: SioSt
         // redundant subscribe must not demote its media admission.
         let already_primary = members
             .iter()
-            .any(|p| p.socket_id == socket_id && !p.is_listening_only);
+            .any(|p| p.socket_id == socket_id && (!p.is_listening_only || p.timeout_listener));
         if already_primary {
             actual_listening_only = false;
         } else {
@@ -263,6 +269,7 @@ async fn on_voice_channel_subscribe(socket: SocketRef, data: Value, state: SioSt
                 is_deafened: server_deafened,
                 transmit_mode: "listening".to_string(),
                 is_listening_only: true,
+                timeout_listener: false,
                 profile_picture: profile_picture.clone(),
             });
         }
@@ -328,7 +335,7 @@ async fn on_voice_channel_unsubscribe(socket: SocketRef, data: Value, state: Sio
             // kick a primary (transmitting) joiner via an unsubscribe.
             let was_listen_only = members
                 .iter()
-                .any(|p| p.socket_id == socket.id.to_string() && p.is_listening_only);
+                .any(|p| p.socket_id == socket.id.to_string() && p.is_listening_only && !p.timeout_listener);
             if was_listen_only {
                 members.retain(|p| p.socket_id != socket.id.to_string());
                 true
@@ -387,7 +394,7 @@ async fn on_voice_channel_leave(socket: SocketRef, data: Value, state: SioState,
             // from whichever channel it is transmitting on.
             let is_primary = members
                 .iter()
-                .any(|p| p.socket_id == socket.id.to_string() && (!p.is_listening_only || crate::api::voice_policy::admission_for(&state.app.config.data_dir, &channel_id, user_id_num, &p.socket_id).is_some_and(|a| a.policy_listening_only)));
+                .any(|p| p.socket_id == socket.id.to_string() && (!p.is_listening_only || p.timeout_listener || crate::api::voice_policy::admission_for(&state.app.config.data_dir, &channel_id, user_id_num, &p.socket_id).is_some_and(|a| a.policy_listening_only)));
             if is_primary {
                 members.retain(|p| p.socket_id != socket.id.to_string());
             }
@@ -458,6 +465,16 @@ async fn on_set_voice_transmit_mode(socket: SocketRef, data: Value, state: SioSt
             if !members.iter().any(|p| p.socket_id == socket.id.to_string()) { continue; }
             let timed_out = blacklist.is_channel_timed_out(channel_id, user_id_num).await.is_some();
             for participant in members.iter_mut().filter(|p| p.socket_id == socket.id.to_string()) {
+                // A presence held as a listener only by a timeout that has
+                // since ended or been lifted speaks again.
+                if participant.timeout_listener && !timed_out {
+                    participant.timeout_listener = false;
+                    participant.is_listening_only = false;
+                    if let Some(mut admission) = crate::api::voice_policy::admission_for(&state.app.config.data_dir, channel_id, user_id_num, &participant.socket_id) {
+                        admission.listening_only = false;
+                        crate::api::voice_policy::record_admission(&state.app.config.data_dir, channel_id, admission);
+                    }
+                }
                 let forced_listener = timed_out || crate::api::voice_policy::admission_for(&state.app.config.data_dir, channel_id, user_id_num, &participant.socket_id).is_some_and(|a| a.policy_listening_only);
                 participant.transmit_mode = if forced_listener { "listening".into() } else { mode.clone() };
                 touched = true;

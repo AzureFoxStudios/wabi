@@ -580,7 +580,14 @@ async fn create_livekit_token(
                 if current_admission != voice_admission {
                     return Err(MediaApiError::Forbidden);
                 }
-                if (can_publish && muted) || (can_subscribe && deafened) {
+                let timed_out = state
+                    .get_blacklist()
+                    .await
+                    .ok_or(MediaApiError::Internal)?
+                    .is_channel_timed_out(&req.channel_id, auth.user_id)
+                    .await
+                    .is_some();
+                if (can_publish && (muted || timed_out)) || (can_subscribe && deafened) {
                     return Err(MediaApiError::Forbidden);
                 }
                 let object = result.as_object_mut().ok_or(MediaApiError::Internal)?;

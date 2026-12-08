@@ -2987,6 +2987,91 @@ async fn timeout_stops_a_member_already_speaking_and_a_self_move_lands_as_a_list
     assert_eq!(entries[0]["transmitMode"], "listening", "{}", entries[0]);
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn a_member_who_joined_while_timed_out_speaks_again_once_the_timeout_is_lifted() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let room = unique_relay_channel(&state, "lifted room", owner).await;
+    for uid in [member, owner] {
+        state.wdb.add_channel_member(&room, uid, MemberRole::Member).await.unwrap();
+    }
+    let app = app(&state);
+    let session = format!("channel:{room}");
+    let mut listener = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    listener.emit("voice-channel-join", json!({"channelId": room})).await;
+    listener.event("voice-channel-admitted").await;
+    listener.emit("join-wabidb-call", json!({"channelId": room, "sessionId": session, "requestId": "l"})).await;
+    listener.event("wabidb-call-joined").await;
+
+    time_out_in_channel(&state, &room, member).await;
+    let mut talker = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    talker.emit("voice-channel-join", json!({"channelId": room})).await;
+    assert_eq!(talker.event("voice-channel-admitted").await["listeningOnly"], true);
+    talker.emit("join-wabidb-call", json!({"channelId": room, "sessionId": session, "requestId": "t"})).await;
+    talker.event("wabidb-call-joined").await;
+
+    state.get_blacklist().await.unwrap().remove_channel_restriction(&room, member as i64, true).await.unwrap();
+    talker.barrier().await;
+    talker.events.clear();
+    talker.emit("set-voice-transmit-mode", json!({"mode": "primary"})).await;
+    talker.event("voice-transmit-mode-updated").await;
+    talker.event("voice-channel-state").await;
+    listener.barrier().await;
+    let entries = roster_entries(&listener.events, &room, member);
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_eq!(entries[0]["transmitMode"], "primary", "{entries:?}");
+    assert_eq!(entries[0]["isListeningOnly"], false, "{entries:?}");
+    talker.emit("wabidb-media", json!({"sessionId": session, "kind": "audio", "seq": 0, "data": "after-lift"})).await;
+    assert_eq!(listener.event("wabidb-media").await["data"], "after-lift");
+
+    // The presence is still the member's primary one: a leave removes it.
+    talker.emit("voice-channel-leave", json!({"channelId": room})).await;
+    assert_eq!(listener.event("voice-channel-left").await["userId"], format!("user-{member}"));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn moderator_move_of_a_timed_out_listener_moves_them_and_a_move_of_nobody_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let moderator = staff_account(&state, "moderator", "Moderator", owner).await;
+    let absent = state.wdb.create_user("absent", None, "registered-test-hash").await.unwrap();
+    let room = unique_relay_channel(&state, "timeout room", owner).await;
+    let other = unique_relay_channel(&state, "other room", owner).await;
+    for channel in [&room, &other] {
+        for uid in [member, owner, moderator, absent] {
+            state.wdb.add_channel_member(channel, uid, MemberRole::Member).await.unwrap();
+        }
+    }
+    let app = app(&state);
+    time_out_in_channel(&state, &room, member).await;
+    let mut member_c = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let mut mod_c = SocketClient::connect(&app, &jwt(&state, &claims(moderator, false))).await;
+    member_c.emit("voice-channel-join", json!({"channelId": room})).await;
+    assert_eq!(member_c.event("voice-channel-admitted").await["listeningOnly"], true);
+
+    mod_c.emit("move-user-to-voice-channel", json!({"targetUserId": format!("user-{member}"), "toChannelId": other})).await;
+    assert_eq!(member_c.event("voice-self-moved").await["toChannelId"], other);
+    mod_c.event("breakout-user-moved").await;
+    mod_c.barrier().await;
+    let entries = roster_entries(&mod_c.events, &other, member);
+    assert_eq!(entries.len(), 1, "{:?}", mod_c.events);
+    // The relocation does not turn the held listener into a speaker.
+    assert_eq!(entries[0]["isListeningOnly"], true, "{}", entries[0]);
+
+    // A move of an account with no voice presence is refused, not reported.
+    mod_c.events.clear();
+    mod_c.emit("move-user-to-voice-channel", json!({"targetUserId": format!("user-{absent}"), "toChannelId": other})).await;
+    let error = mod_c.event("move-user-to-voice-channel-error").await;
+    assert!(error["error"].as_str().unwrap().contains("no voice presence"), "{error}");
+    assert!(
+        !mod_c.events.iter().any(|event| event[0] == "breakout-user-moved"),
+        "a move that moved nobody was reported: {:?}",
+        mod_c.events
+    );
+}
+
 #[tokio::test]
 async fn restricted_voice_rosters_reach_only_accounts_that_can_access_the_room() {
     let dir = tempfile::tempdir().unwrap();

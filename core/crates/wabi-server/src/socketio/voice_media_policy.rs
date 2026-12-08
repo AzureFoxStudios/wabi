@@ -62,7 +62,7 @@ mod voice_media_policy_tests {
         VoiceParticipant {
             socket_id: "sock-a".into(), stable_id: "user-1".into(), username: "u".into(),
             color: "#fff".into(), is_muted: false, is_deafened: false,
-            transmit_mode: "primary".into(), is_listening_only: false, profile_picture: None,
+            transmit_mode: "primary".into(), is_listening_only: false, timeout_listener: false, profile_picture: None,
         }
     }
 

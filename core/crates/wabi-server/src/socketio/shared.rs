@@ -427,6 +427,10 @@ pub struct VoiceParticipant {
     /// / TeamSpeak-style) without transmitting. A socket can be `primary` in one
     /// channel and `listening` in several others.
     pub is_listening_only: bool,
+    /// A joined (primary) presence held as a listener only by a channel
+    /// timeout. It is still the member's primary presence for leave and
+    /// moderator moves, and speaks again once the timeout has ended.
+    pub timeout_listener: bool,
     pub profile_picture: Option<String>,
 }
 
@@ -1904,6 +1908,7 @@ mod tests {
                 is_deafened: false,
                 transmit_mode: "primary".to_string(),
                 is_listening_only: false,
+                timeout_listener: false,
                 profile_picture: None,
             }],
         );

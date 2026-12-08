@@ -210,6 +210,10 @@ async fn send_message(
                         let expires_at = (chrono::Utc::now().timestamp() as u64).saturating_add((minutes as u64).saturating_mul(60));
                         blacklist.restrict_channel(&req.channel_id, auth.user_id, &reason, Some(expires_at)).await
                             .map_err(|error| AppError::Internal(format!("safety timeout could not be saved: {error}")))?;
+                        // A timeout also stops a member already speaking in the room's SFU call.
+                        if crate::api::media_permissions::refresh_participant_permissions(&state, &req.channel_id, auth.user_id).await.is_err() {
+                            tracing::warn!(channel_id = %req.channel_id, user_id = auth.user_id, "safety timeout saved, but media permission refresh failed");
+                        }
                         return Err(AppError::Forbidden(format!("Timed out for {minutes} minute(s): {reason}")));
                     }
                     crate::api::server_center::SafetyAction::Ban => {

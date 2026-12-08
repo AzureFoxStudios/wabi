@@ -1435,6 +1435,13 @@ async fn apply_report_action(
     if result.is_ok() && matches!(action.kind, CaseActionKind::ChannelBan) {
         if let Some(io) = state.socket_io() { crate::socketio::evict_channel_user(&io, &state, &report.channel_id, target_user_id).await; }
     }
+    // A timeout stops a member already speaking in the room's SFU call; a
+    // lift is re-evaluated the same way rather than restored blindly.
+    if result.is_ok() && matches!(action.kind, CaseActionKind::ChannelTimeout | CaseActionKind::LiftChannelTimeout)
+        && crate::api::media_permissions::refresh_participant_permissions(&state, &report.channel_id, target_user_id).await.is_err()
+    {
+        tracing::warn!(channel_id = %report.channel_id, target_user_id, "channel timeout saved, but media permission refresh failed");
+    }
     action.outcome = if result.is_ok() { "applied".into() } else { "failed".into() };
     {
         let mut guard = store.write().await;

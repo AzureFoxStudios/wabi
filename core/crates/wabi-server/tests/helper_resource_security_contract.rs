@@ -459,6 +459,7 @@ async fn delayed_media_credentials_recheck_revocation_and_moderation() {
         "revoke",
         "mute",
         "deafen",
+        "timeout",
         "corrupt",
         "wrong_identity",
     ] {
@@ -593,6 +594,18 @@ async fn delayed_media_credentials_recheck_revocation_and_moderation() {
             "deafen" => state
                 .wdb
                 .deafen_user(&room.channel_id, user, user)
+                .await
+                .unwrap(),
+            "timeout" => state
+                .get_blacklist()
+                .await
+                .unwrap()
+                .restrict_channel(
+                    &room.channel_id,
+                    user as i64,
+                    "timeout",
+                    Some(chrono::Utc::now().timestamp() as u64 + 3600),
+                )
                 .await
                 .unwrap(),
             "corrupt" => {
@@ -1022,6 +1035,162 @@ async fn corrupt_durable_mute_queues_deny_all_for_an_active_livekit_participant(
             seq
         );
     }
+}
+
+/// Queue one participant-permission refresh and return its job payload.
+async fn queued_refresh(state: &Arc<AppState>, run: impl std::future::Future<Output = ()>) -> Vec<Value> {
+    let before = state.job_queue.list_jobs(None).await;
+    run.await;
+    state
+        .job_queue
+        .list_jobs(None)
+        .await
+        .into_iter()
+        .filter(|job| !before.iter().any(|old| old.job_id == job.job_id))
+        .filter(|job| job.payload["operation"] == "update_participant_permissions")
+        .map(|job| job.payload)
+        .collect()
+}
+
+#[tokio::test]
+async fn livekit_refresh_keeps_a_timed_out_participant_unable_to_publish() {
+    use wabi_server::api::media_permissions::refresh_participant_permissions;
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (user, channel) = owner_voice_channel(&state).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let node_id = advertised_livekit_node(&state, &app).await;
+    let room = state.media_registry.create_room(channel.clone(), 10).await.unwrap();
+    state
+        .media_registry
+        .assign_room(&room.room_id, &node_id, Some("wss://media.example".into()))
+        .await
+        .unwrap();
+    state
+        .media_registry
+        .mark_active(&room.room_id, &node_id, "wss://media.example".into())
+        .await
+        .unwrap();
+    // A timeout lands mid-call, then a moderator mutes and unmutes.
+    let expiry = chrono::Utc::now().timestamp() as u64 + 3600;
+    state
+        .get_blacklist()
+        .await
+        .unwrap()
+        .restrict_channel(&channel, user as i64, "timeout", Some(expiry))
+        .await
+        .unwrap();
+    state.wdb.mute_user(&channel, user, user, i64::MAX).await.unwrap();
+    state.wdb.unmute_user(&channel, user, user).await.unwrap();
+    let jobs = queued_refresh(&state, async {
+        refresh_participant_permissions(&state, &channel, user as i64).await.unwrap();
+    })
+    .await;
+    assert_eq!(jobs.len(), 1, "{jobs:?}");
+    assert_eq!(jobs[0]["identity"], format!("user:{user}"));
+    assert_eq!(jobs[0]["grants"]["canPublish"], false, "{jobs:?}");
+    assert_eq!(jobs[0]["grants"]["canPublishSources"], json!([]));
+    assert_eq!(jobs[0]["grants"]["canSubscribe"], true);
+
+    // Once lifted, a fresh evaluation gives publishing back.
+    state
+        .get_blacklist()
+        .await
+        .unwrap()
+        .remove_channel_restriction(&channel, user as i64, true)
+        .await
+        .unwrap();
+    let jobs = queued_refresh(&state, async {
+        refresh_participant_permissions(&state, &channel, user as i64).await.unwrap();
+    })
+    .await;
+    assert_eq!(jobs.len(), 1, "{jobs:?}");
+    assert_eq!(jobs[0]["grants"]["canPublish"], true, "{jobs:?}");
+}
+
+#[tokio::test]
+async fn a_case_action_timeout_revokes_publishing_from_a_member_in_the_livekit_room() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (owner, channel) = owner_voice_channel(&state).await;
+    let member = state
+        .wdb
+        .create_user("member", None, "registered-test-hash")
+        .await
+        .unwrap();
+    state
+        .wdb
+        .add_channel_member(&channel, member, MemberRole::Member)
+        .await
+        .unwrap();
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let node_id = advertised_livekit_node(&state, &app).await;
+    let room = state.media_registry.create_room(channel.clone(), 10).await.unwrap();
+    state
+        .media_registry
+        .assign_room(&room.room_id, &node_id, Some("wss://media.example".into()))
+        .await
+        .unwrap();
+    state
+        .media_registry
+        .mark_active(&room.room_id, &node_id, "wss://media.example".into())
+        .await
+        .unwrap();
+    let message = state
+        .wdb
+        .send_message(&channel, member, "reported", false, &[])
+        .await
+        .unwrap();
+    let staff = token(&state, owner, "access", false);
+    let (status, report) = request(
+        &app,
+        "POST",
+        "/server-center/reports",
+        Some(&staff),
+        json!({"channelId": channel, "messageId": message, "reason": "spam"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{report}");
+    let action = format!("/server-center/reports/{}/action", report["report"]["id"].as_str().unwrap());
+
+    let jobs = queued_refresh(&state, async {
+        let (status, body) = request(
+            &app,
+            "POST",
+            &action,
+            Some(&staff),
+            json!({"kind": "channel_timeout", "reason": "cool off", "minutes": 10}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    })
+    .await;
+    let account = jobs
+        .iter()
+        .find(|job| job["identity"] == format!("user:{member}"))
+        .unwrap_or_else(|| panic!("a timeout queued no LiveKit update: {jobs:?}"));
+    assert_eq!(account["roomId"], room.room_id);
+    assert_eq!(account["grants"]["canPublish"], false);
+    assert_eq!(account["grants"]["canPublishSources"], json!([]));
+    assert_eq!(account["grants"]["canSubscribe"], true);
+
+    let jobs = queued_refresh(&state, async {
+        let (status, body) = request(
+            &app,
+            "POST",
+            &action,
+            Some(&staff),
+            json!({"kind": "lift_channel_timeout", "reason": "lifted"}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    })
+    .await;
+    let account = jobs
+        .iter()
+        .find(|job| job["identity"] == format!("user:{member}"))
+        .unwrap_or_else(|| panic!("a lift queued no LiveKit update: {jobs:?}"));
+    assert_eq!(account["grants"]["canPublish"], true);
 }
 
 #[tokio::test]

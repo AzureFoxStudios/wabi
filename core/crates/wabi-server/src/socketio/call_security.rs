@@ -550,6 +550,7 @@ mod call_security_tests {
             is_deafened: false,
             transmit_mode: "primary".to_string(),
             is_listening_only: false,
+            timeout_listener: false,
             profile_picture: None,
         }
     }
