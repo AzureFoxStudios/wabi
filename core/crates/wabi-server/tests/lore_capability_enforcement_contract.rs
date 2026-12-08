@@ -481,3 +481,106 @@ async fn linking_another_channels_repo_requires_membership_of_that_channel() {
     assert_eq!(status, StatusCode::OK, "a member may link their channel's repo: {body}");
     assert_eq!(lore.get_repo(chat_id).await.unwrap().repo_name, "repo");
 }
+
+async fn time_out(f: &Fixture, channel: &str, username: &str) {
+    let uid = f.state.wdb.get_user_by_username(username).await.unwrap().unwrap().user_id;
+    let expires = (chrono::Utc::now().timestamp() + 3600) as u64;
+    f.state
+        .get_blacklist()
+        .await
+        .unwrap()
+        .restrict_channel(channel, uid as i64, "contract timeout", Some(expires))
+        .await
+        .unwrap();
+}
+
+/// Timeouts stop write paths everywhere (channel_access::require_participation).
+/// A member timed out in the repo channel cannot change the repo through any
+/// Lore write, and can still read it.
+#[tokio::test]
+async fn a_member_timed_out_in_the_repo_channel_cannot_write_but_can_still_read() {
+    let f = fixture().await;
+    let base = format!("/addons/lore/repos/{}", f.repo);
+    let file = format!("{base}/files/notes.txt");
+
+    // Control: before the timeout the member may write.
+    let (status, body) = call(&f, "almost-admin", Method::PUT, &file, Some(json!("v1"))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let cli_before = std::fs::read_to_string(&f.commit_log).unwrap_or_default();
+
+    time_out(&f, &format!("ch_{:x}", f.repo), "almost-admin").await;
+
+    let lock = format!("{base}/lock/a.bin");
+    let writes = [
+        (Method::PUT, file.clone(), Some(json!("v2"))),
+        (Method::DELETE, file.clone(), Some(json!({}))),
+        (Method::POST, lock.clone(), None),
+        (Method::DELETE, lock.clone(), None),
+        (Method::POST, format!("{base}/branches"), Some(json!({ "name": "f" }))),
+        (Method::POST, format!("{base}/branches/chat-u1/merge"), None),
+        (Method::POST, format!("{base}/review/chat-u1/approve"), None),
+        (Method::POST, format!("{base}/review/chat-u1/reject"), None),
+    ];
+    for (method, uri, body) in writes {
+        let (status, reply) = call(&f, "almost-admin", method.clone(), &uri, body).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "timed-out {method} {uri}: {reply}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(&f.commit_log).unwrap_or_default(),
+        cli_before,
+        "a refused write by a timed-out member reached the Lore CLI"
+    );
+
+    // Reads stay open during a timeout.
+    for uri in [format!("{base}/files"), file.clone(), format!("{base}/branches")] {
+        let (status, reply) = call(&f, "almost-admin", Method::GET, &uri, None).await;
+        assert_eq!(status, StatusCode::OK, "timed-out member must still read {uri}: {reply}");
+    }
+}
+
+/// A promote commits to the repo and posts a chat announcement as the caller
+/// in the origin channel. A timeout in either channel refuses it.
+#[tokio::test]
+async fn a_member_timed_out_in_either_channel_cannot_promote() {
+    let f = fixture().await;
+    let chat = f
+        .state
+        .wdb
+        .list_channels(None)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|c| c.name == "chat")
+        .unwrap()
+        .channel_id;
+    let promote = |path: &str| {
+        Some(json!({
+            "message_id": f.message_id,
+            "file_url": "/uploads/art.png",
+            "repo_channel_id": f.repo,
+            "path": path,
+            "mode": "direct",
+        }))
+    };
+    let messages_before = f.state.wdb.list_messages_typed(&chat, 50).await.unwrap().len();
+
+    time_out(&f, &chat, "almost-admin").await;
+    time_out(&f, &format!("ch_{:x}", f.repo), "approver").await;
+    for who in ["almost-admin", "approver"] {
+        let (status, body) =
+            call(&f, who, Method::POST, "/addons/lore/promote/from-message", promote(who)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "timed-out {who} promoted: {body}");
+    }
+    assert!(!f.commit_log.exists(), "a refused promote reached the Lore CLI");
+    assert_eq!(
+        f.state.wdb.list_messages_typed(&chat, 50).await.unwrap().len(),
+        messages_before,
+        "a refused promote posted an announcement"
+    );
+    assert!(f.state.wdb.lore_promotes_for_message(&f.message_id).await.unwrap().is_empty());
+
+    // A member timed out nowhere still promotes.
+    let (status, body) =
+        call(&f, "committer", Method::POST, "/addons/lore/promote/from-message", promote("ok")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
