@@ -612,21 +612,57 @@ impl ApiClient {
         })
     }
 
+    fn stepup_request(&self, password: &str) -> reqwest::Result<reqwest::Request> {
+        let url = format!("{}/api/auth/stepup", self.base_url);
+        self.auth(self.client.post(&url))
+            .json(&serde_json::json!({ "password": password }))
+            .build()
+    }
+
+    /// Re-prove the signed-in account's own password and receive a short-lived
+    /// step-up token for the `X-Stepup-Token` header.
+    pub async fn stepup(&self, password: &str) -> Result<String> {
+        let resp = self.client.execute(self.stepup_request(password)?).await?;
+        if !resp.status().is_success() {
+            let t = resp.text().await.unwrap_or_default();
+            anyhow::bail!("Step-up failed: {t}");
+        }
+        let body: serde_json::Value = resp.json().await?;
+        body.get("stepupToken")
+            .and_then(|v| v.as_str())
+            .filter(|t| !t.is_empty())
+            .map(str::to_string)
+            .ok_or_else(|| anyhow::anyhow!("The server did not return a step-up token"))
+    }
+
+    /// The server requires the acting admin's own step-up token and refuses
+    /// temporary passwords, so neither is optional here.
+    fn reset_password_request(
+        &self,
+        target_user_id: i64,
+        new_password: &str,
+        stepup_token: &str,
+    ) -> reqwest::Result<reqwest::Request> {
+        let url = format!("{}/api/admin/users/reset-password", self.base_url);
+        self.auth(self.client.post(&url))
+            .header("X-Stepup-Token", stepup_token)
+            .json(&serde_json::json!({
+                "targetUserId": target_user_id,
+                "newPassword": new_password,
+                "temporary": false
+            }))
+            .build()
+    }
+
     pub async fn admin_reset_password(
         &self,
         target_user_id: i64,
         new_password: &str,
-        temporary: bool,
+        stepup_token: &str,
     ) -> Result<()> {
-        let url = format!("{}/api/admin/users/reset-password", self.base_url);
         let resp = self
-            .auth(self.client.post(&url))
-            .json(&serde_json::json!({
-                "targetUserId": target_user_id,
-                "newPassword": new_password,
-                "temporary": temporary
-            }))
-            .send()
+            .client
+            .execute(self.reset_password_request(target_user_id, new_password, stepup_token)?)
             .await?;
         if !resp.status().is_success() {
             let t = resp.text().await.unwrap_or_default();
@@ -888,6 +924,36 @@ fn encode_repo_path(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn admin_reset_password_sends_own_stepup_and_never_temporary() {
+        let api = ApiClient::new("http://127.0.0.1:3001");
+        let req = api
+            .reset_password_request(42, "new-secret-pw", "stepup-abc")
+            .expect("build request");
+        assert_eq!(req.url().path(), "/api/admin/users/reset-password");
+        assert_eq!(
+            req.headers()
+                .get("x-stepup-token")
+                .and_then(|v| v.to_str().ok()),
+            Some("stepup-abc"),
+            "the server refuses a reset without the caller's own step-up"
+        );
+        let body: serde_json::Value =
+            serde_json::from_slice(req.body().and_then(|b| b.as_bytes()).expect("json body"))
+                .unwrap();
+        assert_eq!(body["targetUserId"], 42);
+        assert_eq!(body["newPassword"], "new-secret-pw");
+        // The server answers 400 to temporary:true.
+        assert_eq!(body["temporary"], false);
+
+        let stepup = api.stepup_request("own-pw").expect("build request");
+        assert_eq!(stepup.url().path(), "/api/auth/stepup");
+        let body: serde_json::Value =
+            serde_json::from_slice(stepup.body().and_then(|b| b.as_bytes()).expect("json body"))
+                .unwrap();
+        assert_eq!(body, serde_json::json!({ "password": "own-pw" }));
+    }
 
     #[test]
     fn channel_kind_parses_known_and_unknown_types() {

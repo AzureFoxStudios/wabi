@@ -9,7 +9,7 @@ use ratatui::{
 };
 
 use crate::api::ChannelKind;
-use crate::app::{App, AppMode, ChannelRow, FocusPane, Screen};
+use crate::app::{App, AppMode, ChannelRow, FocusPane, PromptKind, Screen};
 
 // ─── Theme engine ───────────────────────────────────────────────────────────
 //
@@ -1146,8 +1146,14 @@ fn render_prompt(frame: &mut Frame, app: &App) {
         area,
     );
     frame.render_widget(
-        Paragraph::new(app.prompt.as_str())
-            .block(Block::default().borders(Borders::ALL).title(" value ")),
+        Paragraph::new(match app.prompt_kind {
+            // Passwords are never echoed.
+            Some(PromptKind::ResetPassword | PromptKind::ResetPasswordOwn) => {
+                "*".repeat(app.prompt.chars().count())
+            }
+            _ => app.prompt.clone(),
+        })
+        .block(Block::default().borders(Borders::ALL).title(" value ")),
         rows[1],
     );
     frame.render_widget(

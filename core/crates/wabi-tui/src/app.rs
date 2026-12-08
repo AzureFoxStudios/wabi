@@ -141,6 +141,8 @@ pub enum AppMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PromptKind {
     ResetPassword,
+    /// The acting admin's own password, spent on a step-up proof for the reset.
+    ResetPasswordOwn,
     ConfirmAction,
 }
 
@@ -176,6 +178,8 @@ pub struct App {
     pub prompt: String,
     pub prompt_kind: Option<PromptKind>,
     pub prompt_title: String,
+    /// (target id, target name, new password) held between the two reset prompts.
+    pending_reset: Option<(i64, String, String)>,
     pub channel_filter: String,
     pub user_filter: String,
     pub error: Option<String>,
@@ -371,6 +375,7 @@ impl App {
             prompt: String::new(),
             prompt_kind: None,
             prompt_title: String::new(),
+            pending_reset: None,
             channel_filter: String::new(),
             user_filter: String::new(),
             error: None,
@@ -1961,6 +1966,7 @@ impl App {
                 self.mode = AppMode::Normal;
                 self.prompt.clear();
                 self.prompt_kind = None;
+                self.pending_reset = None;
             }
             KeyCode::Enter => {
                 let value = self.prompt.clone();
@@ -1978,16 +1984,26 @@ impl App {
                         .get(self.selected_user)
                         .map(|u| (*u).clone())
                     {
-                        let id = u.user_id;
-                        let name = u.username.clone();
+                        // The server needs the acting admin's own step-up proof.
+                        self.pending_reset = Some((u.user_id, u.username.clone(), value));
+                        self.prompt_kind = Some(PromptKind::ResetPasswordOwn);
+                        self.prompt_title = "Your own password (to confirm the reset)".into();
+                        self.mode = AppMode::Prompt;
+                    }
+                } else if let Some(PromptKind::ResetPasswordOwn) = kind {
+                    if let Some((id, name, new_password)) = self.pending_reset.take() {
                         let api = self.api.clone();
                         let tx = self.bg_tx.clone();
                         tokio::spawn(async move {
-                            match api.admin_reset_password(id, &value, true).await {
+                            let result = match api.stepup(&value).await {
+                                Ok(token) => api.admin_reset_password(id, &new_password, &token).await,
+                                Err(e) => Err(e),
+                            };
+                            match result {
                                 Ok(()) => {
                                     let _ = tx
                                         .send(BgMsg::ActionOk(format!(
-                                            "Password reset for {name} (temporary)"
+                                            "Password reset for {name}; their sessions were signed out"
                                         )))
                                         .await;
                                 }
