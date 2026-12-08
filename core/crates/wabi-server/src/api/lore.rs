@@ -572,6 +572,19 @@ async fn link_repo(
                     "linking an existing lore repo requires sidecar or remote mode".into(),
                 ));
             }
+            // A name bound to another channel clones that channel's repo, so
+            // the caller must be able to access that channel too.
+            for other in lore.list_repos().await {
+                if other.repo_name == repo_name && other.channel_id != channel_id {
+                    ensure_channel_member(&state, other.channel_id, auth.user_id)
+                        .await
+                        .map_err(|_| {
+                            AppError::Forbidden(
+                                "repo is bound to a channel you cannot access".into(),
+                            )
+                        })?;
+                }
+            }
             let repo = lore.link_repo(channel_id, auth.user_id, repo_name).await?;
 
             state
@@ -920,6 +933,8 @@ async fn promote_from_message(
         .wdb
         .get_message_typed(&payload.message_id)
         .await?
+        // A removed message stays readable by id until compaction.
+        .filter(|m| !m.is_deleted)
         .ok_or_else(|| AppError::NotFound(format!("Message {} not found", payload.message_id)))?;
     // Channel ids are "ch_{seq:x}" strings; lore addressing is numeric.
     let channel_id: i64 = message

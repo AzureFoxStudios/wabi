@@ -410,3 +410,74 @@ async fn holders_of_the_new_capabilities_are_allowed() {
     let (status, body) = call(&f, "owner", Method::PATCH, &repo_uri, patch).await;
     assert_eq!(status, StatusCode::OK, "the owner must PATCH: {body}");
 }
+
+/// Linking clones a repo by name from the shared Lore server. A name that is
+/// already bound to another channel must not reach a caller who cannot
+/// access that channel; a channel they can access still links.
+#[tokio::test]
+async fn linking_another_channels_repo_requires_membership_of_that_channel() {
+    let f = fixture().await;
+    let owner = f.state.owner_user_id.read().await.unwrap() as u64;
+    let secret =
+        f.state.wdb.create_channel("secret", ChannelKind::Lore, owner, false).await.unwrap();
+    f.state.wdb.add_channel_member(&secret, owner, MemberRole::Member).await.unwrap();
+
+    // The fixture's service is Embedded, which refuses every link. Use a
+    // Sidecar one whose CLI makes the clone target exist.
+    let dir = f.commit_log.parent().unwrap().to_path_buf();
+    let binary = dir.join("lore-sidecar-fixture");
+    std::fs::write(
+        &binary,
+        format!(
+            "#!/bin/sh\n\
+             echo \"$*\" >> '{log}'\n\
+             case \"$1\" in\n\
+               clone) mkdir -p \"$3\" ;;\n\
+               branch) [ \"$2\" = list ] && echo '* main' ; exit 0 ;;\n\
+               *) exit 0 ;;\n\
+             esac\n",
+            log = f.commit_log.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let lore = Arc::new(wabi_lore::LoreService::new(wabi_lore::LoreConfig {
+        enabled: true,
+        mode: wabi_lore::LoreMode::Sidecar,
+        lore_binary_path: binary,
+        lore_data_dir: dir.join("lore-sidecar"),
+        ..Default::default()
+    }));
+    lore.create_repo(numeric(&secret), owner as i64, "secret").await.unwrap();
+    lore.create_repo(f.repo, owner as i64, "repo").await.unwrap();
+    f.state.set_lore_service(lore.clone()).await;
+    let _ = std::fs::remove_file(&f.commit_log);
+
+    // committer holds lore.commit and is a member of `chat` and `repo`, not
+    // of `secret`.
+    let chat = f
+        .state
+        .wdb
+        .list_channels(None)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|c| c.name == "chat")
+        .unwrap();
+    let chat_id = numeric(&chat.channel_id);
+    let uri = format!("/addons/lore/repos/{chat_id}/link");
+    let (status, body) =
+        call(&f, "committer", Method::POST, &uri, Some(json!({ "repoName": "secret" }))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "linked a foreign channel's repo: {body}");
+    assert!(
+        !std::fs::read_to_string(&f.commit_log).unwrap_or_default().contains("clone"),
+        "a refused link still cloned"
+    );
+    assert!(lore.get_repo(chat_id).await.is_none(), "a refused link bound the repo");
+
+    // The repo of a channel the committer is a member of still links.
+    let (status, body) =
+        call(&f, "committer", Method::POST, &uri, Some(json!({ "repoName": "repo" }))).await;
+    assert_eq!(status, StatusCode::OK, "a member may link their channel's repo: {body}");
+    assert_eq!(lore.get_repo(chat_id).await.unwrap().repo_name, "repo");
+}

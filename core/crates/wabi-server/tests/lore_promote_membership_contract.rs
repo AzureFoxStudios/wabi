@@ -418,3 +418,140 @@ async fn a_bot_with_a_stored_admin_role_gets_no_lore_admin() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
 }
+
+/// A removed message stays readable by id until compaction. Promote must
+/// treat it as gone, so the removed attachment is not republished into a
+/// repo and announced in the channel it was removed from.
+#[tokio::test]
+async fn promote_refuses_an_attachment_of_a_deleted_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = Arc::new(AppState::new(server_config(dir.path())).await.unwrap());
+
+    let owner = state
+        .wdb
+        .create_user("owner", None, "test-registered-hash")
+        .await
+        .unwrap();
+    state.wdb.claim_owner(owner).await.unwrap();
+    *state.owner_user_id.write().await = Some(owner as i64);
+
+    // Artist: workspace role Developer (lore.commit), member of both channels.
+    let artist = state
+        .wdb
+        .create_user("artist", None, "test-registered-hash")
+        .await
+        .unwrap();
+    state
+        .wdb
+        .ingest_event(
+            "rbac",
+            "assign_role",
+            &json!({
+                "userId": artist,
+                "workspaceId": "default-workspace",
+                "role": "Developer",
+                "assignedBy": owner,
+            }),
+        )
+        .await
+        .unwrap();
+
+    let x = state
+        .wdb
+        .create_channel("x-chat", ChannelKind::Text, owner, false)
+        .await
+        .unwrap();
+    let y = state
+        .wdb
+        .create_channel("y-lore", ChannelKind::Lore, owner, false)
+        .await
+        .unwrap();
+    for (channel, uid) in [(&x, owner), (&x, artist), (&y, owner), (&y, artist)] {
+        state
+            .wdb
+            .add_channel_member(channel, uid, MemberRole::Member)
+            .await
+            .unwrap();
+    }
+    let y_id = numeric(&y);
+
+    std::fs::create_dir_all(dir.path().join("uploads")).unwrap();
+    std::fs::write(dir.path().join("uploads/art.png"), b"png-bytes").unwrap();
+    let attachment = || {
+        [FileAttachmentRecord {
+            file_url: "/uploads/art.png".into(),
+            file_name: "art.png".into(),
+            file_size: 9,
+        }]
+    };
+    let removed = state
+        .wdb
+        .send_message(&x, artist, "look", false, &attachment())
+        .await
+        .unwrap();
+    // A moderator removes it.
+    state.wdb.delete_message(&removed, owner).await.unwrap();
+
+    let commit_log = dir.path().join("commits.log");
+    let binary = dir.path().join("lore-fixture");
+    std::fs::write(
+        &binary,
+        format!(
+            "#!/bin/sh\n\
+             if [ \"$1\" = \"--offline\" ] && [ \"$2\" = \"--local\" ]; then shift 2; fi\n\
+             case \"$1:$2\" in\n\
+               branch:list) echo '* main' ;;\n\
+               repository:create|stage:*|status:--scan|branch:*) exit 0 ;;\n\
+               commit:*) echo commit >> '{}'\n\
+                 printf 'Revision  : 1\\nSignature : abcdef0123456789abcdef0123456789\\nDate      : Mon, 07 Sep 2026 00:00:00 +0000\\n    fixture\\nCommit succeeded\\n' ;;\n\
+               *) echo unexpected >&2; exit 1 ;;\n\
+             esac\n",
+            commit_log.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let lore = Arc::new(wabi_lore::LoreService::new(wabi_lore::LoreConfig {
+        lore_binary_path: binary,
+        lore_data_dir: dir.path().join("lore"),
+        ..Default::default()
+    }));
+    lore.create_repo(y_id, owner as i64, "y").await.unwrap();
+    let tree = lore.repo_working_tree(y_id).await.unwrap();
+    state.set_lore_service(lore).await;
+
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let token = jwt(&state, artist, "artist");
+    let payload = |message_id: &str| {
+        json!({
+            "message_id": message_id,
+            "file_url": "/uploads/art.png",
+            "repo_channel_id": y_id,
+            "path": "fresh",
+            "mode": "direct",
+        })
+    };
+
+    let (status, body) = promote(&app, &token, payload(&removed)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "a deleted message must not promote: {body}");
+    assert_eq!(
+        body["error"].as_str().map(|e| e.contains("not found")),
+        Some(true),
+        "a deleted message answers like a missing one: {body}"
+    );
+    assert!(!tree.join("fresh/art.png").exists(), "refused promote wrote into the repo");
+    assert!(!commit_log.exists(), "refused promote must not create a Lore commit");
+    assert!(
+        state.wdb.lore_promotes_for_message(&removed).await.unwrap().is_empty(),
+        "refused promote must not record provenance"
+    );
+
+    // The same attachment on a live message still promotes.
+    let live = state
+        .wdb
+        .send_message(&x, artist, "look again", false, &attachment())
+        .await
+        .unwrap();
+    let (status, body) = promote(&app, &token, payload(&live)).await;
+    assert_eq!(status, StatusCode::OK, "a live message still promotes: {body}");
+}
