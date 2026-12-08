@@ -12,6 +12,7 @@ must be adjudicated by a human (the audit report lists them).
 from __future__ import annotations
 
 import glob
+import json
 import pathlib
 import re
 
@@ -19,7 +20,65 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 API = ROOT / "core/crates/wabi-server/src/api"
 WIRING = ROOT / "core/crates/wabi-server/src/socketio/wiring.rs"
 OUT = ROOT / "docs/audits/2026-11-authorization-matrix.md"
+ROUTES_JSON = ROOT / "docs/audits/authz-routes.json"
 METHODS = ("get", "post", "put", "delete", "patch", "head", "options", "any")
+
+# --- Machine-readable route table (docs/audits/authz-routes.json) -----------
+#
+# The table lists every production HTTP route reachable from
+# `api::routes::create_api_router`, with the path as that router sees it (no
+# `/api` prefix; `app_router.rs` nests the whole router under `/api`). It is
+# built by walking `.route` / `.nest` / `.merge` calls from that function, so a
+# router that is never mounted cannot appear in it. The default-deny contract
+# (`core/crates/wabi-server/tests/authz_default_deny_contract.rs`) sends an
+# anonymous request to every entry.
+#
+# A `.route(...)` declaration in `src/api/**` that the walk does not reach must
+# be explained here or the generator fails, so a new router that is not wired
+# in (or wired in a way the walk does not understand) is noticed.
+#
+# Files under `src/api/` whose routes are deliberately not in the table:
+UNREACHED_API_FILES = {
+    # Not declared in api/mod.rs, so not compiled: /api/mesh/* falls through
+    # to the API 404 (guard-model primer Part 5, sharp edge 9).
+    "core/crates/wabi-server/src/api/mesh.rs": "not compiled (no `mod mesh` in api/mod.rs)",
+}
+# Route declarations inside a `#[cfg(test)]` module are test-fixture routers
+# (for example the redirect/echo servers in api/preview.rs tests); they are
+# never mounted in production and are skipped by `in_test_module`.
+#
+# Routes outside `src/api/` are not under create_api_router and are therefore
+# not in the table: `app_router.rs` (/health, /livez, /readyz, /metrics,
+# /uploads, /ws; covered by tests/metrics_access_contract.rs and
+# tests/upload_range_contract.rs), `checkpoint_jobs.rs` (operator checkpoint
+# routes merged in app_router after the /api nest; covered by
+# tests/checkpoint_operator_contract.rs), `websocket.rs` (/ws), the helper,
+# inbox and replica binaries (their own listeners), `socket.rs` (not compiled:
+# no `mod socket` in lib.rs) and the test-fixture routers in anchor.rs,
+# rate_limit.rs, bot_delivery.rs and helper_client.rs.
+#
+# `crate::domain_modules::mount` in create_api_router adds `/domains/<id>`
+# routes only for host-supplied modules; the stock server has none
+# (domain_modules.rs), so nothing is listed for it.
+ROUTER_ROOT = (API / "routes.rs", "create_api_router")
+# Mounts that depend on a runtime condition at router build time. The key is
+# the `if <fn>()` condition that encloses the `.nest`/`.merge`; an unknown
+# condition stops the generator rather than being guessed.
+ENV_GATES = {
+    # api/routes.rs: /sync is nested only when WABIDB_EXPERIMENTAL_REPLICATION
+    # is truthy when the router is built.
+    "experimental_replication_enabled": "env:WABIDB_EXPERIMENTAL_REPLICATION",
+    # api/field.rs: without WABI_FIELD_PILOT=1 only a /capability stub that
+    # answers 404 is mounted (early return); the session routes need the flag.
+    "pilot_enabled": "env:WABI_FIELD_PILOT",
+}
+# A route mounted only while that condition is false gets the gate
+# "env-unset:<VAR>"; one mounted only while it is true gets "env:<VAR>".
+# Module files whose path does not follow `api/<mod>.rs` / `api/<mod>/mod.rs`.
+MODULE_FILES = {
+    # api/workspace.rs: `#[path = "workspace_conversion.rs"] mod conversion;`
+    "conversion": API / "workspace_conversion.rs",
+}
 
 GUARD_TOKENS = [
     ("require_socket_channel", "channel policy"),
@@ -158,6 +217,211 @@ def socket_events():
     return events
 
 
+def _strip_line_comments(text: str) -> str:
+    """Blank out whole-line `//` comments, keeping offsets and line numbers."""
+    return re.sub(r"(?m)^([ \t]*)//[^\n]*", lambda m: m.group(1) + " " * (len(m.group(0)) - len(m.group(1))), text)
+
+
+def _balanced(text: str, open_at: int) -> int:
+    """Index just past the parenthesis/brace matching text[open_at]."""
+    pairs = {"(": ")", "{": "}"}
+    opener = text[open_at]
+    closer = pairs[opener]
+    depth = 0
+    j = open_at
+    in_str = False
+    while j < len(text):
+        c = text[j]
+        if in_str:
+            if c == "\\":
+                j += 1
+            elif c == '"':
+                in_str = False
+        elif c == '"':
+            in_str = True
+        elif c == opener:
+            depth += 1
+        elif c == closer:
+            depth -= 1
+            if depth == 0:
+                return j + 1
+        j += 1
+    raise SystemExit(f"unbalanced {opener} at offset {open_at}")
+
+
+def in_test_module(text: str, offset: int) -> bool:
+    """True when `offset` lies inside a `#[cfg(test)] mod ... { }` block."""
+    for m in re.finditer(r"#\[cfg\(test\)\]\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{", text):
+        start = m.end() - 1
+        if start <= offset < _balanced(text, start):
+            return True
+    return False
+
+
+def _module_file(module: str) -> pathlib.Path:
+    if module in MODULE_FILES:
+        return MODULE_FILES[module]
+    for candidate in (API / f"{module}.rs", API / module / "mod.rs"):
+        if candidate.exists():
+            return candidate
+    raise SystemExit(f"route table: no source file for module `{module}`")
+
+
+def _router_fn(path: pathlib.Path, name: str):
+    """(text, body_start, body_end) of the first non-test `fn name(`."""
+    text = _strip_line_comments(path.read_text(errors="replace"))
+    for m in re.finditer(rf"\bfn\s+{re.escape(name)}\s*[(<]", text):
+        if in_test_module(text, m.start()):
+            continue
+        brace = text.find("{", text.find(")", m.end()))
+        return text, brace, _balanced(text, brace)
+    raise SystemExit(f"route table: no `fn {name}` in {path.relative_to(ROOT)}")
+
+
+def _target(expr: str, current: pathlib.Path):
+    """Resolve a router-producing call like `super::lore::routes(state)`."""
+    m = re.match(r"\s*((?:\w+::)*)(\w+)\s*\(", expr)
+    if not m:
+        raise SystemExit(f"route table: cannot resolve router expression `{expr.strip()[:80]}`")
+    parts = [p for p in m.group(1).split("::") if p and p not in ("crate", "super", "self", "api")]
+    if not parts:
+        return current, m.group(2)
+    return _module_file(parts[-1]), m.group(2)
+
+
+def _gate(text: str, body_start: int, offset: int) -> str | None:
+    """The cfg feature or runtime condition a mount at `offset` depends on."""
+    stmt_start = max(text.rfind(";", body_start, offset), body_start)
+    cfg = re.search(r'#\[cfg\(feature\s*=\s*"([^"]+)"\)\]', text[stmt_start:offset])
+    if cfg:
+        return f"feature:{cfg.group(1)}"
+    def condition(head: str):
+        cond = re.search(r"\bif\s+(!?)\s*([\w:]+)\s*\(\s*\)\s*$", head)
+        if not cond:
+            if re.search(r"\b(?:if|else|match)\b[^;{}]*$", head):
+                raise SystemExit("route table: mount under an unrecognised conditional")
+            return None
+        name = cond.group(2).split("::")[-1]
+        if name not in ENV_GATES:
+            raise SystemExit(f"route table: unknown mount condition `if {cond.group(1)}{cond.group(2)}()`")
+        return ENV_GATES[name], bool(cond.group(1))
+
+    def unset(gate: str) -> str:
+        return gate.replace("env:", "env-unset:", 1)
+
+    # Innermost unclosed `{` between the body start and the call; a closed
+    # `if cond() { ... return ... }` before the call gates what follows it.
+    stack = []
+    for j in range(body_start + 1, offset):
+        if text[j] == "{":
+            stack.append(j)
+        elif text[j] == "}" and stack:
+            brace = stack.pop()
+            if not stack and re.search(r"\breturn\b", text[brace:j]):
+                found = condition(text[body_start:brace])
+                if found:
+                    gate, negated = found
+                    return gate if negated else unset(gate)
+    for brace in reversed(stack):
+        found = condition(text[body_start:brace])
+        if found:
+            gate, negated = found
+            return unset(gate) if negated else gate
+    return None
+
+
+def _method_handlers(rest: str):
+    """[(METHOD, handler)] from a method-router expression."""
+    out = []
+    for m in re.finditer(r"\b(get|post|put|delete|patch|head|options|any)\s*\(\s*([\w:]+|\||move\b|async\b)", rest):
+        handler = m.group(2)
+        if handler in ("|", "move", "async"):
+            handler = "(inline closure)"
+        out.append((m.group(1).upper(), handler))
+    if not out:
+        raise SystemExit(f"route table: no method in `{rest.strip()[:80]}`")
+    return out
+
+
+def _walk(path: pathlib.Path, name: str, prefix: str, gate, seen: set, out: list):
+    text, body_start, body_end = _router_fn(path, name)
+    rel = str(path.relative_to(ROOT))
+    j = body_start
+    call = re.compile(r"\.(route|nest|merge)\s*\(")
+    while True:
+        m = call.search(text, j, body_end)
+        if not m:
+            break
+        open_at = m.end() - 1
+        close = _balanced(text, open_at)
+        args = text[open_at + 1: close - 1]
+        kind = m.group(1)
+        local_gate = _gate(text, body_start, m.start()) or gate
+        line = text.count("\n", 0, m.start()) + 1
+        if kind == "route":
+            pm = re.match(r'\s*"([^"]+)"\s*,(.*)', args, re.S)
+            if not pm:
+                raise SystemExit(f"route table: non-literal route path at {rel}:{line}")
+            # axum 0.8: a nested "/" route answers at the bare prefix.
+            full = (prefix or "/") if pm.group(1) == "/" else prefix + pm.group(1)
+            seen.add((rel, line))
+            for method, handler in _method_handlers(pm.group(2)):
+                out.append({"method": method, "path": full, "handler": handler,
+                            "source": f"{rel}:{line}", "gate": local_gate})
+        else:
+            if "Router::new" in args:
+                raise SystemExit(f"route table: inline router at {rel}:{line}; give it a named fn")
+            if kind == "nest":
+                nm = re.match(r'\s*"([^"]+)"\s*,(.*)', args, re.S)
+                if not nm:
+                    raise SystemExit(f"route table: non-literal nest prefix at {rel}:{line}")
+                sub_prefix, expr = prefix + nm.group(1), nm.group(2)
+            else:
+                sub_prefix, expr = prefix, args
+            sub_path, sub_name = _target(expr, path)
+            _walk(sub_path, sub_name, sub_prefix, local_gate, seen, out)
+        j = close
+
+
+def route_table():
+    """Production routes under create_api_router, for authz-routes.json."""
+    seen: set = set()
+    out: list = []
+    _walk(ROUTER_ROOT[0], ROUTER_ROOT[1], "", None, seen, out)
+    # Every api/** route declaration must be reached, be test-only, or be in
+    # an explicitly excluded file.
+    for f in sorted(glob.glob(str(API / "**/*.rs"), recursive=True)):
+        p = pathlib.Path(f)
+        rel = str(p.relative_to(ROOT))
+        if rel in UNREACHED_API_FILES:
+            continue
+        text = _strip_line_comments(p.read_text(errors="replace"))
+        for m in re.finditer(r"\.route\(", text):
+            line = text.count("\n", 0, m.start()) + 1
+            if (rel, line) in seen or in_test_module(text, m.start()):
+                continue
+            raise SystemExit(
+                f"route table: {rel}:{line} declares a route that is not reachable from "
+                "create_api_router; mount it, or explain it in UNREACHED_API_FILES")
+    out.sort(key=lambda r: (r["path"], r["method"], r["gate"] or ""))
+    keys = [(r["method"], r["path"], r["gate"]) for r in out]
+    dupes = {k for k in keys if keys.count(k) > 1}
+    if dupes:
+        raise SystemExit(f"route table: duplicate routes {sorted(dupes)}")
+    return out
+
+
+def render_route_table(routes) -> str:
+    doc = {
+        "_generated": "python3 scripts/security/generate_authz_matrix.py; do not hand-edit",
+        "_scope": "production HTTP routes under api::routes::create_api_router; paths omit the /api "
+                  "prefix added by app_router.rs. gate: null = always mounted; feature:<f> = cargo "
+                  "feature; env:<VAR> = mounted only when VAR is truthy at router build",
+        "routes": routes,
+    }
+    return json.dumps(doc, indent=1) + "\n"
+
+
 def main() -> None:
     api_files = sorted(glob.glob(str(API / "**/*.rs"), recursive=True))
     src = ROOT / "core/crates/wabi-server/src"
@@ -268,6 +532,9 @@ def main() -> None:
     ]
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text("\n".join(lines))
+    table = route_table()
+    ROUTES_JSON.write_text(render_route_table(table))
+    print(f"wrote {ROUTES_JSON.relative_to(ROOT)}: {len(table)} method/path entries")
     print(f"wrote {OUT.relative_to(ROOT)}: {len(rows)} HTTP routes, {len(events)} socket events, "
           f"{sum('REVIEW' in r[6] for r in rows)} HTTP REVIEW rows")
 

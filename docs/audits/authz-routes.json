@@ -1,0 +1,2645 @@
+{
+ "_generated": "python3 scripts/security/generate_authz_matrix.py; do not hand-edit",
+ "_scope": "production HTTP routes under api::routes::create_api_router; paths omit the /api prefix added by app_router.rs. gate: null = always mounted; feature:<f> = cargo feature; env:<VAR> = mounted only when VAR is truthy at router build",
+ "routes": [
+  {
+   "method": "GET",
+   "path": "/addons",
+   "handler": "list_addons",
+   "source": "core/crates/wabi-server/src/api/addons.rs:433",
+   "gate": null
+  },
+  {
+   "method": "DELETE",
+   "path": "/addons/lore/binding/{channel_id}",
+   "handler": "delete_binding",
+   "source": "core/crates/wabi-server/src/api/lore.rs:425",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "GET",
+   "path": "/addons/lore/binding/{channel_id}",
+   "handler": "get_binding",
+   "source": "core/crates/wabi-server/src/api/lore.rs:425",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "PUT",
+   "path": "/addons/lore/binding/{channel_id}",
+   "handler": "set_binding",
+   "source": "core/crates/wabi-server/src/api/lore.rs:425",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "GET",
+   "path": "/addons/lore/health",
+   "handler": "health_check",
+   "source": "core/crates/wabi-server/src/api/lore.rs:441",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "POST",
+   "path": "/addons/lore/promote/from-message",
+   "handler": "promote_from_message",
+   "source": "core/crates/wabi-server/src/api/lore.rs:432",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "GET",
+   "path": "/addons/lore/promotes/{message_id}",
+   "handler": "promotes_for_message",
+   "source": "core/crates/wabi-server/src/api/lore.rs:436",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "POST",
+   "path": "/addons/lore/recordings",
+   "handler": "upload_recording",
+   "source": "core/crates/wabi-server/src/api/lore.rs:443",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "POST",
+   "path": "/addons/lore/repos",
+   "handler": "create_repo",
+   "source": "core/crates/wabi-server/src/api/lore.rs:332",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "POST",
+   "path": "/addons/lore/repos/import",
+   "handler": "import_repo",
+   "source": "core/crates/wabi-server/src/api/lore.rs:333",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "DELETE",
+   "path": "/addons/lore/repos/{channel_id}",
+   "handler": "delete_repo",
+   "source": "core/crates/wabi-server/src/api/lore.rs:335",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "GET",
+   "path": "/addons/lore/repos/{channel_id}",
+   "handler": "get_repo",
+   "source": "core/crates/wabi-server/src/api/lore.rs:335",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "PATCH",
+   "path": "/addons/lore/repos/{channel_id}",
+   "handler": "update_repo",
+   "source": "core/crates/wabi-server/src/api/lore.rs:335",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "GET",
+   "path": "/addons/lore/repos/{channel_id}/archive",
+   "handler": "repo_archive",
+   "source": "core/crates/wabi-server/src/api/lore.rs:355",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "GET",
+   "path": "/addons/lore/repos/{channel_id}/branches",
+   "handler": "list_branches",
+   "source": "core/crates/wabi-server/src/api/lore.rs:407",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "POST",
+   "path": "/addons/lore/repos/{channel_id}/branches",
+   "handler": "create_branch",
+   "source": "core/crates/wabi-server/src/api/lore.rs:407",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "POST",
+   "path": "/addons/lore/repos/{channel_id}/branches/{branch_name}/merge",
+   "handler": "merge_branch",
+   "source": "core/crates/wabi-server/src/api/lore.rs:411",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "GET",
+   "path": "/addons/lore/repos/{channel_id}/changes",
+   "handler": "repo_changes",
+   "source": "core/crates/wabi-server/src/api/lore.rs:370",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "GET",
+   "path": "/addons/lore/repos/{channel_id}/connect-tokens",
+   "handler": "list_connect_tokens",
+   "source": "core/crates/wabi-server/src/api/lore.rs:375",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "POST",
+   "path": "/addons/lore/repos/{channel_id}/connect-tokens",
+   "handler": "mint_connect_token",
+   "source": "core/crates/wabi-server/src/api/lore.rs:375",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "DELETE",
+   "path": "/addons/lore/repos/{channel_id}/connect-tokens/{token_hash}",
+   "handler": "revoke_connect_token",
+   "source": "core/crates/wabi-server/src/api/lore.rs:379",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "GET",
+   "path": "/addons/lore/repos/{channel_id}/diff/{*path}",
+   "handler": "file_diff",
+   "source": "core/crates/wabi-server/src/api/lore.rs:392",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "POST",
+   "path": "/addons/lore/repos/{channel_id}/external",
+   "handler": "register_external_mirror",
+   "source": "core/crates/wabi-server/src/api/lore.rs:341",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "GET",
+   "path": "/addons/lore/repos/{channel_id}/files",
+   "handler": "list_files",
+   "source": "core/crates/wabi-server/src/api/lore.rs:354",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "DELETE",
+   "path": "/addons/lore/repos/{channel_id}/files/{*path}",
+   "handler": "delete_file",
+   "source": "core/crates/wabi-server/src/api/lore.rs:359",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "GET",
+   "path": "/addons/lore/repos/{channel_id}/files/{*path}",
+   "handler": "download_file",
+   "source": "core/crates/wabi-server/src/api/lore.rs:359",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "PUT",
+   "path": "/addons/lore/repos/{channel_id}/files/{*path}",
+   "handler": "upload_file",
+   "source": "core/crates/wabi-server/src/api/lore.rs:359",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "GET",
+   "path": "/addons/lore/repos/{channel_id}/history",
+   "handler": "repo_history",
+   "source": "core/crates/wabi-server/src/api/lore.rs:402",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "GET",
+   "path": "/addons/lore/repos/{channel_id}/history/{*path}",
+   "handler": "file_level_history",
+   "source": "core/crates/wabi-server/src/api/lore.rs:388",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "POST",
+   "path": "/addons/lore/repos/{channel_id}/link",
+   "handler": "link_repo",
+   "source": "core/crates/wabi-server/src/api/lore.rs:334",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "DELETE",
+   "path": "/addons/lore/repos/{channel_id}/lock/{*path}",
+   "handler": "unlock_file",
+   "source": "core/crates/wabi-server/src/api/lore.rs:384",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "POST",
+   "path": "/addons/lore/repos/{channel_id}/lock/{*path}",
+   "handler": "lock_file",
+   "source": "core/crates/wabi-server/src/api/lore.rs:384",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "GET",
+   "path": "/addons/lore/repos/{channel_id}/manifest",
+   "handler": "repo_manifest",
+   "source": "core/crates/wabi-server/src/api/lore.rs:366",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "POST",
+   "path": "/addons/lore/repos/{channel_id}/mirror/refresh",
+   "handler": "refresh_mirror_cache",
+   "source": "core/crates/wabi-server/src/api/lore.rs:345",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "POST",
+   "path": "/addons/lore/repos/{channel_id}/review/{branch_name}/approve",
+   "handler": "approve_review_branch",
+   "source": "core/crates/wabi-server/src/api/lore.rs:416",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "POST",
+   "path": "/addons/lore/repos/{channel_id}/review/{branch_name}/reject",
+   "handler": "reject_review_branch",
+   "source": "core/crates/wabi-server/src/api/lore.rs:420",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "GET",
+   "path": "/addons/lore/repos/{channel_id}/signed-url",
+   "handler": "signed_download_url",
+   "source": "core/crates/wabi-server/src/api/lore.rs:397",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "POST",
+   "path": "/addons/lore/repos/{channel_id}/snapshot",
+   "handler": "snapshot",
+   "source": "core/crates/wabi-server/src/api/lore.rs:349",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "GET",
+   "path": "/addons/tailcat/audit",
+   "handler": "audit_tail",
+   "source": "core/crates/wabi-server/src/api/tailcat.rs:60",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/addons/tailcat/connect",
+   "handler": "connect_info",
+   "source": "core/crates/wabi-server/src/api/tailcat.rs:65",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/addons/tailcat/disable",
+   "handler": "disable",
+   "source": "core/crates/wabi-server/src/api/tailcat.rs:62",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/addons/tailcat/enable",
+   "handler": "enable",
+   "source": "core/crates/wabi-server/src/api/tailcat.rs:61",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/addons/tailcat/keys",
+   "handler": "list_keys",
+   "source": "core/crates/wabi-server/src/api/tailcat.rs:63",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/addons/tailcat/keys",
+   "handler": "register_key",
+   "source": "core/crates/wabi-server/src/api/tailcat.rs:63",
+   "gate": null
+  },
+  {
+   "method": "DELETE",
+   "path": "/addons/tailcat/keys/{key_id}",
+   "handler": "revoke_key",
+   "source": "core/crates/wabi-server/src/api/tailcat.rs:64",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/addons/tailcat/keys/{key_id}/access",
+   "handler": "set_key_access",
+   "source": "core/crates/wabi-server/src/api/tailcat.rs:67",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/addons/tailcat/port",
+   "handler": "set_port",
+   "source": "core/crates/wabi-server/src/api/tailcat.rs:66",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/addons/tailcat/status",
+   "handler": "status",
+   "source": "core/crates/wabi-server/src/api/tailcat.rs:59",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/addons/{id}",
+   "handler": "get_addon",
+   "source": "core/crates/wabi-server/src/api/addons.rs:436",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/addons/{id}/switch",
+   "handler": "switch_addon",
+   "source": "core/crates/wabi-server/src/api/addons.rs:438",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/admin/compression-config",
+   "handler": "get_compression_config",
+   "source": "core/crates/wabi-server/src/api/admin.rs:848",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/admin/compression-metrics",
+   "handler": "get_compression_metrics",
+   "source": "core/crates/wabi-server/src/api/admin.rs:849",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/admin/compression-metrics/reset",
+   "handler": "reset_compression_metrics",
+   "source": "core/crates/wabi-server/src/api/admin.rs:850",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/admin/jobs/dead-lettered",
+   "handler": "list_dead_lettered",
+   "source": "core/crates/wabi-server/src/api/admin.rs:871",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/admin/jobs/{job_id}/requeue",
+   "handler": "requeue_job",
+   "source": "core/crates/wabi-server/src/api/admin.rs:872",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/admin/network-health",
+   "handler": "super::network_health::get",
+   "source": "core/crates/wabi-server/src/api/admin.rs:855",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/admin/payments/blocks",
+   "handler": "list_payment_blocks",
+   "source": "core/crates/wabi-server/src/api/admin.rs:856",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/admin/payments/blocks",
+   "handler": "create_payment_block",
+   "source": "core/crates/wabi-server/src/api/admin.rs:856",
+   "gate": null
+  },
+  {
+   "method": "DELETE",
+   "path": "/admin/payments/blocks/{user_id}",
+   "handler": "clear_payment_block",
+   "source": "core/crates/wabi-server/src/api/admin.rs:860",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/admin/policies/{key}",
+   "handler": "get_policy",
+   "source": "core/crates/wabi-server/src/api/admin.rs:847",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/admin/policies/{key}",
+   "handler": "save_policy",
+   "source": "core/crates/wabi-server/src/api/admin.rs:847",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/admin/recovery-codes",
+   "handler": "recovery_codes",
+   "source": "core/crates/wabi-server/src/api/admin.rs:866",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/admin/revoke/all",
+   "handler": "revoke_all",
+   "source": "core/crates/wabi-server/src/api/admin.rs:863",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/admin/revoke/token",
+   "handler": "revoke_token",
+   "source": "core/crates/wabi-server/src/api/admin.rs:864",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/admin/revoke/user",
+   "handler": "revoke_user",
+   "source": "core/crates/wabi-server/src/api/admin.rs:862",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/admin/runtime-guardrails",
+   "handler": "get_runtime_guardrails",
+   "source": "core/crates/wabi-server/src/api/admin.rs:854",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/admin/service-access",
+   "handler": "admin_get",
+   "source": "core/crates/wabi-server/src/api/service_access.rs:434",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/admin/service-access",
+   "handler": "admin_save",
+   "source": "core/crates/wabi-server/src/api/service_access.rs:434",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/admin/stats",
+   "handler": "get_dashboard_stats",
+   "source": "core/crates/wabi-server/src/api/admin.rs:861",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/admin/transfer-ownership",
+   "handler": "transfer_ownership",
+   "source": "core/crates/wabi-server/src/api/admin.rs:865",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/admin/uploads",
+   "handler": "list_uploads",
+   "source": "core/crates/wabi-server/src/api/admin.rs:870",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/admin/uploads/revoke",
+   "handler": "revoke_upload",
+   "source": "core/crates/wabi-server/src/api/admin.rs:869",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/admin/users/clear-login-lockout",
+   "handler": "clear_login_lockout",
+   "source": "core/crates/wabi-server/src/api/admin.rs:868",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/admin/users/reset-password",
+   "handler": "reset_user_password",
+   "source": "core/crates/wabi-server/src/api/admin.rs:867",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/albums",
+   "handler": "list_albums",
+   "source": "core/crates/wabi-server/src/api/albums.rs:96",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/albums",
+   "handler": "create_album",
+   "source": "core/crates/wabi-server/src/api/albums.rs:96",
+   "gate": null
+  },
+  {
+   "method": "DELETE",
+   "path": "/albums/{id}",
+   "handler": "delete_album",
+   "source": "core/crates/wabi-server/src/api/albums.rs:97",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/albums/{id}",
+   "handler": "get_album",
+   "source": "core/crates/wabi-server/src/api/albums.rs:97",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/albums/{id}/featured",
+   "handler": "set_featured",
+   "source": "core/crates/wabi-server/src/api/albums.rs:101",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/albums/{id}/items",
+   "handler": "list_items",
+   "source": "core/crates/wabi-server/src/api/albums.rs:98",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/albums/{id}/items",
+   "handler": "add_item",
+   "source": "core/crates/wabi-server/src/api/albums.rs:98",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/albums/{id}/items/reorder",
+   "handler": "reorder_items",
+   "source": "core/crates/wabi-server/src/api/albums.rs:99",
+   "gate": null
+  },
+  {
+   "method": "DELETE",
+   "path": "/albums/{id}/items/{item_id}",
+   "handler": "delete_item",
+   "source": "core/crates/wabi-server/src/api/albums.rs:100",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/auth/change-password",
+   "handler": "handle_change_password",
+   "source": "core/crates/wabi-server/src/api/auth.rs:97",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/auth/guest",
+   "handler": "handle_guest",
+   "source": "core/crates/wabi-server/src/api/auth.rs:93",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/auth/login",
+   "handler": "handle_login",
+   "source": "core/crates/wabi-server/src/api/auth.rs:92",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/auth/logout",
+   "handler": "handle_logout",
+   "source": "core/crates/wabi-server/src/api/auth.rs:94",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/auth/recover",
+   "handler": "handle_recover",
+   "source": "core/crates/wabi-server/src/api/auth.rs:96",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/auth/refresh",
+   "handler": "handle_refresh",
+   "source": "core/crates/wabi-server/src/api/auth.rs:95",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/auth/register",
+   "handler": "handle_register",
+   "source": "core/crates/wabi-server/src/api/auth.rs:91",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/auth/stepup",
+   "handler": "handle_stepup",
+   "source": "core/crates/wabi-server/src/api/auth.rs:101",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/auth/turn-credentials",
+   "handler": "handle_turn_credentials",
+   "source": "core/crates/wabi-server/src/api/auth.rs:102",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/blobs",
+   "handler": "list_blobs",
+   "source": "core/crates/wabi-server/src/api/blobs.rs:58",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/blobs/upload",
+   "handler": "upload_blob",
+   "source": "core/crates/wabi-server/src/api/blobs.rs:57",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/blobs/{hash}",
+   "handler": "download_blob",
+   "source": "core/crates/wabi-server/src/api/blobs.rs:59",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/blobs/{hash}/meta",
+   "handler": "blob_meta",
+   "source": "core/crates/wabi-server/src/api/blobs.rs:60",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/boosters/admin",
+   "handler": "admin",
+   "source": "core/crates/wabi-server/src/api/boosters.rs:167",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/boosters/file",
+   "handler": "file",
+   "source": "core/crates/wabi-server/src/api/boosters.rs:173",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/boosters/policy",
+   "handler": "policy",
+   "source": "core/crates/wabi-server/src/api/boosters.rs:168",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/boosters/sessions",
+   "handler": "start",
+   "source": "core/crates/wabi-server/src/api/boosters.rs:169",
+   "gate": null
+  },
+  {
+   "method": "DELETE",
+   "path": "/boosters/sessions/{id}",
+   "handler": "stop",
+   "source": "core/crates/wabi-server/src/api/boosters.rs:170",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/boosters/sessions/{id}/heartbeat",
+   "handler": "heartbeat",
+   "source": "core/crates/wabi-server/src/api/boosters.rs:171",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/boosters/sessions/{id}/offers",
+   "handler": "offers",
+   "source": "core/crates/wabi-server/src/api/boosters.rs:172",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/boosters/status",
+   "handler": "status",
+   "source": "core/crates/wabi-server/src/api/boosters.rs:166",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/boosters/tickets",
+   "handler": "offer",
+   "source": "core/crates/wabi-server/src/api/boosters.rs:174",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/boosters/tickets/{id}",
+   "handler": "ticket",
+   "source": "core/crates/wabi-server/src/api/boosters.rs:175",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/boosters/tickets/{id}/answer",
+   "handler": "answer",
+   "source": "core/crates/wabi-server/src/api/boosters.rs:176",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/boosters/tickets/{id}/receipt",
+   "handler": "receipt",
+   "source": "core/crates/wabi-server/src/api/boosters.rs:177",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/bot/audit",
+   "handler": "handle_audit",
+   "source": "core/crates/wabi-server/src/api/bots.rs:51",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/bot/channel-access",
+   "handler": "handle_list_channel_access",
+   "source": "core/crates/wabi-server/src/api/bots.rs:46",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/bot/channel-access",
+   "handler": "handle_channel_access",
+   "source": "core/crates/wabi-server/src/api/bots.rs:46",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/bot/create",
+   "handler": "handle_create",
+   "source": "core/crates/wabi-server/src/api/bots.rs:39",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/bot/disable",
+   "handler": "handle_disable",
+   "source": "core/crates/wabi-server/src/api/bots.rs:41",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/bot/project-access",
+   "handler": "handle_project_access",
+   "source": "core/crates/wabi-server/src/api/bots.rs:42",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/bot/rotate",
+   "handler": "handle_rotate",
+   "source": "core/crates/wabi-server/src/api/bots.rs:40",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/bot/send-message",
+   "handler": "handle_send_message",
+   "source": "core/crates/wabi-server/src/api/bots.rs:52",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/bot/unprompted",
+   "handler": "handle_unprompted",
+   "source": "core/crates/wabi-server/src/api/bots.rs:50",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/cad/capabilities",
+   "handler": "capabilities",
+   "source": "core/crates/wabi-server/src/api/cad.rs:63",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/cad/dwg-to-dxf",
+   "handler": "convert_dwg_to_dxf",
+   "source": "core/crates/wabi-server/src/api/cad.rs:64",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/calls/sessions",
+   "handler": "create_session",
+   "source": "core/crates/wabi-server/src/api/calls.rs:20",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/calls/sessions/{id}",
+   "handler": "get_session",
+   "source": "core/crates/wabi-server/src/api/calls.rs:21",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/calls/sessions/{id}/end",
+   "handler": "end_session",
+   "source": "core/crates/wabi-server/src/api/calls.rs:24",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/calls/sessions/{id}/join",
+   "handler": "join_session",
+   "source": "core/crates/wabi-server/src/api/calls.rs:22",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/calls/sessions/{id}/leave",
+   "handler": "leave_session",
+   "source": "core/crates/wabi-server/src/api/calls.rs:23",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/calls/sessions/{id}/participants",
+   "handler": "list_participants",
+   "source": "core/crates/wabi-server/src/api/calls.rs:29",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/calls/sessions/{id}/signals",
+   "handler": "list_signals",
+   "source": "core/crates/wabi-server/src/api/calls.rs:25",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/calls/sessions/{id}/signals",
+   "handler": "emit_signal",
+   "source": "core/crates/wabi-server/src/api/calls.rs:25",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/channels",
+   "handler": "list_channels",
+   "source": "core/crates/wabi-server/src/api/channels.rs:56",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/channels",
+   "handler": "create_channel",
+   "source": "core/crates/wabi-server/src/api/channels.rs:57",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/channels/{channel_id}/reactions",
+   "handler": "list_channel_reactions",
+   "source": "core/crates/wabi-server/src/api/channels.rs:63",
+   "gate": null
+  },
+  {
+   "method": "DELETE",
+   "path": "/channels/{id}",
+   "handler": "delete_channel",
+   "source": "core/crates/wabi-server/src/api/channels.rs:60",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/channels/{id}",
+   "handler": "get_channel",
+   "source": "core/crates/wabi-server/src/api/channels.rs:58",
+   "gate": null
+  },
+  {
+   "method": "PATCH",
+   "path": "/channels/{id}",
+   "handler": "update_channel",
+   "source": "core/crates/wabi-server/src/api/channels.rs:59",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/channels/{id}/join",
+   "handler": "join_channel",
+   "source": "core/crates/wabi-server/src/api/channels.rs:61",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/channels/{id}/retention",
+   "handler": "get_channel_retention_epochs",
+   "source": "core/crates/wabi-server/src/api/channels.rs:62",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/channels/{id}/retention",
+   "handler": "set_channel_retention",
+   "source": "core/crates/wabi-server/src/api/channels.rs:62",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/community/roster",
+   "handler": "get_roster",
+   "source": "core/crates/wabi-server/src/api/community.rs:16",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/community/roster",
+   "handler": "put_roster",
+   "source": "core/crates/wabi-server/src/api/community.rs:16",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/conversation-notes/{channel_id}",
+   "handler": "list_notes",
+   "source": "core/crates/wabi-server/src/api/conversation_notes.rs:52",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/conversation-notes/{channel_id}",
+   "handler": "create_note",
+   "source": "core/crates/wabi-server/src/api/conversation_notes.rs:52",
+   "gate": null
+  },
+  {
+   "method": "DELETE",
+   "path": "/conversation-notes/{channel_id}/{note_id}",
+   "handler": "delete_note",
+   "source": "core/crates/wabi-server/src/api/conversation_notes.rs:53",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/conversation-notes/{channel_id}/{note_id}",
+   "handler": "update_note",
+   "source": "core/crates/wabi-server/src/api/conversation_notes.rs:53",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/e2ee/channels/{channel_id}",
+   "handler": "room_status",
+   "source": "core/crates/wabi-server/src/api/e2ee.rs:275",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/e2ee/channels/{channel_id}/albums-agreement",
+   "handler": "set_albums_agreement",
+   "source": "core/crates/wabi-server/src/api/e2ee.rs:279",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/e2ee/channels/{channel_id}/allow-server-readable",
+   "handler": "allow_server_readable",
+   "source": "core/crates/wabi-server/src/api/e2ee.rs:278",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/e2ee/channels/{channel_id}/enable",
+   "handler": "enable_room",
+   "source": "core/crates/wabi-server/src/api/e2ee.rs:276",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/e2ee/channels/{channel_id}/rekey",
+   "handler": "rekey_room",
+   "source": "core/crates/wabi-server/src/api/e2ee.rs:277",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/e2ee/devices",
+   "handler": "list_my_devices",
+   "source": "core/crates/wabi-server/src/api/e2ee.rs:273",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/e2ee/devices",
+   "handler": "register_device",
+   "source": "core/crates/wabi-server/src/api/e2ee.rs:273",
+   "gate": null
+  },
+  {
+   "method": "DELETE",
+   "path": "/e2ee/devices/{device_id}",
+   "handler": "revoke_device",
+   "source": "core/crates/wabi-server/src/api/e2ee.rs:274",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/emoji/upload",
+   "handler": "upload_emoji",
+   "source": "core/crates/wabi-server/src/api/emoji.rs:253",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/field/capability",
+   "handler": "pilot_disabled",
+   "source": "core/crates/wabi-server/src/api/field.rs:224",
+   "gate": "env-unset:WABI_FIELD_PILOT"
+  },
+  {
+   "method": "GET",
+   "path": "/field/capability",
+   "handler": "pilot_capability",
+   "source": "core/crates/wabi-server/src/api/field.rs:230",
+   "gate": "env:WABI_FIELD_PILOT"
+  },
+  {
+   "method": "GET",
+   "path": "/field/sessions",
+   "handler": "list_sessions",
+   "source": "core/crates/wabi-server/src/api/field.rs:231",
+   "gate": "env:WABI_FIELD_PILOT"
+  },
+  {
+   "method": "POST",
+   "path": "/field/sessions",
+   "handler": "create_session",
+   "source": "core/crates/wabi-server/src/api/field.rs:231",
+   "gate": "env:WABI_FIELD_PILOT"
+  },
+  {
+   "method": "GET",
+   "path": "/field/sessions/{session_id}",
+   "handler": "get_session",
+   "source": "core/crates/wabi-server/src/api/field.rs:232",
+   "gate": "env:WABI_FIELD_PILOT"
+  },
+  {
+   "method": "POST",
+   "path": "/field/sessions/{session_id}/checkins",
+   "handler": "checkin",
+   "source": "core/crates/wabi-server/src/api/field.rs:234",
+   "gate": "env:WABI_FIELD_PILOT"
+  },
+  {
+   "method": "POST",
+   "path": "/field/sessions/{session_id}/checkins/{checkin_id}/ack",
+   "handler": "acknowledge",
+   "source": "core/crates/wabi-server/src/api/field.rs:235",
+   "gate": "env:WABI_FIELD_PILOT"
+  },
+  {
+   "method": "POST",
+   "path": "/field/sessions/{session_id}/consent",
+   "handler": "consent",
+   "source": "core/crates/wabi-server/src/api/field.rs:233",
+   "gate": "env:WABI_FIELD_PILOT"
+  },
+  {
+   "method": "POST",
+   "path": "/field/sessions/{session_id}/end",
+   "handler": "end_session",
+   "source": "core/crates/wabi-server/src/api/field.rs:244",
+   "gate": "env:WABI_FIELD_PILOT"
+  },
+  {
+   "method": "POST",
+   "path": "/field/sessions/{session_id}/leave",
+   "handler": "leave",
+   "source": "core/crates/wabi-server/src/api/field.rs:239",
+   "gate": "env:WABI_FIELD_PILOT"
+  },
+  {
+   "method": "POST",
+   "path": "/field/sessions/{session_id}/participants/{user_id}/revoke",
+   "handler": "revoke",
+   "source": "core/crates/wabi-server/src/api/field.rs:240",
+   "gate": "env:WABI_FIELD_PILOT"
+  },
+  {
+   "method": "POST",
+   "path": "/following/poll",
+   "handler": "poll",
+   "source": "core/crates/wabi-server/src/api/following.rs:24",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/forum/{channel_id}/threads",
+   "handler": "list_threads",
+   "source": "core/crates/wabi-server/src/api/forum.rs:46",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/forum/{channel_id}/threads",
+   "handler": "create_thread",
+   "source": "core/crates/wabi-server/src/api/forum.rs:46",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/forum/{channel_id}/threads/{thread_id}/posts",
+   "handler": "list_posts",
+   "source": "core/crates/wabi-server/src/api/forum.rs:50",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/forum/{channel_id}/threads/{thread_id}/posts",
+   "handler": "create_post",
+   "source": "core/crates/wabi-server/src/api/forum.rs:50",
+   "gate": null
+  },
+  {
+   "method": "DELETE",
+   "path": "/forum/{channel_id}/threads/{thread_id}/posts/{post_id}",
+   "handler": "delete_post",
+   "source": "core/crates/wabi-server/src/api/forum.rs:54",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/forum/{channel_id}/threads/{thread_id}/posts/{post_id}",
+   "handler": "update_post",
+   "source": "core/crates/wabi-server/src/api/forum.rs:54",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/forum/{channel_id}/threads/{thread_id}/posts/{post_id}/solution",
+   "handler": "mark_solution",
+   "source": "core/crates/wabi-server/src/api/forum.rs:62",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/forum/{channel_id}/threads/{thread_id}/posts/{post_id}/vote",
+   "handler": "vote_post",
+   "source": "core/crates/wabi-server/src/api/forum.rs:58",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/friends",
+   "handler": "list",
+   "source": "core/crates/wabi-server/src/api/friends.rs:24",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/friends/requests",
+   "handler": "request",
+   "source": "core/crates/wabi-server/src/api/friends.rs:25",
+   "gate": null
+  },
+  {
+   "method": "DELETE",
+   "path": "/friends/requests/{id}",
+   "handler": "cancel_or_decline",
+   "source": "core/crates/wabi-server/src/api/friends.rs:27",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/friends/requests/{id}/accept",
+   "handler": "accept",
+   "source": "core/crates/wabi-server/src/api/friends.rs:26",
+   "gate": null
+  },
+  {
+   "method": "DELETE",
+   "path": "/friends/{user_id}",
+   "handler": "remove",
+   "source": "core/crates/wabi-server/src/api/friends.rs:28",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/gallery/{channel_id}/works",
+   "handler": "list_works",
+   "source": "core/crates/wabi-server/src/api/gallery.rs:36",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/gallery/{channel_id}/works",
+   "handler": "upload_work",
+   "source": "core/crates/wabi-server/src/api/gallery.rs:36",
+   "gate": null
+  },
+  {
+   "method": "DELETE",
+   "path": "/gallery/{channel_id}/works/{work_id}",
+   "handler": "delete_work",
+   "source": "core/crates/wabi-server/src/api/gallery.rs:40",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/gallery/{channel_id}/works/{work_id}",
+   "handler": "get_work",
+   "source": "core/crates/wabi-server/src/api/gallery.rs:40",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/gallery/{channel_id}/works/{work_id}",
+   "handler": "edit_work",
+   "source": "core/crates/wabi-server/src/api/gallery.rs:40",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/gallery/{channel_id}/works/{work_id}/feedback",
+   "handler": "list_feedback",
+   "source": "core/crates/wabi-server/src/api/gallery.rs:46",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/gallery/{channel_id}/works/{work_id}/feedback",
+   "handler": "add_feedback",
+   "source": "core/crates/wabi-server/src/api/gallery.rs:46",
+   "gate": null
+  },
+  {
+   "method": "DELETE",
+   "path": "/gallery/{channel_id}/works/{work_id}/feedback/{feedback_id}",
+   "handler": "delete_feedback",
+   "source": "core/crates/wabi-server/src/api/gallery.rs:50",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/games/match",
+   "handler": "matches",
+   "source": "core/crates/wabi-server/src/api/games.rs:17",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/games/me",
+   "handler": "me",
+   "source": "core/crates/wabi-server/src/api/games.rs:15",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/games/me",
+   "handler": "save",
+   "source": "core/crates/wabi-server/src/api/games.rs:15",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/games/members/{channel_id}",
+   "handler": "members",
+   "source": "core/crates/wabi-server/src/api/games.rs:18",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/games/profile/{id}",
+   "handler": "profile",
+   "source": "core/crates/wabi-server/src/api/games.rs:16",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/image-proxy",
+   "handler": "preview::image_proxy",
+   "source": "core/crates/wabi-server/src/api/routes.rs:138",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/incidents/{channel_id}",
+   "handler": "list_incidents",
+   "source": "core/crates/wabi-server/src/api/incidents.rs:14",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/incidents/{channel_id}",
+   "handler": "create_incident",
+   "source": "core/crates/wabi-server/src/api/incidents.rs:14",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/incidents/{channel_id}/{incident_id}",
+   "handler": "get_incident",
+   "source": "core/crates/wabi-server/src/api/incidents.rs:15",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/incidents/{channel_id}/{incident_id}",
+   "handler": "update_incident",
+   "source": "core/crates/wabi-server/src/api/incidents.rs:15",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/incidents/{channel_id}/{incident_id}/resolve",
+   "handler": "resolve_incident",
+   "source": "core/crates/wabi-server/src/api/incidents.rs:19",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/invites",
+   "handler": "list",
+   "source": "core/crates/wabi-server/src/api/invites.rs:146",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/invites",
+   "handler": "create",
+   "source": "core/crates/wabi-server/src/api/invites.rs:146",
+   "gate": null
+  },
+  {
+   "method": "DELETE",
+   "path": "/invites/{id}",
+   "handler": "revoke",
+   "source": "core/crates/wabi-server/src/api/invites.rs:147",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/jobs",
+   "handler": "list_jobs",
+   "source": "core/crates/wabi-server/src/api/jobs.rs:45",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/jobs",
+   "handler": "submit_job",
+   "source": "core/crates/wabi-server/src/api/jobs.rs:45",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/jobs/claim",
+   "handler": "claim_job",
+   "source": "core/crates/wabi-server/src/api/jobs.rs:46",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/jobs/{job_id}/cancel",
+   "handler": "cancel_job",
+   "source": "core/crates/wabi-server/src/api/jobs.rs:48",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/jobs/{job_id}/result",
+   "handler": "report_result",
+   "source": "core/crates/wabi-server/src/api/jobs.rs:47",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/lan/discover",
+   "handler": "get_lan_discover",
+   "source": "core/crates/wabi-server/src/api/lan.rs:78",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/lan/route",
+   "handler": "get_lan_route",
+   "source": "core/crates/wabi-server/src/api/lan.rs:79",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/media-turn/turn-credentials",
+   "handler": "super::auth::handle_turn_credentials",
+   "source": "core/crates/wabi-server/src/api/routes.rs:166",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/media/livekit/token",
+   "handler": "create_livekit_token",
+   "source": "core/crates/wabi-server/src/api/media.rs:94",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/media/rooms",
+   "handler": "list_rooms",
+   "source": "core/crates/wabi-server/src/api/media.rs:87",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/media/rooms",
+   "handler": "create_room",
+   "source": "core/crates/wabi-server/src/api/media.rs:86",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/media/rooms/by-channel/{channel_id}",
+   "handler": "find_by_channel",
+   "source": "core/crates/wabi-server/src/api/media.rs:89",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/media/rooms/{room_id}",
+   "handler": "get_room",
+   "source": "core/crates/wabi-server/src/api/media.rs:88",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/media/rooms/{room_id}/active",
+   "handler": "mark_active",
+   "source": "core/crates/wabi-server/src/api/media.rs:91",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/media/rooms/{room_id}/assign",
+   "handler": "assign_room",
+   "source": "core/crates/wabi-server/src/api/media.rs:90",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/media/rooms/{room_id}/close",
+   "handler": "close_room",
+   "source": "core/crates/wabi-server/src/api/media.rs:92",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/media/rooms/{room_id}/endpoint",
+   "handler": "get_endpoint",
+   "source": "core/crates/wabi-server/src/api/media.rs:93",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/media/runtime",
+   "handler": "media_runtime_snapshot",
+   "source": "core/crates/wabi-server/src/api/media.rs:96",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/media/turn-credentials",
+   "handler": "handle_turn_credentials",
+   "source": "core/crates/wabi-server/src/api/media.rs:95",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/messages",
+   "handler": "send_message",
+   "source": "core/crates/wabi-server/src/api/messages.rs:54",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/messages/{channel_id}",
+   "handler": "get_messages",
+   "source": "core/crates/wabi-server/src/api/messages.rs:53",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/nodes",
+   "handler": "list_nodes",
+   "source": "core/crates/wabi-server/src/api/nodes.rs:31",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/nodes/join",
+   "handler": "join_node",
+   "source": "core/crates/wabi-server/src/api/nodes.rs:36",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/nodes/media-advertisements",
+   "handler": "list_media_advertisements",
+   "source": "core/crates/wabi-server/src/api/nodes.rs:37",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/nodes/pairing-tokens",
+   "handler": "list_pairing_tokens",
+   "source": "core/crates/wabi-server/src/api/nodes.rs:32",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/nodes/pairing-tokens",
+   "handler": "create_pairing_token",
+   "source": "core/crates/wabi-server/src/api/nodes.rs:32",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/nodes/{node_id}/heartbeat",
+   "handler": "record_heartbeat",
+   "source": "core/crates/wabi-server/src/api/nodes.rs:38",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/nodes/{node_id}/media-advertisement",
+   "handler": "record_media_advertisement",
+   "source": "core/crates/wabi-server/src/api/nodes.rs:39",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/nodes/{node_id}/revoke",
+   "handler": "revoke_node",
+   "source": "core/crates/wabi-server/src/api/nodes.rs:43",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/operator/reset-owner",
+   "handler": "reset_owner",
+   "source": "core/crates/wabi-server/src/api/operator.rs:179",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/operator/revoke-all",
+   "handler": "revoke_all",
+   "source": "core/crates/wabi-server/src/api/operator.rs:180",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/operator/status",
+   "handler": "operator_status",
+   "source": "core/crates/wabi-server/src/api/operator.rs:178",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/payments/access",
+   "handler": "handlers::get_payment_access",
+   "source": "core/crates/wabi-server/src/api/payments/mod.rs:35",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/payments/access",
+   "handler": "handlers::save_payment_access",
+   "source": "core/crates/wabi-server/src/api/payments/mod.rs:35",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/payments/account-links",
+   "handler": "handlers::list_account_links",
+   "source": "core/crates/wabi-server/src/api/payments/mod.rs:39",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/payments/account-links",
+   "handler": "handlers::create_account_link",
+   "source": "core/crates/wabi-server/src/api/payments/mod.rs:39",
+   "gate": null
+  },
+  {
+   "method": "DELETE",
+   "path": "/payments/account-links/{plugin_id}",
+   "handler": "handlers::delete_account_link",
+   "source": "core/crates/wabi-server/src/api/payments/mod.rs:43",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/payments/donations",
+   "handler": "handlers::get_donation_config",
+   "source": "core/crates/wabi-server/src/api/payments/mod.rs:47",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/payments/donations",
+   "handler": "handlers::save_donation_config",
+   "source": "core/crates/wabi-server/src/api/payments/mod.rs:47",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/payments/intents",
+   "handler": "intents::list_intents",
+   "source": "core/crates/wabi-server/src/api/payments/mod.rs:57",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/payments/intents",
+   "handler": "intents::create_intent",
+   "source": "core/crates/wabi-server/src/api/payments/mod.rs:57",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/payments/intents/{id}/confirm",
+   "handler": "intents::confirm_intent",
+   "source": "core/crates/wabi-server/src/api/payments/mod.rs:61",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/payments/intents/{id}/reject",
+   "handler": "intents::reject_intent",
+   "source": "core/crates/wabi-server/src/api/payments/mod.rs:62",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/payments/user-blocks",
+   "handler": "handlers::list_user_blocks",
+   "source": "core/crates/wabi-server/src/api/payments/mod.rs:51",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/payments/user-blocks",
+   "handler": "handlers::create_user_block",
+   "source": "core/crates/wabi-server/src/api/payments/mod.rs:51",
+   "gate": null
+  },
+  {
+   "method": "DELETE",
+   "path": "/payments/user-blocks/{user_id}",
+   "handler": "handlers::clear_user_block",
+   "source": "core/crates/wabi-server/src/api/payments/mod.rs:55",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/places",
+   "handler": "list_places",
+   "source": "core/crates/wabi-server/src/api/places.rs:30",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/privacy",
+   "handler": "summary",
+   "source": "core/crates/wabi-server/src/api/privacy.rs:56",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/privacy/channels/{channel_id}",
+   "handler": "channel_summary",
+   "source": "core/crates/wabi-server/src/api/privacy.rs:57",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/projects/{channel_id}/history",
+   "handler": "history",
+   "source": "core/crates/wabi-server/src/api/project_tasks.rs:33",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/projects/{channel_id}/members",
+   "handler": "list_members",
+   "source": "core/crates/wabi-server/src/api/project_tasks.rs:34",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/projects/{channel_id}/runs",
+   "handler": "list",
+   "source": "core/crates/wabi-server/src/api/project_runs.rs:36",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/projects/{channel_id}/runs",
+   "handler": "create",
+   "source": "core/crates/wabi-server/src/api/project_runs.rs:36",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/projects/{channel_id}/runs/{run_id}/claim",
+   "handler": "claim",
+   "source": "core/crates/wabi-server/src/api/project_runs.rs:41",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/projects/{channel_id}/runs/{run_id}/control",
+   "handler": "control",
+   "source": "core/crates/wabi-server/src/api/project_runs.rs:37",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/projects/{channel_id}/runs/{run_id}/step",
+   "handler": "step",
+   "source": "core/crates/wabi-server/src/api/project_runs.rs:45",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/projects/{channel_id}/tasks",
+   "handler": "list_tasks",
+   "source": "core/crates/wabi-server/src/api/project_tasks.rs:21",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/projects/{channel_id}/tasks",
+   "handler": "create_task",
+   "source": "core/crates/wabi-server/src/api/project_tasks.rs:21",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/projects/{channel_id}/tasks/{task_id}",
+   "handler": "get_task",
+   "source": "core/crates/wabi-server/src/api/project_tasks.rs:29",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/projects/{channel_id}/tasks/{task_id}",
+   "handler": "update_task",
+   "source": "core/crates/wabi-server/src/api/project_tasks.rs:29",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/projects/{channel_id}/tasks/{task_id}/claim",
+   "handler": "claim_task",
+   "source": "core/crates/wabi-server/src/api/project_tasks.rs:25",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/projects/{channel_id}/workers",
+   "handler": "workers",
+   "source": "core/crates/wabi-server/src/api/project_runs.rs:24",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/projects/{channel_id}/workers",
+   "handler": "register_worker",
+   "source": "core/crates/wabi-server/src/api/project_runs.rs:24",
+   "gate": null
+  },
+  {
+   "method": "DELETE",
+   "path": "/projects/{channel_id}/workers/{worker_id}",
+   "handler": "disable_worker",
+   "source": "core/crates/wabi-server/src/api/project_runs.rs:32",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/projects/{channel_id}/workers/{worker_id}/heartbeat",
+   "handler": "worker_heartbeat",
+   "source": "core/crates/wabi-server/src/api/project_runs.rs:28",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/public/auth-policy",
+   "handler": "get_auth_policy",
+   "source": "core/crates/wabi-server/src/api/public.rs:24",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/public/backend-endpoints",
+   "handler": "get_backend_endpoints",
+   "source": "core/crates/wabi-server/src/api/public.rs:20",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/public/build-info",
+   "handler": "get_build_info",
+   "source": "core/crates/wabi-server/src/api/public.rs:14",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/public/frontend-app-metadata",
+   "handler": "get_frontend_metadata",
+   "source": "core/crates/wabi-server/src/api/public.rs:16",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/public/launch-page",
+   "handler": "get_launch_page",
+   "source": "core/crates/wabi-server/src/api/public.rs:15",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/push/channels",
+   "handler": "get_push_channels",
+   "source": "core/crates/wabi-server/src/api/push.rs:55",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/push/channels",
+   "handler": "put_push_channels",
+   "source": "core/crates/wabi-server/src/api/push.rs:55",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/push/preferences",
+   "handler": "get_preferences",
+   "source": "core/crates/wabi-server/src/api/push.rs:54",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/push/preferences",
+   "handler": "put_preferences",
+   "source": "core/crates/wabi-server/src/api/push.rs:54",
+   "gate": null
+  },
+  {
+   "method": "DELETE",
+   "path": "/push/subscribe",
+   "handler": "unsubscribe",
+   "source": "core/crates/wabi-server/src/api/push.rs:53",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/push/subscribe",
+   "handler": "subscribe",
+   "source": "core/crates/wabi-server/src/api/push.rs:53",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/push/test",
+   "handler": "test_push",
+   "source": "core/crates/wabi-server/src/api/push.rs:59",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/push/vapid-public-key",
+   "handler": "get_vapid_public_key",
+   "source": "core/crates/wabi-server/src/api/push.rs:52",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/server-center/bans",
+   "handler": "list_account_bans",
+   "source": "core/crates/wabi-server/src/api/server_center.rs:384",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/server-center/channel-gates",
+   "handler": "list_channel_gates",
+   "source": "core/crates/wabi-server/src/api/server_center.rs:385",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/server-center/channel-gates/{channel_id}",
+   "handler": "set_channel_gate",
+   "source": "core/crates/wabi-server/src/api/server_center.rs:386",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/server-center/community-roles",
+   "handler": "list_community_roles",
+   "source": "core/crates/wabi-server/src/api/server_center.rs:387",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/server-center/community-roles",
+   "handler": "put_community_roles",
+   "source": "core/crates/wabi-server/src/api/server_center.rs:387",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/server-center/members/{user_id}/roles",
+   "handler": "put_member_roles",
+   "source": "core/crates/wabi-server/src/api/server_center.rs:392",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/server-center/privacy",
+   "handler": "get_privacy",
+   "source": "core/crates/wabi-server/src/api/server_center.rs:373",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/server-center/privacy",
+   "handler": "put_privacy",
+   "source": "core/crates/wabi-server/src/api/server_center.rs:373",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/server-center/raid-mode",
+   "handler": "get_raid_mode",
+   "source": "core/crates/wabi-server/src/api/server_center.rs:383",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/server-center/raid-mode",
+   "handler": "put_raid_mode",
+   "source": "core/crates/wabi-server/src/api/server_center.rs:383",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/server-center/reaction-roles/{message_id}",
+   "handler": "put_reaction_roles",
+   "source": "core/crates/wabi-server/src/api/server_center.rs:393",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/server-center/reception",
+   "handler": "get_reception",
+   "source": "core/crates/wabi-server/src/api/server_center.rs:388",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/server-center/reception/complete",
+   "handler": "complete_reception",
+   "source": "core/crates/wabi-server/src/api/server_center.rs:389",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/server-center/reception/roles",
+   "handler": "put_my_community_roles",
+   "source": "core/crates/wabi-server/src/api/server_center.rs:390",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/server-center/reports",
+   "handler": "list_reports",
+   "source": "core/crates/wabi-server/src/api/server_center.rs:375",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/server-center/reports",
+   "handler": "create_report",
+   "source": "core/crates/wabi-server/src/api/server_center.rs:375",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/server-center/reports/mine",
+   "handler": "list_my_reports",
+   "source": "core/crates/wabi-server/src/api/server_center.rs:376",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/server-center/reports/{report_id}/action",
+   "handler": "apply_report_action",
+   "source": "core/crates/wabi-server/src/api/server_center.rs:379",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/server-center/reports/{report_id}/comment",
+   "handler": "add_staff_comment",
+   "source": "core/crates/wabi-server/src/api/server_center.rs:377",
+   "gate": null
+  },
+  {
+   "method": "DELETE",
+   "path": "/server-center/reports/{report_id}/evidence",
+   "handler": "delete_report_evidence",
+   "source": "core/crates/wabi-server/src/api/server_center.rs:380",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/server-center/reports/{report_id}/status",
+   "handler": "update_report_status",
+   "source": "core/crates/wabi-server/src/api/server_center.rs:378",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/server-center/role-holders",
+   "handler": "list_role_holders",
+   "source": "core/crates/wabi-server/src/api/server_center.rs:391",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/server-center/rules",
+   "handler": "get_community_rules",
+   "source": "core/crates/wabi-server/src/api/server_center.rs:381",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/server-center/rules",
+   "handler": "put_community_rules",
+   "source": "core/crates/wabi-server/src/api/server_center.rs:381",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/server-center/rules/ack",
+   "handler": "ack_community_rules",
+   "source": "core/crates/wabi-server/src/api/server_center.rs:382",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/server-center/safety",
+   "handler": "get_safety",
+   "source": "core/crates/wabi-server/src/api/server_center.rs:374",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/server-center/safety",
+   "handler": "put_safety",
+   "source": "core/crates/wabi-server/src/api/server_center.rs:374",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/server-center/storage",
+   "handler": "list_storage",
+   "source": "core/crates/wabi-server/src/api/server_center.rs:394",
+   "gate": null
+  },
+  {
+   "method": "DELETE",
+   "path": "/server-center/storage/{filename}",
+   "handler": "delete_storage_file",
+   "source": "core/crates/wabi-server/src/api/server_center.rs:395",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/services",
+   "handler": "list",
+   "source": "core/crates/wabi-server/src/api/service_access.rs:435",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/services/{id}/connect",
+   "handler": "connect",
+   "source": "core/crates/wabi-server/src/api/service_access.rs:436",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/setup/status",
+   "handler": "get_setup_status",
+   "source": "core/crates/wabi-server/src/api/public.rs:71",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/standby/promote",
+   "handler": "manual_promote_stub",
+   "source": "core/crates/wabi-server/src/api/standby.rs:35",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/standby/snapshots",
+   "handler": "receive_snapshot",
+   "source": "core/crates/wabi-server/src/api/standby.rs:32",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/standby/snapshots/export",
+   "handler": "export_snapshot",
+   "source": "core/crates/wabi-server/src/api/standby.rs:33",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/standby/snapshots/import",
+   "handler": "manual_import_stub",
+   "source": "core/crates/wabi-server/src/api/standby.rs:34",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/standby/status",
+   "handler": "status",
+   "source": "core/crates/wabi-server/src/api/standby.rs:36",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/steam/capabilities",
+   "handler": "capabilities",
+   "source": "core/crates/wabi-server/src/api/steam.rs:89",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/steam/library",
+   "handler": "library",
+   "source": "core/crates/wabi-server/src/api/steam.rs:94",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/steam/link/callback",
+   "handler": "callback",
+   "source": "core/crates/wabi-server/src/api/steam.rs:91",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/steam/link/complete",
+   "handler": "complete",
+   "source": "core/crates/wabi-server/src/api/steam.rs:92",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/steam/link/start",
+   "handler": "start",
+   "source": "core/crates/wabi-server/src/api/steam.rs:90",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/steam/rich-presence",
+   "handler": "retired_status",
+   "source": "core/crates/wabi-server/src/api/steam.rs:96",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/steam/status",
+   "handler": "retired_status",
+   "source": "core/crates/wabi-server/src/api/steam.rs:95",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/steam/unlink",
+   "handler": "unlink",
+   "source": "core/crates/wabi-server/src/api/steam.rs:93",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/sync/pull",
+   "handler": "handle_pull",
+   "source": "core/crates/wabi-server/src/api/sync.rs:155",
+   "gate": "env:WABIDB_EXPERIMENTAL_REPLICATION"
+  },
+  {
+   "method": "POST",
+   "path": "/sync/push",
+   "handler": "handle_push",
+   "source": "core/crates/wabi-server/src/api/sync.rs:156",
+   "gate": "env:WABIDB_EXPERIMENTAL_REPLICATION"
+  },
+  {
+   "method": "GET",
+   "path": "/sync/status",
+   "handler": "handle_status",
+   "source": "core/crates/wabi-server/src/api/sync.rs:157",
+   "gate": "env:WABIDB_EXPERIMENTAL_REPLICATION"
+  },
+  {
+   "method": "GET",
+   "path": "/translator-config",
+   "handler": "admin::member_translator_config",
+   "source": "core/crates/wabi-server/src/api/routes.rs:106",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/upload",
+   "handler": "upload_simple",
+   "source": "core/crates/wabi-server/src/api/upload.rs:76",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/upload-background-image",
+   "handler": "upload::upload_background_image",
+   "source": "core/crates/wabi-server/src/api/routes.rs:150",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/upload-profile-media",
+   "handler": "upload::upload_profile_media",
+   "source": "core/crates/wabi-server/src/api/routes.rs:140",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/upload-profile-picture",
+   "handler": "upload::upload_profile_picture",
+   "source": "core/crates/wabi-server/src/api/routes.rs:145",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/upload/group-avatar",
+   "handler": "upload_group_avatar",
+   "source": "core/crates/wabi-server/src/api/upload.rs:75",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/upload/resumable/chunk",
+   "handler": "upload_chunk",
+   "source": "core/crates/wabi-server/src/api/upload.rs:70",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/upload/resumable/complete",
+   "handler": "complete_upload",
+   "source": "core/crates/wabi-server/src/api/upload.rs:74",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/upload/resumable/init",
+   "handler": "init_upload",
+   "source": "core/crates/wabi-server/src/api/upload.rs:69",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/url-preview",
+   "handler": "preview::url_preview",
+   "source": "core/crates/wabi-server/src/api/routes.rs:137",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/user/layout",
+   "handler": "get_layout",
+   "source": "core/crates/wabi-server/src/api/user.rs:239",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/user/layout",
+   "handler": "save_layout",
+   "source": "core/crates/wabi-server/src/api/user.rs:239",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/user/layout",
+   "handler": "save_layout",
+   "source": "core/crates/wabi-server/src/api/user.rs:239",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/user/me",
+   "handler": "get_current_user",
+   "source": "core/crates/wabi-server/src/api/user.rs:230",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/user/profile-media",
+   "handler": "get_profile_media",
+   "source": "core/crates/wabi-server/src/api/user.rs:247",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/user/profile-media",
+   "handler": "save_profile_media",
+   "source": "core/crates/wabi-server/src/api/user.rs:247",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/user/profile/{id}",
+   "handler": "get_user_profile",
+   "source": "core/crates/wabi-server/src/api/user.rs:238",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/user/settings",
+   "handler": "get_settings",
+   "source": "core/crates/wabi-server/src/api/user.rs:232",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/user/settings",
+   "handler": "update_settings",
+   "source": "core/crates/wabi-server/src/api/user.rs:232",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/user/settings",
+   "handler": "update_settings",
+   "source": "core/crates/wabi-server/src/api/user.rs:232",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/user/theme",
+   "handler": "get_theme",
+   "source": "core/crates/wabi-server/src/api/user.rs:245",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/user/theme",
+   "handler": "save_theme",
+   "source": "core/crates/wabi-server/src/api/user.rs:245",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/user/theme/reset",
+   "handler": "reset_theme",
+   "source": "core/crates/wabi-server/src/api/user.rs:246",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/users",
+   "handler": "admin::list_users",
+   "source": "core/crates/wabi-server/src/api/routes.rs:104",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/voice-policy/{channel_id}",
+   "handler": "put_policy_route",
+   "source": "core/crates/wabi-server/src/api/voice_policy.rs:298",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/whiteboard/boards/{board_id}/document",
+   "handler": "get_board_document",
+   "source": "core/crates/wabi-server/src/api/whiteboard.rs:73",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/whiteboard/boards/{board_id}/document",
+   "handler": "put_board_document",
+   "source": "core/crates/wabi-server/src/api/whiteboard.rs:73",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/whiteboard/boards/{board_id}/files/{file_id}",
+   "handler": "serve_whiteboard_file",
+   "source": "core/crates/wabi-server/src/api/whiteboard.rs:69",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/whiteboard/boards/{board_id}/fonts",
+   "handler": "list_whiteboard_fonts",
+   "source": "core/crates/wabi-server/src/api/whiteboard.rs:65",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/whiteboard/boards/{board_id}/fonts",
+   "handler": "upload_whiteboard_font",
+   "source": "core/crates/wabi-server/src/api/whiteboard.rs:65",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/whiteboard/boards/{board_id}/images",
+   "handler": "upload_whiteboard_image",
+   "source": "core/crates/wabi-server/src/api/whiteboard.rs:64",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/wiki/{channel_id}/pages",
+   "handler": "list_pages",
+   "source": "core/crates/wabi-server/src/api/wiki.rs:14",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/wiki/{channel_id}/pages",
+   "handler": "create_page",
+   "source": "core/crates/wabi-server/src/api/wiki.rs:14",
+   "gate": null
+  },
+  {
+   "method": "DELETE",
+   "path": "/wiki/{channel_id}/pages/{page_id}",
+   "handler": "delete_page",
+   "source": "core/crates/wabi-server/src/api/wiki.rs:18",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/wiki/{channel_id}/pages/{page_id}",
+   "handler": "get_page",
+   "source": "core/crates/wabi-server/src/api/wiki.rs:18",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/wiki/{channel_id}/pages/{page_id}",
+   "handler": "update_page",
+   "source": "core/crates/wabi-server/src/api/wiki.rs:18",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/wiki/{channel_id}/pages/{page_id}/revisions",
+   "handler": "list_revisions",
+   "source": "core/crates/wabi-server/src/api/wiki.rs:24",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/wiki/{channel_id}/pages/{page_id}/revisions/{revision_id}",
+   "handler": "get_revision",
+   "source": "core/crates/wabi-server/src/api/wiki.rs:28",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/workspace/artifacts",
+   "handler": "list_artifacts",
+   "source": "core/crates/wabi-server/src/api/workspace.rs:133",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/workspace/artifacts",
+   "handler": "create_artifact",
+   "source": "core/crates/wabi-server/src/api/workspace.rs:133",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/workspace/artifacts/{id}/access",
+   "handler": "set_access",
+   "source": "core/crates/wabi-server/src/api/workspace.rs:135",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/workspace/artifacts/{id}/protection",
+   "handler": "set_protection",
+   "source": "core/crates/wabi-server/src/api/workspace.rs:136",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/workspace/artifacts/{id}/reviews",
+   "handler": "review",
+   "source": "core/crates/wabi-server/src/api/workspace.rs:140",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/workspace/artifacts/{id}/sync",
+   "handler": "sync_artifact",
+   "source": "core/crates/wabi-server/src/api/workspace.rs:134",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/workspace/capabilities",
+   "handler": "capabilities",
+   "source": "core/crates/wabi-server/src/api/workspace.rs:132",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/workspace/capabilities",
+   "handler": "set_capabilities",
+   "source": "core/crates/wabi-server/src/api/workspace.rs:132",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/workspace/conversion",
+   "handler": "status",
+   "source": "core/crates/wabi-server/src/api/workspace_conversion.rs:59",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/workspace/conversion",
+   "handler": "convert",
+   "source": "core/crates/wabi-server/src/api/workspace_conversion.rs:59",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/workspace/presentations",
+   "handler": "start",
+   "source": "core/crates/wabi-server/src/api/workspace_present.rs:222",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/workspace/presentations/{id}",
+   "handler": "read",
+   "source": "core/crates/wabi-server/src/api/workspace_present.rs:223",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/workspace/presentations/{id}",
+   "handler": "control",
+   "source": "core/crates/wabi-server/src/api/workspace_present.rs:223",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/workspace/presentations/{id}/heartbeat",
+   "handler": "heartbeat",
+   "source": "core/crates/wabi-server/src/api/workspace_present.rs:227",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/workspace/presentations/{id}/questions",
+   "handler": "question",
+   "source": "core/crates/wabi-server/src/api/workspace_present.rs:231",
+   "gate": null
+  }
+ ]
+}
