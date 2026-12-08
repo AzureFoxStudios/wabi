@@ -255,7 +255,10 @@ Tokens are signed with `jwt_secret` (§8) using HS256.
 
 - **`POST /api/admin/transfer-ownership`** `{ "userId": <id> }` — **owner-only**.
   Transfers ownership, revokes the old owner's sessions, and persists the new
-  owner in the WDB. (Step-up required — §6.)
+  owner in the WDB. (Step-up required — §6.) It also spends every unused
+  recovery code of the old owner, so after a transfer the previous owner cannot
+  use `/api/auth/recover` to take the server back. The new owner issues their
+  own codes.
 - **`POST /api/admin/recovery-codes`** — **owner-only**. Returns a fresh set of
   one-time codes (`state.rs:469` `generate_recovery_codes`). Shown once.
 - **`POST /api/auth/recover`** `{ "userId": <id>, "code": "..." }` — **public, no
@@ -264,7 +267,12 @@ Tokens are signed with `jwt_secret` (§8) using HS256.
   when the password is lost but codes are available.
 
 Design principle: ownership is never "lost" as long as either recovery codes or
-machine-console access (§7) exists.
+machine-console access (§7) exists. Codes belong to the owner who issued them
+and end when that owner transfers ownership. If an attacker with the owner's
+password and a step-up token transfers ownership, the real owner's codes are
+spent too; recovery from that is the machine console (§7). Codes still work
+when the owner was replaced in any other way (for example by the operator
+reset, §7).
 
 ---
 
@@ -381,6 +389,9 @@ and `has_role` O(1) and live, instead of a hardcoded constant.
 1. `POST /api/auth/recover` with `userId` + a recovery code → ownership
    reasserted, all tokens revoked.
 2. Log in fresh, rotate recovery codes via `/api/admin/recovery-codes`.
+
+Codes issued before a transfer of ownership no longer work: the transfer
+spends them. After a transfer, only the new owner's codes recover the server.
 
 **Lost password AND no recovery codes, but have machine console:**
 1. Ensure `WABI_OPERATOR_SECRET` is set and you're hitting the server from

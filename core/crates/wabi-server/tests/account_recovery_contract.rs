@@ -313,6 +313,75 @@ async fn http_recovery_spends_the_code_restores_owner_and_revokes_sessions_in_on
 }
 
 #[tokio::test]
+async fn a_voluntary_transfer_spends_the_previous_owner_codes_and_keeps_the_new_owner_codes() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = Arc::new(AppState::new(config(dir.path())).await.unwrap());
+    let original = user(&state, "original-owner").await;
+    let successor = user(&state, "successor").await;
+    let codes = state.generate_recovery_codes(original, 2).await.unwrap();
+    let (status, _) = post(
+        state.clone(),
+        "/admin/transfer-ownership",
+        json!({"userId": successor}),
+        Some((token(&state, original, false), token(&state, original, true))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(*state.owner_user_id.read().await, Some(successor));
+    let before = state.wdb.engine().barrier().current();
+    let epoch = state.revocations.read().await.epoch;
+    for code in &codes {
+        let (status, body) = post(
+            state.clone(),
+            "/auth/recover",
+            json!({"code": code, "userId": original}),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_ne!(body.get("success"), Some(&json!(true)));
+        assert_eq!(
+            code_value(&state, code),
+            CodeValue::Code {
+                digest: digest(code),
+                user_id: original,
+                consumed: true
+            }
+        );
+    }
+    assert_eq!(*state.owner_user_id.read().await, Some(successor));
+    assert_eq!(state.revocations.read().await.epoch, epoch);
+    assert_eq!(state.wdb.engine().barrier().current(), before);
+    assert!(state.recovery_codes.read().await.is_empty());
+    let successor_code = state
+        .generate_recovery_codes(successor, 1)
+        .await
+        .unwrap()
+        .remove(0);
+    drop(state);
+    std::fs::remove_file(dir.path().join("wabidb/projections/snapshot.json")).unwrap();
+    let reopened = Arc::new(reopen_server(dir.path()).await);
+    assert_eq!(*reopened.owner_user_id.read().await, Some(successor));
+    for code in &codes {
+        assert!(!reopened
+            .recover_owner_with_code(code, original)
+            .await
+            .unwrap());
+    }
+    assert_eq!(*reopened.owner_user_id.read().await, Some(successor));
+    let (status, body) = post(
+        reopened.clone(),
+        "/auth/recover",
+        json!({"code": successor_code, "userId": successor}),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["owner_user_id"], successor);
+    assert_eq!(*reopened.owner_user_id.read().await, Some(successor));
+}
+
+#[tokio::test]
 async fn a_fenced_writer_cannot_issue_spend_or_acknowledge_recovery() {
     let dir = tempfile::tempdir().unwrap();
     let state = Arc::new(AppState::new(config(dir.path())).await.unwrap());

@@ -124,6 +124,8 @@ impl AppState {
         self.instance_operations
             .spawn(async move {
                 let _membership = state.membership_gate.read().await;
+                // Same order as code recovery: codes -> revocations -> owner.
+                let mut codes = state.recovery_codes.write().await;
                 let mut guard = revocations.write_owned().await;
                 let mut owner = state.owner_user_id.write().await;
                 if actor.is_guest
@@ -158,6 +160,32 @@ impl AppState {
                     return Err(AppError::BadRequest(
                         "Ownership requires an active registered human account".into(),
                     ));
+                }
+                // The outgoing owner's unspent recovery codes end with the
+                // transfer. Spending them first fails closed: a transfer that
+                // then fails leaves the owner without codes, never a former
+                // owner holding live ones.
+                let outgoing: Vec<String> = codes
+                    .iter()
+                    .filter(|(_, user_id)| **user_id == actor.user_id)
+                    .map(|(digest, _)| digest.clone())
+                    .collect();
+                for batch in outgoing.chunks(wabidb::projections::recovery_codes::MAX_OPERATIONS) {
+                    crate::recovery_codes::commit(
+                        state.wdb.engine(),
+                        false,
+                        batch
+                            .iter()
+                            .map(|digest| wabidb::projections::recovery_codes::Operation::Consume {
+                                digest: digest.clone(),
+                                user_id: actor.user_id,
+                            })
+                            .collect(),
+                    )
+                    .await?;
+                    for digest in batch {
+                        codes.remove(digest);
+                    }
                 }
                 let operation = Operation::UserFloor {
                     user_id: actor.user_id,
@@ -198,6 +226,7 @@ impl AppState {
                 state.wdb.invalidate_roster();
                 drop(owner);
                 drop(guard);
+                drop(codes);
                 drop(_membership);
                 if let Some(io) = io {
                     crate::socketio::disconnect_revoked_sockets(&io, &secret, &state.revocations)
