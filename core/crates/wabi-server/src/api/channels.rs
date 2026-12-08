@@ -395,7 +395,10 @@ async fn update_channel(
     if !state.is_admin(auth.user_id).await {
         return Err(AppError::Unauthorized("only admins can update channels".into()));
     }
-    crate::channel_access::require_access(&state, auth.user_id, &id).await?;
+    let channel = crate::channel_access::require_access(&state, auth.user_id, &id).await?;
+    if crate::channel_access::is_conversation(channel.channel_kind) {
+        return Err(AppError::BadRequest("Use the conversation settings flow".into()));
+    }
     let mut patch = serde_json::Map::new();
     if let Some(name) = req.name { patch.insert("name".to_string(), serde_json::Value::String(name)); }
     if let Some(desc) = req.description { patch.insert("description".to_string(), serde_json::Value::String(desc)); }

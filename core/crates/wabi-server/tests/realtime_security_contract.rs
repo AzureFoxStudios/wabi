@@ -2218,6 +2218,106 @@ async fn a_reused_username_cannot_edit_or_delete_the_earlier_authors_message() {
 }
 
 #[tokio::test]
+async fn staff_rank_cannot_rewrite_or_rename_a_server_readable_conversation() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _guest) = accounts(&state).await;
+    let room = "group-staff-edit";
+    state
+        .wdb
+        .create_group(room, "staff-edit", member, &[member, owner])
+        .await
+        .unwrap();
+    assert!(state.is_admin(owner as i64).await, "fixture: the owner is staff");
+    let app = app(&state);
+
+    let mut author = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    author.emit("join-channel", json!(room)).await;
+    assert_eq!(author.event("channel-messages").await["channelId"], room);
+    author
+        .emit(
+            "message",
+            json!({"channelId": room, "text": "original", "clientMessageId": "c1"}),
+        )
+        .await;
+    let message = author.event("message-accepted").await["messageId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let watermark = state.wdb.engine().projection_state().applied_commit_seq();
+
+    // A participant with staff rank has no edit power over another
+    // participant's message in a DM or group, as with delete.
+    let mut staff = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    staff.emit("join-channel", json!(room)).await;
+    assert_eq!(staff.event("channel-messages").await["channelId"], room);
+    staff
+        .emit(
+            "edit-message",
+            json!({"channelId": room, "messageId": message, "newText": "I agree"}),
+        )
+        .await;
+    // Staff is in the room, so an accepted edit arrives as the broadcast.
+    let mut outcome = None;
+    for _ in 0..20 {
+        outcome = staff
+            .events
+            .iter()
+            .find(|event| event[0] == "edit-error" || event[0] == "message-edited")
+            .cloned();
+        if outcome.is_some() {
+            break;
+        }
+        staff.barrier().await;
+    }
+    assert_eq!(
+        state.wdb.get_message_typed(&message).await.unwrap().unwrap().content,
+        "original"
+    );
+    assert_eq!(
+        outcome.expect("an edit outcome"),
+        json!(["edit-error", {"messageId": message, "error": "Cannot edit others' messages"}])
+    );
+    assert_eq!(
+        state.wdb.engine().projection_state().applied_commit_seq(),
+        watermark
+    );
+
+    // Nor does the REST channel settings route rename the conversation.
+    let response = app
+        .clone()
+        .oneshot(
+            Request::patch(format!("/channels/{room}"))
+                .header("authorization", format!("Bearer {}", jwt(&state, &claims(owner, false))))
+                .header("content-type", "application/json")
+                .body(Body::from(json!({"name": "renamed", "force_spoiler": true}).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let stored = state.wdb.get_channel(room).await.unwrap().unwrap();
+    assert_eq!((stored.name.as_str(), stored.force_spoiler), ("staff-edit", false));
+    assert_eq!(
+        state.wdb.engine().projection_state().applied_commit_seq(),
+        watermark
+    );
+
+    // The author still edits their own message.
+    author
+        .emit(
+            "edit-message",
+            json!({"channelId": room, "messageId": message, "newText": "mine"}),
+        )
+        .await;
+    author.event("message-edited").await;
+    assert_eq!(
+        state.wdb.get_message_typed(&message).await.unwrap().unwrap().content,
+        "mine"
+    );
+}
+
+#[tokio::test]
 async fn recorder_disconnect_tells_only_the_call_audience_and_own_devices() {
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;

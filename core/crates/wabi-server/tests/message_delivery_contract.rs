@@ -690,6 +690,108 @@ async fn http_send_refuses_a_channel_muted_member_without_writing() {
 }
 
 #[tokio::test]
+async fn edit_holds_to_the_send_paths_mute_and_safety_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    let rule = |id: &str, pattern: &str, action: &str| {
+        json!({"id":id,"enabled":true,"name":id,"pattern":pattern,"match":"contains",
+               "caseSensitive":false,"action":action,"timeoutMinutes":null,"reason":null})
+    };
+    std::fs::write(
+        dir.path().join("server_center.json"),
+        serde_json::to_vec(&json!({"safety": {"enabled": true, "defaultFlagChannelId": null, "rules": [
+            rule("blocked", "forbiddenword", "delete"),
+            rule("flagged", "flagword", "flag"),
+            rule("timed", "timeoutword", "timeout"),
+        ]}}))
+        .unwrap(),
+    )
+    .unwrap();
+    let state = server(dir.path()).await;
+    let (sender_id, recipient_id, channel) = seed(&state).await;
+    let app = router(&state);
+    let mut sender = Client::connect(&app, &token(&state, sender_id)).await;
+    let mut recipient = Client::connect(&app, &token(&state, recipient_id)).await;
+    sender.join_channel(&channel).await;
+    recipient.join_channel(&channel).await;
+    sender
+        .emit("message", json!({"channelId":channel,"clientMessageId":"s","text":"hello"}))
+        .await;
+    let sent = sender.event("message-accepted").await["messageId"].as_str().unwrap().to_string();
+    recipient
+        .emit("message", json!({"channelId":channel,"clientMessageId":"r","text":"mine"}))
+        .await;
+    let muted_message = recipient.event("message-accepted").await["messageId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let content = |id: String| {
+        let state = state.clone();
+        async move { state.wdb.get_message_typed(&id).await.unwrap().unwrap().content }
+    };
+
+    // A Delete rule refuses the edit as it refuses the send.
+    let watermark = state.wdb.engine().projection_state().applied_commit_seq();
+    sender
+        .emit("edit-message", json!({"channelId":channel,"messageId":sent,"newText":"a forbiddenword"}))
+        .await;
+    let (outcome, error) = sender.event_one_of(&["edit-error", "message-edited"]).await;
+    assert_eq!((outcome.as_str(), &error["code"]), ("edit-error", &json!("safety_rule")), "{error}");
+    assert_eq!(content(sent.clone()).await, "hello");
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), watermark);
+
+    // A Flag rule lets the edit through and records the case.
+    sender
+        .emit("edit-message", json!({"channelId":channel,"messageId":sent,"newText":"a flagword"}))
+        .await;
+    sender.event("message-edited").await;
+    recipient.event("message-edited").await;
+    assert_eq!(content(sent.clone()).await, "a flagword");
+    let center: Value = serde_json::from_slice(
+        &std::fs::read(dir.path().join("server_center.json")).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        center["reports"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|report| report["messageId"] == sent.as_str() && report["source"] == "safety_flag"),
+        "{center}"
+    );
+
+    // A Timeout rule refuses the edit and times the editor out.
+    let watermark = state.wdb.engine().projection_state().applied_commit_seq();
+    sender
+        .emit("edit-message", json!({"channelId":channel,"messageId":sent,"newText":"timeoutword"}))
+        .await;
+    let (outcome, error) = sender.event_one_of(&["edit-error", "message-edited"]).await;
+    assert_eq!((outcome.as_str(), &error["code"]), ("edit-error", &json!("safety_timeout")), "{error}");
+    assert_eq!(content(sent.clone()).await, "a flagword");
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), watermark);
+    let blacklist = state.get_blacklist().await.unwrap();
+    assert!(blacklist
+        .is_channel_timed_out(&channel, sender_id as i64)
+        .await
+        .is_some());
+
+    // A muted member cannot edit an earlier message either.
+    state
+        .wdb
+        .mute_user(&channel, sender_id, recipient_id, i64::MAX)
+        .await
+        .unwrap();
+    let watermark = state.wdb.engine().projection_state().applied_commit_seq();
+    recipient
+        .emit("edit-message", json!({"channelId":channel,"messageId":muted_message,"newText":"still talking"}))
+        .await;
+    let (outcome, error) = recipient.event_one_of(&["edit-error", "message-edited"]).await;
+    assert_eq!((outcome.as_str(), &error["code"]), ("edit-error", &json!("muted")), "{error}");
+    assert_eq!(error["messageId"], muted_message.as_str());
+    assert_eq!(content(muted_message.clone()).await, "mine");
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), watermark);
+}
+
+#[tokio::test]
 async fn legacy_persistence_retry_reports_unsupported_without_acknowledging_or_mutating() {
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;

@@ -10,6 +10,57 @@ pub async fn channel_is_live(app: &AppState, channel_id: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Apply the server safety rules to plaintext a member is about to publish,
+/// as a new message or as an edit. Timeout and Ban take effect here. `Err`
+/// carries the refusal code and text; `Ok(Some(rule))` is a Flag match the
+/// caller records once the write has landed.
+async fn apply_safety_rules(
+    state: &SioState, io: &SocketIo, blacklist: &crate::blacklist::BlacklistManager,
+    channel_id: &str, user_id_num: i64, text: &str, is_private_conversation: bool,
+) -> Result<Option<crate::api::server_center::SafetyRule>, (&'static str, String)> {
+    let safety_rule = match crate::api::server_center::evaluate_safety_rules(
+        &state.app.config.data_dir, text, is_private_conversation,
+    ) {
+        Ok(rule) => rule,
+        Err(error) => {
+            warn!("[safety] policy unreadable; refused message: {error}");
+            return Err(("safety_unavailable", "Server safety policy could not be checked.".into()));
+        }
+    };
+    let Some(rule) = safety_rule else { return Ok(None); };
+    let reason = rule.reason.clone().unwrap_or_else(|| format!("Safety rule: {}", rule.name));
+    match &rule.action {
+        crate::api::server_center::SafetyAction::Flag => Ok(Some(rule)),
+        crate::api::server_center::SafetyAction::Delete => {
+            Err(("safety_rule", format!("Message blocked by server safety rule: {}", rule.name)))
+        }
+        crate::api::server_center::SafetyAction::Warn => Err(("safety_warning", reason)),
+        crate::api::server_center::SafetyAction::Timeout => {
+            let minutes = rule.timeout_minutes.unwrap_or(10).max(1) as i64;
+            let expires_at = (chrono::Utc::now().timestamp() as u64).saturating_add((minutes as u64).saturating_mul(60));
+            match blacklist.restrict_channel(channel_id, user_id_num, &reason, Some(expires_at)).await {
+                Ok(()) => Err(("safety_timeout", format!("Timed out for {minutes} minute(s): {reason}"))),
+                Err(error) => {
+                    warn!("[safety] timeout rule '{}' failed to mute user {}: {}", rule.name, user_id_num, error);
+                    Err(("safety_rule_failed", "A server safety rule matched, but its action could not be completed.".into()))
+                }
+            }
+        }
+        crate::api::server_center::SafetyAction::Ban => {
+            match blacklist.restrict_channel(channel_id, user_id_num, &reason, None).await {
+                Ok(()) => {
+                    evict_channel_user(io, &state.app, channel_id, user_id_num).await;
+                    Err(("safety_ban", format!("Banned from this channel: {reason}")))
+                }
+                Err(error) => {
+                    warn!("[safety] ban rule '{}' failed to ban user {}: {}", rule.name, user_id_num, error);
+                    Err(("safety_rule_failed", "A server safety rule matched, but its action could not be completed.".into()))
+                }
+            }
+        }
+    }
+}
+
 #[allow(dead_code)]
 async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo) {
     let client_message_id = cmd.get("clientMessageId").and_then(Value::as_str).map(String::from);
@@ -113,50 +164,9 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
     let mut safety_flag = None;
     if !e2ee && !state.app.is_owner(user_id_num).await {
         let is_private_conversation = matches!(channel_kind.as_deref(), Some("dm" | "group"));
-        let safety_rule = match crate::api::server_center::evaluate_safety_rules(
-            &state.app.config.data_dir, &text, is_private_conversation,
-        ) {
-            Ok(rule) => rule,
-            Err(error) => {
-                warn!("[safety] policy unreadable; refused message: {error}");
-                fail("safety_unavailable", "rejected", "Server safety policy could not be checked.");
-                return;
-            }
-        };
-        if let Some(rule) = safety_rule {
-            let reason = rule.reason.clone().unwrap_or_else(|| format!("Safety rule: {}", rule.name));
-            match &rule.action {
-                crate::api::server_center::SafetyAction::Flag => {
-                    safety_flag = Some(rule.clone());
-                }
-                crate::api::server_center::SafetyAction::Delete => {
-                    fail("safety_rule", "rejected", &format!("Message blocked by server safety rule: {}", rule.name));
-                    return;
-                }
-                crate::api::server_center::SafetyAction::Warn => { fail("safety_warning", "rejected", &reason); return; }
-                crate::api::server_center::SafetyAction::Timeout => {
-                    let minutes = rule.timeout_minutes.unwrap_or(10).max(1) as i64;
-                    let expires_at = (chrono::Utc::now().timestamp() as u64).saturating_add((minutes as u64).saturating_mul(60));
-                    match blacklist.restrict_channel(&channel_id, user_id_num, &reason, Some(expires_at)).await {
-                        Ok(()) => fail("safety_timeout", "rejected", &format!("Timed out for {minutes} minute(s): {reason}")),
-                        Err(error) => {
-                            warn!("[safety] timeout rule '{}' failed to mute user {}: {}", rule.name, user_id_num, error);
-                            fail("safety_rule_failed", "rejected", "A server safety rule matched, but its action could not be completed.");
-                        }
-                    }
-                    return;
-                }
-                crate::api::server_center::SafetyAction::Ban => {
-                    match blacklist.restrict_channel(&channel_id, user_id_num, &reason, None).await {
-                        Ok(()) => { evict_channel_user(&io, &state.app, &channel_id, user_id_num).await; fail("safety_ban", "rejected", &format!("Banned from this channel: {reason}")); },
-                        Err(error) => {
-                            warn!("[safety] ban rule '{}' failed to ban user {}: {}", rule.name, user_id_num, error);
-                            fail("safety_rule_failed", "rejected", "A server safety rule matched, but its action could not be completed.");
-                        }
-                    }
-                    return;
-                }
-            }
+        match apply_safety_rules(&state, &io, &blacklist, &channel_id, user_id_num, &text, is_private_conversation).await {
+            Ok(rule) => safety_flag = rule,
+            Err((code, error)) => { fail(code, "rejected", &error); return; }
         }
     }
 

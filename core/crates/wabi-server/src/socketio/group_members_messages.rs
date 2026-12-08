@@ -54,10 +54,15 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
         return;
     }
     let my_user_id = identity.user_id;
-    if let Err(error) = crate::channel_access::require_participation(&state.app, my_user_id, &channel_id).await {
-        let _ = socket.emit("edit-error", &json!({ "messageId": message_id, "error": error.to_string() }));
-        return;
-    }
+    let channel = match crate::channel_access::require_participation(&state.app, my_user_id, &channel_id).await {
+        Ok(channel) => channel,
+        Err(error) => {
+            let _ = socket.emit("edit-error", &json!({ "messageId": message_id, "error": error.to_string() }));
+            return;
+        }
+    };
+    // Staff rank gives no edit power inside a DM or group, as with delete.
+    let is_private_conversation = crate::channel_access::is_conversation(channel.channel_kind);
 
     // Keep edits ordered with encryption mode changes just like new sends.
     let encryption_policy_guard = state.app.retention_policy_lock.lock().await;
@@ -72,8 +77,21 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
             return;
         }
     };
+    // A channel mute stops edits as it stops new sends.
+    match state.app.wdb.is_user_muted(&channel_id, my_user_id as u64).await {
+        Ok(false) => {}
+        Ok(true) => {
+            let _ = socket.emit("edit-error", &json!({ "messageId": message_id, "code": "muted", "error": "You are muted in this channel." }));
+            return;
+        }
+        Err(error) => {
+            warn!("[sio] could not check edit mute: {error}");
+            let _ = socket.emit("edit-error", &json!({ "messageId": message_id, "code": "authorization_unavailable", "error": "Channel permissions could not be checked. The message was not changed." }));
+            return;
+        }
+    }
 
-    let is_admin = my_user_id > 0 && state.app.is_admin(my_user_id).await;
+    let is_admin = my_user_id > 0 && !is_private_conversation && state.app.is_admin(my_user_id).await;
     let mut owns_message = false;
 
     // Session cache identity check covers live messages. Authorship is the
@@ -111,6 +129,22 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
         return;
     }
 
+    // The author's new plaintext meets the same safety rules as a new send.
+    let mut safety_flag = None;
+    if !e2ee && owns_message && !state.app.is_owner(my_user_id).await {
+        let Some(blacklist) = state.app.get_blacklist().await else {
+            let _ = socket.emit("edit-error", &json!({ "messageId": message_id, "code": "authorization_unavailable", "error": "Channel restrictions could not be checked." }));
+            return;
+        };
+        match apply_safety_rules(&state, &io, &blacklist, &channel_id, my_user_id, &new_text, is_private_conversation).await {
+            Ok(rule) => safety_flag = rule,
+            Err((code, error)) => {
+                let _ = socket.emit("edit-error", &json!({ "messageId": message_id, "code": code, "error": error }));
+                return;
+            }
+        }
+    }
+
     let mut found_in_session = false;
     {
         let mut session = state.app.session_messages.write().await;
@@ -140,6 +174,13 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
     }
 
     drop(encryption_policy_guard);
+    if let Some(rule) = safety_flag {
+        if let Err(error) = crate::api::server_center::record_safety_flag(&state.app, &channel_id, &message_id, my_user_id, &identity.username, &rule).await {
+            warn!("[safety] message {} edited but flag case could not be recorded: {}", message_id, error);
+            let _ = socket.emit("edit-error", &json!({ "messageId": message_id, "code": "safety_flag_unconfirmed", "error": format!("Message {message_id} may be changed, but its safety flag could not be recorded. Check history before retrying.") }));
+            return;
+        }
+    }
     let _ = io.to(channel_id.clone()).emit(
         "message-edited",
         &json!({ "channelId": channel_id, "messageId": message_id, "newText": new_text, "encrypted": e2ee }),
