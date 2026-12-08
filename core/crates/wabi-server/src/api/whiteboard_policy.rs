@@ -127,6 +127,8 @@ pub(crate) async fn can_draw(state: &AppState, user_id: i64, document: &Value) -
         return false;
     };
     if policy["drawRole"] == "custom" {
+        // A bot holds no custom draw role, whatever role is stored for it.
+        let is_bot = user_id > 0 && state.is_bot_user(user_id as u64).await;
         let current_role = if state.is_admin(user_id).await {
             Some("admin".to_string())
         } else {
@@ -135,6 +137,7 @@ pub(crate) async fn can_draw(state: &AppState, user_id: i64, document: &Value) -
                 .get_user_role("default-workspace", user_id as u64)
                 .await
             {
+                Ok(Some(_)) if is_bot => None,
                 Ok(Some(role)) => Some(normalize_role_id(&role)),
                 Ok(None) => match state.wdb.get_user(user_id as u64).await {
                     Ok(Some(user))

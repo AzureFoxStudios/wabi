@@ -520,7 +520,7 @@ pub async fn ensure_hermes_bot(state: &AppState) -> Result<String> {
 /// Every check a bot post must pass before it is stored: channel access,
 /// moderation, encryption, retention mode, and the trigger rule.
 async fn authorize_bot_post(state: &AppState, auth: &AuthUser, req: &BotSendMessageRequest) -> Result<()> {
-    crate::channel_access::require_participation(state, auth.user_id, &req.channel_id).await?;
+    let channel = crate::channel_access::require_participation(state, auth.user_id, &req.channel_id).await?;
     let blacklist = state
         .get_blacklist()
         .await
@@ -546,15 +546,23 @@ async fn authorize_bot_post(state: &AppState, auth: &AuthUser, req: &BotSendMess
             "Bot sends are unavailable in Live rooms because this endpoint stores messages".into(),
         ));
     }
-    require_trigger(state, auth.user_id as u64, &req.channel_id, req.reply_to.as_deref()).await
+    require_trigger(state, auth.user_id as u64, &req.channel_id, channel.channel_kind, req.reply_to.as_deref()).await
 }
 
 /// A bot may post only in reply to a recent message from a person, in the
 /// same channel, that @-mentions the bot, unless the owner allowed
 /// unprompted posts for this bot in this channel. Text the bot read in one
 /// channel therefore cannot make it post anywhere a person did not call it.
-async fn require_trigger(state: &AppState, bot_user_id: u64, channel_id: &str, reply_to: Option<&str>) -> Result<()> {
-    if state.bot_policy.allows_unprompted(bot_user_id, channel_id).await {
+/// A DM or group never takes the exception, even one stored before the
+/// route refused it there.
+async fn require_trigger(
+    state: &AppState,
+    bot_user_id: u64,
+    channel_id: &str,
+    kind: wabidb::domain::ChannelKind,
+    reply_to: Option<&str>,
+) -> Result<()> {
+    if !crate::channel_access::is_conversation(kind) && state.bot_policy.allows_unprompted(bot_user_id, channel_id).await {
         return Ok(());
     }
     let refuse = |reason: &str| Err(AppError::Forbidden(reason.into()));

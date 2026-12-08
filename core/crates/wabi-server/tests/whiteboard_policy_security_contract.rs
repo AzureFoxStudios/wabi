@@ -1241,3 +1241,62 @@ async fn custom_member_draw_role_excludes_guest_accounts() {
         seq
     );
 }
+
+#[tokio::test]
+async fn custom_draw_roles_ignore_a_staff_or_member_role_stored_for_a_bot() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = server(directory.path()).await;
+    let (member, owner, _guest) = accounts(&state).await;
+    let bot = state
+        .wdb
+        .create_user("draw-bot", None, "registered-test-hash")
+        .await
+        .unwrap();
+    let (token, _) = state.bot_registry.create(bot).await.unwrap();
+    let board = board(&state, owner, &[owner, member, bot]).await;
+    let app = app(&state);
+
+    for (stored, allowed) in [("Admin", "admin"), ("Moderator", "mod"), ("Member", "member")] {
+        set_role(&state, bot, stored).await;
+        set_role(&state, member, stored).await;
+        let mut doc = json!({"version":0,"elements":[]});
+        if let Some(current) = state.wdb.get_whiteboard_doc(&board).await.unwrap() {
+            doc = serde_json::from_str(&current).unwrap();
+        }
+        doc["policy"] = json!({"access":"open","writeAccess":"anyone",
+            "drawRole":"custom","drawRoles":[allowed]});
+        let (status, response) = put_document(&app, &state, owner, &board, doc).await;
+        assert_eq!(status, StatusCode::OK, "{response}");
+
+        // A person holding the role still draws.
+        let mut drawing = saved(&state, &board).await;
+        drawing["elements"] = json!([{"id": format!("member-{allowed}")}]);
+        let (status, response) = put_document(&app, &state, member, &board, drawing).await;
+        assert_eq!(status, StatusCode::OK, "{stored}: {response}");
+
+        // A bot holding the same stored role is refused and nothing is committed.
+        let before = saved(&state, &board).await;
+        let seq = state.wdb.engine().projection_state().applied_commit_seq();
+        let mut wipe = before.clone();
+        wipe["elements"] = json!([]);
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri(format!("/whiteboard/boards/{board}/document"))
+                    .header("authorization", format!("Bot {token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(wipe.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{stored}");
+        assert_eq!(saved(&state, &board).await, before);
+        assert_eq!(
+            state.wdb.engine().projection_state().applied_commit_seq(),
+            seq
+        );
+    }
+}

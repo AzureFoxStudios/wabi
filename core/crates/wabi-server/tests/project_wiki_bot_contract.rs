@@ -1195,6 +1195,39 @@ async fn owner_cannot_allow_unprompted_bot_posts_in_a_dm_or_group() {
     assert!(state.bot_policy.allows_unprompted(bot, &channel).await);
 }
 
+/// An unprompted exception stored for a DM or group before the route refused
+/// it is ignored when the bot posts; a person's @-mention still works.
+#[tokio::test]
+async fn stored_unprompted_exception_in_a_dm_or_group_is_not_honoured() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let owner = state.wdb.create_user("legacy-owner", None, "test-hash").await.unwrap();
+    state.wdb.claim_owner(owner).await.unwrap();
+    *state.owner_user_id.write().await = Some(owner as i64);
+    let member = state.wdb.create_user("legacy-member", None, "test-hash").await.unwrap();
+    let bot = state.wdb.create_user("legacy-bot", None, "test-hash").await.unwrap();
+    let (token, _) = state.bot_registry.create(bot).await.unwrap();
+    let bot_credential = format!("Bot {token}");
+    let member_credential = jwt(&state, member);
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    for kind in [ChannelKind::Dm, ChannelKind::GroupDm] {
+        let conversation = state.wdb.create_channel("legacy-private", kind, member, false).await.unwrap();
+        for user in [member, bot] {
+            state.wdb.add_channel_member(&conversation, user, MemberRole::Member).await.unwrap();
+        }
+        // Simulates an allow stored by a build that still accepted it.
+        state.bot_policy.set_unprompted(bot, &conversation, true).await.unwrap();
+        assert_eq!(bot_send(&app, &bot_credential, &conversation, "unprompted").await, StatusCode::FORBIDDEN, "{kind:?}");
+        let call = human_post(&app, &member_credential, &conversation, "@legacy-bot hi").await;
+        assert_eq!(bot_reply(&app, &bot_credential, &conversation, "reply", Some(&call)).await, StatusCode::OK, "{kind:?}");
+    }
+    // A stored exception in an ordinary granted channel still works.
+    let channel = state.wdb.create_channel("legacy-text", ChannelKind::Text, owner, false).await.unwrap();
+    state.wdb.add_channel_member(&channel, bot, MemberRole::Member).await.unwrap();
+    state.bot_policy.set_unprompted(bot, &channel, true).await.unwrap();
+    assert_eq!(bot_send(&app, &bot_credential, &channel, "summary").await, StatusCode::OK);
+}
+
 /// Listing a bot in admin_user_ids must not turn its token into access to
 /// every ordinary channel, or into permission to create channels.
 #[tokio::test]
