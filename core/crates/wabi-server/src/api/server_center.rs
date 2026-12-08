@@ -1429,7 +1429,7 @@ async fn apply_report_action(
     }
     if result.is_ok() && matches!(action.kind, CaseActionKind::LiftServerBan) {
         if let Some(io) = state.socket_io() {
-            let _ = io.broadcast().emit("user-unbanned", &json!({ "targetUserId": target_user_id, "unbannedByUserId": actor_user_id })).await;
+            let _ = io.broadcast().emit("user-unbanned", &json!({ "targetUserId": target_user_id })).await;
         }
     }
     if result.is_ok() && matches!(action.kind, CaseActionKind::ChannelBan) {

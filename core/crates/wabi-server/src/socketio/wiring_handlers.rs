@@ -544,7 +544,7 @@ pub async fn handle_admin_unban_user(socket: SocketRef, data: Value, state: &Sio
     }
 
     let _ = socket.emit("admin-unban-success", &json!({ "requestId": request_id, "targetUserId": target_user_id }));
-    let _ = io.broadcast().emit("user-unbanned", &json!({ "targetUserId": target_user_id, "unbannedByUserId": caller_id })).await;
+    let _ = io.broadcast().emit("user-unbanned", &json!({ "targetUserId": target_user_id })).await;
 }
 
 pub async fn handle_toggle_reception(socket: SocketRef, data: Value, state: &SioState, io: &SocketIo) {

@@ -2423,6 +2423,25 @@ async fn ban_broadcast_names_the_account_but_not_the_staff_reason_or_actor() {
     assert!(state.get_blacklist().await.unwrap().is_user_banned(member as i64).await.is_some());
     assert_public(&visitor.event("user-banned").await, member);
     assert_public(&staff.event("user-banned").await, member);
+
+    let assert_unban_public = |event: &Value, target: u64| {
+        assert_eq!(event["targetUserId"], target);
+        assert!(event.get("unbannedByUserId").is_none(), "user-unbanned names the acting staff member: {event}");
+    };
+
+    // Socket unban: the requester has its own ack, so the broadcast names no actor.
+    staff.emit("admin-unban-user", json!({"requestId": "public-unban", "targetUserId": stranger})).await;
+    staff.event("admin-unban-success").await;
+    assert_unban_public(&visitor.event("user-unbanned").await, stranger);
+    assert_unban_public(&staff.event("user-unbanned").await, stranger);
+
+    // Report case action: lift the server ban applied above.
+    let response = app.clone().oneshot(request(format!("/server-center/reports/{report_id}/action"),
+        json!({"kind": "lift_server_ban", "reason": "lift canary"}))).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(state.get_blacklist().await.unwrap().is_user_banned(member as i64).await.is_none());
+    assert_unban_public(&visitor.event("user-unbanned").await, member);
+    assert_unban_public(&staff.event("user-unbanned").await, member);
 }
 
 async fn put_voice_policy(state: &Arc<AppState>, app: &Router, owner: u64, channel: &str, settings: Value) {
