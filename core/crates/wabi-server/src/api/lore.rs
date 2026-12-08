@@ -1095,6 +1095,17 @@ async fn promote_from_message(
     if filename.is_empty() || filename.contains("..") {
         return Err(AppError::BadRequest("Invalid attachment URL".into()));
     }
+    // Revocation keeps the bytes on disk and only denies serving them; promote
+    // honours the same denial `/uploads/{filename}` applies first.
+    if filename.contains('/')
+        || filename.contains('\\')
+        || state.upload_registry.is_revoked(&filename).await
+    {
+        return Err(AppError::NotFound(format!(
+            "Attachment {} is no longer available",
+            attachment.file_url
+        )));
+    }
     let uploads_dir = std::path::PathBuf::from(&state.config.uploads_dir);
     let local_path = uploads_dir.join(&filename);
     if !local_path.exists() {
