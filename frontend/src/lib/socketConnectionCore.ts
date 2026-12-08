@@ -150,7 +150,7 @@ import {
 	_mergeCurrentUserProfile
 } from './presenceStore';
 import { _setTypingUsers, _clearTypingUsers } from './typingStore';
-import { restorePresence } from './presenceControl';
+import { getStoredPresence, restorePresence } from './presenceControl';
 import { incomingCall, outgoingCall, activeCallSessionId } from './callingStateStores';
 import { parseDirectRoutePlan, parseDirectRoutes, planWithinOffer } from './callRouteHandshake';
 
@@ -479,7 +479,8 @@ export class SocketManager {
 			withCredentials: true,
 			auth: {
 				token: token || undefined,
-				sessionId: !token ? sessionId || undefined : undefined
+				sessionId: !token ? sessionId || undefined : undefined,
+				presence: getStoredPresence()
 			},
 			forceNew: true
 		});
@@ -1315,9 +1316,10 @@ export class SocketManager {
 			});
 		});
 
-		// Self-selected presence broadcasts (namespace-wide, already masked:
-		// invisible arrives as "offline"). Match by dbUserId when present —
-		// the sender's socket id differs from roster ids.
+		// Self-selected presence: changes among visible states, plus this
+		// account's own masked state (invisible arrives as "offline"). Match
+		// by dbUserId when present — the sender's socket id differs from
+		// roster ids.
 		on('presence-changed', (payload: { id?: string; dbUserId?: number; status?: string }) => {
 			if (!payload?.status) return;
 			const matches = (u: { id: string; dbUserId?: number | null }): boolean =>

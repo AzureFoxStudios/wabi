@@ -213,6 +213,12 @@ pub async fn disconnect_revoked_sockets(
 #[allow(dead_code)]
 pub(crate) struct AuthToken(pub String);
 
+/// Presence the client asked to start with in its handshake auth. Used only
+/// when no other socket of the account is live, so a first Invisible socket
+/// is never announced. Kept in memory with the socket, never persisted.
+#[derive(Clone, Copy)]
+pub(crate) struct HandshakePresence(pub UserPresence);
+
 /// Keep denial publication serialized with namespace insertion. Otherwise a
 /// revocation between middleware authorization and insertion can miss an idle
 /// newly connected socket. Released after connection handlers are installed.
@@ -249,6 +255,9 @@ async fn authorize_socket_identity(
     }
     socket.extensions.insert(identity);
     socket.extensions.insert(AuthToken(token));
+    if let Some(presence) = auth.get("presence").and_then(Value::as_str) {
+        socket.extensions.insert(HandshakePresence(UserPresence::parse(presence)));
+    }
     socket.extensions.insert(SioAdmissionGuard { _revocations: Arc::new(revocations) });
     Ok(())
 }

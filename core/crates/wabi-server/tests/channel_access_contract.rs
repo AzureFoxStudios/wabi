@@ -1419,6 +1419,121 @@ async fn invisible_account_is_absent_from_other_rosters_but_sees_itself() {
 }
 
 #[tokio::test]
+async fn invisible_first_socket_and_presence_switches_look_like_absence_join_and_leave() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (observer_id, hidden_id, stranger_id) = users(&state).await;
+    let app = create_api_router(state.clone())
+        .with_state(state.clone())
+        .layer(wabi_server::socketio::create_socket_layer(state.clone()));
+    let mut observer = SocketClient::connect(&app, &jwt(&state, observer_id)).await;
+    let stranger = SocketClient::connect(&app, &jwt(&state, stranger_id)).await;
+
+    // Drain observer events until the stranger's visible presence change
+    // arrives; every event about the hidden account seen on the way is kept.
+    async fn hidden_events_until_marker(
+        observer: &mut SocketClient,
+        hidden_id: u64,
+        stranger_id: u64,
+        marker: &str,
+    ) -> Vec<Value> {
+        let mut about_hidden = Vec::new();
+        loop {
+            let changed = observer.event("presence-changed").await;
+            if changed["dbUserId"] == json!(hidden_id) {
+                about_hidden.push(json!(["presence-changed", changed]));
+            } else if changed["dbUserId"] == json!(stranger_id) && changed["status"] == marker {
+                break;
+            }
+        }
+        about_hidden.extend(
+            observer
+                .events
+                .drain(..)
+                .filter(|e| e[1]["dbUserId"] == json!(hidden_id) || e[1]["id"] == json!(format!("user-{hidden_id}"))),
+        );
+        about_hidden
+    }
+
+    async fn own_presence(client: &mut SocketClient, id: u64) -> Value {
+        loop {
+            let changed = client.event("presence-changed").await;
+            if changed["dbUserId"] == json!(id) {
+                return changed;
+            }
+        }
+    }
+
+    // The first socket of an Invisible account carries its presence in the
+    // handshake, so it is never announced, even before restorePresence runs.
+    let mut hidden = SocketClient::handshake_auth(
+        &app,
+        json!({"token": jwt(&state, hidden_id), "presence": "invisible"}),
+    )
+    .await;
+    hidden.emit("join", json!("hidden")).await;
+    let own = hidden.event("init").await;
+    let me = own["users"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|u| u["dbUserId"] == json!(hidden_id))
+        .cloned()
+        .expect("the Invisible account's own tab must see itself");
+    assert_eq!(me["status"], "offline");
+    let mut roster_probe = SocketClient::handshake(&app, &jwt(&state, observer_id)).await;
+    roster_probe.emit("join", json!("observer")).await;
+    let init = roster_probe.event("init").await;
+    assert!(
+        init["users"].as_array().unwrap().iter().all(|u| u["dbUserId"] != json!(hidden_id)),
+        "a first socket joining Invisible must not appear in another roster: {}",
+        init["users"]
+    );
+    // restorePresence re-asserts the stored choice after init.
+    hidden.emit("set-presence", json!({"presence":"invisible"})).await;
+    assert_eq!(hidden.event("presence-changed").await["status"], "offline");
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    stranger.emit("set-presence", json!({"presence":"away"})).await;
+    let leaked = hidden_events_until_marker(&mut observer, hidden_id, stranger_id, "away").await;
+    assert!(
+        leaked.is_empty(),
+        "an Invisible first socket and its re-asserted choice must reveal nothing: {leaked:?}"
+    );
+
+    // Leaving Invisible looks like an arrival to others.
+    hidden.emit("set-presence", json!({"presence":"active"})).await;
+    let mine = own_presence(&mut hidden, hidden_id).await;
+    assert_eq!(mine["status"], "active");
+    loop {
+        let joined = observer.event("user-joined").await;
+        if joined["dbUserId"] == json!(hidden_id) {
+            assert_eq!(joined["status"], "active");
+            break;
+        }
+    }
+    observer.events.clear();
+
+    // Going Invisible looks exactly like a real last-socket leave to others,
+    // while the account's own sockets learn the masked state.
+    hidden.emit("set-presence", json!({"presence":"invisible"})).await;
+    let mine = own_presence(&mut hidden, hidden_id).await;
+    assert_eq!(mine["status"], "offline");
+    assert_eq!(mine["statusMessage"], Value::Null);
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    stranger.emit("set-presence", json!({"presence":"busy"})).await;
+    let seen = hidden_events_until_marker(&mut observer, hidden_id, stranger_id, "busy").await;
+    assert_eq!(
+        seen,
+        vec![json!(["user-left", {
+            "id": format!("user-{hidden_id}"),
+            "dbUserId": hidden_id,
+            "username": me["username"],
+        }])],
+        "going Invisible must send others only the payload a real leave sends"
+    );
+}
+
+#[tokio::test]
 async fn direct_call_route_handshake_carries_only_known_routes_between_the_two_callers() {
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
@@ -1766,6 +1881,9 @@ impl SocketClient {
         client
     }
     async fn handshake(app: &Router, token: &str) -> Self {
+        Self::handshake_auth(app, json!({"token":token})).await
+    }
+    async fn handshake_auth(app: &Router, auth: Value) -> Self {
         let open = Self::transport(
             app,
             Method::GET,
@@ -1784,7 +1902,7 @@ impl SocketClient {
             app,
             Method::POST,
             &client.path(),
-            format!("40{}", json!({"token":token})),
+            format!("40{auth}"),
         )
         .await;
         let connected = Self::transport(app, Method::GET, &client.path(), String::new()).await;

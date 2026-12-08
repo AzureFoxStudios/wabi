@@ -47,12 +47,14 @@ async fn on_join(socket: SocketRef, username: String, state: SioState, io: Socke
 
     // Inherit presence from another live socket of the same account
     // (multi-tab): a second tab shouldn't flip Invisible back to Active.
+    // The first socket starts with the presence its handshake carried.
     let inherited_presence = {
         let connected = state.connected_users.read().await;
         connected
             .values()
             .find(|u| u.db_user_id == Some(user_id_num))
             .map(|u| u.presence)
+            .or_else(|| socket.extensions.get::<HandshakePresence>().map(|p| p.0))
             .unwrap_or(UserPresence::Active)
     };
 
@@ -445,9 +447,11 @@ async fn on_update_profile(socket: SocketRef, data: Value, state: SioState, io: 
     let _ = socket.broadcast().emit("user-updated", &view).await;
 }
 
-/// Handle `set-presence`: update this socket's self-selected presence
-/// (active/away/busy/invisible) and broadcast the masked view. Invisible is
-/// emitted as "offline" so no observer can distinguish it from a real leave.
+/// Handle `set-presence`: update this account's self-selected presence
+/// (active/away/busy/invisible). The account's own sockets get the masked
+/// view (Invisible reads as "offline"). Other sockets see going Invisible as
+/// the `user-left` a real last-socket disconnect sends, and leaving it as
+/// `user-joined`; only changes among visible states are `presence-changed`.
 async fn on_set_presence(socket: SocketRef, data: Value, state: SioState, io: SocketIo) {
     let Some(identity) = resolve_identity(&socket, &state).await else {
         let _ = socket.emit("presence-rejected", &json!({ "reason": "authentication required" }));
@@ -468,20 +472,25 @@ async fn on_set_presence(socket: SocketRef, data: Value, state: SioState, io: So
 
     let stable_id = format!("user-{}", user_id);
 
-    // Update every live socket of this account (multi-tab consistency).
-    {
+    // Update every live socket of this account (multi-tab consistency),
+    // remembering what others were last told about it.
+    let (previous, joined) = {
         let mut connected = state.connected_users.write().await;
+        let mut previous = None;
+        let mut joined = None;
         for u in connected.values_mut() {
             if u.db_user_id == Some(user_id) {
+                previous.get_or_insert(u.presence);
                 u.presence = presence;
+                joined.get_or_insert_with(|| u.clone());
             }
         }
-    }
+        (previous, joined)
+    };
 
-    // Masked view: invisible → "offline". Broadcast namespace-wide
-    // (includes the emitter's own sockets).
+    // Masked view: invisible → "offline", sent to the account's own sockets.
     let mut view = json!({
-        "id": stable_id,
+        "id": stable_id.clone(),
         "username": identity.username,
         "status": if presence == UserPresence::Invisible { "offline" } else { presence.as_str() },
         "dbUserId": user_id,
@@ -489,7 +498,35 @@ async fn on_set_presence(socket: SocketRef, data: Value, state: SioState, io: So
     if presence == UserPresence::Invisible {
         view["statusMessage"] = Value::Null;
     }
-    let _ = io.emit("presence-changed", &view).await;
+    let _ = io.to(stable_id.clone()).emit("presence-changed", &view).await;
+
+    // An account with no joined socket was never announced to others.
+    let (Some(previous), Some(user)) = (previous, joined) else { return };
+    let was_visible = previous != UserPresence::Invisible;
+    match (was_visible, presence != UserPresence::Invisible) {
+        (true, false) => {
+            let _ = io
+                .except(stable_id)
+                .emit(
+                    "user-left",
+                    &json!({
+                        "id":       user.stable_id,
+                        "dbUserId": user.db_user_id,
+                        "username": user.username,
+                    }),
+                )
+                .await;
+        }
+        (false, true) => {
+            let owner_id = *state.app.owner_user_id.read().await;
+            let user_view = connected_user_to_view(&user, owner_id, &state).await;
+            let _ = io.except(stable_id).emit("user-joined", &user_view).await;
+        }
+        (true, true) => {
+            let _ = io.except(stable_id).emit("presence-changed", &view).await;
+        }
+        (false, false) => {}
+    }
 }
 
 #[allow(dead_code)]
