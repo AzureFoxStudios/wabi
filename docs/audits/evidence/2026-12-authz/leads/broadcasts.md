@@ -1,0 +1,7 @@
+LEAD GROUP broadcasts
+
+=== L01: call-recording presence is broadcast to every socket ===
+`call-recording-set-active` accepts scope "direct" with no call check and an empty channel_ids list (core/crates/wabi-server/src/socketio/media_reactions_signaling.rs:~700). On disconnect `recording_presence_departure_rooms` returns an empty list (~791-815) and core/crates/wabi-server/src/socketio/presence.rs:~510-518 emits `call-recording-presence-changed` with io.to(<empty Vec>), which socketioxide treats as the whole namespace. Check the set-active path too. Who can trigger it (guest?), what the payload carries, who receives it.
+
+=== L04: per-channel and per-user data sent on global emits ===
+Global emits (io.emit / broadcast) carry scoped data: voice rosters with socketId and username (core/crates/wabi-server/src/socketio/voice_channels.rs:~143-165,296-304; voice_moderation.rs:~16,70-80; breakout_ops.rs:~579-583) reach sockets that cannot open a role-gated or channel-banned voice channel; the `init` payload gives every socket the full member roster and all voice rosters (presence.rs:~80-83,140-152); `user-banned` carries the ban reason to everyone (wiring_handlers.rs:~497); `lore-roles-updated` broadcasts a role snapshot although listing is admin-only (~185-201). A comment at call_security.rs:~299-301 calls voice rosters a 'globally visible voice-roster API' — decide per item whether it is deliberate, and whether role-gated rooms were meant to be covered by that.

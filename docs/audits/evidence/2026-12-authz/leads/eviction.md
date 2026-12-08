@@ -1,0 +1,4 @@
+LEAD GROUP eviction
+
+=== L22: losing access does not always remove the socket from the room ===
+Eviction helpers (core/crates/wabi-server/src/socketio/shared.rs:~49-117: evict_channel_user, evict_channel_disallowed, revoke_group_devices, evict_server_user, disconnect_revoked_sockets) are called from some paths only. Enumerate every path that ends someone's access to a channel — REST leave/kick/ban, channel delete, role removal, raising a channel's role gate or community role in server_center, group removal, DM delete, channel ban, timeout — and check each one evicts the affected sockets from the `<channelId>` room. Also: the helpers never leave `game:<channelId>` or `wb:<boardId>` rooms and do not touch the in-memory voice roster. Report each path where a removed person's still-connected socket keeps receiving that channel's messages or events, with the event names they would still get.

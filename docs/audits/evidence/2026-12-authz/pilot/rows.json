@@ -1,0 +1,124 @@
+{
+ "albums": {
+  "rows": [
+   {
+    "entry": "GET /api/albums/",
+    "handler": "list_albums",
+    "file_line": "/home/user/wabi/core/crates/wabi-server/src/api/albums.rs:156",
+    "principals": "Any account (guests, owner-granted bots included) that is a member of the scope channel; admins on ordinary channels only. Lore tokens and anonymous get 401.",
+    "resource": "Reads the albums of one channel/DM scope, each with item count and up to 4 preview items.",
+    "id_source": "query: scopeType + scopeId",
+    "guard": "AuthUser; membership_gate read + admit_current (albums.rs:161-162); require_scope -> channel_access::require_access on the queried scopeId (albums.rs:163, 70-76; channel_access.rs:159-189).",
+    "verdict": "SUFFICIENT",
+    "denial_test": "tests/channel_access_contract.rs::album_ids_resolve_to_their_persisted_channel_before_access",
+    "notes": "No router layer; nested unconditionally (routes.rs:61, api/mod.rs:5). scopeType is caller-chosen but only selects a key prefix under an already-authorized scopeId; persisted channel kind decides privacy. Length-prefixed prefix scan, no cross-scope bleed. Also covered by resource_ownership_contract::pending_private_content_readers_recheck_after_membership_removal."
+   },
+   {
+    "entry": "POST /api/albums/",
+    "handler": "create_album",
+    "file_line": "/home/user/wabi/core/crates/wabi-server/src/api/albums.rs:179",
+    "principals": "Any account (guests, granted bots included) that is a participating member of the scope channel; admins on ordinary channels.",
+    "resource": "Creates an album record under (scopeType, scopeId); owner_user_id is the caller.",
+    "id_source": "body: scopeType, scopeId, name; owner from caller identity",
+    "guard": "admit_mutation (albums.rs:184); require_scope -> require_access (188); require_participation on the same scopeId (189; channel_access.rs:252-266); e2ee::admit_album_write (191; e2ee.rs:735-766).",
+    "verdict": "SUFFICIENT",
+    "denial_test": "tests/channel_access_contract.rs::album_ids_resolve_to_their_persisted_channel_before_access",
+    "notes": "Owner is auth.user_id (albums.rs:198), never from the body. Body scopeType is stored but carries no authority. Removal/revocation during body covered by resource_ownership_contract::removal_during_streamed_body_denies_all_workspace_mutations and ::revoked_credential_during_body_cannot_publish_even_while_member. Bots: grant-bounded by design (docs/SECURITY-MODEL.md:209-210)."
+   },
+   {
+    "entry": "GET /api/albums/{id}",
+    "handler": "get_album",
+    "file_line": "/home/user/wabi/core/crates/wabi-server/src/api/albums.rs:213",
+    "principals": "Any account that currently has read access to the album's persisted channel (member; admin on ordinary channels).",
+    "resource": "Reads one album's metadata plus up to 4 preview items.",
+    "id_source": "path: album id (globally sequence-assigned alb_<seq>)",
+    "guard": "membership_gate read + admit_current (albums.rs:218-219); authorized_album resolves the persisted scope by id, drops deleted, then require_access on album.scope_id (albums.rs:220, 79-90).",
+    "verdict": "SUFFICIENT",
+    "denial_test": "tests/channel_access_contract.rs::album_ids_resolve_to_their_persisted_channel_before_access",
+    "notes": "Parent is derived from the stored record, not the request. 404 for unknown/deleted id vs 403 for an existing album in an inaccessible channel is an existence oracle over sequential ids; the 403 is pinned by the test (lines 712-754)."
+   },
+   {
+    "entry": "DELETE /api/albums/{id}",
+    "handler": "delete_album",
+    "file_line": "/home/user/wabi/core/crates/wabi-server/src/api/albums.rs:227",
+    "principals": "Album owner with read access to its channel; plus any Admin/Moderator-role account with read access, including inside a Dm/GroupDm they belong to, and a bot holding a Moderator role.",
+    "resource": "Soft-deletes the album (its items become unreachable).",
+    "id_source": "path: album id; scope from the stored album",
+    "guard": "admit_mutation (albums.rs:232); authorized_album -> require_access only (236); owner_user_id == caller OR is_admin OR has_role(Moderator) (237-244).",
+    "verdict": "INSUFFICIENT",
+    "denial_test": "tests/channel_access_contract.rs::authorized_album_lifecycle_is_truthful_and_cannot_change_a_different_parent",
+    "notes": "Peer member 403 and DM outsider/owner 403 are tested. Gaps: staff branch has no is_conversation / is_guest / is_bot exclusion (siblings forum.rs:24-27, gallery.rs:22-25 have them); never calls require_participation, so timeout and rules-ack are skipped. No denial test for either gap."
+   },
+   {
+    "entry": "GET /api/albums/{id}/items",
+    "handler": "list_items",
+    "file_line": "/home/user/wabi/core/crates/wabi-server/src/api/albums.rs:259",
+    "principals": "Any account that currently has read access to the album's persisted channel.",
+    "resource": "Reads all items of one album (URL, name, size, mime, caption) plus uploaded_by taken from the upload registry.",
+    "id_source": "path: album id",
+    "guard": "membership_gate read + admit_current (albums.rs:264-265); authorized_album -> require_access on stored scope (266); items keyed by (album_id, item_id) (wabidb projections/album_items.rs:47-54).",
+    "verdict": "SUFFICIENT",
+    "denial_test": "tests/channel_access_contract.rs::album_ids_resolve_to_their_persisted_channel_before_access",
+    "notes": "Test also proves a removed member gets 403 (lines 771-783). uploaded_by is resolved from the item's caller-supplied URL (albums.rs:48-64), which is spoofable and an uploader-id oracle; see the attribution finding."
+   },
+   {
+    "entry": "POST /api/albums/{id}/items",
+    "handler": "add_item",
+    "file_line": "/home/user/wabi/core/crates/wabi-server/src/api/albums.rs:283",
+    "principals": "Any participating member of the album's channel (guests, granted bots included); admins on ordinary channels. Not limited to the album owner.",
+    "resource": "Adds an item (free-text URL, name, size, mime, caption) to the album.",
+    "id_source": "path: album id; body: attachmentUrl, attachmentName, caption, size, mime",
+    "guard": "admit_mutation (albums.rs:289); authorized_album (293); require_participation on album.scope_id (294); e2ee::admit_album_write (296); adapter re-resolves the live parent (adapter/mod.rs:259-274, 2383).",
+    "verdict": "SUFFICIENT",
+    "denial_test": "tests/channel_access_contract.rs::album_ids_resolve_to_their_persisted_channel_before_access",
+    "notes": "Channel access is correct; adding to another member's album is the collaborative design (docs/features/FEATURE_SPEC_MEDIA_ALBUMS.md:21). attachmentUrl is unvalidated and later drives uploaded_by attribution (finding). Deleted album gives 404 (lifecycle test lines 920-931). body messageId is ignored."
+   },
+   {
+    "entry": "PUT /api/albums/{id}/items/reorder",
+    "handler": "reorder_items",
+    "file_line": "/home/user/wabi/core/crates/wabi-server/src/api/albums.rs:353",
+    "principals": "Any account with read access to the album's channel reaches the stub; everyone else gets 401/403/404.",
+    "resource": "Nothing: returns 501 NOT_IMPLEMENTED, no store call.",
+    "id_source": "path: album id; body itemIds (discarded)",
+    "guard": "AuthUser; authorized_album -> require_access on stored scope (albums.rs:359).",
+    "verdict": "SUFFICIENT",
+    "denial_test": "tests/channel_access_contract.rs::album_ids_resolve_to_their_persisted_channel_before_access",
+    "notes": "No mutation, so the missing admit_current / membership gate / require_participation is harmless today. When implemented it needs admit_mutation, require_participation and an owner-or-moderator check (spec says owner/mod scoped, FEATURE_SPEC_MEDIA_ALBUMS.md:128). 501 asserted at channel_access_contract.rs:883-895."
+   },
+   {
+    "entry": "DELETE /api/albums/{id}/items/{item_id}",
+    "handler": "delete_item",
+    "file_line": "/home/user/wabi/core/crates/wabi-server/src/api/albums.rs:323",
+    "principals": "Any participating member of the album's channel (guest who self-joined an ungated ordinary channel, granted bot, any DM/group member), regardless of who owns the album or added the item.",
+    "resource": "Soft-deletes one album item.",
+    "id_source": "path: album id + item id",
+    "guard": "admit_mutation (albums.rs:328); authorized_album (332); require_participation on album.scope_id (333); item must exist in this album (335-343). No owner/uploader/staff comparison.",
+    "verdict": "INSUFFICIENT",
+    "denial_test": "tests/channel_access_contract.rs::album_ids_resolve_to_their_persisted_channel_before_access",
+    "notes": "Tests cover outsiders (401/403) and an item id from another album (404, lifecycle test lines 870-882). None covers a fellow member deleting someone else's item, which returns 204. Client gates this in UI only (MediaAlbumsTabImpl.svelte:247-252)."
+   },
+   {
+    "entry": "PUT /api/albums/{id}/featured",
+    "handler": "set_featured",
+    "file_line": "/home/user/wabi/core/crates/wabi-server/src/api/albums.rs:366",
+    "principals": "Any account with read access to the album's channel reaches the stub; everyone else gets 401/403/404.",
+    "resource": "Nothing: returns 501 NOT_IMPLEMENTED, no store call.",
+    "id_source": "path: album id; body featured (discarded)",
+    "guard": "AuthUser; authorized_album -> require_access on stored scope (albums.rs:372).",
+    "verdict": "SUFFICIENT",
+    "denial_test": "tests/channel_access_contract.rs::album_ids_resolve_to_their_persisted_channel_before_access",
+    "notes": "No mutation today. When persisted it needs admit_mutation, require_participation and the owner-or-moderator rule the client already assumes (canFeatureAlbum, MediaAlbumsTabImpl.svelte:240-245), with conversations excluded from the staff branch."
+   }
+  ],
+  "other_observations": [
+   "add_item stores attachmentUrl, attachmentName, mime and caption verbatim with no scheme, host or length validation (albums.rs:299-307); external tracker or javascript:/data: URLs reach every viewer's client. XSS / client-side fetch class, out of scope here.",
+   "list_albums does one list_items scan per album, up to 500 albums per request (albums.rs:113-114, 170-175); delete_item and add_item also re-scan the whole album. DoS class.",
+   "Existence oracle: authorized_album returns 404 for an unknown or deleted id but 403 for a live album in a channel or DM the caller cannot open (albums.rs:79-90), and ids are sequential alb_<commit seq>. The 403 is pinned by tests/channel_access_contract.rs:712-754, so it looks deliberate.",
+   "reorder_items and set_featured skip admit_current and the membership gate (albums.rs:353-376). Harmless while they return 501; both need admit_mutation, require_participation and an owner-or-moderator check before they are implemented.",
+   "Doc drift: docs/features/FEATURE_SPEC_MEDIA_ALBUMS.md:76,123,128 and docs/features/PLUGIN_PORTING_MASTER_PLAN.md:221 describe ownership/moderator guards on item delete and server-persisted reorder/featured; the Rust handlers implement none of that.",
+   "Bots: an owner-granted bot (or one that people added to a DM/group) can create albums and add or delete items with no trigger rule and no bot audit line; consistent with 'other workspace writes are bounded by channel grants only' (docs/SECURITY-MODEL.md:209-210).",
+   "delete_album soft-deletes only the album row; its item rows stay undeleted but unreachable because authorized_album and gallery resolve_feedback_work filter deleted albums.",
+   "AddItemPayload.message_id is accepted and ignored (albums.rs:139-140); create_album stores the caller's scopeType even when it disagrees with the channel kind, which only affects which listing shows the album."
+  ]
+ }
+}
