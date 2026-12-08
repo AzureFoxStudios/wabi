@@ -112,6 +112,7 @@ async fn on_join(socket: SocketRef, username: String, state: SioState, io: Socke
             socket.join(channel.channel_id.clone());
         }
     }
+    let visible_ids: HashSet<String> = visible.iter().map(|channel| channel.channel_id.clone()).collect();
     let mut channels = Vec::with_capacity(visible.len());
     for channel in visible {
         if channel.channel_kind == wabidb::domain::ChannelKind::GroupDm {
@@ -140,12 +141,13 @@ async fn on_join(socket: SocketRef, username: String, state: SioState, io: Socke
 
     // Voice occupancy rosters, so voice chips survive a page refresh. Mirrors
     // the shape the FE reads at socketConnectionCore.ts:651 — a channel_id ->
-    // members[] map. Only channels with live participants are included.
+    // members[] map. Only channels with live participants are included, and
+    // only those this account can list (emit_voice_roster's audience rule).
     let voice_state: Value = {
         let voice = state.voice_channels.read().await;
         let mut map = serde_json::Map::new();
         for (channel_id, members) in voice.iter() {
-            if members.is_empty() {
+            if members.is_empty() || !visible_ids.contains(channel_id) {
                 continue;
             }
             let views: Vec<Value> =
@@ -618,25 +620,15 @@ async fn on_disconnect(socket: SocketRef, state: SioState, io: SocketIo) {
         }
         drop(voice);
         for (channel_id, stable_id) in &voice_lefts {
-            let _ = io
-                .emit(
-                    "voice-channel-left",
-                    &json!({
-                        "channelId": channel_id,
-                        "userId":    stable_id,
-                    }),
-                )
-                .await;
-            let _ = io
-                .emit(
-                    "voice-channel-user-left",
-                    &json!({
-                        "channelId": channel_id,
-                        "userId":    stable_id,
-                        "socketId":  socket_id,
-                    }),
-                )
-                .await;
+            emit_voice_roster(&io, &state.app, &[channel_id.as_str()], None, "voice-channel-left", &json!({
+                "channelId": channel_id,
+                "userId":    stable_id,
+            })).await;
+            emit_voice_roster(&io, &state.app, &[channel_id.as_str()], None, "voice-channel-user-left", &json!({
+                "channelId": channel_id,
+                "userId":    stable_id,
+                "socketId":  socket_id,
+            })).await;
         }
     }
 

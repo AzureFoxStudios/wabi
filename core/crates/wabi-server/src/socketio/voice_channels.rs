@@ -9,7 +9,7 @@ async fn voice_timed_out(state: &SioState, channel_id: &str, user_id: i64) -> Op
 }
 
 #[allow(dead_code)]
-async fn on_voice_channel_join(socket: SocketRef, data: Value, state: SioState, _io: SocketIo) {
+async fn on_voice_channel_join(socket: SocketRef, data: Value, state: SioState, io: SocketIo) {
     let channel_id = match data.get("channelId").and_then(|v| v.as_str()) {
         Some(id) => id.to_string(),
         None => return,
@@ -152,29 +152,17 @@ async fn on_voice_channel_join(socket: SocketRef, data: Value, state: SioState, 
     );
 
     let participant_view = voice_participant_to_view(&participant);
-    let _ = socket
-        .broadcast()
-        .emit(
-            "voice-channel-joined",
-            &json!({
-                "channelId": channel_id,
-                "user": participant_view,
-            }),
-        )
-        .await;
+    emit_voice_roster(&io, &state.app, &[channel_id.as_str()], Some(socket_id.as_str()), "voice-channel-joined", &json!({
+        "channelId": channel_id,
+        "user": participant_view,
+    })).await;
 
-    let _ = socket
-        .broadcast()
-        .emit(
-            "voice-channel-user-joined",
-            &json!({
-                "channelId": channel_id,
-                "userId": stable_id,
-                "socketId": socket_id,
-                "username": username,
-            }),
-        )
-        .await;
+    emit_voice_roster(&io, &state.app, &[channel_id.as_str()], Some(socket_id.as_str()), "voice-channel-user-joined", &json!({
+        "channelId": channel_id,
+        "userId": stable_id,
+        "socketId": socket_id,
+        "username": username,
+    })).await;
 }
 
 #[allow(dead_code)]
@@ -310,15 +298,10 @@ async fn on_voice_channel_subscribe(socket: SocketRef, data: Value, state: SioSt
         "serverMuted": server_muted,
         "serverDeafened": server_deafened,
     }));
-    let _ = io
-        .emit(
-            "voice-channel-state",
-            &json!({
-                "channelId": channel_id,
-                "members": current_members,
-            }),
-        )
-        .await;
+    emit_voice_roster(&io, &state.app, &[channel_id.as_str()], None, "voice-channel-state", &json!({
+        "channelId": channel_id,
+        "members": current_members,
+    })).await;
 }
 
 #[allow(dead_code)]
@@ -367,15 +350,10 @@ async fn on_voice_channel_unsubscribe(socket: SocketRef, data: Value, state: Sio
                 .map(|m| m.iter().map(voice_participant_to_view).collect())
                 .unwrap_or_default()
         };
-        let _ = io
-            .emit(
-                "voice-channel-state",
-                &json!({
-                    "channelId": channel_id,
-                    "members":   members,
-                }),
-            )
-            .await;
+        emit_voice_roster(&io, &state.app, &[channel_id.as_str()], None, "voice-channel-state", &json!({
+            "channelId": channel_id,
+            "members":   members,
+        })).await;
         // Round 5 hot-mic fix: a listen-only departure must also drop the
         // wabidb media room membership (guarded — a primary member sending a
         // stray unsubscribe keeps its room).
@@ -421,26 +399,16 @@ async fn on_voice_channel_leave(socket: SocketRef, data: Value, state: SioState,
     crate::api::voice_policy::remove_admission(&state.app.config.data_dir, &channel_id, &socket.id.to_string());
     crate::api::voice_self_state::remove(&channel_id, &socket.id.to_string());
 
-    let _ = io
-        .emit(
-            "voice-channel-left",
-            &json!({
-                "channelId": channel_id,
-                "userId":    stable_id,
-            }),
-        )
-        .await;
+    emit_voice_roster(&io, &state.app, &[channel_id.as_str()], None, "voice-channel-left", &json!({
+        "channelId": channel_id,
+        "userId":    stable_id,
+    })).await;
 
-    let _ = io
-        .emit(
-            "voice-channel-user-left",
-            &json!({
-                "channelId": channel_id,
-                "userId":    stable_id,
-                "socketId":  socket.id.to_string(),
-            }),
-        )
-        .await;
+    emit_voice_roster(&io, &state.app, &[channel_id.as_str()], None, "voice-channel-user-left", &json!({
+        "channelId": channel_id,
+        "userId":    stable_id,
+        "socketId":  socket.id.to_string(),
+    })).await;
 
     // Round 5 hot-mic fix: drop the wabidb media room membership once no
     // roster slot remains — room membership is the relay's only authorization.
@@ -510,18 +478,16 @@ async fn on_set_voice_transmit_mode(socket: SocketRef, data: Value, state: SioSt
         "mode": mode,
     });
     let _ = socket.emit("voice-transmit-mode-updated", &payload);
-    let _ = io.broadcast().emit("voice-transmit-mode-updated", &payload).await;
+    // No channel of its own: tell the accounts that can see one of the rooms
+    // whose roster changed (the `voice-channel-state` below carries it too).
+    let rooms: Vec<&str> = updated_channels.iter().map(|(channel_id, _)| channel_id.as_str()).collect();
+    emit_voice_roster(&io, &state.app, &rooms, None, "voice-transmit-mode-updated", &payload).await;
 
     for (channel_id, members) in updated_channels {
-        let _ = io
-            .emit(
-                "voice-channel-state",
-                &json!({
-                    "channelId": channel_id,
-                    "members": members,
-                }),
-            )
-            .await;
+        emit_voice_roster(&io, &state.app, &[channel_id.as_str()], None, "voice-channel-state", &json!({
+            "channelId": channel_id,
+            "members": members,
+        })).await;
     }
 }
 
@@ -600,15 +566,10 @@ async fn on_voice_self_state(socket: SocketRef, data: Value, state: SioState, io
     };
 
     for (channel_id, members) in updated_channels {
-        let _ = io
-            .emit(
-                "voice-channel-state",
-                &json!({
-                    "channelId": channel_id,
-                    "members": members,
-                }),
-            )
-            .await;
+        emit_voice_roster(&io, &state.app, &[channel_id.as_str()], None, "voice-channel-state", &json!({
+            "channelId": channel_id,
+            "members": members,
+        })).await;
     }
 }
 
@@ -698,25 +659,15 @@ async fn on_voice_channel_kick(socket: SocketRef, data: Value, state: SioState, 
     // Broadcast the removal like the disconnect cleanup does, then a fresh
     // roster so every client converges.
     for p in &removed {
-        let _ = io
-            .emit(
-                "voice-channel-left",
-                &json!({
-                    "channelId": channel_id,
-                    "userId":    target_user_id,
-                }),
-            )
-            .await;
-        let _ = io
-            .emit(
-                "voice-channel-user-left",
-                &json!({
-                    "channelId": channel_id,
-                    "userId":    target_user_id,
-                    "socketId":  p.socket_id,
-                }),
-            )
-            .await;
+        emit_voice_roster(&io, &state.app, &[channel_id.as_str()], None, "voice-channel-left", &json!({
+            "channelId": channel_id,
+            "userId":    target_user_id,
+        })).await;
+        emit_voice_roster(&io, &state.app, &[channel_id.as_str()], None, "voice-channel-user-left", &json!({
+            "channelId": channel_id,
+            "userId":    target_user_id,
+            "socketId":  p.socket_id,
+        })).await;
     }
 
     let members: Vec<Value> = {
@@ -726,15 +677,10 @@ async fn on_voice_channel_kick(socket: SocketRef, data: Value, state: SioState, 
             .map(|m| m.iter().map(voice_participant_to_view).collect())
             .unwrap_or_default()
     };
-    let _ = io
-        .emit(
-            "voice-channel-state",
-            &json!({
-                "channelId": channel_id,
-                "members":   members,
-            }),
-        )
-        .await;
+    emit_voice_roster(&io, &state.app, &[channel_id.as_str()], None, "voice-channel-state", &json!({
+        "channelId": channel_id,
+        "members":   members,
+    })).await;
 }
 
 // ---------------------------------------------------------------------------

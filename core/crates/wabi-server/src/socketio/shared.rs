@@ -107,6 +107,56 @@ pub async fn evict_channel_disallowed(io: &SocketIo, state: &AppState, channel_i
     }
 }
 
+/// Whether an account may see a voice room's live roster: the rule of
+/// `discoverable_channels`. Ordinary rooms stay visible to every signed-in
+/// account; a role-gated room, or one the account is channel-banned from, is not.
+async fn voice_roster_visible(
+    state: &AppState,
+    blacklist: &crate::blacklist::BlacklistManager,
+    user_id: i64,
+    channel_id: &str,
+) -> bool {
+    blacklist.is_channel_banned(channel_id, user_id).await.is_none()
+        && matches!(crate::channel_access::channel_role_allows(state, user_id, channel_id).await, Ok(true))
+}
+
+/// Send a voice roster event to each device whose account can see the roster
+/// of at least one of `channel_ids`. Fails closed when channel restrictions
+/// cannot be read.
+pub async fn emit_voice_roster(
+    io: &SocketIo,
+    state: &AppState,
+    channel_ids: &[&str],
+    skip_socket: Option<&str>,
+    event: &'static str,
+    payload: &Value,
+) {
+    let Some(blacklist) = state.get_blacklist().await else { return; };
+    let mut audience: HashMap<i64, bool> = HashMap::new();
+    for device in io.sockets() {
+        if skip_socket.is_some_and(|skip| device.id.to_string() == skip) { continue; }
+        let Some(identity) = device.extensions.get::<SioIdentity>() else { continue; };
+        let user_id = identity.user_id;
+        let visible = match audience.get(&user_id) {
+            Some(visible) => *visible,
+            None => {
+                let mut visible = false;
+                for channel_id in channel_ids {
+                    if voice_roster_visible(state, &blacklist, user_id, channel_id).await {
+                        visible = true;
+                        break;
+                    }
+                }
+                audience.insert(user_id, visible);
+                visible
+            }
+        };
+        if visible {
+            let _ = device.emit(event, payload);
+        }
+    }
+}
+
 
 pub fn evict_server_user(io: &SocketIo, user_id: i64) {
     for device in io.sockets() {

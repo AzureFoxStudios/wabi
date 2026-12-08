@@ -2778,3 +2778,82 @@ async fn timeout_stops_a_member_already_speaking_and_a_self_move_lands_as_a_list
     assert_eq!(entries[0]["isListeningOnly"], true, "{}", entries[0]);
     assert_eq!(entries[0]["transmitMode"], "listening", "{}", entries[0]);
 }
+
+#[tokio::test]
+async fn restricted_voice_rosters_reach_only_accounts_that_can_access_the_room() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let barred = state.wdb.create_user("channel-banned", None, "registered-test-hash").await.unwrap();
+    let staff_room = state.wdb.create_channel("staff voice", ChannelKind::Voice, owner, false).await.unwrap();
+    let banned_room = state.wdb.create_channel("banned voice", ChannelKind::Voice, owner, false).await.unwrap();
+    let lobby = state.wdb.create_channel("lobby voice", ChannelKind::Voice, owner, false).await.unwrap();
+    let app = app(&state);
+    let owner_token = jwt(&state, &claims(owner, false));
+    let gate = Request::put(format!("/server-center/channel-gates/{staff_room}"))
+        .header("authorization", format!("Bearer {owner_token}"))
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"minRole": "admin"}).to_string())).unwrap();
+    assert_eq!(app.clone().oneshot(gate).await.unwrap().status(), StatusCode::OK);
+    state.get_blacklist().await.unwrap()
+        .restrict_channel(&banned_room, barred as i64, "roster audience test", None).await.unwrap();
+
+    let mut speaker = SocketClient::connect(&app, &owner_token).await;
+    let mut staff_device = SocketClient::connect(&app, &owner_token).await;
+    let mut outsider = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let mut banned = SocketClient::connect(&app, &jwt(&state, &claims(barred, false))).await;
+    for channel in [&staff_room, &banned_room, &lobby] {
+        speaker.emit("voice-channel-join", json!({"channelId": channel})).await;
+        assert_eq!(speaker.event("voice-channel-admitted").await["channelId"], *channel);
+    }
+    for channel in [&staff_room, &banned_room, &lobby] {
+        speaker.emit("voice-channel-leave", json!({"channelId": channel})).await;
+    }
+    for channel in [&staff_room, &banned_room, &lobby] {
+        speaker.emit("voice-channel-join", json!({"channelId": channel})).await;
+        assert_eq!(speaker.event("voice-channel-admitted").await["channelId"], *channel);
+    }
+    drop(state.membership_gate.write().await); // join/leave callbacks and their fanout have finished
+    let carries = |client: &SocketClient, event: &str, channel: &str| client.events.iter()
+        .any(|e| e[0] == event && e[1]["channelId"] == channel);
+    for client in [&mut staff_device, &mut outsider, &mut banned] {
+        client.barrier().await;
+        // Control: an ordinary voice room's roster still reaches every signed-in socket.
+        for event in ["voice-channel-joined", "voice-channel-user-joined", "voice-channel-left", "voice-channel-user-left"] {
+            assert!(carries(client, event, &lobby), "ordinary room lost its {event}");
+        }
+    }
+    // The right principal still sees each restricted room's roster.
+    for channel in [&staff_room, &banned_room] {
+        assert!(carries(&staff_device, "voice-channel-joined", channel));
+        assert!(carries(&staff_device, "voice-channel-left", channel));
+    }
+    assert!(carries(&outsider, "voice-channel-joined", &banned_room));
+    assert!(!outsider.events.iter().any(|e| e[1]["channelId"] == staff_room),
+        "roster event for a role-gated room reached a member without the role");
+    assert!(!banned.events.iter().any(|e| e[1]["channelId"] == banned_room),
+        "roster event for a room reached an account banned from it");
+
+    // init.voiceState: a member without the role sees the banned room's roster
+    // but not the gated one; the banned account sees neither restricted room.
+    for (token, hidden, shown) in [
+        (jwt(&state, &claims(member, false)), vec![&staff_room], vec![&banned_room, &lobby]),
+        (jwt(&state, &claims(barred, false)), vec![&staff_room, &banned_room], vec![&lobby]),
+    ] {
+        let (mut late, _) = SocketClient::namespace(&app, &token).await;
+        late.emit("join", json!("late")).await;
+        let init = late.event("init").await;
+        for channel in shown {
+            assert!(init["voiceState"][channel.as_str()].is_array(), "init.voiceState lost {channel}");
+        }
+        for channel in hidden {
+            assert!(init["voiceState"][channel.as_str()].is_null(), "init.voiceState lists a room the account cannot access");
+        }
+    }
+    let (mut staff_late, _) = SocketClient::namespace(&app, &owner_token).await;
+    staff_late.emit("join", json!("late")).await;
+    let init = staff_late.event("init").await;
+    for channel in [&staff_room, &banned_room, &lobby] {
+        assert!(init["voiceState"][channel.as_str()].is_array(), "staff lost the roster of {channel}");
+    }
+}

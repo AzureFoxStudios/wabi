@@ -13,7 +13,7 @@ async fn synchronize_voice_moderation_roster(state: &SioState, io: &SocketIo, ch
         }
         members.iter().map(voice_participant_to_view).collect::<Vec<Value>>()
     };
-    let _ = io.emit("voice-channel-state", &json!({"channelId":channel_id,"members":members})).await;
+    emit_voice_roster(io, &state.app, &[channel_id], None, "voice-channel-state", &json!({"channelId":channel_id,"members":members})).await;
 }
 
 // Commit canonical WabiDB restrictions before updating local voice state and
@@ -67,17 +67,11 @@ async fn on_voice_mute(socket: SocketRef, data: Value, state: SioState, io: Sock
     }
 
     // Broadcast voice-user-muted event
-    let _ = io
-        .broadcast()
-        .emit(
-            "voice-user-muted",
-            &json!({
-                "channelId": channel_id,
-                "userId": target_stable_id,
-                "dbUserId": target_user_id,
-            }),
-        )
-        .await;
+    emit_voice_roster(&io, &state.app, &[channel_id.as_str()], None, "voice-user-muted", &json!({
+        "channelId": channel_id,
+        "userId": target_stable_id,
+        "dbUserId": target_user_id,
+    })).await;
 }
 
 #[allow(dead_code)]
@@ -119,17 +113,11 @@ async fn on_voice_unmute(socket: SocketRef, data: Value, state: SioState, io: So
 
     // Broadcast voice-user-unmuted event
     let target_stable_id = format!("user-{}", target_user_id);
-    let _ = io
-        .broadcast()
-        .emit(
-            "voice-user-unmuted",
-            &json!({
-                "channelId": channel_id,
-                "userId": target_stable_id,
-                "dbUserId": target_user_id,
-            }),
-        )
-        .await;
+    emit_voice_roster(&io, &state.app, &[channel_id.as_str()], None, "voice-user-unmuted", &json!({
+        "channelId": channel_id,
+        "userId": target_stable_id,
+        "dbUserId": target_user_id,
+    })).await;
 }
 
 #[allow(dead_code)]
@@ -181,17 +169,11 @@ async fn on_voice_deafen(socket: SocketRef, data: Value, state: SioState, io: So
     }
 
     // Broadcast voice-user-deafened event
-    let _ = io
-        .broadcast()
-        .emit(
-            "voice-user-deafened",
-            &json!({
-                "channelId": channel_id,
-                "userId": target_stable_id,
-                "dbUserId": target_user_id,
-            }),
-        )
-        .await;
+    emit_voice_roster(&io, &state.app, &[channel_id.as_str()], None, "voice-user-deafened", &json!({
+        "channelId": channel_id,
+        "userId": target_stable_id,
+        "dbUserId": target_user_id,
+    })).await;
 }
 
 #[allow(dead_code)]
@@ -244,15 +226,9 @@ async fn on_voice_undeafen(socket: SocketRef, data: Value, state: SioState, io: 
 
     // Broadcast voice-user-undeafened event
     let target_stable_id = format!("user-{}", target_user_id);
-    let _ = io
-        .broadcast()
-        .emit(
-            "voice-user-undeafened",
-            &json!({
-                "channelId": channel_id,
-                "userId": target_stable_id,
-                "dbUserId": target_user_id,
-            }),
-        )
-        .await;
+    emit_voice_roster(&io, &state.app, &[channel_id.as_str()], None, "voice-user-undeafened", &json!({
+        "channelId": channel_id,
+        "userId": target_stable_id,
+        "dbUserId": target_user_id,
+    })).await;
 }

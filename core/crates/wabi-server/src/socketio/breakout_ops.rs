@@ -116,7 +116,8 @@ async fn self_move_entry(socket: &SocketRef, state: &SioState, actor: &SocketIde
     Ok(Some(SelfMoveEntry { user_id: actor.user_id, policy, server_muted, server_deafened }))
 }
 
-/// Emit a fresh `voice-channel-state` roster for a channel to all clients.
+/// Emit a fresh `voice-channel-state` roster for a channel to the clients
+/// that can see it.
 async fn emit_voice_channel_state(state: &SioState, io: &SocketIo, channel_id: &str) {
     let members: Vec<Value> = state
         .voice_channels
@@ -125,12 +126,7 @@ async fn emit_voice_channel_state(state: &SioState, io: &SocketIo, channel_id: &
         .get(channel_id)
         .map(|m| m.iter().map(voice_participant_to_view).collect())
         .unwrap_or_default();
-    let _ = io
-        .emit(
-            "voice-channel-state",
-            &json!({ "channelId": channel_id, "members": members }),
-        )
-        .await;
+    emit_voice_roster(io, &state.app, &[channel_id], None, "voice-channel-state", &json!({ "channelId": channel_id, "members": members })).await;
 }
 
 /// A participant relocated by `move_voice_participant`, with the channel they
@@ -436,7 +432,7 @@ async fn on_create_breakout_rooms(socket: SocketRef, data: Value, state: SioStat
         "rooms": rooms,
     });
     let _ = socket.emit("breakout-rooms-created", &payload);
-    let _ = socket.broadcast().emit("breakout-rooms-created", &payload).await;
+    emit_voice_roster(&io, &state.app, &[parent_channel_id.as_str()], Some(&socket.id.to_string()), "breakout-rooms-created", &payload).await;
 
     if auto_assign {
         let primary_members: Vec<String> = state
@@ -461,9 +457,7 @@ async fn on_create_breakout_rooms(socket: SocketRef, data: Value, state: SioStat
                 emit_voice_self_moved(&io, m, &room.id).await;
             }
             for (channel_id, members) in changed {
-                let _ = io
-                    .emit("voice-channel-state", &json!({ "channelId": channel_id, "members": members }))
-                    .await;
+                emit_voice_roster(&io, &state.app, &[channel_id.as_str()], None, "voice-channel-state", &json!({ "channelId": channel_id, "members": members })).await;
             }
         }
     }
@@ -537,6 +531,11 @@ async fn on_close_breakout_rooms(socket: SocketRef, data: Value, state: SioState
         }
     }
 
+    // A deleted room has no audience left to check: send its emptied roster
+    // while the room still exists.
+    for room in &rooms {
+        emit_voice_channel_state(&state, &io, &room.id).await;
+    }
     let actor = identity.user_id as u64;
     for room in &rooms {
         if let Err(e) = state.app.wdb.delete_channel(&room.id, actor).await {
@@ -550,12 +549,9 @@ async fn on_close_breakout_rooms(socket: SocketRef, data: Value, state: SioState
         "rooms": closed,
     });
     let _ = socket.emit("breakout-rooms-closed", &payload);
-    let _ = socket.broadcast().emit("breakout-rooms-closed", &payload).await;
+    emit_voice_roster(&io, &state.app, &[parent_channel_id.as_str()], Some(&socket.id.to_string()), "breakout-rooms-closed", &payload).await;
 
     emit_voice_channel_state(&state, &io, &parent_channel_id).await;
-    for room in &rooms {
-        emit_voice_channel_state(&state, &io, &room.id).await;
-    }
 }
 
 /// Move a user from main voice to a breakout room.
@@ -627,9 +623,7 @@ async fn on_move_user_to_breakout(socket: SocketRef, data: Value, state: SioStat
     );
 
     for (channel_id, members) in changed {
-        let _ = io
-            .emit("voice-channel-state", &json!({ "channelId": channel_id, "members": members }))
-            .await;
+        emit_voice_roster(&io, &state.app, &[channel_id.as_str()], None, "voice-channel-state", &json!({ "channelId": channel_id, "members": members })).await;
     }
 }
 
@@ -679,9 +673,7 @@ async fn on_move_user_to_voice_channel(socket: SocketRef, data: Value, state: Si
     );
 
     for (channel_id, members) in changed {
-        let _ = io
-            .emit("voice-channel-state", &json!({ "channelId": channel_id, "members": members }))
-            .await;
+        emit_voice_roster(&io, &state.app, &[channel_id.as_str()], None, "voice-channel-state", &json!({ "channelId": channel_id, "members": members })).await;
     }
 }
 
