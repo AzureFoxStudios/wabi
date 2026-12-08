@@ -749,7 +749,7 @@ pub async fn handle_update_channel_settings(socket: SocketRef, data: Value, stat
     }
     if settings.get("autoDeleteAfter").is_some() { payload["autoDeleteAfter"] = json!(auto_delete_after); }
     let _ = socket.emit("channel-settings-updated", &payload);
-    let _ = io.broadcast().emit("channel-updated", &payload).await;
+    emit_to_channel_viewers(io, &state.app, &[channel_id.as_str()], None, "channel-updated", &payload).await;
 }
 
 #[allow(dead_code)]

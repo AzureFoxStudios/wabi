@@ -352,13 +352,15 @@ async fn put_policy_route(
                 .map_err(AppError::BadRequest)?;
 
             if let Some(io) = state.socket_io() {
-                let _ = io
-                    .broadcast()
-                    .emit(
-                        "channel-updated",
-                        &json!({ "channelId": channel_id, "voiceSettings": policy }),
-                    )
-                    .await;
+                crate::socketio::emit_to_channel_viewers(
+                    &io,
+                    &state,
+                    &[channel_id.as_str()],
+                    None,
+                    "channel-updated",
+                    &json!({ "channelId": channel_id, "voiceSettings": policy }),
+                )
+                .await;
             }
             Ok(Json(
                 json!({ "channelId": channel_id, "voiceSettings": policy }),

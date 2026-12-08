@@ -259,7 +259,8 @@ async fn set_channel_retention(
                 Err(e) => tracing::warn!(channel_id = %id, error = %e, "failed to load conversation members for retention update"),
             }
         } else {
-            let _ = io.broadcast().emit("channel-updated", &payload).await;
+            // A role-gated room's metadata reaches only accounts that can access it.
+            crate::socketio::emit_to_channel_viewers(&io, &state, &[id.as_str()], None, "channel-updated", &payload).await;
         }
     }
     Ok(Json(serde_json::json!({ "channelId": id, "retention": retention })))

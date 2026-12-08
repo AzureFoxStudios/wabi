@@ -2958,6 +2958,63 @@ async fn restricted_voice_rosters_reach_only_accounts_that_can_access_the_room()
     }
 }
 
+#[tokio::test]
+async fn role_gated_channel_metadata_reaches_only_accounts_that_can_access_the_room() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let staff_room = state.wdb.create_channel("staff text", ChannelKind::Text, owner, false).await.unwrap();
+    let lobby = state.wdb.create_channel("lobby text", ChannelKind::Text, owner, false).await.unwrap();
+    let staff_voice = state.wdb.create_channel("staff voice", ChannelKind::Voice, owner, false).await.unwrap();
+    let lobby_voice = state.wdb.create_channel("lobby voice", ChannelKind::Voice, owner, false).await.unwrap();
+    let app = app(&state);
+    let owner_token = jwt(&state, &claims(owner, false));
+    for gated in [&staff_room, &staff_voice] {
+        let gate = Request::put(format!("/server-center/channel-gates/{gated}"))
+            .header("authorization", format!("Bearer {owner_token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"minRole": "admin"}).to_string())).unwrap();
+        assert_eq!(app.clone().oneshot(gate).await.unwrap().status(), StatusCode::OK);
+    }
+
+    let mut admin = SocketClient::connect(&app, &owner_token).await;
+    let mut staff_device = SocketClient::connect(&app, &owner_token).await;
+    let mut outsider = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let mut guest = connect_guest(&app, &state, member).await;
+    for channel in [&staff_room, &lobby] {
+        admin.emit("update-channel-settings", json!({"channelId": channel,
+            "settings": {"name": "secret-name", "description": "secret-desc"}})).await;
+        assert_eq!(admin.event("channel-settings-updated").await["channelId"], *channel);
+        let response = app.clone().oneshot(Request::put(format!("/channels/{channel}/retention"))
+            .header("authorization", format!("Bearer {owner_token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"retention": "forever"}).to_string())).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+    for channel in [&staff_voice, &lobby_voice] {
+        put_voice_policy(&state, &app, owner, channel, json!({"userLimit": 7})).await;
+    }
+
+    let updates = |client: &SocketClient, channel: &str, key: &str| client.events.iter()
+        .any(|e| e[0] == "channel-updated" && e[1]["channelId"] == channel && !e[1][key].is_null());
+    for client in [&mut staff_device, &mut outsider, &mut guest] {
+        client.barrier().await;
+        // Control: an ordinary room's metadata still reaches every signed-in socket.
+        assert!(updates(client, &lobby, "name"), "ordinary room lost its settings channel-updated");
+        assert!(updates(client, &lobby, "autoDeleteAfter"), "ordinary room lost its retention channel-updated");
+        assert!(updates(client, &lobby_voice, "voiceSettings"), "ordinary voice room lost its policy channel-updated");
+    }
+    // The right principal still sees the gated rooms' metadata.
+    assert!(updates(&staff_device, &staff_room, "name"));
+    assert!(updates(&staff_device, &staff_room, "autoDeleteAfter"));
+    assert!(updates(&staff_device, &staff_voice, "voiceSettings"));
+    for client in [&outsider, &guest] {
+        assert!(!client.events.iter().any(|e| e[0] == "channel-updated"
+                && (e[1]["channelId"] == staff_room || e[1]["channelId"] == staff_voice)),
+            "metadata of a role-gated room reached an account without the role");
+    }
+}
+
 async fn staff_account(state: &Arc<AppState>, name: &str, role: &str, owner: u64) -> u64 {
     let uid = state.wdb.create_user(name, None, "registered-test-hash").await.unwrap();
     state

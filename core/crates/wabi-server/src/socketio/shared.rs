@@ -131,6 +131,22 @@ pub async fn emit_voice_roster(
     event: &'static str,
     payload: &Value,
 ) {
+    emit_to_channel_viewers(io, state, channel_ids, skip_socket, event, payload).await;
+}
+
+/// Send a channel event to each device whose account can access at least one
+/// of `channel_ids` (the rule of `discoverable_channels`): ordinary rooms reach
+/// every signed-in account; a role-gated room, or one the account is
+/// channel-banned from, does not. Fails closed when channel restrictions
+/// cannot be read.
+pub async fn emit_to_channel_viewers(
+    io: &SocketIo,
+    state: &AppState,
+    channel_ids: &[&str],
+    skip_socket: Option<&str>,
+    event: &'static str,
+    payload: &Value,
+) {
     let Some(blacklist) = state.get_blacklist().await else { return; };
     let mut audience: HashMap<i64, bool> = HashMap::new();
     for device in io.sockets() {
