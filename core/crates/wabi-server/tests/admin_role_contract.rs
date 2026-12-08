@@ -720,3 +720,39 @@ async fn badge_readback_failure_reports_uncertainty_without_empty_broadcast_or_s
         vec!["founder", "supporter"]);
     assert_eq!(state.wdb.list_user_badges(member).await.unwrap().len(), 2);
 }
+
+/// Bots are never staff. An admin cannot give a bot a moderator or admin
+/// role, and a staff role already stored for a bot grants it nothing. The
+/// Lore tiers and Member stay assignable, and people still get staff roles.
+#[tokio::test]
+async fn a_bot_cannot_be_given_or_use_a_moderator_or_admin_role() {
+    let dir = tempfile::tempdir().unwrap(); let state = server(dir.path()).await;
+    let (owner, member, _) = seed(&state).await;
+    let bot = state.wdb.create_user("role-bot", None, "registered-test-hash").await.unwrap();
+    state.bot_registry.create(bot).await.unwrap();
+    let app = router(&state);
+    let mut admin = Client::connect(&app, &token(&state, owner)).await;
+    let before = state.wdb.engine().projection_state().applied_commit_seq();
+    for role in ["mod", "admin", "owner"] {
+        admin.emit("assign-role", json!({"targetUserId":bot,"roleName":role})).await;
+        let (answer, body) = admin.event_one_of(&["assign-role-success", "assign-role-error"]).await;
+        assert_eq!(answer, "assign-role-error", "{role} must be refused for a bot: {body}");
+    }
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), before, "a refused bot role must not be written");
+    assert_eq!(state.wdb.get_user_role("default-workspace", bot).await.unwrap(), None);
+    for (input, stored) in [("developer", "Developer"), ("artist", "Artist"), ("member", "Member")] {
+        assert_eq!(admin.assign(bot, input, "assign-role-success").await["role"], stored);
+    }
+    assert_eq!(admin.assign(member, "mod", "assign-role-success").await["role"], "Moderator");
+    assert!(state.has_role(member as i64, "Moderator").await);
+
+    // A staff role stored by an older build, or by any other path.
+    for role in ["Moderator", "Admin"] {
+        state.wdb.ingest_event("rbac", "assign_role", &json!({
+            "userId": bot, "workspaceId": "default-workspace", "role": role, "assignedBy": owner,
+        })).await.unwrap();
+        assert!(!state.is_admin(bot as i64).await);
+        assert!(!state.has_role(bot as i64, "Moderator").await, "stored {role} must not make a bot a moderator");
+        assert_eq!(state.get_user_highest_role(bot as i64).await, "Member");
+    }
+}

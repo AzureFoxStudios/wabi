@@ -254,12 +254,24 @@ async fn emit_lore_file_changed(state: &AppState, channel_id: i64, payload: serd
 /// Workspace-role gates for Lore (L8).
 /// Owner/Admin/Developer = full edit; Artist = asset-write only; Viewer = read-only.
 async fn lore_role(state: &AppState, user_id: i64) -> Option<String> {
-    state
+    let role = state
         .wdb
         .get_user_role("default-workspace", user_id as u64)
         .await
         .ok()
-        .flatten()
+        .flatten();
+    // A bot is never staff (`is_admin`, `has_role`): a stored Owner, Admin or
+    // Moderator role must not give it every capability, lore.admin included,
+    // or the bundle of a custom Lore role that reuses a staff id.
+    if user_id > 0
+        && state.is_bot_user(user_id as u64).await
+        && role.as_deref().is_some_and(|r| {
+            ["owner", "admin", "moderator"].iter().any(|staff| r.eq_ignore_ascii_case(staff))
+        })
+    {
+        return None;
+    }
+    role
 }
 
 async fn can_edit_lore(state: &AppState, user_id: i64) -> bool {
@@ -894,6 +906,13 @@ async fn promote_from_message(
     auth: AuthUser,
     Json(payload): Json<PromoteFromMessagePayload>,
 ) -> Result<Json<serde_json::Value>> {
+    // A promote posts a chat announcement as the caller. Bots post only
+    // through the bot send route, where the trigger rule and audit apply.
+    if auth.is_bot {
+        return Err(AppError::Forbidden(
+            "Bots cannot promote chat attachments; use the Lore file API".into(),
+        ));
+    }
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     let operation_state = state.clone();
     admission.run(&operation_state, async move {

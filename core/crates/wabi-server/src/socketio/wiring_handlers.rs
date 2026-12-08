@@ -339,6 +339,12 @@ pub async fn handle_assign_role(socket: SocketRef, data: Value, state: &SioState
         let _ = socket.emit("assign-role-error", &json!({ "requestId": request_id, "targetUserId": target_user_id, "error": "Roles can only be assigned to active registered members" }));
         return;
     }
+    // Bots are never staff (see `AppState::is_admin`); only Member and the
+    // Lore tiers, which ride on MemberRole::Member, may be stored for one.
+    if role != MemberRole::Member && state.app.is_bot_user(target_user_id as u64).await {
+        let _ = socket.emit("assign-role-error", &json!({ "requestId": request_id, "targetUserId": target_user_id, "error": "Bots cannot hold moderator or admin roles" }));
+        return;
+    }
 
     // The server owner is protected: cannot be demoted or reassigned by
     // anyone (including other admins). Only the owner may grant the Owner

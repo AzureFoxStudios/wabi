@@ -748,12 +748,15 @@ impl AppState {
         if self.is_owner(user_id).await {
             return "Owner".to_string();
         }
+        let is_bot = user_id > 0 && self.bot_registry.is_bot(user_id as u64).await;
         match self
             .wdb
             .get_user_role("default-workspace", user_id as u64)
             .await
         {
             Ok(role) => match role.as_deref() {
+                // A bot is never staff, whatever role is stored for it.
+                Some("Owner" | "Admin" | "Moderator") if is_bot => "Member".to_string(),
                 Some("Owner") => "Owner".to_string(),
                 Some("Admin") => "Admin".to_string(),
                 Some("Moderator") => "Moderator".to_string(),
@@ -782,7 +785,12 @@ impl AppState {
 
     /// Returns true if the user holds `role` (or a higher role) in the
     /// default workspace, per the live `rbac_roles` projection.
+    ///
+    /// Bot accounts hold no staff role, whatever is stored (as `is_admin`).
     pub async fn has_role(&self, user_id: i64, role: &str) -> bool {
+        if user_id > 0 && self.bot_registry.is_bot(user_id as u64).await {
+            return false;
+        }
         let current = match self
             .wdb
             .get_user_role("default-workspace", user_id as u64)

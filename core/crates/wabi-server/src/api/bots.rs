@@ -310,6 +310,15 @@ async fn handle_unprompted(
         if !state.bot_registry.is_bot(req.bot_user_id).await {
             return Err(AppError::NotFound("Bot not found".into()));
         }
+        if req.allow {
+            // The members of a DM or group decide who joins and chose a
+            // trigger-only bot; the owner cannot lift that for them.
+            let channel = state.wdb.get_channel(&req.channel_id).await?
+                .ok_or_else(|| AppError::NotFound("Channel not found".into()))?;
+            if crate::channel_access::is_conversation(channel.channel_kind) {
+                return Err(AppError::BadRequest("Unprompted posts cannot be allowed in DMs or groups".into()));
+            }
+        }
         if req.allow && !crate::channel_access::is_member(&state, req.bot_user_id as i64, &req.channel_id).await? {
             return Err(AppError::BadRequest("Grant the bot this channel before allowing unprompted posts".into()));
         }

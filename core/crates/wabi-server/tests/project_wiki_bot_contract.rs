@@ -1158,6 +1158,43 @@ async fn owner_cannot_grant_a_bot_a_dm_or_group() {
     }
 }
 
+/// The members who added a bot to their DM or group chose a trigger-only bot:
+/// the owner cannot let it post there unprompted. Clearing stays possible.
+#[tokio::test]
+async fn owner_cannot_allow_unprompted_bot_posts_in_a_dm_or_group() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let owner = state.wdb.create_user("up-owner", None, "test-hash").await.unwrap();
+    state.wdb.claim_owner(owner).await.unwrap();
+    *state.owner_user_id.write().await = Some(owner as i64);
+    let member = state.wdb.create_user("up-member", None, "test-hash").await.unwrap();
+    let bot = state.wdb.create_user("up-bot", None, "test-hash").await.unwrap();
+    state.bot_registry.create(bot).await.unwrap();
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let owner_credential = jwt(&state, owner);
+    for kind in [ChannelKind::Dm, ChannelKind::GroupDm] {
+        let conversation = state.wdb.create_channel("private", kind, member, false).await.unwrap();
+        // The members, not the owner, added the bot.
+        for user in [member, bot] {
+            state.wdb.add_channel_member(&conversation, user, MemberRole::Member).await.unwrap();
+        }
+        let (status, body) = request(&app, Method::POST, "/bot/unprompted", &owner_credential,
+            json!({"botUserId":bot, "channelId":conversation, "allow":true})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(!state.bot_policy.allows_unprompted(bot, &conversation).await);
+        let (status, body) = request(&app, Method::POST, "/bot/unprompted", &owner_credential,
+            json!({"botUserId":bot, "channelId":conversation, "allow":false})).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    // An ordinary channel the owner granted still takes the exception.
+    let channel = state.wdb.create_channel("summaries", ChannelKind::Text, owner, false).await.unwrap();
+    state.wdb.add_channel_member(&channel, bot, MemberRole::Member).await.unwrap();
+    let (status, body) = request(&app, Method::POST, "/bot/unprompted", &owner_credential,
+        json!({"botUserId":bot, "channelId":channel, "allow":true})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(state.bot_policy.allows_unprompted(bot, &channel).await);
+}
+
 /// Listing a bot in admin_user_ids must not turn its token into access to
 /// every ordinary channel, or into permission to create channels.
 #[tokio::test]

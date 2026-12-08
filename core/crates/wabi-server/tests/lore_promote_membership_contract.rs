@@ -241,3 +241,180 @@ async fn promote_requires_membership_of_the_target_repo_channel() {
         "refused promote must not record provenance"
     );
 }
+
+/// A promote writes a chat announcement as the caller. A bot posts only
+/// through the bot send route, where its trigger rule and audit apply, so a
+/// bot token cannot promote; a person in both channels still can.
+#[tokio::test]
+async fn a_bot_cannot_promote_and_post_an_untriggered_announcement() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = Arc::new(AppState::new(server_config(dir.path())).await.unwrap());
+    let owner = state.wdb.create_user("owner", None, "test-registered-hash").await.unwrap();
+    state.wdb.claim_owner(owner).await.unwrap();
+    *state.owner_user_id.write().await = Some(owner as i64);
+    let bot = state.wdb.create_user("lore-bot", None, "test-registered-hash").await.unwrap();
+    let (bot_token, _) = state.bot_registry.create(bot).await.unwrap();
+    // The Artist tier gives the bot lore.stage, so only the bot rule can refuse it.
+    state
+        .wdb
+        .ingest_event(
+            "rbac",
+            "assign_role",
+            &json!({"userId": bot, "workspaceId": "default-workspace", "role": "Artist", "assignedBy": owner}),
+        )
+        .await
+        .unwrap();
+
+    let x = state.wdb.create_channel("x-chat", ChannelKind::Text, owner, false).await.unwrap();
+    let y = state.wdb.create_channel("y-lore", ChannelKind::Lore, owner, false).await.unwrap();
+    for (channel, uid) in [(&x, owner), (&x, bot), (&y, owner), (&y, bot)] {
+        state.wdb.add_channel_member(channel, uid, MemberRole::Member).await.unwrap();
+    }
+    let y_id = numeric(&y);
+
+    std::fs::create_dir_all(dir.path().join("uploads")).unwrap();
+    std::fs::write(dir.path().join("uploads/art.png"), b"png-bytes").unwrap();
+    let message_id = state
+        .wdb
+        .send_message(
+            &x,
+            owner,
+            "look",
+            false,
+            &[FileAttachmentRecord {
+                file_url: "/uploads/art.png".into(),
+                file_name: "art.png".into(),
+                file_size: 9,
+            }],
+        )
+        .await
+        .unwrap();
+
+    let commit_log = dir.path().join("commits.log");
+    let binary = dir.path().join("lore-fixture");
+    std::fs::write(
+        &binary,
+        format!(
+            "#!/bin/sh\n\
+             if [ \"$1\" = \"--offline\" ] && [ \"$2\" = \"--local\" ]; then shift 2; fi\n\
+             case \"$1:$2\" in\n\
+               branch:list) echo '* main' ;;\n\
+               repository:create|stage:*|status:--scan|branch:*) exit 0 ;;\n\
+               commit:*) echo commit >> '{}'\n\
+                 printf 'Revision  : 1\\nSignature : abcdef0123456789abcdef0123456789\\nDate      : Mon, 07 Sep 2026 00:00:00 +0000\\n    fixture\\nCommit succeeded\\n' ;;\n\
+               *) echo unexpected >&2; exit 1 ;;\n\
+             esac\n",
+            commit_log.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let lore = Arc::new(wabi_lore::LoreService::new(wabi_lore::LoreConfig {
+        lore_binary_path: binary,
+        lore_data_dir: dir.path().join("lore"),
+        ..Default::default()
+    }));
+    lore.create_repo(y_id, owner as i64, "y").await.unwrap();
+    let tree = lore.repo_working_tree(y_id).await.unwrap();
+    state.set_lore_service(lore).await;
+
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let payload = |path: &str| {
+        json!({
+            "message_id": message_id,
+            "file_url": "/uploads/art.png",
+            "repo_channel_id": y_id,
+            "path": path,
+            "mode": "direct",
+        })
+    };
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/addons/lore/promote/from-message")
+                .header("authorization", format!("Bot {bot_token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(payload("injected").to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    assert_eq!(status, StatusCode::FORBIDDEN, "{}", String::from_utf8_lossy(&bytes));
+    let messages = state.wdb.list_messages_typed(&x, 50).await.unwrap();
+    assert!(
+        !messages.iter().any(|m| m.author_user_id == bot),
+        "a bot must not author an untriggered chat announcement"
+    );
+    assert!(!tree.join("injected/art.png").exists(), "refused promote must not write");
+    assert!(!commit_log.exists(), "refused promote must not commit");
+    assert!(state.wdb.lore_promotes_for_message(&message_id).await.unwrap().is_empty());
+
+    // A person who belongs to both channels still promotes.
+    let (status, body) = promote(&app, &jwt(&state, owner, "owner"), payload("person")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["chat_announcement_posted"], true, "{body}");
+}
+
+/// A staff role stored for a bot grants no lore.admin: the bot cannot remove
+/// a repo it was given. The owner still can.
+#[tokio::test]
+async fn a_bot_with_a_stored_admin_role_gets_no_lore_admin() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = Arc::new(AppState::new(server_config(dir.path())).await.unwrap());
+    let owner = state.wdb.create_user("owner", None, "test-registered-hash").await.unwrap();
+    state.wdb.claim_owner(owner).await.unwrap();
+    *state.owner_user_id.write().await = Some(owner as i64);
+    let bot = state.wdb.create_user("lore-bot", None, "test-registered-hash").await.unwrap();
+    let (bot_token, _) = state.bot_registry.create(bot).await.unwrap();
+    state
+        .wdb
+        .ingest_event(
+            "rbac",
+            "assign_role",
+            &json!({"userId": bot, "workspaceId": "default-workspace", "role": "Admin", "assignedBy": owner}),
+        )
+        .await
+        .unwrap();
+    let y = state.wdb.create_channel("y-lore", ChannelKind::Lore, owner, false).await.unwrap();
+    for uid in [owner, bot] {
+        state.wdb.add_channel_member(&y, uid, MemberRole::Member).await.unwrap();
+    }
+    let y_id = numeric(&y);
+    let binary = dir.path().join("lore-fixture");
+    std::fs::write(&binary, "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let lore = Arc::new(wabi_lore::LoreService::new(wabi_lore::LoreConfig {
+        lore_binary_path: binary,
+        lore_data_dir: dir.path().join("lore"),
+        ..Default::default()
+    }));
+    lore.create_repo(y_id, owner as i64, "y").await.unwrap();
+    state.set_lore_service(lore.clone()).await;
+    state.wdb.lore_create_repo(y_id, "y", "", owner as i64).await.unwrap();
+
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let detach = |credential: String| {
+        Request::builder()
+            .method(Method::DELETE)
+            .uri(format!("/addons/lore/repos/{y_id}?mode=detach"))
+            .header("authorization", credential)
+            .body(Body::empty())
+            .unwrap()
+    };
+    let response = app.clone().oneshot(detach(format!("Bot {bot_token}"))).await.unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    assert_eq!(status, StatusCode::FORBIDDEN, "{}", String::from_utf8_lossy(&bytes));
+    assert!(lore.repo_working_tree(y_id).await.is_some(), "a refused detach must keep the repo");
+
+    let response = app
+        .clone()
+        .oneshot(detach(format!("Bearer {}", jwt(&state, owner, "owner"))))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+}
