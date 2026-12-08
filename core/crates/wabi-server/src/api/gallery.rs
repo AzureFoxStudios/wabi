@@ -9,7 +9,7 @@ use crate::error::AppError;
 use crate::state::AppState;
 use wabidb::engine::wabi_store::WabiStore;
 
-async fn require_author_or_moderator(
+pub(crate) async fn require_author_or_moderator(
     state: &AppState,
     auth: &AuthUser,
     channel_id: &str,

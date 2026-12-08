@@ -226,6 +226,8 @@
 	}
 
 	function canModerateAlbums(): boolean {
+		// Server staff have no override inside private conversations.
+		if (scopeType === 'dm') return false;
 		const role = ($currentUser?.highestRole || '').toLowerCase();
 		return role === 'owner' || role === 'admin' || role === 'mod';
 	}

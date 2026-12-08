@@ -1257,3 +1257,98 @@ async fn valid_members_can_use_every_body_and_read_admission_route() {
         );
     }
 }
+
+#[tokio::test]
+async fn another_channel_member_cannot_delete_album_items_they_did_not_add() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (author, other, staff) = users(&state).await;
+    let ch = channel(&state, &[author, other, staff], ChannelKind::Gallery).await;
+    let album = state.wdb.create_album("channel", &ch, "owned", author).await.unwrap();
+    let mut items = Vec::new();
+    for (file, uploader) in [("author.png", author), ("other.png", other), ("author-2.png", author)] {
+        items.push(
+            state
+                .wdb
+                .add_item(&album, &format!("/uploads/{file}"), file, None, None, Some("image/png"), uploader)
+                .await
+                .unwrap(),
+        );
+        state
+            .upload_registry
+            .record(file, file, Some(ch.clone()), Some(uploader as i64),
+                wabi_server::upload_registry::UploadKind::Attachment, 10)
+            .await
+            .unwrap();
+    }
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let path = |item: &str| format!("/albums/{album}/items/{item}");
+
+    // A member who neither owns the album nor added the item cannot remove it.
+    let seq = state.wdb.engine().projection_state().applied_commit_seq();
+    for uid in [other, staff] {
+        assert_eq!(
+            request(&app, Method::DELETE, &path(&items[0]), &jwt(&state, uid), Value::Null).await.0,
+            StatusCode::FORBIDDEN,
+            "user {uid}"
+        );
+    }
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), seq);
+    assert_eq!(state.wdb.list_items(&album).await.unwrap().len(), 3);
+
+    // The member who uploaded an item's file, a moderator and the album's owner still can.
+    assert_eq!(
+        request(&app, Method::DELETE, &path(&items[1]), &jwt(&state, other), Value::Null).await.0,
+        StatusCode::NO_CONTENT
+    );
+    role(&state, staff, "Moderator").await;
+    assert_eq!(
+        request(&app, Method::DELETE, &path(&items[0]), &jwt(&state, staff), Value::Null).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        request(&app, Method::DELETE, &path(&items[2]), &jwt(&state, author), Value::Null).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert!(state.wdb.list_items(&album).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn album_delete_needs_write_access_and_staff_cannot_moderate_private_albums() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (author, member, staff) = users(&state).await;
+    let group = channel(&state, &[author, member, staff], ChannelKind::GroupDm).await;
+    let private = state.wdb.create_album("dm", &group, "private album", author).await.unwrap();
+    role(&state, staff, "Admin").await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    for uid in [member, staff] {
+        let (status, body) = request(&app, Method::DELETE, &format!("/albums/{private}"),
+            &jwt(&state, uid), Value::Null).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "user {uid}: {body}");
+    }
+    assert_eq!(state.wdb.list_albums("dm", &group).await.unwrap().len(), 1);
+
+    // A timed-out owner cannot perform this write either.
+    let room = channel(&state, &[author, staff], ChannelKind::Text).await;
+    let owned = state.wdb.create_album("channel", &room, "owned", author).await.unwrap();
+    let until = chrono::Utc::now().timestamp() as u64 + 600;
+    state.get_blacklist().await.unwrap()
+        .restrict_channel(&room, author as i64, "timeout", Some(until)).await.unwrap();
+    let (status, body) = request(&app, Method::DELETE, &format!("/albums/{owned}"),
+        &jwt(&state, author), Value::Null).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(state.wdb.list_albums("channel", &room).await.unwrap().len(), 1);
+
+    // The owner of the private album, and staff in an ordinary channel, still can.
+    assert_eq!(
+        request(&app, Method::DELETE, &format!("/albums/{private}"), &jwt(&state, author), Value::Null).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        request(&app, Method::DELETE, &format!("/albums/{owned}"), &jwt(&state, staff), Value::Null).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert!(state.wdb.list_albums("dm", &group).await.unwrap().is_empty());
+    assert!(state.wdb.list_albums("channel", &room).await.unwrap().is_empty());
+}
