@@ -408,6 +408,136 @@
    }
   ]
  },
+ "anchor": {
+  "other_observations": [
+   "Production Anchor surface is only /health plus the proxy_to_authority fallback (anchor.rs:201-206). The fallback is not in this work-list. It does no authorization of its own and relies on the Authority; it strips Host, hop-by-hop and X-Forwarded-*/Forwarded/X-Real-IP and sets its own XFF (anchor.rs:288-297).",
+   "Anchor /health returns the exact crate version (CARGO_PKG_VERSION) to anonymous callers with ACAO * (anchor.rs:209-220). This is a minor fingerprinting note, not an authorization issue.",
+   "The Anchor upload cache (cached_upload, anchor.rs:396-490) sends a HEAD probe to the Authority with the caller's headers before every cache hit. A revoked or denied upload therefore evicts the entry and is forwarded rather than served from cache. The test regional_upload_cache_saves_origin_bytes_and_revalidates_denials (anchor.rs:766) covers this. Cache keys use only the filename, which matches the capability-URL model for /uploads.",
+   "Items 2-10 of the work-list are all inside #[cfg(test)] mod tests (anchor.rs:649 to end of file at 1705). They are fixture upstreams, not routes the server serves."
+  ],
+  "rows": [
+   {
+    "denial_test": "none found",
+    "entry": "GET /health (Anchor role only)",
+    "file_line": "core/crates/wabi-server/src/anchor.rs:209",
+    "guard": "none (no extractor; route at anchor.rs:203 in create_router)",
+    "handler": "anchor_health",
+    "id_source": "none",
+    "notes": "Only served when WABI_SERVER_ROLE=anchor (startup.rs:327-361). Liveness probe; test public_anchor_health_does_not_disclose_private_upstream (anchor.rs:994) asserts anonymous 200, ACAO *, and no authority URL leak.",
+    "principals": "anonymous",
+    "resource": "Static JSON: status, service, role, crate version, timestamp. No AppState, no WabiDB, no upstream URL.",
+    "verdict": "PUBLIC_BY_DESIGN"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "ANY /uploads/art.bin (test fixture authority)",
+    "file_line": "core/crates/wabi-server/src/anchor.rs:722",
+    "guard": "n/a",
+    "handler": "cacheable_asset",
+    "id_source": "none",
+    "notes": "Inside #[cfg(test)] mod tests (anchor.rs:649-1705, runs to end of file); used by regional_upload_cache_saves_origin_bytes_and_revalidates_denials (:766).",
+    "principals": "test only",
+    "resource": "Fake authority upload response for cache tests",
+    "verdict": "NOT_PRODUCTION"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "GET /api/users/{id} (test fixture authority)",
+    "file_line": "core/crates/wabi-server/src/anchor.rs:1131",
+    "guard": "n/a",
+    "handler": "/api/users/{id} inline closure",
+    "id_source": "path",
+    "notes": "Inside #[cfg(test)] mod tests (anchor.rs:649); test trusted_proxy_anchor_authority_preserves_client_limits_without_forwarding_spoofs (:1120).",
+    "principals": "test only",
+    "resource": "Fake upstream in trusted-proxy test",
+    "verdict": "NOT_PRODUCTION"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "GET /redirect (test fixture authority)",
+    "file_line": "core/crates/wabi-server/src/anchor.rs:1291",
+    "guard": "n/a",
+    "handler": "/redirect inline closure",
+    "id_source": "none",
+    "notes": "cfg(test) module (anchor.rs:649); test anchor_does_not_follow_authority_redirects_with_forwarded_credentials (:1278).",
+    "principals": "test only",
+    "resource": "Fake redirecting upstream",
+    "verdict": "NOT_PRODUCTION"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "GET /stream (test fixture authority)",
+    "file_line": "core/crates/wabi-server/src/anchor.rs:1327",
+    "guard": "n/a",
+    "handler": "/stream inline closure",
+    "id_source": "none",
+    "notes": "cfg(test) module (anchor.rs:649); test anchor_streams_response_before_upstream_finishes (:1324).",
+    "principals": "test only",
+    "resource": "Fake streaming upstream",
+    "verdict": "NOT_PRODUCTION"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "POST /upload (test fixture authority)",
+    "file_line": "core/crates/wabi-server/src/anchor.rs:1380",
+    "guard": "n/a",
+    "handler": "/upload inline closure",
+    "id_source": "none",
+    "notes": "cfg(test) module (anchor.rs:649); test anchor_streams_upload_to_authority_before_client_finishes (:1377).",
+    "principals": "test only",
+    "resource": "Fake upload sink",
+    "verdict": "NOT_PRODUCTION"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "GET /socket.io/ (test fixture WS echo)",
+    "file_line": "core/crates/wabi-server/src/anchor.rs:1439",
+    "guard": "n/a",
+    "handler": "echo",
+    "id_source": "none",
+    "notes": "Nested fn in test anchor_bridges_websocket_query_auth_and_messages (:1438), cfg(test) module.",
+    "principals": "test only",
+    "resource": "Fake WebSocket upstream",
+    "verdict": "NOT_PRODUCTION"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "GET /socket.io/ (test fixture WS close)",
+    "file_line": "core/crates/wabi-server/src/anchor.rs:1506",
+    "guard": "n/a",
+    "handler": "close_with_reason",
+    "id_source": "none",
+    "notes": "Nested fn in test anchor_preserves_websocket_close_reason (:1505), cfg(test) module.",
+    "principals": "test only",
+    "resource": "Fake WebSocket upstream",
+    "verdict": "NOT_PRODUCTION"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "GET /socket.io/ (test fixture, close forwarding)",
+    "file_line": "core/crates/wabi-server/src/anchor.rs:1550",
+    "guard": "n/a",
+    "handler": "/socket.io/ inline closure (:1550)",
+    "id_source": "none",
+    "notes": "Test anchor_forwards_client_websocket_close_reason (:1547), cfg(test) module.",
+    "principals": "test only",
+    "resource": "Fake WebSocket upstream",
+    "verdict": "NOT_PRODUCTION"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "GET /socket.io/ (test fixture, upstream rejection)",
+    "file_line": "core/crates/wabi-server/src/anchor.rs:1597",
+    "guard": "n/a",
+    "handler": "/socket.io/ inline closure (:1597)",
+    "id_source": "none",
+    "notes": "Test anchor_preserves_upstream_websocket_rejection_status (:1596), cfg(test) module.",
+    "principals": "test only",
+    "resource": "Fake upstream returning rejection status",
+    "verdict": "NOT_PRODUCTION"
+   }
+  ]
+ },
  "auth": {
   "other_observations": [
    "Refresh with any already-revoked refresh token (e.g. a stolen one predating a password change) is treated as reuse and bumps the user floor again (auth_credentials.rs:233-241), so its holder can repeatedly force-logout the victim for up to 30 days (DoS, out of scope).",
@@ -524,6 +654,150 @@
     "notes": "Same fn also mounted GET /api/media/turn-credentials (media.rs:95, routes.rs:167). Guests deliberately allowed (test runtime_and_credentials_share_..._guest_accounts). Bots not excluded.",
     "principals": "any account incl. guests and bots",
     "resource": "24h HMAC TURN credential naming caller id",
+    "verdict": "SUFFICIENT"
+   }
+  ]
+ },
+ "bins": {
+  "other_observations": [
+   "Both binaries are compiled by Cargo autobins from src/bin, since only wabi-server and wabi-instance-snapshot are declared as [[bin]] in core/crates/wabi-server/Cargo.toml:146-152. wabi-db-replica-dev is labelled development-only (module doc :1-2, required --experimental-replication flag :83-85). wabi-instance-inbox is a documented operator tool (docs/deployment/ENCRYPTED_INSTANCE_INBOX.md).",
+   "DoS (out of scope): put_asset and put_sidecar take the body as Bytes before the token check, so an unauthenticated caller can make the server buffer up to 1 MiB or 64 MiB per request (replica-dev.rs:247, :254, :386-393). push and receive_archive refuse a bad token before reading the body.",
+   "Both listeners bind to loopback by default and need --allow-remote-listen to bind elsewhere (replica-dev.rs:86-88, inbox.rs:174-176). Each requires a private (0600) token file of at least 32 ASCII characters, so neither binary can start open by default.",
+   "replica-dev put_sidecar accepts jwt_secret while delete_sidecar refuses it (:457). This is consistent with copying a full sidecar set to a fenced passive tree, and the token holder is already fully trusted.",
+   "The inbox uses one shared token for every archive, with no per-archive ownership. The docs describe a single-operator offsite inbox, so this looks intended.",
+   "PUT /api/v1/sync/assets/missing goes to put_asset with filename 'missing' (the GET and PUT share the path pattern). This is harmless: the request still needs the token and a matching publication record."
+  ],
+  "rows": [
+   {
+    "denial_test": "none found",
+    "entry": "GET /livez (wabi-db-replica-dev listener)",
+    "file_line": "core/crates/wabi-server/src/bin/wabi-db-replica-dev.rs:235",
+    "guard": "none",
+    "handler": "/livez inline closure",
+    "id_source": "none",
+    "notes": "Liveness probe with no state. Standalone dev-only binary (module doc :1-2, clap about :45, requires --experimental-replication :83-85), auto-built from src/bin; not part of the Authority router.",
+    "principals": "anonymous (loopback by default; remote only with --allow-remote-listen, :86-88)",
+    "resource": "none; returns static 200",
+    "verdict": "PUBLIC_BY_DESIGN"
+   },
+   {
+    "denial_test": "tests/db_replica_process_contract.rs::fenced_process_catches_up_after_receiver_restart",
+    "entry": "GET /api/v1/sync/status (replica-dev)",
+    "file_line": "core/crates/wabi-server/src/bin/wabi-db-replica-dev.rs:270",
+    "guard": "authorized(headers, token) constant-time compare of x-wabi-sync-token, :274 (fn :214-227); token >=32 chars from 0600 file, :116-120",
+    "handler": "status",
+    "id_source": "none",
+    "notes": "Separate dev binary; no account principals exist. Token mandatory at startup, so no open-by-default.",
+    "principals": "sync peer holding x-wabi-sync-token",
+    "resource": "replica fingerprint, commit seqs, prefix fingerprint, copy flags",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "src/bin/wabi-db-replica-dev.rs::tests::push_refuses_a_wrong_token_before_reading_the_body",
+    "entry": "POST /api/v1/sync/push (replica-dev)",
+    "file_line": "core/crates/wabi-server/src/bin/wabi-db-replica-dev.rs:301",
+    "guard": "route_layer middleware require_token :242/:259-268 (outermost, before body read); ingest_push_to_fenced_engine validates stream ids and writer fence (api/sync.rs:245-257)",
+    "handler": "push",
+    "id_source": "body (segments, stream ids)",
+    "notes": "Only route using the layer; siblings check inside handler.",
+    "principals": "sync peer holding x-wabi-sync-token",
+    "resource": "appends replicated segments to fenced WabiDB engine",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "GET /api/v1/sync/assets/missing (replica-dev)",
+    "file_line": "core/crates/wabi-server/src/bin/wabi-db-replica-dev.rs:613",
+    "guard": "authorized() first statement, :618",
+    "handler": "missing_assets",
+    "id_source": "query after (validated filename)",
+    "notes": "Token check precedes all reads and prune side effect. No wrong-token test for this route.",
+    "principals": "sync peer holding x-wabi-sync-token",
+    "resource": "list of upload filenames/sizes/digests still missing on replica",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/db_replica_process_contract.rs::fenced_upload_endpoint_resumes_and_rejects_wrong_bytes",
+    "entry": "PUT /api/v1/sync/assets/{filename} (replica-dev)",
+    "file_line": "core/crates/wabi-server/src/bin/wabi-db-replica-dev.rs:749",
+    "guard": "authorized() :756; filename validated :763 (upload_revocations.rs:24-33); must match publication record and sha256 :775-797, :889",
+    "handler": "put_asset",
+    "id_source": "path filename (valid_filename, single Normal component) + query offset",
+    "notes": "Body (<=1 MiB) buffered before the token check; DoS-only.",
+    "principals": "sync peer holding x-wabi-sync-token",
+    "resource": "writes upload staging/final file in uploads_dir",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/db_replica_process_contract.rs::stopped_encrypted_baseline_then_verified_upload_catch_up",
+    "entry": "GET /api/v1/sync/sidecars (replica-dev)",
+    "file_line": "core/crates/wabi-server/src/bin/wabi-db-replica-dev.rs:330",
+    "guard": "authorized() :334",
+    "handler": "sidecar_inventory",
+    "id_source": "none (fixed NAMES list)",
+    "notes": "Test asserts 401 without token at :447-455.",
+    "principals": "sync peer holding x-wabi-sync-token",
+    "resource": "names/sizes/sha256 of Authority sidecar files (incl. jwt_secret digest)",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "PUT /api/v1/sync/sidecars/{name} (replica-dev)",
+    "file_line": "core/crates/wabi-server/src/bin/wabi-db-replica-dev.rs:386",
+    "guard": "authorized() :392; allow-list + size :396; digest header :399-408; symlink refusal :411-413",
+    "handler": "put_sidecar",
+    "id_source": "path name (allow-list instance_sidecars::allowed)",
+    "notes": "Token holder is fully trusted (it already pushes whole DB). Body up to 64 MiB buffered before token check (DoS-only). No wrong-token test.",
+    "principals": "sync peer holding x-wabi-sync-token",
+    "resource": "overwrites a passive Authority sidecar file (bots.json, blacklist.txt, jwt_secret, ...)",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "DELETE /api/v1/sync/sidecars/{name} (replica-dev)",
+    "file_line": "core/crates/wabi-server/src/bin/wabi-db-replica-dev.rs:448",
+    "guard": "authorized() :453; allow-list and jwt_secret refusal :457",
+    "handler": "delete_sidecar",
+    "id_source": "path name (allow-list, jwt_secret excluded)",
+    "notes": "Symlink case tested with token (CONFLICT); no wrong-token test.",
+    "principals": "sync peer holding x-wabi-sync-token",
+    "resource": "removes a passive sidecar file",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "GET /healthz (wabi-instance-inbox listener)",
+    "file_line": "core/crates/wabi-server/src/bin/wabi-instance-inbox.rs:227",
+    "guard": "none",
+    "handler": "/healthz inline closure",
+    "id_source": "none",
+    "notes": "docs/deployment/ENCRYPTED_INSTANCE_INBOX.md:35: '/healthz is unauthenticated and shows only that the inbox process is answering.'",
+    "principals": "anonymous",
+    "resource": "none; static 200",
+    "verdict": "PUBLIC_BY_DESIGN"
+   },
+   {
+    "denial_test": "src/bin/wabi-instance-inbox.rs::tests::receives_immutable_encrypted_archive_and_streams_it_back",
+    "entry": "PUT /archives/{id} (wabi-instance-inbox)",
+    "file_line": "core/crates/wabi-server/src/bin/wabi-instance-inbox.rs:304",
+    "guard": "authorized() Bearer constant-time compare :310 (fn :274-288) before body streaming; valid_id :313; no overwrite :327, hard_link AlreadyExists :408-410",
+    "handler": "receive_archive",
+    "id_source": "path id (valid_id: [A-Za-z0-9_-]{1,64})",
+    "notes": "Token mandatory at startup (read_token :232-253), so never open-by-default. Single shared token; no per-archive ownership by design (one operator).",
+    "principals": "holder of inbox Bearer token",
+    "resource": "stores new immutable age archive {id}.age",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "GET /archives/{id} (wabi-instance-inbox)",
+    "file_line": "core/crates/wabi-server/src/bin/wabi-instance-inbox.rs:436",
+    "guard": "authorized() :441; valid_id :444; symlink/non-file refusal :455",
+    "handler": "download_archive",
+    "id_source": "path id (valid_id)",
+    "notes": "Wrong-token test exists only for PUT; GET without/with wrong token is untested. Content is age ciphertext.",
+    "principals": "holder of inbox Bearer token",
+    "resource": "streams stored age ciphertext",
     "verdict": "SUFFICIENT"
    }
   ]
@@ -1168,6 +1442,125 @@
     "notes": "Test asserts anon 401, outsider 403. Timed-out members can read by design (channel_access.rs:254-256).",
     "principals": "channel members; admins for ordinary channels",
     "resource": "reactions on last 100 messages of the channel",
+    "verdict": "SUFFICIENT"
+   }
+  ]
+ },
+ "checkpoint-jobs": {
+  "other_observations": [
+   "Checkpoint routes are merged after the rate limiter (app_router.rs:1041-1050), so operator-secret guessing on /api/operator/checkpoints* is unthrottled; loopback check limits exposure (rate limit: out of scope).",
+   "operator_auth trusts the TCP peer being loopback; a same-host reverse proxy/tunnel or Anchor at localhost makes remote callers loopback, leaving only the secret (api/operator.rs:47-49). Documented as deployment rule, not code-enforced.",
+   "operator_secret_ok compares lengths before the XOR loop, leaking secret length via timing (api/operator.rs:66).",
+   "start_peer_verification extracts Json<_> before operator_auth (checkpoint_jobs.rs:887-889); body parsing precedes auth but no side effect; global body-limit layers still wrap it.",
+   "Work-list keyword-scan hints ('AuthUser bearer', 'no handler-level token') are wrong: every handler calls operator_auth inline as first statement."
+  ],
+  "rows": [
+   {
+    "denial_test": "tests/checkpoint_operator_contract.rs::full_router_requires_loopback_and_secret_and_keeps_control_reachable_during_pause",
+    "entry": "GET /api/operator/checkpoints",
+    "file_line": "core/crates/wabi-server/src/checkpoint_jobs.rs:806",
+    "guard": "operator_auth first statement (checkpoint_jobs.rs:811 -> api/operator.rs:77-94): loopback peer + secret; unset/empty secret = 403",
+    "handler": "status",
+    "id_source": "none",
+    "notes": "Merged unconditionally at app_router.rs:1050, outside rate limiter and instance gate by design (comment :1048-1049). Test hits trailing-slash path; same handler.",
+    "principals": "operator (loopback socket peer + WABI_OPERATOR_SECRET)",
+    "resource": "checkpoint job status/history (in-memory)",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/checkpoint_operator_contract.rs::full_router_requires_loopback_and_secret_and_keeps_control_reachable_during_pause",
+    "entry": "POST /api/operator/checkpoints",
+    "file_line": "core/crates/wabi-server/src/checkpoint_jobs.rs:816",
+    "guard": "operator_auth before checkpoint_jobs.start (checkpoint_jobs.rs:821)",
+    "handler": "start",
+    "id_source": "none",
+    "notes": "No body extractor; auth precedes any side effect. Old keyword scan 'AuthUser bearer' is wrong.",
+    "principals": "operator (loopback + secret)",
+    "resource": "starts a checkpoint export job",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/checkpoint_operator_contract.rs::full_router_requires_loopback_and_secret_and_keeps_control_reachable_during_pause",
+    "entry": "GET /api/operator/checkpoints/",
+    "file_line": "core/crates/wabi-server/src/checkpoint_jobs.rs:806",
+    "guard": "operator_auth (checkpoint_jobs.rs:811)",
+    "handler": "status",
+    "id_source": "none",
+    "notes": "Trailing-slash alias of entry 1, same handler.",
+    "principals": "operator (loopback + secret)",
+    "resource": "checkpoint job status",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/checkpoint_operator_contract.rs::full_router_requires_loopback_and_secret_and_keeps_control_reachable_during_pause",
+    "entry": "POST /api/operator/checkpoints/",
+    "file_line": "core/crates/wabi-server/src/checkpoint_jobs.rs:816",
+    "guard": "operator_auth (checkpoint_jobs.rs:821)",
+    "handler": "start",
+    "id_source": "none",
+    "notes": "Alias of entry 1.",
+    "principals": "operator (loopback + secret)",
+    "resource": "starts checkpoint export job",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/recovery_peer_operator_contract.rs::peer_controls_require_loopback_and_secret_and_default_off",
+    "entry": "GET /api/operator/checkpoints/peer-verifications",
+    "file_line": "core/crates/wabi-server/src/checkpoint_jobs.rs:870",
+    "guard": "operator_auth (checkpoint_jobs.rs:873)",
+    "handler": "peer_verification_status",
+    "id_source": "none",
+    "notes": "Keyword scan 'no handler-level token' is wrong; guard is inline.",
+    "principals": "operator (loopback + secret)",
+    "resource": "peer verification job status",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/recovery_peer_operator_contract.rs::peer_controls_require_loopback_and_secret_and_default_off",
+    "entry": "POST /api/operator/checkpoints/peer-verifications",
+    "file_line": "core/crates/wabi-server/src/checkpoint_jobs.rs:885",
+    "guard": "operator_auth (checkpoint_jobs.rs:889) before source_capture/peers.start",
+    "handler": "start_peer_verification",
+    "id_source": "body captureJobId/peerNodeId/manifestSha256",
+    "notes": "Json<_> body parsed before guard (deny_unknown_fields); no side effect before auth. Body ids trusted only for operator.",
+    "principals": "operator (loopback + secret)",
+    "resource": "starts peer verification of a capture",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "GET /api/operator/checkpoints/publications",
+    "file_line": "core/crates/wabi-server/src/checkpoint_jobs.rs:931",
+    "guard": "operator_auth (checkpoint_jobs.rs:934)",
+    "handler": "publication_status",
+    "id_source": "none",
+    "notes": "Publication suite only exercises POST denial; GET status relies on operator_auth with no refusal test.",
+    "principals": "operator (loopback + secret)",
+    "resource": "publication job status",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/recovery_publication_operator_contract.rs::configured_genuine_publication_preserves_original_receipt_and_refuses_unsafe_retry",
+    "entry": "POST /api/operator/checkpoints/publications",
+    "file_line": "core/crates/wabi-server/src/checkpoint_jobs.rs:972",
+    "guard": "operator_auth on raw Request headers before body read (checkpoint_jobs.rs:978)",
+    "handler": "start_publication",
+    "id_source": "body captureJobId (validated valid_job_id)",
+    "notes": "Test sends never-ending body to prove auth precedes body read (:168-174).",
+    "principals": "operator (loopback + secret)",
+    "resource": "starts checkpoint publication",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/checkpoint_operator_contract.rs::source_route_refuses_forwarded_peer_account_token_unknown_jobs_and_default_off",
+    "entry": "GET /api/operator/checkpoints/{id}/source-context",
+    "file_line": "core/crates/wabi-server/src/checkpoint_jobs.rs:836",
+    "guard": "operator_auth (checkpoint_jobs.rs:842)",
+    "handler": "source_context",
+    "id_source": "path id (valid_job_id, checkpoint_jobs.rs:411)",
+    "notes": "Test also refuses forwarded-for spoofing and account tokens; id validated against job history.",
+    "principals": "operator (loopback + secret)",
+    "resource": "signed source context of a capture job",
     "verdict": "SUFFICIENT"
    }
   ]
@@ -1841,6 +2234,111 @@
    }
   ]
  },
+ "helper-fixtures": {
+  "other_observations": [
+   "Six of eight work-list entries are #[cfg(test)] fixtures (helper_client.rs:715, bot_delivery.rs:190, rate_limit.rs:243); none are production routes.",
+   "Helper LAN API reuses resolve_jwt_secret from the helper's own data dir (startup.rs:307), so the helper holds the raw authority JWT secret when shared (needed for HMAC) \u2014 a compromised helper can mint account JWTs; key derivation (lan/mod.rs:85-90) only separates the LAN HMAC key, not the reverse.",
+   "Helper LAN listener has no rate limit middleware (helper_api.rs:52-59); out of scope (DoS)."
+  ],
+  "rows": [
+   {
+    "denial_test": "none found",
+    "entry": "HTTP GET /health (helper LAN listener)",
+    "file_line": "core/crates/wabi-server/src/helper_api.rs:79",
+    "guard": "none; middleware explicitly bypasses /health (helper_api.rs:127-131)",
+    "handler": "health_check",
+    "id_source": "none",
+    "notes": "Doc comment 'Health check endpoint (no token required)' helper_api.rs:78 and bypass comment :127. Mounted only in helper mode with --lan-reachable-at (helper_client.rs:149-152, startup.rs:300-322). Not under /api.",
+    "principals": "anonymous on the helper's --lan-reachable-at listener",
+    "resource": "static JSON {status:ok, mode:helper}; no state",
+    "verdict": "PUBLIC_BY_DESIGN"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "HTTP GET /verify-token (helper LAN listener)",
+    "file_line": "core/crates/wabi-server/src/helper_api.rs:84",
+    "guard": "route_layer extract_and_validate_token: header HMAC (lan/mod.rs:98-102) + expires_at (helper_api.rs:155-164); handler re-verifies query token :91-100",
+    "handler": "verify_token_handler",
+    "id_source": "query token",
+    "notes": "Skeleton endpoint: no protected resource; returns only fields already readable in the token JSON. Token node_id/capability not bound to this helper; signature compare is non-constant-time ==. See hardening finding.",
+    "principals": "holder of any unexpired HMAC-valid SignedLocalRouteToken in x-wabi-local-route-token",
+    "resource": "echoes the decoded fields of a query-supplied token after re-verifying its HMAC/expiry; reads no store",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "HTTP POST /credential-sink (test fixture)",
+    "file_line": "core/crates/wabi-server/src/helper_client.rs:735",
+    "guard": "n/a",
+    "handler": "/credential-sink (inline closure)",
+    "id_source": "none",
+    "notes": "Inside #[cfg(test)] mod security_tests (helper_client.rs:715-716), test credential_requests_do_not_follow_redirects; ephemeral 127.0.0.1:0 listener.",
+    "principals": "test-local loopback only",
+    "resource": "atomic counter in test",
+    "verdict": "NOT_PRODUCTION"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "HTTP POST /join (test fixture)",
+    "file_line": "core/crates/wabi-server/src/helper_client.rs:746",
+    "guard": "n/a",
+    "handler": "/join (inline closure)",
+    "id_source": "none",
+    "notes": "Inside #[cfg(test)] mod security_tests (helper_client.rs:715-716); fixture for the redirect-not-followed test.",
+    "principals": "test-local loopback only",
+    "resource": "returns a redirect to the sink",
+    "verdict": "NOT_PRODUCTION"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "HTTP POST / (fake webhook fixture)",
+    "file_line": "core/crates/wabi-server/src/bot_delivery.rs:216",
+    "guard": "n/a",
+    "handler": "fake_webhook_handler",
+    "id_source": "none",
+    "notes": "Defined inside #[cfg(test)] mod tests (bot_delivery.rs:190-191); served by spawn_fake_webhook on 127.0.0.1:0.",
+    "principals": "test-local loopback only",
+    "resource": "in-memory FakeWebhook counters/bodies",
+    "verdict": "NOT_PRODUCTION"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "HTTP GET /api/channels/{channel}/messages/{id} (rate-limit fixture)",
+    "file_line": "core/crates/wabi-server/src/rate_limit.rs:267",
+    "guard": "n/a",
+    "handler": "/channels/{channel}/messages/{id} (inline closure)",
+    "id_source": "path (ignored)",
+    "notes": "test_router inside #[cfg(test)] mod tests (rate_limit.rs:243-276); not the real messages route.",
+    "principals": "tower oneshot in unit test",
+    "resource": "static \"ok\"",
+    "verdict": "NOT_PRODUCTION"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "HTTP GET /api/users/{id} (rate-limit fixture)",
+    "file_line": "core/crates/wabi-server/src/rate_limit.rs:268",
+    "guard": "n/a",
+    "handler": "/users/{id} (inline closure)",
+    "id_source": "path (ignored)",
+    "notes": "test_router inside #[cfg(test)] mod tests (rate_limit.rs:243-276).",
+    "principals": "tower oneshot in unit test",
+    "resource": "static \"ok\"",
+    "verdict": "NOT_PRODUCTION"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "HTTP GET /uploads/{filename} (rate-limit fixture)",
+    "file_line": "core/crates/wabi-server/src/rate_limit.rs:270",
+    "guard": "n/a",
+    "handler": "/uploads/{filename} (inline closure)",
+    "id_source": "path (ignored)",
+    "notes": "test_router inside #[cfg(test)] mod tests (rate_limit.rs:243-276); the real /uploads route is app_router.rs:35-65 (other unit).",
+    "principals": "tower oneshot in unit test",
+    "resource": "static \"ok\"",
+    "verdict": "NOT_PRODUCTION"
+   }
+  ]
+ },
  "lore-1": {
   "other_observations": [
    "All nine handlers are mounted only with feature wabi-lore under /api/addons/lore (api/addons.rs:440-441) and have no router layer. Every one of them runs ensure_channel_member before its side effect.",
@@ -2472,6 +2970,219 @@
     "principals": "anonymous",
     "resource": "TURN host/port, LiveKit URL, feature flags (no secrets)",
     "verdict": "PUBLIC_BY_DESIGN"
+   }
+  ]
+ },
+ "nodes": {
+  "other_observations": [
+   "Node secret and pairing token comparisons use plain == / != (nodes/mod.rs:335,387,435): timing side channel, low practical risk since secrets are 64 hex chars of UUIDv4.",
+   "nodes::require_admin omits is_guest and admit_current and returns 401 (not 403) for non-admins; it is only reachable by a guest if a guest id is in WABI_ADMIN_USER_IDS.",
+   "HeaderMap+Json handlers (create_pairing_token, record_heartbeat, record_media_advertisement) parse the body before the guard; denial tests must send schema-valid bodies.",
+   "Heartbeat lets an authenticated node rewrite endpoint/lan_reachable_at unvalidated; media.rs:197-201 uses these as SFU endpoints for non-advertised MediaRelay nodes.",
+   "list_pairing_tokens returns plaintext unused pairing tokens indefinitely (used tokens are never pruned); admin-only."
+  ],
+  "rows": [
+   {
+    "denial_test": "tests/helper_admin_auth_contract.rs::every_helper_admin_route_requires_an_account_access_credential",
+    "entry": "GET /api/nodes/",
+    "file_line": "core/crates/wabi-server/src/api/nodes.rs:66",
+    "guard": "require_admin (nodes.rs:200-211): Bearer-only parse, authenticate_access_token (revocation, ban, active, human), state.is_admin; non-admin 401",
+    "handler": "list_nodes",
+    "id_source": "none",
+    "notes": "Mounted unconditionally at routes.rs:83, with no router layer. Bot header is rejected because only a Bearer prefix is stripped. A guest passes only if a guest id is listed in WABI_ADMIN_USER_IDS.",
+    "principals": "admin (owner, WABI_ADMIN_USER_IDS, RBAC Admin) with Bearer access JWT",
+    "resource": "helper node registry list (no secrets) plus media-room workload counts",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/helper_admin_auth_contract.rs::every_helper_admin_route_requires_an_account_access_credential",
+    "entry": "GET /api/nodes/pairing-tokens",
+    "file_line": "core/crates/wabi-server/src/api/nodes.rs:92",
+    "guard": "require_admin (nodes.rs:96 -> nodes.rs:200-211)",
+    "handler": "list_pairing_tokens",
+    "id_source": "none",
+    "notes": "Returns live secrets, but only to admins, who could mint tokens anyway. A demoted admin is denied (owner_and_current_admin_access_and_legacy_tokens_work).",
+    "principals": "admin with Bearer access JWT",
+    "resource": "all pairing tokens including plaintext unused token strings",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/helper_admin_auth_contract.rs::every_helper_admin_route_requires_an_account_access_credential",
+    "entry": "POST /api/nodes/pairing-tokens",
+    "file_line": "core/crates/wabi-server/src/api/nodes.rs:102",
+    "guard": "require_admin (nodes.rs:107 -> 200-211) before the registry write",
+    "handler": "create_pairing_token",
+    "id_source": "body (label, capabilities, ttl)",
+    "notes": "The body is parsed before the guard runs. No step-up and no admit_current. Any admin, not only the owner, can pick any capability. The test asserts that denied requests create no token.",
+    "principals": "admin with Bearer access JWT",
+    "resource": "new one-time pairing token carrying caller-chosen capabilities (incl. standby/backup/media_relay)",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "POST /api/nodes/join",
+    "file_line": "core/crates/wabi-server/src/api/nodes.rs:120",
+    "guard": "join_with_token (nodes/mod.rs:332-343): token must exist, be unused and unexpired; consumed under the write lock; capabilities copied from the token",
+    "handler": "join_node",
+    "id_source": "body token",
+    "notes": "The token is the credential. tests/helper_admin_auth_contract.rs:297 posts with no bearer. A unit test proves single use (nodes/mod.rs::tests::pairing_token_is_single_use_and_creates_node_credentials). No HTTP test for a bad or expired token. Token compare uses ==.",
+    "principals": "anyone holding an unused, unexpired pairing token",
+    "resource": "creates a helper node and returns its node_secret",
+    "verdict": "PUBLIC_BY_DESIGN"
+   },
+   {
+    "denial_test": "tests/helper_admin_auth_contract.rs::every_helper_admin_route_requires_an_account_access_credential",
+    "entry": "GET /api/nodes/media-advertisements",
+    "file_line": "core/crates/wabi-server/src/api/nodes.rs:83",
+    "guard": "require_admin (nodes.rs:87 -> 200-211)",
+    "handler": "list_media_advertisements",
+    "id_source": "none",
+    "notes": "Same guard as the other admin reads.",
+    "principals": "admin with Bearer access JWT",
+    "resource": "media node catalog (advertised SFU endpoints, provider, region)",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/helper_admin_auth_contract.rs::paired_node_secrets_still_work_and_standby_remains_explicitly_incomplete",
+    "entry": "POST /api/nodes/{node_id}/heartbeat",
+    "file_line": "core/crates/wabi-server/src/api/nodes.rs:132",
+    "guard": "nodes/mod.rs:383-399: the secret stored for path node_id must match, and status must not be Revoked; capability upgrade refused at :400-407",
+    "handler": "record_heartbeat",
+    "id_source": "path node_id plus x-wabi-node-secret header",
+    "notes": "That test denies a wrong secret, a bearer without a secret, and a revoked node. Non-constant-time !=. The node can rewrite its own endpoint fields, which later become SFU endpoints in the media.rs:197-201 fallback.",
+    "principals": "helper node holding its node_secret",
+    "resource": "that node's status, load, reachability, endpoint and lan_reachable_at",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "POST /api/nodes/{node_id}/media-advertisement",
+    "file_line": "core/crates/wabi-server/src/api/nodes.rs:148",
+    "guard": "authenticate_node (nodes/mod.rs:425-447: secret for node_id, not revoked) plus the MediaRelay check at nodes.rs:160; upsert keyed by the same node_id",
+    "handler": "record_media_advertisement",
+    "id_source": "path node_id plus header secret",
+    "notes": "Only happy-path tests exist (helper_resource_security_contract.rs:260, realtime_security_contract.rs:940). No test covers a wrong secret, a revoked node, or a non-MediaRelay node. Authentication releases its read lock before upsert, so a concurrent revoke can be followed by a re-insert (TOCTOU).",
+    "principals": "helper node with node_secret and the MediaRelay capability",
+    "resource": "media catalog entry keyed by path node_id",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/helper_admin_auth_contract.rs::every_helper_admin_route_requires_an_account_access_credential",
+    "entry": "POST /api/nodes/{node_id}/revoke",
+    "file_line": "core/crates/wabi-server/src/api/nodes.rs:174",
+    "guard": "require_admin (nodes.rs:179 -> 200-211) before revoke_node",
+    "handler": "revoke_node",
+    "id_source": "path node_id",
+    "notes": "Revocation blocks later authenticate_node and heartbeat calls. It does not unassign media rooms already assigned to the node (no consumer of Revoked outside nodes/mod.rs). No step-up.",
+    "principals": "admin with Bearer access JWT",
+    "resource": "sets node status Revoked; removes its media catalog entry",
+    "verdict": "SUFFICIENT"
+   }
+  ]
+ },
+ "operator-jobs": {
+  "other_observations": [
+   "reset_owner revokes the old owner (operator.rs:127-132) before set_owner_durably checks that the target exists (state.rs:731). A typo'd userId locks out the current owner while leaving them as owner; only the operator can cause this.",
+   "The operator secret compare leaks the secret's length (operator.rs:66). The node secret compare uses plain != (nodes/mod.rs:435). Both are timing nits.",
+   "Loopback trust is the socket peer. A same-host reverse proxy, tunnel or Anchor pointed at localhost makes remote callers loopback, so the secret alone protects reset-owner. Docs warn about this, but no code enforces it.",
+   "claim_job maps NoMatchingJob to 204 with a body string, so the body is dropped. This is cosmetic."
+  ],
+  "rows": [
+   {
+    "denial_test": "none found",
+    "entry": "GET /api/operator/status",
+    "file_line": "core/crates/wabi-server/src/api/operator.rs:96",
+    "guard": "operator_auth (operator.rs:77-94): socket peer is_loopback (47-49) and x-operator-secret equals WABI_OPERATOR_SECRET; unset/empty means 403 (53-58). Called first at :101",
+    "handler": "operator_status",
+    "id_source": "none",
+    "notes": "Nested at routes.rs:91. ConnectInfo comes from into_make_service_with_connect_info (startup.rs:365), so it is the real socket peer. A same-host proxy makes everyone loopback, leaving only the secret.",
+    "principals": "loopback socket peer holding WABI_OPERATOR_SECRET",
+    "resource": "current owner_user_id",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "POST /api/operator/reset-owner",
+    "file_line": "core/crates/wabi-server/src/api/operator.rs:115",
+    "guard": "operator_auth at operator.rs:121 (loopback + secret, closed when unset); set_owner_durably checks the target exists (state.rs:731)",
+    "handler": "reset_owner",
+    "id_source": "body userId (operator-chosen by design)",
+    "notes": "Json body is parsed before the guard, so a denial test needs a valid body. Old owner is revoked before target validation, so an invalid userId leaves the owner revoked but unchanged (operator-only).",
+    "principals": "loopback socket peer holding WABI_OPERATOR_SECRET",
+    "resource": "server ownership; revokes old owner's tokens and all tokens",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "POST /api/operator/revoke-all",
+    "file_line": "core/crates/wabi-server/src/api/operator.rs:145",
+    "guard": "operator_auth at operator.rs:150 (loopback + secret)",
+    "handler": "revoke_all",
+    "id_source": "none",
+    "notes": "Old scan said admin_auth; wrong. It uses operator_auth only, with no JWT.",
+    "principals": "loopback socket peer holding WABI_OPERATOR_SECRET",
+    "resource": "every outstanding token (global revoke)",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/helper_resource_security_contract.rs::job_administration_rejects_anonymous_member_wrong_purpose_and_revoked_tokens",
+    "entry": "GET /api/jobs/",
+    "file_line": "core/crates/wabi-server/src/api/jobs.rs:73",
+    "guard": "require_admin (jobs.rs:22-41): membership_gate read lock, admit_current (401), !is_guest && !is_bot && is_admin (403)",
+    "handler": "list_jobs",
+    "id_source": "none",
+    "notes": "The payload is not returned in the list. The test covers anonymous, member, refresh, stepup and revoked tokens.",
+    "principals": "admin account (non-guest, non-bot, current credential)",
+    "resource": "all jobs in the queue (ids, kind, status, assigned node)",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/helper_resource_security_contract.rs::job_administration_rejects_anonymous_member_wrong_purpose_and_revoked_tokens",
+    "entry": "POST /api/jobs/",
+    "file_line": "core/crates/wabi-server/src/api/jobs.rs:52",
+    "guard": "require_admin at jobs.rs:57; MediaRelay kind refused at :61",
+    "handler": "submit_job",
+    "id_source": "body kind/payload",
+    "notes": "An admin may set payload.assignedNodeId to target a node; that is admin-trusted. MediaRelay is blocked so the broker fence cannot be bypassed (tested).",
+    "principals": "admin account",
+    "resource": "new job in the queue (helper work)",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "src/jobs/mod.rs::tests::wrong_secret_cannot_claim_job; src/jobs/mod.rs::tests::targeted_media_job_can_only_be_claimed_by_selected_node",
+    "entry": "POST /api/jobs/claim",
+    "file_line": "core/crates/wabi-server/src/api/jobs.rs:95",
+    "guard": "NodeRegistry::authenticate_node (nodes/mod.rs:425-447) via claim_next (jobs/mod.rs:170-173); filtered by stored capabilities and assignedNodeId (179-183, 370-389)",
+    "handler": "claim_job",
+    "id_source": "body nodeId/nodeSecret",
+    "notes": "Unit tests only, no HTTP test. Request capabilities are ignored and the stored ones are used. Revoked nodes are refused. The secret compare is not constant-time.",
+    "principals": "paired helper node (node_id + node_secret in body)",
+    "resource": "next pending job matching the node's registered capabilities, including its payload",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "src/jobs/mod.rs::tests::report_success_requires_claim_owner_and_secret",
+    "entry": "POST /api/jobs/{job_id}/result",
+    "file_line": "core/crates/wabi-server/src/api/jobs.rs:111",
+    "guard": "authenticate_node (jobs/mod.rs:203-206) plus status==Running && assigned_node_id==req.node_id (jobs/mod.rs:218-222)",
+    "handler": "report_result",
+    "id_source": "path job_id; body nodeId/nodeSecret",
+    "notes": "The node id is authenticated by its secret, so it cannot be forged. The 404 vs 403 split is a minor job-id oracle that only authenticated nodes can see.",
+    "principals": "paired helper node that claimed the job",
+    "resource": "job status/result payload (for example a media token result)",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/helper_resource_security_contract.rs::job_administration_rejects_anonymous_member_wrong_purpose_and_revoked_tokens",
+    "entry": "POST /api/jobs/{job_id}/cancel",
+    "file_line": "core/crates/wabi-server/src/api/jobs.rs:131",
+    "guard": "require_admin at jobs.rs:136 (before the mutation)",
+    "handler": "cancel_job",
+    "id_source": "path job_id",
+    "notes": "It cancels jobs in any state, including running or completed (admin-only, not an authz issue).",
+    "principals": "admin account",
+    "resource": "any job's status set to Cancelled",
+    "verdict": "SUFFICIENT"
    }
   ]
  },
@@ -5101,6 +5812,352 @@
    }
   ]
  },
+ "standby-mesh": {
+  "other_observations": [
+   "NodeRegistry::authenticate_node compares node secrets with plain != (nodes/mod.rs:435), not in constant time. A remote timing attack is impractical but subtle::ConstantTimeEq would be cheap.",
+   "Node secrets appear to be held in plaintext in the registry (data.node_secrets), not hashed.",
+   "receive_snapshot returns the absolute server filesystem path (stored_path) to the helper node (standby.rs:128). This is minor information disclosure to a trusted node.",
+   "Snapshot ids share one directory across all standby nodes (store.rs:105-113, create_new). One standby node could claim an id first and make another node's upload fail with 409. Scope is limited to trusted paired nodes.",
+   "receive_snapshot parses the JSON body before require_standby_node runs, so unauthenticated callers can make the server parse large bodies. This is DoS only and out of scope.",
+   "standby require_admin returns 401 to non-admins, where other admin routes return 403. It also omits an explicit is_guest check; this matters only if a guest id is listed in WABI_ADMIN_USER_IDS."
+  ],
+  "rows": [
+   {
+    "denial_test": "tests/helper_admin_auth_contract.rs::paired_node_secrets_still_work_and_standby_remains_explicitly_incomplete (user bearer refused; revoked node refused)",
+    "entry": "POST /api/standby/snapshots",
+    "file_line": "core/crates/wabi-server/src/api/standby.rs:100",
+    "guard": "require_standby_node standby.rs:198-219 (authenticate_node nodes/mod.rs:425-447 checks secret + Revoked, then capability); recipient bound to authenticated node standby.rs:107-111; snapshot_id charset check store.rs:105-113",
+    "handler": "receive_snapshot",
+    "id_source": "node id from header; snapshot_id and recipient_node_id from body",
+    "notes": "Nested unconditionally at routes.rs:116. Account tokens are not accepted. No test for a non-standby-capable node or recipient mismatch. Body parsed before guard.",
+    "principals": "registered, non-revoked helper node with Standby or Backup capability (node id + secret headers)",
+    "resource": "writes encrypted snapshot file under data_dir/standby_snapshots and updates that node's standby metadata in node registry",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/helper_admin_auth_contract.rs::every_helper_admin_route_requires_an_account_access_credential",
+    "entry": "POST /api/standby/snapshots/export",
+    "file_line": "core/crates/wabi-server/src/api/standby.rs:132",
+    "guard": "require_admin standby.rs:221-232 (authenticate_access_token auth_extractor.rs:215-242 + state.is_admin state.rs:813-824)",
+    "handler": "export_snapshot",
+    "id_source": "body recipientNodeId",
+    "notes": "Fails closed with 501 after admin check. Revocation and demotion also tested (token_account_and_global_revocation_apply_to_every_helper_admin_route, owner_and_current_admin_access_and_legacy_tokens_work).",
+    "principals": "server admin/owner (account access token, non-step-up, non-bot, active, unbanned)",
+    "resource": "looks up a helper node by id; always returns 501 (no export performed)",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/helper_admin_auth_contract.rs::every_helper_admin_route_requires_an_account_access_credential",
+    "entry": "POST /api/standby/snapshots/import",
+    "file_line": "core/crates/wabi-server/src/api/standby.rs:168",
+    "guard": "require_admin standby.rs:172 -> standby.rs:221-232",
+    "handler": "manual_import_stub",
+    "id_source": "none",
+    "notes": "Stub; no state touched.",
+    "principals": "server admin/owner",
+    "resource": "none; returns static 501",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/helper_admin_auth_contract.rs::every_helper_admin_route_requires_an_account_access_credential",
+    "entry": "POST /api/standby/promote",
+    "file_line": "core/crates/wabi-server/src/api/standby.rs:183",
+    "guard": "require_admin standby.rs:187 -> standby.rs:221-232",
+    "handler": "manual_promote_stub",
+    "id_source": "none",
+    "notes": "Stub; no promotion occurs.",
+    "principals": "server admin/owner",
+    "resource": "none; returns static 501",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/helper_admin_auth_contract.rs::every_helper_admin_route_requires_an_account_access_credential",
+    "entry": "GET /api/standby/status",
+    "file_line": "core/crates/wabi-server/src/api/standby.rs:73",
+    "guard": "require_admin standby.rs:77 -> standby.rs:221-232",
+    "handler": "status",
+    "id_source": "none",
+    "notes": "HelperNode (nodes/mod.rs:106-125) carries no node_secret. Non-admin gets 401 rather than 403.",
+    "principals": "server admin/owner",
+    "resource": "lists standby-capable helper nodes (HelperNode: no secrets), authority node id, writer-fence flag",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "GET /api(nested)/status (mesh)",
+    "file_line": "core/crates/wabi-server/src/api/mesh.rs:19",
+    "guard": "AuthUser + is_admin mesh.rs:23 (dead code)",
+    "handler": "get_mesh_status",
+    "id_source": "none",
+    "notes": "api/mesh.rs is not declared in api/mod.rs (no `mod mesh`), and lib.rs has no mesh module. No #[path]/include! pulls it in. File is not compiled; /api/mesh/* hits the fallback.",
+    "principals": "none (unreachable)",
+    "resource": "mesh status (would be)",
+    "verdict": "NOT_PRODUCTION"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "GET /api(nested)/config (mesh)",
+    "file_line": "core/crates/wabi-server/src/api/mesh.rs:33",
+    "guard": "AuthUser + is_admin mesh.rs:37 (dead code)",
+    "handler": "get_mesh_config",
+    "id_source": "none",
+    "notes": "Same as get_mesh_status: module not declared or compiled.",
+    "principals": "none (unreachable)",
+    "resource": "mesh config (would be)",
+    "verdict": "NOT_PRODUCTION"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "POST /api(nested)/heartbeat (mesh)",
+    "file_line": "core/crates/wabi-server/src/api/mesh.rs:47",
+    "guard": "none (dead code)",
+    "handler": "post_heartbeat",
+    "id_source": "body node_id",
+    "notes": "Module not compiled; src/mesh.rs:4 comment confirms no receiver route exists. If anyone re-declares the module, this would be an unauthenticated write; the live heartbeat is /api/nodes/{id}/heartbeat with node secret.",
+    "principals": "none (unreachable); would be anonymous if ever mounted",
+    "resource": "peer heartbeat record (would be)",
+    "verdict": "NOT_PRODUCTION"
+   }
+  ]
+ },
+ "steam": {
+  "other_observations": [
+   "Steam routes are mounted unconditionally (routes.rs:100) and return 404 via require_enabled unless the addon is enabled; addon_enabled default is false (steam.rs:26), so not open-by-default. The routes.rs:100 comment says '404 when STEAM_API_KEY is unset', which is stale: the gate is WABI_STEAM_ENABLED/persisted switch, and the key only gates /library.",
+   "Social-engineering path: a member can start a flow and send the authorizeUrl to a victim; the victim's callback page shows the victim's Steam id and receipt. Binding requires the victim to hand over the receipt; the page warns against it (steam.rs:213). Not a server-side authz gap.",
+   "Rate limiting is per uid and a global 'upstream' bucket in the in-memory SteamCache (steam.rs:78-85, 270); out of scope here.",
+   "games::account does not call auth.admit_current before complete/unlink mutations; it rereads the user row (active, hash) so deactivation is honoured, and the credential was checked at extraction. Only self-owned data is mutated."
+  ],
+  "rows": [
+   {
+    "denial_test": "none found",
+    "entry": "GET /api/steam/capabilities",
+    "file_line": "core/crates/wabi-server/src/api/steam.rs:101",
+    "guard": "AuthUser + games::account (!guest, !bot, active row with password hash) at api/games.rs:23-29",
+    "handler": "capabilities",
+    "id_source": "none",
+    "notes": "Mounted unconditionally at routes.rs:100; only no_store/body-limit layers. Returns booleans only.",
+    "principals": "registered non-guest non-bot human account",
+    "resource": "server-wide Steam feature flags (enabled/linking/library booleans); no per-user data",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "POST /api/steam/link/start",
+    "file_line": "core/crates/wabi-server/src/api/steam.rs:113",
+    "guard": "require_enabled (steam.rs:30) + games::account (games.rs:23-29) + jti non-empty (steam.rs:115); flow owner=uid, session=jti (steam.rs:132)",
+    "handler": "start",
+    "id_source": "caller identity (uid from AuthUser); body only carries revision",
+    "notes": "Lore tokens rejected by AuthUser; bots/guests by account(). Restarting purges only caller's own flows (steam.rs:131).",
+    "principals": "registered non-guest non-bot account; addon enabled",
+    "resource": "caller's own game profile (read) and in-memory link flow keyed by random ticket, bound to caller uid + jti",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "GET /api/steam/link/callback",
+    "file_line": "core/crates/wabi-server/src/api/steam.rs:184",
+    "guard": "ticket lookup (steam.rs:190), return_to match + signed-field checks (steam.rs:145-164), nonce replay (steam.rs:193), Steam check_authentication (steam.rs:200-202)",
+    "handler": "callback",
+    "id_source": "query ticket (random secret) + Steam-signed OpenID assertion",
+    "notes": "Module doc steam.rs:1-3 and comment :210-211: receipt alone binds nothing; complete requires owner uid, jti and proof. Unit tests cover assertion parsing only.",
+    "principals": "anonymous browser holding a 256-bit ticket (Steam OpenID return)",
+    "resource": "pending flow stage Waiting->Verified with Steam-verified id; returns receipt to the browser",
+    "verdict": "PUBLIC_BY_DESIGN"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "POST /api/steam/link/complete",
+    "file_line": "core/crates/wabi-server/src/api/steam.rs:219",
+    "guard": "games::account + flow.owner==uid && flow.session==auth.jti && proof digest match (steam.rs:224) + receipt match (steam.rs:226); mutate_game_profile(uid, flow revision) (steam.rs:230)",
+    "handler": "complete",
+    "id_source": "body ticket/proof/receipt; uid from caller identity",
+    "notes": "Write targets only caller uid. Flow removed before write (one-shot). No test asserts another uid/jti is refused.",
+    "principals": "registered non-guest non-bot account that started the flow, same access-token jti",
+    "resource": "caller's game profile steam_id (write)",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "POST /api/steam/unlink",
+    "file_line": "core/crates/wabi-server/src/api/steam.rs:236",
+    "guard": "games::account (games.rs:23-29); mutate_game_profile(uid, revision) (steam.rs:241)",
+    "handler": "unlink",
+    "id_source": "caller identity; body revision (CAS)",
+    "notes": "Deliberately skips require_enabled (comment steam.rs:237). Only self-targeted.",
+    "principals": "registered non-guest non-bot account (works even when addon disabled)",
+    "resource": "caller's own game profile steam_id cleared; caller's own pending flows removed",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "POST /api/steam/library",
+    "file_line": "core/crates/wabi-server/src/api/steam.rs:263",
+    "guard": "require_enabled + games::account (steam.rs:264), steam_id read from caller's own profile (steam.rs:266-267), account rechecked and steam_id unchanged after fetch (steam.rs:279-280)",
+    "handler": "library",
+    "id_source": "caller identity -> stored steam_id",
+    "notes": "API key never returned; errors mapped to avoid leaking key URL. No body accepted.",
+    "principals": "registered non-guest non-bot account with linked Steam; addon enabled and STEAM_API_KEY set",
+    "resource": "caller's own Steam library fetched live from Steam API; not persisted",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "GET /api/steam/status",
+    "file_line": "core/crates/wabi-server/src/api/steam.rs:107",
+    "guard": "AuthUser + games::account (games.rs:23-29)",
+    "handler": "retired_status",
+    "id_source": "none",
+    "notes": "Constant response; comment steam.rs:58-59 says old public status cache retired.",
+    "principals": "registered non-guest non-bot account",
+    "resource": "static retired-feature JSON; no data",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "GET /api/steam/rich-presence",
+    "file_line": "core/crates/wabi-server/src/api/steam.rs:107",
+    "guard": "AuthUser + games::account (games.rs:23-29)",
+    "handler": "retired_status",
+    "id_source": "none",
+    "notes": "Same handler as /status; constant response.",
+    "principals": "registered non-guest non-bot account",
+    "resource": "static retired-feature JSON; no data",
+    "verdict": "SUFFICIENT"
+   }
+  ]
+ },
+ "tailcat": {
+  "other_observations": [
+   "register_key has no per-user key cap; any account (guest/bot) can append unlimited keys and each registration bounces the listener subprocess (DoS, out of scope).",
+   "register_key error 'Device key belongs to another member' (lib.rs:492-495) is an oracle for whether a given public key is enrolled by someone else; low value since public keys are not secret.",
+   "revoke_key is a forget, not a block: the owner may re-register the same key (UI text en.json:8446 states this); set_key_access(false) is the durable block and survives re-registration (test at tailcat_private_access_contract.rs:291-337).",
+   "set_port/set_key_access parse the Json body before admin_auth, so a non-admin with a malformed body gets a parse error instead of 403; no side effect precedes the check.",
+   "Mutating admin handlers use admin_auth without step-up or admit_current; consistent with other admin_auth routes.",
+   "Tailcat routes are always compiled and mounted (addons.rs:443, routes.rs:94); runtime enablement only affects the listener, not route reachability."
+  ],
+  "rows": [
+   {
+    "denial_test": "tests/tailcat_private_access_contract.rs::http_surface_admin_gating_and_member_connect",
+    "entry": "GET /api/addons/tailcat/status",
+    "file_line": "core/crates/wabi-server/src/api/tailcat.rs:78",
+    "guard": "admin_auth (api/admin.rs:1128-1143) called first at tailcat.rs:82",
+    "handler": "status",
+    "id_source": "none",
+    "notes": "Mounted unconditionally: routes.rs:94 nests /addons, addons.rs:443 nests /tailcat (no cfg/env gate). Anonymous 401, member 403 asserted.",
+    "principals": "admin (Bearer JWT, non-guest; bots refused by authenticate_account)",
+    "resource": "Tailcat snapshot: enabled/running, dial address, ports, binary path, all member keys",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "GET /api/addons/tailcat/audit",
+    "file_line": "core/crates/wabi-server/src/api/tailcat.rs:99",
+    "guard": "admin_auth at tailcat.rs:103 before store.read_audit",
+    "handler": "audit_tail",
+    "id_source": "none",
+    "notes": "Only route omitted from valid_pipe_tag_never_grants_account_or_admin_authorization route list; no member/anon denial test.",
+    "principals": "admin",
+    "resource": "Last 50 audit.jsonl entries (actor ids, actions, key material/ids)",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/tailcat_private_access_contract.rs::valid_pipe_tag_never_grants_account_or_admin_authorization",
+    "entry": "POST /api/addons/tailcat/enable",
+    "file_line": "core/crates/wabi-server/src/api/tailcat.rs:108",
+    "guard": "admin_auth at tailcat.rs:113 (and again :122) before set_enabled (lib.rs:433)",
+    "handler": "enable",
+    "id_source": "caller identity (actor from admin_auth)",
+    "notes": "Confirm body checked after auth; no side effect before the admin check.",
+    "principals": "admin",
+    "resource": "Persisted settings.enabled; starts tailcat listener subprocess",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/tailcat_private_access_contract.rs::valid_pipe_tag_never_grants_account_or_admin_authorization",
+    "entry": "POST /api/addons/tailcat/disable",
+    "file_line": "core/crates/wabi-server/src/api/tailcat.rs:134",
+    "guard": "admin_auth at tailcat.rs:138 before set_enabled",
+    "handler": "disable",
+    "id_source": "caller identity",
+    "notes": "Also reachable via POST /addons/tailcat/switch (addons.rs:384, admin_auth).",
+    "principals": "admin",
+    "resource": "Persisted settings.enabled=false; kills listener",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/tailcat_private_access_contract.rs::valid_pipe_tag_never_grants_account_or_admin_authorization",
+    "entry": "GET /api/addons/tailcat/keys",
+    "file_line": "core/crates/wabi-server/src/api/tailcat.rs:150",
+    "guard": "admin_auth at tailcat.rs:154",
+    "handler": "list_keys",
+    "id_source": "none",
+    "notes": "Member 403 / anonymous 401 asserted.",
+    "principals": "admin",
+    "resource": "All members' device public keys, user ids, labels",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "none found",
+    "entry": "POST /api/addons/tailcat/keys",
+    "file_line": "core/crates/wabi-server/src/api/tailcat.rs:161",
+    "guard": "AuthUser only; owner fixed to auth.user_id (tailcat.rs:168); cross-member key reuse refused (lib.rs:492-495); blocked key stays blocked (lib.rs:480-490)",
+    "handler": "register_key",
+    "id_source": "caller identity (auth.user_id); key from body",
+    "notes": "Self-service by design (module doc tailcat.rs:7). Guest/bot enrollment characterized by enrollment_is_self_service_for_guest_and_bot_auth_users; see design_question finding. No admit_current.",
+    "principals": "any AuthUser: member, guest, bot (Authorization: Bot)",
+    "resource": "keys.json: new device key bound to caller, allowed=true, added to network allow-list",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/tailcat_private_access_contract.rs::valid_pipe_tag_never_grants_account_or_admin_authorization",
+    "entry": "DELETE /api/addons/tailcat/keys/{key_id}",
+    "file_line": "core/crates/wabi-server/src/api/tailcat.rs:175",
+    "guard": "admin_auth at tailcat.rs:180 before revoke_key (lib.rs:512)",
+    "handler": "revoke_key",
+    "id_source": "path key_id",
+    "notes": "Revoke = forget; owner may re-register (UI text en.json:8446 'Its owner can register it again'). Block (set_key_access) is the durable control.",
+    "principals": "admin",
+    "resource": "Deletes one key record from keys.json",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/tailcat_private_access_contract.rs::valid_pipe_tag_never_grants_account_or_admin_authorization",
+    "entry": "GET /api/addons/tailcat/connect",
+    "file_line": "core/crates/wabi-server/src/api/tailcat.rs:190",
+    "guard": "AuthUser; address_for(auth.user_id) requires caller's own allowed key and wanted=true (lib.rs:533-547)",
+    "handler": "connect_info",
+    "id_source": "caller identity",
+    "notes": "Only anonymous 401 asserted; 'registered' counts blocked keys too but reveals only caller's own state.",
+    "principals": "any AuthUser incl. guest/bot",
+    "resource": "Caller's own enabled/registered flags, pipe port, dial address",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/tailcat_private_access_contract.rs::valid_pipe_tag_never_grants_account_or_admin_authorization",
+    "entry": "PUT /api/addons/tailcat/port",
+    "file_line": "core/crates/wabi-server/src/api/tailcat.rs:215",
+    "guard": "admin_auth at tailcat.rs:220 before set_pipe_port (lib.rs:202)",
+    "handler": "set_port",
+    "id_source": "body pipePort",
+    "notes": "Json body parsed before the auth check (non-admin with bad body gets 4xx parse error); no side effect precedes auth.",
+    "principals": "admin",
+    "resource": "Persisted pipe_port; rebinds loopback forwarder",
+    "verdict": "SUFFICIENT"
+   },
+   {
+    "denial_test": "tests/tailcat_private_access_contract.rs::valid_pipe_tag_never_grants_account_or_admin_authorization",
+    "entry": "PUT /api/addons/tailcat/keys/{key_id}/access",
+    "file_line": "core/crates/wabi-server/src/api/tailcat.rs:235",
+    "guard": "admin_auth at tailcat.rs:241 before set_key_allowed (lib.rs:229)",
+    "handler": "set_key_access",
+    "id_source": "path key_id",
+    "notes": "Unknown id returns 400 'No such device key'.",
+    "principals": "admin",
+    "resource": "allowed flag on every record sharing the key's canonical public key",
+    "verdict": "SUFFICIENT"
+   }
+  ]
+ },
  "upload-and-root-routes": {
   "other_observations": [
    "readiness_check returns the raw engine error string (format!(\"{e}\")) to anonymous callers on failure (app_router.rs:559); minor info leak.",
@@ -5914,6 +6971,40 @@
     "notes": "Removing one's own note while timed out adds no content; tolerable. Outsider DELETE 403 tested.",
     "principals": "note author who is a conversation member",
     "resource": "removes own note",
+    "verdict": "SUFFICIENT"
+   }
+  ]
+ },
+ "ws-roots": {
+  "other_observations": [
+   "/ws performs no Origin check, but credentials are an in-band token frame, not cookies, so cross-site WebSocket hijacking yields nothing without a token.",
+   "Unauthenticated /ws connections are held up to 5 s each (websocket.rs:119-121); connection-count DoS only, out of scope.",
+   "app_router.rs:1034 comment calls /ws 'plain WS, kept for future use' while websocket.rs:1-2 describes it as the live call-state subscription channel; doc drift only.",
+   "socket.rs is dead source (uncompiled, references handle_ws_messages that would not type-check); consider deleting to stop it appearing in route inventories."
+  ],
+  "rows": [
+   {
+    "denial_test": "none found",
+    "entry": "HTTP ANY / (socket.rs create_socket_service)",
+    "file_line": "core/crates/wabi-server/src/socket.rs:24",
+    "guard": "none",
+    "handler": "socket_handler",
+    "id_source": "none",
+    "notes": "socket.rs has no `mod socket` in lib.rs (grep finds only `pub mod websocket`, lib.rs:57); create_socket_service has no caller. Not compiled. Even if compiled it only returns 501.",
+    "principals": "none (unreachable)",
+    "resource": "none; returns a static 501 body, reads/mutates nothing",
+    "verdict": "NOT_PRODUCTION"
+   },
+   {
+    "denial_test": "tests/call_state_contract.rs::socket_auth_subscription_refresh_and_membership_revocation_are_enforced",
+    "entry": "HTTP GET /ws (upgrade) + in-band authenticate/subscribe_call/unsubscribe_call",
+    "file_line": "core/crates/wabi-server/src/websocket.rs:63",
+    "guard": "authenticate (websocket.rs:88-96: access-token rules, no exp leeway, require_principal) re-run per tick/message/push; require_session -> require_scope (call_access.rs:77-85,49-75: dm pair or require_access on persisted channel); signals need require_participant + signal_visible (websocket.rs:162-164,209-210)",
+    "handler": "ws_handler",
+    "id_source": "body (session_id in subscribe_call)",
+    "notes": "Re-auth to a different user rejected (:142). Access re-checked on every push (:200), so removal yields subscription_error. Channel members who are not participants see session+participant list but no signals; consistent with REST call-state scope.",
+    "principals": "anonymous may open for 5s; any active human JWT account (guests incl.); bots refused by authenticate_access_token",
+    "resource": "call session snapshot, participants, recipient-scoped signals; live pushes",
     "verdict": "SUFFICIENT"
    }
   ]
