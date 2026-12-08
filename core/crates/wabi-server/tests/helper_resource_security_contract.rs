@@ -460,6 +460,7 @@ async fn delayed_media_credentials_recheck_revocation_and_moderation() {
         "mute",
         "deafen",
         "timeout",
+        "timeout_before_mint",
         "corrupt",
         "wrong_identity",
     ] {
@@ -547,6 +548,21 @@ async fn delayed_media_credentials_recheck_revocation_and_moderation() {
             .emit("voice-channel-join", json!({"channelId": channel}))
             .await;
         client.event("voice-channel-admitted").await;
+        if change == "timeout_before_mint" {
+            // Admitted as a speaker, then timed out before asking for a token.
+            state
+                .get_blacklist()
+                .await
+                .unwrap()
+                .restrict_channel(
+                    &room.channel_id,
+                    user as i64,
+                    "timeout",
+                    Some(chrono::Utc::now().timestamp() as u64 + 3600),
+                )
+                .await
+                .unwrap();
+        }
         let socket_id = client.socket_id.clone();
         let pending = tokio::spawn(async move {
             request(
@@ -582,7 +598,12 @@ async fn delayed_media_credentials_recheck_revocation_and_moderation() {
             .to_owned();
         assert!(expected_identity.starts_with(&format!("user:{user}:device:")));
         assert_ne!(expected_identity, format!("user:{user}"));
-        assert_eq!(job.payload["grants"]["canPublish"], true);
+        if change == "timeout_before_mint" {
+            assert_eq!(job.payload["grants"]["canPublish"], false);
+            assert_eq!(job.payload["grants"]["canPublishSources"], json!([]));
+        } else {
+            assert_eq!(job.payload["grants"]["canPublish"], true);
+        }
         assert_eq!(job.payload["grants"]["canSubscribe"], true);
         match change {
             "revoke" => state.revoke_user(user as i64).await.unwrap(),
@@ -671,6 +692,12 @@ async fn delayed_media_credentials_recheck_revocation_and_moderation() {
             assert_eq!(body["stableUserId"], format!("user-{user}"));
             assert_eq!(body["canPublish"], true);
             assert_eq!(body["canPublishMicrophone"], true);
+            assert_eq!(body["canSubscribe"], true);
+        } else if change == "timeout_before_mint" {
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(body["token"], "fixture-media-token");
+            assert_eq!(body["canPublish"], false);
+            assert_eq!(body["canPublishMicrophone"], false);
             assert_eq!(body["canSubscribe"], true);
         } else {
             let expected = if matches!(change, "corrupt" | "wrong_identity") {

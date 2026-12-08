@@ -3317,9 +3317,23 @@ async fn policy_listener_admitted_by_subscribe_cannot_publish_microphone_via_all
     listener.event("role-definitions-updated").await;
     assert!(!listener.events.iter().any(|event| event[0] == "wabidb-media" && event[1]["payload"] == "SUBSCRIBE-LISTENER-MUST-NOT-PUBLISH"));
     // Leaving the subscription still works for a policy listener.
+    listener.events.clear();
     speaker.emit("voice-channel-unsubscribe", json!({"channelId":voice})).await;
     speaker.emit("get-role-definitions", json!(null)).await;
     speaker.event("role-definitions-updated").await;
+    // The listener sees a roster for this room that no longer lists the speaker.
+    let lists_speaker = |roster: &Value| {
+        roster["members"].as_array().unwrap().iter().any(|p| p["userId"] == speaker_id.as_str())
+    };
+    let mut roster = listener.event("voice-channel-state").await;
+    for _ in 0..3 {
+        if roster["channelId"] == voice.as_str() && !lists_speaker(&roster) {
+            break;
+        }
+        roster = listener.event("voice-channel-state").await;
+    }
+    assert_eq!(roster["channelId"], voice.as_str());
+    assert!(!lists_speaker(&roster), "unsubscribe removes the policy listener from the roster");
 }
 
 #[tokio::test]
