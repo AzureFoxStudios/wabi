@@ -170,6 +170,12 @@ async fn send_message(
         if blacklist.is_channel_timed_out(&req.channel_id, auth.user_id).await.is_some() {
             return Err(AppError::Forbidden("You are timed out in this channel".into()));
         }
+        // Mute holds here as on the Socket.IO path, and fails closed when unreadable.
+        match state.wdb.is_user_muted(&req.channel_id, auth.user_id as u64).await {
+            Ok(false) => {}
+            Ok(true) => return Err(AppError::Forbidden("You are muted in this channel".into())),
+            Err(_) => return Err(AppError::Internal("Channel permissions could not be checked; message refused".into())),
+        }
 
         // Serialize policy changes with the message commit so a pending room
         // cannot write plaintext after a participant enables encryption.

@@ -612,6 +612,84 @@ async fn prewrite_validation_auth_access_and_mute_denials_are_correlated_rejecti
 }
 
 #[tokio::test]
+async fn http_send_refuses_a_channel_muted_member_without_writing() {
+    async fn post(app: &Router, token: &str, channel: &str, content: &str) -> StatusCode {
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/messages")
+                    .header("authorization", format!("Bearer {token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({"channel_id":channel,"content":content}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+            .status()
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (sender_id, recipient_id, channel) = seed(&state).await;
+    let app = router(&state);
+    state
+        .wdb
+        .mute_user(&channel, sender_id, recipient_id, i64::MAX)
+        .await
+        .unwrap();
+    assert!(state.wdb.is_user_muted(&channel, recipient_id).await.unwrap());
+    let watermark = state.wdb.engine().projection_state().applied_commit_seq();
+    assert_eq!(
+        post(&app, &token(&state, recipient_id), &channel, "still talking").await,
+        StatusCode::FORBIDDEN,
+        "a channel mute must hold over HTTP as it does over Socket.IO"
+    );
+    assert_eq!(
+        state.wdb.engine().projection_state().applied_commit_seq(),
+        watermark
+    );
+    assert!(state
+        .wdb
+        .list_messages_typed(&channel, 100)
+        .await
+        .unwrap()
+        .is_empty());
+
+    // The live-session buffer is refused too, without a durable write.
+    state
+        .channel_auto_delete_label
+        .write()
+        .await
+        .insert(channel.clone(), "live".into());
+    assert_eq!(
+        post(&app, &token(&state, recipient_id), &channel, "live leak").await,
+        StatusCode::FORBIDDEN
+    );
+    assert!(!state.session_messages.read().await.contains_key(&channel));
+
+    // An unmuted member of the same channel still posts, live and durable.
+    assert_eq!(
+        post(&app, &token(&state, sender_id), &channel, "live control").await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        state.session_messages.read().await[&channel][0]["text"],
+        "live control"
+    );
+    state.channel_auto_delete_label.write().await.remove(&channel);
+    assert_eq!(
+        post(&app, &token(&state, sender_id), &channel, "durable control").await,
+        StatusCode::OK
+    );
+    let messages = state.wdb.list_messages_typed(&channel, 100).await.unwrap();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].content, "durable control");
+    assert_eq!(messages[0].author_user_id, sender_id);
+}
+
+#[tokio::test]
 async fn legacy_persistence_retry_reports_unsupported_without_acknowledging_or_mutating() {
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
