@@ -278,7 +278,7 @@ reset, §7).
 
 ## 6. Step-up authentication (destructive-action gate)
 
-A stolen bearer token is not enough to take over the server, because the four
+A stolen bearer token is not enough to take over the server, because the five
 most destructive admin actions require a **step-up token** — a short-lived
 (10-minute) JWT minted only after the user re-proves their password.
 
@@ -297,6 +297,8 @@ Gated endpoints (require both `Authorization: Bearer …` and `X-Stepup-Token`):
 - `POST /api/admin/revoke/all`
 - `POST /api/admin/transfer-ownership`
 - `POST /api/admin/recovery-codes`
+- `POST /api/admin/users/reset-password` (the web admin dialog asks for the
+  acting admin's own password and steps up before sending the reset)
 
 `verify_stepup_token` (`auth_extractor.rs:154`) rejects: a normal token
 (`stepup` claim absent/false), a token whose subject differs from the caller,
@@ -379,6 +381,7 @@ and `has_role` O(1) and live, instead of a hardcoded constant.
 | POST | `/api/admin/revoke/all` | admin + **step-up** | global epoch bump |
 | POST | `/api/admin/transfer-ownership` | owner + **step-up** | |
 | POST | `/api/admin/recovery-codes` | owner + **step-up** | returns codes once |
+| POST | `/api/admin/users/reset-password` | admin + **step-up** | not self, owner or bot; only the owner can reset another admin |
 | GET/POST | `/api/operator/*` | loopback + `WABI_OPERATOR_SECRET` | break-glass only |
 
 ---

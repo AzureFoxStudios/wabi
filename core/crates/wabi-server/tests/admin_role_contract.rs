@@ -440,7 +440,7 @@ async fn non_owner_admin_cannot_reset_revoke_or_remove_a_peer_admin() {
     let mut attacker_socket = Client::connect(&app, &attacker).await;
     let before = state.wdb.engine().projection_state().applied_commit_seq();
 
-    assert_eq!(admin_post(&app, &attacker, None, "/admin/users/reset-password",
+    assert_eq!(admin_post(&app, &attacker, Some(&attacker_stepup), "/admin/users/reset-password",
         json!({"targetUserId":second_admin,"newPassword":"attacker-chosen-pass-1"})).await, StatusCode::FORBIDDEN);
     assert_eq!(admin_post(&app, &attacker, Some(&attacker_stepup), "/admin/revoke/user",
         json!({"userId":second_admin})).await, StatusCode::FORBIDDEN);
@@ -461,7 +461,55 @@ async fn non_owner_admin_cannot_reset_revoke_or_remove_a_peer_admin() {
     assert_eq!(admin_post(&app, &owner_token, Some(&owner_stepup), "/admin/revoke/user",
         json!({"userId":second_admin})).await, StatusCode::OK);
     assert!(state.is_token_revoked(&victim_session.jti, second_admin as i64, victim_session.iat).await);
+    assert_eq!(admin_post(&app, &owner_token, Some(&owner_stepup), "/admin/users/reset-password",
+        json!({"targetUserId":second_admin,"newPassword":"owner-chosen-pass-1"})).await, StatusCode::OK);
+    assert_ne!(state.wdb.get_user(second_admin).await.unwrap().unwrap().password_hash, "registered-test-hash");
+}
+
+#[tokio::test]
+async fn admin_password_reset_requires_the_callers_own_step_up() {
+    let dir = tempfile::tempdir().unwrap(); let state = server(dir.path()).await;
+    let (owner, admin, _) = seed(&state).await;
+    let member = state.wdb.create_user("plain-member", None, "registered-test-hash").await.unwrap();
+    let second_admin = state.wdb.create_user("second-admin", None, "registered-test-hash").await.unwrap();
+    for user in [admin, second_admin] {
+        state.wdb.ingest_event("rbac", "assign_role", &json!({
+            "userId":user,"workspaceId":"default-workspace","role":"Admin","assignedBy":owner,
+        })).await.unwrap();
+    }
+    let app = router(&state);
+    let (member_session, _) = session(&state, member, false);
+    let admin_token = token(&state, admin);
+    let owner_token = token(&state, owner);
+    let (_, owner_stepup) = session(&state, owner, true);
+    let (_, plain_session_as_stepup) = session(&state, admin, false);
+    let before = state.wdb.engine().projection_state().applied_commit_seq();
+
+    // A bearer token alone, a non-step-up token, or somebody else's step-up
+    // proof does not let an administrator set a member's password.
+    for stepup in [None, Some(plain_session_as_stepup.as_str()), Some(owner_stepup.as_str())] {
+        assert_eq!(admin_post(&app, &admin_token, stepup, "/admin/users/reset-password",
+            json!({"targetUserId":member,"newPassword":"admin-chosen-pass-1"})).await,
+            StatusCode::UNAUTHORIZED, "reset without the caller's own step-up: {stepup:?}");
+    }
+    // The owner is held to the same proof.
     assert_eq!(admin_post(&app, &owner_token, None, "/admin/users/reset-password",
+        json!({"targetUserId":second_admin,"newPassword":"owner-chosen-pass-1"})).await,
+        StatusCode::UNAUTHORIZED);
+    assert_eq!(state.wdb.get_user(member).await.unwrap().unwrap().password_hash, "registered-test-hash");
+    assert_eq!(state.wdb.get_user(second_admin).await.unwrap().unwrap().password_hash, "registered-test-hash");
+    assert!(!state.is_token_revoked(&member_session.jti, member as i64, member_session.iat).await);
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), before);
+
+    // With their own fresh step-up the administrator still resets the member,
+    // and the owner still resets an administrator.
+    let (_, admin_stepup) = session(&state, admin, true);
+    assert_eq!(admin_post(&app, &admin_token, Some(&admin_stepup), "/admin/users/reset-password",
+        json!({"targetUserId":member,"newPassword":"admin-chosen-pass-1"})).await, StatusCode::OK);
+    assert!(bcrypt::verify("admin-chosen-pass-1",
+        &state.wdb.get_user(member).await.unwrap().unwrap().password_hash).unwrap());
+    assert!(state.is_token_revoked(&member_session.jti, member as i64, member_session.iat).await);
+    assert_eq!(admin_post(&app, &owner_token, Some(&owner_stepup), "/admin/users/reset-password",
         json!({"targetUserId":second_admin,"newPassword":"owner-chosen-pass-1"})).await, StatusCode::OK);
     assert_ne!(state.wdb.get_user(second_admin).await.unwrap().unwrap().password_hash, "registered-test-hash");
 }

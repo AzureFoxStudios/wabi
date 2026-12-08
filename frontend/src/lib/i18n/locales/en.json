@@ -3234,7 +3234,8 @@
     "hint": "At least 8 characters. The new password stays valid until they change it.",
     "resetting_status": "Resetting password…",
     "resetting": "Resetting…",
-    "reset": "Reset password"
+    "reset": "Reset password",
+    "your_password": "Your own password (confirms this action)"
   },
   "cal": {
     "edit_series": "Edit recurring series",

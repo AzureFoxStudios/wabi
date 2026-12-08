@@ -3234,7 +3234,8 @@
     "hint": "Al menos 8 caracteres. La nueva contraseña seguirá siendo válida hasta que la cambie.",
     "resetting_status": "Restableciendo contraseña…",
     "resetting": "Restableciendo…",
-    "reset": "Restablecer contraseña"
+    "reset": "Restablecer contraseña",
+    "your_password": "Tu propia contraseña (confirma esta acción)"
   },
   "cal": {
     "edit_series": "Editar serie recurrente",

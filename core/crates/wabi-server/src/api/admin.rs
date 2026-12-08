@@ -992,14 +992,14 @@ struct ResetUserPasswordRequest {
 
 /// POST /api/admin/users/reset-password — admin forcibly sets a new password
 /// for a registered user. Revokes all existing tokens for the target so stale
-/// sessions cannot linger. Gated on admin role only (the frontend admin UI
-/// sends no X-Stepup-Token; stepup can be layered on when the UI grows it).
+/// sessions cannot linger. Requires the caller's own step-up token
+/// (`X-Stepup-Token`), like the other account-takeover-capable admin actions.
 async fn reset_user_password(
     State(state): State<Arc<AppState>>,
     headers: axum::http::HeaderMap,
     Json(req): Json<ResetUserPasswordRequest>,
 ) -> Response {
-    let actor = match admin_auth_user(&headers, &state).await {
+    let actor = match admin_auth_stepup_user(&headers, &state).await {
         Ok(auth) => auth,
         Err(response) => return response,
     };

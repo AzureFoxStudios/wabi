@@ -2,6 +2,7 @@ import type { Message } from '../socket-types';
 import type { AuthResponse, FollowedChannelPollChannelResult as SharedFollowedChannelPollChannelResult, FollowedChannelPollRequest, FollowedChannelPollResponse as SharedFollowedChannelPollResponse, UserSettingsPayload, UserSettingsResponse } from '../../../../shared/userContracts';
 import { authStore } from '../authStore';
 import { getApiBase, getApiBaseFor, fetchWithTimeout, safeJsonParse } from './utils';
+import { requestStepupToken } from './stepup';
 
 export type FollowedChannelPollChannelResult = SharedFollowedChannelPollChannelResult<Message>;
 export type FollowedChannelPollResponse = SharedFollowedChannelPollResponse<Message>;
@@ -102,16 +103,21 @@ export async function changePassword(
 	}
 }
 
+/** The server requires the acting admin's own step-up proof (`actorPassword`) for this reset. */
 export async function adminResetUserPassword(
 	token: string | null | undefined,
 	targetUserId: number,
 	newPassword: string,
-	temporary = false
+	temporary = false,
+	actorPassword = ''
 ): Promise<void> {
+	if (!token || !actorPassword) throw new Error('Enter your own account password to reset this password');
+	const stepupToken = await requestStepupToken(getApiBase(), token, actorPassword);
 	const res = await fetchWithTimeout(`${getApiBase()}/api/admin/users/reset-password`, {
 		method: 'POST',
 		headers: {
-			...(token ? { Authorization: `Bearer ${token}` } : {}),
+			Authorization: `Bearer ${token}`,
+			'X-Stepup-Token': stepupToken,
 			'Content-Type': 'application/json'
 		},
 		body: JSON.stringify({ targetUserId, newPassword, temporary })

@@ -15,6 +15,9 @@
 	} = $props();
 	let password = $state('');
 	let confirmation = $state('');
+	// The acting admin's own password, spent on a step-up proof for this one request.
+	let actorPassword = $state('');
+	let stepupPassword = '';
 	let resetState = $state<PasswordResetState>({ pending: false, error: '', complete: false });
 	const originServer = $activeServerUrl;
 	const originActor = $currentUser?.dbUserId;
@@ -22,7 +25,7 @@
 	const targetUserId = untrack(() => user.dbUserId ?? 0);
 	const request = createAdminPasswordReset(targetUserId, {
 		context: () => ({ server: $activeServerUrl, actorId: $currentUser?.dbUserId ?? null, generation: authSessionGeneration($activeServerUrl), token: getAuthToken($activeServerUrl), allowed: canManageTargetUser(user) }),
-		reset: adminResetUserPassword,
+		reset: (token, target, newPassword, temporary) => adminResetUserPassword(token, target, newPassword, temporary, stepupPassword),
 		changed: (next) => { resetState = next; }
 	});
 	$effect(() => {
@@ -33,14 +36,17 @@
 		request.dispose();
 		password = '';
 		confirmation = '';
+		actorPassword = '';
 		onClose();
 	}));
-	onDestroy(() => { request.dispose(); password = ''; confirmation = ''; });
+	onDestroy(() => { request.dispose(); password = ''; confirmation = ''; actorPassword = ''; });
 	function close() { if (!resetState.pending) onClose(); }
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
+		stepupPassword = actorPassword;
 		const outcome = request.submit(password, confirmation);
-		if (resetState.pending) { password = ''; confirmation = ''; }
+		stepupPassword = '';
+		if (resetState.pending) { password = ''; confirmation = ''; actorPassword = ''; }
 		await outcome;
 	}
 </script>
@@ -56,6 +62,7 @@
 			<label>{$_('profile_settings.new_password')}<input type="password" name="admin-new-password" autocomplete="new-password" bind:value={password} disabled={resetState.pending} required minlength="8" /></label>
 			<label>{$_('login.auth.confirm_password_placeholder')}<input type="password" name="admin-confirm-password" autocomplete="new-password" bind:value={confirmation} disabled={resetState.pending} required minlength="8" /></label>
 			<p class="password-reset-hint">{$_('apr.hint')}</p>
+			<label>{$_('apr.your_password')}<input type="password" name="admin-own-password" autocomplete="current-password" bind:value={actorPassword} disabled={resetState.pending} required /></label>
 			{#if resetState.error}<p role="alert" class="password-reset-error">{resetState.error}</p>{/if}
 			{#if resetState.pending}<p role="status">{$_('apr.resetting_status')}</p>{/if}
 			<div class="password-reset-actions">

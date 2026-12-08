@@ -91,6 +91,47 @@ async fn account_post(
         .status()
 }
 
+fn account_stepup_token(state: &wabi_server::state::AppState, uid: u64) -> String {
+    let now = chrono::Utc::now().timestamp();
+    jsonwebtoken::encode(
+        &jsonwebtoken::Header::default(),
+        &wabi_server::auth_extractor::JwtClaims {
+            sub: uid.to_string(),
+            username: "fixture".into(),
+            is_guest: false,
+            iat: now,
+            exp: now + 600,
+            jti: "http-owner-stepup".into(),
+            stepup: true,
+            token_type: "access".into(),
+        },
+        &jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes()),
+    )
+    .unwrap()
+}
+
+/// Admin password reset requires the caller's own step-up token.
+async fn admin_reset_post(
+    app: &axum::Router,
+    token: &str,
+    stepup: &str,
+    body: serde_json::Value,
+) -> axum::http::StatusCode {
+    use tower::ServiceExt;
+    app.clone()
+        .oneshot(
+            axum::http::Request::post("/admin/users/reset-password")
+                .header("authorization", format!("Bearer {token}"))
+                .header("x-stepup-token", stepup)
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+        .status()
+}
+
 #[tokio::test]
 async fn overlong_admin_reset_and_bot_reset_are_denied_without_credential_changes() {
     let (_directory, state, owner) = account_fixture().await;
@@ -108,13 +149,14 @@ async fn overlong_admin_reset_and_bot_reset_are_denied_without_credential_change
         .unwrap();
     let (opaque, _) = state.bot_registry.create(bot).await.unwrap();
     let token = account_token(&state, owner);
+    let stepup = account_stepup_token(&state, owner);
     let app = wabi_server::api::routes::create_api_router(state.clone()).with_state(state.clone());
     for password in [format!("{}NEW", "x".repeat(72)), "💬".repeat(19)] {
         assert_eq!(
-            account_post(
+            admin_reset_post(
                 &app,
                 &token,
-                "/admin/users/reset-password",
+                &stepup,
                 serde_json::json!({"targetUserId":target,"newPassword":password})
             )
             .await,
@@ -142,10 +184,10 @@ async fn overlong_admin_reset_and_bot_reset_are_denied_without_credential_change
             .await
     );
     assert_eq!(
-        account_post(
+        admin_reset_post(
             &app,
             &token,
-            "/admin/users/reset-password",
+            &stepup,
             serde_json::json!({"targetUserId":bot,"newPassword":"known-human-password"})
         )
         .await,

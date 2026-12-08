@@ -1,6 +1,7 @@
 import { authSessionGeneration, getAuthToken } from '$lib/authSession';
 import { verifyCommunityRoster, type CommunityEntry, type SignedCommunityRoster } from '$lib/communityRoster';
 import { normalizeServerUrl } from '$lib/serverUrl';
+import { requestStepupToken } from './stepup';
 
 function authenticatedSource(serverUrl: string): { server: string; token: string; generation: number } {
 	const server = normalizeServerUrl(serverUrl);
@@ -47,24 +48,16 @@ export async function publishCommunityEntryPoints(
 ): Promise<SignedCommunityRoster> {
 	const source = authenticatedSource(serverUrl);
 	if (!password) throw new Error('Enter your account password to publish entry points');
-	const stepup = await fetch(`${source.server}/api/auth/stepup`, {
-		method: 'POST',
-		headers: { Authorization: `Bearer ${source.token}`, 'Content-Type': 'application/json' },
-		body: JSON.stringify({ password }),
-		signal: AbortSignal.timeout(10000)
+	const stepupToken = await requestStepupToken(source.server, source.token, password).catch((error: unknown) => {
+		if (!sameSession(source)) throw new Error('The account session changed before publishing');
+		throw error;
 	});
-	if (!sameSession(source)) throw new Error('The account session changed before publishing');
-	if (!stepup.ok) throw new Error(await errorMessage(stepup));
-	const proof = await stepup.json() as { stepupToken?: unknown };
-	if (typeof proof.stepupToken !== 'string' || !proof.stepupToken) {
-		throw new Error('The server did not return a step-up token');
-	}
 	if (!sameSession(source)) throw new Error('The account session changed before publishing');
 	const response = await fetch(`${source.server}/api/community/roster`, {
 		method: 'PUT',
 		headers: {
 			Authorization: `Bearer ${source.token}`,
-			'X-Stepup-Token': proof.stepupToken,
+			'X-Stepup-Token': stepupToken,
 			'Content-Type': 'application/json'
 		},
 		body: JSON.stringify({ expectedVersion, entries }),
