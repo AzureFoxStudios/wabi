@@ -2353,6 +2353,18 @@ async fn download_file(
         ) {
             return Err(AppError::Forbidden("invalid signed URL signature".into()));
         }
+        // A server ban keeps channel rows and `is_active`, so the checks
+        // below would still admit the signer; consult the ban list here.
+        if state
+            .get_blacklist()
+            .await
+            .ok_or_else(|| AppError::Internal("Ban enforcement unavailable".into()))?
+            .is_user_banned(uid)
+            .await
+            .is_some()
+        {
+            return Err(AppError::Forbidden("signed URL signer is banned".into()));
+        }
         uid
     } else {
         auth.0

@@ -1098,3 +1098,34 @@ async fn persisted_channel_ban_orders_pending_board_joins_before_completed_evict
     assert_no_board_updates(&mut removed, &boards).await;
     assert_no_board_updates(&mut pending, &boards).await;
 }
+
+#[tokio::test]
+async fn whiteboard_cursor_label_is_server_attested() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = server(directory.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let board = board(&state, owner, &[owner, member]).await;
+    let app = app(&state);
+    let mut forger = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let mut viewer = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    for socket in [&mut forger, &mut viewer] {
+        socket
+            .emit("whiteboard:join", json!({"boardId":board}))
+            .await;
+        assert_eq!(socket.event("whiteboard:joined").await["boardId"], board.as_str());
+    }
+    forger
+        .emit(
+            "whiteboard:cursor",
+            json!({"boardId":board,"username":"owner","color":"#000000","cursor":{
+                "x":1,"y":2,"username":"owner","color":"#000000"
+            }}),
+        )
+        .await;
+    let cursor = viewer.event("whiteboard:cursor").await;
+    assert_eq!(cursor["userId"], format!("user-{member}"));
+    assert_eq!(cursor["username"], "member");
+    assert_eq!(cursor["cursor"]["username"], "member");
+    assert_eq!(cursor["cursor"]["x"], 1);
+    assert_eq!(cursor["cursor"]["y"], 2);
+}

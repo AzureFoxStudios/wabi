@@ -1260,3 +1260,122 @@ async fn members_cannot_upload_ignore_files_that_hide_the_whole_repo() {
         );
     }
 }
+
+#[tokio::test]
+async fn signed_download_url_dies_with_a_server_ban() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (uid, channel, _other) = owner_and_repos(&state).await;
+    let member = state
+        .wdb
+        .create_user("member", None, "test-registered-hash")
+        .await
+        .unwrap();
+    state
+        .wdb
+        .add_channel_member(&format!("ch_{channel:x}"), member, MemberRole::Member)
+        .await
+        .unwrap();
+    let binary = dir.path().join("lore-cli-fixture");
+    std::fs::write(
+        &binary,
+        include_bytes!("fixtures/lore-cli-credential-fixture.sh"),
+    )
+    .unwrap();
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let lore = Arc::new(wabi_lore::LoreService::new(wabi_lore::LoreConfig {
+        enabled: true,
+        lore_binary_path: binary,
+        lore_data_dir: dir.path().join("lore"),
+        ..Default::default()
+    }));
+    lore.create_repo(channel, uid as i64, "fixture")
+        .await
+        .unwrap();
+    state
+        .wdb
+        .lore_create_repo(channel, "fixture", "embedded://fixture", uid as i64)
+        .await
+        .unwrap();
+    state.set_lore_service(lore.clone()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let (write, _) = connect_token(&state, uid, channel, "read,write").await;
+    let filename = format!("signed-ban-{}.json", uuid::Uuid::new_v4());
+    let base = format!("/addons/lore/repos/{channel}");
+    let file = format!("{base}/files/{filename}");
+    let (status, uploaded) = request(
+        &app,
+        Method::PUT,
+        &file,
+        &write,
+        json!({"editor":"test", "content":"hello"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{uploaded}");
+
+    let mut signed_paths = Vec::new();
+    for principal in [member, uid] {
+        let (status, signed) = request(
+            &app,
+            Method::GET,
+            &format!("{base}/signed-url?path={filename}"),
+            &jwt(&state, principal),
+            json!(null),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{signed}");
+        let signed_path = signed["url"]
+            .as_str()
+            .unwrap()
+            .strip_prefix("/api")
+            .unwrap()
+            .to_owned();
+        assert_eq!(
+            request(&app, Method::GET, &signed_path, "", json!(null))
+                .await
+                .0,
+            StatusCode::OK
+        );
+        signed_paths.push(signed_path);
+    }
+
+    // A server ban keeps the member's channel row and active account, so the
+    // signed branch must consult the ban list itself.
+    state
+        .get_blacklist()
+        .await
+        .unwrap()
+        .add_user(member as i64, "test", None)
+        .await
+        .unwrap();
+    assert_eq!(
+        request(&app, Method::GET, &signed_paths[0], "", json!(null))
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        request(&app, Method::GET, &signed_paths[1], "", json!(null))
+            .await
+            .0,
+        StatusCode::OK
+    );
+
+    let cache_name: String = format!("{channel}_{filename}")
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let cache = std::env::temp_dir()
+        .join("wabi-lore-cache")
+        .join(cache_name);
+    if cache.exists() {
+        std::fs::remove_file(cache).unwrap();
+    }
+}

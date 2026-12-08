@@ -447,7 +447,7 @@ async fn on_whiteboard_cursor(socket: SocketRef, data: Value, state: SioState, i
     if board_id.is_empty() {
         return;
     }
-    let cursor = data.get("cursor").cloned().unwrap_or(json!(null));
+    let mut cursor = data.get("cursor").cloned().unwrap_or(json!(null));
 
     let raw = serde_json::to_vec(&cursor).unwrap_or_default();
     if raw.len() > WHITEBOARD_MAX_LIVE_PAYLOAD_BYTES {
@@ -460,8 +460,19 @@ async fn on_whiteboard_cursor(socket: SocketRef, data: Value, state: SioState, i
     let Some(identity) = require_socket_channel(&socket, &state, &board_to_channel_id(&board_id), "whiteboard:error").await else { return; };
     let user_id = identity.user_id;
 
-    let username = data.get("username").and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let color = data.get("color").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    // The label other viewers draw is identity: take it from the server's
+    // record of this socket, never from the client's payload.
+    let (username, color) = {
+        let connected = state.connected_users.read().await;
+        match connected.get(&socket.id.to_string()) {
+            Some(u) => (u.username.clone(), u.color.clone()),
+            None => (identity.username.clone(), "#98D8C8".to_string()),
+        }
+    };
+    if let Some(fields) = cursor.as_object_mut() {
+        fields.insert("username".into(), json!(username));
+        fields.insert("color".into(), json!(color));
+    }
 
     let room = format!("wb:{}", board_id);
     let _ = io
