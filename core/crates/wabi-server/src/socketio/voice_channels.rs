@@ -1,5 +1,13 @@
 // Voice policy adds entry defaults and capacity to current durable channel admission.
 
+/// A channel timeout stops speaking in that channel's voice room: the member
+/// is admitted and kept as a forced listener. `None` when restrictions cannot
+/// be read, which callers refuse.
+async fn voice_timed_out(state: &SioState, channel_id: &str, user_id: i64) -> Option<bool> {
+    let blacklist = state.app.get_blacklist().await?;
+    Some(blacklist.is_channel_timed_out(channel_id, user_id).await.is_some())
+}
+
 #[allow(dead_code)]
 async fn on_voice_channel_join(socket: SocketRef, data: Value, state: SioState, _io: SocketIo) {
     let channel_id = match data.get("channelId").and_then(|v| v.as_str()) {
@@ -17,7 +25,11 @@ async fn on_voice_channel_join(socket: SocketRef, data: Value, state: SioState, 
         Ok(policy) => policy,
         Err(_) => { let _ = socket.emit("voice-channel-error", &json!({ "channelId": channel_id, "requestId": data.get("requestId"), "error": "Channel voice policy unavailable" })); return; }
     };
-    let forced_listen_only = matches!(policy.entry_mode, crate::api::voice_policy::VoiceEntryMode::ListenOnly);
+    let Some(timed_out) = voice_timed_out(&state, &channel_id, user_id_num).await else {
+        let _ = socket.emit("voice-channel-error", &json!({ "channelId": channel_id, "requestId": data.get("requestId"), "error": "Channel restrictions could not be checked" }));
+        return;
+    };
+    let forced_listen_only = timed_out || matches!(policy.entry_mode, crate::api::voice_policy::VoiceEntryMode::ListenOnly);
     let muted_on_entry = matches!(policy.entry_mode, crate::api::voice_policy::VoiceEntryMode::Muted);
 
     // Server mute is a publication restriction, not an eviction. Keep the
@@ -182,7 +194,11 @@ async fn on_voice_channel_subscribe(socket: SocketRef, data: Value, state: SioSt
         Ok(policy) => policy,
         Err(_) => { let _ = socket.emit("voice-channel-error", &json!({ "channelId": channel_id, "requestId": data.get("requestId"), "error": "Channel voice policy unavailable" })); return; }
     };
-    let forced_listen_only = matches!(policy.entry_mode, crate::api::voice_policy::VoiceEntryMode::ListenOnly);
+    let Some(timed_out) = voice_timed_out(&state, &channel_id, user_id_num).await else {
+        let _ = socket.emit("voice-channel-error", &json!({ "channelId": channel_id, "requestId": data.get("requestId"), "error": "Channel restrictions could not be checked" }));
+        return;
+    };
+    let forced_listen_only = timed_out || matches!(policy.entry_mode, crate::api::voice_policy::VoiceEntryMode::ListenOnly);
 
     let stable_id = if user_id_num > 0 {
         format!("user-{}", user_id_num)
@@ -462,13 +478,19 @@ async fn on_set_voice_transmit_mode(socket: SocketRef, data: Value, state: SioSt
         socket.id.to_string()
     };
 
+    let Some(blacklist) = state.app.get_blacklist().await else {
+        let _ = socket.emit("voice-transmit-mode-error", &json!({ "error": "Channel restrictions could not be checked" }));
+        return;
+    };
     let updated_channels: Vec<(String, Vec<Value>)> = {
         let mut voice = state.voice_channels.write().await;
         let mut updated = Vec::new();
         for (channel_id, members) in voice.iter_mut() {
             let mut touched = false;
+            if !members.iter().any(|p| p.socket_id == socket.id.to_string()) { continue; }
+            let timed_out = blacklist.is_channel_timed_out(channel_id, user_id_num).await.is_some();
             for participant in members.iter_mut().filter(|p| p.socket_id == socket.id.to_string()) {
-                let forced_listener = crate::api::voice_policy::admission_for(&state.app.config.data_dir, channel_id, user_id_num, &participant.socket_id).is_some_and(|a| a.policy_listening_only);
+                let forced_listener = timed_out || crate::api::voice_policy::admission_for(&state.app.config.data_dir, channel_id, user_id_num, &participant.socket_id).is_some_and(|a| a.policy_listening_only);
                 participant.transmit_mode = if forced_listener { "listening".into() } else { mode.clone() };
                 touched = true;
             }

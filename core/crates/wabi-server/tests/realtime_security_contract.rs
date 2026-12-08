@@ -2639,3 +2639,142 @@ async fn signed_guest_reaction_is_refused_and_not_stored() {
     let stored = state.wdb.list_reactions(&message).await.unwrap();
     assert_eq!(stored.len(), 1);
 }
+
+async fn time_out_in_channel(state: &Arc<AppState>, channel: &str, uid: u64) {
+    let until = chrono::Utc::now().timestamp() as u64 + 3600;
+    state
+        .get_blacklist()
+        .await
+        .unwrap()
+        .restrict_channel(channel, uid as i64, "voice timeout canary", Some(until))
+        .await
+        .unwrap();
+}
+
+/// Every roster entry of `uid` in the latest `voice-channel-state` for `channel`.
+fn roster_entries(events: &[Value], channel: &str, uid: u64) -> Vec<Value> {
+    let stable = format!("user-{uid}");
+    events
+        .iter()
+        .rev()
+        .find(|event| event[0] == "voice-channel-state" && event[1]["channelId"] == channel)
+        .map(|event| {
+            event[1]["members"].as_array().unwrap().iter()
+                .filter(|p| p["userId"] == stable.as_str()).cloned().collect()
+        })
+        .unwrap_or_default()
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn timed_out_member_is_admitted_to_voice_only_as_a_listener() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let room = unique_relay_channel(&state, "timeout room", owner).await;
+    for uid in [member, owner] {
+        state.wdb.add_channel_member(&room, uid, MemberRole::Member).await.unwrap();
+    }
+    let app = app(&state);
+    time_out_in_channel(&state, &room, member).await;
+    let session = format!("channel:{room}");
+
+    // An account that is not timed out still joins as a speaker.
+    let mut speaker = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    speaker.emit("voice-channel-join", json!({"channelId": room})).await;
+    assert_eq!(speaker.event("voice-channel-admitted").await["listeningOnly"], false);
+    speaker.emit("join-wabidb-call", json!({"channelId": room, "sessionId": session, "requestId": "s"})).await;
+    speaker.event("wabidb-call-joined").await;
+
+    let mut joined = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let mut subscribed = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    joined.emit("voice-channel-join", json!({"channelId": room})).await;
+    assert_eq!(joined.event("voice-channel-admitted").await["listeningOnly"], true);
+    subscribed.emit("voice-channel-subscribe", json!({"channelId": room})).await;
+    assert_eq!(subscribed.event("voice-channel-admitted").await["listeningOnly"], true);
+    for (device, mode) in [(&mut joined, "primary"), (&mut subscribed, "all-listening")] {
+        device.barrier().await;
+        device.events.clear();
+        device.emit("set-voice-transmit-mode", json!({"mode": mode})).await;
+        device.event("voice-transmit-mode-updated").await;
+        device.event("voice-channel-state").await;
+        device.barrier().await;
+    }
+    speaker.barrier().await;
+    let entries = roster_entries(&speaker.events, &room, member);
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    for entry in &entries {
+        assert_eq!(entry["isListeningOnly"], true, "{entry}");
+        assert_eq!(entry["transmitMode"], "listening", "{entry}");
+    }
+
+    for device in [&mut joined, &mut subscribed] {
+        device.emit("join-wabidb-call", json!({"channelId": room, "sessionId": session, "requestId": "t"})).await;
+        device.event("wabidb-call-joined").await;
+        device.emit("wabidb-media", json!({"sessionId": session, "kind": "audio", "seq": 0, "data": "timed-out-speech"})).await;
+    }
+    speaker.emit("wabidb-media", json!({"sessionId": session, "kind": "audio", "seq": 0, "data": "allowed-speech"})).await;
+    speaker.barrier().await;
+    assert!(
+        !speaker.events.iter().any(|event| event[0] == "wabidb-media" && event[1]["data"] == "timed-out-speech"),
+        "a timed-out member's voice was relayed: {:?}",
+        speaker.events
+    );
+    // The timed-out member still hears the room.
+    assert_eq!(joined.event("wabidb-media").await["data"], "allowed-speech");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn timeout_stops_a_member_already_speaking_and_a_self_move_lands_as_a_listener() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let open = unique_relay_channel(&state, "open room", owner).await;
+    let room = unique_relay_channel(&state, "timeout room", owner).await;
+    for channel in [&open, &room] {
+        for uid in [member, owner] {
+            state.wdb.add_channel_member(channel, uid, MemberRole::Member).await.unwrap();
+        }
+    }
+    let app = app(&state);
+    let session = format!("channel:{room}");
+    let mut listener = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    listener.emit("voice-channel-join", json!({"channelId": room})).await;
+    assert_eq!(listener.event("voice-channel-admitted").await["listeningOnly"], false);
+    listener.emit("join-wabidb-call", json!({"channelId": room, "sessionId": session, "requestId": "l"})).await;
+    listener.event("wabidb-call-joined").await;
+
+    // Speaking before the timeout reaches the room.
+    let mut talker = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    talker.emit("voice-channel-join", json!({"channelId": room})).await;
+    assert_eq!(talker.event("voice-channel-admitted").await["listeningOnly"], false);
+    talker.emit("join-wabidb-call", json!({"channelId": room, "sessionId": session, "requestId": "t"})).await;
+    talker.event("wabidb-call-joined").await;
+    talker.emit("wabidb-media", json!({"sessionId": session, "kind": "audio", "seq": 0, "data": "before-timeout"})).await;
+    assert_eq!(listener.event("wabidb-media").await["data"], "before-timeout");
+
+    time_out_in_channel(&state, &room, member).await;
+    talker.emit("wabidb-media", json!({"sessionId": session, "kind": "audio", "seq": 1, "data": "after-timeout"})).await;
+    talker.barrier().await;
+    listener.barrier().await;
+    assert!(
+        !listener.events.iter().any(|event| event[0] == "wabidb-media" && event[1]["data"] == "after-timeout"),
+        "speech after a timeout was relayed: {:?}",
+        listener.events
+    );
+
+    // A second device of the timed-out member self-moves in from another room.
+    let mut mover = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    talker.emit("voice-channel-leave", json!({"channelId": room})).await;
+    talker.barrier().await;
+    mover.emit("voice-channel-join", json!({"channelId": open})).await;
+    assert_eq!(mover.event("voice-channel-admitted").await["listeningOnly"], false);
+    listener.events.clear();
+    mover.emit("move-user-to-voice-channel", json!({"targetUserId": format!("user-{member}"), "toChannelId": room})).await;
+    mover.event("breakout-user-moved").await;
+    mover.barrier().await;
+    listener.barrier().await;
+    let entries = roster_entries(&listener.events, &room, member);
+    assert_eq!(entries.len(), 1, "{:?}", listener.events);
+    assert_eq!(entries[0]["isListeningOnly"], true, "{}", entries[0]);
+    assert_eq!(entries[0]["transmitMode"], "listening", "{}", entries[0]);
+}

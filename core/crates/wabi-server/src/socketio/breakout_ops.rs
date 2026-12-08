@@ -96,10 +96,16 @@ struct SelfMoveEntry {
 /// which must be admitted under the destination's policy like a join.
 async fn self_move_entry(socket: &SocketRef, state: &SioState, actor: &SocketIdentity, target: &str, destination: &str, error_event: &str) -> Result<Option<SelfMoveEntry>, ()> {
     if target != format!("user-{}", actor.user_id) { return Ok(None); }
-    let policy = match crate::api::voice_policy::get(&state.app.config.data_dir, destination) {
+    let mut policy = match crate::api::voice_policy::get(&state.app.config.data_dir, destination) {
         Ok(policy) => policy,
         Err(_) => { let _ = socket.emit(error_event, &json!({ "channelId": destination, "error": "Channel voice policy unavailable" })); return Err(()); }
     };
+    // A member timed out in the destination enters it as a forced listener.
+    match voice_timed_out(state, destination, actor.user_id).await {
+        Some(true) => policy.entry_mode = crate::api::voice_policy::VoiceEntryMode::ListenOnly,
+        Some(false) => {}
+        None => { let _ = socket.emit(error_event, &json!({ "channelId": destination, "error": "Channel restrictions could not be checked" })); return Err(()); }
+    }
     let (Ok(server_muted), Ok(server_deafened)) = (
         state.app.wdb.is_user_muted(destination, actor.user_id as u64).await,
         state.app.wdb.is_user_deafened(destination, actor.user_id as u64).await,

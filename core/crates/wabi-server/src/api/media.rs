@@ -484,7 +484,15 @@ async fn create_livekit_token(
         .is_user_deafened(&req.channel_id, auth.user_id as u64)
         .await
         .map_err(|_| MediaApiError::Internal)?;
-    let can_publish = !server_muted && !voice_admission.listening_only;
+    // A channel timeout stops speaking, including for a device admitted before it.
+    let timed_out = state
+        .get_blacklist()
+        .await
+        .ok_or(MediaApiError::Internal)?
+        .is_channel_timed_out(&req.channel_id, auth.user_id)
+        .await
+        .is_some();
+    let can_publish = !server_muted && !timed_out && !voice_admission.listening_only;
     let can_publish_microphone = can_publish;
     let can_subscribe = !server_deafened;
     let publish_sources = if !can_publish {

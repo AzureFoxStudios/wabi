@@ -165,6 +165,8 @@ async fn on_wabidb_media(socket: SocketRef, data: Value, state: SioState, io: So
         // Corrupt restriction reads refuse relay and replay-cache publication.
         if !matches!(state.app.wdb.is_user_muted(channel_id, identity.user_id as u64).await, Ok(false))
             || state.app.wdb.is_user_deafened(channel_id, identity.user_id as u64).await.is_err() { return; }
+        // A channel timeout stops speaking, including for a member admitted before it.
+        if !matches!(voice_timed_out(&state, channel_id, identity.user_id).await, Some(false)) { return; }
     }
 
     let room_id = format!("wabidb-call-{}", session_id);
