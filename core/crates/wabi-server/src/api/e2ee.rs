@@ -468,6 +468,13 @@ async fn allow_server_readable(
                     "Guests cannot choose private-room mode".into(),
                 ));
             }
+            // A bot has no device of its own to confirm the choice on; its
+            // posts follow the human members' choices instead.
+            if auth.is_bot {
+                return Err(AppError::Forbidden(
+                    "Bots cannot choose private-room mode".into(),
+                ));
+            }
             private_room_members(&state, auth.user_id, &channel_id).await?;
             // Serialize the explicit choice with messages and room enable/rekey. Once
             // encryption is enabled, this endpoint can never downgrade it.

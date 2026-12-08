@@ -2045,6 +2045,60 @@ async fn bots_post_in_a_new_room_only_after_every_human_member_chose_server_read
     assert_eq!(contents, vec!["bot after everyone chose".to_string()]);
 }
 
+#[tokio::test]
+async fn a_bot_member_cannot_choose_server_readable_for_a_new_room() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = router(&state);
+    let a = user(&state, "botchoice-a").await;
+    let b = user(&state, "botchoice-b").await;
+    let bot = user(&state, "botchoice-bot").await;
+    let (bot_token, _) = state.bot_registry.create(bot).await.unwrap();
+    let mut sio_a = Client::connect(&app, &token(&state, a)).await;
+    sio_a
+        .emit("create-group", json!({"requestId":uuid::Uuid::new_v4().to_string(),"groupName":"botchoice","userIds":[format!("user-{b}")]}))
+        .await;
+    let group = sio_a.event("group-created").await["channelId"].as_str().unwrap().to_string();
+    state.wdb.add_channel_member(&group, bot, MemberRole::Member).await.unwrap();
+    let policy = || {
+        let data: Value =
+            serde_json::from_slice(&std::fs::read(dir.path().join("e2ee_state.json")).unwrap()).unwrap();
+        data["newRoomPolicies"][group.as_str()].clone()
+    };
+    let before = policy();
+    assert_eq!(before["mode"], "pending_encryption", "{before}");
+
+    let (status, body) = request(
+        &app,
+        Method::POST,
+        &format!("/e2ee/channels/{group}/allow-server-readable"),
+        &format!("Bot {bot_token}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a bot chose server-readable: {body}");
+    assert_eq!(policy(), before, "the refused choice changed the room's policy");
+    let (_, room) = room_status(&app, &state, a, &group).await;
+    assert_eq!(room["pendingDefault"], true, "{room}");
+    assert_eq!(room["serverReadableSelected"], false, "{room}");
+
+    // A human member still makes the choice for themselves, and the bot is
+    // not counted among those who consented.
+    let (status, body) = request(
+        &app,
+        Method::POST,
+        &format!("/e2ee/channels/{group}/allow-server-readable"),
+        &bearer(&state, a),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let after = policy();
+    assert_eq!(after["mode"], "server_readable", "{after}");
+    assert_eq!(after["chosenByUserId"], json!(a), "{after}");
+    assert_eq!(after["consentingUserIds"], json!([a]), "{after}");
+}
+
 // ---------------------------------------------------------------------------
 // Round 2: one test per check that a mutation run showed was unguarded
 // ---------------------------------------------------------------------------
