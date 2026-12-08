@@ -13,7 +13,8 @@ let encryptResult: null | { wireText: string; epoch: number } = null;
 mock.module('$app/environment', () => ({ browser: false, dev: false, building: false }));
 mock.module('./socketConnection', () => ({ getSocket: () => socket, connected: writable(true) }));
 mock.module('$lib/wabidb', () => ({ getWabiDB: () => null }));
-mock.module('./toast', () => ({ showToast: () => {} }));
+const toasts: string[] = [];
+mock.module('./toast', () => ({ showToast: (text: string) => { toasts.push(text); } }));
 mock.module('./e2ee', () => ({
 	E2EE_MESSAGE_PREFIX: 'wabi-e2ee-v1:',
 	encryptMessageForChannel: async () => encryptResult,
@@ -22,7 +23,7 @@ mock.module('./e2ee', () => ({
 const channels = writable<any[]>([]);
 mock.module('./channelStore', () => ({ channels }));
 
-const { editMessage, channelMessages } = await import('./messageStore');
+const { editMessage, channelMessages, rejectPendingEdit, settlePendingEdit } = await import('./messageStore');
 const { contentStaysOnDevice } = await import('./privacy/contentEgress');
 const base = { user: 'me', userId: 'user-1', timestamp: 1, type: 'text' };
 
@@ -59,5 +60,48 @@ describe('editMessage and kept content', () => {
 		await editMessage('general', 'm5', 'new');
 		expect((get(channelMessages).general[0] as any).text).toBe('new');
 		expect(emitted.at(-1)?.payload.newText).toBe('new');
+	});
+});
+
+describe('a refused edit', () => {
+	test('restores the previous text and shows the server reason', async () => {
+		channels.set([{ id: 'general', type: 'text' }]);
+		channelMessages.set({ general: [{ ...base, id: 'm9', text: 'hello' } as any] });
+		await editMessage('general', 'm9', 'hello badword');
+		expect((get(channelMessages).general[0] as any).text).toBe('hello badword');
+		expect(emitted.at(-1)?.event).toBe('edit-message');
+
+		// The server answered edit-error { messageId, code: 'safety_warning', error }.
+		rejectPendingEdit('m9', 'Warning: that word is not allowed here');
+
+		const row = get(channelMessages).general[0] as any;
+		expect(row.text).toBe('hello');
+		expect(row.isEdited).toBeFalsy();
+		expect(toasts.at(-1)).toContain('not allowed');
+	});
+
+	test('two quick edits refused restore the text the server still holds', async () => {
+		channels.set([{ id: 'general', type: 'text' }]);
+		channelMessages.set({ general: [{ ...base, id: 'm11', text: 'first', isEdited: true } as any] });
+		await editMessage('general', 'm11', 'second');
+		await editMessage('general', 'm11', 'third');
+		rejectPendingEdit('m11', 'muted');
+		const row = get(channelMessages).general[0] as any;
+		expect(row.text).toBe('first');
+		expect(row.isEdited).toBe(true);
+	});
+
+	test('an unknown or already settled id changes nothing', async () => {
+		channels.set([{ id: 'general', type: 'text' }]);
+		channelMessages.set({ general: [{ ...base, id: 'm10', text: 'kept' } as any] });
+		const before = toasts.length;
+		rejectPendingEdit('m10', 'x');
+		expect((get(channelMessages).general[0] as any).text).toBe('kept');
+
+		await editMessage('general', 'm10', 'accepted');
+		settlePendingEdit('m10');
+		rejectPendingEdit('m10', 'x');
+		expect((get(channelMessages).general[0] as any).text).toBe('accepted');
+		expect(toasts.length).toBe(before);
 	});
 });

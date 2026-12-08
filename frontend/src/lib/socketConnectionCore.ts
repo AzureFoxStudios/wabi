@@ -32,7 +32,7 @@ import { channels, currentChannel, joinChannel, descendantIds, _updatePinnedChan
 import { channelAccessPolicyVersion } from './channelAccessPolicyVersion';
 import { refreshRoleHolders } from './serverRoles';
 import { upsertBreakoutRooms, removeBreakoutRooms } from './breakoutChannels';
-import { channelMessages, _incrementUnreadCount, _updateOptimisticMessage, _removeOptimisticMessage } from './messageStore';
+import { channelMessages, _incrementUnreadCount, _updateOptimisticMessage, _removeOptimisticMessage, rejectPendingEdit, settlePendingEdit } from './messageStore';
 import {
 	loadDmPreview, _completeHistoryRequest, _failHistoryRequests, _resetHistoryRequests,
 	channelHasMoreHistory, channelOldestMessageId
@@ -1149,8 +1149,9 @@ export class SocketManager {
 			);
 		});
 
-		on('edit-error', (payload: { messageId?: string; error?: string }) => {
-			console.warn('[socket] edit-error', payload?.messageId, payload?.error);
+		on('edit-error', (payload: { messageId?: string; code?: string; error?: string }) => {
+			console.warn('[socket] edit-error', payload?.messageId, payload?.code, payload?.error);
+			if (payload?.messageId) rejectPendingEdit(payload.messageId, payload.error);
 		});
 
 		on('delete-error', (payload: { messageId?: string; error?: string }) => {
@@ -1159,6 +1160,7 @@ export class SocketManager {
 
 		on('message-edited', (payload: { channelId?: string; messageId?: string; newText?: string }) => {
 			if (!payload?.channelId || !payload.messageId || payload.newText === undefined) return;
+			settlePendingEdit(payload.messageId);
 			_updateOptimisticMessage(payload.channelId, (message) => message.id === payload.messageId, {
 				text: payload.newText,
 				isEdited: true

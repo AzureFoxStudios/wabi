@@ -129,9 +129,11 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
         return;
     }
 
-    // The author's new plaintext meets the same safety rules as a new send.
+    // New server-readable text meets the same safety rules as a new send,
+    // whether the author or staff wrote it. Any restriction a rule applies
+    // falls on the editor, never on the message's author.
     let mut safety_flag = None;
-    if !e2ee && owns_message && !state.app.is_owner(my_user_id).await {
+    if !e2ee && !state.app.is_owner(my_user_id).await {
         let Some(blacklist) = state.app.get_blacklist().await else {
             let _ = socket.emit("edit-error", &json!({ "messageId": message_id, "code": "authorization_unavailable", "error": "Channel restrictions could not be checked." }));
             return;

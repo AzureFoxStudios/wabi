@@ -342,6 +342,38 @@ export function _trackMessageDelivery(sock: object, channelId: string, clientMes
 	});
 }
 
+/** The row as it stood before an edit the server has not yet answered, so a refusal can restore it. */
+const pendingEdits = new Map<string, { channelId: string; previous: Partial<Message> }>();
+
+function rememberPendingEdit(channelId: string, messageId: string): void {
+	// A second edit before the first is answered keeps the last state the server holds.
+	if (pendingEdits.has(messageId)) return;
+	const row = (get(channelMessages)[channelId] || []).find((m) => m.id === messageId) as any;
+	if (!row) return;
+	pendingEdits.set(messageId, {
+		channelId,
+		previous: {
+			text: row.text, isEdited: row.isEdited, encrypted: row.encrypted, e2ee: row.e2ee,
+			e2eeVerified: row.e2eeVerified, e2eeEpoch: row.e2eeEpoch,
+			[E2EE_OBSERVED]: row[E2EE_OBSERVED], [E2EE_READ]: row[E2EE_READ]
+		} as Partial<Message>
+	});
+}
+
+/** The server accepted an edit of this message: its own text is now the truth. */
+export function settlePendingEdit(messageId: string): void {
+	pendingEdits.delete(messageId);
+}
+
+/** The server refused an edit (`edit-error`): put the previous text back and say why. */
+export function rejectPendingEdit(messageId: string, error?: string): void {
+	const pending = pendingEdits.get(messageId);
+	if (!pending) return;
+	pendingEdits.delete(messageId);
+	updateOptimisticMessage(pending.channelId, (m) => m.id === messageId, pending.previous);
+	showToast(error || 'Edit was not saved.', 'error');
+}
+
 export async function editMessage(channelId: string, messageId: string, newText: string): Promise<void> {
 	const sock = getSocket();
 	if (!sock) return;
@@ -354,6 +386,7 @@ export async function editMessage(channelId: string, messageId: string, newText:
 			if (encrypted) wireText = encrypted.wireText;
 			// An encrypted edit marks the row (privacy/contentEgress.ts), even when it replaces an
 			// older plaintext message: the new text must not reach previews or embeds before the echo.
+			rememberPendingEdit(channelId, messageId);
 			updateOptimisticMessage(channelId, matches, {
 				text: newText,
 				isEdited: true,
@@ -366,12 +399,14 @@ export async function editMessage(channelId: string, messageId: string, newText:
 			return;
 		}
 	} else {
+		rememberPendingEdit(channelId, messageId);
 		updateOptimisticMessage(channelId, matches, { text: newText, isEdited: true });
 	}
 
 	const db = getWabiDB();
 	const online = get(connected);
 	if (db && !online) {
+		settlePendingEdit(messageId);
 		await db.enqueue({
 			scopeId: 'corechat',
 			type: 'edit-message',

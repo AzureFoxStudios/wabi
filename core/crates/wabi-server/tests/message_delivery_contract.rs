@@ -792,6 +792,70 @@ async fn edit_holds_to_the_send_paths_mute_and_safety_rules() {
 }
 
 #[tokio::test]
+async fn an_admin_edit_of_another_members_message_meets_the_safety_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    let rule = |id: &str, pattern: &str, action: &str| {
+        json!({"id":id,"enabled":true,"name":id,"pattern":pattern,"match":"contains",
+               "caseSensitive":false,"action":action,"timeoutMinutes":null,"reason":null})
+    };
+    std::fs::write(
+        dir.path().join("server_center.json"),
+        serde_json::to_vec(&json!({"safety": {"enabled": true, "defaultFlagChannelId": null, "rules": [
+            rule("blocked", "forbiddenword", "delete"),
+            rule("timed", "timeoutword", "timeout"),
+        ]}}))
+        .unwrap(),
+    )
+    .unwrap();
+    let state = server(dir.path()).await;
+    let (author_id, admin_id, channel) = seed(&state).await;
+    state
+        .wdb
+        .ingest_event(
+            "rbac",
+            "assign_role",
+            &json!({"workspaceId": "default-workspace", "userId": admin_id, "role": "Admin"}),
+        )
+        .await
+        .unwrap();
+    assert!(state.is_admin(admin_id as i64).await && !state.is_owner(admin_id as i64).await);
+    let app = router(&state);
+    let mut author = Client::connect(&app, &token(&state, author_id)).await;
+    let mut admin = Client::connect(&app, &token(&state, admin_id)).await;
+    author.join_channel(&channel).await;
+    admin.join_channel(&channel).await;
+    author
+        .emit("message", json!({"channelId":channel,"clientMessageId":"a","text":"hello"}))
+        .await;
+    let sent = author.event("message-accepted").await["messageId"].as_str().unwrap().to_string();
+    let content = |id: String| {
+        let state = state.clone();
+        async move { state.wdb.get_message_typed(&id).await.unwrap().unwrap().content }
+    };
+
+    // Staff cannot write rule-blocked text into another member's message.
+    let watermark = state.wdb.engine().projection_state().applied_commit_seq();
+    admin
+        .emit("edit-message", json!({"channelId":channel,"messageId":sent,"newText":"a forbiddenword"}))
+        .await;
+    let (outcome, error) = admin.event_one_of(&["edit-error", "message-edited"]).await;
+    assert_eq!((outcome.as_str(), &error["code"]), ("edit-error", &json!("safety_rule")), "{error}");
+    assert_eq!(content(sent.clone()).await, "hello");
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), watermark);
+
+    // A Timeout falls on the editing admin, never on the message's author.
+    admin
+        .emit("edit-message", json!({"channelId":channel,"messageId":sent,"newText":"timeoutword"}))
+        .await;
+    let (outcome, error) = admin.event_one_of(&["edit-error", "message-edited"]).await;
+    assert_eq!((outcome.as_str(), &error["code"]), ("edit-error", &json!("safety_timeout")), "{error}");
+    assert_eq!(content(sent.clone()).await, "hello");
+    let blacklist = state.get_blacklist().await.unwrap();
+    assert!(blacklist.is_channel_timed_out(&channel, admin_id as i64).await.is_some());
+    assert!(blacklist.is_channel_timed_out(&channel, author_id as i64).await.is_none());
+}
+
+#[tokio::test]
 async fn legacy_persistence_retry_reports_unsupported_without_acknowledging_or_mutating() {
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
