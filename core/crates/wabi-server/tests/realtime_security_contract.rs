@@ -2563,3 +2563,79 @@ async fn channel_eviction_removes_the_evicted_socket_from_the_channel_game_room(
         .iter()
         .any(|room| room.as_ref() == game_room));
 }
+
+#[tokio::test]
+async fn signed_guest_reaction_is_refused_and_not_stored() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, guest) = accounts(&state).await;
+    let room = state
+        .wdb
+        .create_channel("lobby", ChannelKind::Text, owner, false)
+        .await
+        .unwrap();
+    for uid in [member, guest] {
+        state
+            .wdb
+            .add_channel_member(&room, uid, MemberRole::Member)
+            .await
+            .unwrap();
+    }
+    let message = state
+        .wdb
+        .send_message(&room, member, "react to me", false, &[])
+        .await
+        .unwrap();
+    let app = app(&state);
+
+    let mut visitor = SocketClient::connect(&app, &jwt(&state, &claims(guest, true))).await;
+    visitor.emit("join-channel", json!(room)).await;
+    visitor.event("channel-messages").await;
+    visitor
+        .emit(
+            "add-emoji-reaction",
+            json!({"channelId": room, "messageId": message, "emojiId": "1F44D"}),
+        )
+        .await;
+    // The guest is in the room, so an accepted reaction would reach it as the
+    // broadcast instead of the error.
+    let outcome = 'outcome: {
+        for _ in 0..20 {
+            if let Some(event) = visitor
+                .events
+                .iter()
+                .find(|event| event[0] == "reaction-error" || event[0] == "emoji-reaction-added")
+            {
+                break 'outcome event.clone();
+            }
+            let result = SocketClient::transport(&visitor.app, Method::GET, &visitor.path(), String::new()).await;
+            for packet in result.split('\u{1e}') {
+                if let Some(event) = packet.strip_prefix("42") {
+                    visitor.events.push(serde_json::from_str(event).unwrap());
+                } else if packet == "2" {
+                    SocketClient::transport(&visitor.app, Method::POST, &visitor.path(), "3".into()).await;
+                }
+            }
+        }
+        panic!("neither reaction-error nor emoji-reaction-added");
+    };
+    assert_eq!(outcome, json!(["reaction-error", {"messageId": message, "error": "Guests cannot react"}]));
+    assert!(state.wdb.list_reactions(&message).await.unwrap().is_empty());
+
+    // A registered member in the same room still reacts.
+    let mut regular = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    regular.emit("join-channel", json!(room)).await;
+    regular.event("channel-messages").await;
+    regular
+        .emit(
+            "add-emoji-reaction",
+            json!({"channelId": room, "messageId": message, "emojiId": "1F44D"}),
+        )
+        .await;
+    assert_eq!(
+        regular.event("emoji-reaction-added").await["userId"],
+        member
+    );
+    let stored = state.wdb.list_reactions(&message).await.unwrap();
+    assert_eq!(stored.len(), 1);
+}

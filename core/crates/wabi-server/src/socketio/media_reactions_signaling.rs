@@ -313,7 +313,7 @@ async fn on_add_emoji_reaction_inner(socket: SocketRef, data: Value, state: SioS
     }
     let user_id_num = identity.user_id;
 
-    if user_id_num <= 0 {
+    if identity.is_guest {
         let _ = socket.emit("reaction-error", &json!({ "messageId": message_id, "error": "Guests cannot react" }));
         return None;
     }
@@ -386,7 +386,7 @@ async fn on_remove_emoji_reaction(socket: SocketRef, data: Value, state: SioStat
     }
     let user_id_num = identity.user_id;
 
-    if user_id_num <= 0 {
+    if identity.is_guest {
         return None;
     }
 
