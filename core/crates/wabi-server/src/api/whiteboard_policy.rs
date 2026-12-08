@@ -137,7 +137,14 @@ pub(crate) async fn can_draw(state: &AppState, user_id: i64, document: &Value) -
             {
                 Ok(Some(role)) => Some(normalize_role_id(&role)),
                 Ok(None) => match state.wdb.get_user(user_id as u64).await {
-                    Ok(Some(user)) if user.is_registered => Some("member".to_string()),
+                    Ok(Some(user))
+                        if user.is_registered
+                            && user.is_active
+                            && !user.password_hash.is_empty()
+                            && !state.is_bot_user(user_id as u64).await =>
+                    {
+                        Some("member".to_string())
+                    }
                     _ => None,
                 },
                 Err(_) => None,

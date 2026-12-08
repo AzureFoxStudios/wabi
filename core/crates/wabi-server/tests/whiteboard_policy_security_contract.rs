@@ -1129,3 +1129,115 @@ async fn whiteboard_cursor_label_is_server_attested() {
     assert_eq!(cursor["cursor"]["x"], 1);
     assert_eq!(cursor["cursor"]["y"], 2);
 }
+
+fn whiteboard_upload_files(state: &AppState) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(&state.config.uploads_dir) else {
+        return vec![];
+    };
+    let mut names: Vec<String> = entries
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("wbi-") || name.starts_with("wbf-"))
+        .collect();
+    names.sort();
+    names
+}
+
+#[tokio::test]
+async fn guest_cannot_publish_whiteboard_image_or_font() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = server(directory.path()).await;
+    let (member, owner, guest) = accounts(&state).await;
+    let channel = unique_channel(&state, "guest uploads", ChannelKind::Text, owner).await;
+    for uid in [owner, member, guest] {
+        state
+            .wdb
+            .add_channel_member(&channel, uid, MemberRole::Member)
+            .await
+            .unwrap();
+    }
+    let app = app(&state);
+
+    for (route, name) in [("images", "x.html"), ("fonts", "f.woff2")] {
+        for (uid, is_guest, expected) in [
+            (guest, true, StatusCode::FORBIDDEN),
+            (member, false, StatusCode::OK),
+        ] {
+            let before = whiteboard_upload_files(&state);
+            let boundary = "wabi-boundary";
+            let body = format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\nupload-canary\r\n--{boundary}--\r\n"
+            );
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri(format!("/whiteboard/boards/channel%3A{channel}/{route}"))
+                        .header(
+                            "authorization",
+                            format!("Bearer {}", jwt(&state, &claims(uid, is_guest))),
+                        )
+                        .header(
+                            "content-type",
+                            format!("multipart/form-data; boundary={boundary}"),
+                        )
+                        .body(Body::from(body))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let status = response.status();
+            let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+            assert_eq!(
+                status,
+                expected,
+                "{route} uid {uid}: {}",
+                String::from_utf8_lossy(&bytes)
+            );
+            let after = whiteboard_upload_files(&state);
+            if expected == StatusCode::OK {
+                assert_eq!(after.len(), before.len() + 1, "{route} member upload published");
+            } else {
+                assert_eq!(after, before, "{route}: nothing the guest sent was published");
+            }
+        }
+    }
+    assert_eq!(whiteboard_upload_files(&state).len(), 2);
+}
+
+#[tokio::test]
+async fn custom_member_draw_role_excludes_guest_accounts() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = server(directory.path()).await;
+    let (member, owner, guest) = accounts(&state).await;
+    let board = board(&state, owner, &[owner, member, guest]).await;
+    let app = app(&state);
+
+    let mut doc = json!({"version":0,"elements":[{"id":"owner-drawing"}]});
+    doc["policy"] = json!({"access":"open","writeAccess":"anyone",
+        "drawRole":"custom","drawRoles":["member"]});
+    let (status, response) = put_document(&app, &state, owner, &board, doc).await;
+    assert_eq!(status, StatusCode::OK, "{response}");
+
+    // A registered member with no stored role is admitted as 'member'.
+    let mut drawing = saved(&state, &board).await;
+    drawing["elements"] = json!([{"id":"member-drawing"}]);
+    let (status, response) = put_document(&app, &state, member, &board, drawing).await;
+    assert_eq!(status, StatusCode::OK, "{response}");
+
+    // A guest row (empty password hash) does not count as 'member'.
+    let before = saved(&state, &board).await;
+    let seq = state.wdb.engine().projection_state().applied_commit_seq();
+    let mut wipe = before.clone();
+    wipe["elements"] = json!([]);
+    assert_eq!(
+        put_document(&app, &state, guest, &board, wipe).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(saved(&state, &board).await, before);
+    assert_eq!(
+        state.wdb.engine().projection_state().applied_commit_seq(),
+        seq
+    );
+}
