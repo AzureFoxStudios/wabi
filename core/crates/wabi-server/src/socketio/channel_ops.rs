@@ -143,6 +143,34 @@ async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io
                 return;
             }
         }
+        // A Voice child's Voice parent carries access policy (channel_access
+        // treats it as the authority for its breakouts), so only admins may
+        // create or remove that link. Compare with the current parent: the
+        // sidebar echoes it for rows it only reorders. An old parent that can
+        // no longer be read counts as Voice (channel_access fails closed on it).
+        let Some(id) = entry.get("id").and_then(Value::as_str) else { continue; };
+        let Ok(Some(channel)) = state.app.wdb.get_channel(id).await else { continue; };
+        let new_parent = entry.get("parentId").and_then(Value::as_str);
+        if channel.channel_kind != wabidb::domain::ChannelKind::Voice
+            || new_parent == channel.parent_id.as_deref()
+        {
+            continue;
+        }
+        let mut voice_link = false;
+        for pid in [channel.parent_id.as_deref(), new_parent].into_iter().flatten() {
+            if !matches!(state.app.wdb.get_channel(pid).await,
+                Ok(Some(p)) if p.channel_kind != wabidb::domain::ChannelKind::Voice)
+            {
+                voice_link = true;
+            }
+        }
+        if voice_link && !state.app.is_admin(caller_id).await {
+            let _ = socket.emit(
+                "reorder-channels-error",
+                &json!({"error": "Only administrators can move voice channels into or out of a voice channel"}),
+            );
+            return;
+        }
     }
     for entry in channels {
         let id = match entry.get("id").and_then(|v| v.as_str()) {

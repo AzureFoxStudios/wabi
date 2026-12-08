@@ -791,10 +791,12 @@
 	}
 
 	function emitRootOrders(nextRoot: Channel[], extra: { id: string; position: number; parentId: string | null }[] = []) {
+		// Root rows are unfoldered; a row still holding a non-folder parent (a
+		// breakout under its voice channel) keeps that link.
 		const orders = nextRoot.map((channel, index) => ({
 			id: channel.id,
 			position: index,
-			parentId: null
+			parentId: channel.parentId ?? null
 		}));
 		for (const item of extra) {
 			if (!orders.some((order) => order.id === item.id)) orders.push(item);

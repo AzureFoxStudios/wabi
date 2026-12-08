@@ -679,6 +679,213 @@ async fn existing_breakout_applies_later_parent_gate_changes_and_fails_closed_on
     );
 }
 
+/// Returns the name of the first reorder outcome (`channels-reordered` or
+/// `reorder-channels-error`) delivered to `client`.
+async fn reorder_outcome(client: &mut SocketClient) -> String {
+    for _ in 0..20 {
+        if let Some(index) = client.events.iter().position(|event| {
+            event[0] == "channels-reordered" || event[0] == "reorder-channels-error"
+        }) {
+            return client.events.remove(index)[0].as_str().unwrap().to_string();
+        }
+        let result =
+            SocketClient::transport(&client.app, Method::GET, &client.path(), String::new()).await;
+        for packet in result.split('\u{1e}') {
+            if let Some(event) = packet.strip_prefix("42") {
+                client.events.push(serde_json::from_str(event).unwrap());
+            } else if packet == "2" {
+                SocketClient::transport(&client.app, Method::POST, &client.path(), "3".into())
+                    .await;
+            }
+        }
+    }
+    panic!("no reorder outcome");
+}
+
+/// Waits for the `channels-reordered` whose first entry is `id` with `parent`,
+/// skipping broadcast copies of earlier batches.
+async fn reordered(client: &mut SocketClient, id: &str, parent: Value) {
+    loop {
+        let event = client.event("channels-reordered").await;
+        if event["channels"][0]["id"] == id && event["channels"][0]["parentId"] == parent {
+            return;
+        }
+    }
+}
+
+#[tokio::test]
+async fn moderator_reorder_cannot_change_voice_parent_links_but_still_organizes_categories() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let moderator_id = state
+        .wdb
+        .create_user("moderator", None, "registered-test-hash")
+        .await
+        .unwrap();
+    state
+        .wdb
+        .ingest_event(
+            "rbac",
+            "assign_role",
+            &json!({"userId": moderator_id, "workspaceId": "default-workspace",
+                "role": "Moderator", "assignedBy": owner}),
+        )
+        .await
+        .unwrap();
+    assert!(!state.is_admin(moderator_id as i64).await);
+    let parent = state
+        .wdb
+        .create_channel("parent", ChannelKind::Voice, owner, false)
+        .await
+        .unwrap();
+    let loose = state
+        .wdb
+        .create_channel("loose voice", ChannelKind::Voice, owner, false)
+        .await
+        .unwrap();
+    let folder = state
+        .wdb
+        .create_channel("folder", ChannelKind::Category, owner, false)
+        .await
+        .unwrap();
+    let other_folder = state
+        .wdb
+        .create_channel("other folder", ChannelKind::Category, owner, false)
+        .await
+        .unwrap();
+    let text = state
+        .wdb
+        .create_channel("text", ChannelKind::Text, owner, false)
+        .await
+        .unwrap();
+    state
+        .wdb
+        .update_channel(&text, &json!({"parent_id": folder}), owner)
+        .await
+        .unwrap();
+    state
+        .wdb
+        .add_channel_member(&parent, member, MemberRole::Member)
+        .await
+        .unwrap();
+    let app = app(&state);
+    let owner_token = jwt(&state, &claims(owner, false));
+    let mut admin = SocketClient::connect(&app, &owner_token).await;
+    admin
+        .emit(
+            "create-breakout-rooms",
+            json!({"parentChannelId": parent, "roomCount": 1}),
+        )
+        .await;
+    let rooms = admin.event("breakout-rooms-created").await;
+    let child = rooms["rooms"][0]["id"].as_str().unwrap().to_string();
+    state
+        .wdb
+        .add_channel_member(&child, member, MemberRole::Member)
+        .await
+        .unwrap();
+    let response = app
+        .clone()
+        .oneshot(
+            Request::put(format!("/server-center/channel-gates/{parent}"))
+                .header("authorization", format!("Bearer {owner_token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(json!({"minRole": "admin"}).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        wabi_server::channel_access::require_access(&state, member as i64, &child)
+            .await
+            .is_err()
+    );
+    let parent_of = |id: String| {
+        let state = state.clone();
+        async move { state.wdb.get_channel(&id).await.unwrap().unwrap().parent_id }
+    };
+
+    let mut moderator =
+        SocketClient::connect(&app, &jwt(&state, &claims(moderator_id, false))).await;
+    // Detaching a breakout (explicit null and a missing parentId) is refused.
+    for entry in [
+        json!({"id": child, "position": 0, "parentId": null}),
+        json!({"id": child, "position": 0}),
+    ] {
+        moderator
+            .emit(
+                "reorder-channels",
+                json!({"channels": [{"id": text, "position": 5, "parentId": folder}, entry]}),
+            )
+            .await;
+        assert_eq!(reorder_outcome(&mut moderator).await, "reorder-channels-error");
+    }
+    // Attaching a voice channel under a voice parent is refused.
+    moderator
+        .emit(
+            "reorder-channels",
+            json!({"channels": [{"id": loose, "position": 0, "parentId": parent}]}),
+        )
+        .await;
+    assert_eq!(reorder_outcome(&mut moderator).await, "reorder-channels-error");
+    moderator.barrier().await;
+    assert!(moderator
+        .events
+        .iter()
+        .all(|event| event[0] != "channels-reordered"));
+    assert_eq!(parent_of(child.clone()).await.as_deref(), Some(parent.as_str()));
+    assert_eq!(parent_of(loose.clone()).await, None);
+    assert_ne!(
+        state.wdb.get_channel(&text).await.unwrap().unwrap().position,
+        5,
+        "a refused batch must write nothing"
+    );
+    assert!(
+        wabi_server::channel_access::require_access(&state, member as i64, &child)
+            .await
+            .is_err()
+    );
+
+    // Reordering that echoes the current parents, and moving ordinary channels
+    // between categories, still works for moderators.
+    moderator
+        .emit(
+            "reorder-channels",
+            json!({"channels": [
+                {"id": child, "position": 3, "parentId": parent},
+                {"id": text, "position": 2, "parentId": folder},
+            ]}),
+        )
+        .await;
+    reordered(&mut moderator, &child, json!(parent)).await;
+    assert_eq!(state.wdb.get_channel(&text).await.unwrap().unwrap().position, 2);
+    assert_eq!(parent_of(child.clone()).await.as_deref(), Some(parent.as_str()));
+    moderator
+        .emit(
+            "reorder-channels",
+            json!({"channels": [
+                {"id": text, "position": 0, "parentId": other_folder},
+                {"id": loose, "position": 1, "parentId": folder},
+            ]}),
+        )
+        .await;
+    reordered(&mut moderator, &text, json!(other_folder)).await;
+    assert_eq!(parent_of(text.clone()).await.as_deref(), Some(other_folder.as_str()));
+    assert_eq!(parent_of(loose.clone()).await.as_deref(), Some(folder.as_str()));
+
+    // An administrator may still change a voice link.
+    admin
+        .emit(
+            "reorder-channels",
+            json!({"channels": [{"id": child, "position": 0, "parentId": null}]}),
+        )
+        .await;
+    reordered(&mut admin, &child, Value::Null).await;
+    assert_eq!(parent_of(child.clone()).await, None);
+}
+
 #[tokio::test]
 async fn voice_parent_policy_rejects_cycles_and_preserves_category_organization() {
     let dir = tempfile::tempdir().unwrap();
