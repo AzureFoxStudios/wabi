@@ -319,7 +319,7 @@ pub(crate) async fn inherit_channel_gates(state: &AppState, parent: &str, childr
     Ok(())
 }
 
-async fn evict_inherited_voice_policy(io: &socketioxide::SocketIo, state: &AppState, user_id: Option<i64>) {
+pub(crate) async fn evict_inherited_voice_policy(io: &socketioxide::SocketIo, state: &AppState, user_id: Option<i64>) {
     // Existing breakouts dynamically inherit Voice parent policy. Revoke
     // receive rooms while the shared admission writer still fences new media.
     match state.wdb.list_channels(None).await {

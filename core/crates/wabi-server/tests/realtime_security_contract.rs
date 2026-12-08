@@ -3286,3 +3286,152 @@ async fn voice_relocation_refuses_targets_of_equal_or_higher_rank() {
     admin_c.emit("move-user-to-voice-channel", json!({"targetUserId": format!("user-{peer_moderator}"), "toChannelId": other})).await;
     assert_eq!(peer_mod_c.event("voice-self-moved").await["toChannelId"], other);
 }
+
+fn in_room(state: &AppState, client: &SocketClient, room: &str) -> bool {
+    state
+        .socket_io()
+        .unwrap()
+        .sockets()
+        .into_iter()
+        .find(|socket| socket.id.to_string() == client.socket_id)
+        .unwrap()
+        .rooms()
+        .iter()
+        .any(|joined| joined.as_ref() == room)
+}
+
+#[tokio::test]
+async fn attaching_a_voice_room_under_a_voice_parent_evicts_receivers_who_lose_access() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let retained = state
+        .wdb
+        .create_user("parent member", None, "registered-test-hash")
+        .await
+        .unwrap();
+    // P: Voice parent only `retained` belongs to. V and S: ordinary Voice
+    // rooms both accounts can use; W: an existing breakout of V.
+    let parent = state
+        .wdb
+        .create_channel("staff voice", ChannelKind::Voice, owner, false)
+        .await
+        .unwrap();
+    state
+        .wdb
+        .add_channel_member(&parent, retained, MemberRole::Member)
+        .await
+        .unwrap();
+    let room = state
+        .wdb
+        .create_channel("open voice", ChannelKind::Voice, owner, false)
+        .await
+        .unwrap();
+    let settings_room = state
+        .wdb
+        .create_channel("settings voice", ChannelKind::Voice, owner, false)
+        .await
+        .unwrap();
+    for id in [&room, &settings_room] {
+        for uid in [member, retained] {
+            state
+                .wdb
+                .add_channel_member(id, uid, MemberRole::Member)
+                .await
+                .unwrap();
+        }
+    }
+    let app = app(&state);
+    let mut admin = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let mut allowed = SocketClient::connect(&app, &jwt(&state, &claims(retained, false))).await;
+    let mut mallory = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    admin
+        .emit(
+            "create-breakout-rooms",
+            json!({"parentChannelId": room, "roomCount": 1}),
+        )
+        .await;
+    let rooms = admin.event("breakout-rooms-created").await;
+    let breakout = rooms["rooms"][0]["id"].as_str().unwrap().to_string();
+    for uid in [member, retained] {
+        state
+            .wdb
+            .add_channel_member(&breakout, uid, MemberRole::Member)
+            .await
+            .unwrap();
+    }
+    for client in [&mut admin, &mut allowed, &mut mallory] {
+        for id in [&room, &breakout, &settings_room] {
+            client.emit("join-channel", json!(id)).await;
+            assert_eq!(client.event("channel-messages").await["channelId"], id.as_str());
+        }
+    }
+
+    // A plain reorder that keeps every parent evicts nobody.
+    admin
+        .emit(
+            "reorder-channels",
+            json!({"channels": [{"id": room, "position": 4, "parentId": null}]}),
+        )
+        .await;
+    reordered(&mut admin, &room, Value::Null).await;
+    assert!(in_room(&state, &mallory, &room));
+    assert!(in_room(&state, &mallory, &breakout));
+
+    admin
+        .emit(
+            "reorder-channels",
+            json!({"channels": [{"id": room, "position": 0, "parentId": parent}]}),
+        )
+        .await;
+    reordered(&mut admin, &room, json!(parent)).await;
+    for id in [&room, &breakout] {
+        assert!(
+            wabi_server::channel_access::require_access(&state, member as i64, id)
+                .await
+                .is_err()
+        );
+        assert!(
+            !in_room(&state, &mallory, id),
+            "a socket that lost access through reparenting must leave {id}"
+        );
+        assert!(in_room(&state, &allowed, id), "a parent member keeps {id}");
+    }
+
+    admin
+        .emit(
+            "update-channel-settings",
+            json!({"channelId": settings_room, "settings": {"parentId": parent}}),
+        )
+        .await;
+    admin.event("channel-settings-updated").await;
+    assert!(
+        wabi_server::channel_access::require_access(&state, member as i64, &settings_room)
+            .await
+            .is_err()
+    );
+    assert!(
+        !in_room(&state, &mallory, &settings_room),
+        "a socket that lost access through a parentId setting must leave the room"
+    );
+
+    mallory.barrier().await;
+    mallory.events.clear();
+    for (n, id) in [&room, &breakout, &settings_room].into_iter().enumerate() {
+        admin
+            .emit(
+                "message",
+                json!({"channelId": id, "text": "staff-only note",
+                    "clientMessageId": format!("reparent-{n}")}),
+            )
+            .await;
+        admin.event("message-accepted").await;
+    }
+    assert_eq!(allowed.event("message").await["message"]["text"], "staff-only note");
+    mallory.barrier().await;
+    assert!(
+        !mallory.events.iter().any(|event| event[0] == "message"),
+        "reparented-out receiver still got messages: {:?}",
+        mallory.events
+    );
+}

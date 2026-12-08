@@ -107,6 +107,9 @@ async fn on_unpin_channel(socket: SocketRef, data: Value, state: SioState, io: S
 
 #[allow(dead_code)]
 async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io: SocketIo) {
+    // Shared admission reader; a batch that changes a voice link trades it
+    // for the writer below. Taken here, not in the wiring, for that reason.
+    let mut shared_membership = Some(state.app.membership_gate.clone().read_owned().await);
     let channels = match data.get("channels").and_then(|v| v.as_array()) {
         Some(list) => list,
         None => return,
@@ -136,6 +139,7 @@ async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io
     // Shared sidebar ordering must never mutate or expose private group IDs,
     // including through a client-supplied private parent. Validate the complete
     // batch before applying any position changes.
+    let mut relinked: Vec<String> = Vec::new();
     for entry in channels {
         for id in [entry.get("id"), entry.get("parentId")].into_iter().flatten().filter_map(Value::as_str) {
             if !matches!(state.app.wdb.get_channel(id).await, Ok(Some(c)) if !crate::channel_access::is_conversation(c.channel_kind)) {
@@ -171,7 +175,19 @@ async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io
             );
             return;
         }
+        if voice_link {
+            relinked.push(id.to_string());
+        }
     }
+    // A changed voice link changes who may access the moved room and its
+    // breakouts. Hold the membership writer across the writes and evictions
+    // (as set_channel_gate does) so no admission races the new policy.
+    let membership = if relinked.is_empty() {
+        None
+    } else {
+        shared_membership.take();
+        Some(state.app.membership_gate.write().await)
+    };
     for entry in channels {
         let id = match entry.get("id").and_then(|v| v.as_str()) {
             Some(id) => id.to_string(),
@@ -207,6 +223,13 @@ async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io
             warn!("[sio] reorder-channels: failed to update {}: {}", id, e);
         }
     }
+    if membership.is_some() {
+        for id in &relinked {
+            crate::socketio::evict_channel_disallowed(&io, &state.app, id).await;
+        }
+        crate::api::server_center::evict_inherited_voice_policy(&io, &state.app, None).await;
+    }
+    drop(membership);
 
     let reordered: Vec<Value> = channels.iter().map(|entry| {
         // Always include parentId (null clears folder membership). Omitting it

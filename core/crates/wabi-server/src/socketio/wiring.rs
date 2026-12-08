@@ -590,7 +590,7 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 let s = state.clone(); let io = io.clone();
                 move |socket: SocketRef, Data(data): Data<Value>| {
                     let s = s.clone(); let io = io.clone();
-                    scoped_socket_event(s.app.instance_operations.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; handle_update_channel_settings(socket, data, &s, &io).await })
+                    scoped_socket_event(s.app.instance_operations.clone(), async move { handle_update_channel_settings(socket, data, &s, &io).await })
                 }
             });
 
@@ -722,7 +722,7 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 let s = state.clone(); let io = io.clone();
                 move |socket: SocketRef, Data(data): Data<Value>| {
                     let s = s.clone(); let io = io.clone();
-                    scoped_socket_event(s.app.instance_operations.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_reorder_channels(socket, data, s, io).await })
+                    scoped_socket_event(s.app.instance_operations.clone(), async move { on_reorder_channels(socket, data, s, io).await })
                 }
             });
 

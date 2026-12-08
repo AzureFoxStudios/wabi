@@ -631,6 +631,17 @@ pub async fn handle_update_channel_settings(socket: SocketRef, data: Value, stat
         Some(id) => id.to_string(),
         None => return,
     };
+    // Moving a Voice room changes who may access it and its breakouts when
+    // either parent is Voice: hold the admission writer across the write and
+    // the evictions. Every other settings change keeps the shared reader.
+    let relink = data.get("settings").unwrap_or(&data).get("parentId").is_some_and(|p| p.is_string() || p.is_null())
+        && matches!(state.app.wdb.get_channel(&channel_id).await,
+            Ok(Some(c)) if c.channel_kind == wabidb::domain::ChannelKind::Voice);
+    let (_shared_membership, relink_membership) = if relink {
+        (None, Some(state.app.membership_gate.write().await))
+    } else {
+        (Some(state.app.membership_gate.clone().read_owned().await), None)
+    };
 
     let Some(identity) = require_socket_channel(&socket, state, &channel_id, "channel-settings-error").await else { return; };
     let caller_id = identity.user_id;
@@ -739,6 +750,11 @@ pub async fn handle_update_channel_settings(socket: SocketRef, data: Value, stat
     if let Err(e) = state.app.wdb.ingest_event("channel", "update", &json!({ "row": patch })).await {
         warn!("[sio] update-channel settings projection merge failed: {}", e);
     }
+    if relink_membership.is_some() {
+        crate::socketio::evict_channel_disallowed(io, &state.app, &channel_id).await;
+        crate::api::server_center::evict_inherited_voice_policy(io, &state.app, None).await;
+    }
+    drop(relink_membership);
 
     let mut payload = json!({
         "channelId": channel_id,
