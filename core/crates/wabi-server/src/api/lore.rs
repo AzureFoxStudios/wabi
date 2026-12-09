@@ -1028,9 +1028,9 @@ async fn promote_from_message(
             ))
         })?;
     ensure_channel_member(&state, channel_id, auth.user_id).await?;
-    // The announcement is posted as the caller, so a timeout or pending rules
-    // acknowledgement in the origin channel refuses the promote.
-    crate::channel_access::require_participation(&state, auth.user_id, &message.channel_id)
+    // The announcement is posted as the caller, so a timeout, a channel mute
+    // or pending rules acknowledgement in the origin channel refuses the promote.
+    crate::channel_access::require_chat_participation(&state, auth.user_id, &message.channel_id)
         .await?;
     {
         // A promotion writes a durable chat announcement after committing to
@@ -1248,7 +1248,18 @@ async fn promote_from_message(
         )
     };
     let retention_guard = state.retention_policy_lock.lock().await;
-    let announcement_posted = !state
+    // The check above ran before the wait on Lore. A ban or mute placed
+    // meanwhile must still keep the announcement out: recheck under the
+    // channel's publication gate, which eviction also takes. The commit has
+    // landed, so a refusal here only skips the announcement.
+    let publication = crate::channel_access::publication_gate(&state, &message.channel_id)
+        .lock()
+        .await;
+    let may_post =
+        crate::channel_access::require_chat_participation(&state, auth.user_id, &message.channel_id)
+            .await
+            .is_ok();
+    let announcement_posted = may_post && !state
         .channel_auto_delete_label
         .read()
         .await
@@ -1269,12 +1280,19 @@ async fn promote_from_message(
                 &[],
             )
             .await?;
+    } else if !may_post {
+        tracing::warn!(
+            channel_id,
+            user_id = auth.user_id,
+            "Caller may no longer post in the origin channel; Lore chat announcement skipped"
+        );
     } else {
         tracing::warn!(
             channel_id,
             "Live or encryption policy prevents a durable Lore chat announcement"
         );
     }
+    drop(publication);
     drop(retention_guard);
 
     info!(channel_id, repo_channel_id, path = %display_path, pending_review, "Attachment promoted to Lore from chat");

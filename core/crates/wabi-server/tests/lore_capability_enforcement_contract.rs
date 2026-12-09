@@ -795,3 +795,159 @@ async fn a_member_timed_out_in_either_channel_cannot_promote() {
         call(&f, "committer", Method::POST, "/addons/lore/promote/from-message", promote("ok")).await;
     assert_eq!(status, StatusCode::OK, "{body}");
 }
+
+async fn chat_channel(f: &Fixture) -> String {
+    f.state
+        .wdb
+        .list_channels(None)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|c| c.name == "chat")
+        .unwrap()
+        .channel_id
+}
+
+fn promote_body(f: &Fixture, path: &str) -> Value {
+    json!({
+        "message_id": f.message_id,
+        "file_url": "/uploads/art.png",
+        "repo_channel_id": f.repo,
+        "path": path,
+        "mode": "direct",
+    })
+}
+
+/// A voice mute in the origin channel stops a promote, which would otherwise
+/// publish a chat announcement there as the muted member.
+#[tokio::test]
+async fn a_muted_member_cannot_promote_into_the_muted_channel() {
+    let f = fixture().await;
+    let chat = chat_channel(&f).await;
+    let owner = f.state.owner_user_id.read().await.unwrap() as u64;
+    let muted =
+        f.state.wdb.get_user_by_username("almost-admin").await.unwrap().unwrap().user_id;
+    let messages_before = f.state.wdb.list_messages_typed(&chat, 50).await.unwrap().len();
+
+    f.state.wdb.mute_user(&chat, owner, muted, i64::MAX).await.unwrap();
+    let (status, body) = call(
+        &f,
+        "almost-admin",
+        Method::POST,
+        "/addons/lore/promote/from-message",
+        Some(promote_body(&f, "muted")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a muted member promoted: {body}");
+    assert!(body.to_string().contains("muted"), "{body}");
+    assert!(!f.commit_log.exists(), "a refused promote reached the Lore CLI");
+    assert_eq!(
+        f.state.wdb.list_messages_typed(&chat, 50).await.unwrap().len(),
+        messages_before,
+        "a refused promote posted an announcement"
+    );
+    assert!(f.state.wdb.lore_promotes_for_message(&f.message_id).await.unwrap().is_empty());
+
+    // A member muted nowhere still promotes and announces it.
+    let (status, body) = call(
+        &f,
+        "committer",
+        Method::POST,
+        "/addons/lore/promote/from-message",
+        Some(promote_body(&f, "ok")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["chat_announcement_posted"], json!(true), "{body}");
+    assert_eq!(
+        f.state.wdb.list_messages_typed(&chat, 50).await.unwrap().len(),
+        messages_before + 1
+    );
+}
+
+/// The origin check runs before the promote waits on the Lore CLI. A ban that
+/// lands while the commit is in flight must still keep the announcement out of
+/// the channel: the commit stands, the chat post does not happen.
+#[tokio::test]
+async fn a_promote_in_flight_when_the_author_is_banned_posts_no_announcement() {
+    let f = fixture().await;
+    let chat = chat_channel(&f).await;
+    let dir = f.commit_log.parent().unwrap().to_path_buf();
+    let release = dir.join("release-commit");
+    // Same protocol fixture, but `commit` waits for the test to release it.
+    std::fs::write(
+        dir.join("lore-fixture"),
+        format!(
+            "#!/bin/sh\n\
+             if [ \"$1\" = \"--offline\" ] && [ \"$2\" = \"--local\" ]; then shift 2; fi\n\
+             echo \"$*\" >> '{log}'\n\
+             case \"$1\" in\n\
+               commit) while [ ! -f '{release}' ]; do sleep 0.05; done\n\
+                 printf 'Revision  : 1\\nSignature : abcdef0123456789abcdef0123456789\\nDate      : Mon, 07 Sep 2026 00:00:00 +0000\\n    fixture\\nCommit succeeded\\n' ;;\n\
+               branch) [ \"$2\" = list ] && echo '* main' ; exit 0 ;;\n\
+               *) exit 0 ;;\n\
+             esac\n",
+            log = f.commit_log.display(),
+            release = release.display()
+        ),
+    )
+    .unwrap();
+    let messages_before = f.state.wdb.list_messages_typed(&chat, 50).await.unwrap().len();
+
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/addons/lore/promote/from-message")
+        .header("authorization", format!("Bearer {}", f.tokens["almost-admin"]))
+        .header("content-type", "application/json")
+        .body(Body::from(promote_body(&f, "banned").to_string()))
+        .unwrap();
+    let app = f.app.clone();
+    let promote = tokio::spawn(async move {
+        let response = app.oneshot(request).await.unwrap();
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+        (status, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
+    });
+
+    let started = tokio::time::Instant::now();
+    while !std::fs::read_to_string(&f.commit_log).unwrap_or_default().contains("commit") {
+        assert!(started.elapsed() < std::time::Duration::from_secs(30), "commit never started");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let uid = f.state.wdb.get_user_by_username("almost-admin").await.unwrap().unwrap().user_id;
+    f.state
+        .get_blacklist()
+        .await
+        .unwrap()
+        .restrict_channel(&chat, uid as i64, "contract ban", None)
+        .await
+        .unwrap();
+    std::fs::write(&release, b"").unwrap();
+
+    let (status, body) = promote.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "the commit landed before the ban: {body}");
+    assert_eq!(body["chat_announcement_posted"], json!(false), "{body}");
+    let messages = f.state.wdb.list_messages_typed(&chat, 50).await.unwrap();
+    assert_eq!(
+        messages.len(),
+        messages_before,
+        "a banned member's promote announced in the channel: {:?}",
+        messages.iter().map(|m| (m.author_user_id, &m.content)).collect::<Vec<_>>()
+    );
+
+    // A member neither banned nor muted still announces its promote.
+    let (status, body) = call(
+        &f,
+        "committer",
+        Method::POST,
+        "/addons/lore/promote/from-message",
+        Some(promote_body(&f, "ok")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["chat_announcement_posted"], json!(true), "{body}");
+    assert_eq!(
+        f.state.wdb.list_messages_typed(&chat, 50).await.unwrap().len(),
+        messages_before + 1
+    );
+}
