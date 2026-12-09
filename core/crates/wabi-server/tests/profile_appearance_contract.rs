@@ -596,3 +596,108 @@ async fn profile_upload_sniffs_the_extension_and_preserves_the_original_bytes() 
         bytes
     );
 }
+
+#[tokio::test]
+async fn guest_session_cannot_upload_profile_media_picture_or_background() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let uid = state
+        .wdb
+        .create_user("guest-artist", None, "registered-test-hash")
+        .await
+        .unwrap();
+    let app = router(&state);
+    let now = chrono::Utc::now().timestamp();
+    let guest = jsonwebtoken::encode(
+        &jsonwebtoken::Header::default(),
+        &JwtClaims {
+            sub: uid.to_string(),
+            username: format!("user-{uid}"),
+            is_guest: true,
+            exp: now + 3600,
+            iat: now,
+            jti: uuid::Uuid::new_v4().to_string(),
+            stepup: false,
+            token_type: "access".into(),
+        },
+        &jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes()),
+    )
+    .unwrap();
+    let member = token(&state, uid);
+    let bytes = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x00\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;";
+    let upload = |path: &'static str, field: &'static str, auth: String| {
+        let app = app.clone();
+        async move {
+            let mut body = format!("--profile-fixture\r\nContent-Disposition: form-data; name=\"{field}\"; filename=\"pixel.gif\"\r\nContent-Type: image/gif\r\n\r\n").into_bytes();
+            body.extend_from_slice(bytes);
+            body.extend_from_slice(b"\r\n--profile-fixture--\r\n");
+            let response = app
+                .oneshot(
+                    Request::post(path)
+                        .header("authorization", format!("Bearer {auth}"))
+                        .header(
+                            "content-type",
+                            "multipart/form-data; boundary=profile-fixture",
+                        )
+                        .body(Body::from(body))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let status = response.status();
+            let value: Value = serde_json::from_slice(
+                &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
+            )
+            .unwrap_or(Value::Null);
+            (status, value)
+        }
+    };
+    let listing = || {
+        let mut names: Vec<String> = std::fs::read_dir(&state.config.uploads_dir)
+            .map(|entries| {
+                entries
+                    .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        names.sort();
+        names
+    };
+    let routes = [
+        ("/upload-profile-media", "file", "fileUrl"),
+        ("/upload-profile-picture", "profilePicture", "profilePictureUrl"),
+        ("/upload-background-image", "backgroundImage", "backgroundImageUrl"),
+    ];
+
+    for (path, field, _) in routes {
+        let files_before = listing();
+        let records_before = state.upload_registry.list().await.len();
+        let (status, body) = upload(path, field, guest.clone()).await;
+        assert!(
+            !status.is_success(),
+            "guest upload to {path} was accepted: {status} {body}"
+        );
+        assert_eq!(listing(), files_before, "guest upload to {path} wrote a file");
+        assert_eq!(
+            state.upload_registry.list().await.len(),
+            records_before,
+            "guest upload to {path} registered an upload"
+        );
+    }
+
+    // The same account's non-guest session uploads the same body to each route.
+    for (path, field, key) in routes {
+        let records_before = state.upload_registry.list().await.len();
+        let (status, body) = upload(path, field, member.clone()).await;
+        assert_eq!(status, StatusCode::OK, "member upload to {path}: {body}");
+        let url = body[key].as_str().unwrap();
+        assert_eq!(
+            std::fs::read(
+                Path::new(&state.config.uploads_dir).join(url.strip_prefix("/uploads/").unwrap())
+            )
+            .unwrap(),
+            bytes
+        );
+        assert_eq!(state.upload_registry.list().await.len(), records_before + 1);
+    }
+}
