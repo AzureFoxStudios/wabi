@@ -2807,6 +2807,172 @@ async fn group_kick_removes_the_removed_socket_from_the_group_game_room() {
     );
 }
 
+/// A channel with game-sync on, owner and member as members, both sockets in the game room.
+async fn game_channel(state: &Arc<AppState>, app: &Router, owner: u64, member: u64) -> (String, SocketClient, SocketClient) {
+    state.set_addon_enabled("game-sync", true).await.unwrap();
+    // Game rooms are process-wide, so each fixture needs its own channel ID
+    // rather than the ordinary sequence-derived one.
+    let channel = format!("game-fixture-{}", uuid::Uuid::new_v4());
+    let mut record = wabidb::domain::Channel::new(&channel, "game participation", owner);
+    record.channel_kind = ChannelKind::Text;
+    let engine = state.wdb.engine();
+    engine.get_or_create_stream_key(&channel).await.unwrap();
+    engine
+        .run_command(wabidb::sequencer::types::CommandCommit {
+            caller_user_id: owner,
+            caller_device_id: "fixture".into(),
+            command_name: "game_channel_fixture".into(),
+            idempotency_key: None,
+            room_owner_precondition: None,
+            essential: true,
+            response_tx: tokio::sync::oneshot::channel().0,
+            events: vec![wabidb::sequencer::types::EventToWrite {
+                stream_id: channel.clone(),
+                event_type: "channel_created".into(),
+                stream_kind: 6,
+                record_kind: wabidb::format::record::RecordKind::Event,
+                plaintext: serde_json::to_vec(&record).unwrap(),
+            }],
+        })
+        .await
+        .unwrap();
+    assert_eq!(state.wdb.get_channel(&channel).await.unwrap().unwrap().channel_kind, ChannelKind::Text);
+    for uid in [owner, member] {
+        state.wdb.add_channel_member(&channel, uid, MemberRole::Member).await.unwrap();
+    }
+    let mut watcher = SocketClient::connect(app, &jwt(state, &claims(owner, false))).await;
+    let mut player = SocketClient::connect(app, &jwt(state, &claims(member, false))).await;
+    for client in [&mut watcher, &mut player] {
+        client.emit("game:join", json!({"channelId": channel})).await;
+        assert_eq!(client.event("game:state").await["status"], "none");
+    }
+    (channel, watcher, player)
+}
+
+fn game_states(events: &[Value]) -> Vec<Value> {
+    events.iter().filter(|event| event[0] == "game:state").map(|event| event[1].clone()).collect()
+}
+
+#[tokio::test]
+async fn timed_out_member_cannot_create_claim_move_or_pass_in_the_channel_game() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let app = app(&state);
+    let (channel, mut watcher, mut player) = game_channel(&state, &app, owner, member).await;
+
+    // Seated before the timeout: the member claims and the owner opens.
+    watcher.emit("game:create", json!({"channelId": channel, "size": 9})).await;
+    assert_eq!(watcher.event("game:state").await["status"], "waiting");
+    player.event("game:state").await;
+    player.emit("game:claim", json!({"channelId": channel})).await;
+    assert_eq!(watcher.event("game:state").await["seats"], json!([owner, member]));
+    player.event("game:state").await;
+    watcher.emit("game:move", json!({"channelId": channel, "x": 2, "y": 2})).await;
+    let opened = watcher.event("game:state").await;
+    assert_eq!(opened["toPlay"], 1, "{opened}");
+    player.event("game:state").await;
+
+    time_out_in_channel(&state, &channel, member).await;
+    watcher.barrier().await;
+    watcher.events.clear();
+
+    // A timed-out player can neither move nor pass on their turn.
+    player.emit("game:move", json!({"channelId": channel, "x": 3, "y": 3})).await;
+    let refused = player.event("game:error").await;
+    assert!(refused["error"].as_str().unwrap().contains("timed out"), "{refused}");
+    player.emit("game:pass", json!({"channelId": channel})).await;
+    let refused = player.event("game:error").await;
+    assert!(refused["error"].as_str().unwrap().contains("timed out"), "{refused}");
+    watcher.barrier().await;
+    assert!(
+        game_states(&watcher.events).is_empty(),
+        "a timed-out player's move or pass was broadcast: {:?}",
+        watcher.events
+    );
+
+    // The owner may still end the game; the timed-out member may not start a new one.
+    watcher.emit("game:resign", json!({"channelId": channel})).await;
+    assert_eq!(watcher.event("game:state").await["status"], "finished");
+    watcher.barrier().await;
+    watcher.events.clear();
+    player.emit("game:create", json!({"channelId": channel, "size": 9})).await;
+    let refused = player.event("game:error").await;
+    assert!(refused["error"].as_str().unwrap().contains("timed out"), "{refused}");
+    watcher.barrier().await;
+    assert!(
+        game_states(&watcher.events).is_empty(),
+        "a timed-out member's game:create was broadcast: {:?}",
+        watcher.events
+    );
+
+    // An account that is not timed out still creates; the timed-out member cannot claim the seat.
+    watcher.emit("game:create", json!({"channelId": channel, "size": 9})).await;
+    let created = watcher.event("game:state").await;
+    assert_eq!(created["status"], "waiting", "{created}");
+    assert_eq!(created["seats"], json!([owner, null]));
+    player.emit("game:claim", json!({"channelId": channel})).await;
+    let refused = player.event("game:error").await;
+    assert!(refused["error"].as_str().unwrap().contains("timed out"), "{refused}");
+    watcher.barrier().await;
+    for game in game_states(&watcher.events) {
+        assert!(game["seats"][1].is_null(), "a timed-out member took a seat: {game}");
+        assert_eq!(game["status"], "waiting", "{game}");
+    }
+
+    // A timed-out member may still watch the game.
+    player.barrier().await;
+    player.events.clear();
+    player.emit("game:join", json!({"channelId": channel})).await;
+    assert_eq!(player.event("game:state").await["seats"], json!([owner, null]));
+}
+
+#[tokio::test]
+async fn unacknowledged_rules_block_game_create_and_claim() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let app = app(&state);
+    let (channel, mut watcher, mut player) = game_channel(&state, &app, owner, member).await;
+    let response = app
+        .clone()
+        .oneshot(
+            Request::put("/server-center/rules")
+                .header("authorization", format!("Bearer {}", jwt(&state, &claims(owner, false))))
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({"text": "Be kind.", "requireAckBeforePosting": true, "materialChange": true}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    watcher.barrier().await;
+    watcher.events.clear();
+
+    player.emit("game:create", json!({"channelId": channel, "size": 9})).await;
+    let refused = player.event("game:error").await;
+    assert!(refused["error"].as_str().unwrap().contains("acknowledge"), "{refused}");
+    watcher.barrier().await;
+    assert!(
+        game_states(&watcher.events).is_empty(),
+        "an unacknowledged member's game:create was broadcast: {:?}",
+        watcher.events
+    );
+
+    // The owner is exempt from the rules gate and still creates.
+    watcher.emit("game:create", json!({"channelId": channel, "size": 9})).await;
+    assert_eq!(watcher.event("game:state").await["status"], "waiting");
+    player.emit("game:claim", json!({"channelId": channel})).await;
+    let refused = player.event("game:error").await;
+    assert!(refused["error"].as_str().unwrap().contains("acknowledge"), "{refused}");
+    watcher.barrier().await;
+    for game in game_states(&watcher.events) {
+        assert!(game["seats"][1].is_null(), "an unacknowledged member took a seat: {game}");
+    }
+}
+
 #[tokio::test]
 async fn signed_guest_reaction_is_refused_and_not_stored() {
     let dir = tempfile::tempdir().unwrap();

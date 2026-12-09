@@ -228,6 +228,20 @@ fn game_error(socket: &SocketRef, msg: &str) {
     let _ = socket.emit("game:error", &serde_json::json!({"error": msg}));
 }
 
+/// Creating, claiming, moving and passing are writes: a channel timeout or
+/// unacknowledged server rules refuse them, while join keeps the read guard so
+/// a timed-out member can still watch.
+async fn require_game_participation(socket: &SocketRef, state: &SioState, user_id: i64, channel_id: &str) -> bool {
+    match crate::channel_access::require_participation(&state.app, user_id, channel_id).await {
+        Ok(_) => true,
+        Err(e) => {
+            let msg = match e { crate::error::AppError::Forbidden(m) => m, _ => "Channel access denied".to_string() };
+            game_error(socket, &msg);
+            false
+        }
+    }
+}
+
 /// Runtime gate: the add-on switch / env var must be on before any game socket
 /// event is served. Mirrors the REST-side gate used by the steam add-on.
 async fn game_sync_enabled(state: &SioState) -> bool {
@@ -317,6 +331,7 @@ pub async fn on_game_create(socket: SocketRef, data: serde_json::Value, state: S
     if !channel_id_ok(&channel_id) { game_error(&socket, "invalid channelId"); return; }
     if !game_sync_enabled(&state).await { game_error(&socket, "Game Sync is disabled on this server"); return; }
     let Some(ident) = require_socket_channel(&socket, &state, &channel_id, "game:error").await else { return; };
+    if !require_game_participation(&socket, &state, ident.user_id, &channel_id).await { return; }
     let size: u8 = data.get("size").and_then(serde_json::Value::as_u64).unwrap_or(19) as u8;
     let size = match size { 9 | 13 | 19 => size, _ => 19 };
 
@@ -363,6 +378,7 @@ pub async fn on_game_claim(socket: SocketRef, data: serde_json::Value, state: Si
     if !channel_id_ok(&channel_id) { game_error(&socket, "invalid channelId"); return; }
     if !game_sync_enabled(&state).await { game_error(&socket, "Game Sync is disabled on this server"); return; }
     let Some(ident) = require_socket_channel(&socket, &state, &channel_id, "game:error").await else { return; };
+    if !require_game_participation(&socket, &state, ident.user_id, &channel_id).await { return; }
     let sess_clone = {
         let mut g = match rooms().lock() { Ok(g)=>g, Err(_)=>{ game_error(&socket,"lock"); return; } };
         let room = match g.get_mut(&channel_id) { Some(r)=>r, None=>{ drop(g); game_error(&socket,"no game"); return; } };
@@ -385,6 +401,7 @@ pub async fn on_game_move(socket: SocketRef, data: serde_json::Value, state: Sio
     if !channel_id_ok(&channel_id) { game_error(&socket, "invalid channelId"); return; }
     if !game_sync_enabled(&state).await { game_error(&socket, "Game Sync is disabled on this server"); return; }
     let Some(ident) = require_socket_channel(&socket, &state, &channel_id, "game:error").await else { return; };
+    if !require_game_participation(&socket, &state, ident.user_id, &channel_id).await { return; }
     // Parse as u64; validate against the board size before casting to u8 so
     // oversized values cannot wrap around into a legal coordinate.
     let x_raw = match data.get("x").and_then(serde_json::Value::as_u64) { Some(v)=>v, None=>{ game_error(&socket,"missing x"); return; } };
@@ -423,6 +440,7 @@ pub async fn on_game_pass(socket: SocketRef, data: serde_json::Value, state: Sio
     if !channel_id_ok(&channel_id) { game_error(&socket, "invalid channelId"); return; }
     if !game_sync_enabled(&state).await { game_error(&socket, "Game Sync is disabled on this server"); return; }
     let Some(ident) = require_socket_channel(&socket, &state, &channel_id, "game:error").await else { return; };
+    if !require_game_participation(&socket, &state, ident.user_id, &channel_id).await { return; }
     let sess_clone = {
         let mut g = match rooms().lock() { Ok(g)=>g, Err(_)=>{ game_error(&socket,"lock"); return; } };
         let room = match g.get_mut(&channel_id) { Some(r)=>r, None=>{ drop(g); game_error(&socket,"no game"); return; } };
