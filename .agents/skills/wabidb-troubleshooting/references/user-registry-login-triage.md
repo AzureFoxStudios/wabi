@@ -81,7 +81,7 @@ The `reset_user_password` description above is historical (2026-08-06). Now
 `POST /api/auth/stepup` (`admin_auth_stepup_user`). It refuses the owner as a
 target, and refuses another admin unless the caller is the owner (or strictly
 outranks the target). It refuses guest-only and bot targets, and refuses
-`temporary: true`. The web reset dialog (`frontend/src/lib/api/stepup.ts`) and
+`temporary: true`. The web reset dialog (using `frontend/src/lib/api/stepup.ts`) and
 the terminal client both step up first.
 
 General lesson: when a frontend admin feature "doesn't work", grep the backend for the
