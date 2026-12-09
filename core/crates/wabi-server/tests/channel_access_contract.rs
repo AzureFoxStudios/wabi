@@ -4801,6 +4801,19 @@ async fn guest_cannot_open_a_dm() {
     let (name, created) = first_of(&mut registered, &["dm-error", "dm-created"]).await;
     assert_eq!(name, "dm-created", "{created}");
     let dm = created["channelId"].as_str().unwrap();
-    assert_eq!(dm, format!("dm-user-{}-user-{}", member.min(outsider), member.max(outsider)));
+    // Mirror on_create_dm: the stable ids are sorted as strings, not numbers.
+    let mut pair = vec![format!("user-{member}"), format!("user-{outsider}")];
+    pair.sort();
+    assert_eq!(dm, format!("dm-{}", pair.join("-")));
     assert!(state.wdb.get_channel(dm).await.unwrap().is_some());
+    let mut members: Vec<u64> = state
+        .wdb
+        .list_channel_members(dm)
+        .await
+        .unwrap()
+        .iter()
+        .map(|m| m.user_id)
+        .collect();
+    members.sort();
+    assert_eq!(members, vec![member.min(outsider), member.max(outsider)]);
 }
