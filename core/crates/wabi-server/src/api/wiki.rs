@@ -122,7 +122,7 @@ struct UpdatePagePayload {
 
 /// An admin that reaches the channel only through the staff bypass changes
 /// another account's page only when it strictly outranks that page's author.
-async fn require_bypass_rank(
+pub(crate) async fn require_bypass_rank(
     state: &AppState,
     user_id: i64,
     channel: &wabidb::domain::Channel,

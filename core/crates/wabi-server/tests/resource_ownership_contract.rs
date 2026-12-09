@@ -2590,3 +2590,122 @@ async fn a_non_member_admin_cannot_control_runs_of_equal_or_higher_rank() {
         assert_eq!(stored(creator).status, "paused");
     }
 }
+
+/// `request` with a `Bot <opaque-token>` credential instead of a bearer JWT.
+async fn bot_request(app: &Router, path: &str, token: &str, body: Value) -> (StatusCode, Value) {
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(path)
+                .header("content-type", "application/json")
+                .header("authorization", format!("Bot {token}"))
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = res.status();
+    let bytes = to_bytes(res.into_body(), 1024 * 1024).await.unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+#[tokio::test]
+async fn a_non_member_admins_run_cannot_have_a_bot_rewrite_a_higher_ranks_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let ([owner, admin_a, admin_b, member], ch) =
+        bypass_channel(&state, ChannelKind::Planning).await;
+    let bot = state
+        .wdb
+        .create_user("project bot", None, "registered-test-hash")
+        .await
+        .unwrap();
+    let (bot_token, _) = state.bot_registry.create(bot).await.unwrap();
+    state
+        .wdb
+        .add_channel_member(&ch, bot, MemberRole::Member)
+        .await
+        .unwrap();
+    let mut pages = std::collections::HashMap::new();
+    for author in [owner, admin_b, member] {
+        let page = state
+            .wdb
+            .create_wiki_page(&ch, &format!("page by {author}"), "original body", author, "", "", 0)
+            .await
+            .unwrap();
+        pages.insert(author, page);
+    }
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let stored = |author: u64| {
+        let state = state.clone();
+        let ch = ch.clone();
+        let page = pages[&author].clone();
+        async move { state.wdb.get_wiki_page(&ch, &page).await.unwrap().unwrap() }
+    };
+
+    let (status, run) = request(
+        &app,
+        Method::POST,
+        &format!("/projects/{ch}/runs"),
+        &jwt(&state, admin_a),
+        json!({"operationId": uuid::Uuid::new_v4().to_string(), "botUserId": bot, "mode": "work",
+               "prompt": "rewrite the pages", "providerConsent": true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{run}");
+    let id = run["runId"].as_str().unwrap().to_string();
+    let (status, mut run) = bot_request(
+        &app,
+        &format!("/projects/{ch}/runs/{id}/claim"),
+        &bot_token,
+        json!({"expectedRevision": run["revision"], "provider": "p", "model": "m"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{run}");
+
+    let edit = |author: u64, run: Value, stamp: i64| {
+        let app = app.clone();
+        let path = format!("/projects/{ch}/runs/{id}/step");
+        let token = bot_token.clone();
+        let page = pages[&author].clone();
+        async move {
+            bot_request(
+                &app,
+                &path,
+                &token,
+                json!({"expectedRevision": run["revision"], "attempt": run["attempt"],
+                       "operationId": uuid::Uuid::new_v4().to_string(), "tool": "update_page",
+                       "arguments": {"pageId": page, "expectedUpdatedAtMicros": stamp,
+                                     "title": "rewritten", "body": "admin bypass via bot"}}),
+            )
+            .await
+        }
+    };
+
+    for author in [owner, admin_b] {
+        let stamp = stored(author).await.updated_at_micros;
+        let (status, body) = edit(author, run.clone(), stamp).await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "a non-member admin's run had a bot rewrite the page of equal or higher rank {author}: {body}"
+        );
+        assert_eq!(
+            stored(author).await.body,
+            "original body",
+            "a non-member admin's run rewrote the page of {author}"
+        );
+    }
+
+    // The admin still outranks a member, so its run may edit the member's page.
+    let stamp = stored(member).await.updated_at_micros;
+    let (status, body) = edit(member, run.clone(), stamp).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    run = body;
+    assert_eq!(stored(member).await.body, "admin bypass via bot", "{run}");
+}

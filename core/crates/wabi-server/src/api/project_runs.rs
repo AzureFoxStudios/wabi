@@ -788,6 +788,21 @@ async fn step(
             ) {
                 return Err(AppError::BadRequest("This tool is not allowed".into()));
             }
+            if p.tool == "update_page" {
+                // The bot edits on the creator's behalf, so the creator's rank governs.
+                let project = state
+                    .wdb
+                    .get_channel(&channel)
+                    .await?
+                    .ok_or_else(|| AppError::NotFound("Project channel not found".into()))?;
+                crate::api::wiki::require_bypass_rank(
+                    &state,
+                    run.created_by_user_id as i64,
+                    &project,
+                    string(&p.arguments, "pageId")?,
+                )
+                .await?;
+            }
             // Persist intent before any tool side effect. A crash here leaves an uncertain
             // pending checkpoint: no automatic retry, even on the same host.
             run.pending = Some(RunStep {
