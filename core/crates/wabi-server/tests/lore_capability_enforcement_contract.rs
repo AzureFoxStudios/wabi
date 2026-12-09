@@ -951,3 +951,98 @@ async fn a_promote_in_flight_when_the_author_is_banned_posts_no_announcement() {
         messages_before + 1
     );
 }
+
+/// Deleting, detaching or re-creating (taking over) a repo acts on the
+/// account that created it. lore.admin is not enough when that account holds
+/// a staff rank the caller does not strictly outrank; nobody acts on the
+/// owner's repo. The owner acts on anyone's, and a creator on its own.
+#[tokio::test]
+async fn deleting_or_taking_over_a_repo_needs_to_outrank_its_creator() {
+    let mut f = fixture().await;
+    let owner = f.state.owner_user_id.read().await.unwrap() as u64;
+    let admin = f.state.wdb.create_user("admin", None, "test-registered-hash").await.unwrap();
+    f.state
+        .wdb
+        .ingest_event(
+            "rbac",
+            "assign_role",
+            &json!({
+                "userId": admin,
+                "workspaceId": "default-workspace",
+                "role": "Admin",
+                "assignedBy": owner,
+            }),
+        )
+        .await
+        .unwrap();
+    let repo_channel = format!("ch_{:x}", f.repo);
+    f.state.wdb.add_channel_member(&repo_channel, admin, MemberRole::Member).await.unwrap();
+    f.tokens.insert("admin", jwt(&f.state, admin, "admin"));
+
+    async fn lore(f: &Fixture) -> Arc<wabi_lore::LoreService> {
+        f.state.lore_service.read().await.as_ref().unwrap().clone()
+    }
+    async fn unchanged(f: &Fixture, owner: u64, what: &str) {
+        let repo = lore(f).await.get_repo(f.repo).await;
+        let repo = repo.unwrap_or_else(|| panic!("a refused {what} removed the repo"));
+        assert_eq!(repo.repo_name, "repo", "a refused {what} renamed the repo");
+        assert_eq!(repo.created_by, owner as i64, "a refused {what} took the repo over");
+        assert!(!repo.auto_branch_on_upload, "a refused {what} turned review on");
+        let record = f.state.wdb.lore_get_repo(f.repo).await.unwrap();
+        let record = record.unwrap_or_else(|| panic!("a refused {what} dropped the binding"));
+        assert_eq!(record.created_by, owner as i64, "a refused {what} rewrote the binding");
+    }
+
+    // A non-owner admin holds lore.admin but cannot act on the owner's repo.
+    let uri = format!("/addons/lore/repos/{}", f.repo);
+    for mode in ["delete", "detach"] {
+        let (status, body) =
+            call(&f, "admin", Method::DELETE, &format!("{uri}?mode={mode}"), None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "an admin could {mode} the owner's repo: {body}");
+        unchanged(&f, owner, mode).await;
+    }
+    let takeover = json!({ "channelId": f.repo, "repoName": "renamed", "autoBranchOnUpload": true });
+    let (status, body) =
+        call(&f, "admin", Method::POST, "/addons/lore/repos", Some(takeover)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "an admin took over the owner's repo: {body}");
+    unchanged(&f, owner, "re-create").await;
+
+    // The admin's own repo: the owner may delete it, the admin may detach its own.
+    let theirs =
+        f.state.wdb.create_channel("theirs", ChannelKind::Lore, owner, false).await.unwrap();
+    for uid in [owner, admin] {
+        f.state.wdb.add_channel_member(&theirs, uid, MemberRole::Member).await.unwrap();
+    }
+    let theirs = numeric(&theirs);
+    let create = json!({ "channelId": theirs, "repoName": "theirs" });
+    let (status, body) =
+        call(&f, "admin", Method::POST, "/addons/lore/repos", Some(create.clone())).await;
+    assert_eq!(status, StatusCode::OK, "an admin creates a repo: {body}");
+    let (status, body) =
+        call(&f, "owner", Method::DELETE, &format!("/addons/lore/repos/{theirs}?mode=delete"), None)
+            .await;
+    assert_eq!(status, StatusCode::OK, "the owner deletes an admin's repo: {body}");
+    assert!(lore(&f).await.get_repo(theirs).await.is_none());
+    let (status, body) = call(&f, "admin", Method::POST, "/addons/lore/repos", Some(create)).await;
+    assert_eq!(status, StatusCode::OK, "an admin creates a repo again: {body}");
+    let (status, body) =
+        call(&f, "admin", Method::DELETE, &format!("/addons/lore/repos/{theirs}?mode=detach"), None)
+            .await;
+    assert_eq!(status, StatusCode::OK, "an admin detaches its own repo: {body}");
+    assert!(lore(&f).await.get_repo(theirs).await.is_none());
+
+    // Re-linking over the owner's repo is the same takeover.
+    let sidecar = sidecar_lore(&f);
+    sidecar.create_repo(f.repo, owner as i64, "repo").await.unwrap();
+    f.state.set_lore_service(sidecar.clone()).await;
+    let (status, body) = call(
+        &f,
+        "admin",
+        Method::POST,
+        &format!("/addons/lore/repos/{}/link", f.repo),
+        Some(json!({ "repoName": "repo" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "an admin re-linked over the owner's repo: {body}");
+    assert_eq!(sidecar.get_repo(f.repo).await.unwrap().created_by, owner as i64);
+}

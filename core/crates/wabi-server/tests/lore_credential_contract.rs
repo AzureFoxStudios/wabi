@@ -1379,3 +1379,108 @@ async fn signed_download_url_dies_with_a_server_ban() {
         std::fs::remove_file(cache).unwrap();
     }
 }
+
+/// Revoking another account's connect token is a staff power on that
+/// account: it needs a strictly higher staff rank. Equal rank is refused,
+/// nobody acts on the owner, and a lore.admin bundle gives no rank.
+#[tokio::test]
+async fn connect_token_revocation_protects_equal_and_higher_staff() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (owner, channel, _) = owner_and_repos(&state).await;
+    let role_user = |name: &'static str, role: &'static str| {
+        let state = state.clone();
+        async move {
+            let uid = state
+                .wdb
+                .create_user(name, None, "test-registered-hash")
+                .await
+                .unwrap();
+            if !role.is_empty() {
+                state
+                    .wdb
+                    .ingest_event(
+                        "rbac",
+                        "assign_role",
+                        &json!({
+                            "userId": uid,
+                            "workspaceId": "default-workspace",
+                            "role": role,
+                            "assignedBy": owner,
+                        }),
+                    )
+                    .await
+                    .unwrap();
+            }
+            state
+                .wdb
+                .add_channel_member(&format!("ch_{channel:x}"), uid, MemberRole::Member)
+                .await
+                .unwrap();
+            uid
+        }
+    };
+    let admin = role_user("admin_a", "Admin").await;
+    let second_admin = role_user("admin_b", "Admin").await;
+    let developer = role_user("developer", "developer").await;
+    let member = role_user("member", "").await;
+    // A Developer bundle that also holds lore.admin.
+    state
+        .lore_roles
+        .upsert(wabi_server::lore_roles::LoreRoleDef {
+            id: "developer".into(),
+            name: "Developer".into(),
+            description: String::new(),
+            capabilities: vec!["lore.commit".into(), "lore.admin".into()],
+        })
+        .unwrap();
+
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let path = format!("/addons/lore/repos/{channel}/connect-tokens");
+    let revoke = |who: u64, hash: String| {
+        let app = app.clone();
+        let login = jwt(&state, who);
+        let uri = format!("{path}/{hash}");
+        async move { request(&app, Method::DELETE, &uri, &login, json!(null)).await }
+    };
+
+    // A non-owner admin cannot revoke the owner's token, which keeps working.
+    let (owner_token, owner_hash) = connect_token(&state, owner, channel, "read").await;
+    let (status, body) = revoke(admin, owner_hash.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "an admin revoked the owner's token: {body}");
+    assert!(state.wdb.lore_get_token(&owner_hash).await.unwrap().is_some());
+    let (status, _) = request(
+        &app,
+        Method::GET,
+        &format!("/addons/lore/repos/{channel}/changes"),
+        &owner_token,
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "the owner's refused-revocation token must still work");
+
+    // Equal rank: an admin cannot revoke another admin's token.
+    let (_, peer_hash) = connect_token(&state, second_admin, channel, "read").await;
+    let (status, body) = revoke(admin, peer_hash.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "an admin revoked an equal admin's token: {body}");
+    assert!(state.wdb.lore_get_token(&peer_hash).await.unwrap().is_some());
+
+    // A lore.admin bundle is not a staff rank.
+    let (_, admin_hash) = connect_token(&state, admin, channel, "read").await;
+    let (status, body) = revoke(developer, admin_hash.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a Developer with lore.admin revoked an admin's token: {body}");
+    assert!(state.wdb.lore_get_token(&admin_hash).await.unwrap().is_some());
+
+    // Allowed: higher rank on a member, the owner on an admin, self.
+    let (_, member_hash) = connect_token(&state, member, channel, "read").await;
+    let (status, body) = revoke(admin, member_hash.clone()).await;
+    assert_eq!(status, StatusCode::OK, "an admin revokes a member's token: {body}");
+    assert!(state.wdb.lore_get_token(&member_hash).await.unwrap().is_none());
+    let (status, body) = revoke(owner, admin_hash.clone()).await;
+    assert_eq!(status, StatusCode::OK, "the owner revokes an admin's token: {body}");
+    assert!(state.wdb.lore_get_token(&admin_hash).await.unwrap().is_none());
+    let (_, own_hash) = connect_token(&state, admin, channel, "read").await;
+    let (status, body) = revoke(admin, own_hash[..12].to_string()).await;
+    assert_eq!(status, StatusCode::OK, "an admin revokes its own token: {body}");
+    assert!(state.wdb.lore_get_token(&own_hash).await.unwrap().is_none());
+}

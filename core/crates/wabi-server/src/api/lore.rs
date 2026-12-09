@@ -326,6 +326,16 @@ pub(crate) async fn can_lore(state: &AppState, user_id: i64, capability: &str) -
     }
 }
 
+/// Rank rule for a Lore power used on another account (its connect token or
+/// a repo it created): refused when that account holds a staff rank the
+/// actor does not strictly outrank. Member-rank targets keep the plain
+/// capability gate. An unknown rank counts as the owner's.
+async fn lore_rank_refuses(state: &AppState, actor: i64, target: i64) -> bool {
+    target != actor
+        && state.staff_rank(target).await.unwrap_or(3) > 0
+        && !state.outranks(actor, target).await
+}
+
 pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
     Router::new()
         // Repo management
@@ -546,12 +556,23 @@ async fn create_repo(
             // Creating over a repo that is already registered renames it,
             // takes it over and can turn review on. That is repo
             // administration, gated like PATCH.
-            if lore.get_repo(channel_id).await.is_some()
-                && !can_lore(&state, auth.user_id, crate::lore_roles::CAP_ADMIN).await
-            {
-                return Err(AppError::Forbidden(
-                    "Changing an existing Lore repo requires the lore.admin capability".into(),
-                ));
+            if let Some(existing) = lore.get_repo(channel_id).await {
+                if !can_lore(&state, auth.user_id, crate::lore_roles::CAP_ADMIN).await {
+                    return Err(AppError::Forbidden(
+                        "Changing an existing Lore repo requires the lore.admin capability".into(),
+                    ));
+                }
+                // Re-creating resets created_by to the caller: a takeover of
+                // the creator's repo.
+                let created_by = match state.wdb.lore_get_repo(channel_id).await? {
+                    Some(record) => record.created_by,
+                    None => existing.created_by,
+                };
+                if lore_rank_refuses(&state, auth.user_id, created_by).await {
+                    return Err(AppError::Forbidden(
+                        "Only a higher rank can take over a repo created by a member of your rank or above".into(),
+                    ));
+                }
             }
             let repo = lore
                 .create_repo(channel_id, auth.user_id, repo_name)
@@ -602,6 +623,19 @@ async fn link_repo(
             }
 
             let lore = lore_service(&state).await?;
+            // Linking over this channel's repo replaces it and resets
+            // created_by to the caller, the same takeover as re-creating it.
+            if let Some(existing) = lore.get_repo(channel_id).await {
+                let created_by = match state.wdb.lore_get_repo(channel_id).await? {
+                    Some(record) => record.created_by,
+                    None => existing.created_by,
+                };
+                if lore_rank_refuses(&state, auth.user_id, created_by).await {
+                    return Err(AppError::Forbidden(
+                        "Only a higher rank can take over a repo created by a member of your rank or above".into(),
+                    ));
+                }
+            }
             // Embedded mode runs offline with no server to clone an existing repo from.
             if matches!(lore.mode(), wabi_lore::LoreMode::Embedded) {
                 return Err(AppError::BadRequest(
@@ -718,6 +752,13 @@ async fn delete_repo(
                 return Err(AppError::Forbidden(
                     "Deleting a Lore repo requires the lore.admin capability".into(),
                 ));
+            }
+            if let Some(repo) = state.wdb.lore_get_repo(channel_id).await? {
+                if lore_rank_refuses(&state, auth.user_id, repo.created_by).await {
+                    return Err(AppError::Forbidden(
+                        "Only a higher rank can delete or detach a repo created by a member of your rank or above".into(),
+                    ));
+                }
             }
             let lore = lore_service(&state).await?;
 
@@ -1942,6 +1983,11 @@ async fn revoke_connect_token(
                     ))
                 }
             };
+            if lore_rank_refuses(&state, auth.user_id, record.user_id).await {
+                return Err(AppError::Forbidden(
+                    "You can only revoke connect tokens of members of lower rank".into(),
+                ));
+            }
             state
                 .wdb
                 .lore_revoke_token(&record.token_hash, auth.user_id)
