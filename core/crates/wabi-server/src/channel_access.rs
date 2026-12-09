@@ -192,6 +192,12 @@ pub async fn require_access(state: &AppState, user_id: i64, channel_id: &str) ->
     Err(AppError::Forbidden("Channel access denied".into()))
 }
 
+/// True when `user_id` reaches this channel only through the admin access
+/// bypass in `require_access`: an ordinary channel it is not a member of.
+pub async fn reached_only_by_staff_bypass(state: &AppState, user_id: i64, channel: &Channel) -> Result<bool> {
+    Ok(!is_conversation(channel.channel_kind) && !is_member(state, user_id, &channel.channel_id).await?)
+}
+
 /// Joinable ordinary channels plus the caller's private conversations. There is
 /// no persisted private/min_role flag on ordinary Channel records today.
 pub async fn discoverable_channels(state: &AppState, user_id: i64) -> Result<Vec<Channel>> {

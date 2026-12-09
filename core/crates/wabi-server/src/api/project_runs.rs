@@ -610,6 +610,20 @@ async fn control(
         }
         let _write = state.wdb.project_run_write.lock().await;
         let mut run = get(&state, &channel, &id)?;
+        let project = state
+            .wdb
+            .get_channel(&channel)
+            .await?
+            .ok_or_else(|| AppError::NotFound("Project channel not found".into()))?;
+        let creator = run.created_by_user_id as i64;
+        if crate::channel_access::reached_only_by_staff_bypass(&state, auth.user_id, &project).await?
+            && creator != auth.user_id
+            && !state.outranks(auth.user_id, creator).await
+        {
+            return Err(AppError::Forbidden(
+                "Join this project to control runs started by members of your rank or above".into(),
+            ));
+        }
         if run.revision != p.expected_revision {
             return Err(conflict());
         }

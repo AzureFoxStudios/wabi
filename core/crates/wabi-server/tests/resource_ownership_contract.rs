@@ -2232,3 +2232,223 @@ async fn incident_staff_edits_reach_only_reports_by_lower_rank() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(stored(admin_b).await.status, "resolved");
 }
+
+/// Owner, admins A and B and member U. The channel holds U and admin B only, so
+/// the owner and admin A reach it through the admin access bypass.
+async fn bypass_channel(state: &AppState, kind: ChannelKind) -> ([u64; 4], String) {
+    let mut ids = [0u64; 4];
+    for (slot, name) in ["owner", "admin a", "admin b", "member u"].into_iter().enumerate() {
+        ids[slot] = state
+            .wdb
+            .create_user(name, None, "registered-test-hash")
+            .await
+            .unwrap();
+    }
+    let [owner, admin_a, admin_b, member] = ids;
+    *state.owner_user_id.write().await = Some(owner as i64);
+    role(state, admin_a, "Admin").await;
+    role(state, admin_b, "Admin").await;
+    let ch = channel(state, &[member, admin_b], kind).await;
+    (ids, ch)
+}
+
+#[tokio::test]
+async fn a_non_member_admin_cannot_change_wiki_pages_of_equal_or_higher_rank() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let ([owner, admin_a, admin_b, member], ch) = bypass_channel(&state, ChannelKind::Wiki).await;
+    let mut pages = std::collections::HashMap::new();
+    for author in [owner, admin_a, admin_b, member] {
+        let page = state
+            .wdb
+            .create_wiki_page(&ch, &format!("page by {author}"), "original body", author, "", "", 0)
+            .await
+            .unwrap();
+        pages.insert(author, page);
+    }
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let page = |author: u64| {
+        let state = state.clone();
+        let ch = ch.clone();
+        let page = pages[&author].clone();
+        async move { state.wdb.get_wiki_page(&ch, &page).await.unwrap() }
+    };
+    let path = |author: u64| format!("/wiki/{ch}/pages/{}", pages[&author]);
+    let edit = |stamp: i64, body: &str| {
+        json!({"expectedUpdatedAtMicros": stamp, "title": "edited", "body": body})
+    };
+
+    let seq = state.wdb.engine().projection_state().applied_commit_seq();
+    for author in [owner, admin_b] {
+        let stamp = page(author).await.unwrap().updated_at_micros;
+        let (status, body) = request(
+            &app,
+            Method::DELETE,
+            &format!("{}?expectedUpdatedAtMicros={stamp}", path(author)),
+            &jwt(&state, admin_a),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "a non-member admin deleted the page of equal or higher rank {author}: {body}"
+        );
+        let (status, body) = request(
+            &app,
+            Method::PUT,
+            &path(author),
+            &jwt(&state, admin_a),
+            edit(stamp, "admin bypass rewrite"),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "a non-member admin rewrote the page of equal or higher rank {author}: {body}"
+        );
+    }
+    assert_eq!(
+        state.wdb.engine().projection_state().applied_commit_seq(),
+        seq,
+        "a refused wiki change wrote something"
+    );
+    for author in [owner, admin_b] {
+        let stored = page(author).await.unwrap();
+        assert!(!stored.is_deleted);
+        assert_eq!(stored.body, "original body");
+    }
+
+    // A higher rank reaches a lower one, the owner anyone, an account its own page.
+    let stamp = page(member).await.unwrap().updated_at_micros;
+    let (status, body) = request(
+        &app,
+        Method::DELETE,
+        &format!("{}?expectedUpdatedAtMicros={stamp}", path(member)),
+        &jwt(&state, admin_a),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(page(member).await.map_or(true, |p| p.is_deleted));
+    let stamp = page(admin_b).await.unwrap().updated_at_micros;
+    let (status, body) = request(
+        &app,
+        Method::PUT,
+        &path(admin_b),
+        &jwt(&state, owner),
+        edit(stamp, "owner edit"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(page(admin_b).await.unwrap().body, "owner edit");
+    let stamp = page(admin_a).await.unwrap().updated_at_micros;
+    let (status, body) = request(
+        &app,
+        Method::PUT,
+        &path(admin_a),
+        &jwt(&state, admin_a),
+        edit(stamp, "own edit"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(page(admin_a).await.unwrap().body, "own edit");
+
+    // Once A joins, it collaborates as a member does.
+    state
+        .wdb
+        .add_channel_member(&ch, admin_a, MemberRole::Member)
+        .await
+        .unwrap();
+    let stamp = page(owner).await.unwrap().updated_at_micros;
+    let (status, body) = request(
+        &app,
+        Method::PUT,
+        &path(owner),
+        &jwt(&state, admin_a),
+        edit(stamp, "member collaboration"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let stored = page(owner).await.unwrap();
+    assert_eq!(stored.body, "member collaboration");
+    assert_eq!(stored.author_user_id, owner);
+}
+
+#[tokio::test]
+async fn a_non_member_admin_cannot_control_runs_of_equal_or_higher_rank() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let ([owner, admin_a, admin_b, member], ch) =
+        bypass_channel(&state, ChannelKind::Planning).await;
+    let mut runs = std::collections::HashMap::new();
+    for creator in [owner, admin_a, admin_b, member] {
+        let run = wabidb::projections::project_runs::ProjectRun {
+            schema_version: 1,
+            run_id: uuid::Uuid::new_v4().to_string(),
+            channel_id: ch.clone(),
+            created_by_user_id: creator,
+            bot_user_id: 0,
+            mode: "work".into(),
+            prompt: "canary".into(),
+            reply: String::new(),
+            status: "queued".into(),
+            revision: 1,
+            attempt: 0,
+            lease_until_micros: 0,
+            created_at_micros: 1,
+            updated_at_micros: 1,
+            provider: String::new(),
+            model: String::new(),
+            checkpoint: "Waiting for the assigned worker".into(),
+            pending: None,
+            steps: vec![],
+            worker_id: None,
+            target_worker_id: None,
+            recovery_policy: None,
+            recovery_count: 0,
+        };
+        state.wdb.save_project_run(&run, creator).await.unwrap();
+        runs.insert(creator, run.run_id);
+    }
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let stored = |creator: u64| state.wdb.project_run(&ch, &runs[&creator]).unwrap().unwrap();
+    let pause = |actor: u64, creator: u64| {
+        let app = app.clone();
+        let path = format!("/projects/{ch}/runs/{}/control", runs[&creator]);
+        let token = jwt(&state, actor);
+        async move {
+            request(
+                &app,
+                Method::POST,
+                &path,
+                &token,
+                json!({"expectedRevision": 1, "action": "pause"}),
+            )
+            .await
+        }
+    };
+
+    let seq = state.wdb.engine().projection_state().applied_commit_seq();
+    for creator in [owner, admin_b] {
+        let (status, body) = pause(admin_a, creator).await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "a non-member admin paused the run of equal or higher rank {creator}: {body}"
+        );
+        assert_eq!(stored(creator).status, "queued");
+    }
+    assert_eq!(
+        state.wdb.engine().projection_state().applied_commit_seq(),
+        seq,
+        "a refused run control wrote something"
+    );
+
+    // A higher rank reaches a lower one, the owner anyone, an account its own run.
+    for (actor, creator) in [(admin_a, member), (owner, admin_b), (admin_a, admin_a)] {
+        let (status, body) = pause(actor, creator).await;
+        assert_eq!(status, StatusCode::OK, "user {actor} on run of {creator}: {body}");
+        assert_eq!(stored(creator).status, "paused");
+    }
+}

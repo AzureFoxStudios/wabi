@@ -120,6 +120,31 @@ struct UpdatePagePayload {
     order_index: Option<i64>,
 }
 
+/// An admin that reaches the channel only through the staff bypass changes
+/// another account's page only when it strictly outranks that page's author.
+async fn require_bypass_rank(
+    state: &AppState,
+    user_id: i64,
+    channel: &wabidb::domain::Channel,
+    page_id: &str,
+) -> Result<(), AppError> {
+    if !crate::channel_access::reached_only_by_staff_bypass(state, user_id, channel).await? {
+        return Ok(());
+    }
+    let page = state
+        .wdb
+        .get_wiki_page(&channel.channel_id, page_id)
+        .await?
+        .ok_or_else(|| AppError::NotFound("wiki page not found".into()))?;
+    let author = page.author_user_id as i64;
+    if author != user_id && !state.outranks(user_id, author).await {
+        return Err(AppError::Forbidden(
+            "Join this channel to change pages written by members of your rank or above".into(),
+        ));
+    }
+    Ok(())
+}
+
 async fn update_page(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
@@ -133,6 +158,7 @@ async fn update_page(
         .run(&operation_state, async move {
             let _encryption_policy =
                 crate::api::e2ee::admit_readable_text(&state, &channel, auth.user_id, "Wiki pages").await?;
+            require_bypass_rank(&state, auth.user_id, &channel, &page_id).await?;
             state
                 .wdb
                 .update_wiki_page_checked(
@@ -181,10 +207,11 @@ async fn delete_page(
     Query(query): Query<DeletePageQuery>,
 ) -> Result<Json<Value>, AppError> {
     let authorization = crate::channel_access::admit_mutation(&state, &auth).await?;
-    crate::channel_access::require_participation(&state, auth.user_id, &channel_id).await?;
+    let channel = crate::channel_access::require_participation(&state, auth.user_id, &channel_id).await?;
     let operation_state = state.clone();
     authorization
         .run(&operation_state, async move {
+            require_bypass_rank(&state, auth.user_id, &channel, &page_id).await?;
             state
                 .wdb
                 .delete_wiki_page_checked(
