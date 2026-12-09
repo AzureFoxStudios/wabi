@@ -277,6 +277,35 @@ async fn listed_roles_of_the_owner_or_a_peer_admin_need_the_owner() {
 }
 
 #[tokio::test]
+async fn listed_roles_rank_is_read_under_the_membership_writer() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let r = ranked(&state).await;
+    let app = app(&state);
+    let role = roles_setup(&state, &app, r.owner).await;
+    let path = format!("/server-center/members/{}/roles", r.mod_m);
+    let (status, body) = request(&app, Method::PUT, &path, &jwt(&state, r.owner), json!({"roleIds": [role]})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // Hold the writer, as assign-role does, while admin A's request is in flight.
+    let gate = state.membership_gate.clone().write_owned().await;
+    let pending = tokio::spawn({
+        let (app, token, path) = (app.clone(), jwt(&state, r.admin_a), path.clone());
+        async move { request(&app, Method::PUT, &path, &token, json!({"roleIds": []})).await }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(!pending.is_finished(), "the request did not wait for the membership writer");
+    // The owner makes M an admin while the writer is held.
+    state.wdb.ingest_event("rbac", "assign_role", &json!({"userId": r.mod_m,
+        "workspaceId": "default-workspace", "role": "Admin", "assignedBy": r.owner})).await.unwrap();
+    assert!(state.has_role(r.mod_m as i64, "Admin").await);
+    drop(gate);
+    let (status, body) = pending.await.unwrap();
+    assert_eq!(status, StatusCode::FORBIDDEN, "admin A changed a peer admin's roles: {body}");
+    assert_eq!(role_holders(&state, &app, r.owner).await["holders"][r.mod_m.to_string()], json!([role]));
+}
+
+#[tokio::test]
 async fn role_reactions_go_only_on_messages_of_lower_rank() {
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;

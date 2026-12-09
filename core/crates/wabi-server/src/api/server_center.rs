@@ -867,7 +867,7 @@ async fn put_my_community_roles(
         Ok(Some(user)) if user.is_active && !user.password_hash.is_empty() => {}
         _ => return json_error(StatusCode::FORBIDDEN, "Active member account required"),
     }
-    let result = commit_member_roles(&state, auth.user_id, |data, held| {
+    let result = commit_member_roles(&state, auth.user_id, None, |data, held| {
         let current: std::collections::HashSet<_> = held.iter().collect();
         let expected: std::collections::HashSet<_> = input.expected_role_ids.iter().collect();
         if current != expected || expected.len() != input.expected_role_ids.len() {
@@ -902,11 +902,18 @@ type RoleRefusal = (StatusCode, &'static str);
 /// staff in People, and role reactions. `decide` sees the stored data and the
 /// roles the member holds, under the admission writer, and returns the roles
 /// they hold next. Rooms the member may no longer open are closed for them.
+/// When staff act (`outranked_by`), their rank over the member is read again
+/// under the writer, so a promotion that lands first refuses the change.
 async fn commit_member_roles(
-    state: &AppState, user_id: i64,
+    state: &AppState, user_id: i64, outranked_by: Option<i64>,
     decide: impl FnOnce(&ServerCenterData, &[String]) -> Result<Vec<String>, RoleRefusal>,
 ) -> Result<Vec<String>, RoleRefusal> {
     let _membership = state.membership_gate.write().await;
+    if let Some(actor) = outranked_by {
+        if actor != user_id && !state.outranks(actor, user_id).await {
+            return Err((StatusCode::FORBIDDEN, "Only the server owner can change another administrator's roles"));
+        }
+    }
     let _message_commit = state.retention_policy_lock.lock().await;
     let mut guard = state.server_center.write().await;
     let held = guard.data.member_community_roles.get(&user_id).cloned().unwrap_or_default();
@@ -960,7 +967,7 @@ pub async fn apply_reaction_role(state: &AppState, user_id: i64, channel_id: &st
         return;
     }
     let mut changed: Option<(String, String)> = None;
-    let result = commit_member_roles(state, user_id, |data, held| {
+    let result = commit_member_roles(state, user_id, None, |data, held| {
         let Some(role_id) = rule_role(data) else { return Ok(held.to_vec()); };
         let Some(role) = data.community_roles.iter().find(|role| role.id == role_id && role.self_assignable) else {
             return Ok(held.to_vec());
@@ -1119,7 +1126,7 @@ async fn put_member_roles(
     if user_id != actor && !state.outranks(actor, user_id).await {
         return json_error(StatusCode::FORBIDDEN, "Only the server owner can change another administrator's roles");
     }
-    let result = commit_member_roles(&state, user_id, |data, _held| {
+    let result = commit_member_roles(&state, user_id, Some(actor), |data, _held| {
         let valid: std::collections::HashSet<_> = data.community_roles.iter().map(|role| role.id.as_str()).collect();
         let unique: std::collections::HashSet<_> = input.role_ids.iter().map(String::as_str).collect();
         if unique.len() != input.role_ids.len() || !unique.iter().all(|role| valid.contains(role)) {
