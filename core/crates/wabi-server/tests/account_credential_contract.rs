@@ -236,6 +236,102 @@ async fn failed_bot_persistence_is_an_http_error_for_disable_and_rotation() {
 }
 
 #[tokio::test]
+async fn non_owner_admin_member_and_bot_cannot_create_rotate_or_disable_bots() {
+    use tower::ServiceExt;
+    let (_directory, state, owner) = account_fixture().await;
+    let bot = state
+        .wdb
+        .create_user("http-managed-bot", None, "bot-random-hash")
+        .await
+        .unwrap();
+    let (opaque, _) = state.bot_registry.create(bot).await.unwrap();
+    let admin = state
+        .wdb
+        .create_user("http-bot-admin", None, "admin-hash")
+        .await
+        .unwrap();
+    state
+        .wdb
+        .ingest_event(
+            "rbac",
+            "assign_role",
+            &serde_json::json!({
+                "userId":admin,"workspaceId":"default-workspace","role":"Admin","assignedBy":owner,
+            }),
+        )
+        .await
+        .unwrap();
+    let member = state
+        .wdb
+        .create_user("http-bot-member", None, "member-hash")
+        .await
+        .unwrap();
+    let app = wabi_server::api::routes::create_api_router(state.clone()).with_state(state.clone());
+
+    // An admin is not the owner: no bot account is created.
+    assert_eq!(
+        account_post(
+            &app,
+            &account_token(&state, admin),
+            "/bot/create",
+            serde_json::json!({"username":"admin-made-bot"})
+        )
+        .await,
+        axum::http::StatusCode::FORBIDDEN
+    );
+    assert!(state
+        .wdb
+        .get_user_by_username("admin-made-bot")
+        .await
+        .unwrap()
+        .is_none());
+
+    // A member cannot rotate the bot's token away.
+    assert_eq!(
+        account_post(
+            &app,
+            &account_token(&state, member),
+            "/bot/rotate",
+            serde_json::json!({"botUserId":bot})
+        )
+        .await,
+        axum::http::StatusCode::FORBIDDEN
+    );
+    assert_eq!(state.bot_registry.authenticate(&opaque).await, Some(bot));
+
+    // The bot's own credential cannot disable itself.
+    let status = app
+        .clone()
+        .oneshot(
+            axum::http::Request::post("/bot/disable")
+                .header("authorization", format!("Bot {opaque}"))
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(
+                    serde_json::json!({"botUserId":bot}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+        .status();
+    assert_eq!(status, axum::http::StatusCode::FORBIDDEN);
+    assert_eq!(state.bot_registry.authenticate(&opaque).await, Some(bot));
+
+    // The owner may rotate, which invalidates the old token.
+    assert_eq!(
+        account_post(
+            &app,
+            &account_token(&state, owner),
+            "/bot/rotate",
+            serde_json::json!({"botUserId":bot})
+        )
+        .await,
+        axum::http::StatusCode::OK
+    );
+    assert_eq!(state.bot_registry.authenticate(&opaque).await, None);
+}
+
+#[tokio::test]
 async fn delayed_profile_event_cannot_restore_a_password_from_before_a_reset() {
     let directory = tempfile::tempdir().unwrap();
     let store = WdbAdapter::open(directory.path()).await.unwrap();
