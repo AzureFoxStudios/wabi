@@ -222,6 +222,17 @@ Contracts: `tests/project_wiki_bot_contract.rs`; unit tests in `src/bot_policy.r
   and a role assignment that would strip the owner is rejected
   (`socketio/wiring_handlers.rs:62`, `:72`, `:118`).
 
+**Rank between staff.** A staff power on another account works only when the
+actor strictly outranks it (`AppState::outranks`); nobody acts on the owner. On
+this branch the owner can turn on "Admins can act on other admins"
+(`staff_peer_actions`, off by default); while it is on, an admin also reaches a
+different admin, never the owner, only at these sites: demotion to Moderator or
+Member, community voice moderation (mute, deafen, kick, move, breakouts, and
+lifting a restriction whose record names a placer other than the current
+owner), and deleting or pinning messages and ending presentations in community
+channels (`AppState::outranks_or_peer`). The DM and group fences are unchanged: the switch
+gives no power inside a DM or group.
+
 The legacy always-true stub has been removed — `is_admin` is now a genuine gate
 used by both REST handlers (`api/payments/mod.rs:215` `is_admin_user`) and the
 live socketio handlers (`wiring_handlers.rs`, `dm_moderation.rs`).
@@ -300,6 +311,10 @@ Gated endpoints (require both `Authorization: Bearer …` and `X-Stepup-Token`):
 - `POST /api/admin/recovery-codes`
 - `POST /api/admin/users/reset-password` (the web admin dialog asks for the
   acting admin's own password and steps up before sending the reset)
+
+`POST /api/admin/policies/staff_peer_actions` also needs a step-up token, only
+to turn the owner's "Admins can act on other admins" switch on, and only one
+minted at most 120 seconds earlier; turning it off needs none.
 
 `verify_stepup_token` (`auth_extractor.rs:154`) rejects: a normal token
 (`stepup` claim absent/false), a token whose subject differs from the caller,
@@ -394,6 +409,7 @@ and `has_role` O(1) and live, instead of a hardcoded constant.
 | POST | `/api/admin/transfer-ownership` | owner + **step-up** | |
 | POST | `/api/admin/recovery-codes` | owner + **step-up** | returns codes once |
 | POST | `/api/admin/users/reset-password` | admin + **step-up** | not self, owner or bot; only the owner can reset another admin |
+| GET/POST | `/api/admin/policies/staff_peer_actions` | admin read; owner write; **step-up** (minted within 120 s) only to turn on | `{adminsOnAdmins}` stored with `changedBy`/`changedAt` in `admin_policies.json`; the rank checks treat any read error as off |
 | GET/POST | `/api/operator/*` | loopback + `WABI_OPERATOR_SECRET` | break-glass only |
 
 ---

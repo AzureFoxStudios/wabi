@@ -114,6 +114,8 @@ Upload implementation belongs to its separate owner. This does not
 establish complete API audit coverage, independent crypto verification,
 deployment acceptance or production HA.
 
+Branch `claude/bold-pasteur-gfch5s` (not merged or deployed) adds an owner-only switch under Admin › Roles, "Admins can act on other admins", off by default; with it on, an admin can demote another admin to Moderator or Member, moderate them in community voice, and delete or pin their community messages and end their community presentations. Turning it on needs a fresh owner password step-up. Server contract tests and frontend unit tests cover it; it has not been tried in a real browser. See [Roles](architecture/ROLES.md#admins-can-act-on-other-admins).
+
 ## Shared Project Plan and bot wiki access — current worktree candidate, not deployed
 
 The current worktree adds channel-scoped WabiDB Kanban cards to Planning/Lore Project views, with one permission-checked REST API for people and bot accounts. Card edits require a revision and record the latest editor; an owner can explicitly grant or revoke a bot's Project membership. Admission changes serialize with card/wiki writes, and mutations recheck membership before saving. The Project UI groups Board, Wiki and the channel's Discussion stream, with optional Lore Files for Lore channels. The broken Project/Chat toggle is gone. The existing device-local My Planner is separate and is not uploaded. Wiki page edits now require a current edit token so a stale save returns a conflict instead of silently replacing a newer page.

@@ -32,6 +32,10 @@ Include `channel_retention.json` in the stopped data-directory backup. It distin
 
 Include `server_center.json` in the stopped Authority data-directory backup. It stores community rules and acknowledgments, community role choices, moderation reports and actions, raid posture, and the minimal per-member pending-welcome marker. Restoring a stale copy can roll back rules acknowledgments, role access, moderation state, or first-visit progress. Restore it with the matching WabiDB and policy files; do not delete a damaged copy to make the server start.
 
+## Admins-on-admins switch
+
+`admin_policies.json` in the data directory holds the owner's "Admins can act on other admins" switch under the key `staff_peer_actions`, with who last changed it (`changedBy`) and when (`changedAt`). Restoring an older copy of this file, or promoting an experimental standby whose data directory received a sidecar copy of it, can bring the switch back ON with a stale `changedBy`/`changedAt`. After any restore or promotion, check Admin › Roles and turn the switch off if you did not mean it to be on. The server logs `staff_peer_actions: admins can act on other admins (owner switch is ON)` at startup when the switch is on. A missing or unreadable file reads as off.
+
 ## Voice moderation upgrade recovery
 
 Older server builds committed mute/deafen events without projecting them into
