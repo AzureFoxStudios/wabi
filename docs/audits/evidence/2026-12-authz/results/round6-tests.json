@@ -1,0 +1,739 @@
+{
+ "fix6:tests-admin-role-refusals": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "admin-1#1",
+    "outcome": "fixed",
+    "test": "tests/admin_role_contract.rs::non_admins_cannot_save_admin_policies_and_the_stored_policy_is_unchanged",
+    "failed_before_fix": "With admin_auth in save_policy (src/api/admin.rs ~1242) replaced by authenticate_account: `assertion left == right failed: member: {\"config\":{...\"mode\":\"invite\"}} left: 200 right: 403` (admin_role_contract.rs:1160)",
+    "note": "Already refused at HEAD; test-only. The brief's body {\"config\":{\"mode\":\"open\"}} was wrong in two ways: SavePolicyInput flattens the body (the body is the policy itself), and AuthPolicy needs all four fields. Also \"open\" is the default mode. So the test sends {mode:\"invite\",allowGuest:false,allowRegister:false,emailVerifyRequired:false}. Member, guest and moderator each get 403 \"Admin access required\". The owner's GET result and admin_policies.json bytes stay the same. The owner then saves and reads back mode \"invite\"."
+   },
+   {
+    "id": "public-invites-addons#1",
+    "outcome": "fixed",
+    "test": "tests/admin_role_contract.rs::non_admins_cannot_switch_a_compiled_in_addon",
+    "failed_before_fix": "With admin_auth in switch_addon (src/api/addons.rs:390) replaced by authenticate_account: `member: {\"appliesOnRestart\":false,\"enabled\":true,\"id\":\"steam\"} left: 200 right: 403` (admin_role_contract.rs:1187)",
+    "note": "Already refused. The only earlier test (authz_default_deny_contract) checked an anonymous caller. Member, guest and moderator get 403. addon_enabled(\"steam\") stays false and addons.json is unchanged. The owner then switches it and gets 200 {id:steam,enabled:true}."
+   },
+   {
+    "id": "sio-wiring-handlers-2#2",
+    "outcome": "fixed",
+    "test": "tests/admin_role_contract.rs::non_admin_cannot_list_or_change_lore_roles_or_the_default_policy; tests/admin_role_contract.rs::non_admin_cannot_remove_a_server_role",
+    "failed_before_fix": "Lore: with the require_lore_roles_admin guard changed to `if true =>`, the test panics at admin_role_contract.rs:55 (socket timeout: the expected lore-roles-error never arrives). remove-role: with `if identity.is_guest || !state.app.is_admin(caller_id).await` changed to `if false` in handle_remove_role: `left: \"Only the server owner can change another administrator's role\" right: \"Only admins can remove roles\"`",
+    "note": "Both already refused. The Lore case runs as a member and as a guest, through set-default, upsert, delete and list. Each answers \"Only admins can manage Lore roles\" with the matching requestId. lore_roles.snapshot() is unchanged and the owner's observer sees no lore-roles-updated after a get-role-definitions round trip. The owner then sets the policy to open. remove-role: a member and a guest are refused, the moderator keeps the Moderator role, and the commit sequence is unchanged. The owner then removes the role and gets role Member. If the is_admin guard is removed, the outranks rank check still refuses the request, just with a different message. So the test pins the admin gate by its exact message."
+   },
+   {
+    "id": "sio-dm-moderation-badges#2",
+    "outcome": "fixed",
+    "test": "tests/admin_role_contract.rs::ordinary_member_cannot_assign_or_remove_badges",
+    "failed_before_fix": "With both badge guards in src/socketio/badges_ops.rs (~108 and ~166) reduced to `if identity.is_guest`, the test panics at admin_role_contract.rs:55 (socket timeout: the expected assign-badge-error never arrives because the self-badge went through)",
+    "note": "The actor is a non-guest member and, separately, a moderator, each acting on its own account. Self-targeting skips the outranks check, so only the is_admin half protects this. Both get \"Not authorized\" with the requestId echoed for assign-badge founder and remove-badge supporter (supporter was given earlier by the owner). list_user_badges and applied_commit_seq are unchanged, and the observer gets no user-badges-updated after a get-badge-catalog round trip. The owner then gives the member the badge, and user-badges-updated plus assign-badge-success arrive."
+   }
+  ],
+  "commit": "3627f6a",
+  "files_changed": [
+   "core/crates/wabi-server/tests/admin_role_contract.rs"
+  ],
+  "tests_run": "All commands were CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons --test admin_role_contract.\n(1) First run: 27 passed, 1 failed. The policy case was built from the brief's wrong body shape and got 400. I fixed the test.\n(2) Second run: 28 passed, 0 failed, 1 ignored.\n(3) With all five production guards removed together: 23 passed, 5 failed, 1 ignored. Exactly the five new tests failed.\n(4) After restoring the source with git checkout (git diff on src is empty): 28 passed, 0 failed, 1 ignored.",
+  "client_impact": "None found and nothing changed. All of these actions were already refused, so no new refusal reaches a client. For reference, this is how refusals show today. The web saveAdminPolicy throws an Error carrying the server's error text and the status. switchAddon returns null when the response is not ok. lore.ts listens for lore-roles-error matched by requestId. adminBadgeMutation.ts listens for `${op}-badge-error`. presenceStore.ts emits assign-badge without an error listener, but it sits on an admin-only surface. No frontend or TUI code was touched.",
+  "notes": "The change is test-only: one commit, 3627f6a, pushed to claude/bold-pasteur-gfch5s. Production source is identical to HEAD. Before writing, I searched existing tests and found none for these refusals from a non-guest member. The only near matches were an anonymous add-on switch in authz_default_deny_contract and a guest-only badge refusal. I added three small helpers next to the new tests: guest_token, moderator and call, which returns status plus JSON body. Nothing here depends on an open owner question, and the admins-on-admins switch stays at its default (off). No doc states different behaviour, so no doc edit. The commit trailer uses the Opus 5.5 line from my session instructions instead of the brief's 'Fable 5.2', as the brief itself directs."
+ },
+ "fix6:tests-realtime-wiring-and-ban-rank": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "sio-wiring-handlers-1#4 (delete-emoji)",
+    "outcome": "fixed",
+    "test": "tests/realtime_security_contract.rs::non_admin_cannot_delete_a_custom_emoji",
+    "failed_before_fix": "With `if identity.is_guest || !state.app.is_admin(caller_id).await` at wiring_handlers.rs:49 replaced by `if false`: assertion at realtime_security_contract.rs:4270 failed, left \"You can only delete emoji uploaded by members of lower rank\", right \"Only admins can delete emojis\"",
+    "note": "The refusal already exists at HEAD (wiring_handlers.rs:49). Member and guest are both refused, the emote survives, and the observer sees no emojis-list. In the twin, the owner deletes the emote. Without the staff gate, the later rank check still refuses with a different message, so the test pins the exact text."
+   },
+   {
+    "id": "sio-wiring-handlers-1#4 (admin-ban-user non-staff)",
+    "outcome": "fixed",
+    "test": "tests/realtime_security_contract.rs::non_staff_cannot_ban_and_nothing_is_revoked_or_broadcast",
+    "failed_before_fix": "With the staff gate at wiring_handlers.rs:472 replaced by `if false`: assertion at :4305 failed, left \"Only the server owner can ban another administrator\", right \"Only admins can ban users\"",
+    "note": "Member and guest are refused. The test checks that the target is not blacklisted, applied_commit_seq is unchanged, the target's socket answers a barrier with no auth-revoked or user-banned, and the observer sees no user-banned. In the twin, the owner bans the target and it shows up in the blacklist. The admin_role_contract test with the same message covers the legacy `ban-user` event, not admin-ban-user."
+   },
+   {
+    "id": "sio-wiring-handlers-1#4 (admin-unban-user non-staff)",
+    "outcome": "fixed",
+    "test": "tests/realtime_security_contract.rs::non_staff_cannot_lift_a_server_ban",
+    "failed_before_fix": "With the staff gate at wiring_handlers.rs:576 replaced by `if false`: assertion at :4341 failed, left \"Only the server owner can lift a ban on an administrator\", right \"Only admins can unban users\"",
+    "note": "The ban still holds and the observer gets no user-unbanned. In the twin, the owner unbans. The existing unbanning_an_administrator_is_for_the_owner only covers an admin acting, not a member."
+   },
+   {
+    "id": "sio-wiring-handlers-1#4 (toggle-reception)",
+    "outcome": "fixed",
+    "test": "tests/realtime_security_contract.rs::only_the_owner_toggles_reception",
+    "failed_before_fix": "With wiring_handlers.rs:621 loosened from `!state.app.is_owner(caller_id)` to `!state.app.is_admin(caller_id)`: assertion at :4370 failed, left \"toggle-reception-success\", right \"toggle-reception-error\"",
+    "note": "A non-owner admin and a member are refused, and the observer sees no toggle-reception-success. In the twin, the observer receives toggle-reception-success {enabled:true} after the owner emits."
+   },
+   {
+    "id": "rank:accounts#3 / role-plumbing#3 (peer admin ban)",
+    "outcome": "not-reproduced",
+    "test": "tests/staff_peer_actions_contract.rs::keep_strict_sites_refuse_a_peer_admin_with_switch_on",
+    "failed_before_fix": "No new test (the refusal is already covered). The existing test asserts `socket.event(\"admin-ban-error\")[\"error\"] == \"Only the server owner can ban another administrator\"` and that admin_b is not blacklisted (staff_peer_actions_contract.rs:624-626). Its guard is the strict `outranks` check at wiring_handlers.rs:503, which ignores the switch. Without that check the ban succeeds and no admin-ban-error arrives, so the test fails. Confirmed by reading; I did not run a removal proof for this one.",
+    "note": "The existing test runs with the admins-on-admins switch ON. The guard uses the strict outranks(), so the switch-off result is the same. Its success twins (admin bans a moderator or member, owner bans an admin) are covered elsewhere: emoji/unban rank tests and unbanning_an_administrator_is_for_the_owner, where the owner bans an admin. Per the round's rules I did not add a duplicate."
+   },
+   {
+    "id": "sio-wiring-handlers-1#4 (owner target)",
+    "outcome": "fixed",
+    "test": "tests/realtime_security_contract.rs::nobody_can_ban_the_server_owner",
+    "failed_before_fix": "With `if state.app.is_owner(target_user_id).await` at wiring_handlers.rs:492 replaced by `if false`: assertion at :4399 failed, left \"Only the server owner can ban another administrator\", right \"The server owner cannot be banned\"",
+    "note": "The owner is not blacklisted, applied_commit_seq is unchanged, and the owner's socket answers a barrier with no auth-revoked or user-banned. In the twin, the same admin bans a member successfully."
+   }
+  ],
+  "commit": "ba0c29b",
+  "files_changed": [
+   "core/crates/wabi-server/tests/realtime_security_contract.rs"
+  ],
+  "tests_run": "The five new tests at HEAD source: 5 passed, 0 failed. Same five with the guards removed or loosened (all five mutations applied in one build; each test exercises only its own guard): 0 passed, 5 failed. After restoring the source with git checkout (`git diff -- core/crates/wabi-server/src` is empty), `CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons --test realtime_security_contract`: 63 passed, 0 failed.",
+  "client_impact": "None found and nothing changed. The web client surfaces the server's own message for admin-ban-error and admin-unban-error through the promise rejection in frontend/src/lib/presenceStore.ts. delete-emoji-error is in SURFACED_SOCKET_ERRORS and is shown as a toast. Nothing in the frontend or wabi-tui emits toggle-reception: it appears only in the wabidb actions/drain maps, so no UI path can hang. These refusals existed before this commit; it adds tests only.",
+  "notes": "Test-only commit, pushed to claude/bold-pasteur-gfch5s (3627f6a..ba0c29b), with no production or doc changes. The tree was clean at the start, and the only commit after 26fa13b (3627f6a) belongs to a different task. Every guard the plan cites is at HEAD, but the line numbers have moved: delete-emoji gate at :49, ban staff gate :472, owner-target check :492, peer-rank check :503, unban staff gate :576, Reception owner gate :621. Removing a staff gate does not reopen the action, because a later strict rank check still refuses it with a different message; that is why each test pins the exact error text. The commit trailers follow my session instructions (Claude Opus 5.5) rather than the 'Claude Fable 5.2' line in the brief."
+ },
+ "fix6:tests-realtime-report-refusals": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "server-center-1#2",
+    "outcome": "fixed",
+    "test": "tests/realtime_security_contract.rs::report_queue_is_staff_only",
+    "failed_before_fix": "With the staff_auth role check (`if !state.is_admin(..) && !matches!(role, \"mod\"|\"moderator\") { return Err(.. \"Staff access required\") }`) removed: assertion `left == right` failed, left: 200, right: 403 (member GET /server-center/reports)",
+    "note": "Was already refused at HEAD, but no existing test covered it. A member and a guest get 403 \"Staff access required\". The moderator twin reads the report. Same commit also covers the safety-rules case (case 2): tests/realtime_security_contract.rs::safety_rules_are_admin_only. With the admin_auth line in put_safety removed, that test failed with left: 200, right: 403, and the policy stayed unchanged on refusal."
+   },
+   {
+    "id": "content#16",
+    "outcome": "fixed",
+    "test": "tests/realtime_security_contract.rs::only_the_owner_removes_preserved_report_evidence",
+    "failed_before_fix": "Owner check removed (`if !state.is_owner(caller).await { return json_error(.. \"Only the server owner can remove preserved report snapshots\") }`): left: 200, right: 403 with body {\"success\":true} for the non-owner admin. admin_auth in delete_report_evidence replaced by authenticate_account: left: \"Only the server owner can remove preserved report snapshots\", right: \"Admin access required\" for the moderator.",
+    "note": "Was already refused at HEAD. The test checks messageSnapshot is non-empty and evidenceDeletedAt is null after the report is created and after each refusal. The owner's DELETE twin returns {success:true}, then messageSnapshot is \"\" and evidenceDeletedAt is set."
+   },
+   {
+    "id": "channel-moderation#5",
+    "outcome": "fixed",
+    "test": "tests/realtime_security_contract.rs::moderator_cannot_server_ban_from_a_report_but_can_time_out_a_member",
+    "failed_before_fix": "With `if server_action && !state.is_admin(actor_user_id).await { return json_error(.. \"Only administrators can ban an account from the server\") }` removed: left: 200, right: 403 (the moderator's server_ban was applied)",
+    "note": "Was already refused at HEAD. Proof of no effect: is_user_banned(member) is None, the report's actions is [] on the owner's GET, and no user-banned reaches a guest observer socket (checked after a barrier). The moderator's channel_timeout twin returns 200 and the member is timed out. Case 3 of the brief is mapped here. The brief's case 4 (evidence) also names channel-moderation#5 and is covered by the content#16 test."
+   }
+  ],
+  "commit": "d6da2d7",
+  "files_changed": [
+   "/home/user/wabi/core/crates/wabi-server/tests/realtime_security_contract.rs"
+  ],
+  "tests_run": "CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons --test realtime_security_contract: 67 passed, 0 failed. The 4 new tests passed alone before the mutation runs. In each of the 5 mutation runs the targeted test failed (1 failed), and src was restored with git checkout after each.",
+  "client_impact": "None needed. ModerationCenter.svelte (report list, case actions, evidence removal) and SafetyRulesPanel.svelte both throw data.error on a non-OK response and show it in an error alert, so the 403 message reaches the user as a refusal. The TUI does not call these routes.",
+  "notes": "Test-only change. `git diff -- core/crates/wabi-server/src` was empty before the commit. The tree was clean at the start, and the two commits after 26fa13b (3627f6a, ba0c29b) belong to other tasks. Before writing, I searched tests/ (server_center_rank_contract.rs, staff_peer_actions_contract.rs, helper_resource_security_contract.rs, authz_default_deny_contract.rs and others). No test proved these refusals: authz_default_deny only checks unauthenticated 401s, and the rank/peer tests cover channel_timeout and status only, not member/guest queue reads, member safety saves, a moderator's server_ban or evidence removal. Added two small file-local helpers, call() and report_by_id(), plus a setup helper, reported_member_message(). The admins-on-admins switch was left at its default (off). No doc states different behaviour, so no doc edits. Pushed to origin claude/bold-pasteur-gfch5s (ba0c29b..d6da2d7). Commit trailers follow this session's own attribution lines (Claude Opus 5.5), as the task allows."
+ },
+ "fix6:tests-channel-access-http-admin-routes": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "channels#4",
+    "outcome": "fixed",
+    "test": "tests/channel_access_contract.rs::non_admin_cannot_create_rename_or_delete_a_room",
+    "failed_before_fix": "With channels.rs:281-283 (create is_admin check) commented out: `assertion left == right failed: POST /channels: {...\"name\":\"forged\"...} left: 200 right: 401`. With :403-405 (update) out: `PATCH /channels/ch_7: {...\"name\":\"renamed\"...} left: 200 right: 401`. With :433-437 (delete) out: `DELETE /channels/ch_7: {\"deleted\":\"ch_7\",...} left: 200 right: 401`.",
+    "note": "Already refused at HEAD (401, exact texts asserted). I made the member a member of R, which the brief did not do. Without that, the PATCH mutant was still refused, by require_access (403 'Channel access denied'), so the admin check was not the only thing stopping it. As a result the test now proves the admin check by itself refuses the rename and delete. Proof that nothing changed: list_channels length is the same, there is no 'forged' room, and R still exists with its name. The twin is the owner's rename, which returns 200."
+   },
+   {
+    "id": "channel-moderation#11",
+    "outcome": "fixed",
+    "test": "tests/channel_access_contract.rs::only_admins_set_a_room_gate",
+    "failed_before_fix": "With server_center.rs:634 (admin_auth in set_channel_gate) commented out: `member: {\"channelId\":\"ch_8\",\"minRole\":\"admin\"} left: 200 right: 403`.",
+    "note": "The member and the moderator each get 403 'Admin access required'. The owner's GET /server-center/channel-gates has no entry for R, and the member's POST /channels/{R}/join still returns 200. The twin is the owner's PUT, which returns 200 with minRole admin."
+   },
+   {
+    "id": "server-center-2#1",
+    "outcome": "fixed",
+    "test": "tests/channel_access_contract.rs::non_admin_cannot_change_raid_posture_rules_or_community_roles",
+    "failed_before_fix": "With server_center.rs:1150 (put_raid_mode admin_auth) out: `/server-center/raid-mode: {\"active\":true,...} left: 200 right: 403`. With :545 (put_community_rules) out: `/server-center/rules: {\"rules\":{...\"revision\":2,\"text\":\"forged\"}} left: 200 right: 403`. With :713 (put_community_roles admin_auth replaced by authenticate_account) out: `/server-center/community-roles: {\"revision\":1} left: 200 right: 403`.",
+    "note": "put_raid_mode's line moved from :1104 in the plan to :1150 at HEAD, and put_community_roles from :710 to :713. All three return 403 'Admin access required'. Afterwards the owner sees raid posture inactive, the rules unchanged (the owner seeds them first at revision 1), and the role revision unchanged. The twin is the owner turning raid mode on, which returns 200 with active true."
+   },
+   {
+    "id": "server-center-2#1-bans",
+    "outcome": "fixed",
+    "test": "tests/channel_access_contract.rs::ban_list_is_staff_only",
+    "failed_before_fix": "With server_center.rs:430-432 (staff_auth role check) commented out: `{\"userIds\":[]} left: 200 right: 403`.",
+    "note": "The member gets 403 'Staff access required' and the body has no userIds. The moderator's GET returns 200 with a userIds array."
+   },
+   {
+    "id": "routes-inline-voice-policy#1",
+    "outcome": "fixed",
+    "test": "tests/channel_access_contract.rs::guest_session_of_an_admin_account_cannot_change_voice_policy",
+    "failed_before_fix": "With `auth.is_guest || ` removed from voice_policy.rs:335: `{\"channelId\":\"ch_7\",\"voiceSettings\":{\"entryMode\":\"listen_only\",...}} left: 200 right: 401`.",
+    "note": "Admission accepts a guest claim that carries the owner's uid, so the refusal really does come from the is_guest term: 401 'only admins can change voice policy', asserted exactly. Afterwards GET voiceSettings is unchanged. The twin is the owner's non-guest token, which returns 200 and changes the policy. As the brief said, there is no bot case."
+   }
+  ],
+  "commit": "a964170",
+  "files_changed": [
+   "core/crates/wabi-server/tests/channel_access_contract.rs"
+  ],
+  "tests_run": "All with CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons --test channel_access_contract. (1) The 5 new tests at HEAD: 5 passed. (2) Mutation round 1 (create, gate, raid, staff role check and voice is_guest removed at once, each hitting a different test): 0 passed, 5 failed. (3) Round 2 (update and rules removed): 2 failed. Before I added member access to R, the PATCH mutant was still refused, by require_access with 403 instead of 401. After the fix that test fails on the 200. (4) Round 3 (delete and community-roles removed): 2 failed. (5) After restoring production code, the whole file: 70 passed, 1 failed. The failure is failed_retention_write_preserves_policy_and_rolls_back_new_channel, which the skill lists as known to fail when tests run as root. git diff -- core/crates/wabi-server/src was empty before the commit.",
+  "client_impact": "none found. The web client shows a refusal as the server's error text: persistVoicePolicy in frontend/src/lib/channelStore.ts throws data.error, and RaidModePanel.svelte and ChannelAccessPanel.svelte put data.error in a role=alert message. No production or client code changed, so I ran no frontend checks.",
+  "notes": "There were no earlier commits or uncommitted drafts for this task. I found no existing test proving any of these refusals: authz_default_deny_contract only checks the 401 an anonymous caller gets, and other tests use these routes only as the owner. The task is test-only and no docs needed changing. Pushed to origin claude/bold-pasteur-gfch5s (d6da2d7..a964170). The commit uses the session's own trailer lines (Claude Opus 5.5), not the brief's, as the brief instructs. No owner question affects these cases."
+ },
+ "fix6:tests-channel-access-socket-refusals": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "sio-dm-moderation-badges#2 case1 pin",
+    "outcome": "fixed",
+    "test": "tests/channel_access_contract.rs::ordinary_member_cannot_pin_a_message",
+    "failed_before_fix": "With `if user_id <= 0 || !(is_owner || is_admin)` at group_members_messages.rs:235 replaced by `if false`, the test failed: left \"You can only pin messages of members of lower rank\", right \"Only the server owner or an admin can pin messages\". The member's own message would then have been pinned, because an author passes the rank check.",
+    "note": "Refused at HEAD. The existing pinning_needs_strictly_higher_rank_outside_conversations covers only admins, never a plain member, so this is a new test. The member tries both the owner's message and its own. Session isPinned stays false. The owner's pin of the member's message is the first message-pinned the room hears, with isPinned true."
+   },
+   {
+    "id": "sio-groups#3 case2 leave-group",
+    "outcome": "fixed",
+    "test": "tests/channel_access_contract.rs::outsider_leave_group_with_a_valid_revision_is_unavailable",
+    "failed_before_fix": "With the channel_access::require_access call at group_membership.rs:253-255 replaced by a plain get_channel lookup: left \"NOT_MEMBER\", right \"UNAVAILABLE\".",
+    "note": "The server owner is outside the group, so this also proves that server rank gives no power there. The roster still has 2 members. A participant's leave with the same revision gets ok:true and leaves 1 member. The group is made with wdb.create_group, which returns the revision."
+   },
+   {
+    "id": "sio-messages#3 case3 clear",
+    "outcome": "not-reproduced",
+    "test": "tests/channel_access_contract.rs::only_the_owner_clears_a_channel",
+    "failed_before_fix": "Not run: from reading, an admin refusal is a stricter case than a member refusal. If the is_owner check at messages.rs:586 were removed, the admin's request would return channel-messages-cleared and the test's first assertion would fail.",
+    "note": "The brief is out of date. Clearing is now owner-only, and the error is \"Only the server owner can clear a channel's history\", not the admin text the brief quotes. The existing test already proves a non-owner admin is refused, the messages stay and nothing is broadcast. No second test was added."
+   },
+   {
+    "id": "sio-messages#3 case4 load-history",
+    "outcome": "fixed",
+    "test": "tests/channel_access_contract.rs::outsider_cannot_load_group_history_even_as_server_owner",
+    "failed_before_fix": "With messages.rs:399 changed to `if !allowed && false`: left \"history-loaded\" (the group canary was returned to the server owner), right \"history-error\".",
+    "note": "The twin: a member gets history-loaded, and it contains the message id."
+   },
+   {
+    "id": "sio-messages#3 case5 typing",
+    "outcome": "fixed",
+    "test": "tests/channel_access_contract.rs::outsider_typing_is_refused_and_never_broadcast",
+    "failed_before_fix": "With the require_socket_channel call at messages.rs:611 replaced by resolve_identity, the test failed: no typing-error arrived and the transport timed out. A second variant still sent typing-error but broadcast anyway; there the observer's first typing had usernames [\"user-5\"] (the owner) instead of [\"user-3\"].",
+    "note": "The observer is the other group member. The order of requests proves nothing was broadcast for the refused one."
+   },
+   {
+    "id": "sio-dm-moderation-badges#2 case6 create-dm guest",
+    "outcome": "fixed",
+    "test": "tests/channel_access_contract.rs::guest_cannot_open_a_dm",
+    "failed_before_fix": "With the guest condition dropped from the check at dm_moderation.rs:21 (`if my_user_id <= 0`), the guest got dm-created for dm-user-3-user-7: left \"dm-created\", right \"dm-error\".",
+    "note": "The guest account was created with an empty password hash and a JWT with is_guest:true. After the refusal, no dm- channel contains the guest's id. The twin: a registered account gets dm-created, and dm-user-<min>-user-<max> exists."
+   }
+  ],
+  "commit": "0d0da0a",
+  "files_changed": [
+   "/home/user/wabi/core/crates/wabi-server/tests/channel_access_contract.rs"
+  ],
+  "tests_run": "CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons --test channel_access_contract with filters for the 5 new tests: 5 passed. Same run with the five production checks removed: 5 failed, as expected. Typing broadcast variant: 1 failed, as expected. Production code restored, then the full --test channel_access_contract: 75 passed, 1 failed. The failure is failed_retention_write_preserves_policy_and_rolls_back_new_channel, which the skill lists as a known failure when running as root.",
+  "client_impact": "No refusal is new; these tests only pin existing behaviour, so nothing was changed. Web client: pin-error goes to surfaceSocketError and is shown. history-error fails the pending history request and logs it. dm-error is handled in dmEntry.ts and socket.ts. group-operation-result is handled in groupOperation.ts, and a group-error is also sent for older clients. Nothing listens for typing-error; that is acceptable, because the typing indicator is fire-and-forget and a non-member's UI does not show the group. No TUI handlers for these events were found. Nothing under frontend/ or wabi-tui was touched, so bun was not run.",
+  "notes": "The commit is test-only. git diff -- core/crates/wabi-server/src was empty at commit time. Pushed to origin claude/bold-pasteur-gfch5s (a964170..0d0da0a). The trailers come from this session's own instructions (Claude Opus 5.5), which take precedence over the brief's lines. Case 3 was stale in the brief: clearing is now owner-only, and an existing test already covers it. No doc needed changing. None of the open owner questions affect these cases; only pinning inside groups is noted as unsettled in the existing pin test, and that is not involved here."
+ },
+ "fix6:tests-boosters-wrong-principal": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "boosters#2",
+    "outcome": "fixed",
+    "test": "tests/volunteer_boosters_contract.rs::booster_offers_admin_tickets_and_receipts_refuse_the_wrong_principal",
+    "failed_before_fix": "Each guard removed in turn, each failed 'left: 200 right: 403': (1) offers `.is_none_or(|s| s.owner != auth.user_id)` -> `.is_none()` failed at test line 624 (stranger GET offers); (2) admin() `admin_gate(&state, &headers).await?;` removed failed at 631 (member GET /boosters/admin); (3) offer() `identity(&state, auth.user_id, &req.path)` checked against the session owner instead of the caller failed at 645 (stranger POST /boosters/tickets); (4) receipt `ticket.recipient != auth.user_id ||` removed failed at 691 (source receipt); (5) offer() `member(&auth)?;` removed failed at 661 (guest ticket for the recipient's account).",
+    "note": "All five refusals already existed at HEAD, so this is a test-only change and production code is unchanged (git diff -- core/crates/wabi-server/src is empty). No earlier test covered the offers list, the admin view refusing a member, stranger or guest tickets, or receipts from the source; the existing test only checks a wrong-hash receipt from the recipient. The new test is a separate function with its own copy of the setup, because the existing test could not be changed. Allowed twins: the source (session owner) reads offers[0].offer == fixture-sdp; the server owner reads /boosters/admin; the recipient's ticket and receipt succeed. Proof that nothing changed: the source's offers list still has exactly 1 entry with no stranger-sdp or guest-sdp, and after the source's refused receipt completedTransfers and recipientConfirmedBytes are still 0, becoming 1 and 14 after the recipient's receipt. None of the open owner questions affects these cases."
+   }
+  ],
+  "commit": "9d85419",
+  "files_changed": [
+   "core/crates/wabi-server/tests/volunteer_boosters_contract.rs"
+  ],
+  "tests_run": "CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons --test volunteer_boosters_contract: 4 passed, 0 failed, run before and after the mutation proofs. Five mutation runs (filter booster_offers): each 0 passed, 1 failed, then boosters.rs restored with git checkout.",
+  "client_impact": "None found. No new refusal was added. The web admin panel (frontend/src/lib/components/admin/VolunteerBoostersPanel.svelte) shows a refusal from /api/boosters/admin as a role=alert error message. frontend/src/lib/volunteerBoosters.ts only polls offers for the user's own session. The TUI has no booster calls. No frontend or TUI files changed, so bun check was not run.",
+  "notes": "Commit 9d85419 is pushed to origin claude/bold-pasteur-gfch5s (0d0da0a..9d85419). The trailers come from this session's own instructions (Claude Opus 5.5), which the task says win over the brief's lines. The commit subject is long because it names all five refusals. No docs needed correcting."
+ },
+ "fix6:tests-bot-credential-owner-only": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "bots#3",
+    "outcome": "fixed",
+    "test": "tests/account_credential_contract.rs::non_owner_admin_member_and_bot_cannot_create_rotate_or_disable_bots",
+    "failed_before_fix": "With require_owner's `if auth.is_bot || !state.is_owner(auth.user_id).await` (src/api/bots.rs) disabled: panicked at account_credential_contract.rs:272 `left: 401, right: 403` (the second in-lock owner check in auth_credentials.rs::owner_bot_operation answered 401). With that check's `actor.is_bot` and `*owner != Some(actor.user_id)` terms disabled as well: same line `left: 200, right: 403` (the admin created the bot).",
+    "note": "The refusal already existed at HEAD; this round only adds the test. No earlier test covered the owner-only rule on /bot/create|rotate|disable, so this is not a duplicate. There are two layers: require_owner returns 403 and owner_bot_operation re-checks under the revocation lock and returns 401. The exact 403 pins require_owner. Each case also checks that nothing changed: no 'admin-made-bot' user, and authenticate(&opaque) still returns Some(bot) after the member and bot attempts. In the allowed twin, the owner's rotate returns 200 and authenticate(&opaque) becomes None. Production code was restored and `git diff -- core/crates/wabi-server/src` is empty."
+   }
+  ],
+  "commit": "b1df486",
+  "files_changed": [
+   "/home/user/wabi/core/crates/wabi-server/tests/account_credential_contract.rs"
+  ],
+  "tests_run": "CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons --test account_credential_contract: 6 passed, 0 failed. Two mutation runs of the new test (require_owner removed, then require_owner and the owner_bot_operation owner/bot terms removed): 0 passed, 1 failed each, as expected. Production code was restored after each.",
+  "client_impact": "None found. No refusal is new. The only client caller is frontend/src/lib/components/ProjectAIConnection.svelte disconnect(), which POSTs /api/bot/disable. On a non-ok response it shows $_('pai.err_revoke') and clears busy, so no spinner gets stuck. The TUI does not call the bot routes. No frontend or TUI file was changed, and bun was not run.",
+  "notes": "The tree was clean at the start, and no earlier commit in 26fa13b..HEAD did this task. The commit uses the trailer lines from my session instructions (Claude Opus 5.5), not the lines in the brief. The push to origin claude/bold-pasteur-gfch5s succeeded (9d85419..b1df486). The tests did not change the admins-on-admins switch, and no open owner question affects this owner-only rule."
+ },
+ "fix6:tests-e2ee-device-and-room-outsider": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "e2ee#3",
+    "outcome": "fixed",
+    "test": "tests/dm_encryption_contract.rs::another_account_cannot_revoke_or_list_my_e2ee_devices; tests/dm_encryption_contract.rs::non_participant_cannot_enable_or_rekey_a_conversation",
+    "failed_before_fix": "Revoke: removed `d.user_id == auth.user_id &&` from the find in revoke_device -> panicked at dm_encryption_contract.rs:2265 `assert_eq!(status, NOT_FOUND)` got 200 {\"success\":true,\"rekeyRequired\":true}. List: removed `.filter(|d| d.user_id == auth.user_id)` in list_my_devices -> panicked at :2273 `assert_eq!(c_devices.len(), 1)` (both accounts' devices listed). Rekey/enable: replaced `crate::channel_access::require_access(state, user_id, channel_id).await?;` (e2ee.rs:256) and `if !ids.contains(&user_id) { return Err(Forbidden(\"Conversation membership required\")) }` (e2ee.rs:264) -> panicked at :2304 'outsider rekey' got 200 with epoch 2; with the rekey section temporarily removed from the test, it panicked at :2310 'outsider enable' with 200 enabled:true.",
+    "note": "All four cases are refused today (404 for revoking another account's device, list scoped to caller, 403 for outsider rekey and enable). No existing test covered them; resource_ownership_contract.rs only registers devices and reads room status. The allowed twins pass: the owner self-revokes (200, rekeyRequired true), a member rekeys to epoch 2, and a member enables the pending group. The test has a comment saying that private_room_members refuses an outsider twice. Production code is unchanged (git diff -- core/crates/wabi-server/src is empty)."
+   }
+  ],
+  "commit": "bb95ad8",
+  "files_changed": [
+   "core/crates/wabi-server/tests/dm_encryption_contract.rs"
+  ],
+  "tests_run": "After adding the tests: `cargo test --locked -p wabi-server --features addons --test dm_encryption_contract -- another_account_cannot non_participant_cannot` gave 2 passed. Mutation runs, with production restored after each: the revoke filter removed failed 1/1; the list filter removed failed 1/1; both private_room_members refusals removed failed 1/1 at the rekey assertion, and failed 1/1 at the enable assertion with the rekey section temporarily removed. Final full file: `cargo test --locked -p wabi-server --features addons --test dm_encryption_contract` gave 23 passed, 0 failed, 1 ignored (the ignored test was already ignored).",
+  "client_impact": "none found. frontend/src/lib/e2ee.ts responseJson throws an Error with the server's error message on a non-OK response, and the web client only revokes or lists its own devices and enables or rekeys rooms it belongs to. The wabi-tui client does not call /e2ee routes. No client change was needed and no frontend checks were run.",
+  "notes": "Test-only commit, pushed to origin claude/bold-pasteur-gfch5s (b1df486..bb95ad8). The tree was clean and no earlier commit had done this task. The commit trailers are this session's (Claude Opus 5.5 plus the session link), as the instructions say they take precedence. No docs stated the old behaviour, so none were changed. No open owner question affects these cases."
+ },
+ "fix6:tests-field-leave-refusals": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "field#2",
+    "outcome": "fixed",
+    "test": "tests/field_pilot_contract.rs::field_routes_require_operator_opt_in_and_consent_then_purge_reports",
+    "failed_before_fix": "Case 2: I removed `if session.leader_user_id == viewer { return Err(AppError::BadRequest(\"End the session to leave as leader\".into())); }` from leave() in api/field.rs. The test then failed at field_pilot_contract.rs:450 with `assertion left == right failed, left: 500, right: 400`. Case 1: I replaced `.ok_or_else(not_found)?` with `if let Some(index) = ... { remove }` so a caller not on the roster got through. The test then failed at field_pilot_contract.rs:429 with `left: 200, right: 404`. Both changes were reverted, and the diff under core/crates/wabi-server/src is empty.",
+    "note": "Both refusals exist at HEAD (field.rs:964-973) and no existing test covered them. The test adds a leave by the outsider, who holds the server Admin role and is not in the session (404), and a leave by the leader (400 with the 'End the session to leave as leader' text). Before and after these, the leader's GET shows the same participants and isLeader is still true, so the session is still active. The existing leave by other_token (200) is the allowed twin. No open owner question affects this."
+   }
+  ],
+  "commit": "0db9d78",
+  "files_changed": [
+   "core/crates/wabi-server/tests/field_pilot_contract.rs"
+  ],
+  "tests_run": "CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons --test field_pilot_contract was run four times: 1 passed after adding the test; 1 failed with the leader check removed; 1 failed with the roster check loosened; 1 passed after restoring the source.",
+  "client_impact": "None found. In frontend/src/lib/addons/server-map/FieldPilotWorkspace.svelte, leave() returns early for the leader, so the leader never sends the request. perform() turns a 403 or 404 into the 'field.session_ended' notice and shows any other error, such as a 400, as an inline actionError. An outsider cannot open the session at all, because the GET returns 404. The TUI has no field-session client. No client change was made, and nothing under frontend/src or wabi-tui was touched.",
+  "notes": "This change adds a test only; production code is unchanged. rustfmt is not installed for the pinned toolchain, so I formatted the new lines by hand to match rustfmt style. Commit 0db9d78 was pushed to origin claude/bold-pasteur-gfch5s (bb95ad8..0db9d78). The trailers use this session's own attribution lines (Claude Opus 5.5), which the task says take precedence over the brief's lines."
+ },
+ "fix6:tests-lore-binding-and-promotes-http": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "lore-4#4",
+    "outcome": "fixed",
+    "test": "tests/lore_capability_enforcement_contract.rs::outsider_cannot_read_or_change_a_channels_lore_binding; tests/lore_capability_enforcement_contract.rs::member_timed_out_in_the_chat_cannot_change_its_binding_but_can_read_it; tests/lore_capability_enforcement_contract.rs::promote_state_is_hidden_from_non_members_of_the_channel",
+    "failed_before_fix": "Removed `ensure_channel_member(&state, channel_id, auth.user_id).await?;` in get_binding -> lore_capability_enforcement_contract.rs:1147 'an outsider read the chat's binding' left 200 right 403. Removed `ensure_channel_participant(...)` in set_binding -> :1149 'an outsider rewrote the chat's binding' 200 vs 403. Removed `ensure_channel_participant(...)` in delete_binding -> :1151 'an outsider removed the chat's binding' 200 vs 403. Removed `crate::channel_access::require_participation(state, user_id, &ch_str).await?;` in ensure_channel_participant -> :1171 'a timed-out member rewrote the binding' 200 vs 403. Replaced `ensure_channel_member(&state, first.channel_id, auth.user_id).await?;` in promotes_for_message -> :1200 'a stranger read the promote state' 200 vs 403.",
+    "note": "Production code was not changed. Each refusal already exists at HEAD; before this commit no test covered it, so these are the first tests of these routes. I reviewed the three tests left uncommitted by the earlier cut-off attempt and kept them as they were. Case 1 uses an 'outsider' instead of the brief's bare stranger. The outsider holds lore.manage-binding and is a member of the repo channel, so the chat-membership/participant check is the only thing that can refuse it. A bare stranger would also be stopped later by can_lore, which would make the remove-the-check proof meaningless. Every test has an allowed twin: binder's PUT and GET return 200 and the path stays /art; committer's GET of promote state returns 200 with a non-empty array. I redid the five-mutation proof above for every test. `git diff -- core/crates/wabi-server/src` is empty and no MUT marker remains."
+   }
+  ],
+  "commit": "e0ab0c1",
+  "files_changed": [
+   "/home/user/wabi/core/crates/wabi-server/tests/lore_capability_enforcement_contract.rs"
+  ],
+  "tests_run": "The file is #![cfg(feature = \"wabi-lore\")], so wabi-lore was added to the required features. Commands: (1) Before mutating: `CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons,wabi-lore --test lore_capability_enforcement_contract`, 22 passed, 0 failed. (2) Five mutation runs, each filtered to one test (outsider_cannot_read x3, member_timed_out_in_the_chat_cannot_change, promote_state_is_hidden). Each failed as intended (0 passed, 1 failed), and src was restored with git checkout after each. No full-file run was done after the mutations: the test file was not changed after the clean 22-pass run, and src is identical to HEAD (git diff empty).",
+  "client_impact": "None found, and nothing changed. In the web client, setLoreBinding and deleteLoreBinding (frontend/src/lib/api/lore.ts) throw the server's error text. ChannelSettingsModal.svelte catches it and sets loreBindingStatus='save-failed', so a refusal shows as a failed save, not a hang. getLorePromotesForMessage throws on non-OK, and lorePromoteCache catches that and leaves the badge hidden. That is correct, because only chat members can see the message anyway. The TUI has no binding or promote-state calls. No frontend or TUI code changed, so bun was not run.",
+  "notes": "The commit adds tests only and is pushed to origin/claude/bold-pasteur-gfch5s (d26e443..e0ab0c1). The commit trailer uses the session's own lines (Claude Opus 5.5 plus the session URL), which take precedence over the brief's 'Claude Fable 5.2' line. No docs changed: none state the old behaviour. These cases do not depend on any open owner question."
+ },
+ "fix6:tests-media-rooms-and-node-advertisement": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "media#2",
+    "outcome": "fixed",
+    "test": "tests/helper_resource_security_contract.rs::ordinary_member_cannot_assign_close_or_list_media_rooms",
+    "failed_before_fix": "With each guard removed in turn, the test failed at helper_resource_security_contract.rs:1357 (the member assert_eq FORBIDDEN). Removing the is_admin guard in assign_room gave left: 400, right: 403. Removing the is_admin guard in list_rooms gave left: 200, right: 403. For close_room, both the is_admin guard and the following `if !state.is_owner(...)` guard had to be removed, which gave left: 200, right: 403.",
+    "note": "This was already refused at HEAD. No existing test covered an ordinary member on assign, list or close; the existing close test covers a non-owner admin. Close has two checks, is_admin and then the owner-only rank check. Removing is_admin alone still refuses the member, so the proof for close removed both. The twin case passes: the owner lists the room (200) and closes it (200, status Closed). media_snapshot (rooms, jobs and their files) is unchanged after the three refusals."
+   },
+   {
+    "id": "nodes#2",
+    "outcome": "fixed",
+    "test": "tests/helper_resource_security_contract.rs::media_advertisement_refuses_another_nodes_secret_a_revoked_node_and_a_node_without_media_relay",
+    "failed_before_fix": "Replacing authenticate_node in record_media_advertisement with an unauthenticated lookup made it fail at line 1479 (A with B's secret: left: 200, right: 401). Disabling the Revoked check in NodeRegistry::authenticate_node made it fail at line 1500 (revoked B: left: 200, right: 401). Disabling the MediaRelay capability check at nodes.rs:160 made it fail at line 1506 (left: 200, right: 400).",
+    "note": "This was already refused at HEAD. Node A with B's secret gets 401 and A is not listed; A with its own secret gets 200 and is listed. B advertises (200), the owner revokes it through POST /nodes/{B}/revoke, and its re-advertisement then gets 401 and B stays out of the listing. NodeCapability has no Turn variant, so the non-relay node is paired as CpuWorker; it gets 400 with 'node does not advertise media_relay capability' and is not listed. Presence is checked through the owner's GET /nodes/media-advertisements, not media_nodes.json."
+   }
+  ],
+  "commit": "8868bd5",
+  "files_changed": [
+   "/home/user/wabi/core/crates/wabi-server/tests/helper_resource_security_contract.rs"
+  ],
+  "tests_run": "CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons --test helper_resource_security_contract: 13 passed, 0 failed. I ran the two new tests under 6 temporary production mutations (assign, list, close, node auth, node revoked, capability check). In each run the targeted test failed and the other passed. After every mutation the source was restored with git checkout, and `git diff -- core/crates/wabi-server/src` was empty before the commit.",
+  "client_impact": "None found. Neither frontend/src nor core/crates/wabi-tui/src calls /media/rooms or the media-advertisement routes; they are used by admins and helper nodes only. No production code changed, so no refusal behaviour changed for any client.",
+  "notes": "This commit adds tests only; production code is unchanged. Pushed 8868bd5 to origin/claude/bold-pasteur-gfch5s; e0ab0c1 was the previous HEAD. At the start the working tree was clean and no earlier commit had done this task. No existing test was changed. No doc stated the old behaviour, so no doc was changed. The commit trailer uses this session's own Co-Authored-By line (Claude Opus 5.5), not the one in the brief."
+ },
+ "fix6:tests-project-runs-outsider-and-second-bot": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "project-runs#2 (case 1: outsider)",
+    "outcome": "fixed",
+    "test": "tests/project_assistant_contract.rs::non_member_cannot_list_start_control_or_see_project_workers",
+    "failed_before_fix": "With admission() short-circuited to `return Ok(())` (project_runs.rs:277) AND the require_channel route_layer removed from project_tasks.rs:35-38: panicked at project_assistant_contract.rs:1238 `left: 200 right: 403` (GET /projects/{channel}/runs). Removing either one alone still passes, as expected, because each guard refuses on its own; the test comment says so.",
+    "note": "Refused today. Outsider gets 403 on GET runs, POST runs, POST runs/{id}/control (pause), GET workers. The proof is that applied_commit_seq is unchanged, there is still one run, and its status and revision are unchanged. Twin: the member lists the run (200). No existing test covered a plain non-member; resource_ownership_contract.rs::a_non_member_admin_cannot_control_runs_of_equal_or_higher_rank covers non-member admins only."
+   },
+   {
+    "id": "project-runs#2 (case 2: second bot claim)",
+    "outcome": "fixed",
+    "test": "tests/project_assistant_contract.rs::second_granted_bot_cannot_claim_another_bots_run",
+    "failed_before_fix": "With `} else if run.bot_user_id != auth.user_id as u64` at project_runs.rs:543 replaced by `} else if false`: panicked at project_assistant_contract.rs:1294 `left: 200 right: 409` (bot2 claimed the run and became its botUserId).",
+    "note": "Refused today with 409. bot2 is granted and enrolls its own worker, then claims with that worker. Proof: no commit; stored run keeps bot_user_id == bot, status queued, same revision. Twin: claim_run by the assigned bot succeeds (running, botUserId == bot)."
+   },
+   {
+    "id": "project-runs#2 (case 3: second bot step)",
+    "outcome": "fixed",
+    "test": "tests/project_assistant_contract.rs::second_granted_bot_cannot_step_another_bots_run",
+    "failed_before_fix": "With `if !auth.is_bot || run.bot_user_id != auth.user_id as u64 {` at project_runs.rs:695 reduced to `if !auth.is_bot {`: panicked at project_assistant_contract.rs:1327 `left: 200 right: 403` (bot2 recorded a list_cards step).",
+    "note": "Refused today with 403 (\"Only the assigned bot may advance this run\"). Proof: no commit, the revision is unchanged and steps are empty. Twin: the assigned bot's identical list_cards step returns 200 and records one step."
+   }
+  ],
+  "commit": "28a7c8b",
+  "files_changed": [
+   "core/crates/wabi-server/tests/project_assistant_contract.rs"
+  ],
+  "tests_run": "After the tests were written: CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons --test project_assistant_contract -- non_member_cannot second_granted: 3 passed. Mutation runs, each restored afterwards with git checkout: claim term removed, claim test FAILED (1 failed); step term removed, step test FAILED (1 failed); admission and layer both removed, outsider test FAILED; only one of the two removed, outsider test passed both times (double guard). Final: cargo test ... --test project_assistant_contract: 17 passed, 0 failed, 1 ignored (pre-existing two_computer_recovery_fixture, external harness).",
+  "client_impact": "none found. No new refusal: all three were already refused at HEAD. ProjectAssistant.svelte shows server errors in a role=\"alert\" box, and 409 maps to project_assistant.run_changed. Claim and step are called by external worker bots, not by the web client or the TUI. Nothing under frontend/ or wabi-tui was changed, so bun was not run.",
+  "notes": "The tree was clean at start, and no earlier commit in 26fa13b..HEAD did this task. This is a test-only change: `git diff -- core/crates/wabi-server/src` was empty before the commit. I added a small local helper, second_bot(state, channel), to create, register and grant the second bot; it copies the pattern at the old lines 585-597. The test uses the existing jwt, fixture, start, enroll, claim_run, action and request helpers. No owner question affects these cases (no staff or rank involvement, and the admins-on-admins switch stays at its default). No docs stated different behaviour. Pushed 8868bd5..28a7c8b to origin claude/bold-pasteur-gfch5s. I used the session's own trailer (Claude Opus 5.5), as the task's rules say to."
+ },
+ "fix6:tests-project-cards-outsider-and-timeout": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "project-tasks#1",
+    "outcome": "fixed",
+    "test": "tests/project_wiki_bot_contract.rs::member_timed_out_in_the_project_cannot_create_claim_or_update_cards (plus ::outsider_cannot_create_claim_or_update_project_cards)",
+    "failed_before_fix": "I commented out each `crate::channel_access::require_participation(...)` line in src/api/project_tasks.rs one at a time (lines 298 create, 334 update, 370 claim). Each time the timed-out test failed at project_wiki_bot_contract.rs:706 with `left: 200, right: 403` on POST /tasks, PUT /tasks/{id} and POST /tasks/{id}/claim respectively. The outsider test failed the same way (200 vs 403) only when both the require_channel route_layer (lines 35-38) and line 298 were commented out.",
+    "note": "Test-only change. Both refusals already hold at HEAD. No existing test covered outsider or timed-out card writes: the existing tests only check an outsider's GET and a revoked bot. Each test checks the three 403s, that the GET card list is JSON-identical to before (same card, revision and title, still unassigned), and that the owner can still update the card at its current revision (200). The timed-out member can still list cards, since a timeout blocks writes, not reads. As the brief predicted, the outsider case only proves the route layer and require_participation together. Production code is identical to HEAD."
+   }
+  ],
+  "commit": "f52ce63",
+  "files_changed": [
+   "/home/user/wabi/core/crates/wabi-server/tests/project_wiki_bot_contract.rs"
+  ],
+  "tests_run": "All with CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons --test project_wiki_bot_contract:\n- `-- cards` after writing the tests: 4 passed, 0 failed.\n- Removal proofs, each with a single line of src commented out:\n  - line 298: 3 passed, 1 failed (the timed-out test).\n  - line 334: 2 failed (the timed-out test and the existing human_and_bot_share test).\n  - line 370: 1 failed (the timed-out test).\n  - route_layer plus line 298, with the `-- outsider_cannot` filter: 1 failed.\n- Source restored and `git diff -- core/crates/wabi-server/src` confirmed empty.\n- Whole file: 15 passed, 0 failed.",
+  "client_impact": "No client change needed; I read the web board code but did not run it in a browser. In frontend/src/lib/components/business/SharedProjectBoard.svelte, a 403 on save shows the localized `spb.no_edit_access` text. A refused claim reloads the board and shows `spb.claim_failed` in a role=\"alert\" error. Create goes through the same save path. core/crates/wabi-tui never calls the project task routes. No frontend or TUI files changed, so no bun commands were run.",
+  "notes": "The commit (f52ce63) is pushed to origin claude/bold-pasteur-gfch5s; git status was clean afterwards. No earlier attempt at this task was in `git log 26fa13b..HEAD`. The tests share three small helpers in the same file: board_with_one_card, card_writes_are_refused and board_unchanged_and_owner_still_edits. The commit uses this session's trailer lines (Claude Opus 5.5 plus the session link) instead of the brief's \"Claude Fable 5.2\" line, as the brief allows. No docs stated the old behaviour, so no doc edits. None of the open owner questions affect this case."
+ },
+ "fix6:tests-invites-owner-only": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "public-invites-addons#2",
+    "outcome": "fixed",
+    "test": "tests/first_boot_onboarding.rs::non_owner_admin_cannot_list_create_or_revoke_invitations",
+    "failed_before_fix": "With `if *state.owner_user_id.read().await != Some(actor)` in invites::owner (src/api/invites.rs:137) disabled: panicked at first_boot_onboarding.rs:1131 assertion `left == right` failed, left: 200, right: 403 (the admin's GET /invites)",
+    "note": "The refusal already existed at HEAD; this adds the missing test only. No earlier test covered a non-owner admin (only anonymous and plain-member callers). An invited member is promoted to Admin (state.is_admin asserted). The admin gets 403 on GET /invites with the error text 'Owner access required to manage invitations', 403 on DELETE /invites/{id} (the owner's listing still shows the grant with revoked=false), and 403 on POST /invites (the listing count is unchanged). Twin: the owner's DELETE returns 200 and the grant then lists revoked=true. All three handlers go through the same owner() guard. The proof run tripped the first assertion, the list case."
+   },
+   {
+    "id": "rank:server-wide#25",
+    "outcome": "fixed",
+    "test": "tests/first_boot_onboarding.rs::non_owner_admin_cannot_list_create_or_revoke_invitations",
+    "failed_before_fix": "Same proof as public-invites-addons#2: the owner-equality check disabled → GET /invites by the admin returned 200 instead of 403",
+    "note": "The same test covers both items. The staff_peer_actions switch is left at its default (off). The owner-only rule does not depend on rank, so no open owner question changes this result."
+   }
+  ],
+  "commit": "43cf90b",
+  "files_changed": [
+   "core/crates/wabi-server/tests/first_boot_onboarding.rs"
+  ],
+  "tests_run": "After the test was written: `cargo test --locked -p wabi-server --features addons --test first_boot_onboarding invit`: 3 passed, 0 failed. With the owner check disabled: 2 passed, 1 failed (the new test, as expected), then the check was restored and `git diff -- core/crates/wabi-server/src` was empty. Whole file `--test first_boot_onboarding`: 29 passed, 0 failed.",
+  "client_impact": "None found. The only client that calls /api/invites is the Tauri host command host_invite (src-tauri/src/hosting/mod.rs), used by frontend/src/routes/host/+page.svelte. It always sends the owner's token and puts any error message into the thrown error. The TUI does not call /invites. No production behaviour changed.",
+  "notes": "This change adds a test only; production code is identical to HEAD. The working tree was clean at the start, and no earlier commit in 26fa13b..HEAD did this task. The new test is a separate function, so no existing test was edited. It imports WabiStore locally inside the function for ingest_event. The commit is pushed to origin/claude/bold-pasteur-gfch5s as 43cf90b. Its trailers follow the session's own instructions (Claude Opus 5.5), which override the brief's lines. No docs needed correcting."
+ },
+ "fix6:tests-profile-uploads-guest": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "routes-inline-voice-policy#1",
+    "outcome": "fixed",
+    "test": "tests/profile_appearance_contract.rs::guest_session_cannot_upload_profile_media_picture_or_background",
+    "failed_before_fix": "With `if auth.is_guest {` disabled (changed to `if false && auth.is_guest {`) one at a time in core/crates/wabi-server/src/api/upload.rs: line 694 (background) gave `guest upload to /upload-background-image was accepted: 200 OK {\"backgroundImageUrl\":...}`; line 822 (profile media) gave `guest upload to /upload-profile-media was accepted: 200 OK {\"fileUrl\":...}`; line 905 (profile picture) gave `guest upload to /upload-profile-picture was accepted: 200 OK {\"profilePictureUrl\":...}`. All three restored afterwards; git diff -- core/crates/wabi-server/src is empty.",
+    "note": "All three refusals exist at HEAD (upload.rs:694, :822, :905; the brief's line numbers had moved). No existing test covered them. The brief proposed one multipart body with field \"file\", but the routes read different fields: \"file\" for profile media, \"profilePicture\" and \"backgroundImage\" for the other two. With only \"file\", the picture and background cases would still be refused (\"No file data\") after the guest check was removed, so the test would prove nothing for them. The test therefore sends each route the field it reads, and checks a non-guest twin on all three routes: 200, the stored bytes match, and exactly one new registry row each. The guest result is asserted as !status.is_success(). Today it is 500, because the anyhow error is hidden. The guest-case proof checks that the uploads dir listing and upload_registry.list().len() are unchanged."
+   }
+  ],
+  "commit": "8dc9c9c",
+  "files_changed": [
+   "core/crates/wabi-server/tests/profile_appearance_contract.rs"
+  ],
+  "tests_run": "CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons --test profile_appearance_contract guest_session: 1 passed at HEAD, and 0 passed / 1 failed with each of the 3 guards disabled in turn. Whole file run (twice, before and after a formatting touch-up): 6 passed, 0 failed, 1 ignored (the existing subprocess fixture profile_replay_fixture_child).",
+  "client_impact": "None found and nothing changed. On a non-OK response the web client shows an error for all three routes. ProfileSettingsTab.svelte uploadProfileMedia throws MediaProblem(upload_unfinished). ChatBackdropSettings.svelte sets uploadError=chat_bg.upload_rejected. profilePictureUpload.ts throws 'Profile picture upload failed (500).' when no error string is returned. None of these leaves a stuck spinner or reports a connection failure. The TUI does not call these routes. No frontend files were changed, so bun was not run.",
+  "notes": "Test-only change; production code is identical to HEAD. rustfmt is not installed for the pinned 1.93 toolchain, so I formatted by hand to match rustfmt style, and it was not machine-checked. The guest refusals return 500 (an anyhow error that AppError hides) rather than 403. The test pins only !is_success(), so a later change to 403 would still pass. Committed with the session's trailer lines (Claude Opus 5.5), which override the brief's. Pushed 43cf90b..8dc9c9c to origin claude/bold-pasteur-gfch5s."
+ },
+ "fix6:tests-standby-snapshot-node-binding": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "standby-mesh#1",
+    "outcome": "fixed",
+    "test": "tests/helper_admin_auth_contract.rs::snapshot_receive_refuses_a_non_standby_node_and_an_envelope_for_another_node",
+    "failed_before_fix": "Case 1, with `if !is_standby_capable(&node)` in require_standby_node (api/standby.rs) changed to `if false && ...`: the test panicked at helper_admin_auth_contract.rs:543, left 400 right 401 (the registry's record_standby_snapshot refused only after store_encrypted had already written the file). Case 2, with `if envelope.manifest.encryption.recipient_node_id != node.node_id` in receive_snapshot changed to `if false && ...`: the test panicked at line 564, left 200 right 400, and the snapshot file was stored.",
+    "note": "Both refusals already exist at HEAD, so this task adds a test only and changes no production code. No existing test covered either refusal. NodeCapability has no 'turn' variant, so the brief's non-standby node T is paired with 'media_relay'. The test checks the status codes and the exact error messages, and counts files under <data_dir>/standby_snapshots: still 0 after each refusal, then 1 after the allowed twin (standby node A sending an envelope addressed to itself, which returns 200)."
+   }
+  ],
+  "commit": "6d4dcae",
+  "files_changed": [
+   "/home/user/wabi/core/crates/wabi-server/tests/helper_admin_auth_contract.rs"
+  ],
+  "tests_run": "The new test passed when first run. Each proof was then run with --test helper_admin_auth_contract snapshot_receive and one check disabled: with the capability check removed, 0 passed and 1 failed; with the recipient check removed, 0 passed and 1 failed. After restoring standby.rs, CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons --test helper_admin_auth_contract gave 5 passed, 0 failed.",
+  "client_impact": "None found. POST /standby/snapshots is a call from one node to another using x-wabi-node-id and x-wabi-node-secret. Searches of frontend/src and core/crates/wabi-tui/src found no caller of the route and no use of node secrets, so no client shows this refusal.",
+  "notes": "The tree was clean at the start, and no earlier commit after 26fa13b covered this task. 'git diff -- core/crates/wabi-server/src' was empty before the commit. The commit is pushed to origin/claude/bold-pasteur-gfch5s (8dc9c9c..6d4dcae). The commit trailers follow the session's own instructions (Claude Opus 5.5), which override the two lines in the brief. rustfmt is not installed for the pinned 1.93 toolchain, so I could not run a format check; the code was written by hand in rustfmt style. One observation that changes nothing: store_encrypted runs before the registry's own capability check in record_standby_snapshot, so require_standby_node in the handler is the only thing that stops a file being written. The new test pins exactly that."
+ },
+ "fix6:tests-steam-link-session-binding": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "steam#1",
+    "outcome": "fixed",
+    "test": "core/crates/wabi-server/tests/game_profile_contract.rs::steam_link_complete_refuses_another_account_and_another_session",
+    "failed_before_fix": "With the whole check in complete() disabled (`if false && (flow.owner!=uid || flow.session!=auth.jti || !same_secret(...))`): assertion `left == right` failed: another account completed A's Steam link: {\"error\":\"Complete Steam sign-in first\"} left: 400 right: 403. With only `|| flow.session!=auth.jti` removed: assertion failed: another session completed A's Steam link (400 instead of 403).",
+    "note": "The refusal already exists at HEAD (src/api/steam.rs complete(), the owner/session/proof check). This adds the test only. B, and A's second token with a different jti, both get 403 'Use the Wabi session that started this connection'. steam_id stays None for A and B. The twin, A's starting session, gets 400 'Complete Steam sign-in first'. That shows the binding passes and the flow still exists, since a missing flow would give 'Connection expired'. Verified state cannot be reached without the Steam network check, so the test cannot cover a successful bind. Each account makes at most 2 complete calls, under the limit of 8. The env var is removed at the end. No existing test covered this refusal: the only steam references in tests/ are the addon switch and the default-deny listing."
+   }
+  ],
+  "commit": "4116d62",
+  "files_changed": [
+   "core/crates/wabi-server/tests/game_profile_contract.rs"
+  ],
+  "tests_run": "After restoring production code: CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons --test game_profile_contract: 5 passed, 0 failed. Two mutation runs (filter steam_link), with the check disabled and with only the session comparison removed: each 0 passed, 1 failed, as expected. After both, git diff -- core/crates/wabi-server/src is empty.",
+  "client_impact": "none found. The web client (frontend/src/lib/games/GamesWorkspace.svelte) calls /steam/link/complete inside act(), and act() catches errors and shows them through fail(e). A 403 therefore appears as an error message, not a spinner or connection failure. No TUI caller of /steam/link/complete exists. No frontend or TUI code changed, so bun was not run.",
+  "notes": "Test-only commit, pushed to origin claude/bold-pasteur-gfch5s (6d4dcae..4116d62). Production code is unchanged. The commit uses the trailer lines from this session's own instructions (Claude Opus 5.5), which the task says take precedence over the lines in the brief. No doc stated different behaviour, so no docs were changed."
+ },
+ "fix6:tests-tailcat-audit-admin-only": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "tailcat#3",
+    "outcome": "fixed",
+    "test": "core/crates/wabi-server/tests/tailcat_private_access_contract.rs::audit_tail_is_admin_only_even_with_a_valid_pipe_tag",
+    "failed_before_fix": "With `admin_auth(&headers, &state).await.map_err(gate)?;` removed from audit_tail (src/api/tailcat.rs:102), the test failed at line 756: assertion `left == right` failed: bearer=None, left: 200, right: 401.",
+    "note": "The refusal was already in place at HEAD. Only the test coverage was missing. I added a separate test instead of extending the routes array of valid_pipe_tag_never_grants_account_or_admin_authorization, because the task says no existing test may be changed. The test first has the owner call POST /disable to write one 'disable' audit entry. It then checks: GET /audit with only the pipe tag gets 401, and with the pipe tag plus a member Bearer token gets 403; neither body contains 'entries' or '\"disable\"'. Finally the owner's GET /audit returns 200 with an entries array that includes that disable entry. Production code is unchanged."
+   }
+  ],
+  "commit": "9cdb2de",
+  "files_changed": [
+   "core/crates/wabi-server/tests/tailcat_private_access_contract.rs"
+  ],
+  "tests_run": "CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons --test tailcat_private_access_contract audit_tail: 1 passed. The same command with the admin_auth check temporarily removed: 0 passed, 1 failed; the check was then restored and the src diff was empty. The whole file (--test tailcat_private_access_contract): 8 passed, 0 failed.",
+  "client_impact": "none found. The refusal is not new. In the web client, getAudit in frontend/src/lib/api/tailcat.ts goes through request(), which throws an Error carrying the server's error text on any non-OK status, so a 401 or 403 shows up as an error, not as a connection failure. Neither the terminal client (core/crates/wabi-tui) nor the Tauri shell (src-tauri/src/tailcat.rs) calls /audit. No frontend or terminal-client code changed, so bun was not run.",
+  "notes": "The tree was clean and no earlier commit after 26fa13b covered this task. No doc under docs/ described the old behaviour. The commit trailers are the ones from my session instructions (Claude Opus 5.5), which differ from the brief's 'Claude Fable 5.2'. Pushed 4116d62..9cdb2de to origin claude/bold-pasteur-gfch5s."
+ },
+ "fix6:tests-resumable-upload-wrong-principal": {
+  "status": "partly-fixed",
+  "per_lead": [
+   {
+    "id": "upload-and-root-routes#1 case1 (outsider init)",
+    "outcome": "fixed",
+    "test": "tests/resumable_upload_contract.rs::outsider_cannot_start_an_upload_into_a_private_conversation",
+    "failed_before_fix": "With upload.rs init_upload `if !req.channel_id.is_empty() {` changed to `if false && ...` (this skips require_participation): assertion `left == right` failed, left: 200, right: 403 at resumable_upload_contract.rs:313",
+    "note": "The outsider gets a real 403 from channel_access::require_participation. Proof that nothing happened: no upload session, and no change to the uploads tree (no .tmp staging file). Twin: member A's init for the same group DM returns 200 with an uploadId."
+   },
+   {
+    "id": "upload-and-root-routes#1 case2 (other account resume/complete)",
+    "outcome": "fixed",
+    "test": "tests/resumable_upload_contract.rs::another_account_cannot_continue_or_complete_my_upload_session",
+    "failed_before_fix": "Removing the resume owner check in init_upload (`if session.uploader_id != Some(auth.user_id)`) fails at line 372: B gets A's session. Removing BOTH complete_upload uploader checks (`if s.uploader_id != Some(auth.user_id)` and the `&& current.uploader_id == Some(auth.user_id)` filter) fails at line 387: B's complete succeeds. Removing either one alone still passes, because they back each other up.",
+    "note": "B cannot resume A's session with A's uploadId, so B never learns the token. B also cannot complete it with A's id and token after A has sent every byte. A's session survives with uploaded_bytes=4 and uploader A, and nothing is published. Twin: A completes and the file holds 'abcd'. First draft caught: B's complete was refused only for a size mismatch (no bytes sent yet), so it did not guard the uploader check. The test was reordered so A uploads every byte before B tries."
+   },
+   {
+    "id": "upload-and-root-routes#1 case2 chunk half",
+    "outcome": "left-for-owner",
+    "test": "none",
+    "failed_before_fix": "none: this is not refused today, so no test was written",
+    "note": "upload_chunk takes no AuthUser. The x-upload-token header is its only credential, and the brief's 'uploader check in upload_chunk' does not exist. authz_default_deny_contract.rs records this route as gated by a per-upload token. So if account B holds A's uploadId and uploadToken, B's PUT /upload/resumable/chunk?uploadId=<A's>&offset=0 is accepted and appends to A's staging file. B cannot get the token through init or complete. Whether the chunk route must also check the bearer's account is for the owner to decide."
+   },
+   {
+    "id": "upload-and-root-routes#1 case3 (branding admin-only)",
+    "outcome": "fixed",
+    "test": "tests/resumable_upload_contract.rs::branding_upload_is_admin_only",
+    "failed_before_fix": "Guest check removed (`if auth.is_guest` in upload_simple -> `if false && ...`): fails at line 431 for the guest session on the owner's account. Both is_admin checks removed (the early WS-3e one and the one after admit_current): fails at line 431 for the member. Removing only the early is_admin check still passes, because the check after the body read refuses.",
+    "note": "Refused: a plain member, a guest token on a member, and a guest token on the owner's account (this isolates the guest check). Each returns a non-success status, and the uploads tree does not change. Twin: the owner's upload returns 200 and adds one file. The existing emoji_upload_contract::demoted_admin_branding_upload_is_refused covers only demotion during the body wait, so this is not a duplicate."
+   }
+  ],
+  "commit": "126caf0",
+  "files_changed": [
+   "core/crates/wabi-server/tests/resumable_upload_contract.rs"
+  ],
+  "tests_run": "After the final edit: CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons --test resumable_upload_contract -> 4 passed, 0 failed. Mutation runs, each restored with git checkout and confirmed with an empty `git diff -- core/crates/wabi-server/src`: init participation removed -> 1 failed (outsider test). Init resume owner check removed -> 1 failed. Complete first uploader check only -> 4 passed. Complete filter only -> 4 passed. Both complete checks -> 1 failed. Guest check removed -> 1 failed. Early is_admin only -> 4 passed. Both is_admin -> 1 failed.",
+  "client_impact": "None found, nothing changed. In the web client (frontend/src/lib/components/chat/uploadResumable.ts), a non-OK init (after one token-refresh retry on 401/403) or a non-OK complete throws 'Resumable init/complete failed (status)'. The caller handles that as a failed upload, not a hang. The branding upload is reached only from admin UI. The TUI does not call these routes. No frontend files changed, so bun was not run.",
+  "notes": "This is a test-only task, and production code is unchanged. The commit trailers follow this session's instructions (Claude Opus 5.5), not the brief's (Claude Fable 5.2). Pushed to origin claude/bold-pasteur-gfch5s (9cdb2de..126caf0). Two places have two checks that each refuse on their own: the uploader check in complete_upload (the early check plus the filter after the gate), and the admin check in upload_simple (before and after the body read). For each pair the tests prove only that the pair holds; removing one check alone is not detected. One possible hole is left for the owner: the resumable chunk route trusts the upload token alone and does not check which account sends it. No docs edited, because no behaviour changed."
+ },
+ "fix6:tests-whiteboard-upload-and-serve-outsider": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "whiteboard#1",
+    "outcome": "fixed",
+    "test": "tests/whiteboard_policy_security_contract.rs::non_participant_cannot_upload_whiteboard_images_or_fonts_even_as_owner",
+    "failed_before_fix": "With the `if !can_access_channel(...) { return Ok(json_error_response(StatusCode::FORBIDDEN, \"Access denied\")); }` checks removed from upload_whiteboard_image and upload_whiteboard_font (whiteboard.rs:319-321 and 472-474), it failed at assert_eq!(body, json!({\"success\": false, \"error\": \"Access denied\"})): left {\"error\":\"Channel access denied\",\"type\":\"Forbidden\"}.",
+    "note": "Case 1. At HEAD the owner (not in the group) gets 403 \"Access denied\" on both /images and /fonts and no wbi-/wbf- file appears. The member twin gets 200 and adds one file. The outsider refusal has two layers: require_participation runs right after can_access_channel, so with the first check gone the status stays 403 and only the body changes. That is why the test pins the exact body. The two-layer design is not a hole."
+   },
+   {
+    "id": "whiteboard#1-serve",
+    "outcome": "fixed",
+    "test": "tests/whiteboard_policy_security_contract.rs::non_participant_cannot_fetch_a_boards_file",
+    "failed_before_fix": "With the can_access_channel check in serve_whiteboard_file (whiteboard.rs:755-760) removed, it failed at assert_eq!(status, StatusCode::FORBIDDEN): left 200, right 403.",
+    "note": "Case 2. Covers both an image and a font id. The owner's GET returns 403 with body \"Access denied\". The member twin gets 200 with the uploaded bytes."
+   },
+   {
+    "id": "whiteboard#1-cross-board",
+    "outcome": "fixed",
+    "test": "tests/whiteboard_policy_security_contract.rs::a_board_file_cannot_be_fetched_through_another_boards_path",
+    "failed_before_fix": "With the is_whiteboard_file_id_for_board / is_whiteboard_font_file_id_for_board prefix check (whiteboard.rs:736-743) removed, it failed at assert_eq!(status, StatusCode::FORBIDDEN): left 200, right 403.",
+    "note": "Case 3. member2 belongs to both the group and a Text room. Fetching the group's file through the Text room's path returns 403. The same file through the group's path returns 200 with the bytes."
+   }
+  ],
+  "commit": "3c75f27",
+  "files_changed": [
+   "/home/user/wabi/core/crates/wabi-server/tests/whiteboard_policy_security_contract.rs"
+  ],
+  "tests_run": "CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons --test whiteboard_policy_security_contract: 13 passed, 0 failed. Three removal proofs, each with production restored afterwards: (1) upload access checks removed: 1 failed, 1 passed (filter non_participant). (2) serve access check removed: 1 failed, 2 passed. (3) board-prefix check removed: 1 failed, 2 passed. git diff -- core/crates/wabi-server/src was empty before the commit.",
+  "client_impact": "none found. These refusals already existed, so this task adds none. frontend/src/lib/whiteboard/imageImports.ts and fontAssets.ts throw the server's `error` text, or \"Upload failed (status)\", so a 403 reaches the user as a refusal. The TUI has no whiteboard upload or file-fetch path.",
+  "notes": "Test-only change: three new tests and three small helpers (upload_whiteboard_file, fetch_whiteboard_file, group_without_owner) added next to guest_cannot_publish_whiteboard_image_or_font. No existing test was changed. There was no earlier commit or uncommitted draft for this task, and no existing test already covered these refusals: resource_ownership_contract.rs only covers the document and font-list reads. The group is created with the file's unique_channel fixture (GroupDm) rather than wdb.create_group. Production code is unchanged, so no docs were edited. Pushed 126caf0..3c75f27 to origin claude/bold-pasteur-gfch5s. The commit trailers come from the session instructions (Claude Opus 5.5), which take precedence over the task text."
+ },
+ "fix6:tests-workspace-acl-and-presentations": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "workspace#1 (sharing)",
+    "outcome": "fixed",
+    "test": "tests/workspace_contract.rs::editor_grantee_cannot_change_sharing",
+    "failed_before_fix": "With `if artifact.owner_user_id!=auth.user_id as u64{return Err(missing());}` removed from set_access (workspace.rs): assertion `left: 200 right: 404` at workspace_contract.rs:1021",
+    "note": "The check was already in place at HEAD, so this commit only adds a test. An editor grantee asks to widen sharing (grants itself plus an outsider as editors, with the current expectedRevision) and gets 404. The stored artifact row is byte-identical afterwards, the owner's list still shows accessRevision 2 with only the grantee's grant, and the outsider still lists nothing. Allowed twin: the owner sends the same request, gets 200, and accessRevision becomes 3."
+   },
+   {
+    "id": "workspace#1 (protected ranges)",
+    "outcome": "fixed",
+    "test": "tests/workspace_contract.rs::editor_grantee_cannot_change_protected_ranges",
+    "failed_before_fix": "With the owner check removed from set_protection (workspace.rs:429-431): assertion `left: 400 right: 404` at workspace_contract.rs:1063",
+    "note": "The check was already in place at HEAD; this adds a test only. The editor grantee's POST to /protection returns 404 and the artifact row does not change. Allowed twin: the owner's same request, with the sheets capability on, returns 400 \"Only spreadsheets have protected cell ranges\". That shows the owner got past the owner check."
+   },
+   {
+    "id": "workspace-present-conversion-notes#3 (outsider read)",
+    "outcome": "not-reproduced",
+    "test": "tests/workspace_contract.rs::presentation_owner_removed_from_channel_cannot_read_new_questions",
+    "failed_before_fix": "I checked the existing test rather than writing a new one. With `role(state, &artifact, user).await.ok_or_else(missing)?;` removed from allowed() (workspace_present.rs), that existing test fails at workspace_contract.rs:707 with `left: 200 right: 404`.",
+    "note": "The existing test already covers this case: an account with no role on the deck reads a presentation that has no channel and gets 404, and the owner's read returns 200. Removing the production check makes it fail, so I did not add a second test."
+   },
+   {
+    "id": "workspace-present-conversion-notes#3 (slide control)",
+    "outcome": "fixed",
+    "test": "tests/workspace_contract.rs::viewer_cannot_control_slides",
+    "failed_before_fix": "With the `if auth.user_id as u64 != session.controller && !may_end && !owner_recovery { return Err(Forbidden(\"Only the current presenter can control slides\")) }` block removed from control (workspace_present.rs): assertion `left: 200 right: 403` at workspace_contract.rs:1163",
+    "note": "staff_peer_actions_contract already refuses an admin trying to end someone else's presentation through this same block, but that case depends on rank. This new test covers a plain member who holds a viewer grant and sends a \"slide\" action. It gets 403 with the exact error text, the stored session does not change, and the presenter's read shows the same sequence and slideId. Allowed twin: the presenter's same control returns 200 and the sequence advances."
+   },
+   {
+    "id": "workspace-present-conversion-notes#3 (guest start)",
+    "outcome": "fixed",
+    "test": "tests/workspace_contract.rs::guest_cannot_start_a_presentation",
+    "failed_before_fix": "With `auth.is_guest ||` removed from admit() (workspace.rs:151): assertion `left: 200 right: 403` at workspace_contract.rs:1208",
+    "note": "The guest token belongs to the deck owner's own registered account (claim is_guest=true), so the only difference from the allowed start is the guest flag. admit_mutation does not refuse it earlier: the refusal comes from admit at :151, with 403 \"A registered account is required to share work\", and no session record is stored. Allowed twin: the same account's registered token starts the same session id and gets 200. File conversion runs through the same admit check, but this task's cases did not include a separate conversion test, so none was added."
+   }
+  ],
+  "commit": "99d2965",
+  "files_changed": [
+   "/home/user/wabi/core/crates/wabi-server/tests/workspace_contract.rs"
+  ],
+  "tests_run": "CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons --test workspace_contract. Run 1, after adding the tests: 14 passed, 0 failed. Run 2, with the five production checks removed together: 6 failed, 8 passed. The 6 failures were the 4 new tests, presentation_owner_removed_from_channel_cannot_read_new_questions (the case-3 assertion) and admins_end_only_presentations_of_lower_rank (because the presenter block was removed). Run 3, after restoring with git checkout: 14 passed, 0 failed. `git diff -- core/crates/wabi-server/src` is empty.",
+  "client_impact": "None found. None of these refusals is new: all of them already existed at HEAD. In the web client, frontend/src/lib/workspaces/session.ts sends these requests through request(), which raises a WorkspaceError carrying the server's status and message. For 401/403/404/409 it stops polling and shows the error instead of a connection failure. The terminal client has no workspace or presentation calls. No frontend or TUI code was changed, so bun was not run.",
+  "notes": "This was a test-only change: four new tests and three helpers (editor_shared_document, owner_meta, shared_presentation) in workspace_contract.rs. No production code changed. Before starting there were no earlier commits or uncommitted changes for this task. No docs stated the old behaviour, so none were edited. The admins-on-admins switch was left at its default (off), and no open owner question affects these cases. The commit uses the trailer lines from my session instructions (\"Claude Opus 5.5\"), not the \"Fable 5.2\" lines in the brief, as the brief allowed. Pushed to origin claude/bold-pasteur-gfch5s (3c75f27..99d2965)."
+ },
+ "fix6:tests-replica-receiver-token": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "bins#1",
+    "outcome": "fixed",
+    "test": "core/crates/wabi-server/tests/db_replica_process_contract.rs::replica_missing_assets_and_sidecar_writes_refuse_a_missing_or_wrong_token",
+    "failed_before_fix": "Removing `if !authorized(&headers, &state.token)` in missing_assets (wabi-db-replica-dev.rs:618) failed with `assertion left == right failed: missing-asset list with token None, left: 200, right: 401`. Removing it in put_sidecar (:392) failed with `sidecar write with token None, left: 204, right: 401`. Removing it in delete_sidecar (:453) failed with `sidecar delete with token None, left: 204, right: 401`. Changing authorized()'s `== 0` to `>= 0` (:226) failed with `missing-asset list with token Some(\"wrongxxx...\")`, left: 200, right: 401.",
+    "note": "This adds a test only. All three handler checks were already in place at HEAD, so production code is unchanged and `git diff -- core/crates/wabi-server/src` is empty. No existing test covered these refusals: the file only tested no-token requests on /sync/status, GET /sync/sidecars and asset PUT. The test sends GET /sync/assets/missing, PUT /sync/sidecars/conversation_notes.json (body \"forged\" with the matching sha256) and DELETE on the same path twice each: once with no token and once with a wrong x-wabi-sync-token of the same length. It expects six 401s, no \"entries\" in the refused GET body, and conversation_notes.json byte-identical after each refusal. The twin with the real token gets an entries array from the GET, 204 from the PUT (the file becomes \"forged\") and 204 from the DELETE (the file is removed). I used a minimal passive/data/wabidb tree (root_key plus writer-fenced-v1, the same setup as fenced_upload_endpoint_resumes_and_rejects_wrong_bytes) instead of a snapshot restore, because the receiver only needs --instance-dir to contain the fenced wabidb tree."
+   }
+  ],
+  "commit": "d20b1d4",
+  "files_changed": [
+   "core/crates/wabi-server/tests/db_replica_process_contract.rs"
+  ],
+  "tests_run": "I ran `CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons --test db_replica_process_contract replica_missing_assets` at HEAD: 1 passed. I ran the same command against each of 4 temporary mutations, restoring the source after each: 0 passed, 1 failed every time. After restoring, I ran the whole file with `CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons --test db_replica_process_contract`: 6 passed, 0 failed.",
+  "client_impact": "None found. The only caller of these endpoints is the server-to-server replication transport (ReqwestTransport) talking to the development receiver binary. Nothing under frontend/src or core/crates/wabi-tui calls /sync/assets/missing or /sync/sidecars. Behaviour is unchanged, so no client or doc change was needed.",
+  "notes": "The tree was clean at the start, and no commit since 26fa13b had already done this task. The commit is pushed to origin claude/bold-pasteur-gfch5s (99d2965..d20b1d4). The commit trailers follow my session instructions: Co-Authored-By: Claude Opus 5.5 and the session URL."
+ },
+ "fix6:tests-inbox-download-token": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "bins#1",
+    "outcome": "fixed",
+    "test": "tests/instance_inbox_contract.rs::encrypted_whole_instance_crosses_inbox_and_restores",
+    "failed_before_fix": "With `if !authorized(&headers, &state.token)` in download_archive (core/crates/wabi-server/src/bin/wabi-instance-inbox.rs) turned into `if false && ...`, the test panicked at instance_inbox_contract.rs:168: assertion failed: !denied.status.success()",
+    "note": "The refusal exists at HEAD: download_archive returns 401 'invalid inbox token'. The existing wrong-token case in live_checkpoint_archive_contract.rs covers send/upload only, not fetch, so I added a new step. It writes a wrong 32-char token file with mode 0600 and runs fetch with it. It expects a non-zero exit, 'HTTP 401' in stderr, and stolen.age missing or empty. The right-token fetch just before it still has to return the original bytes. Production code is unchanged."
+   }
+  ],
+  "commit": "1db43da",
+  "files_changed": [
+   "core/crates/wabi-server/tests/instance_inbox_contract.rs"
+  ],
+  "tests_run": "CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons --test instance_inbox_contract: 1 passed / 0 failed (with the check restored, run before and after the proof). With the check removed: 0 passed / 1 failed.",
+  "client_impact": "none found. This is an operator CLI binary, not used by the web or terminal client. Its fetch subcommand already turns the refusal into an error ('inbox download failed with HTTP 401 ...') and a non-zero exit, before it writes any output.",
+  "notes": "The tree was clean at the start, and no earlier commit in 26fa13b..HEAD touched the inbox. I made no changes to docs or production code: git diff -- core/crates/wabi-server/src was empty before the commit. Pushed to origin claude/bold-pasteur-gfch5s (d20b1d4..1db43da). The commit uses the trailers from my session instructions (Claude Opus 5.5), not the 'Claude Fable 5.2' line in the task text."
+ },
+ "fix6:holes-desktop-host-cors-dev-origin": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "gap-tauri-ipc-boundary#3",
+    "outcome": "fixed",
+    "test": "src-tauri/src/hosting/mod.rs::tests::release_host_cors_excludes_the_dev_origin",
+    "failed_before_fix": "panicked at src/hosting/mod.rs:750:9 on assert!(!release.contains(\"localhost:5173\"), \"{release}\"), with message tauri://localhost,http://tauri.localhost,https://tauri.localhost,http://localhost:5173 (first version of host_cors_origins returned the old literal from start_inner for both arguments)",
+    "note": "start_inner now passes host_cors_origins(cfg!(debug_assertions)). Release builds get only tauri://localhost, http://tauri.localhost and https://tauri.localhost. Debug builds still add http://localhost:5173, and the test checks that case. Nothing else in src-tauri/src sets WABI_CORS_ORIGINS. linux_media.rs has its own DEV_ORIGIN constant, but it does not touch CORS and is outside this task."
+   }
+  ],
+  "commit": "15f5852",
+  "files_changed": [
+   "src-tauri/src/hosting/mod.rs"
+  ],
+  "tests_run": "CARGO_TARGET_DIR=<scratchpad>/tauri-target CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked --manifest-path src-tauri/Cargo.toml --lib hosting::tests, before the fix: 1 passed, 1 failed (release_host_cors_excludes_the_dev_origin). The same command with --lib hosting after the fix: 35 passed, 0 failed (all hosting unit tests, including archive, bounded and lan).",
+  "client_impact": "None found. A release webview loads from tauri:// or http(s)://tauri.localhost, and both stay allowed. Debug builds served from Vite at localhost:5173 keep the dev origin. Nothing under frontend/src or wabi-tui changed.",
+  "notes": "Sandbox setup: 44 GB was free. apt-get install of libgtk-3-dev, libwebkit2gtk-4.1-dev, libsoup-3.0-dev, libjavascriptcoregtk-4.1-dev, librsvg2-dev, libayatana-appindicator3-dev and pkg-config worked on the first try. The tauri build script then refused because the externalBin sidecars binaries/tailcat-x86_64-unknown-linux-gnu and wabi-server-x86_64-unknown-linux-gnu were missing. Following .github/workflows/office-native-exports.yml, I added empty stand-in files for them, which are git-ignored. I deleted both files and the scratchpad target directory afterwards. frontend/build was already present and empty, and I did not commit it. No doc under docs/ described the old CORS value, so there was no doc to correct. The commit used my session's trailer lines (Claude Opus 5.5), which differ from the brief's. Pushed to origin claude/bold-pasteur-gfch5s (1db43da..15f5852); no force-push, amend or rebase. This was checked only by unit test, not by running a release desktop build."
+ },
+ "flake6:new-tests": {
+  "targets_run": [
+   "account_credential_contract x3",
+   "admin_role_contract x3",
+   "channel_access_contract x3",
+   "db_replica_process_contract x3",
+   "dm_encryption_contract x3",
+   "field_pilot_contract x3",
+   "first_boot_onboarding x3",
+   "game_profile_contract x3",
+   "helper_admin_auth_contract x3",
+   "helper_resource_security_contract x3",
+   "instance_inbox_contract x3",
+   "lore_capability_enforcement_contract x3",
+   "profile_appearance_contract x3",
+   "project_assistant_contract x3",
+   "project_wiki_bot_contract x3",
+   "realtime_security_contract x3",
+   "resumable_upload_contract x3",
+   "tailcat_private_access_contract x3",
+   "volunteer_boosters_contract x3",
+   "whiteboard_policy_security_contract x3",
+   "workspace_contract x3"
+  ],
+  "unstable": [],
+  "always_failing": [],
+  "timing_risks": [],
+  "notes": "I ran all 21 targets three times each, one after another, at HEAD 15f5852 with the specified command (CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons --test <name> --no-fail-fast). frontend/build already existed and was empty. git status was clean afterwards. Logs: /tmp/claude-0/s/075600926630/scratchpad/runs/<target>.<1|2|3>.log. Some older logs for other targets were already in that folder and are not part of this report.\n\nResults were the same in all three runs for every target. No test flipped. Pass counts per run: account_credential 6, admin_role 28 (1 ignored), channel_access 75 pass / 1 fail, db_replica_process 6, dm_encryption 23 (1 ignored), field_pilot 1, first_boot_onboarding 29, game_profile 5, helper_admin_auth 5, helper_resource_security 13, instance_inbox 1, lore_capability_enforcement 22, profile_appearance 6 (1 ignored), project_assistant 17 (1 ignored), project_wiki_bot 15, realtime_security 67, resumable_upload 4, tailcat_private_access 8, volunteer_boosters 4, whiteboard_policy_security 13, workspace 14.\n\nThe only failure was channel_access_contract::failed_retention_write_preserves_policy_and_rolls_back_new_channel, in all 3 runs. It panicked at channel_access_contract.rs:3321 with \"assertion left == right failed, left: 200, right: 500\". This test is on the SKILL.md sandbox-only list (it needs a non-root user), so I did not count it as a real failure.\n\nTiming review of the tests this round added (git diff 26fa13b..HEAD -- core/crates/wabi-server/tests): none of them has a tokio sleep, std sleep or yield, and none adds its own timeout. The only Duration in the added lines is a 60 s pairing-token lifetime at helper_resource_security_contract.rs (diff line ~1295), which is not a wait.\n\nThe new Socket.IO tests reuse each file's existing polling helpers: event, event_one_of, first_of, reply_of and barrier. These helpers make up to 20 long-poll GETs, each with a 3 s timeout (dm_encryption uses 5 s). Those limits are older than this round and are not under 2 s.\n\nOne weakness to know about, though it did not cause any instability. Several new \"refusal broadcasts nothing\" checks prove the absence of a broadcast only by sending a barrier round trip and then scanning the events received so far:\n- realtime_security_contract.rs: moderator_cannot_server_ban_from_a_report_but_can_time_out_a_member, non_admin_cannot_delete_a_custom_emoji, non_staff_cannot_ban_and_nothing_is_revoked_or_broadcast, non_staff_cannot_lift_a_server_ban, only_the_owner_toggles_reception, nobody_can_ban_the_server_owner\n- admin_role_contract.rs: non_admin_cannot_list_or_change_lore_roles_or_the_default_policy, ordinary_member_cannot_assign_or_remove_badges\n\nThe barrier is get-role-definitions in realtime_security, and get-role-definitions or get-badge-catalog in admin_role. If a server bug sent the broadcast from a spawned task after the barrier reply, these checks would still pass. That makes them false negatives, not flaky failures.\n\nThe \"first event seen\" ordering checks are sound, because the refused request is fully handled before the allowed one is sent. They are in channel_access_contract.rs: ordinary_member_cannot_pin_a_message and outsider_typing_is_refused_and_never_broadcast.\n\ndb_replica_process_contract::replica_missing_assets_and_sidecar_writes_refuse_a_missing_or_wrong_token sets process-wide env vars (WABI_SYNC_TOKEN, WABIDB_EXPERIMENTAL_REPLICATION), as the older tests in that file already do. It was stable in all 3 runs."
+ },
+ "suite6:after-round": {
+  "passed": 1410,
+  "failed": 13,
+  "ignored": 12,
+  "failing_tests": [
+   "anchor::tests::anchor_serves_embedded_immutable_assets_locally_and_forwards_missing_versions (--lib)",
+   "app_router::embedded_immutable_tests::only_exact_public_immutable_paths_are_local (--lib)",
+   "listener::tests::explicit_ipv6_loopback_is_preserved (--lib)",
+   "rate_limit::tests::cold_boot_assets_do_not_exhaust_the_unmatched_allowance_but_missing_versions_do (--lib)",
+   "boot_brand_injection::injects_brand_into_index_and_deep_links",
+   "boot_brand_injection::brand_json_cannot_break_out_of_script",
+   "boot_brand_injection::recomposes_when_policy_changes",
+   "boot_brand_injection::publication_with_unchanged_mtime_cannot_pin_stale_branding",
+   "boot_brand_injection::rejects_non_hex_accent",
+   "boot_brand_injection::stock_server_serves_untouched_shell",
+   "channel_access_contract::failed_retention_write_preserves_policy_and_rolls_back_new_channel",
+   "channel_access_contract::racing_answer_and_cancel_never_leave_a_signalling_link",
+   "recovery_peer_operator_contract::allocated_cleanup_failure_closes_admission_and_restart_refuses_remnants"
+  ],
+  "new_failures": [
+   {
+    "test": "channel_access_contract::racing_answer_and_cancel_never_leave_a_signalling_link",
+    "panic": "panicked at core/crates/wabi-server/tests/channel_access_contract.rs:2115:10: socket transport timed out: Elapsed(()) (the 3-second tokio::time::timeout in the SocketClient::transport test helper, hit during SocketClient::connect)",
+    "likely_commit": "None of the last 15 commits (6d6c6d2..9cdb2de) touch this test or the call signalling path; this looks like a timing flake under full-suite load, not a regression. Re-run 3 times on its own it passed every time (about 5.4s each), and the whole channel_access_contract target re-run passed it too (75 passed, only the sandbox-only retention test failed). The test was added in f5266af; the nearest test-file commit in the recent window is f932fba (guest DM id), which does not touch this test."
+   }
+  ],
+  "notes": "I changed no source and made no commit. The full log is at /tmp/claude-0/s/075600926630/scratchpad/after-fixes-tests.log. The run was `cargo test --locked -p wabi-server --features addons --no-fail-fast`, from 6d6c6d2 on claude/bold-pasteur-gfch5s.\n\nFour targets failed: --lib, boot_brand_injection, channel_access_contract and recovery_peer_operator_contract. Unit-test failures showed up only under --lib this time, not twice.\n\nTwelve of the 13 failures are on the sandbox-only list in .agents/skills/wabi-run-tests/SKILL.md:\n- Nine need a real frontend build: the anchor, app_router and rate_limit cold-boot unit tests, plus the 6 boot_brand_injection tests.\n- One needs IPv6: listener::tests::explicit_ipv6_loopback_is_preserved.\n- Two need a non-root user: failed_retention_write_preserves_policy_and_rolls_back_new_channel and allocated_cleanup_failure_closes_admission_and_restart_refuses_remnants.\n\nThe one failure not on that list is channel_access_contract::racing_answer_and_cancel_never_leave_a_signalling_link. It hit the 3-second socket transport timeout in the test helper. On its own it passed 3 out of 3 times, and when the whole channel_access_contract target was re-run it passed again (75 passed, 1 failed, the failure being the sandbox-only retention test). So it is very likely a timing flake under load, not a regression, though it has not been proven non-flaky.\n\nThe pass count (1410) is higher than the 1151 baseline, which fits the new regression tests the recent fix commits added. The 12 ignored include the mdns doc-test."
+ }
+}
