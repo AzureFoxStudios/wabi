@@ -4,7 +4,7 @@
 
 **Branch:** `claude/bold-pasteur-gfch5s`, cut from main `827ba24`.
 
-**Status:** in progress. This page is the working plan; results go in `docs/audits/` when they exist. Nothing here is deployed.
+**Status:** audit work finished on the branch; waiting for the owner's answers, real-device checks and a merge decision. This page is the working plan and running record. The results are in the report, [`docs/audits/2026-12-authorization-adjudication.md`](../audits/2026-12-authorization-adjudication.md). Nothing here is merged or deployed.
 
 ## Goal
 
@@ -58,54 +58,58 @@ The rounds are unchanged in purpose and reordered by value per agent:
 
 One workflow runs at a time, two agents at most, so a limit can cut off two agents and no more. Finished agents are cached; a cut-off round resumes from its journal.
 
-### Which model does what
+### How the agent work was split
 
-The owner's Fable allowance will run out before the Opus one (stated 2026-12-08), so the agent work moved to Opus:
+The owner's allowance for the first model would run out before the allowance for a second one (stated 2026-12-08), so most agent work moved to the second model. The first three lead-verification groups finished before the change. The remaining eight groups, the adjudication of the 59 remaining units and the verification of their findings, the fix agents and the default-deny fence ran on the second model. Checkpoint commits of evidence ran on a small model. Orchestration between rounds, including the choice of which verified findings to fix, stayed on the first model and was kept to as few turns as possible.
 
-| Work | Model |
-|---|---|
-| Lead verification: first three groups | Fable (finished before the change) |
-| Lead verification: remaining eight groups | Opus |
-| Adjudicating the 59 remaining units, and verifying their findings | Opus |
-| Fix agents and the default-deny fence | Opus |
-| Checkpoint commits of evidence | Haiku |
-| Orchestration between rounds; choosing which verified findings to fix | Fable, kept to as few turns as possible |
-
-The adjudication workflow checkpoints itself: every six units a small agent rebuilds `docs/audits/evidence/2026-12-authz/results/` from the journals, commits and pushes. It therefore keeps making durable progress with no Fable turn at all. Because it only reads, it runs alongside the lead verification and, later, the fix round; that is the one exception to "one workflow at a time".
+The adjudication workflow checkpoints itself: every six units a small agent rebuilds `docs/audits/evidence/2026-12-authz/results/` from the journals, commits and pushes. It therefore keeps making durable progress with no orchestration turn at all. Because it only reads, it runs alongside the lead verification and, later, the fix round; that is the one exception to "one workflow at a time".
 
 ## Progress
 
-Updated 2026-12-09 04:10 UTC. A usage window has paid for roughly 8 million agent tokens (about 50 Opus agents); finished agents are kept and cut-off ones are re-run from the journal.
+Updated 2026-12-09 21:20 UTC. The report is [`docs/audits/2026-12-authorization-adjudication.md`](../audits/2026-12-authorization-adjudication.md), with a [per-entry-point appendix](../audits/2026-12-authorization-adjudication-rows.md); its figures are the ones used here. The branch head is `223fe53`, 214 commits after cutting from main, including the report. Everything below is on the branch: not merged, not deployed. AI agents did the work and AI second readers checked it; no human security reviewer has checked any of it.
 
 | Step | State |
 |---|---|
-| Guard model | Done. `docs/audits/evidence/2026-12-authz/guard-model-primer.md`. Written before the fixes below, so the code wins where they differ. |
+| Guard model | Done. `docs/audits/evidence/2026-12-authz/guard-model-primer.md`. Written before the fixes, so the code wins where they differ. |
 | Leads | Done. 27 checked: 19 real, 2 real but deliberate, 6 not real. `results/leads.json` |
-| Units | Done. All 60 adjudicated, 528 entry points: 426 sufficient, 43 public by design, 25 insufficient, 25 not in a production build, 9 uncertain. The 9 uncertain ones were settled later: 3 sufficient, 6 waiting on an owner decision (`results/uncertain.json`). `results/rows.json` |
-| Sweeps | Done. 14 whole-server lenses on the fixed code, two rounds each at most: 27 vulnerabilities, 20 of them new, all 20 confirmed by a second reader. |
-| Fixes | 40 commits, each with a regression test that failed first: 10 from the leads, 2 for the fence, 10 from the unit findings, 7 owner-approved changes and 11 from the sweeps. |
-| Fence | `tests/authz_default_deny_contract.rs` probes all 377 routes in `docs/audits/authz-routes.json` with no credential and passes. Four routes that answer anonymously wait for the owner in its `OPEN_PENDING_OWNER_DECISION` list (`GET /addons`, `/addons/{id}`, `/blobs/{hash}`, `/blobs/{hash}/meta`). |
-| Independent review | Done. 21 reviewers read the 40 fix commits without the fixers' reasoning and reported 56 problems; a second reader confirmed 54. Among them: one high-severity lock-order bug a fix introduced (voice relink could hang the server, repaired in `32b75fc`) and a missing `.await` that meant game moves never reached other players (`2dfe9f9`). `results/review.json` |
-| Repairs | Done. 26 repair tasks: 22 fixed, 2 partly fixed, 2 changed nothing because they needed an owner decision. The rank rule below has since settled the two rank items among those. Every touched test target also ran three times in a row with no test changing result. |
-| Notes | Done. The 186 hardening and design notes are sorted against the fixed code: 31 already fixed, 41 duplicates, 43 owner questions, 33 backlog, 29 missing refusal tests, 1 inaccurate, 8 escalated. All 8 escalated notes are confirmed real (1 medium, 7 low) and are not fixed yet. |
-| Extra hunts | Done. A critic named six areas the earlier passes had not covered; the hunts there gave 23 findings. All 5 classed as vulnerabilities are confirmed (1 medium: registration accepts a handle without checking it is unique; 4 low) and are not fixed yet. The other 18 notes are being sorted by the planner. |
-| Full suite | After the repairs: 1237 passed, 13 failed. Twelve are the sandbox-only failures in `.agents/skills/wabi-run-tests/SKILL.md`. The thirteenth is real and open: `dm_encryption_contract::bots_post_in_a_new_room_only_after_every_human_member_chose_server_readable` sets a stored unprompted exception for a bot in a group to isolate the consent rule, and `d5b8a3c` made such an exception count for nothing in a DM or group. Its set-up has to meet the trigger rule the ordinary way; it is the first task of the next fix round. |
-| Rank rule | Decided by the owner 2026-12-09 (below). A read-only round is mapping every staff power against it and planning the fixes. |
-| Still to do | One fix round, one task at a time: the failing test above, the rank-rule fixes, the 13 confirmed holes that are still open, and the missing refusal tests. Then an independent review of those commits, the full suite, the report and the final review. |
+| Units | Done. All 60 adjudicated, 528 entry points: 426 sufficient, 43 public by design, 25 insufficient, 25 not in a production build, 9 uncertain. Of the 25 insufficient, 24 are fixed on the branch and 1 is partly fixed (who may break a Lore lock, owner question 34). Of the 9 uncertain, 3 were later judged sufficient and 6 wait for the owner. `results/rows.json`, `results/uncertain.json` |
+| Sweeps | Done. 14 whole-server sweeps gave 100 findings: 27 vulnerabilities, 20 of them new, all 20 confirmed by a second reader. |
+| First fixes | Done. 40 tasks: 39 fixes plus the fence. 35 fixed, 4 partly fixed. Each fix began with a regression test meant to fail on the old code. |
+| Fence | Done. `tests/authz_default_deny_contract.rs` probes the 377 production API routes in `docs/audits/authz-routes.json` with no credential and passes. Four routes that answer anonymously wait for the owner (`GET /addons`, `/addons/{id}`, `/blobs/{hash}`, `/blobs/{hash}/meta`). It does not try a signed-in account that should be refused, and does not cover Socket.IO or `/ws`. |
+| First review and repairs | Done. Reviewers reported 56 problems in the 40 fix commits; a second reader confirmed 54. 26 repair tasks: 22 fixed, 2 partly fixed, 2 changed nothing because they needed an owner decision. |
+| Notes | Done. 186 hardening and design notes sorted: 43 owner questions, 41 duplicates, 33 backlog, 31 already fixed, 29 missing refusal tests, 8 escalated to real holes, 1 inaccurate. |
+| Extra hunts | Done. Six areas the earlier passes missed gave 23 findings. All 5 vulnerabilities were confirmed. The other 18 were never second-read and stay "unverified". |
+| Rank rule | Done on the branch. A map made 136 entries for staff powers; 84 broke the rule and 78 of those were changed. The round ran 32 tasks: 31 fixed, 1 blocked because the sandbox cannot build the desktop shell (a later task did it). Any admin can still delete a whole community channel; that was not fixed. |
+| Admins-on-admins switch | Built on the branch in 6 tasks: 5 fixed, 1 partly fixed. Off by default; only the owner can change it. Its warning text changed after the owner approved the wording. |
+| Missing refusal tests | Done. 24 tasks: 22 added tests for refusals that already worked, 1 found a case that is not refused (owner question 46), 1 closed a remaining hole. |
+| Reviews, all four rounds | Done. 145 problems reported; 129 confirmed, 13 not a problem, 3 never second-read. 3 confirmed problems were high, all in the fixes themselves. 74 repair tasks: 68 fixed, 4 partly fixed, 2 changed nothing. |
+| Findings overall | 259 findings: 56 confirmed, 18 unverified. `results/findings.json` |
+| Repeat-run checks | Four checks, new tests run three times each. One found a flaky test; its connection helper was fixed in `5b92f54`. |
+| Full server suite | Six runs, each once, in the sandbox: 1182 passed / 13 failed after the first fixes; 1208 / 12 after the second set; 1237 / 13 after the first review (the extra failure was a test set-up, changed in `e56c2ed`); 1326 / 12 after the rank rule; 1355 / 12 after the switch; 1410 / 13 after the missing refusal tests. Twelve failures each time are the sandbox-only list in `.agents/skills/wabi-run-tests/SKILL.md`. The thirteenth in the last run, `racing_answer_and_cancel_never_leave_a_signalling_link`, timed out once and passed four re-runs; a possible real connect-time cause is suggested but not recorded or verified. |
+| Owner questions | Prepared, not answered. 45 questions with a recommended answer (a) each, plus question 46 found at the end. A build plan for (a) of questions 1 to 45 was checked against the code. Nothing in it is approved or built. `results/owner-questions.json`, `results/owner-answers-plan.json` |
+| Report | Done. Its figures were checked against the evidence files and the code at the branch head (`223fe53`). |
+| Status docs | Updated: backlog item B-13 (partly done, not met) and new items B-20 to B-26 in `docs/audits/2026-11-hardening-backlog.md`, the audit entry in `docs/PROJECT_STATUS.md`, `docs/audits/evidence/README.md`. |
+| Final review of the whole branch | Not done. The plan's last step, an independent review of the whole diff, has not run. |
+| GitHub CI | Never run on the branch. The branch also fails its own private-details check, because `results/fix-results.json` quotes private-range example addresses; 2 tests in `scripts/tests` fail with it. |
+| Still to do | 1. The owner answers the open questions. 2. The real-browser and real-device checks in the report's "Before any deploy". 3. CI on the branch and a clean private-details check. 4. A human security review. 5. Then a decision about merging. |
 
-Left for the owner by the fix and repair rounds, beyond the tables below:
+Left for the owner, from the report's [still-open section](../audits/2026-12-authorization-adjudication.md#what-is-still-open-and-what-this-audit-does-not-show):
 
-- Push subscriptions outlive a password reset, token revocation and a server ban (`push-messages#2`). Closing it touches the stored push records and needs real push delivery to validate.
-- A member who adds someone else's chat attachment to an album cannot take it back out (`albums-incidents#1`). The repair needs a new stored field saying who added the item, which is a persisted-record change (`AGENTS.md` rule 5).
-- The loopback check on the operator screen is void behind a same-host proxy that adds no forwarding header (`operator#1`). The server cannot tell such a proxy from a local caller without configuration the operator has to supply.
-- Smaller follow-ups each fix and repair agent reported are kept in the workflow journals and go into the report.
-- Before any deploy, on real devices and a real browser: a two-device call, the admin password reset screen, dragging channels that have breakouts, and `workspace-browser-smoke.mjs` against a release binary.
+- 45 open questions plus question 46, each with a recommended answer (a). One line answers them, for example "all a except 7b".
+- Six first-pass holes are open with no fix, among them the bundled TURN relay reaching private addresses (`execution-proxy#5`) and phone notifications that outlive a ban, a password reset or "sign out everywhere" (`push-messages#2`). Four more are partly fixed, and 4 more holes from later rounds are not fully fixed.
+- Any admin can still delete a whole community channel, including the owner's. This breaks the rank rule and was not fixed.
+- Four routes still answer callers who are not signed in: the add-on list, one add-on's details, and file download and file details by hash (owner questions 38 and 39).
+- A member who adds someone else's chat picture to an album cannot take it out again; recording who added an item is a stored-record change (owner question 31, `AGENTS.md` rule 5).
+- Open choices beyond the numbered questions, such as which admin actions should need a password re-check.
+- The switch's changed warning text needs the owner's approval, and its Spanish and Thai text needs a native speaker.
+- Before any deploy, on real devices and a real browser: a two-device call, the admin password reset screen, the terminal admin reset, dragging channels that have breakouts, `workspace-browser-smoke.mjs` against a release build, the switch screens, and a desktop release build. None has been done.
+- 18 findings and 3 review problems were never second-read; they are not verified, not wrong.
 
 The fix chain decides by itself which verified findings it may fix. A finding goes to the owner, unfixed, when its fix would change a persisted record, change behaviour a doc or test describes as intended, need a real device or browser to validate, or need more than a small client change.
 
 ## Owner decisions
 
-Asked and answered 2026-12-08. These were reported as "owner decides" because each changes product behaviour; the owner chose to change all of them. They are fixed in their own round after the current fix chain, under the same rules (failing test first, one at a time).
+Asked and answered 2026-12-08. These were reported as "owner decides" because each changes product behaviour; the owner chose to change all of them. They are fixed in their own round after the current fix chain, under the same rules (failing test first, one at a time). All seven are now fixed on the branch.
 
 | Item | Decision |
 |---|---|
@@ -117,7 +121,7 @@ Asked and answered 2026-12-08. These were reported as "owner decides" because ea
 | Everyone receives the roster of role-restricted voice rooms (L04) | Send a restricted room's roster only to accounts that can access the room. Ordinary rooms are unchanged. |
 | Voice mute, deafen and kick do not compare rank (`sio-voice-channels#2`, `sio-voice-moderation-breakout#2`) | Refuse them against a target of equal or higher rank. |
 
-Not asked, left unchanged and reported: whether guests may ring members at all; anonymous blob download by hash; peer-to-peer file offers with no relationship check; the public add-on list (F-08); LAN discovery for guests and bots; moderators deleting messages of higher-ranked authors; upload init without a channel (L14); the LAN candidate filter (L20).
+Not asked, left unchanged and reported: whether guests may ring members at all; anonymous blob download by hash; peer-to-peer file offers with no relationship check; the public add-on list (F-08); LAN discovery for guests and bots; moderators deleting messages of higher-ranked authors (later settled by the rank rule and fixed on the branch in `cb1475b`); upload init without a channel (L14); the LAN candidate filter (L20).
 
 ### Rank rule (owner, 2026-12-09)
 
