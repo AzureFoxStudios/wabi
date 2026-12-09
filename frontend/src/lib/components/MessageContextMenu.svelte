@@ -47,13 +47,12 @@
 		if (!$currentUser) return [];
 		const ids: string[] = [];
 		if ($currentUser.id) ids.push($currentUser.id);
-		if ($currentUser.dbUserId) ids.push(`user-${$currentUser.dbUserId}`);
+		if ($currentUser.dbUserId) ids.push(`user-${$currentUser.dbUserId}`, String($currentUser.dbUserId));
 		return ids;
 	}
 
 	$: isOwnMessageByIdentity = (() => {
 		if (!$currentUser) return false;
-		if (message.user === $currentUser.username) return true;
 		return getCurrentIdentityIds().includes(message.userId);
 	})();
 	$: canEditMessage = canManageOwnMessage ?? isOwnMessageByIdentity;
