@@ -3948,3 +3948,150 @@ async fn bot_member_cannot_change_conversation_retention() {
         Some("forever"),
     );
 }
+
+// The first of `names` a socket receives, so a request that should be refused
+// fails on the success event it got rather than on a poll timeout.
+async fn first_of(client: &mut SocketClient, names: &[&str]) -> (String, Value) {
+    for _ in 0..20 {
+        if let Some(index) = client.events.iter().position(|e| names.iter().any(|n| e[0] == *n)) {
+            let event = client.events.remove(index);
+            return (event[0].as_str().unwrap().to_string(), event[1].clone());
+        }
+        let batch = SocketClient::transport(&client.app, Method::GET, &client.path(), String::new()).await;
+        for packet in batch.split('\u{1e}') {
+            if let Some(payload) = packet.strip_prefix("42") {
+                client.events.push(serde_json::from_str(payload).unwrap());
+            } else if packet == "2" {
+                SocketClient::transport(&client.app, Method::POST, &client.path(), "3".into()).await;
+            }
+        }
+    }
+    panic!("none of {names:?}");
+}
+
+async fn ranked_text_room(state: &AppState) -> (String, [u64; 6]) {
+    let mut ids = Vec::new();
+    for name in ["owner", "admin-a", "admin-b", "mod-m", "mod-n", "member-u"] {
+        ids.push(state.wdb.create_user(name, None, "registered-test-hash").await.unwrap());
+    }
+    state.wdb.claim_owner(ids[0]).await.unwrap();
+    *state.owner_user_id.write().await = Some(ids[0] as i64);
+    for (id, role) in [(ids[1], "Admin"), (ids[2], "Admin"), (ids[3], "Moderator"), (ids[4], "Moderator")] {
+        state.wdb.ingest_event("rbac", "assign_role", &json!({"userId": id,
+            "workspaceId": "default-workspace", "role": role, "assignedBy": ids[0]})).await.unwrap();
+    }
+    let room = channel(state, ids[0], ChannelKind::Text).await;
+    for id in &ids[1..] {
+        state.wdb.add_channel_member(&room, *id, MemberRole::Member).await.unwrap();
+    }
+    (room, [ids[0], ids[1], ids[2], ids[3], ids[4], ids[5]])
+}
+
+#[tokio::test]
+async fn moderation_delete_reaches_only_authors_of_lower_rank() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (room, [owner, admin_a, admin_b, mod_m, mod_n, member_u]) = ranked_text_room(&state).await;
+    assert!(state.has_role(mod_m as i64, "Moderator").await && !state.is_admin(mod_m as i64).await);
+    assert!(state.is_admin(admin_a as i64).await && !state.is_owner(admin_a as i64).await);
+    let app = create_api_router(state.clone())
+        .with_state(state.clone())
+        .layer(wabi_server::socketio::create_socket_layer(state.clone()));
+    let mut post = |author: u64, text: &'static str| {
+        let state = state.clone();
+        let room = room.clone();
+        async move { state.wdb.send_message(&room, author, text, false, &[]).await.unwrap() }
+    };
+    let by_owner = post(owner, "owner").await;
+    let by_a = post(admin_a, "admin a").await;
+    let by_b = post(admin_b, "admin b").await;
+    let by_m = post(mod_m, "mod m").await;
+    let by_n = post(mod_n, "mod n").await;
+    let by_u = post(member_u, "member u").await;
+    let by_u_own = post(member_u, "member u own").await;
+
+    let mut observer = SocketClient::connect(&app, &jwt(&state, member_u)).await;
+    observer.emit("join-channel", json!(room)).await;
+    observer.event("channel-messages").await;
+    let mut clients = std::collections::HashMap::new();
+    for actor in [owner, admin_a, mod_m] {
+        clients.insert(actor, SocketClient::connect(&app, &jwt(&state, actor)).await);
+    }
+
+    let present = |id: String| {
+        let state = state.clone();
+        async move {
+            let message = state.wdb.get_message_typed(&id).await.unwrap().unwrap();
+            !message.is_deleted
+        }
+    };
+    for (actor, message) in [(mod_m, &by_owner), (mod_m, &by_a), (mod_m, &by_n), (admin_a, &by_owner), (admin_a, &by_b)] {
+        let client = clients.get_mut(&actor).unwrap();
+        client.emit("delete-message", json!({"channelId": room, "messageId": message})).await;
+        let (name, error) = first_of(client, &["delete-error", "message-deleted"]).await;
+        assert_eq!(name, "delete-error", "{actor} deleted {message}: {error}");
+        assert_eq!(error["messageId"], json!(message));
+        assert_eq!(error["code"], "rank", "{actor} deleting {message}: {error}");
+        assert!(present(message.clone()).await, "{actor} must not delete {message}");
+    }
+
+    async fn deleted(client: &mut SocketClient, room: &str, message: &str) {
+        client.emit("delete-message", json!({"channelId": room, "messageId": message})).await;
+        loop {
+            if client.event("message-deleted").await["messageId"] == json!(message) {
+                return;
+            }
+        }
+    }
+    deleted(clients.get_mut(&mod_m).unwrap(), &room, &by_u).await;
+    deleted(clients.get_mut(&admin_a).unwrap(), &room, &by_m).await;
+    deleted(clients.get_mut(&owner).unwrap(), &room, &by_a).await;
+    for message in [&by_u, &by_m, &by_a] {
+        assert!(!present(message.clone()).await, "{message} should be deleted");
+    }
+    for message in [&by_owner, &by_b, &by_n] {
+        assert!(present(message.clone()).await);
+    }
+    // The author's own delete is the last broadcast; every refused delete
+    // came earlier on the same room, so none of them may have reached it.
+    deleted(&mut observer, &room, &by_u_own).await;
+    let broadcast: Vec<Value> = observer.events.iter().filter(|e| e[0] == "message-deleted").map(|e| e[1]["messageId"].clone()).collect();
+    for message in [&by_owner, &by_b, &by_n] {
+        assert!(!broadcast.contains(&json!(message)), "refused delete of {message} was broadcast");
+    }
+}
+
+#[tokio::test]
+async fn only_the_owner_clears_a_channel() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (room, [owner, admin_a, _, _, _, member_u]) = ranked_text_room(&state).await;
+    let first = state.wdb.send_message(&room, owner, "owner history", false, &[]).await.unwrap();
+    let second = state.wdb.send_message(&room, owner, "more owner history", false, &[]).await.unwrap();
+    let app = create_api_router(state.clone())
+        .with_state(state.clone())
+        .layer(wabi_server::socketio::create_socket_layer(state.clone()));
+    let mut observer = SocketClient::connect(&app, &jwt(&state, member_u)).await;
+    observer.emit("join-channel", json!(room)).await;
+    observer.event("channel-messages").await;
+    let mut admin = SocketClient::connect(&app, &jwt(&state, admin_a)).await;
+    let mut owner_client = SocketClient::connect(&app, &jwt(&state, owner)).await;
+
+    admin.emit("clear-channel-messages", json!({"channelId": room})).await;
+    let (name, error) = first_of(&mut admin, &["clear-channel-error", "channel-messages-cleared"]).await;
+    assert_eq!(name, "clear-channel-error", "a non-owner admin cleared the channel: {error}");
+    assert_eq!(error["channelId"], json!(room));
+    assert!(error["error"].as_str().unwrap().contains("owner"), "{error}");
+    assert_eq!(state.wdb.list_messages_typed(&room, 100).await.unwrap().len(), 2);
+
+    // A later broadcast on the same room marks that nothing came before it.
+    owner_client.emit("delete-message", json!({"channelId": room, "messageId": second})).await;
+    owner_client.event("message-deleted").await;
+    loop {
+        if observer.event("message-deleted").await["messageId"] == json!(second) {
+            break;
+        }
+    }
+    assert!(observer.events.iter().all(|e| e[0] != "channel-messages-cleared"));
+    assert!(!state.wdb.get_message_typed(&first).await.unwrap().unwrap().is_deleted);
+}

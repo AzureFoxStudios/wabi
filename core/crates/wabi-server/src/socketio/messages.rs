@@ -517,6 +517,29 @@ async fn on_delete_message(socket: SocketRef, cmd: Value, state: SioState, io: S
             }
         }
         if !allowed { let _ = socket.emit("delete-error", &json!({"messageId": message_id, "error": "Not allowed to delete this message"})); return; }
+    } else {
+        // Staff delete another account's message only when they strictly
+        // outrank its author. An author that cannot be resolved is left to
+        // the owner.
+        let mut author: Option<i64> = None;
+        {
+            let session = state.app.session_messages.read().await;
+            if let Some(m) = session.get(&channel_id).and_then(|msgs| msgs.iter().find(|m| m.get("id").and_then(|v| v.as_str()) == Some(message_id.as_str()))) {
+                let author_uid = m.get("userId").and_then(|v| v.as_str()).unwrap_or("");
+                author = author_uid.strip_prefix("user-").unwrap_or(author_uid).parse::<i64>().ok();
+            }
+        }
+        if author.is_none() {
+            if let Ok(Some(m)) = state.app.wdb.get_message_typed(&message_id).await { author = Some(m.author_user_id as i64); }
+        }
+        let allowed = match author {
+            Some(author) => author == user_id || state.app.outranks(user_id, author).await,
+            None => state.app.is_owner(user_id).await,
+        };
+        if !allowed {
+            let _ = socket.emit("delete-error", &json!({"messageId": message_id, "code": "rank", "error": "You can only delete messages of members of lower rank"}));
+            return;
+        }
     }
     // Live messages are session-only and use the reserved live_ ID prefix.
     // Durable messages must commit their tombstone before any visible removal
@@ -553,8 +576,10 @@ async fn on_clear_channel_messages(socket: SocketRef, cmd: Value, state: SioStat
     }
     let user_id = identity.user_id;
     if user_id <= 0 { let _ = socket.emit("clear-channel-error", &json!({ "channelId": channel_id, "error": "You must be signed in to clear messages" })); return; }
-    if !(state.app.is_owner(user_id).await || state.app.is_admin(user_id).await) {
-        let _ = socket.emit("clear-channel-error", &json!({ "channelId": channel_id, "error": "Only the server owner or an admin can clear messages" }));
+    // Clearing reaches every author at once, the owner included, so it is the
+    // owner's alone.
+    if !state.app.is_owner(user_id).await {
+        let _ = socket.emit("clear-channel-error", &json!({ "channelId": channel_id, "error": "Only the server owner can clear a channel's history" }));
         return;
     }
     // Sends use this same boundary. Only clear the live cache and notify
