@@ -983,17 +983,21 @@ async fn put_reaction_roles(
     Extension(store): Extension<Arc<RwLock<ServerCenterStore>>>, Path(message_id): Path<String>,
     Json(input): Json<PutReactionRolesInput>,
 ) -> Response {
-    if let Err(resp) = crate::api::admin::admin_auth(&headers, &state).await { return resp; }
+    let actor = match crate::api::admin::admin_auth(&headers, &state).await { Ok(id) => id, Err(resp) => return resp };
     if input.rules.len() > MAX_REACTION_ROLE_RULES { return json_error(StatusCode::BAD_REQUEST, "Too many role reactions on one message"); }
     match state.wdb.get_channel(&input.channel_id).await {
         Ok(Some(channel)) if !crate::channel_access::is_conversation(channel.channel_kind) => {}
         Ok(_) => return json_error(StatusCode::BAD_REQUEST, "Role reactions belong on a message in a shared room"),
         Err(error) => { tracing::error!(%error, "role reaction room lookup failed"); return json_error(StatusCode::SERVICE_UNAVAILABLE, "The room could not be checked"); }
     }
-    match state.wdb.get_message_typed(&message_id).await {
-        Ok(Some(message)) if message.channel_id == input.channel_id && !message.is_deleted => {}
+    let message = match state.wdb.get_message_typed(&message_id).await {
+        Ok(Some(message)) if message.channel_id == input.channel_id && !message.is_deleted => message,
         Ok(_) => return json_error(StatusCode::NOT_FOUND, "That message is not in this room"),
         Err(error) => { tracing::error!(%error, "role reaction message lookup failed"); return json_error(StatusCode::SERVICE_UNAVAILABLE, "The message could not be checked"); }
+    };
+    let author = message.author_user_id as i64;
+    if author != actor && !state.outranks(actor, author).await {
+        return json_error(StatusCode::FORBIDDEN, "Role reactions go only on your own messages or those of members of lower rank");
     }
     let mut emoji = std::collections::HashSet::new();
     if !input.rules.iter().all(|rule| crate::socketio::valid_reaction_emoji_id(&rule.emoji_id) && emoji.insert(rule.emoji_id.as_str())) {
@@ -1073,12 +1077,15 @@ async fn put_member_roles(
     Extension(store): Extension<Arc<RwLock<ServerCenterStore>>>, Path(user_id): Path<i64>,
     Json(input): Json<PutMemberRolesInput>,
 ) -> Response {
-    if let Err(resp) = crate::api::admin::admin_auth(&headers, &state).await { return resp; }
+    let actor = match crate::api::admin::admin_auth(&headers, &state).await { Ok(id) => id, Err(resp) => return resp };
     if input.role_ids.len() > 16 { return json_error(StatusCode::BAD_REQUEST, "Choose at most 16 roles"); }
     match state.wdb.get_user(user_id.max(0) as u64).await {
         Ok(Some(user)) if user_id > 0 && user.is_active && !user.password_hash.is_empty() => {}
         Ok(_) => return json_error(StatusCode::BAD_REQUEST, "Roles are for active member accounts"),
         Err(error) => { tracing::error!(%error, "member lookup for roles failed"); return json_error(StatusCode::SERVICE_UNAVAILABLE, "The member could not be checked"); }
+    }
+    if user_id != actor && !state.outranks(actor, user_id).await {
+        return json_error(StatusCode::FORBIDDEN, "Only the server owner can change another administrator's roles");
     }
     let result = commit_member_roles(&state, user_id, |data, _held| {
         let valid: std::collections::HashSet<_> = data.community_roles.iter().map(|role| role.id.as_str()).collect();
@@ -1321,6 +1328,13 @@ async fn update_report_status(
     Json(input): Json<UpdateReportStatusInput>,
 ) -> Response {
     let (user_id, username) = match staff_auth(&headers, &state).await { Ok(v) => v, Err(resp) => return resp };
+    let subject = match store.read().await.data.reports.iter().find(|report| report.id == report_id) {
+        Some(report) => report.author_user_id as i64,
+        None => return json_error(StatusCode::NOT_FOUND, "Report not found"),
+    };
+    if subject > 0 && subject != user_id && !state.outranks(user_id, subject).await {
+        return json_error(StatusCode::FORBIDDEN, "A report about a member of your rank or above is handled by a higher rank");
+    }
     let mut guard = store.write().await;
     let before = guard.data.clone();
     let Some(report) = guard.data.reports.iter_mut().find(|report| report.id == report_id) else {
@@ -1366,6 +1380,9 @@ async fn apply_report_action(
     }
     if !state.is_owner(actor_user_id).await && state.is_admin(target_user_id).await {
         return json_error(StatusCode::FORBIDDEN, "Only the owner can restrict another administrator");
+    }
+    if !state.outranks(actor_user_id, target_user_id).await {
+        return json_error(StatusCode::FORBIDDEN, "You can only act on members of lower rank");
     }
     let server_action = matches!(input.kind, CaseActionKind::ServerBan | CaseActionKind::LiftServerBan);
     if server_action && !state.is_admin(actor_user_id).await {

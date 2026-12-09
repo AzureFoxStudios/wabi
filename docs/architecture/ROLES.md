@@ -13,13 +13,13 @@ Rules:
 
 - A person can hold **several** listed roles, alongside a staff rank.
 - Each listed role says whether **members may pick it themselves** in Welcome. Roles that do not are given only by staff.
-- Staff give or take any listed role in People.
+- Staff give or take any listed role in People: on themselves, or on an account they strictly outrank (an admin cannot change the owner's or another admin's roles).
 - A room can **need a role**. Only holders see and use it. Moderators, admins and the owner can always open it. A room that moderators must not see uses the admin minimum rank instead (the owner can open everything).
 - Signed-in members can see who holds which role (the profile card lists them). Guests cannot.
 
 ## Role reactions
 
-Staff can link emoji on a message to listed roles (message menu, "Role reactions…"). The linked emoji are shown under the message with the role's name.
+Staff can link emoji on a message to listed roles (message menu, "Role reactions…"). The linked emoji are shown under the message with the role's name. They do so only on their own messages or on messages by an account they strictly outrank; that holds for clearing the links too.
 
 - Reacting with a linked emoji gives the role; removing the reaction gives it up. The member is told either way.
 - Only roles members may pick themselves can be linked. This is checked when the reaction arrives, not only when the link is saved. A link is dropped when its role leaves the list or becomes staff-given.
@@ -34,7 +34,7 @@ Listed roles were introduced as "community roles", and storage keeps that name s
 - `server_center.json`: `communityRoles` (`id`, `name`, `description`, `selfAssignable`), `memberCommunityRoles` (user id to role ids), `channelCommunityRoles` (room id to the role it needs). A role stored without `selfAssignable` is self-pickable, as every role was before the field existed.
 - `GET/PUT /api/server-center/community-roles` (admins): the list and the rooms. A PUT that omits `selfAssignable` for an existing role keeps the stored value.
 - `PUT /api/server-center/reception/roles` (a member, for themselves): only self-pickable roles; roles staff gave are kept whatever the request says.
-- `PUT /api/server-center/members/{userId}/roles` (admins): set a member's listed roles.
+- `PUT /api/server-center/members/{userId}/roles` (admins): set the listed roles of the caller or of an account the caller strictly outranks.
 - `GET /api/server-center/role-holders` (signed-in members): the list and who holds what.
 
 Room access is decided in `channel_access.rs` (`own_channel_role_allows`).
