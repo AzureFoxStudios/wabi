@@ -1760,6 +1760,176 @@
    "status": "fixed",
    "tests_run": "All cargo commands were CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons ...\n- Before the fix: --test realtime_security_contract non_admin_voice_parent: 0 passed, 1 failed (the expected assertion).\n- After the fix:\n  - --test realtime_security_contract: 36 passed, 0 failed.\n  - --test channel_access_contract: 53 passed, 1 failed. The failure is failed_retention_write_preserves_policy_and_rolls_back_new_channel, which the skill file lists as a known failure when running as root.\n  - --test admin_role_contract: 17 passed, 0 failed, 1 ignored (it was already ignored).\n  - --test resource_ownership_contract: 17 passed, 0 failed.\n- Frontend (node_modules was already present, so no install ran):\n  - bun test src/lib/breakoutChannels.test.ts: 2 fail / 6 pass before the fix, 8 pass after.\n  - bun test src/lib/channelReorder*: pass, 0 fail.\n  - bun run check: 4 errors, all the known baseline \"Cannot find module 'xlsx'\" in fileAdapter.ts and fileAdapter.test.ts; no new errors.\n- No browser validation was done."
   },
+  "x-docs-and-records-1": {
+   "client_impact": "none found (only a plan document changed; the frontend fix for #2 was already on the branch in dc4669f)",
+   "commit": "73031d4",
+   "files_changed": [
+    "docs/plans/2026-12-08-authorization-adjudication.md"
+   ],
+   "notes": "Problems #1 and #2 were already fixed by later commits on the branch (cbe7498 and dc4669f), and their regression tests pass now. The only edit is the doc fix for #3, pushed to origin claude/bold-pasteur-gfch5s as 73031d4 (470bc67..73031d4). Left for the owner: whether a server 400 or 404 on the admin reset should also show a 'refused, nothing changed' message rather than 'could not be confirmed'. I did not run the full suite, so the plan's Full suite row now says its counts wait on the next run. No browser was used.",
+   "per_lead": [
+    {
+     "failed_before_fix": "Not rerun now. The fix commit cbe7498 records that A's code returned 200 before its fix.",
+     "id": "x-docs-and-records#1",
+     "note": "Already fixed on the branch by cbe7498 (option b), which came after the reviewed commit 7bb4d7e. The transfer in auth_credentials.rs now spends every unspent code, each under its own bound user_id. The existing test resets the owner from A to B with A's code kept, transfers from B to C, and shows that A's and B's codes are both refused, stay spent after replay, and leave C as owner. The two doc sentences are now true: SECURITY-MODEL.md:408 and ACCOUNT_RECOVERY_STATE.md say a transfer spends every code, whoever holds it, and that an operator reset leaves codes live only until the next transfer. No change made.",
+     "outcome": "not-reproduced",
+     "test": "core/crates/wabi-server/tests/account_recovery_contract.rs::a_transfer_spends_codes_left_by_earlier_owners_too"
+    },
+    {
+     "failed_before_fix": "Not rerun now. dc4669f added these tests together with the fix.",
+     "id": "x-docs-and-records#2",
+     "note": "Already fixed by dc4669f. stepup.ts throws with {status, stage:'stepup'}, and auth.ts adds {status} to a refused reset. resetFailureMessage turns a 401 at step-up and any 403 into fixed client strings and keeps 'could not be confirmed' for everything else, so server text is never shown. One small gap is left, with no change made: a server 400 or 404 on the reset still shows the 'could not be confirmed' text. The client validates passwords first, so this is rare.",
+     "outcome": "not-reproduced",
+     "test": "frontend/src/lib/adminPasswordReset.test.ts::a refused own password is reported as such, not as a connection failure (also: a 403 refusal says the reset is not allowed and does not echo server text; an error without a status, or a 401 outside step-up, still shows the generic connection message)"
+    },
+    {
+     "failed_before_fix": "Documentation only. The fence test authz_default_deny_contract passes now (1 passed), which shows the old 'red on purpose' wording was out of date.",
+     "id": "x-docs-and-records#3",
+     "note": "Updated the Fence, Full suite and Running now rows and the Updated line in docs/plans/2026-12-08-authorization-adjudication.md. d1cdd52 closed /payments/donations and /places. The other four routes are named in OPEN_PENDING_OWNER_DECISION, which is not an approval, and point at the 'Not asked, left unchanged' owner items (F-08 add-on list, anonymous blob download), not the made-up labels B-16..B-19. The fence now passes, so a red fence means a regression. The full suite counts are marked as waiting on the next full run, because I did not run it.",
+     "outcome": "fixed",
+     "test": "none"
+    }
+   ],
+   "status": "fixed",
+   "tests_run": "CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons --test account_recovery_contract --test authz_default_deny_contract: account_recovery_contract 19 passed, 0 failed; authz_default_deny_contract 1 passed, 0 failed. In frontend/ (node_modules already present, so no install was run): bun test src/lib/adminPasswordReset.test.ts gave 11 pass, 0 fail. bun run check was not run because no frontend source changed."
+  },
+  "x-docs-and-records-2": {
+   "client_impact": "None found. A grep of frontend/, the TUI and the tests finds neither old refusal string. Clients only ever saw these strings as error text.",
+   "commit": "ceb6ddc",
+   "files_changed": [
+    "core/crates/wabi-server/src/api/lore.rs",
+    "core/crates/wabi-server/src/api/e2ee.rs",
+    "core/crates/wabi-server/tests/lore_capability_enforcement_contract.rs",
+    "core/crates/wabi-server/tests/dm_encryption_contract.rs"
+   ],
+   "notes": "The commit is pushed to origin/claude/bold-pasteur-gfch5s (73031d4..ceb6ddc). The trailers come from my session instructions (Claude Opus 5.5), which the task says take precedence.\n\nLeft for the owner: dm_encryption_contract::bots_post_in_a_new_room_only_after_every_human_member_chose_server_readable fails on this branch without my change. At line 2043 it expects 200 but gets 403 'Bot posts must reply (replyTo) to a recent message that @-mentions the bot'. The test sets an unprompted exception for the bot in a group. Earlier commits on this branch (d369dfa, d5b8a3c: 'no unprompted exception in a DM or group') now ignore that exception, so the test pins the old behaviour. I did not edit it.\n\nAlso left alone: the deleted-channel-binding refusal in link_repo still differs from the unbound refusal for non-admin editors. That is a smaller, separate oracle.",
+   "per_lead": [
+    {
+     "failed_before_fix": "assertion `left == right` failed: committer: the body must not reveal the binding; left {\"error\":\"repo is bound to a channel you cannot access\",\"type\":\"Forbidden\"} right {\"error\":\"linking an unbound Lore repo requires the lore.admin capability\",\"type\":\"Forbidden\"}",
+     "id": "x-docs-and-records#5",
+     "note": "The reviewer's plan assumed a missing name always reaches the clone. It does not: a committer without lore.admin is stopped first by the unbound-repo 403. So the refusal now copies whatever that same caller would get for a missing name. A caller without lore.admin gets the same 403 as for an unbound name (the closure is shared, so it is the identical value). A lore.admin caller gets AppError::Anyhow, which renders as the same 500 'Internal server error' body as a failed clone. The real reason is logged with tracing::warn! (channel_id, bound_channel_id, user_id). The membership check is unchanged and nothing is cloned or bound. The test covers both caller types and checks status, body, that nothing was bound, that the foreign repo was not cloned, and that the body never says 'channel'. Left as is: the 'repo is bound to a deleted channel; only an admin can re-link it' 403 still tells a non-admin that a deleted channel held that name. That was outside this lead.",
+     "outcome": "fixed",
+     "test": "tests/lore_capability_enforcement_contract.rs::linking_another_channels_repo_answers_like_a_missing_repo"
+    },
+    {
+     "failed_before_fix": "the refusal must name the server-readable choice, not private-room mode: {\"error\":\"Bots cannot choose private-room mode\",\"type\":\"Forbidden\"} (run with only e2ee.rs reverted)",
+     "id": "x-docs-and-records#6",
+     "note": "e2ee.rs guest and bot strings are now 'Guests/Bots cannot choose server-readable mode for this conversation'. No other code, test or frontend file uses the old strings (grep). No test covers the guest string.",
+     "outcome": "fixed",
+     "test": "tests/dm_encryption_contract.rs::a_bot_member_cannot_choose_server_readable_for_a_new_room"
+    }
+   ],
+   "status": "fixed",
+   "tests_run": "Every command used CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons.\nBefore the fixes:\n- --test lore_capability_enforcement_contract linking_another_channels_repo_answers: 0 passed, 1 failed (expected).\n- --test dm_encryption_contract a_bot_member_cannot_choose_server_readable with e2ee.rs reverted: 0 passed, 1 failed (expected).\nAfter the fixes:\n- --test lore_capability_enforcement_contract: 15 passed, 0 failed.\n- --test dm_encryption_contract: 20 passed, 1 failed, 1 ignored. The failure is bots_post_in_a_new_room_only_after_every_human_member_chose_server_readable, and it was already failing: it fails the same way with e2ee.rs reverted.\n- --lib -- api::lore: 21 passed, 0 failed."
+  },
+  "x-frontend-1": {
+   "client_impact": "Web: the admin reset dialog and the community entry-point publish now renew an expired or nearly expired access token before stepping up. The reset dialog no longer wipes the new-password fields when a reset fails. TUI: already updated in c7a4122. Nothing was tried in a browser or a real terminal session.",
+   "commit": "76a0cea",
+   "files_changed": [
+    "frontend/src/lib/api/auth.ts",
+    "frontend/src/lib/api/adminResetUserPassword.test.ts",
+    "frontend/src/lib/api/communityEntryPoints.ts",
+    "frontend/src/lib/api/communityEntryPoints.test.ts",
+    "frontend/src/lib/components/admin/AdminPasswordReset.svelte"
+   ],
+   "notes": "Where we are after the reset: #1 (c7a4122) and #2 (dc4669f) were committed and pushed before the reset, and the branch was even with origin when this round started. This round added commit 76a0cea, which fixes #3 and finishes the field-clearing step that #2 had left. It is pushed: claude/bold-pasteur-gfch5s is even with origin at 76a0cea. Nothing is staged or left uncommitted. No server-side or persisted-record changes and no existing tests changed. For the owner: these UI changes still need someone to try them in a real browser.",
+   "per_lead": [
+    {
+     "failed_before_fix": "Fixed before the reset in commit c7a4122, which was already pushed. I did not re-run it against the old code this round. It is a request-shape test: before that commit, reset_password_request and stepup_request did not exist, and the old request carried no X-Stepup-Token and sent temporary:true.",
+     "id": "x-frontend#1",
+     "note": "No change this round. I re-ran the unit test with `cargo test -p wabi-tui --bins admin_reset_password` and it passes (1 passed). The TUI now asks for the admin's own password, calls /api/auth/stepup, sends X-Stepup-Token with temporary:false, and both prompts are masked. The server test admin_role_contract::admin_password_reset_requires_the_callers_own_step_up is unchanged.",
+     "outcome": "fixed",
+     "test": "core/crates/wabi-tui/src/api.rs::tests::admin_reset_password_sends_own_stepup_and_never_temporary"
+    },
+    {
+     "failed_before_fix": "From dc4669f (before the reset): the 401 and 403 tests failed with the generic 'Check the connection before trying again.' message. I did not re-run them against the old code this round. The field-clearing part has no unit test, because the clearing happens inside the Svelte component.",
+     "id": "x-frontend#2",
+     "note": "dc4669f (already pushed) did the status-based messages, kept server text hidden, and hid Reset on peer admins unless the actor is the owner. It did not do step 3 of the plan. This round's commit 76a0cea finishes it in AdminPasswordReset.svelte: on submit only the admin's own password is cleared, and the new password and its confirmation are cleared only when the reset succeeds (and still when the dialog closes). Not tried in a browser.",
+     "outcome": "fixed",
+     "test": "frontend/src/lib/adminPasswordReset.test.ts (3 tests added in dc4669f); frontend/src/lib/api/adminResetUserPassword.test.ts::a refused step-up and a refused reset carry their status for the dialog"
+    },
+    {
+     "failed_before_fix": "error: token expired (status 401, stage 'stepup'), thrown by requestStepupToken at stepup.ts:23 because the expired bearer was sent to /api/auth/stepup. Both new tests failed this way; for communityEntryPoints I checked it with the src hunk stashed.",
+     "id": "x-frontend#3",
+     "note": "adminResetUserPassword now calls ensureFreshAccessToken(getApiBase()) first, then uses getAuthToken(getApiBase()) || token for both the step-up and the reset. publishCommunityEntryPoints renews the token the same way, then captures the session again and stops if the session generation changed. A new test checks that a wrong password with a fresh token makes only the step-up call and no refresh.",
+     "outcome": "fixed",
+     "test": "frontend/src/lib/api/adminResetUserPassword.test.ts::admin reset refreshes an expired access token before stepping up; frontend/src/lib/api/communityEntryPoints.test.ts::publish refreshes an expired access token before stepping up"
+    }
+   ],
+   "status": "fixed",
+   "tests_run": "CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-tui --bins admin_reset_password: 1 passed, 0 failed. No wabi-server cargo run was needed, because the server did not change. Frontend (node_modules was already present): bun test src/lib/api/adminResetUserPassword.test.ts: 4 pass, 1 fail before the fix, 5 pass after. bun test src/lib/api/communityEntryPoints.test.ts: 3 pass, 1 fail with the fix stashed, 4 pass with it. bun test --isolate src/lib/api src/lib/adminPasswordReset.test.ts src/lib/webRememberedAuth.test.ts: 56 pass, 0 fail across 7 files. bun run check: 4 errors, all the known 'Cannot find module xlsx' errors in src/lib/workspaces/sheets/fileAdapter(.test).ts; nothing new."
+  },
+  "x-frontend-2": {
+   "client_impact": "Frontend only. edit-error and delete-error still toast when no local change was pending. reorder-channels-error still shows its toast and now also undoes the refused batch. The sidebar no longer offers voice kick or drag on members of equal or higher rank. The old inline list of surfaced socket errors is now SURFACED_SOCKET_ERRORS in surfacedSocketErrors.ts with the same entries plus three new ones. No server, protocol or persisted-record change. Nothing was tried in a browser.",
+   "commit": "aa26779",
+   "files_changed": [
+    "/home/user/wabi/frontend/src/lib/messageStore.ts",
+    "/home/user/wabi/frontend/src/lib/socketConnectionCore.ts",
+    "/home/user/wabi/frontend/src/lib/channelStore.ts",
+    "/home/user/wabi/frontend/src/lib/components/ChannelSidebar.svelte",
+    "/home/user/wabi/frontend/src/lib/surfacedSocketErrors.ts",
+    "/home/user/wabi/frontend/src/lib/voiceModerationRank.ts",
+    "/home/user/wabi/frontend/src/lib/messageStoreEditKept.test.ts",
+    "/home/user/wabi/frontend/src/lib/channelStore.voicePolicy.test.ts"
+   ],
+   "notes": "On the user's question: all three problems are fixed in aa26779 and pushed to claude/bold-pasteur-gfch5s. The edit rollback from #4 was already on the branch from ae1ccab and is untouched. For #4, #5 and #6 the new tests failed before the fix only because the functions or modules did not exist yet, not on a wrong value. The rank check inside ChannelSidebar.svelte has no unit test: the test covers the extracted helper, not the component wiring. The kick and drag functions are passed to UnifiedChannelList as plain functions, as before. So if a member's role changes while the sidebar is open, the kick control may not update until the next re-render. The server still refuses, and that refusal now shows a toast. For the owner: should the sidebar also hide the breakout drag and folder moves from non-admins (the optional part of #6), and should voice-mute-error and voice-deafen-error also show toasts?",
+   "per_lead": [
+    {
+     "failed_before_fix": "TypeError: rejectPendingDelete is not a function (the delete rollback did not exist; the row stayed removed)",
+     "id": "x-frontend#4",
+     "note": "The edit half was already fixed in ae1ccab (rejectPendingEdit/settlePendingEdit) and is left as is. New in this commit: deleteMessage keeps the removed row, its index and the id of the next row in pendingDeletes. 'message-deleted' (and the offline queue path) settles it. 'delete-error' calls rejectPendingDelete, which puts the row back in its old place and shows the server's error as a toast. rejectPendingEdit and rejectPendingDelete now return a boolean. When nothing was pending, for example a queued edit or delete sent on reconnect, edit-error and delete-error fall back to surfaceSocketError, so there is still a toast and never two.",
+     "outcome": "fixed",
+     "test": "frontend/src/lib/messageStoreEditKept.test.ts::a refused delete > puts the row back where it was and shows the server reason (+ 'an accepted delete is not brought back by a later error')"
+    },
+    {
+     "failed_before_fix": "Cannot find module './voiceModerationRank' / './surfacedSocketErrors'. Both tests fail because the helper and the list did not exist. The sidebar predicate itself lives in a .svelte file and has no unit test.",
+     "id": "x-frontend#5",
+     "note": "New file frontend/src/lib/voiceModerationRank.ts with voiceModeratorOutranks, mirroring voice_moderator_outranks: owner 3, admin 2, mod/moderator 1, anyone else 0. It also has voiceMemberRole(uid, users, serverMembers); an unknown role counts as a plain member. In ChannelSidebar, canKickVoiceMember and canDragVoiceMember now require a higher rank than the target's, and moving yourself is still allowed. The list of surfaced errors moved out of socketConnectionCore into src/lib/surfacedSocketErrors.ts (SURFACED_SOCKET_ERRORS), so the test can import it without loading the whole socket graph. It now also holds voice-channel-kick-error, move-user-to-voice-channel-error and breakout-rooms-error. No other listener for these three events existed, so there is no double toast. Not added: voice-mute-error and voice-deafen-error. The plan only said 'possibly' for those.",
+     "outcome": "fixed",
+     "test": "frontend/src/lib/channelStore.voicePolicy.test.ts::voice kick and drag are offered only against a lower-ranked member; ::voice relocation and kick refusals are surfaced as toasts"
+    },
+    {
+     "failed_before_fix": "TypeError: rejectPendingReorder is not a function (no rollback existed; the breakout stayed detached)",
+     "id": "x-frontend#6",
+     "note": "Instead of the sock.once approach in the plan, the rollback follows the same pattern as messageStore. reorderChannels saves the batch's previous position and parentId in a FIFO list of pending reorders. 'channels-reordered' settles only the batch whose ids, positions and parentIds match exactly, so another user's reorder broadcast does not settle it. 'reorder-channels-error' takes the oldest pending batch off the list and restores only the rows that still hold that batch's optimistic values. The existing toast for this error is unchanged. 'init' (a full channel list, e.g. after a reconnect) clears the pending list. The plan's optional change to stop offering the breakout drag or folder move to non-admins was not made; the rollback covers the stale list.",
+     "outcome": "fixed",
+     "test": "frontend/src/lib/channelStore.voicePolicy.test.ts::a refused reorder restores the breakout under its voice parent; ::an accepted reorder is not rolled back by a later refusal"
+    }
+   ],
+   "status": "fixed",
+   "tests_run": "No cargo command was run; only frontend code changed. 'bun test src/lib/messageStoreEditKept.test.ts': 8 pass, 0 fail. 'bun test src/lib/channelStore.voicePolicy.test.ts': 8 pass, 0 fail. The two files fail when run together in one process without --isolate, because their module mocks collide; CI uses --isolate. 'bun test --isolate src/lib': 3602 pass, 3 skip, 1 fail, 1 error. The only failure is the known sandbox one: \"Cannot find package 'xlsx'\" in workspaces/sheets/fileAdapter.test.ts. 'bun run check': 4 errors, all \"Cannot find module 'xlsx'\", the known sandbox limit. A type error in my new test was fixed before the commit. With the source changes stashed, all 6 new tests failed as noted in per_lead."
+  },
+  "x-frontend-3": {
+   "client_impact": "ChatComposer's up-arrow, the MessageContextMenu isOwn flag (which hides Report and Quick-mention) and the QuickResourcesPanel 'own' class no longer treat a message as yours because of a matching display name. A message from the same account is still recognised by socket id, user-<dbId> or the bare account id. Edit and delete gating in the context menu still comes from MessageList's canManageOwnMessage and is unchanged.",
+   "commit": "470bc67",
+   "files_changed": [
+    "frontend/src/lib/userLookupStore.ts",
+    "frontend/src/lib/components/chat/composerEditLast.test.ts",
+    "frontend/src/lib/components/MessageContextMenu.svelte",
+    "frontend/src/lib/components/QuickResourcesPanel.svelte",
+    "frontend/scripts/admin-actions-browser-checks.mjs",
+    "frontend/scripts/workspace-browser-smoke.mjs"
+   ],
+   "notes": "I made two commits, 1f6be17 for x-frontend#7 and 470bc67 for x-frontend#8, and pushed both to origin/claude/bold-pasteur-gfch5s. The trailers are the ones from my session instructions (Claude Opus 5.5), as the task allowed. Left for the owner: (a) run workspace-browser-smoke.mjs in a real headful browser with a release binary to confirm the updated admin reset checks; (b) confirm that keeping the new password after a failed reset (76a0cea) is intended, because the script now asserts it; (c) the edit-error handler still does not roll back an optimistic edit, which is the separate edit finding.",
+   "per_lead": [
+    {
+     "failed_before_fix": "composerEditLast.test.ts:18 expect(isOwnMessage({ user: 'ronin', userId: 'user-41' }, me)).toBe(false) -> Expected: false, Received: true (also :13 bare id '42' Expected: true, Received: false)",
+     "id": "x-frontend#7",
+     "note": "userLookupStore.isOwnMessage no longer matches on username. It now matches the bare account id, user-<dbId> or the socket id, like MessageList. The old line-13 assertion (username-only means true) was the hole itself, so it was replaced. MessageContextMenu's isOwn drops the name clause and adds the bare id, so your own REST sends still hide Report. QuickResourcesPanel's own-styling uses the shared helper plus senderStableId. Rolling back an optimistic edit on edit-error is not done here; it belongs to the separate edit finding.",
+     "outcome": "fixed",
+     "test": "frontend/src/lib/components/chat/composerEditLast.test.ts::a namesake's message is not yours"
+    },
+    {
+     "failed_before_fix": "Not run: the sandbox has no Playwright Chromium and no display, and the harness needs a release wabi-server. By reading the code: the 'The passwords do not match.' alert waitFor times out, because the required admin-own-password input blocks native form submit.",
+     "id": "x-frontend#8",
+     "note": "workspace-browser-smoke.mjs now sets account.password. fillReset fills 'Your own password (confirms this action)'. New cases: (1) an empty own password fails native validation and sends no stepup or reset request; (2) a wrong own password gets a 401 from the real /api/auth/stepup, the alert 'Your own password was not accepted.' shows, there is no success, the own field is cleared and resetRequests stays 0; (3) the success reset carries the X-Stepup-Token header. One existing assertion in the 503 case was changed: 'New password cleared on failure' became 'own password cleared, new password kept'. That follows the deliberate change in 76a0cea, where the dialog keeps the new password until the reset succeeds. The old assertion would fail against current code. The owner should confirm that 76a0cea behaviour is intended. Only node --check was run on both scripts.",
+     "outcome": "fixed",
+     "test": "frontend/scripts/admin-actions-browser-checks.mjs (runAdminActionsChecks, via workspace-browser-smoke.mjs)"
+    }
+   ],
+   "status": "fixed",
+   "tests_run": "No cargo commands were run; nothing in Rust changed. Frontend: bun test composerEditLast.test.ts before the fix gave 4 pass, 2 fail, and after it 6 pass, 0 fail. bun test on composerEditLast, messageContextMenuItems, peopleScratchpadContracts and message/keptContent.render gave 71 pass, 0 fail. bun test src/lib/adminPasswordReset.test.ts gave 11 pass, 0 fail. bun run check gave 4 errors, the known sandbox errors \"Cannot find module 'xlsx'\" in sheets/fileAdapter, and none from the touched files. node --check passed on admin-actions-browser-checks.mjs and workspace-browser-smoke.mjs. The browser smoke itself was not run (no Chromium, no display, no release binary), and nothing was tried in a browser."
+  },
   "x-locks-and-awaits-1": {
    "client_impact": "none found. The socket event names and error payloads are unchanged. A relink attempted without the admin writer is still refused with the same reorder-channels-error message, or with the existing silent return in update-channel-settings.",
    "commit": "32b75fc",
@@ -1795,6 +1965,42 @@
    ],
    "status": "fixed",
    "tests_run": "Fail-first, with the draft's src changes stashed (test file kept): --test realtime_security_contract -- never_holds_a_credential_reader gave 0 passed, 2 failed, both on their own assertion. -- channel_eviction_terminates_on_cyclic_voice_parents aborted with a stack overflow. After restoring the draft (stash popped, none left behind): --test realtime_security_contract gave 39 passed, 0 failed. --test channel_access_contract gave 56 passed, 1 failed; the failure is failed_retention_write_preserves_policy_and_rolls_back_new_channel, the known root-user environment failure. --test resource_ownership_contract gave 18 passed, 0 failed. --lib socketio gave 104 passed, 0 failed. All runs used CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons."
+  },
+  "x-locks-and-awaits-2": {
+   "client_impact": "None found. No frontend code changed. Event names and payloads are unchanged. A self-move into a channel that bans the mover during the move now gets the existing move-user-to-voice-channel-error or breakout-rooms-error event instead of a successful move.",
+   "commit": "4fc4aee",
+   "files_changed": [
+    "core/crates/wabi-server/src/socketio/breakout_ops.rs",
+    "core/crates/wabi-server/src/socketio/presence.rs",
+    "core/crates/wabi-server/tests/realtime_security_contract.rs",
+    "core/crates/wabi-server/tests/channel_access_contract.rs"
+   ],
+   "notes": "Pushed 4fc4aee to origin/claude/bold-pasteur-gfch5s (fast-forward over 1effb60, a docs commit another agent made while I was working). Nothing else was staged into the commit. No persisted record or event payload changed and no existing test was edited. Left for the owner: evict_channel_user still leaves a banned socket's entry in the live voice roster (state.voice_channels). That is older than this work, and the second reader flagged it as a separate gap.",
+   "per_lead": [
+    {
+     "failed_before_fix": "With channel_ops.rs from before 32b75fc: assertion `left == right` failed, left: \"channels-reordered\", right: \"reorder-channels-error\" (realtime_security_contract.rs:3756)",
+     "id": "x-locks-and-awaits#4",
+     "note": "The code fix was already on the branch in 32b75fc: the handler takes the writer first and then runs every check under it, so there is no reader-to-writer swap left. This round adds only the regression test. The test fails with the pre-32b75fc channel_ops.rs and passes on HEAD. The skeleton used the role name \"admin\", but has_role matches \"Admin\", so the test uses \"Admin\".",
+     "outcome": "fixed",
+     "test": "tests/realtime_security_contract.rs::reorder_relink_rechecks_admin_once_it_holds_the_membership_writer"
+    },
+    {
+     "failed_before_fix": "panicked at realtime_security_contract.rs:3790: self-move escaped the held publication gate",
+     "id": "x-locks-and-awaits#5",
+     "note": "on_move_user_to_breakout and on_move_user_to_voice_channel now take publication_gate(to_channel_id) and recheck require_call_channel and voice_relocation_allowed under it. They hold the gate until move_voice_participant (which calls record_admission) returns, and drop it before the fan-out. Lock order is gate then voice_channels, the same as voice-channel-join. voice_policy::admission_for is pub(crate), so the test cannot assert on the admission registry directly. It checks that the queued move is refused with move-user-to-voice-channel-error and that no breakout-user-moved or voice-self-moved is sent. Still open and not caused by this fix: evict_channel_user does not remove a banned socket from state.voice_channels.",
+     "outcome": "fixed",
+     "test": "tests/realtime_security_contract.rs::queued_self_move_is_refused_after_a_destination_channel_ban"
+    },
+    {
+     "failed_before_fix": "panicked at channel_access_contract.rs:1740: the account ended Invisible, so others must last hear it leave: [\"user-joined\", \"user-joined\", \"user-left\", \"user-left\", \"user-joined\"]",
+     "id": "x-locks-and-awaits#6",
+     "note": "Step 1 of the plan (on_join choosing and inserting under one write guard, and user-joined re-reading the presence) was already on the branch from ee3b249/29b008b. The remaining gap was emit order between two concurrent set-presence calls. on_set_presence now downgrades its write guard and holds the read guard through all its emits, so a second tab's switch cannot apply and announce in between. The test pins the interleaving by holding owner_user_id.write(): an Active switch parks after applying and before its user-joined, while a second tab goes Invisible.",
+     "outcome": "fixed",
+     "test": "tests/channel_access_contract.rs::racing_presence_switches_from_two_tabs_are_announced_in_the_order_they_applied"
+    }
+   ],
+   "status": "fixed",
+   "tests_run": "All runs used CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons.\n- With the fixes: --test realtime_security_contract -- reorder_relink_rechecks queued_self_move: 2 passed. The first attempt failed because the skeleton's role name \"admin\" is never matched; renamed to \"Admin\". --test channel_access_contract -- racing_presence_switches: 1 passed.\n- Fixes reverted, with channel_ops.rs from 32b75fc^: the two realtime tests failed (0 passed, 2 failed). With the presence fix reverted: the channel_access test failed (0 passed, 1 failed).\n- Fixes restored, full files: --test realtime_security_contract: 41 passed, 0 failed. --test channel_access_contract: 57 passed, 1 failed. The failure is failed_retention_write_preserves_policy_and_rolls_back_new_channel, which the skill lists as a known failure when running as root. --test resource_ownership_contract: 18 passed, 0 failed. --lib socketio: 104 passed, 0 failed."
   }
  }
 }

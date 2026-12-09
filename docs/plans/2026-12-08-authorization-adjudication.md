@@ -75,25 +75,31 @@ The adjudication workflow checkpoints itself: every six units a small agent rebu
 
 ## Progress
 
-Updated 2026-12-08 17:10 UTC, during the third usage window; the Fence, Full suite and Running now rows were corrected 2026-12-09 for the fence routes settled in `d1cdd52`. A window has paid for roughly 8 million agent tokens (about 50 Opus agents); finished agents are kept and cut-off ones are re-run from the journal.
+Updated 2026-12-09 04:10 UTC. A usage window has paid for roughly 8 million agent tokens (about 50 Opus agents); finished agents are kept and cut-off ones are re-run from the journal.
 
 | Step | State |
 |---|---|
 | Guard model | Done. `docs/audits/evidence/2026-12-authz/guard-model-primer.md`. Written before the fixes below, so the code wins where they differ. |
 | Leads | Done. 27 checked: 19 real, 2 real but deliberate, 6 not real. `results/leads.json` |
-| Units | Done. All 60 adjudicated, 528 entry points: 426 sufficient, 43 public by design, 25 insufficient, 25 not in a production build, 9 uncertain. `results/rows.json` |
-| Unit findings | 136. All 23 classed as vulnerabilities are confirmed: 8 restate a lead (`same_as`), 15 were verified against the current code. The 113 hardening and design notes are not verified yet. |
-| Fixes | 20 groups committed, each with a regression test that failed first: 10 from the leads (`da74b14` to `7fd5a10`) and 10 from the unit findings (`1c9922a` to `e10318d`). |
-| Fence | Added in `3783de3`: `tests/authz_default_deny_contract.rs` probes all 377 routes in `docs/audits/authz-routes.json` with no credential. It first failed on purpose on six routes that answered anonymously with no stated intent. `d1cdd52` closed `GET /payments/donations` and `GET /places` to anonymous callers and listed the other four (`GET /addons`, `/addons/{id}`, `/blobs/{hash}`, `/blobs/{hash}/meta`) in `OPEN_PENDING_OWNER_DECISION`, which is not an approval: they are the owner items "the public add-on list (F-08)" and "anonymous blob download by hash" under "Not asked, left unchanged" below. The fence now passes and prints those four on every run, so a red fence is a real regression: a new route open to anonymous callers, or a listed route that started refusing. |
-| Full suite | After the 20 fixes: 1182 passed, 13 failed. Twelve were the sandbox-only failures in `.agents/skills/wabi-run-tests/SKILL.md`; the thirteenth was the fence, which now passes (see above). No regression. Counts after the later rounds wait on the next full run. |
-| Running now | One workflow: the seven owner-approved fixes, one at a time (the six fence routes are done, as above); then 14 whole-server sweeps on the fixed code (two rounds each at most), triage against what is already known, verification of what is new, a third fix round, and the full suite again. |
-| Still to do | Check the 113 hardening and design notes and the 9 uncertain rows; refusal tests for sensitive handlers that have none; the report; the final review. |
+| Units | Done. All 60 adjudicated, 528 entry points: 426 sufficient, 43 public by design, 25 insufficient, 25 not in a production build, 9 uncertain. The 9 uncertain ones were settled later: 3 sufficient, 6 waiting on an owner decision (`results/uncertain.json`). `results/rows.json` |
+| Sweeps | Done. 14 whole-server lenses on the fixed code, two rounds each at most: 27 vulnerabilities, 20 of them new, all 20 confirmed by a second reader. |
+| Fixes | 40 commits, each with a regression test that failed first: 10 from the leads, 2 for the fence, 10 from the unit findings, 7 owner-approved changes and 11 from the sweeps. |
+| Fence | `tests/authz_default_deny_contract.rs` probes all 377 routes in `docs/audits/authz-routes.json` with no credential and passes. Four routes that answer anonymously wait for the owner in its `OPEN_PENDING_OWNER_DECISION` list (`GET /addons`, `/addons/{id}`, `/blobs/{hash}`, `/blobs/{hash}/meta`). |
+| Independent review | Done. 21 reviewers read the 40 fix commits without the fixers' reasoning and reported 56 problems; a second reader confirmed 54. Among them: one high-severity lock-order bug a fix introduced (voice relink could hang the server, repaired in `32b75fc`) and a missing `.await` that meant game moves never reached other players (`2dfe9f9`). `results/review.json` |
+| Repairs | Done. 26 repair tasks: 22 fixed, 2 partly fixed, 2 changed nothing because they needed an owner decision. The rank rule below has since settled the two rank items among those. Every touched test target also ran three times in a row with no test changing result. |
+| Notes | Done. The 186 hardening and design notes are sorted against the fixed code: 31 already fixed, 41 duplicates, 43 owner questions, 33 backlog, 29 missing refusal tests, 1 inaccurate, 8 escalated. All 8 escalated notes are confirmed real (1 medium, 7 low) and are not fixed yet. |
+| Extra hunts | Done. A critic named six areas the earlier passes had not covered; the hunts there gave 23 findings. All 5 classed as vulnerabilities are confirmed (1 medium: registration accepts a handle without checking it is unique; 4 low) and are not fixed yet. The other 18 notes are being sorted by the planner. |
+| Full suite | After the repairs: 1237 passed, 13 failed. Twelve are the sandbox-only failures in `.agents/skills/wabi-run-tests/SKILL.md`. The thirteenth is real and open: `dm_encryption_contract::bots_post_in_a_new_room_only_after_every_human_member_chose_server_readable` sets a stored unprompted exception for a bot in a group to isolate the consent rule, and `d5b8a3c` made such an exception count for nothing in a DM or group. Its set-up has to meet the trigger rule the ordinary way; it is the first task of the next fix round. |
+| Rank rule | Decided by the owner 2026-12-09 (below). A read-only round is mapping every staff power against it and planning the fixes. |
+| Still to do | One fix round, one task at a time: the failing test above, the rank-rule fixes, the 13 confirmed holes that are still open, and the missing refusal tests. Then an independent review of those commits, the full suite, the report and the final review. |
 
-Left for the owner by the fix rounds, beyond the table below:
+Left for the owner by the fix and repair rounds, beyond the tables below:
 
 - Push subscriptions outlive a password reset, token revocation and a server ban (`push-messages#2`). Closing it touches the stored push records and needs real push delivery to validate.
-- A non-owner admin can demote a peer admin through `assign-role` and then ban them (`sio-wiring-handlers-1#1`). Refusing it conflicts with an existing test of concurrent admin role changes, so the intended rule has to be stated first.
-- Smaller follow-ups each fix agent reported are kept in the workflow journals and go into the report.
+- A member who adds someone else's chat attachment to an album cannot take it back out (`albums-incidents#1`). The repair needs a new stored field saying who added the item, which is a persisted-record change (`AGENTS.md` rule 5).
+- The loopback check on the operator screen is void behind a same-host proxy that adds no forwarding header (`operator#1`). The server cannot tell such a proxy from a local caller without configuration the operator has to supply.
+- Smaller follow-ups each fix and repair agent reported are kept in the workflow journals and go into the report.
+- Before any deploy, on real devices and a real browser: a two-device call, the admin password reset screen, dragging channels that have breakouts, and `workspace-browser-smoke.mjs` against a release binary.
 
 The fix chain decides by itself which verified findings it may fix. A finding goes to the owner, unfixed, when its fix would change a persisted record, change behaviour a doc or test describes as intended, need a real device or browser to validate, or need more than a small client change.
 
