@@ -1600,6 +1600,7 @@ async fn switch_on_admin_deletes_peer_admin_forum_gallery_feedback_album() {
 const PEER_SITE_BROADCASTS: &[&str] = &[
     "message-deleted", "message-pinned", "role-updated", "user-role-updated", "voice-user-muted",
     "voice-user-unmuted", "breakout-rooms-closed", "voice-self-kicked", "voice-self-moved",
+    "voice-user-deafened", "voice-user-undeafened", "breakout-user-moved",
 ];
 
 /// With the switch off, missing, unreadable or holding a non-bool, every peer
@@ -1615,7 +1616,8 @@ async fn peer_sites_unchanged_when_off_missing_or_corrupt() {
     let room = state.wdb.create_channel("peer off", ChannelKind::Text, owner, false).await.unwrap();
     let board = state.wdb.create_channel("peer off board", ChannelKind::Forum, owner, false).await.unwrap();
     let voice = unique_voice_channel(&state, "peer off voice", owner).await;
-    for channel in [&room, &board, &voice] {
+    let other = unique_voice_channel(&state, "peer off other", owner).await;
+    for channel in [&room, &board, &voice, &other] {
         for id in [owner, admin_a, admin_b, member] {
             state.wdb.add_channel_member(channel, id, MemberRole::Member).await.unwrap();
         }
@@ -1637,11 +1639,16 @@ async fn peer_sites_unchanged_when_off_missing_or_corrupt() {
     for client in [&mut a_c, &mut b_c, &mut observer] {
         client.join_voice(&voice).await;
     }
-    // Admin B mutes itself (an admin-placed mute) and opens breakout rooms.
+    // Admin B mutes and deafens itself (admin-placed restrictions) and opens
+    // breakout rooms.
     b_c.emit("voice-mute", json!({"channelId": voice, "targetUserId": admin_b})).await;
     assert_eq!(b_c.outcome("voice-user-muted", "voice-mute-error", "voice-user-muted").await["dbUserId"], admin_b);
+    b_c.emit("voice-deafen", json!({"channelId": voice, "targetUserId": admin_b})).await;
+    assert_eq!(b_c.outcome("voice-user-deafened", "voice-deafen-error", "voice-user-deafened").await["dbUserId"], admin_b);
     b_c.emit("create-breakout-rooms", json!({"parentChannelId": voice, "roomCount": 2, "autoAssign": false})).await;
-    b_c.event("breakout-rooms-created").await;
+    let breakout = b_c.event("breakout-rooms-created").await["rooms"][0]["id"].as_str().unwrap().to_string();
+    // The self-mute took B off the room; B rejoins so a move has someone to move.
+    b_c.join_voice(&voice).await;
 
     let forbidden = |body: &Value| body["error"].as_str().map(str::to_string).unwrap_or_else(|| body.to_string());
     for (round, switch) in [
@@ -1662,8 +1669,10 @@ async fn peer_sites_unchanged_when_off_missing_or_corrupt() {
         }
         let before = applied(&state);
 
-        let refused = a_c.assign(admin_b, "member", "assign-role-error").await;
-        assert_eq!(refused["error"], "Only the server owner can change another administrator's role", "{switch:?}");
+        for role in ["member", "mod"] {
+            let refused = a_c.assign(admin_b, role, "assign-role-error").await;
+            assert_eq!(refused["error"], "Only the server owner can change another administrator's role", "{switch:?} {role}");
+        }
         a_c.emit("voice-mute", json!({"channelId": voice, "targetUserId": admin_b})).await;
         assert_eq!(a_c.outcome("voice-user-muted", "voice-mute-error", "voice-mute-error").await["error"],
             "You can only mute members of lower rank", "{switch:?}");
@@ -1675,6 +1684,20 @@ async fn peer_sites_unchanged_when_off_missing_or_corrupt() {
         a_c.emit("voice-unmute", json!({"channelId": voice, "targetUserId": admin_b})).await;
         assert_eq!(a_c.outcome("voice-user-unmuted", "voice-unmute-error", "voice-unmute-error").await["error"],
             "You can only unmute members of lower rank", "{switch:?}");
+        a_c.emit("voice-deafen", json!({"channelId": voice, "targetUserId": admin_b})).await;
+        assert_eq!(a_c.outcome("voice-user-deafened", "voice-deafen-error", "voice-deafen-error").await["error"],
+            "You can only deafen members of lower rank", "{switch:?}");
+        a_c.emit("voice-undeafen", json!({"channelId": voice, "targetUserId": admin_b})).await;
+        assert_eq!(a_c.outcome("voice-user-undeafened", "voice-undeafen-error", "voice-undeafen-error").await["error"],
+            "You can only undeafen members of lower rank", "{switch:?}");
+        let relocation = "Voice relocation requires current channel access and permission to move this member of lower rank";
+        a_c.emit("move-user-to-voice-channel", json!({"targetUserId": format!("user-{admin_b}"), "toChannelId": other})).await;
+        assert_eq!(a_c.outcome("breakout-user-moved", "move-user-to-voice-channel-error", "move-user-to-voice-channel-error").await["error"],
+            relocation, "{switch:?}");
+        a_c.emit("move-user-to-breakout", json!({"parentChannelId": voice, "targetUserId": format!("user-{admin_b}"),
+            "toChannelId": breakout})).await;
+        assert_eq!(a_c.outcome("breakout-user-moved", "breakout-rooms-error", "breakout-rooms-error").await["error"],
+            relocation, "{switch:?}");
         a_c.emit("delete-message", json!({"channelId": room, "messageId": b_message})).await;
         assert_eq!(a_c.outcome("message-deleted", "delete-error", "delete-error").await["error"],
             "You can only delete messages of members of lower rank", "{switch:?}");
@@ -1695,11 +1718,24 @@ async fn peer_sites_unchanged_when_off_missing_or_corrupt() {
         assert_eq!(applied(&state), before, "{switch:?}: a refused action writes nothing");
         assert!(state.is_admin(admin_b as i64).await);
         assert!(state.wdb.is_user_muted(&voice, admin_b).await.unwrap());
+        assert!(state.wdb.is_user_deafened(&voice, admin_b).await.unwrap(), "{switch:?}");
         assert!(!state.wdb.get_message_typed(&b_message).await.unwrap().unwrap().is_deleted);
         assert!(!state.wdb.get_forum_post(&board, &thread, &thread).await.unwrap().unwrap().is_deleted);
         assert!(!state.wdb.get_gallery_work(&board, &work).await.unwrap().unwrap().is_deleted);
         assert!(state.wdb.list_albums("channel", &board).await.unwrap().iter().any(|album| album.album_id == b_album));
         assert!(!presentation_ended(&state, &session));
+        // Auto-assigning a fresh parent where admin B sits leaves B behind.
+        let parent = unique_voice_channel(&state, &format!("peer off auto {round}"), owner).await;
+        for id in [owner, admin_a, admin_b, member] {
+            state.wdb.add_channel_member(&parent, id, MemberRole::Member).await.unwrap();
+        }
+        b_c.join_voice(&parent).await;
+        a_c.emit("create-breakout-rooms", json!({"parentChannelId": parent, "roomCount": 2, "autoAssign": true})).await;
+        let created = a_c.event("breakout-rooms-created").await;
+        assert_eq!(created["parentChannelId"], parent.as_str(), "{switch:?}");
+        // Only a refusal answers the creator here; a granted move sends it
+        // nothing, so this wait times out.
+        assert_eq!(a_c.event("breakout-rooms-error").await["error"], relocation, "{switch:?}");
         for client in [&mut b_c, &mut observer] {
             client.settle().await;
             assert!(
@@ -1708,6 +1744,7 @@ async fn peer_sites_unchanged_when_off_missing_or_corrupt() {
                 client.events
             );
         }
+        b_c.join_voice(&voice).await;
 
         // Admin A's strict powers over a member are unchanged.
         let fresh = state.wdb.create_user(&format!("member-{round}"), None, "registered-test-hash").await.unwrap();
