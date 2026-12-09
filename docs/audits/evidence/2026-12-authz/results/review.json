@@ -1759,6 +1759,42 @@
    ],
    "status": "fixed",
    "tests_run": "All cargo commands were CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons ...\n- Before the fix: --test realtime_security_contract non_admin_voice_parent: 0 passed, 1 failed (the expected assertion).\n- After the fix:\n  - --test realtime_security_contract: 36 passed, 0 failed.\n  - --test channel_access_contract: 53 passed, 1 failed. The failure is failed_retention_write_preserves_policy_and_rolls_back_new_channel, which the skill file lists as a known failure when running as root.\n  - --test admin_role_contract: 17 passed, 0 failed, 1 ignored (it was already ignored).\n  - --test resource_ownership_contract: 17 passed, 0 failed.\n- Frontend (node_modules was already present, so no install ran):\n  - bun test src/lib/breakoutChannels.test.ts: 2 fail / 6 pass before the fix, 8 pass after.\n  - bun test src/lib/channelReorder*: pass, 0 fail.\n  - bun run check: 4 errors, all the known baseline \"Cannot find module 'xlsx'\" in fileAdapter.ts and fileAdapter.test.ts; no new errors.\n- No browser validation was done."
+  },
+  "x-locks-and-awaits-1": {
+   "client_impact": "none found. The socket event names and error payloads are unchanged. A relink attempted without the admin writer is still refused with the same reorder-channels-error message, or with the existing silent return in update-channel-settings.",
+   "commit": "32b75fc",
+   "files_changed": [
+    "core/crates/wabi-server/src/socketio/channel_ops.rs",
+    "core/crates/wabi-server/src/socketio/shared.rs",
+    "core/crates/wabi-server/src/socketio/wiring_handlers.rs",
+    "core/crates/wabi-server/tests/realtime_security_contract.rs"
+   ],
+   "notes": "I kept the earlier run's unfinished draft after review. My only change to it fixes an unused-must-use warning in the cyclic test: the writer guard is now bound and dropped. Commit 32b75fc is pushed to origin/claude/bold-pasteur-gfch5s. Its trailer uses the session's own Co-Authored-By line (Claude Opus 5.5), as the task's rules say. Left for the owner: whether reorder and update-channel-settings should also refuse to store a voice-parent cycle. That was optional defence in depth and was not done.",
+   "per_lead": [
+    {
+     "failed_before_fix": "panicked at realtime_security_contract.rs:3631: reorder held a credential reader while waiting for the membership writer; and at :3664: a voice parent setting held a credential reader while waiting for the membership writer",
+     "id": "x-locks-and-awaits#1",
+     "note": "The committed handle_update_channel_settings had the same upgrade-while-holding-the-revocations-reader bug (shared reader, then require_socket_channel, then take() and write().await), even though the reviewer said it was correct. Both handlers now classify the change from store reads and the handshake account, take the writer (admin) or the shared reader before resolve_identity/require_socket_channel, and re-check admin and the reorder batch under the lock. A non-admin never queues the writer, and a relink attempted without the writer is refused.",
+     "outcome": "fixed",
+     "test": "tests/realtime_security_contract.rs::admin_voice_relink_reorder_never_holds_a_credential_reader_while_waiting_for_the_membership_writer (also ::admin_voice_parent_setting_never_holds_a_credential_reader_while_waiting_for_the_membership_writer)"
+    },
+    {
+     "failed_before_fix": "thread 'channel_eviction_terminates_on_cyclic_voice_parents' has overflowed its stack / fatal runtime error: stack overflow, aborting (SIGABRT)",
+     "id": "x-locks-and-awaits#2",
+     "note": "evict_channel_user now evicts the given room through a new helper evict_channel_user_rooms, lists channels once, and walks voice children with a worklist plus a visited set, so each room is evicted at most once. The fail-closed auth-revoked branch on a list_channels error is kept. The optional write-time cycle refusal in reorder and update-channel-settings was not added; a stored cycle is still fail-closed by channel_role_allows.",
+     "outcome": "fixed",
+     "test": "tests/realtime_security_contract.rs::channel_eviction_terminates_on_cyclic_voice_parents"
+    },
+    {
+     "failed_before_fix": "Already fixed on the branch before this task: commit 2dfe9f9 made broadcast_state async with .await at all five call sites, and group_kick_removes_the_removed_socket_from_the_group_game_room already asserts that the claim and move broadcasts reach both players without a rejoin.",
+     "id": "x-locks-and-awaits#3",
+     "note": "No change needed.",
+     "outcome": "not-reproduced",
+     "test": "none"
+    }
+   ],
+   "status": "fixed",
+   "tests_run": "Fail-first, with the draft's src changes stashed (test file kept): --test realtime_security_contract -- never_holds_a_credential_reader gave 0 passed, 2 failed, both on their own assertion. -- channel_eviction_terminates_on_cyclic_voice_parents aborted with a stack overflow. After restoring the draft (stash popped, none left behind): --test realtime_security_contract gave 39 passed, 0 failed. --test channel_access_contract gave 56 passed, 1 failed; the failure is failed_retention_write_preserves_policy_and_rolls_back_new_channel, the known root-user environment failure. --test resource_ownership_contract gave 18 passed, 0 failed. --lib socketio gave 104 passed, 0 failed. All runs used CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons."
   }
  }
 }

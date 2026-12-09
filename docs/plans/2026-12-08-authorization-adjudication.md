@@ -113,6 +113,25 @@ Asked and answered 2026-12-08. These were reported as "owner decides" because ea
 
 Not asked, left unchanged and reported: whether guests may ring members at all; anonymous blob download by hash; peer-to-peer file offers with no relationship check; the public add-on list (F-08); LAN discovery for guests and bots; moderators deleting messages of higher-ranked authors; upload init without a channel (L14); the LAN candidate filter (L20).
 
+### Rank rule (owner, 2026-12-09)
+
+The owner's words: the owner is the final authority on a server ("if he doesn't want responsibility he should not be running the service; that's why there's a transfer ability"), "a private shouldn't be able to shut the president up by an order", and otherwise "standard logic and good leadership structuring".
+
+Read as the rules below. They only ever add refusals; they never give a power to an account that lacked it.
+
+1. The ladder is owner, admin, moderator, member, guest. A bot holds no staff rank.
+2. A staff power used on another account, or on something that account wrote or owns, works only when the actor strictly outranks that account. Equal rank is refused: an admin cannot act on another admin, a moderator not on another moderator. Nobody can use a staff power on the owner. The owner can use every staff power on anyone.
+3. Lifting a restriction (unmute, undeafen, unban, ending a timeout) is a staff power on the restricted account, so the same comparison applies. A muted admin cannot lift a mute the owner placed, and neither can another admin.
+4. Granting or removing a role needs both: the actor outranks the target as it stands, and the role is below the actor's own rank. Only the owner makes or unmakes an admin.
+5. An action that reaches everyone at once (for example revoking every session) and would hit accounts of equal or higher rank is for the owner only.
+6. Unchanged: what an account does to itself or to its own content, ordinary member features, and reading. Server rank gives no new power inside a DM or group.
+
+This settles the two items left for the owner below (an admin removing another admin's role through `assign-role`; lifting a voice mute without a rank check) and the rank questions among the sorted notes. It is applied in its own round: a read-only map of every staff power first, then fixes one at a time with a failing test first.
+
+Not settled by this, still listed as questions: what guests may do, what bots may do in DMs and groups, what admins may see of private conversations, who may issue helper-node and bot credentials, the Lore defaults, the anonymous routes, and whether a lower rank may undo a decision a higher rank took about a member below both.
+
+Ideas the owner raised, recorded and not built: an optional mode, off by default, in which admins can vote to replace an owner (off by default because a corrupt set of admins could abuse it); the owner's options to move the hosting or stop hosting; a full teardown was judged overreach toward the people running anchors.
+
 ## Rules for this work
 
 - A finding counts only when it names the attacker, the request and what they gain. "Looks unguarded" is not a finding.
