@@ -4483,6 +4483,58 @@ async fn non_member_whiteboard_join_does_not_wait_on_the_channel_gate() {
     assert_eq!(insider.event("whiteboard:joined").await["boardId"], board.as_str());
 }
 
+#[tokio::test]
+async fn non_member_whiteboard_snapshot_patch_and_cursor_do_not_wait_on_the_channel_gate() {
+    use wabi_server::channel_access::publication_gate;
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let outsider = state
+        .wdb
+        .create_user("outsider", None, "registered-test-hash")
+        .await
+        .unwrap();
+    let channel = state
+        .wdb
+        .create_channel("gated board", ChannelKind::Text, owner, false)
+        .await
+        .unwrap();
+    for uid in [owner, member] {
+        state.wdb.add_channel_member(&channel, uid, MemberRole::Member).await.unwrap();
+    }
+    let board = format!("channel:{channel}");
+    let app = app(&state);
+    let mut stranger = SocketClient::connect(&app, &jwt(&state, &claims(outsider, false))).await;
+
+    let gate = publication_gate(&state, &channel).lock().await;
+    stranger
+        .emit("whiteboard:snapshot", json!({"boardId": board, "document": {"elements": []}}))
+        .await;
+    let refused = tokio::time::timeout(Duration::from_secs(1), stranger.event("whiteboard:error"))
+        .await
+        .expect("a non-member's whiteboard:snapshot waited on the channel's publication gate");
+    assert_eq!(refused["code"], "UNAUTHORIZED", "{refused}");
+    assert_eq!(refused["boardId"], board.as_str(), "{refused}");
+
+    stranger
+        .emit("whiteboard:patch", json!({"boardId": board, "patchId": "p1", "patch": {"ops": []}}))
+        .await;
+    let refused = tokio::time::timeout(Duration::from_secs(1), stranger.event("whiteboard:error"))
+        .await
+        .expect("a non-member's whiteboard:patch waited on the channel's publication gate");
+    assert_eq!(refused["code"], "UNAUTHORIZED", "{refused}");
+    assert_eq!(refused["boardId"], board.as_str(), "{refused}");
+
+    stranger
+        .emit("whiteboard:cursor", json!({"boardId": board, "cursor": {"x": 1, "y": 1}}))
+        .await;
+    let refused = tokio::time::timeout(Duration::from_secs(1), stranger.event("whiteboard:error"))
+        .await
+        .expect("a non-member's whiteboard:cursor waited on the channel's publication gate");
+    assert_eq!(refused["channelId"], channel.as_str(), "{refused}");
+    drop(gate);
+}
+
 /// Bob (owner), Carol and Mallory sit in one Voice room's roster.
 async fn voice_trio(state: &Arc<AppState>, app: &Router, owner: u64, name: &str, carol_role: &str)
     -> (String, u64, SocketClient, SocketClient, SocketClient) {
