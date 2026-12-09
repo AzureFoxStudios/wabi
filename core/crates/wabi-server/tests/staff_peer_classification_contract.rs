@@ -275,8 +275,10 @@ fn names_peer_action(text: &str) -> bool {
 }
 
 /// Problems in the table itself, independent of the source: a call of the
-/// peer form or of a peer wrapper listed as Strict, and a peer wrapper whose
-/// callers are not tracked because its name is not a token.
+/// peer form listed as Strict, and a peer wrapper whose callers are not
+/// tracked because its name is not a token. A Strict caller of a peer wrapper
+/// is allowed here; `strict_wrapper_call_problems` requires it to pass a
+/// literal `None` as `peer`.
 fn table_problems(table: &[(&str, &str, &str, Class)], tokens: &[&str], peer_wrappers: &[&str]) -> Vec<String> {
     let mut problems = Vec::new();
     for wrapper in peer_wrappers {
@@ -286,10 +288,105 @@ fn table_problems(table: &[(&str, &str, &str, Class)], tokens: &[&str], peer_wra
         }
     }
     for (rel, name, token, class) in table {
-        let reaches_peer = *token == ".outranks_or_peer("
-            || peer_wrappers.iter().any(|wrapper| *token == format!("{wrapper}("));
-        if reaches_peer && *class == Strict {
+        if *token == ".outranks_or_peer(" && *class == Strict {
             problems.push(format!("{rel} {name} {token} reaches the peer form but is listed as Strict"));
+        }
+    }
+    problems
+}
+
+fn is_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+/// A Strict caller of a peer wrapper must pass a literal `None` as `peer`
+/// (its last argument). Anything else, even an `Option<PeerAction>` obtained
+/// without naming the type, is reported, as is a call whose argument list
+/// cannot be read to its closing `)`.
+fn strict_wrapper_call_problems(rel: &str, name: &str, body: &[String], peer_wrappers: &[&str]) -> Vec<String> {
+    let text = body.join("\n");
+    let bytes = text.as_bytes();
+    let mut problems = Vec::new();
+    for wrapper in peer_wrappers {
+        let call = format!("{wrapper}(");
+        for (at, _) in text.match_indices(&call) {
+            if at > 0 && is_ident_byte(bytes[at - 1]) {
+                continue;
+            }
+            if text[..at].ends_with("fn ") {
+                continue;
+            }
+            // Split the arguments at top-level commas up to the matching `)`.
+            let open = at + call.len();
+            let (mut depth, mut start, mut args, mut closed) = (0i32, open, Vec::new(), false);
+            for (offset, b) in bytes[open..].iter().enumerate() {
+                match b {
+                    b'(' | b'[' | b'{' => depth += 1,
+                    b')' if depth == 0 => {
+                        args.push(text[start..open + offset].trim());
+                        closed = true;
+                        break;
+                    }
+                    b')' | b']' | b'}' => depth -= 1,
+                    b',' if depth == 0 => {
+                        args.push(text[start..open + offset].trim());
+                        start = open + offset + 1;
+                    }
+                    _ => {}
+                }
+            }
+            if args.last() == Some(&"") {
+                args.pop(); // trailing comma
+            }
+            let passes_none = closed && args.last() == Some(&"None");
+            if !passes_none {
+                problems.push(format!("{rel} {name}: Strict call of {wrapper} without a literal None as peer"));
+            }
+        }
+    }
+    problems
+}
+
+/// Callers of a Peer fn other than the socket dispatcher or another fn the
+/// table classifies as Peer or Wrapper: such a caller would reach the switch
+/// without being classified and without naming `PeerAction` itself.
+fn untracked_peer_callers(sources: &[Source], per_fn: &BTreeMap<(&str, &str), Class>) -> Vec<String> {
+    let mut problems = Vec::new();
+    for ((_, name), class) in per_fn {
+        if !matches!(class, Peer(_)) {
+            continue;
+        }
+        let call = format!("{name}(");
+        let def = format!("fn {name}(");
+        for source in sources {
+            let mut current = String::from("<file>");
+            for line in &source.lines {
+                if is_comment(line) {
+                    continue;
+                }
+                if let Some(n) = fn_name(line) {
+                    current = n;
+                }
+                let bytes = line.as_bytes();
+                let hits = line
+                    .match_indices(&call)
+                    .filter(|(at, _)| *at == 0 || !(is_ident_byte(bytes[at - 1]) || bytes[at - 1] == b'.'))
+                    .filter(|(at, _)| !line[..*at + call.len()].ends_with(&def))
+                    .count();
+                if hits == 0 {
+                    continue;
+                }
+                let dispatcher = source.rel == "socketio/wiring.rs" && current == "create_socket_layer";
+                let classified =
+                    matches!(per_fn.get(&(source.rel.as_str(), current.as_str())), Some(Peer(_) | Wrapper));
+                if !dispatcher && !classified {
+                    problems.push(format!(
+                        "Peer fn {name} is called from {} {current}; make it a Wrapper in PEER_WRAPPERS and TOKENS \
+                         with a `peer: Option<` argument",
+                        source.rel
+                    ));
+                }
+            }
         }
     }
     problems
@@ -321,10 +418,56 @@ fn the_table_checks_catch_a_peer_call_hidden_from_classification() {
     // A peer wrapper whose own callers are not tokens.
     let rows = [("api/x.rs", "peer_ok", ".outranks_or_peer(", Wrapper)];
     assert!(!table_problems(&rows, TOKENS, &["peer_ok"]).is_empty());
-    // Callers of a tracked peer wrapper listed as Strict.
+    // A Strict caller of a tracked peer wrapper is allowed by the table check...
     let tokens = [".outranks_or_peer(", "peer_ok("];
     let rows = [("api/x.rs", "caller", "peer_ok(", Strict)];
+    assert!(table_problems(&rows, &tokens, &["peer_ok"]).is_empty());
+    // ...but the peer form itself still may not be Strict, with or without wrappers.
+    let rows = [("api/x.rs", "caller", ".outranks_or_peer(", Strict)];
     assert!(!table_problems(&rows, &tokens, &["peer_ok"]).is_empty());
+    // A Strict caller must pass a literal None as peer; anything else is reported.
+    let ok = ["    if !peer_ok(&s, a, t, None).await {".to_string()];
+    assert!(strict_wrapper_call_problems("api/x.rs", "caller", &ok, &["peer_ok"]).is_empty());
+    let ok = ["    if !peer_ok(", "        &s, f(a), t,", "        None,", "    ).await {"].map(str::to_string);
+    assert!(strict_wrapper_call_problems("api/x.rs", "caller", &ok, &["peer_ok"]).is_empty());
+    let bad = ["    if !peer_ok(&s, a, t, action_for(k)).await {".to_string()];
+    assert!(!strict_wrapper_call_problems("api/x.rs", "caller", &bad, &["peer_ok"]).is_empty());
+    let bad = ["    if !peer_ok(&s, a, t, peer).await { return None) }".to_string()];
+    assert!(!strict_wrapper_call_problems("api/x.rs", "caller", &bad, &["peer_ok"]).is_empty());
+    let bad = ["    if !peer_ok(&s, None, t, Some(x)).await {".to_string()];
+    assert!(!strict_wrapper_call_problems("api/x.rs", "caller", &bad, &["peer_ok"]).is_empty());
+    // A Peer-labelled helper called from a fn outside the table hides its caller...
+    let mut per_fn: BTreeMap<(&str, &str), Class> = BTreeMap::new();
+    per_fn.insert(("api/x.rs", "peer_ok"), Peer("DemoteAdmin"));
+    let helper = Source {
+        rel: "api/x.rs".to_string(),
+        lines: vec![
+            "async fn peer_ok(state: &AppState, a: i64, t: i64) -> bool {".to_string(),
+            "    state.outranks_or_peer(PeerAction::DemoteAdmin, a, t).await".to_string(),
+            "}".to_string(),
+        ],
+    };
+    let ban = Source {
+        rel: "socketio/wiring_handlers.rs".to_string(),
+        lines: vec![
+            "pub async fn handle_admin_ban_user(socket: SocketRef, data: Value, state: &SocketState) {".to_string(),
+            "    if !peer_ok(&state.app, caller_id, target_user_id).await {".to_string(),
+        ],
+    };
+    assert!(!untracked_peer_callers(&[helper, ban], &per_fn).is_empty());
+    // ...while the socket dispatcher and the definition itself are not callers to report.
+    let helper = Source {
+        rel: "api/x.rs".to_string(),
+        lines: vec!["async fn peer_ok(state: &AppState, a: i64, t: i64) -> bool {".to_string()],
+    };
+    let dispatcher = Source {
+        rel: "socketio/wiring.rs".to_string(),
+        lines: vec![
+            "pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {".to_string(),
+            "    async move { peer_ok(&s, a, t).await }".to_string(),
+        ],
+    };
+    assert!(untracked_peer_callers(&[helper, dispatcher], &per_fn).is_empty());
     // A parameter typed `PeerAction` counts as naming it; a longer identifier does not.
     assert!(names_peer_action("async fn peer_ok(state: &AppState, action: PeerAction, a: i64)"));
     assert!(!names_peer_action("struct StaffPeerActionsInput {"));
@@ -385,7 +528,12 @@ fn every_rank_helper_call_is_classified() {
                 text.contains(&format!("PeerAction::{variant}")),
                 "{rel} {name} is Peer({variant}) but does not mention PeerAction::{variant}"
             ),
-            Strict => assert!(!names_peer_action(&text), "{rel} {name} is Strict but mentions PeerAction"),
+            Strict => {
+                assert!(!names_peer_action(&text), "{rel} {name} is Strict but mentions PeerAction");
+                let body = body_of(&sources, rel, name);
+                let calls = strict_wrapper_call_problems(rel, name, &body, PEER_WRAPPERS);
+                assert!(calls.is_empty(), "{}", calls.join("\n"));
+            }
             Wrapper => {
                 // (v) Wrappers outside the state.rs primitives take an explicit peer argument.
                 if !(*rel == "state.rs" && STATE_PRIMITIVES.contains(name)) {
@@ -395,6 +543,10 @@ fn every_rank_helper_call_is_classified() {
             Def => unreachable!(),
         }
     }
+
+    // (viii) A Peer fn is reached only from the dispatcher or another classified Peer/Wrapper fn.
+    let callers = untracked_peer_callers(&sources, &per_fn);
+    assert!(callers.is_empty(), "{}", callers.join("\n"));
 }
 
 #[test]
