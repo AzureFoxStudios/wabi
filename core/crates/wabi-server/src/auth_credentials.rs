@@ -161,14 +161,14 @@ impl AppState {
                         "Ownership requires an active registered human account".into(),
                     ));
                 }
-                // The outgoing owner's unspent recovery codes end with the
-                // transfer. Spending them first fails closed: a transfer that
-                // then fails leaves the owner without codes, never a former
-                // owner holding live ones.
-                let outgoing: Vec<String> = codes
+                // Every unspent recovery code ends with the transfer, including
+                // codes an earlier owner kept through an operator reset or an
+                // older transfer; the new owner issues their own. Spending them
+                // first fails closed: a transfer that then fails leaves the
+                // owner without codes, never a former owner holding live ones.
+                let outgoing: Vec<(String, i64)> = codes
                     .iter()
-                    .filter(|(_, user_id)| **user_id == actor.user_id)
-                    .map(|(digest, _)| digest.clone())
+                    .map(|(digest, user_id)| (digest.clone(), *user_id))
                     .collect();
                 for batch in outgoing.chunks(wabidb::projections::recovery_codes::MAX_OPERATIONS) {
                     crate::recovery_codes::commit(
@@ -176,14 +176,14 @@ impl AppState {
                         false,
                         batch
                             .iter()
-                            .map(|digest| wabidb::projections::recovery_codes::Operation::Consume {
+                            .map(|(digest, user_id)| wabidb::projections::recovery_codes::Operation::Consume {
                                 digest: digest.clone(),
-                                user_id: actor.user_id,
+                                user_id: *user_id,
                             })
                             .collect(),
                     )
                     .await?;
-                    for digest in batch {
+                    for (digest, _) in batch {
                         codes.remove(digest);
                     }
                 }

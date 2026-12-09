@@ -19,14 +19,16 @@ a queued ownership change can invalidate an earlier request. A code can be
 spent only by its bound account. Consumed digests remain in the projection and
 cannot be reissued. Concurrent attempts cannot both spend one code.
 
-An administration transfer of ownership spends every unspent code bound to the
-outgoing owner, with ordinary consume operations in their own commands (in
-batches of at most 512), before it commits the new owner. It holds the code
+An administration transfer of ownership spends every unspent code, whichever
+account it is bound to, with ordinary consume operations in their own commands
+(in batches of at most 512), before it commits the new owner. That includes
+codes an earlier owner kept through an operator reset or through a transfer made
+before transfers spent codes; the new owner issues their own. It holds the code
 guard ahead of the revocation and owner guards, the same order as recovery. If
 the transfer then fails, the owner keeps ownership without codes and issues new
-ones; a former owner never keeps live codes. Replay reaches the same state, so
-after a restart the previous owner's codes stay spent. Operator reset does not
-spend codes.
+ones. Replay reaches the same state, so after a restart those codes stay spent.
+Operator reset does not spend codes, so a former owner replaced by a reset keeps
+live codes until the next transfer.
 
 Code-based recovery writes its consumed digest, restored owner and advancing
 global session cutoff in **one event and commit**. It requires the bound

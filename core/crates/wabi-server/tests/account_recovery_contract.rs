@@ -382,6 +382,114 @@ async fn a_voluntary_transfer_spends_the_previous_owner_codes_and_keeps_the_new_
 }
 
 #[tokio::test]
+async fn a_transfer_spends_codes_left_by_earlier_owners_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = Arc::new(AppState::new(config(dir.path())).await.unwrap());
+    let former = user(&state, "former-owner").await;
+    let middle = user(&state, "middle-owner").await;
+    let successor = user(&state, "successor").await;
+    // Codes bound to an earlier owner survive an operator reset (or a transfer
+    // made before transfers spent codes) and must not outlive a later transfer.
+    let stale = state
+        .generate_recovery_codes(former, 1)
+        .await
+        .unwrap()
+        .remove(0);
+    assert!(state.set_owner_durably(middle, Some(former)).await.unwrap());
+    let kept = state
+        .generate_recovery_codes(middle, 1)
+        .await
+        .unwrap()
+        .remove(0);
+    let (status, _) = post(
+        state.clone(),
+        "/admin/transfer-ownership",
+        json!({"userId": successor}),
+        Some((token(&state, middle, false), token(&state, middle, true))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let before = state.wdb.engine().barrier().current();
+    let epoch = state.revocations.read().await.epoch;
+    for (code, uid) in [(&stale, former), (&kept, middle)] {
+        let (status, _) = post(
+            state.clone(),
+            "/auth/recover",
+            json!({"code": code, "userId": uid}),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            code_value(&state, code),
+            CodeValue::Code {
+                digest: digest(code),
+                user_id: uid,
+                consumed: true
+            }
+        );
+    }
+    assert_eq!(*state.owner_user_id.read().await, Some(successor));
+    assert_eq!(state.revocations.read().await.epoch, epoch);
+    assert_eq!(state.wdb.engine().barrier().current(), before);
+    assert!(state.recovery_codes.read().await.is_empty());
+    drop(state);
+    std::fs::remove_file(dir.path().join("wabidb/projections/snapshot.json")).unwrap();
+    let reopened = reopen_server(dir.path()).await;
+    assert!(!reopened.recover_owner_with_code(&stale, former).await.unwrap());
+    assert_eq!(*reopened.owner_user_id.read().await, Some(successor));
+}
+
+#[tokio::test]
+async fn codes_issued_while_a_transfer_is_queued_are_not_minted_for_the_former_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = Arc::new(AppState::new(config(dir.path())).await.unwrap());
+    let original = user(&state, "original-owner").await;
+    let successor = user(&state, "successor").await;
+    // Park the transfer while it holds codes and revocations and waits for
+    // owner. A read guard lets the handler's own owner check through first.
+    let held = state.owner_user_id.read().await;
+    let (transferring, access, stepup) = (
+        state.clone(),
+        token(&state, original, false),
+        token(&state, original, true),
+    );
+    let transfer = tokio::spawn(async move {
+        post(
+            transferring,
+            "/admin/transfer-ownership",
+            json!({"userId": successor}),
+            Some((access, stepup)),
+        )
+        .await
+    });
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while state.revocations.try_read().is_ok() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    // An issue request that already passed the owner check queues on the codes lock.
+    let issuing = state.clone();
+    let issue = tokio::spawn(async move { issuing.generate_recovery_codes(original, 2).await });
+    drop(held);
+    assert_eq!(transfer.await.unwrap().0, StatusCode::OK);
+    let refused = issue.await.unwrap().unwrap_err().to_string();
+    assert!(
+        refused.contains("only the current owner"),
+        "a former owner must not receive live codes: {refused}"
+    );
+    assert!(state
+        .recovery_codes
+        .read()
+        .await
+        .values()
+        .all(|uid| *uid != original));
+    assert_eq!(*state.owner_user_id.read().await, Some(successor));
+}
+
+#[tokio::test]
 async fn a_fenced_writer_cannot_issue_spend_or_acknowledge_recovery() {
     let dir = tempfile::tempdir().unwrap();
     let state = Arc::new(AppState::new(config(dir.path())).await.unwrap());
