@@ -9,10 +9,13 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
     // Channel-ban eviction runs with only AppState; let it reach the live calls.
     *app.group_call_sessions.write().expect("group call handle lock poisoned") =
         Some(Arc::new(group_call_sessions.clone()));
+    let voice_channels: VoiceChannels = Arc::new(RwLock::new(HashMap::new()));
+    *app.voice_channels.write().expect("voice roster handle lock poisoned") =
+        Some(Arc::new(voice_channels.clone()));
     let state = SioState {
         app,
         connected_users,
-        voice_channels: Arc::new(RwLock::new(HashMap::new())),
+        voice_channels,
         group_call_sessions,
         breakout_rooms: Arc::new(RwLock::new(HashMap::new())),
         roster_cache: Arc::new(tokio::sync::Mutex::new(None)),

@@ -468,6 +468,11 @@ async fn signaling_consent(
     match record.channel_kind {
         wabidb::domain::ChannelKind::Voice if p2p_call => false,
         wabidb::domain::ChannelKind::Voice => {
+            // A roster slot alone is not access: the peer must still hold it.
+            if let Some(peer) = target_stable.as_deref() {
+                let Some(uid) = peer.strip_prefix("user-").and_then(|s| s.parse::<i64>().ok()) else { return false; };
+                if crate::channel_access::require_access(&state.app, uid, channel).await.is_err() { return false; }
+            }
             let voice = state.voice_channels.read().await;
             voice.get(channel).is_some_and(|members| {
                 members.iter().any(|p| p.socket_id == socket_id && p.stable_id == sender)
@@ -721,14 +726,25 @@ async fn on_call_recording_set_active(
             vec![group_id.to_string()]
         }
         "channel" => {
-            let voice = state.voice_channels.read().await;
-            voice
-                .iter()
-                .filter(|(_, members)| {
-                    members.iter().any(|p| p.socket_id == socket.id.to_string())
-                })
-                .map(|(channel_id, _)| channel_id.clone())
-                .collect()
+            let joined: Vec<String> = {
+                let voice = state.voice_channels.read().await;
+                voice
+                    .iter()
+                    .filter(|(_, members)| {
+                        members.iter().any(|p| p.socket_id == socket.id.to_string())
+                    })
+                    .map(|(channel_id, _)| channel_id.clone())
+                    .collect()
+            };
+            // A stale roster slot in a room the recorder can no longer access
+            // does not address that room.
+            let mut channel_ids = Vec::new();
+            for channel_id in joined {
+                if crate::channel_access::require_access(&state.app, identity.user_id, &channel_id).await.is_ok() {
+                    channel_ids.push(channel_id);
+                }
+            }
+            channel_ids
         }
         _ => {
             let _ = ack.send(&json!({"ok": false, "error": "unknown recording scope"}));

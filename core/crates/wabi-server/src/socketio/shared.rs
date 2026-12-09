@@ -118,7 +118,9 @@ async fn evict_channel_user_rooms(io: &SocketIo, state: &AppState, channel_id: &
         }
         None => None,
     };
+    let voice_lefts = evict_voice_roster_slots(io, state, channel_id, |p| p.stable_id == stable).await;
     drop(channel);
+    announce_voice_roster_evictions(io, state, channel_id, &voice_lefts).await;
     if let Some((remaining, cancelled)) = departure {
         let socket_ids: Vec<String> = io.sockets().into_iter()
             .filter(|device| device.extensions.get::<SioIdentity>().is_some_and(|identity| identity.user_id == user_id))
@@ -133,6 +135,7 @@ async fn evict_channel_user_rooms(io: &SocketIo, state: &AppState, channel_id: &
 pub async fn evict_channel_disallowed(io: &SocketIo, state: &AppState, channel_id: &str) {
     let media_room = format!("wabidb-call-channel:{channel_id}");
     let game_room = format!("game:{channel_id}");
+    let mut denied: HashSet<String> = HashSet::new();
     for device in io.sockets() {
         let Some(identity) = device.extensions.get::<SioIdentity>() else { continue; };
         if matches!(crate::channel_access::channel_role_allows(state, identity.user_id, channel_id).await, Ok(true)) {
@@ -145,7 +148,46 @@ pub async fn evict_channel_disallowed(io: &SocketIo, state: &AppState, channel_i
             crate::api::voice_self_state::remove(channel_id, &device.id.to_string());
         evict_channel_whiteboards(&device, channel_id);
             evict_channel_games(channel_id);
+        denied.insert(device.id.to_string());
         let _ = device.emit("channel-access-revoked", &json!({ "channelId": channel_id }));
+    }
+    if denied.is_empty() { return; }
+    let voice_lefts = evict_voice_roster_slots(io, state, channel_id, |p| denied.contains(&p.socket_id)).await;
+    announce_voice_roster_evictions(io, state, channel_id, &voice_lefts).await;
+}
+
+/// Take matching participants out of a voice room's live roster, which is what
+/// screen-share, WebRTC and recording consent read. Cancels their pending voice
+/// admissions and drops their relay headers as voice-channel-kick does. Callers
+/// that hold the channel's publication gate take it before this roster lock.
+async fn evict_voice_roster_slots(
+    io: &SocketIo,
+    state: &AppState,
+    channel_id: &str,
+    evicted: impl Fn(&VoiceParticipant) -> bool,
+) -> Vec<VoiceParticipant> {
+    let Some(voice) = state.voice_channels.read().expect("voice roster handle lock poisoned").clone()
+        .and_then(|voice| voice.downcast_ref::<VoiceChannels>().cloned()) else { return Vec::new(); };
+    let mut voice = voice.write().await;
+    let Some(members) = voice.get_mut(channel_id) else { return Vec::new(); };
+    let removed: Vec<VoiceParticipant> = members.iter().filter(|p| evicted(p)).cloned().collect();
+    members.retain(|p| !evicted(p));
+    for target in io.sockets().into_iter().filter(|s| removed.iter().any(|p| p.socket_id == s.id.to_string())) {
+        advance_voice_intent(&target, channel_id, false);
+        advance_voice_intent(&target, channel_id, true);
+        wabidb_header_cache_forget_session_socket(&format!("channel:{channel_id}"), &target.id.to_string());
+    }
+    removed
+}
+
+/// Tell the room's viewers each evicted roster slot is gone, as disconnect does.
+async fn announce_voice_roster_evictions(io: &SocketIo, state: &AppState, channel_id: &str, removed: &[VoiceParticipant]) {
+    for participant in removed {
+        emit_voice_roster(io, state, &[channel_id], None, "voice-channel-user-left", &json!({
+            "channelId": channel_id,
+            "userId":    participant.stable_id,
+            "socketId":  participant.socket_id,
+        })).await;
     }
 }
 

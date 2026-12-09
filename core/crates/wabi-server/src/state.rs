@@ -144,6 +144,10 @@ pub struct AppState {
     /// progress. Type-erased because the socket module is compiled twice
     /// (`crate::socketio` and `crate::socketio_impl`); each downcasts to its own.
     pub group_call_sessions: std::sync::RwLock<Option<Arc<dyn std::any::Any + Send + Sync>>>,
+    /// The Socket.IO layer's live voice rosters, installed with the layer the
+    /// same way: a channel ban or a raised role gate must take the account's
+    /// roster slots, which carry signaling and recording consent, with it.
+    pub voice_channels: std::sync::RwLock<Option<Arc<dyn std::any::Any + Send + Sync>>>,
     /// Blacklist manager for bans
     pub blacklist: RwLock<Option<Arc<BlacklistManager>>>,
     /// One serialized Server Center policy/case store shared by HTTP and live sends.
@@ -641,6 +645,7 @@ impl AppState {
             sio: std::sync::RwLock::new(None),
             connected_users: Arc::new(RwLock::new(HashMap::new())),
             group_call_sessions: std::sync::RwLock::new(None),
+            voice_channels: std::sync::RwLock::new(None),
             blacklist: RwLock::new(Some(Arc::new(blacklist))),
             server_center,
             addon_switches,

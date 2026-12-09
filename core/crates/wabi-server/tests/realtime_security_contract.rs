@@ -4429,3 +4429,102 @@ async fn non_member_whiteboard_join_does_not_wait_on_the_channel_gate() {
     insider.emit("whiteboard:join", json!({"boardId": board})).await;
     assert_eq!(insider.event("whiteboard:joined").await["boardId"], board.as_str());
 }
+
+/// Bob (owner), Carol and Mallory sit in one Voice room's roster.
+async fn voice_trio(state: &Arc<AppState>, app: &Router, owner: u64, name: &str, carol_role: &str)
+    -> (String, u64, SocketClient, SocketClient, SocketClient) {
+    let carol = staff_account(state, &format!("{name} carol"), carol_role, owner).await;
+    let mallory = state.wdb.create_user(&format!("{name} mallory"), None, "registered-test-hash").await.unwrap();
+    let room = state.wdb.create_channel(name, ChannelKind::Voice, owner, false).await.unwrap();
+    for uid in [carol, mallory] {
+        state.wdb.add_channel_member(&room, uid, MemberRole::Member).await.unwrap();
+    }
+    let mut bob = SocketClient::connect(app, &jwt(state, &claims(owner, false))).await;
+    let mut carol_client = SocketClient::connect(app, &jwt(state, &claims(carol, false))).await;
+    let mut mallory_client = SocketClient::connect(app, &jwt(state, &claims(mallory, false))).await;
+    for client in [&mut bob, &mut carol_client, &mut mallory_client] {
+        client.emit("voice-channel-join", json!({"channelId": room})).await;
+        assert_eq!(client.event("voice-channel-admitted").await["channelId"], room.as_str());
+    }
+    (room, mallory, bob, carol_client, mallory_client)
+}
+
+/// After Mallory lost access to `room`: Bob's screen share and offer do not
+/// reach her, her channel recording names nobody's room, and Bob and Carol
+/// still share the room's signaling.
+async fn assert_voice_slot_gone(
+    room: &str, owner: u64, mallory: u64,
+    bob: &mut SocketClient, carol: &mut SocketClient, mallory_client: &mut SocketClient,
+) {
+    let mallory_stable = format!("user-{mallory}");
+    mallory_client.barrier().await;
+    mallory_client.events.clear();
+
+    bob.emit("start-screen-share", json!({"channelId": room, "requestId": "after-revocation"})).await;
+    let targets = bob.event("screen-share-targets").await;
+    let ids: Vec<&str> = targets["targets"].as_array().unwrap().iter()
+        .filter_map(|target| target["userId"].as_str()).collect();
+    assert!(!ids.contains(&mallory_stable.as_str()), "revoked account still a screen-share target: {targets}");
+    assert!(ids.iter().any(|id| id.starts_with("user-") && *id != mallory_stable),
+        "the retained participant lost the screen share: {targets}");
+    assert_eq!(carol.event("screen-share-started").await["senderId"], format!("user-{owner}"));
+    bob.emit("webrtc-offer", json!({"channelId": room, "targetId": mallory_client.socket_id,
+        "offer": {"type": "offer", "sdp": "revoked-canary"}})).await;
+
+    mallory_client.emit("call-recording-set-active", json!({"active": true, "scope": "channel"})).await;
+    bob.emit("call-recording-set-active", json!({"active": true, "scope": "channel"})).await;
+    let own = carol.event("call-recording-presence-changed").await;
+    assert_eq!(own["recorder"]["userId"], format!("user-{owner}"), "{own}");
+    assert_eq!(own["channelIds"], json!([room]), "{own}");
+
+    for client in [&mut *bob, &mut *mallory_client] {
+        client.barrier().await;
+    }
+    assert!(
+        !mallory_client.events.iter().any(|event| event[0] == "screen-share-started" || event[0] == "webrtc-offer"),
+        "revoked account still received the room's signaling: {:?}", mallory_client.events
+    );
+    assert!(
+        !bob.events.iter().chain(carol.events.iter()).any(|event| event[0] == "call-recording-presence-changed"
+            && event[1]["recorder"]["userId"] == mallory_stable.as_str()),
+        "revoked account announced a recording in the room: {:?}", bob.events
+    );
+    // The room's remaining participants are told the slot is gone.
+    assert!(
+        bob.events.iter().any(|event| event[0] == "voice-channel-user-left" && event[1]["channelId"] == room
+            && event[1]["userId"] == mallory_stable.as_str()
+            && event[1]["socketId"] == mallory_client.socket_id.as_str()),
+        "the room was not told the revoked account left: {:?}", bob.events
+    );
+}
+
+#[tokio::test]
+async fn channel_ban_drops_voice_roster_consent_for_screen_share_and_recording() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_, owner, _) = accounts(&state).await;
+    let app = app(&state);
+    let (room, mallory, mut bob, mut carol, mut mallory_client) =
+        voice_trio(&state, &app, owner, "banned voice room", "Member").await;
+    state.get_blacklist().await.unwrap()
+        .restrict_channel(&room, mallory as i64, "ban", None).await.unwrap();
+    let io = state.socket_io().unwrap();
+    wabi_server::socketio::evict_channel_user(&io, &state, &room, mallory as i64).await;
+    assert_voice_slot_gone(&room, owner, mallory, &mut bob, &mut carol, &mut mallory_client).await;
+}
+
+#[tokio::test]
+async fn raised_gate_drops_voice_roster_slot() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_, owner, _) = accounts(&state).await;
+    let app = app(&state);
+    let (room, mallory, mut bob, mut carol, mut mallory_client) =
+        voice_trio(&state, &app, owner, "gated voice room", "Admin").await;
+    let gate = Request::put(format!("/server-center/channel-gates/{room}"))
+        .header("authorization", format!("Bearer {}", jwt(&state, &claims(owner, false))))
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"minRole": "admin"}).to_string())).unwrap();
+    assert_eq!(app.clone().oneshot(gate).await.unwrap().status(), StatusCode::OK);
+    assert_voice_slot_gone(&room, owner, mallory, &mut bob, &mut carol, &mut mallory_client).await;
+}
