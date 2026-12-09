@@ -66,6 +66,9 @@ refresh tokens, step-up tokens and bot credentials cannot access services.
   duplicated IDs/names, newly unknown services/members and guest memberships
   are rejected. Retained orphan associations can be removed. Maximum 128 custom
   roles, 40 characters per name, 10,000 memberships per role, 1 MiB aggregate.
+  Only the server owner may change the services of `builtin:owner` or
+  `builtin:admin`, or add or remove a custom-role member the caller does not
+  strictly outrank (403); an administrator may still add or remove itself.
 - `GET /services`: registered-account list of currently exposed and granted
   services, `{services:[{id,name,kind}]}`. This list is informational; it is not
   an access ticket.

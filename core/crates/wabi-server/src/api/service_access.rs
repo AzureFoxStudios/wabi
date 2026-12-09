@@ -219,6 +219,50 @@ async fn admin_save(
             "Roles changed. Reload before trying again.",
         ));
     }
+    if !state.is_owner(actor).await {
+        let services_of = |roles: &[ServiceRole], id: &str| {
+            roles
+                .iter()
+                .find(|r| r.id == id)
+                .map(|r| r.services.iter().cloned().collect::<HashSet<String>>())
+                .unwrap_or_default()
+        };
+        let members_of = |roles: &[ServiceRole], id: &str| {
+            roles
+                .iter()
+                .find(|r| r.id == id)
+                .map(|r| r.members.iter().copied().collect::<HashSet<u64>>())
+                .unwrap_or_default()
+        };
+        for id in ["builtin:owner", "builtin:admin"] {
+            if services_of(&previous.roles, id) != services_of(&input.roles, id) {
+                return Err(json_error(
+                    StatusCode::FORBIDDEN,
+                    "Only the server owner can change what owners and administrators reach",
+                ));
+            }
+        }
+        let custom_ids = previous
+            .roles
+            .iter()
+            .chain(&input.roles)
+            .map(|r| r.id.as_str())
+            .filter(|id| !id.starts_with("builtin:"))
+            .collect::<HashSet<_>>();
+        for id in custom_ids {
+            let before = members_of(&previous.roles, id);
+            let after = members_of(&input.roles, id);
+            for uid in before.symmetric_difference(&after) {
+                let uid = *uid as i64;
+                if uid != actor && !state.outranks(actor, uid).await {
+                    return Err(json_error(
+                        StatusCode::FORBIDDEN,
+                        "Only the server owner can add or remove an administrator from a service role",
+                    ));
+                }
+            }
+        }
+    }
     let services = registry(&state).await?;
     let users = state.wdb.list_users().await.map_err(|_| unavailable())?;
     if input.roles.len() < BUILTINS.len() || input.roles.len() > 134 {
