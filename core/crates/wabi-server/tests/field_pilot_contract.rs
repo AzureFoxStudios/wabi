@@ -416,6 +416,46 @@ async fn field_routes_require_operator_opt_in_and_consent_then_purge_reports() {
         .0,
         StatusCode::OK
     );
+    let (status, before_leave, _) =
+        call(&app, Method::GET, &detail, &owner_token, json!(null)).await;
+    assert_eq!(status, StatusCode::OK);
+    let roster = before_leave["session"]["participants"].clone();
+    assert!(roster
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|participant| participant["userId"] != json!(outsider)));
+    // A server admin who is not in the session cannot leave it.
+    assert_eq!(
+        call(
+            &app,
+            Method::POST,
+            &format!("{detail}/leave"),
+            &outsider_token,
+            json!({})
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    // The leader cannot leave without ending the session.
+    let (status, refused, _) = call(
+        &app,
+        Method::POST,
+        &format!("{detail}/leave"),
+        &owner_token,
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(refused
+        .to_string()
+        .contains("End the session to leave as leader"));
+    let (status, after_refusals, _) =
+        call(&app, Method::GET, &detail, &owner_token, json!(null)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(after_refusals["session"]["participants"], roster);
+    assert_eq!(after_refusals["session"]["isLeader"], json!(true));
     assert_eq!(
         call(
             &app,
