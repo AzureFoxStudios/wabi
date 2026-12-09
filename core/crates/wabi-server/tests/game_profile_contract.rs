@@ -159,3 +159,32 @@ async fn games_replay_after_process_exit_preserves_account_and_private_board() {
     let row=store.get_game_profile(user.user_id).unwrap();assert_eq!(row.entries.len(),1);assert_eq!(row.steam_id.as_deref(),Some("76561198000000000"));
     assert_eq!(row.entries[0].visibility,wabidb::projections::game_profiles::Visibility::Private);
 }
+#[tokio::test]
+async fn steam_link_complete_refuses_another_account_and_another_session() {
+    let dir=tempfile::tempdir().unwrap();let state=server(dir.path()).await;
+    std::env::set_var("WABI_STEAM_PUBLIC_URL","https://wabi.example");
+    state.set_addon_enabled("steam",true).await.unwrap();
+    let a=state.wdb.create_user("steam-a",None,"hash").await.unwrap();
+    let b=state.wdb.create_user("steam-b",None,"hash").await.unwrap();
+    let (ta1,ta2,tb)=(jwt(&state,a),jwt(&state,a),jwt(&state,b));
+    let app=create_api_router(state.clone()).with_state(state.clone());
+    let (status,started)=request(&app,Method::POST,"/steam/link/start",&ta1,json!({"revision":"0"})).await;
+    assert_eq!(status,StatusCode::OK,"{started}");
+    let body=json!({"ticket":started["ticket"],"proof":started["proof"],"receipt":"ab".repeat(32)});
+    // Another account, holding the ticket and proof, cannot complete A's connection.
+    let (status,reply)=request(&app,Method::POST,"/steam/link/complete",&tb,body.clone()).await;
+    assert_eq!(status,StatusCode::FORBIDDEN,"another account completed A's Steam link: {reply}");
+    assert!(reply.to_string().contains("Use the Wabi session that started this connection"),"{reply}");
+    // A's other session (a different jti) cannot complete it either.
+    let (status,reply)=request(&app,Method::POST,"/steam/link/complete",&ta2,body.clone()).await;
+    assert_eq!(status,StatusCode::FORBIDDEN,"another session completed A's Steam link: {reply}");
+    assert!(state.wdb.get_game_profile(a).unwrap().steam_id.is_none());
+    assert!(state.wdb.get_game_profile(b).unwrap().steam_id.is_none());
+    // The starting session passes the binding and stops only at the Steam stage,
+    // which also shows the refused attempts left the flow in place.
+    let (status,reply)=request(&app,Method::POST,"/steam/link/complete",&ta1,body).await;
+    assert_eq!(status,StatusCode::BAD_REQUEST,"{reply}");
+    assert!(reply.to_string().contains("Complete Steam sign-in first"),"{reply}");
+    assert!(state.wdb.get_game_profile(a).unwrap().steam_id.is_none());
+    std::env::remove_var("WABI_STEAM_PUBLIC_URL");
+}
