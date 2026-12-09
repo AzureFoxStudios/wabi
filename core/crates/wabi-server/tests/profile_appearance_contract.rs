@@ -673,9 +673,17 @@ async fn guest_session_cannot_upload_profile_media_picture_or_background() {
         let files_before = listing();
         let records_before = state.upload_registry.list().await.len();
         let (status, body) = upload(path, field, guest.clone()).await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "guest upload to {path} was not refused as forbidden: {status} {body}"
+        );
+        assert_eq!(body["type"], "Forbidden", "guest upload to {path}: {body}");
         assert!(
-            !status.is_success(),
-            "guest upload to {path} was accepted: {status} {body}"
+            body["error"]
+                .as_str()
+                .is_some_and(|e| e.starts_with("Guests cannot upload")),
+            "guest upload to {path} refused for the wrong reason: {body}"
         );
         assert_eq!(listing(), files_before, "guest upload to {path} wrote a file");
         assert_eq!(

@@ -692,7 +692,7 @@ pub async fn upload_background_image(
     mut multipart: axum::extract::Multipart,
 ) -> Result<Json<BackgroundImageResponse>> {
     if auth.is_guest {
-        return Err(anyhow::anyhow!("Guests cannot upload backgrounds").into());
+        return Err(crate::error::AppError::Forbidden("Guests cannot upload backgrounds".into()));
     }
 
     let mut file_data: Vec<u8> = Vec::new();
@@ -820,7 +820,7 @@ pub async fn upload_profile_media(
     mut multipart: axum::extract::Multipart,
 ) -> Result<Json<SimpleUploadResponse>> {
     if auth.is_guest {
-        return Err(anyhow::anyhow!("Guests cannot upload media").into());
+        return Err(crate::error::AppError::Forbidden("Guests cannot upload media".into()));
     }
 
     let mut file_data: Vec<u8> = Vec::new();
@@ -903,7 +903,9 @@ pub async fn upload_profile_picture(
 ) -> Result<Json<ProfilePictureResponse>> {
     // WS-3e: guests cannot upload profile pictures.
     if auth.is_guest {
-        return Err(anyhow::anyhow!("Guests cannot upload profile pictures").into());
+        return Err(crate::error::AppError::Forbidden(
+            "Guests cannot upload profile pictures".into(),
+        ));
     }
 
     let mut file_data: Vec<u8> = Vec::new();
