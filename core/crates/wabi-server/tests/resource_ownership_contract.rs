@@ -581,6 +581,59 @@ async fn only_thread_author_or_moderator_can_choose_a_solution() {
 }
 
 #[tokio::test]
+async fn moderator_cannot_choose_their_own_reply_as_solution() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (author, _, staff) = users(&state).await;
+    let ch = channel(&state, &[author, staff], ChannelKind::Forum).await;
+    let thread = state
+        .wdb
+        .create_forum_thread(&ch, "question", author, Some("t"), None, None)
+        .await
+        .unwrap();
+    let staffs = state
+        .wdb
+        .create_forum_post(&ch, &thread, "staff answer", staff, None)
+        .await
+        .unwrap();
+    let authors = state
+        .wdb
+        .create_forum_post(&ch, &thread, "author answer", author, None)
+        .await
+        .unwrap();
+    role(&state, staff, "Moderator").await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let path = |post: &str| format!("/forum/{ch}/threads/{thread}/posts/{post}/solution");
+    let seq = state.wdb.engine().projection_state().applied_commit_seq();
+    assert_eq!(
+        request(&app, Method::POST, &path(&staffs), &jwt(&state, staff), Value::Null)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        state.wdb.engine().projection_state().applied_commit_seq(),
+        seq
+    );
+    assert!(
+        !state
+            .wdb
+            .get_forum_post(&ch, &thread, &staffs)
+            .await
+            .unwrap()
+            .unwrap()
+            .is_solution
+    );
+    // A moderator may still mark the thread author's own answer.
+    assert_eq!(
+        request(&app, Method::POST, &path(&authors), &jwt(&state, staff), Value::Null)
+            .await
+            .0,
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
 async fn foreign_nested_ids_cannot_alias_into_a_permitted_channel() {
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;

@@ -342,8 +342,9 @@ async fn mark_solution(
                 .filter(|starter| starter.is_thread_starter)
                 .ok_or_else(|| AppError::NotFound("forum thread not found".into()))?;
             let caller = auth.user_id as u64;
-            if (starter.author_user_id != caller || target.author_user_id == caller)
-                && !can_moderate(&state, &auth, &channel_id).await?
+            if target.author_user_id == caller
+                || (starter.author_user_id != caller
+                    && !can_moderate(&state, &auth, &channel_id).await?)
             {
                 return Err(AppError::Forbidden(
                     "Only the thread's author or a moderator can choose its solution, and not on their own reply".into(),
