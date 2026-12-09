@@ -3602,3 +3602,116 @@ async fn non_admin_voice_parent_setting_never_queues_the_membership_writer() {
     assert!(state.wdb.get_channel(&room).await.unwrap().unwrap().parent_id.is_none());
     assert!(state.membership_gate.try_write().is_ok());
 }
+
+#[tokio::test]
+async fn admin_voice_relink_reorder_never_holds_a_credential_reader_while_waiting_for_the_membership_writer(
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_member, owner, _) = accounts(&state).await;
+    let parent = state.wdb.create_channel("parent", ChannelKind::Voice, owner, false).await.unwrap();
+    let loose = state.wdb.create_channel("loose", ChannelKind::Voice, owner, false).await.unwrap();
+    let app = app(&state);
+    let mut admin = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+
+    // A password reset or ownership transfer: the membership reader first...
+    let held = state.membership_gate.clone().read_owned().await;
+    admin
+        .emit(
+            "reorder-channels",
+            json!({"channels": [{"id": loose, "position": 0, "parentId": parent}]}),
+        )
+        .await;
+    // Let the reorder reach its membership writer (parked behind `held`).
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    // ...then the revocations writer. A reorder that already holds its event's
+    // revocations reader while it waits for the membership writer never lets
+    // this complete.
+    let writer = tokio::time::timeout(Duration::from_secs(5), state.revocations.write()).await;
+    assert!(
+        writer.is_ok(),
+        "reorder held a credential reader while waiting for the membership writer"
+    );
+    drop(writer);
+    drop(held);
+    assert_eq!(reorder_outcome(&mut admin).await, "channels-reordered");
+    assert_eq!(
+        state.wdb.get_channel(&loose).await.unwrap().unwrap().parent_id.as_deref(),
+        Some(parent.as_str())
+    );
+}
+
+#[tokio::test]
+async fn admin_voice_parent_setting_never_holds_a_credential_reader_while_waiting_for_the_membership_writer(
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_member, owner, _) = accounts(&state).await;
+    let parent = state.wdb.create_channel("parent", ChannelKind::Voice, owner, false).await.unwrap();
+    let loose = state.wdb.create_channel("loose", ChannelKind::Voice, owner, false).await.unwrap();
+    let app = app(&state);
+    let mut admin = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+
+    let held = state.membership_gate.clone().read_owned().await;
+    admin
+        .emit(
+            "update-channel-settings",
+            json!({"channelId": loose, "settings": {"parentId": parent}}),
+        )
+        .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let writer = tokio::time::timeout(Duration::from_secs(5), state.revocations.write()).await;
+    assert!(
+        writer.is_ok(),
+        "a voice parent setting held a credential reader while waiting for the membership writer"
+    );
+    drop(writer);
+    drop(held);
+    admin.event("channel-settings-updated").await;
+    assert_eq!(
+        state.wdb.get_channel(&loose).await.unwrap().unwrap().parent_id.as_deref(),
+        Some(parent.as_str())
+    );
+}
+
+#[tokio::test]
+async fn channel_eviction_terminates_on_cyclic_voice_parents() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let first = state.wdb.create_channel("first", ChannelKind::Voice, owner, false).await.unwrap();
+    let second = state.wdb.create_channel("second", ChannelKind::Voice, owner, false).await.unwrap();
+    let looped = state.wdb.create_channel("looped", ChannelKind::Voice, owner, false).await.unwrap();
+    for id in [&first, &second, &looped] {
+        state.wdb.add_channel_member(id, member, MemberRole::Member).await.unwrap();
+    }
+    // Connect first: channel discovery refuses a stored cycle (fail closed).
+    let app = app(&state);
+    let mut client = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    state.wdb.update_channel(&first, &json!({"parent_id": second}), owner).await.unwrap();
+    state.wdb.update_channel(&second, &json!({"parent_id": first}), owner).await.unwrap();
+    state.wdb.update_channel(&looped, &json!({"parent_id": looped}), owner).await.unwrap();
+    let io = state.socket_io().unwrap();
+    for id in [&first, &looped] {
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            wabi_server::socketio::evict_channel_user(&io, &state, id, member as i64),
+        )
+        .await
+        .expect("eviction must terminate on a cyclic voice parent chain");
+    }
+    // Every room of the cycle was revoked.
+    client.barrier().await;
+    for id in [&first, &second, &looped] {
+        let revoked = client
+            .events
+            .iter()
+            .filter(|event| event[0] == "channel-access-revoked" && event[1]["channelId"] == id.as_str())
+            .count();
+        assert!(revoked >= 1, "{id} was not revoked: {:?}", client.events);
+    }
+    let writer = tokio::time::timeout(Duration::from_secs(1), state.membership_gate.write())
+        .await
+        .expect("membership writer must be acquirable after eviction");
+    drop(writer);
+}

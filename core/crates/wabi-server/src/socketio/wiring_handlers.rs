@@ -631,9 +631,28 @@ pub async fn handle_update_channel_settings(socket: SocketRef, data: Value, stat
         Some(id) => id.to_string(),
         None => return,
     };
-    // Check the caller under the shared reader; only an admin's relink of a
-    // Voice room upgrades to the writer below.
-    let mut shared_membership = Some(state.app.membership_gate.clone().read_owned().await);
+    // Frontend emits { channelId, settings: { name, description, autoDeleteAfter, ... } }
+    // Accept flat fields too for older clients.
+    let settings = data.get("settings").cloned().unwrap_or_else(|| data.clone());
+
+    // Moving a Voice room changes who may access it and its breakouts when
+    // either parent is Voice: hold the admission writer across the write and
+    // the evictions. Every other settings change keeps the shared reader.
+    // Membership precedes credentials, so the lock is chosen from store reads
+    // and the handshake account before require_socket_channel takes this
+    // event's revocations reader; a non-admin never queues the writer.
+    let relink = settings.get("parentId").is_some_and(|p| p.is_string() || p.is_null())
+        && matches!(state.app.wdb.get_channel(&channel_id).await,
+            Ok(Some(c)) if c.channel_kind == wabidb::domain::ChannelKind::Voice);
+    let writer_wanted = relink && match socket.extensions.get::<SioIdentity>() {
+        Some(handshake) if !handshake.is_guest => state.app.is_admin(handshake.user_id).await,
+        _ => false,
+    };
+    let (_shared_membership, relink_membership) = if writer_wanted {
+        (None, Some(state.app.membership_gate.write().await))
+    } else {
+        (Some(state.app.membership_gate.clone().read_owned().await), None)
+    };
 
     let Some(identity) = require_socket_channel(&socket, state, &channel_id, "channel-settings-error").await else { return; };
     let caller_id = identity.user_id;
@@ -646,10 +665,6 @@ pub async fn handle_update_channel_settings(socket: SocketRef, data: Value, stat
         return;
     }
 
-    // Frontend emits { channelId, settings: { name, description, autoDeleteAfter, ... } }
-    // Accept flat fields too for older clients.
-    let settings = data.get("settings").cloned().unwrap_or_else(|| data.clone());
-
     // Ordinary channels have no persisted/enforced minimum-role gate. Reject
     // the entire legacy request before retention or other settings can change.
     if data.get("minRole").is_some() || settings.get("minRole").is_some() {
@@ -661,24 +676,10 @@ pub async fn handle_update_channel_settings(socket: SocketRef, data: Value, stat
         return;
     }
 
-    // Moving a Voice room changes who may access it and its breakouts when
-    // either parent is Voice: hold the admission writer across the write and
-    // the evictions. Every other settings change keeps the shared reader.
-    let relink = settings.get("parentId").is_some_and(|p| p.is_string() || p.is_null())
-        && matches!(state.app.wdb.get_channel(&channel_id).await,
-            Ok(Some(c)) if c.channel_kind == wabidb::domain::ChannelKind::Voice);
-    let relink_membership = if relink {
-        shared_membership.take();
-        let writer = state.app.membership_gate.write().await;
-        // A demotion may have landed between dropping the reader and the writer.
-        if !state.app.is_admin(caller_id).await {
-            warn!("[sio] update-channel-settings: user {} not authorized", caller_id);
-            return;
-        }
-        Some(writer)
-    } else {
-        None
-    };
+    if relink && relink_membership.is_none() {
+        warn!("[sio] update-channel-settings: user {} not authorized to relink", caller_id);
+        return;
+    }
 
     let mut row = serde_json::Map::new();
     row.insert("channel_id".to_string(), json!(channel_id.clone()));

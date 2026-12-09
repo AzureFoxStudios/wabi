@@ -105,37 +105,10 @@ async fn on_unpin_channel(socket: SocketRef, data: Value, state: SioState, io: S
     let _ = io.to(format!("user-{user_id}")).emit("channel-unpinned", &json!({"channelId": channel_id})).await;
 }
 
+/// Classify a reorder batch: whether every id and parent is a shared channel,
+/// and which Voice rooms would gain or lose a Voice parent.
 #[allow(dead_code)]
-async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io: SocketIo) {
-    // Shared admission reader; a batch that changes a voice link trades it
-    // for the writer below. Taken here, not in the wiring, for that reason.
-    let mut shared_membership = Some(state.app.membership_gate.clone().read_owned().await);
-    let channels = match data.get("channels").and_then(|v| v.as_array()) {
-        Some(list) => list,
-        None => return,
-    };
-
-    let Some(identity) = resolve_identity(&socket, &state).await else { return; };
-    let caller_id = identity.user_id;
-    if identity.is_guest {
-        let _ = socket.emit("reorder-channels-error", &json!({"error": "Authentication required"}));
-        return;
-    }
-
-    // Role gate: only Owner / Admin / Moderator may rearrange channels for
-    // everyone. Communities decide who their moderators are via role
-    // assignment, so the Moderator role IS the community opt-in. Mirrors the
-    // client-side canReorderChannels gate in ChannelSidebar.svelte.
-    let role = state.app.get_user_highest_role(caller_id).await;
-    if !matches!(role.to_ascii_lowercase().as_str(), "owner" | "admin" | "moderator") {
-        warn!("[sio] reorder-channels denied for user {} (role {})", caller_id, role);
-        let _ = socket.emit(
-            "reorder-channels-error",
-            &json!({"error": "You do not have permission to rearrange channels"}),
-        );
-        return;
-    }
-
+async fn reorder_batch_links(state: &SioState, channels: &[Value]) -> (bool, Vec<String>) {
     // Shared sidebar ordering must never mutate or expose private group IDs,
     // including through a client-supplied private parent. Validate the complete
     // batch before applying any position changes.
@@ -143,8 +116,7 @@ async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io
     for entry in channels {
         for id in [entry.get("id"), entry.get("parentId")].into_iter().flatten().filter_map(Value::as_str) {
             if !matches!(state.app.wdb.get_channel(id).await, Ok(Some(c)) if !crate::channel_access::is_conversation(c.channel_kind)) {
-                let _ = socket.emit("reorder-channels-error", &json!({"error":"Only shared channels can be reordered"}));
-                return;
+                return (false, relinked);
             }
         }
         // A Voice child's Voice parent carries access policy (channel_access
@@ -168,26 +140,73 @@ async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io
                 voice_link = true;
             }
         }
-        if voice_link && !state.app.is_admin(caller_id).await {
-            let _ = socket.emit(
-                "reorder-channels-error",
-                &json!({"error": "Only administrators can move voice channels into or out of a voice channel"}),
-            );
-            return;
-        }
         if voice_link {
             relinked.push(id.to_string());
         }
     }
+    (true, relinked)
+}
+
+#[allow(dead_code)]
+async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io: SocketIo) {
+    let channels = match data.get("channels").and_then(|v| v.as_array()) {
+        Some(list) => list,
+        None => return,
+    };
+
+    // Only store reads before the lock: whether a voice link changes decides
+    // which membership lock to take, and that lock must come before this
+    // event's credential reader. The batch is classified again under the lock.
+    let (_, relinking) = reorder_batch_links(&state, channels).await;
     // A changed voice link changes who may access the moved room and its
     // breakouts. Hold the membership writer across the writes and evictions
     // (as set_channel_gate does) so no admission races the new policy.
-    let membership = if relinked.is_empty() {
-        None
-    } else {
-        shared_membership.take();
-        Some(state.app.membership_gate.write().await)
+    // Membership precedes credentials: take the writer (or the shared
+    // reader) before resolve_identity, never while this event holds its
+    // revocations reader. The handshake account only chooses the lock, so a
+    // non-admin never queues the writer; the checks below are authoritative.
+    let writer_wanted = !relinking.is_empty() && match socket.extensions.get::<SioIdentity>() {
+        Some(handshake) if !handshake.is_guest => state.app.is_admin(handshake.user_id).await,
+        _ => false,
     };
+    let (_shared_membership, membership) = if writer_wanted {
+        (None, Some(state.app.membership_gate.write().await))
+    } else {
+        (Some(state.app.membership_gate.clone().read_owned().await), None)
+    };
+    let (shared_only, relinked) = reorder_batch_links(&state, channels).await;
+
+    let Some(identity) = resolve_identity(&socket, &state).await else { return; };
+    let caller_id = identity.user_id;
+    if identity.is_guest {
+        let _ = socket.emit("reorder-channels-error", &json!({"error": "Authentication required"}));
+        return;
+    }
+
+    // Role gate: only Owner / Admin / Moderator may rearrange channels for
+    // everyone. Communities decide who their moderators are via role
+    // assignment, so the Moderator role IS the community opt-in. Mirrors the
+    // client-side canReorderChannels gate in ChannelSidebar.svelte.
+    let role = state.app.get_user_highest_role(caller_id).await;
+    if !matches!(role.to_ascii_lowercase().as_str(), "owner" | "admin" | "moderator") {
+        warn!("[sio] reorder-channels denied for user {} (role {})", caller_id, role);
+        let _ = socket.emit(
+            "reorder-channels-error",
+            &json!({"error": "You do not have permission to rearrange channels"}),
+        );
+        return;
+    }
+    if !shared_only {
+        let _ = socket.emit("reorder-channels-error", &json!({"error":"Only shared channels can be reordered"}));
+        return;
+    }
+    if !relinked.is_empty() && (membership.is_none() || !state.app.is_admin(caller_id).await) {
+        let _ = socket.emit(
+            "reorder-channels-error",
+            &json!({"error": "Only administrators can move voice channels into or out of a voice channel"}),
+        );
+        return;
+    }
     for entry in channels {
         let id = match entry.get("id").and_then(|v| v.as_str()) {
             Some(id) => id.to_string(),

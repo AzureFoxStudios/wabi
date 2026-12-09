@@ -47,6 +47,43 @@ pub async fn connected_user_count() -> u64 {
 /// Remove an account from a channel's realtime room immediately after a
 /// persisted channel ban. Future joins still go through require_access.
 pub async fn evict_channel_user(io: &SocketIo, state: &AppState, channel_id: &str, user_id: i64) {
+    evict_channel_user_rooms(io, state, channel_id, user_id).await;
+    // Existing breakouts inherit a Voice parent's policy (channel_role_allows),
+    // so a parent ban must also revoke their receive rooms. Fail closed for
+    // this account when the children cannot be listed. Voice parents can form
+    // a cycle (channel_role_allows refuses it), so each room is evicted once.
+    let channels = match state.wdb.list_channels(None).await {
+        Ok(channels) => channels,
+        Err(_) => {
+            for device in io.sockets() {
+                if device.extensions.get::<SioIdentity>().is_some_and(|identity| identity.user_id == user_id) {
+                    let _ = device.emit("auth-revoked", &json!({ "reason": "Channel policy enforcement unavailable" }));
+                    let _ = device.disconnect();
+                }
+            }
+            return;
+        }
+    };
+    let mut evicted = HashSet::from([channel_id.to_string()]);
+    let mut pending = vec![channel_id.to_string()];
+    while let Some(parent) = pending.pop() {
+        for child in channels.iter().filter(|child|
+            child.channel_kind == wabidb::domain::ChannelKind::Voice
+                && child.parent_id.as_deref() == Some(parent.as_str())) {
+            if evicted.contains(&child.channel_id) {
+                continue;
+            }
+            if !matches!(crate::channel_access::channel_role_allows(state, user_id, &child.channel_id).await, Ok(true)) {
+                evicted.insert(child.channel_id.clone());
+                evict_channel_user_rooms(io, state, &child.channel_id, user_id).await;
+                pending.push(child.channel_id.clone());
+            }
+        }
+    }
+}
+
+/// Remove an account's sockets from one channel's realtime rooms.
+async fn evict_channel_user_rooms(io: &SocketIo, state: &AppState, channel_id: &str, user_id: i64) {
     // Some automatic bans hold only a membership reader. Order their completed
     // eviction against receive admission/publication for this channel; those
     // operations recheck access after acquiring this same gate.
@@ -88,24 +125,6 @@ pub async fn evict_channel_user(io: &SocketIo, state: &AppState, channel_id: &st
             .map(|device| device.id.to_string())
             .collect();
         announce_group_call_departure(io, channel_id, &stable, &socket_ids, remaining, cancelled).await;
-    }
-    // Existing breakouts inherit a Voice parent's policy (channel_role_allows),
-    // so a parent ban must also revoke their receive rooms. Fail closed for
-    // this account when the children cannot be listed.
-    match state.wdb.list_channels(None).await {
-        Ok(channels) => for child in channels.into_iter().filter(|child|
-            child.channel_kind == wabidb::domain::ChannelKind::Voice
-                && child.parent_id.as_deref() == Some(channel_id)) {
-            if !matches!(crate::channel_access::channel_role_allows(state, user_id, &child.channel_id).await, Ok(true)) {
-                Box::pin(evict_channel_user(io, state, &child.channel_id, user_id)).await;
-            }
-        },
-        Err(_) => for device in io.sockets() {
-            if device.extensions.get::<SioIdentity>().is_some_and(|identity| identity.user_id == user_id) {
-                let _ = device.emit("auth-revoked", &json!({ "reason": "Channel policy enforcement unavailable" }));
-                let _ = device.disconnect();
-            }
-        },
     }
 }
 
