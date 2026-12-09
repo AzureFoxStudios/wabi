@@ -2444,6 +2444,156 @@ async fn ban_broadcast_names_the_account_but_not_the_staff_reason_or_actor() {
     assert_unban_public(&staff.event("user-unbanned").await, member);
 }
 
+async fn call(app: &Router, method: Method, path: &str, token: &str, body: Value) -> (StatusCode, Value) {
+    let mut builder = Request::builder().method(method).uri(path).header("authorization", format!("Bearer {token}"));
+    let body = if body.is_null() { Body::empty() } else {
+        builder = builder.header("content-type", "application/json");
+        Body::from(body.to_string())
+    };
+    let response = app.clone().oneshot(builder.body(body).unwrap()).await.unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+/// The owner reports the member's message in a text room; returns the room and the report id.
+async fn reported_member_message(state: &Arc<AppState>, app: &Router, owner: u64, member: u64) -> (String, String) {
+    let room = state.wdb.create_channel("reported", ChannelKind::Text, owner, false).await.unwrap();
+    state.wdb.add_channel_member(&room, member, MemberRole::Member).await.unwrap();
+    let message = state.wdb.send_message(&room, member, "reported words", false, &[]).await.unwrap();
+    let (status, body) = call(app, Method::POST, "/server-center/reports", &jwt(state, &claims(owner, false)),
+        json!({"channelId": room, "messageId": message, "reason": "spam"})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    (room, body["report"]["id"].as_str().unwrap().to_string())
+}
+
+async fn report_by_id(state: &AppState, app: &Router, owner: u64, id: &str) -> Value {
+    let (status, body) = call(app, Method::GET, "/server-center/reports", &jwt(state, &claims(owner, false)), Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body["reports"].as_array().unwrap().iter().find(|report| report["id"] == id).cloned()
+        .unwrap_or_else(|| panic!("report {id} is missing: {body}"))
+}
+
+/// The report queue is staff-only: a member and a guest are refused, a
+/// moderator reads it.
+#[tokio::test]
+async fn report_queue_is_staff_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, guest) = accounts(&state).await;
+    let app = app(&state);
+    let moderator = staff_account(&state, "moderator", "Moderator", owner).await;
+    let (_, report_id) = reported_member_message(&state, &app, owner, member).await;
+
+    for token in [jwt(&state, &claims(member, false)), jwt(&state, &claims(guest, true))] {
+        let (status, body) = call(&app, Method::GET, "/server-center/reports", &token, Value::Null).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert_eq!(body["error"], "Staff access required");
+        assert!(body.get("reports").is_none(), "a refused caller read the queue: {body}");
+    }
+
+    let (status, body) = call(&app, Method::GET, "/server-center/reports", &jwt(&state, &claims(moderator, false)), Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["reports"].as_array().unwrap().iter().any(|report| report["id"] == report_id.as_str()), "{body}");
+}
+
+/// Safety rules are admin-only: a member's save is refused and the policy
+/// is unchanged; the owner's same save succeeds.
+#[tokio::test]
+async fn safety_rules_are_admin_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _guest) = accounts(&state).await;
+    let app = app(&state);
+    let owner_token = jwt(&state, &claims(owner, false));
+    let forged = json!({"enabled": true, "rules": [{
+        "id": "x", "enabled": true, "name": "forged", "pattern": "canary", "match": "contains",
+        "caseSensitive": false, "action": "flag", "timeoutMinutes": null, "reason": null
+    }]});
+    let (status, before) = call(&app, Method::GET, "/server-center/safety", &owner_token, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{before}");
+
+    let (status, body) = call(&app, Method::PUT, "/server-center/safety", &jwt(&state, &claims(member, false)), forged.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["error"], "Admin access required");
+    let (status, after) = call(&app, Method::GET, "/server-center/safety", &owner_token, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{after}");
+    assert_eq!(after, before, "a refused save changed the safety policy");
+
+    let (status, body) = call(&app, Method::PUT, "/server-center/safety", &owner_token, forged).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["policy"]["rules"][0]["pattern"], "canary", "{body}");
+}
+
+/// A moderator may act on a report about a member, but a server ban is for
+/// administrators: the refusal bans nobody, records no action and announces
+/// nothing.
+#[tokio::test]
+async fn moderator_cannot_server_ban_from_a_report_but_can_time_out_a_member() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, guest) = accounts(&state).await;
+    let app = app(&state);
+    let moderator = staff_account(&state, "moderator", "Moderator", owner).await;
+    let moderator_token = jwt(&state, &claims(moderator, false));
+    let (room, report_id) = reported_member_message(&state, &app, owner, member).await;
+    let mut observer = connect_guest(&app, &state, guest).await;
+    observer.barrier().await;
+    observer.events.clear();
+    let action = format!("/server-center/reports/{report_id}/action");
+
+    let (status, body) = call(&app, Method::POST, &action, &moderator_token,
+        json!({"kind": "server_ban", "reason": "mod canary"})).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["error"], "Only administrators can ban an account from the server");
+    assert!(state.get_blacklist().await.unwrap().is_user_banned(member as i64).await.is_none());
+    assert_eq!(report_by_id(&state, &app, owner, &report_id).await["actions"], json!([]));
+    observer.barrier().await;
+    assert!(!observer.events.iter().any(|event| event[0] == "user-banned"), "a refused server ban was broadcast");
+
+    let (status, body) = call(&app, Method::POST, &action, &moderator_token,
+        json!({"kind": "channel_timeout", "minutes": 5, "reason": "mod ok"})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(state.get_blacklist().await.unwrap().is_channel_timed_out(&room, member as i64).await.is_some());
+    assert!(state.get_blacklist().await.unwrap().is_user_banned(member as i64).await.is_none());
+}
+
+/// Removing a preserved report snapshot is for the owner alone: a moderator
+/// and a non-owner administrator are refused and the evidence stays.
+#[tokio::test]
+async fn only_the_owner_removes_preserved_report_evidence() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _guest) = accounts(&state).await;
+    let app = app(&state);
+    let moderator = staff_account(&state, "moderator", "Moderator", owner).await;
+    let admin = staff_account(&state, "admin", "Admin", owner).await;
+    let (_, report_id) = reported_member_message(&state, &app, owner, member).await;
+    let evidence = format!("/server-center/reports/{report_id}/evidence");
+    let intact = |report: &Value| {
+        assert!(report["messageSnapshot"].as_str().is_some_and(|snapshot| !snapshot.is_empty()), "{report}");
+        assert!(report["evidenceDeletedAt"].is_null(), "{report}");
+    };
+    intact(&report_by_id(&state, &app, owner, &report_id).await);
+
+    for (actor, error) in [
+        (moderator, "Admin access required"),
+        (admin, "Only the server owner can remove preserved report snapshots"),
+    ] {
+        let (status, body) = call(&app, Method::DELETE, &evidence, &jwt(&state, &claims(actor, false)), Value::Null).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert_eq!(body["error"], error);
+        intact(&report_by_id(&state, &app, owner, &report_id).await);
+    }
+
+    let (status, body) = call(&app, Method::DELETE, &evidence, &jwt(&state, &claims(owner, false)), Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({"success": true}));
+    let report = report_by_id(&state, &app, owner, &report_id).await;
+    assert_eq!(report["messageSnapshot"], "", "{report}");
+    assert!(report["evidenceDeletedAt"].is_string(), "{report}");
+}
+
 async fn put_voice_policy(state: &Arc<AppState>, app: &Router, owner: u64, channel: &str, settings: Value) {
     let response = app.clone().oneshot(Request::put(format!("/voice-policy/{channel}"))
         .header("authorization", format!("Bearer {}", jwt(state, &claims(owner, false))))
