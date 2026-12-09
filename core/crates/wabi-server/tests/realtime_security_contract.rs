@@ -4528,3 +4528,115 @@ async fn raised_gate_drops_voice_roster_slot() {
     assert_eq!(app.clone().oneshot(gate).await.unwrap().status(), StatusCode::OK);
     assert_voice_slot_gone(&room, owner, mallory, &mut bob, &mut carol, &mut mallory_client).await;
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn closing_breakouts_needs_to_outrank_every_occupant_and_creator() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let admin_a = staff_account(&state, "admin a", "Admin", owner).await;
+    let admin_b = staff_account(&state, "admin b", "Admin", owner).await;
+    let moderator = staff_account(&state, "moderator", "Moderator", owner).await;
+    let peer_moderator = staff_account(&state, "peer moderator", "Moderator", owner).await;
+    let mut parents = Vec::new();
+    for name in ["owner rooms", "moderator rooms", "admin rooms", "creator rooms"] {
+        let parent = unique_relay_channel(&state, name, owner).await;
+        for uid in [member, owner, admin_a, admin_b, moderator, peer_moderator] {
+            state.wdb.add_channel_member(&parent, uid, MemberRole::Member).await.unwrap();
+        }
+        parents.push(parent);
+    }
+    let app = app(&state);
+    let connect = |uid: u64| {
+        let app = app.clone();
+        let token = jwt(&state, &claims(uid, false));
+        async move { SocketClient::connect(&app, &token).await }
+    };
+    let mut owner_c = connect(owner).await;
+    let mut admin_a_c = connect(admin_a).await;
+    let mut admin_b_c = connect(admin_b).await;
+    let mut mod_c = connect(moderator).await;
+    let mut peer_c = connect(peer_moderator).await;
+    let mut member_c = connect(member).await;
+
+    async fn create(creator: &mut SocketClient, parent: &str) -> Vec<String> {
+        creator.emit("create-breakout-rooms", json!({"parentChannelId": parent, "roomCount": 2})).await;
+        // Skip the broadcast of an earlier case's rooms.
+        let rooms = loop {
+            let rooms = creator.event("breakout-rooms-created").await;
+            if rooms["parentChannelId"] == parent { break rooms; }
+        };
+        rooms["rooms"].as_array().unwrap().iter().map(|room| room["id"].as_str().unwrap().to_string()).collect()
+    }
+    async fn enter(client: &mut SocketClient, room: &str) {
+        client.emit("voice-channel-join", json!({"channelId": room})).await;
+        assert_eq!(client.event("voice-channel-admitted").await["channelId"], room);
+    }
+    async fn assert_refused(state: &Arc<AppState>, closer: &mut SocketClient, occupants: &mut [&mut SocketClient], parent: &str, rooms: &[String]) {
+        for occupant in occupants.iter_mut() {
+            occupant.events.clear();
+        }
+        closer.events.clear();
+        closer.emit("close-breakout-rooms", json!({"parentChannelId": parent})).await;
+        closer.barrier().await;
+        assert!(
+            !closer.events.iter().any(|e| e[0] == "breakout-rooms-closed" && e[1]["parentChannelId"] == parent),
+            "breakouts were closed by an account that does not outrank everyone in them"
+        );
+        let error = closer.event("breakout-rooms-error").await;
+        assert!(error["error"].as_str().unwrap().contains("outranks"), "{error}");
+        for occupant in occupants.iter_mut() {
+            occupant.barrier().await;
+            assert!(
+                !occupant.events.iter().any(|e| e[0] == "voice-self-moved" || e[0] == "voice-self-kicked"
+                    || (e[0] == "breakout-rooms-closed" && e[1]["parentChannelId"] == parent)),
+                "a refused close still moved or notified an occupant: {:?}", occupant.events
+            );
+        }
+        for room in rooms {
+            assert!(state.wdb.get_channel(room).await.unwrap().is_some(), "a refused close deleted breakout {room}");
+        }
+        // The session survives: a second create still finds it in place.
+        closer.emit("create-breakout-rooms", json!({"parentChannelId": parent, "roomCount": 2})).await;
+        let error = closer.event("breakout-rooms-error").await;
+        assert!(error["error"].as_str().unwrap().contains("already exist"), "{error}");
+    }
+    async fn assert_closed(state: &Arc<AppState>, closer: &mut SocketClient, parent: &str, rooms: &[String]) {
+        closer.emit("close-breakout-rooms", json!({"parentChannelId": parent})).await;
+        while closer.event("breakout-rooms-closed").await["parentChannelId"] != parent {}
+        for room in rooms {
+            assert!(state.wdb.get_channel(room).await.unwrap().is_none());
+        }
+    }
+
+    // A moderator cannot pull the owner out of the owner's breakouts; the owner closes them.
+    let rooms = create(&mut owner_c, &parents[0]).await;
+    enter(&mut owner_c, &rooms[0]).await;
+    assert_refused(&state, &mut mod_c, &mut [&mut owner_c], &parents[0], &rooms).await;
+    assert_closed(&state, &mut owner_c, &parents[0], &rooms).await;
+    assert_eq!(owner_c.event("voice-self-moved").await["toChannelId"], parents[0]);
+
+    // A moderator cannot close its own breakouts over a peer moderator; the owner can.
+    let rooms = create(&mut mod_c, &parents[1]).await;
+    enter(&mut peer_c, &rooms[0]).await;
+    assert_refused(&state, &mut mod_c, &mut [&mut peer_c], &parents[1], &rooms).await;
+    assert_closed(&state, &mut owner_c, &parents[1], &rooms).await;
+    assert_eq!(peer_c.event("voice-self-moved").await["toChannelId"], parents[1]);
+
+    // An admin cannot close breakouts holding another admin.
+    let rooms = create(&mut admin_a_c, &parents[2]).await;
+    enter(&mut admin_b_c, &rooms[1]).await;
+    assert_refused(&state, &mut admin_a_c, &mut [&mut admin_b_c], &parents[2], &rooms).await;
+    assert_closed(&state, &mut owner_c, &parents[2], &rooms).await;
+    assert_eq!(admin_b_c.event("voice-self-moved").await["toChannelId"], parents[2]);
+
+    // A moderator cannot close an admin's breakouts, even with only a member
+    // inside; the admin who created them closes them, itself included.
+    let rooms = create(&mut admin_a_c, &parents[3]).await;
+    enter(&mut member_c, &rooms[0]).await;
+    assert_refused(&state, &mut mod_c, &mut [&mut member_c], &parents[3], &rooms).await;
+    enter(&mut admin_a_c, &rooms[1]).await;
+    assert_closed(&state, &mut admin_a_c, &parents[3], &rooms).await;
+    assert_eq!(member_c.event("voice-self-moved").await["toChannelId"], parents[3]);
+    assert_eq!(admin_a_c.event("voice-self-moved").await["toChannelId"], parents[3]);
+}

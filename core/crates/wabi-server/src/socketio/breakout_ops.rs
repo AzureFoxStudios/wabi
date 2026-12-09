@@ -489,10 +489,40 @@ async fn on_close_breakout_rooms(socket: SocketRef, data: Value, state: SioState
     let parent_channel_id = payload.parent_channel_id;
     let Some(identity) = breakout_moderator(&socket, &state, &parent_channel_id).await else { return; };
 
-    let rooms = {
-        let mut sessions = state.breakout_rooms.write().await;
-        sessions.remove(&parent_channel_id).unwrap_or_default()
-    };
+    let rooms = state.breakout_rooms.read().await.get(&parent_channel_id).cloned().unwrap_or_default();
+    if rooms.is_empty() {
+        let _ = socket.emit(
+            "breakout-rooms-error",
+            &json!({ "parentChannelId": parent_channel_id, "error": "no breakout rooms exist for this channel" }),
+        );
+        return;
+    }
+
+    // Closing moves every occupant and deletes rooms a staff member created,
+    // all at once: it needs to outrank each occupant and each room's creator.
+    let mut accounts: HashSet<i64> = state.voice_channels.read().await.iter()
+        .filter(|(id, _)| rooms.iter().any(|room| room.id == **id))
+        .flat_map(|(_, members)| members.iter()
+            .map(|member| member.stable_id.strip_prefix("user-").and_then(|id| id.parse::<i64>().ok()).unwrap_or(0)))
+        .collect();
+    for room in &rooms {
+        match state.app.wdb.get_channel(&room.id).await {
+            Ok(Some(channel)) => { accounts.insert(channel.owner_user_id as i64); }
+            Ok(None) => {}
+            Err(_) => {
+                let _ = socket.emit("breakout-rooms-error", &json!({ "parentChannelId": parent_channel_id, "error": "Breakout rooms could not be checked" }));
+                return;
+            }
+        }
+    }
+    for uid in accounts {
+        if uid > 0 && uid != identity.user_id && !state.app.outranks(identity.user_id, uid).await {
+            let _ = socket.emit("breakout-rooms-error", &json!({ "parentChannelId": parent_channel_id, "error": "Only someone who outranks everyone in the breakout rooms can close them" }));
+            return;
+        }
+    }
+
+    let rooms = state.breakout_rooms.write().await.remove(&parent_channel_id).unwrap_or_default();
     if rooms.is_empty() {
         let _ = socket.emit(
             "breakout-rooms-error",
