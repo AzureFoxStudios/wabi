@@ -937,3 +937,88 @@ async fn a_non_owner_admin_cannot_change_a_peer_admins_role_or_make_an_admin() {
     owner_client.assign(peer, "member", "assign-role-success").await;
     assert_eq!(state.get_user_highest_role(peer as i64).await, "Member");
 }
+
+/// Giving or taking a profile badge is a staff power on the badge holder: a
+/// non-owner admin, RBAC or configured, may not touch the owner's badges or a
+/// peer admin's, while it still badges a member or itself and the owner
+/// badges anyone.
+#[tokio::test]
+async fn badges_on_the_owner_or_a_peer_admin_need_the_owner() {
+    let dir = tempfile::tempdir().unwrap(); let state = server(dir.path()).await;
+    let (owner, member, _) = seed(&state).await;
+    let admin = state.wdb.create_user("badge admin", None, "registered-test-hash").await.unwrap();
+    let peer = state.wdb.create_user("badge peer admin", None, "registered-test-hash").await.unwrap();
+    let configured = state.wdb.create_user("badge configured admin", None, "registered-test-hash").await.unwrap();
+    for uid in [admin, peer] {
+        state.wdb.ingest_event("rbac", "assign_role", &json!({
+            "userId":uid,"workspaceId":"default-workspace","role":"Admin","assignedBy":owner,
+        })).await.unwrap();
+    }
+    let mut config = state.config.clone();
+    config.admin_user_ids = vec![configured as i64];
+    drop(state);
+    let state = Arc::new(writer_drain::app_state(&config).await.unwrap());
+    assert!(state.is_owner(owner as i64).await);
+    assert!(state.is_admin(configured as i64).await);
+    let app = router(&state);
+    // Indexed by OWNER, ADMIN and CONFIGURED below.
+    let mut clients = [
+        Client::connect(&app, &token(&state, owner)).await,
+        Client::connect(&app, &token(&state, admin)).await,
+        Client::connect(&app, &token(&state, configured)).await,
+    ];
+    const OWNER: usize = 0; const ADMIN: usize = 1; const CONFIGURED: usize = 2;
+    let mut observer = Client::connect(&app, &token(&state, member)).await;
+
+    async fn badge(client: &mut Client, event: &str, target: u64, badge: &str, request: &str) -> (String, Value) {
+        client.emit(event, json!({"targetUserId":target,"badgeId":badge,"requestId":request})).await;
+        let (kind, result) = client.event_one_of(&[&format!("{event}-success"), &format!("{event}-error")]).await;
+        assert_eq!(result["requestId"], request);
+        assert_eq!(result["targetUserId"], target);
+        assert_eq!(result["badgeId"], badge);
+        (kind, result)
+    }
+    async fn settle(observer: &mut Client) {
+        observer.emit("get-badge-catalog", Value::Null).await;
+        observer.event("badge-catalog").await;
+    }
+
+    let (kind, _) = badge(&mut clients[OWNER], "assign-badge", owner, "founder", "owner-self").await;
+    assert_eq!(kind, "assign-badge-success");
+    assert_eq!(observer.event("user-badges-updated").await["dbUserId"], owner);
+    settle(&mut observer).await;
+    observer.events.clear();
+
+    let before = state.wdb.engine().projection_state().applied_commit_seq();
+    for (client, event, target, label) in [
+        (ADMIN, "remove-badge", owner, "admin-removes-owner-founder"),
+        (ADMIN, "assign-badge", peer, "admin-badges-peer-admin"),
+        (CONFIGURED, "assign-badge", peer, "configured-admin-badges-peer-admin"),
+    ] {
+        let (kind, result) = badge(&mut clients[client], event, target, "founder", label).await;
+        assert_eq!(kind, format!("{event}-error"), "{label} must be refused");
+        assert_eq!(result["error"], "Not authorized");
+    }
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), before, "a refused badge change writes nothing");
+    assert_eq!(state.wdb.list_user_badges(owner).await.unwrap().len(), 1);
+    assert!(state.wdb.list_user_badges(peer).await.unwrap().is_empty());
+    settle(&mut observer).await;
+    assert!(!observer.events.iter().any(|event| event[0] == "user-badges-updated"),
+        "a refused badge change is not broadcast");
+
+    // A higher rank on a lower one, an account on itself, and the owner on
+    // anyone still work.
+    for (client, event, target, label) in [
+        (ADMIN, "assign-badge", member, "admin-badges-member"),
+        (ADMIN, "remove-badge", member, "admin-unbadges-member"),
+        (ADMIN, "assign-badge", admin, "admin-badges-self"),
+        (OWNER, "assign-badge", peer, "owner-badges-peer-admin"),
+    ] {
+        let (kind, _) = badge(&mut clients[client], event, target, "supporter", label).await;
+        assert_eq!(kind, format!("{event}-success"), "{label} must succeed");
+        assert_eq!(observer.event("user-badges-updated").await["dbUserId"], target);
+    }
+    assert!(state.wdb.list_user_badges(member).await.unwrap().is_empty());
+    assert_eq!(state.wdb.list_user_badges(admin).await.unwrap()[0].badge_id, "supporter");
+    assert_eq!(state.wdb.list_user_badges(peer).await.unwrap()[0].badge_id, "supporter");
+}
