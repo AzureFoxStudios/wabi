@@ -705,6 +705,84 @@ async fn valid_pipe_tag_never_grants_account_or_admin_authorization() {
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 }
 
+/// The audit tail (who changed the pipe, which keys were revoked) is admin-only:
+/// a valid pipe tag alone and an ordinary member are refused without any entries.
+#[tokio::test]
+async fn audit_tail_is_admin_only_even_with_a_valid_pipe_tag() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, owner, member) = open(&tmp.path().join("data")).await;
+    let app: axum::Router = api::routes(state.clone()).with_state(state.clone());
+    let token = state.tailcat.pipe_auth_token_for_tests();
+    let owner_bearer = format!(
+        "Bearer {}",
+        mint_token(&state.config.jwt_secret, &owner.to_string())
+    );
+    let member_bearer = format!(
+        "Bearer {}",
+        mint_token(&state.config.jwt_secret, &member.to_string())
+    );
+    // Seed one audited admin action so a leak would have something to show.
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/disable")
+                .header("authorization", &owner_bearer)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(!state.tailcat.audit_tail(50).is_empty());
+
+    for (bearer, expected) in [
+        (None, StatusCode::UNAUTHORIZED),
+        (Some(&member_bearer), StatusCode::FORBIDDEN),
+    ] {
+        let mut request = Request::builder()
+            .uri("/audit")
+            .header("x-wabi-pipe-auth", token)
+            .header("x-wabi-pipe-client", "127.0.0.1:41000");
+        if let Some(bearer) = bearer {
+            request = request.header("authorization", bearer);
+        }
+        let response = app
+            .clone()
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), expected, "bearer={bearer:?}");
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let text = String::from_utf8_lossy(&body);
+        assert!(!text.contains("entries"), "refused audit leaked: {text}");
+        assert!(!text.contains("\"disable\""), "refused audit leaked: {text}");
+    }
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/audit")
+                .header("authorization", &owner_bearer)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let entries = json["entries"].as_array().expect("entries array");
+    assert!(entries
+        .iter()
+        .any(|e| e["action"] == "disable" && e["actor"] == owner));
+}
+
 // Characterization, not a policy recommendation: registration currently accepts
 // every AuthUser variant and automatically admits new device keys.
 #[tokio::test]
