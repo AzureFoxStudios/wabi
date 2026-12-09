@@ -461,9 +461,22 @@ async fn control(
             if let Some(channel) = &session.channel_id {
                 channel_access::require_participation(&state.app, auth.user_id, channel).await?;
             }
+            let session_in_conversation = match &session.channel_id {
+                Some(channel) => channel_access::is_conversation(
+                    channel_access::require_access(&state.app, auth.user_id, channel)
+                        .await?
+                        .channel_kind,
+                ),
+                None => false,
+            };
             let may_end = input.action == "end"
                 && (auth.user_id as u64 == session.owner_user_id
-                    || state.app.is_admin(auth.user_id).await);
+                    || (state.app.is_admin(auth.user_id).await
+                        && !session_in_conversation
+                        && state
+                            .app
+                            .outranks(auth.user_id, session.owner_user_id as i64)
+                            .await));
             let owner_recovery = input.action == "handoff"
                 && session.controller_lost
                 && auth.user_id as u64 == session.owner_user_id;

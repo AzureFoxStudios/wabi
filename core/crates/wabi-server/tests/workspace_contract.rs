@@ -736,3 +736,178 @@ async fn presentation_owner_banned_from_channel_cannot_read_new_questions() {
     assert_presenter_cannot_read_new_questions(&state, &app, presenter, member, (&session, &slide))
         .await;
 }
+
+/// Starts a one-slide presentation by `presenter` in `channel`.
+async fn present_in(state: &Arc<AppState>, app: &Router, presenter: u64, channel: &str) -> String {
+    let deck = document();
+    {
+        use yrs::Map;
+        let data = deck.get_or_insert_map("data");
+        let mut tx = deck.transact_mut();
+        data.insert(&mut tx, "schema", yrs::Any::from_json("1").unwrap());
+        let slides = json!({uuid::Uuid::new_v4().to_string():{"title":"Agenda","body":"Visible","position":0}});
+        data.insert(
+            &mut tx,
+            "slides",
+            yrs::Any::from_json(&slides.to_string()).unwrap(),
+        );
+    }
+    let deck_id = uuid::Uuid::new_v4().to_string();
+    let token = jwt(state, presenter);
+    let (status, created) = request(
+        app,
+        Method::POST,
+        "/workspace/artifacts",
+        &token,
+        json!({"id":deck_id,"kind":"present","format":"native","mode":"live","update":encoded(&deck)}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let session = uuid::Uuid::new_v4().to_string();
+    let (status, started) = request(
+        app,
+        Method::POST,
+        "/workspace/presentations",
+        &token,
+        json!({"id":session,"artifactId":deck_id,"channelId":channel,"sourceSequence":created["meta"]["sequence"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    session
+}
+
+/// `actor` asks to end `session`; returns the status, the body, and whether
+/// the stored session was left byte-for-byte as it was.
+async fn end_presentation(
+    state: &Arc<AppState>,
+    app: &Router,
+    actor: u64,
+    session: &str,
+) -> (StatusCode, Value, bool) {
+    let key = format!("session:{session}");
+    let before = state.wdb.workspace_get(&key).unwrap().unwrap();
+    let (status, value) = request(
+        app,
+        Method::POST,
+        &format!("/workspace/presentations/{session}"),
+        &jwt(state, actor),
+        json!({"action":"end","generation":before.value["controllerGeneration"],"sequence":before.value["sequence"]}),
+    )
+    .await;
+    let after = state.wdb.workspace_get(&key).unwrap().unwrap();
+    (status, value, after == before)
+}
+
+#[tokio::test]
+async fn admins_end_only_presentations_of_lower_rank() {
+    use wabidb::domain::{ChannelKind, MemberRole};
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let mut users = Vec::new();
+    for name in ["rank-owner", "rank-admin-a", "rank-admin-b", "rank-member"] {
+        users.push(state.wdb.create_user(name, None, "hash").await.unwrap());
+    }
+    let (owner, admin_a, admin_b, member) = (users[0], users[1], users[2], users[3]);
+    *state.owner_user_id.write().await = Some(owner as i64);
+    for admin in [admin_a, admin_b] {
+        state
+            .wdb
+            .ingest_event(
+                "rbac",
+                "assign_role",
+                &json!({"userId":admin,"workspaceId":"default-workspace","role":"Admin","assignedBy":owner}),
+            )
+            .await
+            .unwrap();
+    }
+    assert!(state.is_admin(admin_a as i64).await && state.is_admin(admin_b as i64).await);
+    let (status, value) = request(
+        &app,
+        Method::PUT,
+        "/workspace/capabilities",
+        &jwt(&state, owner),
+        json!({"sheets":false,"present":true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    let channel = state
+        .wdb
+        .create_channel("rank-room", ChannelKind::Text, owner, false)
+        .await
+        .unwrap();
+    for (user, role) in [
+        (owner, MemberRole::Owner),
+        (admin_a, MemberRole::Member),
+        (admin_b, MemberRole::Member),
+        (member, MemberRole::Member),
+    ] {
+        state.wdb.add_channel_member(&channel, user, role).await.unwrap();
+    }
+
+    // A non-owner admin cannot end the owner's presentation.
+    let owners = present_in(&state, &app, owner, &channel).await;
+    let (status, value, unchanged) = end_presentation(&state, &app, admin_a, &owners).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "an admin ended the owner's presentation: {value}");
+    assert!(unchanged, "a refused end must not rewrite the session");
+    let (status, value) = request(
+        &app,
+        Method::GET,
+        &format!("/workspace/presentations/{owners}"),
+        &jwt(&state, member),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    assert_eq!(value["ended"], false, "the owner's presentation is still live");
+
+    // Nor a peer admin's.
+    let peers = present_in(&state, &app, admin_b, &channel).await;
+    let (status, value, unchanged) = end_presentation(&state, &app, admin_a, &peers).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "an admin ended a peer admin's presentation: {value}");
+    assert!(unchanged, "a refused end must not rewrite the session");
+
+    // An admin still ends a member's presentation.
+    let members = present_in(&state, &app, member, &channel).await;
+    let (status, value, _) = end_presentation(&state, &app, admin_a, &members).await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    assert_eq!(value["ended"], true, "{value}");
+
+    // The owner ends an admin's presentation.
+    let admins = present_in(&state, &app, admin_a, &channel).await;
+    let (status, value, _) = end_presentation(&state, &app, owner, &admins).await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    assert_eq!(value["ended"], true, "{value}");
+
+    // A peer admin still ends their own presentation.
+    let (status, value, _) = end_presentation(&state, &app, admin_b, &peers).await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    assert_eq!(value["ended"], true, "{value}");
+
+    // Server rank gives no power inside a group conversation, even over a
+    // member. Such a session cannot be started there today, so a stored one
+    // is rebound to stand in for an older record.
+    let group = state
+        .wdb
+        .create_channel("rank-group", ChannelKind::GroupDm, member, false)
+        .await
+        .unwrap();
+    for (user, role) in [(member, MemberRole::Owner), (admin_a, MemberRole::Member)] {
+        state.wdb.add_channel_member(&group, user, role).await.unwrap();
+    }
+    let in_group = present_in(&state, &app, member, &channel).await;
+    let key = format!("session:{in_group}");
+    let row = state.wdb.workspace_get(&key).unwrap().unwrap();
+    let mut rebound = row.value.clone();
+    rebound["channelId"] = json!(group);
+    state
+        .wdb
+        .workspace_put(member, &key, row.revision, member, rebound)
+        .await
+        .unwrap();
+    let (status, value, unchanged) = end_presentation(&state, &app, admin_a, &in_group).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "an admin ended a presentation in a group: {value}");
+    assert!(unchanged, "a refused end must not rewrite the session");
+    let (status, value, _) = end_presentation(&state, &app, member, &in_group).await;
+    assert_eq!(status, StatusCode::OK, "the presenter ends their own: {value}");
+}
