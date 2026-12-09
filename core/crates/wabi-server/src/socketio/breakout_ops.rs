@@ -599,6 +599,10 @@ async fn on_move_user_to_breakout(socket: SocketRef, data: Value, state: SioStat
         return;
     }
 
+    // Admit the move into the destination as voice-channel-join does: under
+    // its publication gate, which a channel-ban eviction also takes, so a ban
+    // either refuses the move or removes the admission it records.
+    let channel_gate = crate::channel_access::publication_gate(&state.app, &payload.to_channel_id).lock().await;
     if require_call_channel(&socket, &state, &payload.to_channel_id,
         wabidb::domain::ChannelKind::Voice, "breakout-rooms-error", None).await.is_none() { return; }
     if !voice_relocation_allowed(&socket, &state, &identity, &payload.target_user_id, &payload.to_channel_id, "breakout-rooms-error").await { return; }
@@ -616,6 +620,7 @@ async fn on_move_user_to_breakout(socket: SocketRef, data: Value, state: SioStat
                 return;
             }
         };
+    drop(channel_gate);
 
     // Report a move only when a voice presence actually moved.
     let Some(m) = &moved else {
@@ -659,6 +664,11 @@ async fn on_move_user_to_voice_channel(socket: SocketRef, data: Value, state: Si
 
     let Some(identity) = require_call_channel(&socket, &state, &payload.to_channel_id,
         wabidb::domain::ChannelKind::Voice, "move-user-to-voice-channel-error", None).await else { return; };
+    // Admitted like voice-channel-join: recheck and record the destination
+    // admission under its publication gate, which channel-ban eviction takes.
+    let channel_gate = crate::channel_access::publication_gate(&state.app, &payload.to_channel_id).lock().await;
+    if require_call_channel(&socket, &state, &payload.to_channel_id,
+        wabidb::domain::ChannelKind::Voice, "move-user-to-voice-channel-error", None).await.is_none() { return; }
     if !voice_relocation_allowed(&socket, &state, &identity, &payload.target_user_id, &payload.to_channel_id, "move-user-to-voice-channel-error").await { return; }
     let Ok(entry) = self_move_entry(&socket, &state, &identity, &payload.target_user_id, &payload.to_channel_id, "move-user-to-voice-channel-error").await else { return; };
 
@@ -674,6 +684,7 @@ async fn on_move_user_to_voice_channel(socket: SocketRef, data: Value, state: Si
                 return;
             }
         };
+    drop(channel_gate);
 
     // Report a move only when a voice presence actually moved.
     let Some(m) = &moved else {

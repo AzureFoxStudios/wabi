@@ -505,7 +505,10 @@ async fn on_set_presence(socket: SocketRef, data: Value, state: SioState, io: So
     // Update every live socket of this account (multi-tab consistency),
     // remembering what others were last told about it.
     // An account with any visible socket counts as announced to others.
-    let (was_visible, joined) = {
+    // The guard is downgraded and held across the emits below, so a
+    // set-presence from another tab cannot change the state, and announce its
+    // change, between this change and its announcement.
+    let (was_visible, joined, connected) = {
         let mut connected = state.connected_users.write().await;
         let mut was_visible = false;
         let mut joined = None;
@@ -516,7 +519,7 @@ async fn on_set_presence(socket: SocketRef, data: Value, state: SioState, io: So
                 joined.get_or_insert_with(|| u.clone());
             }
         }
-        (was_visible, joined)
+        (was_visible, joined, connected.downgrade())
     };
 
     // Masked view: invisible → "offline", sent to the account's own sockets.
@@ -559,6 +562,7 @@ async fn on_set_presence(socket: SocketRef, data: Value, state: SioState, io: So
         }
     }
     let _ = io.to(stable_id).emit("presence-changed", &view).await;
+    drop(connected);
 }
 
 #[allow(dead_code)]

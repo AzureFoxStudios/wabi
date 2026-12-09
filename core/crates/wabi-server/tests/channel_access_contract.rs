@@ -1681,6 +1681,69 @@ async fn a_tab_joining_while_another_goes_invisible_leaves_no_ghost_online() {
 }
 
 #[tokio::test]
+async fn racing_presence_switches_from_two_tabs_are_announced_in_the_order_they_applied() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (observer_id, hidden_id, stranger_id) = users(&state).await;
+    let app = create_api_router(state.clone())
+        .with_state(state.clone())
+        .layer(wabi_server::socketio::create_socket_layer(state.clone()));
+    let mut observer = SocketClient::connect(&app, &jwt(&state, observer_id)).await;
+    let stranger = SocketClient::connect(&app, &jwt(&state, stranger_id)).await;
+    let mut a = SocketClient::connect(&app, &jwt(&state, hidden_id)).await;
+    let mut b = SocketClient::connect(&app, &jwt(&state, hidden_id)).await;
+    a.emit("set-presence", json!({"presence":"invisible"})).await;
+    loop {
+        if a.event("presence-changed").await["status"] == "offline" {
+            break;
+        }
+    }
+
+    // Pin the interleaving: leaving Invisible reads the owner id before it
+    // sends user-joined, so holding that lock parks tab A after its change
+    // and before its announcement. Tab B goes Invisible meanwhile, so the
+    // account ends Invisible.
+    let owner_lock = state.owner_user_id.write().await;
+    a.emit("set-presence", json!({"presence":"active"})).await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    b.emit("set-presence", json!({"presence":"invisible"})).await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    drop(owner_lock);
+    loop {
+        if b.event("presence-changed").await["status"] == "offline" {
+            break;
+        }
+    }
+
+    // A visible marker bounds the wait for everything sent about H.
+    stranger.emit("set-presence", json!({"presence":"away"})).await;
+    loop {
+        let changed = observer.event("presence-changed").await;
+        if changed["dbUserId"] == json!(stranger_id) && changed["status"] == "away" {
+            break;
+        }
+    }
+    let mut online = false;
+    let mut seen = Vec::new();
+    for e in observer.events.drain(..) {
+        if e[1]["dbUserId"] != json!(hidden_id) {
+            continue;
+        }
+        if e[0] == "user-joined" {
+            online = true;
+        }
+        if e[0] == "user-left" {
+            online = false;
+        }
+        seen.push(e[0].clone());
+    }
+    assert!(
+        !online,
+        "the account ended Invisible, so others must last hear it leave: {seen:?}"
+    );
+}
+
+#[tokio::test]
 async fn direct_call_route_handshake_carries_only_known_routes_between_the_two_callers() {
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;

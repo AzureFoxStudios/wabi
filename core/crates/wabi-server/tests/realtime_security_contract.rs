@@ -3715,3 +3715,105 @@ async fn channel_eviction_terminates_on_cyclic_voice_parents() {
         .expect("membership writer must be acquirable after eviction");
     drop(writer);
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn reorder_relink_rechecks_admin_once_it_holds_the_membership_writer() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_member, owner, _) = accounts(&state).await;
+    let admin_uid = staff_account(&state, "late admin", "Admin", owner).await;
+    let parent = state.wdb.create_channel("p", ChannelKind::Voice, owner, false).await.unwrap();
+    let room = state.wdb.create_channel("v", ChannelKind::Voice, owner, false).await.unwrap();
+    let app = app(&state);
+    let mut admin = SocketClient::connect(&app, &jwt(&state, &claims(admin_uid, false))).await;
+    // Hold a reader so the relink queues for the membership writer.
+    let hold = state.membership_gate.clone().read_owned().await;
+    admin
+        .emit(
+            "reorder-channels",
+            json!({"channels": [{"id": room, "position": 0, "parentId": parent}]}),
+        )
+        .await;
+    // A queued writer makes try_read fail (tokio grants the lock in arrival order).
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while state.membership_gate.try_read().is_ok() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the relink never queued for the membership writer");
+    // Demote before the handler can take the writer.
+    state
+        .wdb
+        .ingest_event(
+            "rbac",
+            "remove_role",
+            &json!({"userId": admin_uid, "workspaceId": "default-workspace", "role": "Admin"}),
+        )
+        .await
+        .unwrap();
+    drop(hold);
+    assert_eq!(reorder_outcome(&mut admin).await, "reorder-channels-error");
+    let v = state.wdb.get_channel(&room).await.unwrap().unwrap();
+    assert_eq!(v.parent_id, None, "a demoted admin must not relink a voice room");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn queued_self_move_is_refused_after_a_destination_channel_ban() {
+    use wabi_server::channel_access::publication_gate;
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let open = unique_relay_channel(&state, "open source", owner).await;
+    let dest = unique_relay_channel(&state, "ban destination", owner).await;
+    for channel in [&open, &dest] {
+        for uid in [member, owner] {
+            state.wdb.add_channel_member(channel, uid, MemberRole::Member).await.unwrap();
+        }
+    }
+    let app = app(&state);
+    let io = state.socket_io().unwrap();
+    let mut mover = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    mover.emit("voice-channel-join", json!({"channelId": open})).await;
+    mover.event("voice-channel-admitted").await;
+    mover.barrier().await;
+    mover.events.clear();
+
+    let gate = publication_gate(&state, &dest).lock().await;
+    mover
+        .emit(
+            "move-user-to-voice-channel",
+            json!({"targetUserId": format!("user-{member}"), "toChannelId": dest}),
+        )
+        .await;
+    mover.barrier().await;
+    assert!(
+        !mover.events.iter().any(|e| e[0] == "breakout-user-moved"),
+        "self-move escaped the held publication gate"
+    );
+    state
+        .get_blacklist()
+        .await
+        .unwrap()
+        .restrict_channel(&dest, member as i64, "queued self-move ban", None)
+        .await
+        .unwrap();
+    let mut eviction = Box::pin(wabi_server::socketio::evict_channel_user(
+        &io,
+        &state,
+        &dest,
+        member as i64,
+    ));
+    assert!(futures::poll!(eviction.as_mut()).is_pending());
+    drop(gate);
+    tokio::time::timeout(Duration::from_secs(3), eviction).await.unwrap();
+    // The queued move rechecks access under the gate and is refused, so it
+    // records no destination admission for the eviction to have missed.
+    mover.event("move-user-to-voice-channel-error").await;
+    mover.barrier().await;
+    assert!(
+        !mover.events.iter().any(|e| e[0] == "breakout-user-moved" || e[0] == "voice-self-moved"),
+        "a self-move queued behind a channel ban still entered the destination: {:?}",
+        mover.events
+    );
+}
