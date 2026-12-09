@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { Channel, User } from './socket-types';
-import { resolveDmEntry } from './dmEntry';
+import { awaitDmDeletion, resolveDmEntry } from './dmEntry';
 
 function user(id: string, dbUserId?: number): User {
 	return {
@@ -64,5 +64,54 @@ describe('resolveDmEntry', () => {
 		});
 
 		expect(result).toEqual({ ok: false, error: 'DMs disabled' });
+	});
+});
+
+function fakeSocket() {
+	const handlers = new Map<string, Set<(p: unknown) => void>>();
+	const emitted: Array<[string, unknown]> = [];
+	return {
+		emitted,
+		listeners: () => [...handlers.values()].reduce((n, set) => n + set.size, 0),
+		on: (e: string, h: (p: unknown) => void) => {
+			(handlers.get(e) ?? handlers.set(e, new Set()).get(e)!).add(h);
+		},
+		off: (e: string, h: (p: unknown) => void) => {
+			handlers.get(e)?.delete(h);
+		},
+		emit: (e: string, p: unknown) => {
+			emitted.push([e, p]);
+		},
+		fire: (e: string, p: unknown) => {
+			for (const h of [...(handlers.get(e) ?? [])]) h(p);
+		}
+	};
+}
+
+describe('delete DM refusal', () => {
+	test('a refused delete reports the server error instead of succeeding silently', async () => {
+		const sock = fakeSocket();
+		const pending = awaitDmDeletion(sock, 'dm-user-1-user-2');
+		expect(sock.emitted).toEqual([['delete-dm', { channelId: 'dm-user-1-user-2' }]]);
+		sock.fire('dm-deleted', { channelId: 'dm-other' }); // ignored: other DM
+		sock.fire('dm-error', { channelId: 'dm-other', error: 'unrelated' }); // ignored: other DM
+		sock.fire('dm-error', { channelId: 'dm-user-1-user-2', error: 'You are timed out in this channel' });
+		expect(await pending).toEqual({ ok: false, error: 'You are timed out in this channel' });
+		expect(sock.listeners()).toBe(0);
+	});
+
+	test('only dm-deleted for this DM counts as success', async () => {
+		const sock = fakeSocket();
+		const pending = awaitDmDeletion(sock, 'dm-user-1-user-2');
+		sock.fire('dm-deleted', { channelId: 'dm-user-1-user-2' });
+		expect(await pending).toEqual({ ok: true });
+		expect(sock.listeners()).toBe(0);
+	});
+
+	test('no answer is a failure, not a delete', async () => {
+		const sock = fakeSocket();
+		const result = await awaitDmDeletion(sock, 'dm-user-1-user-2', 5);
+		expect(result.ok).toBe(false);
+		expect(sock.listeners()).toBe(0);
 	});
 });

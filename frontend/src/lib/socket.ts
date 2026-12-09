@@ -20,6 +20,7 @@ import type { Channel, Emoji, User } from './socket-types';
 import { getSocket, connected } from './socketConnection';
 import { getWabiDB } from '$lib/wabidb';
 import { loadOlderHistory } from './messagePagination';
+import { awaitDmDeletion, type DeleteDmResult } from './dmEntry';
 import {
 	joinVoiceChannel as joinCallVoiceChannel,
 	leaveVoiceChannel as leaveCallVoiceChannel
@@ -141,16 +142,17 @@ export function createDM(userId: string): Promise<CreateDMResult> {
 	});
 }
 
-export async function deleteDM(channelId: string) {
+/** Resolves with the server's answer for this DM, so a refusal can be shown. */
+export async function deleteDM(channelId: string): Promise<DeleteDmResult> {
 	const sock = getSocket();
-	if (!sock) return;
+	if (!sock) return { ok: false, error: 'Not connected' };
 	const db = getWabiDB();
 	const online = get(connected);
 	if (db && !online) {
 		await db.enqueue({ scopeId: 'corechat', type: 'delete-dm', payload: { channelId } });
-		return;
+		return { ok: true, queued: true };
 	}
-	sock.emit('delete-dm', { channelId });
+	return awaitDmDeletion(sock, channelId);
 }
 
 export function getDMChannelIdForUser(current: User, target: User): string {
