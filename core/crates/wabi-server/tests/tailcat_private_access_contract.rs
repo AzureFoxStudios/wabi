@@ -761,3 +761,151 @@ async fn enrollment_is_self_service_for_guest_and_bot_auth_users() {
         "enrollment alone does not enable transport"
     );
 }
+
+/// Revoking, blocking or re-allowing a device key is a staff power on the
+/// key's owner: a non-owner admin may not touch the server owner's key or a
+/// peer admin's, and may not lift a block on its own key, while it still
+/// manages a member's keys and revokes or blocks its own, and the owner
+/// manages anyone's.
+#[tokio::test]
+async fn device_key_admin_actions_reach_only_keys_of_lower_rank() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, owner, member) = open(&tmp.path().join("data")).await;
+    *state.owner_user_id.write().await = Some(owner);
+    let admin = state.wdb.create_user("tailcat-admin", None, "unused").await.unwrap() as i64;
+    let peer = state.wdb.create_user("tailcat-peer-admin", None, "unused").await.unwrap() as i64;
+    for uid in [admin, peer] {
+        state
+            .wdb
+            .ingest_event(
+                "rbac",
+                "assign_role",
+                &serde_json::json!({
+                    "userId": uid, "workspaceId": "default-workspace",
+                    "role": "Admin", "assignedBy": owner,
+                }),
+            )
+            .await
+            .unwrap();
+    }
+    assert!(state.is_owner(owner).await);
+    assert!(state.is_admin(admin).await && !state.is_owner(admin).await);
+    assert!(state.is_admin(peer).await);
+    let secret = state.config.jwt_secret.clone();
+    let app: axum::Router = api::routes(state.clone()).with_state(state.clone());
+
+    let mut ids = std::collections::HashMap::new();
+    for (uid, digit) in [(owner, "1"), (peer, "2"), (member, "3"), (admin, "4")] {
+        let record = state
+            .tailcat
+            .register_key(uid, digit.repeat(64), None)
+            .await
+            .unwrap();
+        ids.insert(uid, record.id);
+    }
+    let send = |method: &'static str, path: String, actor: i64, body: Option<bool>| {
+        let app = app.clone();
+        let token = mint_token(&secret, &actor.to_string());
+        async move {
+            let request = Request::builder()
+                .method(method)
+                .uri(path)
+                .header("authorization", format!("Bearer {token}"));
+            let request = match body {
+                Some(allowed) => request
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::json!({ "allowed": allowed }).to_string())),
+                None => request.body(Body::empty()),
+            };
+            app.oneshot(request.unwrap()).await.unwrap().status()
+        }
+    };
+    let allowed = |uid: i64| {
+        state
+            .tailcat
+            .keys()
+            .iter()
+            .find(|k| k.user_id == uid)
+            .map(|k| k.allowed)
+    };
+
+    // The owner blocks the peer admin's key.
+    assert_eq!(
+        send("PUT", format!("/keys/{}/access", ids[&peer]), owner, Some(false)).await,
+        StatusCode::OK
+    );
+    // The admin blocks its own key.
+    assert_eq!(
+        send("PUT", format!("/keys/{}/access", ids[&admin]), admin, Some(false)).await,
+        StatusCode::OK
+    );
+
+    let keys_before = serde_json::to_string(&state.tailcat.keys()).unwrap();
+    let audit_before = state.tailcat.audit_tail(1000).len();
+    let mut accepted = Vec::new();
+    for (method, path, body, label) in [
+        ("PUT", format!("/keys/{}/access", ids[&owner]), Some(false), "admin blocks the owner's key"),
+        ("PUT", format!("/keys/{}/access", ids[&peer]), Some(false), "admin blocks a peer admin's key"),
+        ("PUT", format!("/keys/{}/access", ids[&peer]), Some(true), "admin re-allows a peer admin's key the owner blocked"),
+        ("PUT", format!("/keys/{}/access", ids[&admin]), Some(true), "admin re-allows its own blocked key"),
+        ("DELETE", format!("/keys/{}", ids[&owner]), None, "admin revokes the owner's key"),
+        ("DELETE", format!("/keys/{}", ids[&peer]), None, "admin revokes a peer admin's key"),
+    ] {
+        let status = send(method, path, admin, body).await;
+        if status != StatusCode::FORBIDDEN {
+            accepted.push(format!("{label}: {status}"));
+        }
+    }
+    assert!(accepted.is_empty(), "must be refused: {accepted:?}");
+    assert_eq!(
+        serde_json::to_string(&state.tailcat.keys()).unwrap(),
+        keys_before,
+        "a refused key change writes nothing"
+    );
+    assert_eq!(
+        state.tailcat.audit_tail(1000).len(),
+        audit_before,
+        "a refused key change is not audited"
+    );
+    assert_eq!(allowed(owner), Some(true));
+    assert_eq!(allowed(peer), Some(false));
+    assert_eq!(allowed(admin), Some(false));
+
+    // A higher rank on a lower one, an account on itself, and the owner on
+    // anyone still work.
+    assert_eq!(
+        send("PUT", format!("/keys/{}/access", ids[&member]), admin, Some(false)).await,
+        StatusCode::OK,
+        "admin blocks a member's key"
+    );
+    assert_eq!(allowed(member), Some(false));
+    assert_eq!(
+        send("DELETE", format!("/keys/{}", ids[&member]), admin, None).await,
+        StatusCode::OK,
+        "admin revokes a member's key"
+    );
+    assert_eq!(allowed(member), None);
+    assert_eq!(
+        send("DELETE", format!("/keys/{}", ids[&admin]), admin, None).await,
+        StatusCode::OK,
+        "admin revokes its own key"
+    );
+    assert_eq!(allowed(admin), None);
+    assert_eq!(
+        send("PUT", format!("/keys/{}/access", ids[&peer]), owner, Some(true)).await,
+        StatusCode::OK,
+        "the owner re-allows a peer admin's key"
+    );
+    assert_eq!(allowed(peer), Some(true));
+    assert_eq!(
+        send("PUT", format!("/keys/{}/access", ids[&owner]), owner, Some(false)).await,
+        StatusCode::OK,
+        "the owner blocks its own key"
+    );
+    assert_eq!(
+        send("PUT", format!("/keys/{}/access", ids[&owner]), owner, Some(true)).await,
+        StatusCode::OK,
+        "the owner re-allows its own key"
+    );
+    assert_eq!(allowed(owner), Some(true));
+}

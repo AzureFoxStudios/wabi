@@ -15,6 +15,7 @@
 pub mod forwarder;
 pub mod store;
 
+use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -36,6 +37,10 @@ pub const BINARY_ENV: &str = "WABI_TAILCAT_BINARY";
 /// listener as `--derpmap-url`). Bootstrap-level infra config, like the
 /// binary path. See docs/deployment/DERP_SELF_HOST_GUIDE.md.
 pub const DERPMAP_ENV: &str = "WABI_TAILCAT_DERPMAP_URL";
+
+/// Refusal when the accounts behind a device key changed between a caller's
+/// rank check and the write.
+pub const KEYS_CHANGED: &str = "Device keys changed; reload and try again";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -232,8 +237,37 @@ impl TailcatManager {
         allowed: bool,
         actor: i64,
     ) -> anyhow::Result<()> {
+        self.set_key_allowed_checked(key_id, allowed, None, actor).await
+    }
+
+    /// `set_key_allowed`, refused when the accounts holding this device
+    /// identity are no longer `expected_owners` (the set the caller checked).
+    pub async fn set_key_allowed_for(
+        self: &Arc<Self>,
+        key_id: &str,
+        allowed: bool,
+        expected_owners: &BTreeSet<i64>,
+        actor: i64,
+    ) -> anyhow::Result<()> {
+        self.set_key_allowed_checked(key_id, allowed, Some(expected_owners), actor)
+            .await
+    }
+
+    async fn set_key_allowed_checked(
+        self: &Arc<Self>,
+        key_id: &str,
+        allowed: bool,
+        expected_owners: Option<&BTreeSet<i64>>,
+        actor: i64,
+    ) -> anyhow::Result<()> {
         let _change = self.changes.lock().await;
         let mut keys = self.store.load_keys();
+        if let Some(expected) = expected_owners {
+            // A missing key falls through to the "No such device key" refusal below.
+            if let Some(owners) = identity_owners(&keys, key_id) {
+                anyhow::ensure!(owners == *expected, KEYS_CHANGED);
+            }
+        }
         let identity = keys
             .iter()
             .find(|k| k.id == key_id)
@@ -510,8 +544,35 @@ impl TailcatManager {
 
     /// Revoke one key (admin action). Audited. Hot allow-list update.
     pub async fn revoke_key(self: &Arc<Self>, key_id: &str, actor: i64) -> anyhow::Result<()> {
+        self.revoke_key_checked(key_id, None, actor).await
+    }
+
+    /// `revoke_key`, refused when the key's account is no longer the one in
+    /// `expected_owners` (the set the caller checked).
+    pub async fn revoke_key_for(
+        self: &Arc<Self>,
+        key_id: &str,
+        expected_owners: &BTreeSet<i64>,
+        actor: i64,
+    ) -> anyhow::Result<()> {
+        self.revoke_key_checked(key_id, Some(expected_owners), actor)
+            .await
+    }
+
+    async fn revoke_key_checked(
+        self: &Arc<Self>,
+        key_id: &str,
+        expected_owners: Option<&BTreeSet<i64>>,
+        actor: i64,
+    ) -> anyhow::Result<()> {
         let _change = self.changes.lock().await;
         let mut keys = self.store.load_keys();
+        if let Some(expected) = expected_owners {
+            // A missing key falls through to the "no such key" refusal below.
+            if let Some(owner) = keys.iter().find(|k| k.id == key_id).map(|k| k.user_id) {
+                anyhow::ensure!(*expected == BTreeSet::from([owner]), KEYS_CHANGED);
+            }
+        }
         let before = keys.len();
         keys.retain(|k| k.id != key_id);
         if keys.len() == before {
@@ -526,6 +587,21 @@ impl TailcatManager {
 
     pub fn keys(&self) -> Vec<MemberKeyRecord> {
         self.store.load_keys()
+    }
+
+    /// The account that registered one device key.
+    pub fn key_owner(&self, key_id: &str) -> Option<i64> {
+        self.store
+            .load_keys()
+            .iter()
+            .find(|k| k.id == key_id)
+            .map(|k| k.user_id)
+    }
+
+    /// Every account holding a key with the same device identity as `key_id`
+    /// (the keys a block or re-allow of `key_id` changes).
+    pub fn key_identity_owners(&self, key_id: &str) -> Option<BTreeSet<i64>> {
+        identity_owners(&self.store.load_keys(), key_id)
     }
 
     /// Connection info for a member: the address blob iff the pipe is
@@ -664,6 +740,19 @@ impl TailcatManager {
         inner.binary_version = version;
         inner.binary_version_checked = true;
     }
+}
+
+fn identity_owners(keys: &[MemberKeyRecord], key_id: &str) -> Option<BTreeSet<i64>> {
+    let identity = keys
+        .iter()
+        .find(|k| k.id == key_id)
+        .map(|k| canonical_key(&k.public_key))?;
+    Some(
+        keys.iter()
+            .filter(|k| canonical_key(&k.public_key) == identity)
+            .map(|k| k.user_id)
+            .collect(),
+    )
 }
 
 fn canonical_key(key: &str) -> String {

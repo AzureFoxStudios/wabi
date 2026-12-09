@@ -171,18 +171,26 @@ async fn register_key(
     Ok(Json(key_view(&record)))
 }
 
-/// DELETE /api/addons/tailcat/keys/{key_id} — admin-only revocation.
+/// DELETE /api/addons/tailcat/keys/{key_id} — admin-only revocation of the
+/// admin's own key or the key of an account it strictly outranks.
 async fn revoke_key(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Path(key_id): Path<String>,
 ) -> Result<Json<serde_json::Value>> {
     let actor = admin_auth(&headers, &state).await.map_err(gate)?;
-    state
-        .tailcat
-        .revoke_key(&key_id, actor)
-        .await
-        .map_err(|e| AppError::BadRequest(e.to_string()))?;
+    let result = if state.is_owner(actor).await {
+        state.tailcat.revoke_key(&key_id, actor).await
+    } else {
+        let owners = state
+            .tailcat
+            .key_owner(&key_id)
+            .map(|owner| std::collections::BTreeSet::from([owner]))
+            .ok_or_else(|| AppError::BadRequest(format!("no such key: {key_id}")))?;
+        may_change_keys(&state, actor, &owners, false).await?;
+        state.tailcat.revoke_key_for(&key_id, &owners, actor).await
+    };
+    result.map_err(key_change_error)?;
     Ok(Json(json!({ "revoked": key_id })))
 }
 
@@ -239,10 +247,53 @@ async fn set_key_access(
     Json(req): Json<KeyAccessRequest>,
 ) -> Result<Json<serde_json::Value>> {
     let actor = admin_auth(&headers, &state).await.map_err(gate)?;
-    state
-        .tailcat
-        .set_key_allowed(&key_id, req.allowed, actor)
-        .await
-        .map_err(|e| AppError::BadRequest(e.to_string()))?;
+    let result = if state.is_owner(actor).await {
+        state.tailcat.set_key_allowed(&key_id, req.allowed, actor).await
+    } else {
+        let owners = state
+            .tailcat
+            .key_identity_owners(&key_id)
+            .ok_or_else(|| AppError::BadRequest("No such device key".into()))?;
+        may_change_keys(&state, actor, &owners, req.allowed).await?;
+        state
+            .tailcat
+            .set_key_allowed_for(&key_id, req.allowed, &owners, actor)
+            .await
+    };
+    result.map_err(key_change_error)?;
     Ok(Json(json!({"allowed":req.allowed})))
+}
+
+/// A non-owner admin changes a device key only when every account it touches
+/// is itself or strictly outranked, and never lifts a block on its own key:
+/// who placed a block is not recorded, so that fails closed.
+async fn may_change_keys(
+    state: &AppState,
+    actor: i64,
+    owners: &std::collections::BTreeSet<i64>,
+    re_allow: bool,
+) -> Result<()> {
+    for &owner in owners {
+        if owner == actor {
+            if re_allow {
+                return Err(AppError::Forbidden(
+                    "Ask the server owner to re-allow your own device".into(),
+                ));
+            }
+        } else if !state.outranks(actor, owner).await {
+            return Err(AppError::Forbidden(
+                "You can only change device keys of members of lower rank".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn key_change_error(e: anyhow::Error) -> AppError {
+    let message = e.to_string();
+    if message == wabi_tailcat::KEYS_CHANGED {
+        AppError::Conflict(message)
+    } else {
+        AppError::BadRequest(message)
+    }
 }
