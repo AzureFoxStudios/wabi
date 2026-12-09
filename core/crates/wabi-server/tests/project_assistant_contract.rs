@@ -1208,6 +1208,144 @@ async fn step_budget_and_consent_are_enforced_by_the_server() {
     assert_eq!(r["status"], "completed");
 }
 
+/// An account outside the project is refused twice: by the router's
+/// `require_channel` layer and again by `admission()` in project_runs.rs.
+/// This test fails only if both are removed.
+#[tokio::test]
+async fn non_member_cannot_list_start_control_or_see_project_workers() {
+    let (_dir, state, app, h, b, _, bot, channel) = fixture().await;
+    enroll(&app, &channel, &b, &uuid::Uuid::new_v4().to_string()).await;
+    let r = start(&app, &channel, &h, bot, "work").await;
+    let id = r["runId"].as_str().unwrap();
+    let outsider = state.wdb.create_user("outsider", None, "hash").await.unwrap();
+    let o = jwt(&state, outsider);
+    let seq = state.wdb.engine().projection_state().applied_commit_seq();
+    for (method, path, body) in [
+        (Method::GET, format!("/projects/{channel}/runs"), json!({})),
+        (
+            Method::POST,
+            format!("/projects/{channel}/runs"),
+            json!({"operationId":uuid::Uuid::new_v4(),"botUserId":bot,"mode":"work","prompt":"Outsider run","providerConsent":true}),
+        ),
+        (
+            Method::POST,
+            format!("/projects/{channel}/runs/{id}/control"),
+            json!({"expectedRevision":r["revision"],"action":"pause"}),
+        ),
+        (Method::GET, format!("/projects/{channel}/workers"), json!({})),
+    ] {
+        let (s, body) = request(&app, method.clone(), &path, &o, body).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{method} {path}: {body}");
+    }
+    assert_eq!(
+        state.wdb.engine().projection_state().applied_commit_seq(),
+        seq,
+        "a refused outsider request wrote something"
+    );
+    let runs = state.wdb.project_runs(&channel).unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].status, "queued");
+    assert_eq!(runs[0].revision, r["revision"].as_u64().unwrap());
+    // A member reads the same project.
+    let (s, listed) = request(
+        &app,
+        Method::GET,
+        &format!("/projects/{channel}/runs"),
+        &h,
+        json!({}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{listed}");
+    assert_eq!(listed["runs"][0]["runId"], r["runId"]);
+}
+
+async fn second_bot(state: &AppState, channel: &str) -> String {
+    let other = state
+        .wdb
+        .create_user("second-service", None, "hash")
+        .await
+        .unwrap();
+    let (token, _) = state.bot_registry.create(other).await.unwrap();
+    state
+        .wdb
+        .add_channel_member(channel, other, MemberRole::Member)
+        .await
+        .unwrap();
+    format!("Bot {token}")
+}
+
+#[tokio::test]
+async fn second_granted_bot_cannot_claim_another_bots_run() {
+    let (_dir, state, app, h, b, _, bot, channel) = fixture().await;
+    let other = second_bot(&state, &channel).await;
+    let worker = uuid::Uuid::new_v4().to_string();
+    enroll(&app, &channel, &other, &worker).await;
+    let r = start(&app, &channel, &h, bot, "work").await;
+    let id = r["runId"].as_str().unwrap();
+    let seq = state.wdb.engine().projection_state().applied_commit_seq();
+    let (s, body) = request(
+        &app,
+        Method::POST,
+        &format!("/projects/{channel}/runs/{id}/claim"),
+        &other,
+        json!({"expectedRevision":r["revision"],"workerId":worker,"provider":"test","model":"test"}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{body}");
+    assert_eq!(
+        state.wdb.engine().projection_state().applied_commit_seq(),
+        seq,
+        "a refused claim wrote something"
+    );
+    let stored = state.wdb.project_run(&channel, id).unwrap().unwrap();
+    assert_eq!(stored.bot_user_id, bot);
+    assert_eq!(stored.status, "queued");
+    assert_eq!(stored.revision, r["revision"].as_u64().unwrap());
+    // The assigned bot claims the same run.
+    let claimed = claim_run(&app, &channel, &b, &r).await;
+    assert_eq!(claimed["status"], "running");
+    assert_eq!(claimed["botUserId"], bot);
+}
+
+#[tokio::test]
+async fn second_granted_bot_cannot_step_another_bots_run() {
+    let (_dir, state, app, h, b, _, bot, channel) = fixture().await;
+    let other = second_bot(&state, &channel).await;
+    let r = start(&app, &channel, &h, bot, "work").await;
+    let r = claim_run(&app, &channel, &b, &r).await;
+    let id = r["runId"].as_str().unwrap();
+    let path = format!("/projects/{channel}/runs/{id}/step");
+    let seq = state.wdb.engine().projection_state().applied_commit_seq();
+    let (s, body) = request(
+        &app,
+        Method::POST,
+        &path,
+        &other,
+        action(&r, "list_cards", json!({})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(
+        state.wdb.engine().projection_state().applied_commit_seq(),
+        seq,
+        "a refused step wrote something"
+    );
+    let stored = state.wdb.project_run(&channel, id).unwrap().unwrap();
+    assert_eq!(stored.revision, r["revision"].as_u64().unwrap());
+    assert!(stored.steps.is_empty());
+    // The assigned bot advances the same run with the same step.
+    let (s, next) = request(
+        &app,
+        Method::POST,
+        &path,
+        &b,
+        action(&r, "list_cards", json!({})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{next}");
+    assert_eq!(next["steps"].as_array().unwrap().len(), 1);
+}
+
 async fn assistant_security_snapshot(state: &AppState, channel: &str) -> Value {
     json!({
         "runs": state.wdb.project_runs(channel).unwrap(),
