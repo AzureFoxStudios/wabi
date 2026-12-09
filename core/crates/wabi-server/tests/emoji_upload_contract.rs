@@ -3,11 +3,11 @@
 use std::{path::Path, sync::Arc};
 
 use axum::{
-    body::{to_bytes, Body},
+    body::{to_bytes, Body, Bytes},
     http::{Request, StatusCode},
     Router,
 };
-use serde_json::Value;
+use serde_json::{json, Value};
 use tower::ServiceExt;
 use wabi_server::{
     api::routes::create_api_router,
@@ -258,4 +258,188 @@ async fn simultaneous_shortcode_claims_publish_exactly_one_asset() {
     assert_eq!(saved.len(), 1);
     assert_eq!(saved[0].name, "shared");
     assert_eq!(published_file_count(&directory.path().join("uploads")), 1);
+}
+
+fn uploaded_files(directory: &Path) -> usize {
+    let uploads = directory.join("uploads");
+    if uploads.exists() {
+        published_file_count(&uploads)
+    } else {
+        0
+    }
+}
+
+/// Send `path` a multipart body whose file part stops halfway. `during_body`
+/// runs once the handler has authenticated and is waiting for the rest of
+/// the body; the tail is sent after it.
+async fn streamed_upload<F, Fut>(
+    app: &Router,
+    path: &str,
+    token: &str,
+    fields: &[(&str, &str)],
+    during_body: F,
+) -> (StatusCode, Value)
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    let boundary = "wabi-emoji-stream-boundary";
+    let mut head = Vec::new();
+    for (name, value) in fields {
+        head.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n").as_bytes());
+    }
+    head.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"asset.webp\"\r\nContent-Type: image/webp\r\n\r\n").as_bytes());
+    let (first, rest) = WEBP.split_at(8);
+    head.extend_from_slice(first);
+    let mut tail = rest.to_vec();
+    tail.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+    let (tail_tx, tail_rx) = tokio::sync::oneshot::channel::<Vec<u8>>();
+    let stream = futures::stream::StreamExt::chain(
+        futures::stream::once(async move { Ok::<Bytes, std::io::Error>(Bytes::from(head)) }),
+        futures::stream::once(async move {
+            let _ = started_tx.send(());
+            Ok::<Bytes, std::io::Error>(Bytes::from(tail_rx.await.unwrap()))
+        }),
+    );
+    let request = Request::post(path)
+        .header("authorization", format!("Bearer {token}"))
+        .header(
+            "content-type",
+            format!("multipart/form-data; boundary={boundary}"),
+        )
+        .body(Body::from_stream(stream))
+        .unwrap();
+    let task = tokio::spawn({
+        let app = app.clone();
+        async move {
+            let response = app.oneshot(request).await.unwrap();
+            let status = response.status();
+            let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+            (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+        }
+    });
+    let checkpoint = tokio::time::timeout(std::time::Duration::from_secs(5), started_rx)
+        .await
+        .unwrap_or_else(|_| panic!("{path} did not read past the start of the body"));
+    if checkpoint.is_err() {
+        let (status, body) = task.await.unwrap();
+        panic!("{path} returned {status} {body} before reading the body");
+    }
+    during_body().await;
+    tail_tx.send(tail).unwrap();
+    task.await.unwrap()
+}
+
+#[tokio::test]
+async fn ban_during_body_wait_refuses_emote_publication() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = server(directory.path()).await;
+    let user = state
+        .wdb
+        .create_user("trickler", None, "registered-hash")
+        .await
+        .unwrap();
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let token = jwt(&state, user, false);
+    let ban_state = state.clone();
+    let (status, body) = streamed_upload(
+        &app,
+        "/emoji/upload",
+        &token,
+        &[("name", "late")],
+        || async move {
+            ban_state
+                .get_blacklist()
+                .await
+                .unwrap()
+                .add_user(user as i64, "test", None)
+                .await
+                .unwrap();
+            ban_state.revoke_user(user as i64).await.unwrap();
+        },
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    assert!(state.wdb.get_emotes().await.unwrap().is_empty());
+    assert_eq!(uploaded_files(directory.path()), 0);
+}
+
+#[tokio::test]
+async fn registered_member_still_uploads_an_emote() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = server(directory.path()).await;
+    let user = state
+        .wdb
+        .create_user("member", None, "registered-hash")
+        .await
+        .unwrap();
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let token = jwt(&state, user, false);
+    let (status, body) =
+        streamed_upload(&app, "/emoji/upload", &token, &[("name", "kept")], || async {}).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let saved = state.wdb.get_emotes().await.unwrap();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].name, "kept");
+    assert_eq!(saved[0].created_by_user_id, user);
+    assert_eq!(uploaded_files(directory.path()), 1);
+}
+
+#[tokio::test]
+async fn demoted_admin_branding_upload_is_refused() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = server(directory.path()).await;
+    let owner = state
+        .wdb
+        .create_user("owner", None, "registered-hash")
+        .await
+        .unwrap();
+    state.wdb.claim_owner(owner).await.unwrap();
+    *state.owner_user_id.write().await = Some(owner as i64);
+    let admin = state
+        .wdb
+        .create_user("admin", None, "registered-hash")
+        .await
+        .unwrap();
+    let assign = |role: &'static str| {
+        let state = state.clone();
+        async move {
+            state
+                .wdb
+                .ingest_event(
+                    "rbac",
+                    "assign_role",
+                    &json!({
+                        "userId": admin, "workspaceId": "default-workspace",
+                        "role": role, "assignedBy": owner,
+                    }),
+                )
+                .await
+                .unwrap();
+        }
+    };
+    assign("Admin").await;
+    assert!(state.is_admin(admin as i64).await);
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let token = jwt(&state, admin, false);
+
+    // An admin who stays admin publishes the asset.
+    let (status, body) = streamed_upload(&app, "/upload", &token, &[], || async {}).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(uploaded_files(directory.path()), 1);
+
+    // Demoted while the body is still arriving: nothing is published.
+    let demote_state = state.clone();
+    let (status, body) = streamed_upload(&app, "/upload", &token, &[], || async move {
+        assign("Member").await;
+        assert!(!demote_state.is_admin(admin as i64).await);
+    })
+    .await;
+    assert!(
+        matches!(status, StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED),
+        "{status} {body}"
+    );
+    assert_eq!(uploaded_files(directory.path()), 1);
 }

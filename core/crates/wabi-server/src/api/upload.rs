@@ -619,6 +619,17 @@ async fn upload_simple(
         return Err(anyhow::anyhow!("No file data provided").into());
     }
 
+    // The body wait can outlast a revocation, a ban or a demotion. Recheck
+    // the credential and the admin role after it, and hold both proofs
+    // (role changes take the membership gate) until the asset is published.
+    let _membership = state.membership_gate.clone().read_owned().await;
+    let _credential = auth.admit_current(&state).await?;
+    if !state.is_admin(auth.user_id).await {
+        return Err(crate::error::AppError::Forbidden(
+            "Only admins can upload branding assets".into(),
+        ));
+    }
+
     let ext = std::path::Path::new(&filename)
         .extension()
         .and_then(|e| e.to_str())
