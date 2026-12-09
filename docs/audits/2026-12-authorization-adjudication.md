@@ -11,38 +11,43 @@
 
 ## Summary
 
-**What was asked.** For every way into the server, can someone reach it who should not? A way in (an "entry point") is an HTTP route, a Socket.IO event (a named message on the app's live connection) or the `/ws` WebSocket.
+**What was asked.** For every way into the server, can someone reach it who should not? A way in (an "entry point") is an HTTP route, a Socket.IO event (a named message on the app's live connection) or the `/ws` WebSocket (a second kind of always-open connection between the app and the server).
 
-**What was looked at.** 528 entry points, in 60 groups. The verdicts: 426 sufficient, 43 public on purpose, 25 insufficient (holes), 25 not part of a production build, and 9 uncertain. Fourteen whole-server sweeps and six extra hunts looked for kinds of mistake that cross many handlers.
+**What was looked at.** 528 entry points, in 60 groups of related handlers (a handler is the code that answers one kind of request). The verdicts: 426 sufficient, 43 public on purpose, 25 insufficient (entry points with a hole), 25 not part of a production build, and 9 uncertain. Fourteen whole-server sweeps and six extra hunts looked for kinds of mistake that cross many handlers.
 
-**What was found.** A hole counts as confirmed when a second, independent AI reader tried to prove it wrong and could not. Confirmed holes came from five sources: 19 of the 27 early leads were real, the 60 groups found 23 (8 of them the same as early leads), the sweeps found 20 new ones, sorting the smaller notes found 8 more, and the extra hunts found 5. No hole was rated high; each was rated medium or low, or not rated. The most serious:
+**What was found.** A hole counts as confirmed when a second, independent AI reader tried to prove it wrong and could not. Confirmed holes came from five sources: 19 of the 27 early leads were real, the 60 groups found 23 (9 of them repeated 8 of the early leads), the sweeps found 20 new ones, sorting the smaller notes found 8 more, and the extra hunts found 5. No hole was rated high; each was rated medium or low, or not rated. The most serious:
 
 - A non-owner admin could reset another admin's password and sign in as them (L03).
 - Someone who took over a freed username could edit or delete the earlier owner's messages (L10).
 - A member could speak in a voice room set to listen-only (sio-voice-channels#1).
-- A Lore user could link, clone and push to the Lore project of a channel they were not in (lore-1#1).
+- A user of Lore (an optional add-on that keeps a channel's files and their history) could link, clone and push to the Lore project of a channel they were not in (lore-1#1).
 - A guest could publish any file to the server's public uploads through whiteboard routes (guest-reach#1).
 - The bundled TURN call relay will relay any account to private addresses on your own network (execution-proxy#5). This one is **not fixed**.
 
-**What was fixed, and how it is held in place.** Of the 25 insufficient entry points, 24 are fixed on the branch and 1 is partly fixed. Each fix came with a regression test: a test meant to fail on the old code and pass on the new. For all but a few, the fix record says it did. Independent reviewers then read the fix commits. They reported 145 problems, and a second reader confirmed 129. The three rated high were all in the fixes themselves, for example a lock-order hang a fix added (x-locks-and-awaits#1, repaired in `32b75fc`). 74 repair tasks followed: 68 fixed, 4 partly fixed, 2 changed nothing. A "fence" test now makes every HTTP route refuse a caller with no sign-in unless it is listed with a reason. Another test lists every call of the rank checks. The last full server test run had 1410 passed and 13 failed: 12 fail only in this sandbox, and 1 timed out.
+**What was fixed, and how it is held in place.** Of the 25 insufficient entry points, 24 are fixed on the branch and 1 is partly fixed. These count entry points, not holes. Counting holes: of the 65 rows in the first-pass tables, 55 are fixed on the branch, 4 are partly fixed and 6 are open; of the 13 confirmed holes from the later rounds, 5 are not fully fixed (one of them, policy-bypass#2, is also a first-pass row). Each fix came with a regression test: a test meant to fail on the old code and pass on the new. For all but a few, the fix record says it did. Independent reviewers then read the fix commits. They reported 145 problems, and a second reader confirmed 129. The three rated high were all in the fixes themselves, for example a lock-order hang a fix added (two parts of the server each waiting forever for the other; x-locks-and-awaits#1, repaired in `32b75fc`). 74 repair tasks followed: 68 fixed, 4 partly fixed, 2 changed nothing. A "fence" test now makes every route in the list of 377 production API routes refuse a caller with no sign-in unless it is listed with a reason. Another test lists every call of the named rank helpers (small functions that compare two people's rank). The last full server test run had 1410 passed and 13 failed: 12 fail only in this sandbox, and 1 timed out.
 
-**What you decided.** On 8 December you chose to change seven behaviours, such as making an admin re-enter their own password before resetting a member's. All seven are fixed on the branch. On 9 December you set the rank rule: owner, admin, moderator, member, guest, and staff powers work only on a strictly lower rank. A map found 136 staff powers; 84 broke the rule, and 78 of those were changed on the branch. You also approved one switch, "Admins can act on other admins". It is built on the branch, off by default, and only you can turn it on.
+**What you decided.** On 8 December you chose to change seven behaviours, such as making an admin re-enter their own password before resetting a member's. All seven are fixed on the branch. On 9 December you set the rank rule: owner, admin, moderator, member, guest, and staff powers work only on a strictly lower rank. A map made 136 entries for staff powers (things only staff can do to another person or their content; some entries describe the same power twice). 84 broke the rule, and 78 of those were changed on the branch. You also approved one switch, "Admins can act on other admins". It is built on the branch, off by default, and only you can turn it on.
 
 **What is still open.**
 
 - 45 questions only you can answer, plus one found at the end (question 46). Each has a recommended answer (a). None is answered, and nothing was built for them.
-- Six holes from the first pass are open with no fix, including the TURN relay above and phone notifications that outlive a ban or sign-out (push-messages#2). Four more are only partly fixed, and so are some from the later rounds.
+- Six holes from the first pass are open with no fix, including the TURN relay above and phone notifications that outlive a ban or sign-out (push-messages#2). Four more are only partly fixed, and 4 more holes from the later rounds are not fully fixed (see the table at the start of "Known gaps that are not fixed").
 - Any admin can still delete a whole community channel, including channels you created. This breaks the rank rule and was not fixed.
-- The one test that timed out pointed to a real bug: a message a client sends right after connecting can be silently dropped by the Socket.IO library. It is not an access hole, but it is not fixed.
-- Four routes still answer callers who are not signed in, waiting for you: the add-on list, one add-on's details, and file download and file details by fingerprint.
+- One test timed out once in the last full run. The run record calls it a likely timing flake. A later investigation, whose record is not in the evidence files and which no second reader checked, suggested a real cause: a message a client sends right after connecting may be dropped by the Socket.IO library. This is not verified and not fixed.
+- Four routes still answer callers who are not signed in, waiting for you: the add-on list, one add-on's details, and file download and file details by fingerprint (a file's SHA-256 hash).
+- GitHub's automatic checks (CI) have never run on this branch.
+- The branch currently fails one of its own checks: an evidence file (`fix-results.json`) quotes private-range network addresses, so the repository's private-details check fails, and with it 2 tests in `scripts/tests`.
+- Backlog item B-13 (a human review of the November REVIEW rows) is not met. The matrix still shows 82 HTTP and 29 Socket.IO rows marked REVIEW, and the backlog still says "not-filed".
 
 **What to do next.**
 
 1. Answer the questions in [Decisions waiting for the owner](#decisions-waiting-for-the-owner). One line is enough, for example "all a except 7b".
 2. Do the checks in [Before any deploy](#before-any-deploy) on a real browser and real devices. A real two-device call and the admin password reset screen matter most.
-3. Only then decide whether to merge the branch.
+3. Read the switch's warning text again and approve it or change it; it differs from the wording you approved. Have someone who reads Spanish and Thai check those translations.
+4. Before merging, get the automatic checks (CI) to run on the branch, and clear the private-details failure.
+5. Only then decide whether to merge the branch.
 
-**How far to trust this.** It is careful, but it is AI work checked by AI. No human security reviewer has read it. The tests ran in a sandbox. The fence only tries callers with no sign-in. The encryption itself was not reviewed: new-room encryption stays experimental and is not independently verified or operator-blind. Treat "fixed" as "fixed on the branch, with a test", nothing more.
+**How far to trust this.** It is careful, but it is AI work checked by AI. No human security reviewer has read it. The tests ran in a sandbox. The fence only tries callers with no sign-in. 18 findings from the extra hunts and 3 review problems never had a second reading; they are not verified. Most repairs were not reviewed again; they rest on their own tests. The encryption itself was not reviewed: new-room encryption stays experimental and is not independently verified or operator-blind (operator-blind would mean the server's operator cannot read the messages). Treat "fixed" as "fixed on the branch, with a test", nothing more.
 
 ## Contents
 
@@ -69,11 +74,11 @@ A "way in", or entry point, is anything a client can call from outside. There ar
 
 ### Where the list of entry points came from
 
-The starting list was the November matrix (`docs/audits/2026-11-authorization-matrix.md`). A script builds it from the router source. It lists 355 HTTP route declarations and 98 Socket.IO events. For each one it records which guard words appear in the handler. A guard is the code that checks who the caller is and what they may do. The matrix says of itself that it does not prove a guard is correct. A November backlog item (B-13 in `docs/audits/2026-11-hardening-backlog.md`) asked for each one to be judged by hand.
+The starting list was the November matrix (`docs/audits/2026-11-authorization-matrix.md`). A script builds it from the router source. It lists 355 HTTP route declarations and 98 Socket.IO events. For each one it records which guard words appear in the handler. A guard is the code that checks who the caller is and what they may do. The matrix says of itself that it does not prove a guard is correct. A November backlog item (B-13 in `docs/audits/2026-11-hardening-backlog.md`) asked for a human to judge the 85 HTTP and 27 Socket.IO rows where the script found no guard word. This audit went wider and judged every entry point. But AI agents did the judging, not a human, so B-13 as written is still open.
 
-The same script also writes `docs/audits/authz-routes.json`, a machine-readable list of 377 routes, one per method and path. The audit added what the matrix does not describe: the `/ws` WebSocket, the experimental Anchor proxy (a server that only forwards requests to the main one), the endpoints used by helper nodes (extra machines that help with media, files or connections) and test or developer-only routers. Split into one row per method and event, that gave 528 entry points.
+The same script also writes `docs/audits/authz-routes.json`, a machine-readable list of 377 production API routes, one per method and path (it leaves out the operational, helper, Anchor and test routers). The matrix lists the routes of the experimental Anchor proxy (a server that only forwards requests to the main one), the helper nodes (extra machines that help with media, files or connections) and the test routers, but it does not describe what happens behind them. The audit added that: the messages sent over the `/ws` WebSocket, how the Anchor proxy forwards requests, the helper and node endpoints, and the plugin loader (none was found in the server core; see the last section). Split into one row per method and event, that gave 528 entry points.
 
-### The steps, in the order they happened
+### The steps
 
 The work ran from 8 December 2026, 04:36 UTC, to 9 December, 21:16 UTC. It is recorded in 212 commits on the branch.
 
@@ -81,14 +86,14 @@ The work ran from 8 December 2026, 04:36 UTC, to 9 December, 21:16 UTC. It is re
 2. **Early leads.** The map and a small pilot named 27 concrete suspected holes. Each was checked against the code: 19 were real, 2 were real but deliberate, and 6 were not real.
 3. **The 60 units.** The entry points were split into 60 groups of related handlers (46 HTTP groups, 14 Socket.IO groups). One reader per group traced each handler from the router to the data it touches. Each entry point got one verdict, with file and line. The table below gives the totals.
 4. **Whole-server sweeps.** Fourteen more readers each hunted one kind of mistake across the whole server, not one group of handlers. Examples: what bots and guests can reach, whether the HTTP and live-connection versions of an action check the same things, and leaks in broadcast messages. They gave 100 findings. 27 were classed as vulnerabilities; 20 of those were new.
-5. **The first fixes.** 40 tasks, each one commit: 39 fixes plus the fence test described next. Each fix began with a regression test, a test that reproduces the hole. It had to fail on the old code and pass after the fix.
-6. **The fence test.** `core/crates/wabi-server/tests/authz_default_deny_contract.rs` sends a request with no credential to every route in `docs/audits/authz-routes.json`. Each must refuse, unless the file names it on a list with a reason. A new route that nobody has decided about makes the test fail. Four routes that answer anonymous callers wait there for the owner (`GET /addons`, `/addons/{id}`, `/blobs/{hash}`, `/blobs/{hash}/meta`).
-7. **Independent review and repairs.** New readers looked at the fix commits without seeing the fixers' reasoning. A second reader checked every problem they reported. Confirmed problems became repair tasks.
+5. **The first fixes.** 40 tasks, each one commit: 39 fixes plus the fence test described next. Each fix began with a regression test, a test that reproduces the hole. It had to fail on the old code and pass after the fix. 35 of the 39 fixes are recorded as fixed and 4 as partly fixed (the rest waits for the owner or a later task). The fixes for the early leads started straight after step 2 and ran alongside steps 3 and 4. So the sweeps read code that already had those fixes in it.
+6. **The fence test.** `core/crates/wabi-server/tests/authz_default_deny_contract.rs` sends a request with no credential to every route in `docs/audits/authz-routes.json`. Each must refuse, unless the file names it on a list with a reason. A new route that answers a caller with no credential, and is not on a list, makes the test fail. A separate check (`scripts/tests/test_authz_routes.py`) fails if the route list is out of date. Routes behind a setting that is off in tests (experimental replication, the field pilot) are only checked to be absent. Four routes that answer anonymous callers wait there for the owner (`GET /addons`, `/addons/{id}`, `/blobs/{hash}`, `/blobs/{hash}/meta`).
+7. **Independent review and repairs.** New readers looked at the fix commits without seeing the fixers' reasoning. A second reader checked the problems they reported. For 142 of 145 that check finished. Confirmed problems became repair tasks.
 8. **Sorting the smaller notes.** 186 hardening notes and design questions were sorted against the fixed code. A hardening note is a weakness that is not a hole on its own. The sort gave: 43 owner questions, 41 duplicates, 33 backlog items, 31 already fixed, 29 missing refusal tests, 8 escalated to real holes and 1 inaccurate. A refusal test checks that the server says no.
-9. **Extra hunts.** A critic named six areas the earlier passes had not covered. One example is the gap between a permission check and the moment the data is written. The hunts there gave 23 findings. All 5 classed as vulnerabilities were confirmed. The other 18 notes were never given a second reading.
-10. **The owner's rank rule, and the changes that applied it.** The owner set a ladder: owner, admin, moderator, member, guest. A staff power works only on a strictly lower rank (`docs/architecture/ROLES.md`). A read-only map listed 136 staff powers; 84 of them could reach an equal or higher rank. That stage ran 32 tasks: 19 rank changes, 12 for confirmed holes that were still open, and 1 to repair a failing test. 31 were fixed. 1 was blocked because this sandbox cannot build the desktop shell; a later task did it.
-11. **The admins-on-admins switch.** The owner approved one switch, "Admins can act on other admins". It is off by default and only the owner can change it. It was designed, planned against the code, then built in 6 tasks: 5 fixed, 1 partly fixed. `core/crates/wabi-server/tests/staff_peer_classification_contract.rs` lists every call of the rank checks, so a new or moved call fails the test.
-12. **Missing refusal tests.** 24 tasks: 23 added tests for refusals that already worked, and 1 closed a remaining hole. A test for a refusal that already works cannot fail before a fix, because there is no fix. So the agent writing it removed the guard for a moment, saw the test fail, and put the guard back.
+9. **Extra hunts.** A separate AI reader named six areas the earlier passes had not covered. One example is the gap between a permission check and the moment the data is written. The hunts there gave 23 findings. All 5 classed as vulnerabilities were confirmed. The other 18 notes were never given a second reading.
+10. **The owner's rank rule, and the changes that applied it.** The owner set a ladder: owner, admin, moderator, member, guest. A staff power works only on a strictly lower rank (`docs/architecture/ROLES.md`). A read-only map made 136 entries for staff powers (some describe the same power from two angles); 84 broke the rank rule as written, either by reaching an equal or higher rank or by changing a server-wide setting. That stage ran 32 tasks: 19 rank changes, 12 for holes found later (11 tasks for the 13 confirmed holes that were still open, and 1 for a desktop finding no second reader had checked), and 1 to repair a failing test. 31 were fixed. 1 was blocked because this sandbox cannot build the desktop shell; a later task did it.
+11. **The admins-on-admins switch.** The owner approved one switch, "Admins can act on other admins". It is off by default and only the owner can change it. It was designed, planned against the code, then built in 6 tasks: 5 fixed, 1 partly fixed. `core/crates/wabi-server/tests/staff_peer_classification_contract.rs` lists every call of the named rank helpers, so a new or moved call of one of them fails the test. Hand-written role comparisons are not caught by it; other tests cover the switch's behaviour.
+12. **Missing refusal tests.** 24 tasks: 22 added tests for refusals that already worked; 1 added such tests but found one case that is not refused today (a chunk sent to someone else's resumable upload with their upload token), which is left for the owner; and 1 closed a remaining hole. A test for a refusal that already works cannot fail before a fix, because there is no fix. So the agent writing it removed the guard for a moment, saw the test fail, and put the guard back.
 13. **Owner questions.** 45 questions only the owner can answer were written down, each with a recommended answer (a). A plan for building option (a) was checked against the code. The owner has not answered them, and nothing in that plan is built.
 
 Verdicts for the 528 entry points:
@@ -101,7 +106,7 @@ Verdicts for the 528 entry points:
 | Not in a production build | tests, fixtures or developer tools | 25 |
 | Uncertain | the reader could not decide | 9 |
 
-Of the 25 insufficient rows, 24 are fixed on the branch and 1 is partly fixed; the part left waits for owner question 34. (`uncertain.json` still lists 3 of them as open, because later commits fixed them after it was written; the code at the head of the branch is what counts.) Of the 9 uncertain rows, 3 were later judged sufficient and 6 wait for an owner decision.
+Of the 25 insufficient rows, 24 are fixed on the branch and 1 is partly fixed; the part left waits for owner question 34. (`uncertain.json` still lists 3 of them as open, because later commits fixed them after it was written; the code at the head of the branch is what counts. It also marks the Lore unlock row as fixed, although its own note says the lock-holder part is still open; that is the partly fixed row.) These are counts of entry points. Some confirmed holes are not tied to one entry point, and several of them are still open or only partly fixed; see the sections on what was wrong and what was fixed. Of the 9 uncertain rows, 3 were later judged sufficient and 6 wait for an owner decision.
 
 ### What "confirmed" means here
 
@@ -109,7 +114,7 @@ A finding counts only when it names the attacker, the request and what they gain
 
 ### How a fix was proven
 
-A fix counts as proven when its regression test failed on the old code and passes on the new code. The fix records keep the exact failure message. Across all fix, repair and test tasks, 364 items are marked fixed. For 21 of them the record itself says no failure was seen first: 15 from building the switch (mostly tests that pin behaviour that must not change), 5 repairs (one of them a browser test that could not run here) and 1 first-pass fix whose second half was not seen failing on its own. After each stage the whole test suite ran once. The new tests also ran three times in a row to catch tests that pass or fail by chance. Four such repeat checks were run. One found an older test that failed by chance; its test helper was fixed in `5b92f54`.
+A fix counts as proven when its regression test failed on the old code and passes on the new code. The fix records keep the exact failure message. Across all fix, repair and test tasks, 364 items are marked fixed. For 28 of them the record itself says no failure was seen first: 22 from building the switch (14 tests that pin behaviour that must not change, add a source check, update a table or check syntax; 5 documentation changes; 1 startup log message; and 2 parts of a test that were never seen failing on their own), 5 repairs (one of them a browser test that could not run here) and 1 first-pass fix whose second half was not seen failing on its own. After each stage the whole wabi-server test suite ran once. The new tests also ran three times in a row to catch tests that pass or fail by chance. Four such repeat checks were run. One found that a test added earlier in the audit (in `f5266af`) failed by chance. The cause was in the shared test connection helper, which was changed in `5b92f54`.
 
 ### Reviews and repairs, in total
 
@@ -134,19 +139,23 @@ All in `docs/audits/evidence/2026-12-authz/results/`:
 | `round6-tests.json` | the missing-refusal-tests tasks, their repeat check and the last full test run |
 | `owner-questions.json`, `owner-answers-plan.json` | the 45 open owner questions and the checked, unapproved plan for answer (a) |
 
+Next to `results/`, the folder `docs/audits/evidence/2026-12-authz/` also holds `units.json` (the 60 units and the entry points in each), `leads/` (the notes of the 11 lead-check groups) and `pilot/` (the pilot unit read before the bulk of the work, which helped name the early leads). Two sets of side observations are kept but were not sorted one by one: `leads.json` has an `extra` key with 46 side notes from the lead-check groups, and each unit in `rows.json` has `other_observations` (314 in all). The evidence does not record what happened to each of them. Some reappear in this report (for example a game deleted for every player when one is removed); others do not.
+
 ### Limits of the method
 
 - **Branch only.** Every fix is on the audit's working branch. "Fixed" in this report means fixed on the branch. It is not merged and not deployed.
 - **AI-run.** AI agents did the reading, the fixing and the reviewing. The second readers were AI agents too. No human security reviewer has checked any of it.
-- **Sandbox tests.** All tests ran in a sandbox, not on a real server. The last full run had 1410 passed and 13 failed. Twelve fail only in this sandbox, for known reasons: nine need a real frontend build, one needs IPv6 and two need a non-root user (`.agents/skills/wabi-run-tests/SKILL.md`). The thirteenth timed out once under load. It passed when run again, but a later investigation found a real bug behind it (see the tests section).
+- **Sandbox tests.** All tests ran in a sandbox, not on a real server. The last full run had 1410 passed and 13 failed. Twelve fail only in this sandbox, for known reasons: nine need a real frontend build, one needs IPv6 and two need a non-root user (`.agents/skills/wabi-run-tests/SKILL.md`). The thirteenth timed out once under load and passed four re-runs. The run record calls it a likely timing flake; a separate investigation, not recorded in the evidence files, points to a real connect-time bug (see the tests section).
 - **No screens.** Nobody has looked at any screen in a real browser or on a real device. That includes the new admin controls and a real two-device call.
-- **The fence has a narrow reach.** It checks HTTP routes with no credential only. It does not try a signed-in account that should be refused, and it does not cover Socket.IO events or `/ws`.
+- **The fence has a narrow reach.** It checks only the 377 production API routes, and only with no credential. It does not try a signed-in account that should be refused, and it does not cover Socket.IO events or `/ws`.
 - **Not every note is settled.** 18 notes from the extra hunts and 3 review problems never had a second reading.
+- **One second reader, not two.** The plan first asked for two independent checks of every finding, with a third reader to break a tie. It was changed to one second reader plus a regression test that must fail first. So each finding had one second reading at most.
+- **No final review of the whole branch.** The plan's last step, an independent review of the whole branch diff, has not been done. `docs/PROJECT_STATUS.md` has no entry for this audit as a whole; it mentions only the switch.
 - **Not covered at all:** rate limiting, denial of service, dependency advisories and browser-side issues, except where one directly bypasses a permission check; the frontend, where a check that exists only in the client was treated as absent; testing on physical devices or a live server; and independent checking of the encryption. New-room encryption remains experimental. It is not independently verified and not operator-blind. This audit asked who may call what; it did not review the cryptography.
 
 ## The verdict for every way in
 
-The audit read 528 entry points in 60 small batches (called units). For each one, an AI agent traced the request from the door to the stored data. It then wrote down which check (the "guard") stops the wrong person, and gave a verdict. Of the 528, 428 are HTTP routes, 98 are Socket.IO events and 2 are the WebSocket roots (the doors that open the live connection).
+The audit read 528 entry points in 60 small batches (called units). For each one, an AI agent traced the request from the door to the stored data. It then wrote down which check (the "guard") stops the wrong person, and gave a verdict. Of the 528, 428 are HTTP routes, 98 are Socket.IO events and 2 are WebSocket roots: the `/ws` door that opens the native live connection, and an old one in a file that is no longer compiled.
 
 Every verdict here was given by AI agents. Suspected holes were checked again by a second, independent AI reader. No human security reviewer has checked any of it. All fixes are on the audit branch. They are not merged and not deployed.
 
@@ -157,7 +166,7 @@ The full list of all 528 entry points, with the verdict and guard for each, is i
 | Verdict | Meaning |
 | --- | --- |
 | SUFFICIENT | The check in front of it ties the caller to the thing they touch. Only people who should reach it can reach it. |
-| INSUFFICIENT | Someone could reach it who should not, or could do more than they should. These were the holes. |
+| INSUFFICIENT | Someone could reach it who should not, or could do more than they should. These are the holes found by reading each entry point; other holes found in other ways are in the next sections. |
 | UNCERTAIN | The reader could not decide from the code alone. Either the code needed a second look, or the answer depends on what you, the owner, want. |
 | PUBLIC_BY_DESIGN | It is open on purpose: to anyone, or to every signed-in account. The reader found a comment, document, test or client call that shows this is intended. |
 | NOT_PRODUCTION | It never runs in a normal server. It exists only inside tests, or in a file that is not compiled. |
@@ -200,23 +209,23 @@ The 60 units are grouped here into 13 areas. Each unit belongs to exactly one ar
 
 Two words in that table need a short explanation. A helper machine is a separate computer that assists the server, for example with media or file copies. The Anchor proxy is an experimental mode that forwards requests to the main server.
 
-### The 25 holes, and their state now
+### The 25 insufficient entry points, and their state now
 
 Some words used below:
 
 - A *timeout* is a moderator's temporary block on one member in one channel. A timed-out member may still read but should not post.
 - The *rules acknowledgement* is your server's rules screen. A member who has not accepted it should not post.
 - A *mute* stops a member from posting in a channel.
-- *Rank* is the order owner > admin > moderator > member > guest. Staff may act only on someone of a strictly lower rank.
+- *Rank* is the order owner > admin > moderator > member > guest. Staff may act only on someone of a strictly lower rank. One exception: if you turn on the owner-only switch "Admins can act on other admins" (off by default), an admin may also act on another admin who is not the owner, in the places listed later in this report.
 - A *DM* (direct message) is a private chat between two people. A *group* is a private chat between several people.
 - *Breakout rooms* are small side rooms under a voice room.
 
-The fixes came with regression tests. The fix commits were then read by independent AI reviewers, and the problems those reviewers confirmed were repaired. "Fixed on the branch" means the change is committed on the branch, not merged and not deployed.
+The fixes came with regression tests. The fix commits were then read by independent AI reviewers. Most problems they confirmed were repaired; a few were left for your decision or could not be fixed without changing stored data, as noted in the rows below. "Fixed on the branch" means the change is committed on the branch, not merged and not deployed.
 
 | Entry point | What was wrong | State now |
 | --- | --- | --- |
-| `DELETE /api/albums/{id}` | Staff could delete other members' albums inside a private DM or group, and a timed-out member could still delete. | Fixed on the branch by commit da74b14. Later commit cbf1b58 added the rank check. |
-| `DELETE /api/albums/{id}/items/{item_id}` | Any member of the channel could delete any album item, not only their own. | Fixed on the branch by commit da74b14, refined by 604d9d9 and 8b45f73. A side effect remains: a member who added someone else's picture cannot take it out again, because the item does not record who added it. That is owner question 31. |
+| `DELETE /api/albums/{id}` | Staff could delete other members' albums inside a private DM or group, and a timed-out member could still delete. | Fixed on the branch by commit da74b14. Later commit cbf1b58 added the rank check. With the switch on, an admin may also do this to another admin (commit ac4e8f4). |
+| `DELETE /api/albums/{id}/items/{item_id}` | Any member of the channel could delete any album item, not only their own. | Fixed on the branch by commit da74b14, refined by 604d9d9 and 8b45f73. A side effect remains: a member who added someone else's picture cannot take it out again, because the item does not record who added it. That is owner question 31. A second gap remains for the same reason: a member can attach an upload by the owner or an admin, and staff who do not outrank that uploader then cannot remove the item. They can still delete the whole album. Both wait on owner question 31. |
 | `PUT /api/channels/{id}/retention` | A change to how long a DM keeps messages was announced to every connected account, which revealed who has a DM with whom. A timed-out participant could also change it. | Fixed on the branch: the announcement by 85fbf4a, bots refused by feb5593, the timeout by 0ecee62. |
 | `POST /api/e2ee/channels/{channel_id}/allow-server-readable` | A bot in a new private room could choose the server-readable fallback, which only people should be able to choose. | Fixed on the branch by commit e57bfb4. |
 | `POST /api/forum/{channel_id}/threads/{thread_id}/posts/{post_id}/solution` | Any participant could mark or replace the accepted answer on anyone's forum thread. | Fixed on the branch by commit bda341b. Commit 1a593b2 added that nobody may pick their own reply, and 7b8dcc0 added the rank check. |
@@ -229,15 +238,15 @@ The fixes came with regression tests. The fix commits were then read by independ
 | `POST /api/addons/lore/repos/{channel_id}/branches/{branch_name}/merge` | The same gap, for merging. | Fixed on the branch by commit b5639fb. |
 | `POST /api/addons/lore/promote/from-message` | A timed-out member could post the chat notice this creates, and attachments of messages a moderator had deleted could be published again. | Fixed on the branch by commits b5639fb and c590da0. Commit 2749b23 also refuses revoked uploads, and fb05935 refuses a muted member. |
 | `POST /api/messages/` | A member muted in a channel could still post there through this web route. The live connection already refused them. | Fixed on the branch by commit 1c9922a. |
-| `reorder-channels` (Socket.IO) | A moderator could move voice breakout rooms in or out of their parent room. That could get around a ban on the parent room. | Fixed on the branch by commit fd32a86, with b5835b0 and d9750d0. Commit 4fc4aee closed a timing gap a reviewer found. |
+| `reorder-channels` (Socket.IO) | A moderator could move voice breakout rooms in or out of their parent room. That could get around a ban on the parent room. | Fixed on the branch by commit fd32a86, with b5835b0 and d9750d0. A timing gap a reviewer found (the role check ran before the write lock was taken) was closed by commit 32b75fc. Commit 4fc4aee added a test for it. |
 | `edit-message` (Socket.IO) | The server decided who wrote a message by the user name. Someone who later took a freed name could edit the earlier owner's messages. | Fixed on the branch by commit 4922788. Commit 0e7ed40 added the same mute and safety-rule checks as sending. |
 | `call-recording-set-active` (Socket.IO) | When a recording person disconnected, the "recording stopped" notice could go to every connected account. | Fixed on the branch by commit 4a62ae7. |
-| `delete-message` (Socket.IO) | The same user-name problem as editing. Also, moderators could delete messages written by admins or the owner. | Fixed on the branch: the user name by 4922788, the rank part by cb1475b. |
+| `delete-message` (Socket.IO) | The same user-name problem as editing. Also, moderators could delete messages written by admins or the owner. | Fixed on the branch: the user name by 4922788, the rank part by cb1475b. With the switch on, an admin may also do this to another admin (commit 8eabe92). |
 | `join` (Socket.IO) | Accounts set to Invisible were shown as online to everyone. | Fixed on the branch by commits e10318d and 3c628a6. Commits ee3b249 and 29b008b closed two timing gaps with several open tabs. |
 | `voice-channel-subscribe` (Socket.IO) | In a listen-only voice room, a member could find a way to speak. | Fixed on the branch by commit d762a7f. |
-| `move-user-to-voice-channel` (Socket.IO) | A member moving themselves into a voice room skipped its listen-only setting and its size limit. | Fixed on the branch by commit a9e3af1, with 389018a for rank. Commit 4fc4aee closed a timing gap with a channel ban. |
+| `move-user-to-voice-channel` (Socket.IO) | A member moving themselves into a voice room skipped its listen-only setting and its size limit. | Fixed on the branch by commit a9e3af1, with 389018a for rank. Commit 4fc4aee closed a timing gap with a channel ban. With the switch on, an admin may also do this to another admin (commit 4cf7d85). |
 | `whiteboard:cursor` (Socket.IO) | A timed-out member could keep sending cursor data to every viewer of a whiteboard, with a name label they chose. | Fixed on the branch: the label by 566bf04, the timeout and rules part by eb013de, a waiting-queue gap by 8fd4db6. |
-| `assign-role` (Socket.IO) | An admin who is not the owner could demote another admin and then ban them. Bots could also be given staff roles. | Fixed on the branch: bots by d369dfa, rank by 6ee22b3. Since then, you approved the "Admins can act on other admins" switch, and it was built (for this action, in commit 4cf7d85). It is off by default. While it is on, an admin may demote another admin who is not the owner. |
+| `assign-role` (Socket.IO) | An admin who is not the owner could demote another admin and then ban them. Bots could also be given staff roles. | Fixed on the branch: bots by d369dfa, rank by 6ee22b3. Since then, you approved the "Admins can act on other admins" switch, and it was built (for this action, in commit 4cf7d85). It is off by default. While it is on, an admin may demote another admin who is not the owner. An admin demoted this way is then a moderator or member, so any admin can ban them. |
 | `POST /api/conversation-notes/{channel_id}` | A timed-out member could still write shared notes in a DM or group. | Fixed on the branch by commit c5d99dc. |
 | `PUT /api/conversation-notes/{channel_id}/{note_id}` | The same gap, for changing a note. | Fixed on the branch by commit c5d99dc. |
 
@@ -245,13 +254,13 @@ In short: 24 of the 25 are fixed on the branch, and 1 is partly fixed. None is l
 
 ### The 9 uncertain entry points, and how each was settled
 
-Three were settled by reading the code again, and judged sufficient. Six need your decision. Nothing was changed for those six.
+Three are now judged sufficient: the two incident routes after a fix (commit 34b47a2), and `GET /api/lan/route` on a second reading of the code. Six need your decision. Nothing was changed for those six.
 
 | Entry point | Why it was uncertain | How it was settled |
 | --- | --- | --- |
 | `GET /api/blobs/{hash}` | Anyone who knows a file's fingerprint (its SHA-256 hash) can download it without signing in. Helper machines rely on this to copy files. | Waits for you (owner question 38). Unchanged at the head of the branch. |
 | `GET /api/blobs/{hash}/meta` | The same, and the answer also names the uploader, the channel and the message. | Waits for you (owner question 38). Unchanged at the head of the branch. |
-| `PUT /api/incidents/{channel_id}/{incident_id}` | It was unclear who may change an incident report. | Sufficient after commit 34b47a2: only the reporter, the person assigned, or staff may update it. One small gap remains: the assigned person can hand it to any account id, members or not. |
+| `PUT /api/incidents/{channel_id}/{incident_id}` | It was unclear who may change an incident report. | Sufficient after commit 34b47a2: only the reporter, the person assigned, or staff who outrank the reporter may update it. The assigned person may move it along but not rewrite its text. One small gap remains: the assigned person can hand it to any account id, members or not. |
 | `POST /api/incidents/{channel_id}/{incident_id}/resolve` | The same question, for closing a report. | Sufficient after commit 34b47a2. |
 | `GET /api/lan/discover` | Guests and bots can see your helper machines and their home-network addresses. | Waits for you (owner question 8). Unchanged at the head of the branch. |
 | `GET /api/lan/route` | It hands out a short-lived pass for any resource without checking the caller may use that resource. | Sufficient for now, because nothing accepts the pass yet. Before any helper machine starts to trust it, this must check access. |
@@ -261,11 +270,11 @@ Three were settled by reading the code again, and judged sufficient. Six need yo
 
 ### Entry points that answer on purpose
 
-43 entry points were judged open on purpose. "Open" does not always mean "open to the whole internet". Seven of them need a signed-in account but are open to every such account.
+43 entry points were judged open on purpose. "Open" does not always mean "open to the whole internet". Fifteen of them need a signed-in account (a guest login counts): the seven web routes and six live-connection events below, and two that were changed to need sign-in. One of the seven, `GET /api/server-center/role-holders`, also refuses guests.
 
 | Reason | Count | Entry points |
 | --- | --- | --- |
-| Health checks: they say only "I am running" | 8 | `GET /health`, `/livez` and `/readyz` on the main server; `/health` on the Anchor proxy and on a helper machine; `/healthz` on the encrypted inbox; `/livez` on the development copy server; `GET /api/addons/lore/health` |
+| Health checks: they say whether the server is running (on failure `/readyz` also returns a short error reason) | 8 | `GET /health`, `/livez` and `/readyz` on the main server; `/health` on the Anchor proxy and on a helper machine; `/healthz` on the encrypted inbox; `/livez` on the development copy server; `GET /api/addons/lore/health` |
 | Sign-up doors, controlled by your admission settings | 2 | `POST /api/auth/register`, `POST /api/auth/guest` |
 | The request carries its own one-time credential | 3 | `POST /api/auth/recover` (recovery code), `POST /api/nodes/join` (pairing code for a helper machine), `GET /api/steam/link/callback` (one-time Steam ticket) |
 | Information the app needs before sign-in, with no secrets | 11 | `/api/public/build-info`, `/api/public/launch-page`, `/api/public/frontend-app-metadata`, `/api/public/backend-endpoints`, `/api/public/auth-policy`, `/api/setup/status`, `/api/media/runtime`, `GET /api/payments/access`, `/api/push/vapid-public-key`, and `/api/field/capability` in its two forms |
@@ -298,10 +307,10 @@ It works like this:
 1. It reads the list of all HTTP routes from `docs/audits/authz-routes.json`. A script builds that list from the code.
 2. It starts the real API router and sends one request to each route, with no sign-in at all.
 3. Each route must refuse with 401 or 403. A route that answers anything else must be named in one of three lists in the test, with a reason.
-4. A route that only exists in some builds must answer "not found" when it is switched off.
+4. A route that only exists in some builds must answer "not found" (or "method not allowed") when it is switched off.
 5. A list entry that no longer names a real route makes the test fail too.
 
-The three lists are: 13 routes that are public on purpose; 43 routes that use a different credential (such as a password, a recovery code or a helper machine's secret), or read the body before they check; and 4 routes waiting for your decision.
+The three allow-lists are: 13 routes that are public on purpose; 43 routes that use a different credential (such as a password, a recovery code or a helper machine's secret), or read the body before they check; and 4 routes waiting for your decision. A fourth list names the 4 mount conditions (an optional build feature or a server setting) under which some routes exist only in some builds.
 
 Numbers at the head of the branch:
 
@@ -334,7 +343,7 @@ What happened:
 - On the matrix as it stood just before this branch, a script counts 84 HTTP rows and 29 Socket.IO rows marked REVIEW in the guard column. Two more Socket.IO rows (`rejoin` and `wabidb-ping`) carry REVIEW only in the "outer wrapper" column. Both of those also have a verdict: public by design.
 - All 84 HTTP rows and all 29 Socket.IO rows now have a verdict in `rows.json`. The HTTP rows were matched by source file and handler name, the Socket.IO rows by event name.
 - For those 29 Socket.IO rows, the verdicts are: 22 sufficient, 3 uncertain, 2 public by design and 2 insufficient.
-- The matrix file changed on this branch in four commits (b6df4a0, 3783de3, d1cdd52 and 3a5e9b8). The file says it is produced by a script and must not be edited by hand, and commits b6df4a0 and d1cdd52 say they regenerated it. None of these commits wrote the verdicts into it. At the head of the branch it still shows 82 HTTP rows and 29 Socket.IO rows marked REVIEW in the guard column, because the script still searches for keywords and does not read the verdicts.
+- The matrix file changed on this branch in four commits (b6df4a0, 3783de3, d1cdd52 and 3a5e9b8). The file says it is produced by a script and must not be edited by hand, and commits b6df4a0, d1cdd52 and 3a5e9b8 say they regenerated it. None of these commits wrote the verdicts into it. At the head of the branch it still shows 82 HTTP rows and 29 Socket.IO rows marked REVIEW in the guard column, because the script still searches for keywords and does not read the verdicts.
 - B-13 says it is done when the regenerated matrix has no REVIEW rows. That is not met. The B-13 entry in the backlog is unchanged and still says "not-filed".
 - The judging was done by AI agents, with independent AI second readers. B-13 asked for a human. No human has judged these rows.
 
@@ -343,7 +352,7 @@ What happened:
 The first pass had three parts.
 
 - **Early leads.** 27 suspected holes were named before any wider reading started. Each was checked by a second reader. 19 turned out real, 2 real but deliberate, and 6 not real.
-- **The 60 units.** Every way into the server was read, in 60 groups of handlers ("units"). That covered 528 entry points. 426 were judged to have a sufficient check, 43 are public on purpose, 25 had an insufficient check, 25 are not part of a production build, and 9 were uncertain at first. The units reported 136 findings. A second reader confirmed 23 of them as holes; 8 of those were the same holes as early leads.
+- **The 60 units.** The 528 entry points in the route and event lists were read, in 60 groups of handlers ("units"). Six areas these passes had not covered, among them the desktop app and the recovery link between nodes, were hunted later. 426 were judged to have a sufficient check, 43 are public on purpose, 25 had an insufficient check, 25 are not part of a production build, and 9 were uncertain at first. The units reported 136 findings. A second reader confirmed 23 of them as holes; 9 of those repeated 8 of the early leads.
 - **Whole-server sweeps.** 14 readers each hunted one kind of mistake across the whole server, without seeing the units' results. Examples are bot reach, guest reach, broadcast leaks and access that survives a ban. They reported 100 findings, 27 of them holes. 20 holes were new, and a second reader confirmed all 20.
 
 The fixes in this pass were 40 commits. Each came with a regression test. Then independent readers reviewed those 40 commits without seeing the fixers' reasoning. They reported 56 problems. A second reader confirmed 54. 26 repair tasks followed: 22 fixed their problems, 2 fixed them in part, and 2 changed nothing because they needed an owner decision.
@@ -356,9 +365,9 @@ Every hole in this pass was rated "medium" or "low", or was not rated at all. Th
 
 ### How to read the tables
 
-The tables below have 65 rows; some rows group several findings about the same hole. Of the 65, 55 are fixed on the branch (11 of them only in a later round), 4 are partly fixed and 6 are open with no fix.
+The tables below have 65 rows; some rows group several findings about the same hole. Of the 65, 55 are fixed on the branch (8 of them only in a later round, and 3 more finished in a later round), 4 are partly fixed and 6 are open with no fix.
 
-- **Severity** is the one recorded in `findings.json`. Some early leads have no entry of their own there; for those, the severity comes from the lead check in `leads.json`. "Not rated" means neither file records one.
+- **Severity** is the `final_severity` recorded in `findings.json`, the rating after the second reading. The finder's first rating (`severity`) differs for 9 rows. Some early leads have no entry of their own there; for those, the severity comes from the lead check in `leads.json`. "Not rated" means neither file records one.
 - **Fix** is the short commit hash. "Later" means the hole was found in this pass but fixed in a later round on the branch; another section covers that round.
 - **Test** names are `file::test name`. Test files are in `core/crates/wabi-server/tests/` unless another path is given.
 - Eight smaller problems from the units and sweeps were confirmed only later, when the notes were sorted. They appear in the tables with "later" fixes.
@@ -369,16 +378,16 @@ The tables below have 65 rows; some rows group several findings about the same h
 
 | Hole | What someone could do | Severity | Fix | Test | State now |
 |---|---|---|---|---|---|
-| Admins acting on other admins (L03, sio-wiring-handlers-1#1) | A non-owner admin could reset another admin's password and sign in as them, sign them out everywhere, or strip their admin role and then ban them. | medium | `1c2e1fe`; later `6ee22b3` | `admin_role_contract.rs::non_owner_admin_cannot_reset_revoke_or_remove_a_peer_admin`; `admin_role_contract.rs::a_non_owner_admin_cannot_change_a_peer_admins_role_or_make_an_admin` | Fixed on the branch. The first fix missed the role change the web admin screen actually uses; the review caught it, and the later rank-rule round closed it. |
+| Admins acting on other admins (L03, sio-wiring-handlers-1#1) | A non-owner admin could reset another admin's password and sign in as them, sign them out everywhere, or strip their admin role and then ban them. | medium | `1c2e1fe`; later `6ee22b3` | `admin_role_contract.rs::non_owner_admin_cannot_reset_revoke_or_remove_a_peer_admin`; `admin_role_contract.rs::a_non_owner_admin_cannot_change_a_peer_admins_role_or_make_an_admin` | Fixed on the branch. The first fix missed the role change the web admin screen actually uses; the review caught it, and the later rank-rule round closed it. This holds while the owner's "Admins can act on other admins" switch is off, which is the default. With it on, an admin may demote another admin to Moderator or Member, and afterwards the usual admin powers over a member apply to them; see the section on the rank rule and the switch. |
 | Old owner's recovery codes (L02) | After ownership passed to someone else, the previous owner could still use a recovery code (a one-time code for regaining ownership) to take the server back. | medium | `7bb4d7e`; repair `cbe7498` | `account_recovery_contract.rs::a_voluntary_transfer_spends_the_previous_owner_codes_and_keeps_the_new_owner_codes`; `account_recovery_contract.rs::a_transfer_spends_codes_left_by_earlier_owners_too` | Fixed on the branch. The lead was first judged deliberate; the owner chose to change it. The first fix missed codes of earlier owners, and the repair cancels those too. |
-| Admin password reset without step-up | Anyone holding a stolen admin sign-in could reset an ordinary member's password, sign in as that member and read their DMs. | not rated | `44249b4`; client repairs `dc4669f`, `c7a4122`, `76a0cea` | `admin_role_contract.rs::admin_password_reset_requires_the_callers_own_step_up` | Fixed on the branch. The owner asked for this change. The admin reset screen was changed to match and has not been tried in a real browser. |
+| Admin password reset without step-up | Anyone holding a stolen admin sign-in could reset an ordinary member's password, sign in as that member and read their DMs. | not rated | `44249b4`; client repairs `dc4669f`, `c7a4122`, `76a0cea`, `470bc67` | `admin_role_contract.rs::admin_password_reset_requires_the_callers_own_step_up` | Fixed on the branch. The owner asked for this change. The admin reset screen was changed to match and has not been tried in a real browser. |
 | Phone notifications outlive sign-out (push-messages#2) | Someone who once signed in as a member keeps getting that member's phone notifications (who wrote, in which room) after a ban, a password reset or "sign out everywhere". | medium | none | none | Open. It needs the owner's answer (prepared owner question 12), a change to stored push records and a real phone to test. |
 
 ### Rooms and channels
 
 | Hole | What someone could do | Severity | Fix | Test | State now |
 |---|---|---|---|---|---|
-| Reused username (L10; sio-messages#1, sio-groups#1) | A person who took over a username someone had given up could edit or delete that earlier person's messages. | medium | `4922788`; client repair `470bc67` | `realtime_security_contract.rs::a_reused_username_cannot_edit_or_delete_the_earlier_authors_message` | Fixed on the branch. The review found the web app's "edit my last message" shortcut also matched by name; the repair fixed it, with a test in `frontend/src/lib/components/chat/composerEditLast.test.ts`. |
+| Reused username (L10; sio-messages#1, sio-groups#1) | A person who took over a username someone had given up could edit or delete that earlier person's messages. | medium | `4922788`; client repair `1f6be17` | `realtime_security_contract.rs::a_reused_username_cannot_edit_or_delete_the_earlier_authors_message` | Fixed on the branch. The review found the web app's "edit my last message" shortcut also matched by name; the repair fixed it, with a test in `frontend/src/lib/components/chat/composerEditLast.test.ts`. |
 | Mute skipped by the web send route (push-messages#1) | A member muted in a channel could still post by sending through an ordinary web request instead of the live connection. | medium | `1c9922a` | `message_delivery_contract.rs::http_send_refuses_a_channel_muted_member_without_writing` | Fixed on the branch. |
 | Edits skipped mute and safety rules (rest-socket-parity#1) | A muted member could still edit messages, and edits skipped the server's safety rules (the automatic filters a send goes through). | medium | `0e7ed40`; repair `ae1ccab` | `message_delivery_contract.rs::edit_holds_to_the_send_paths_mute_and_safety_rules`; `message_delivery_contract.rs::an_admin_edit_of_another_members_message_meets_the_safety_rules` | Fixed on the branch. The review found an admin's edit of someone else's message still skipped the rules, and the web app kept a refused edit on screen. Both were repaired; the screen part was not tried in a real browser. |
 | Mute skipped by threads, reactions and forum posts (policy-bypass#2) | A muted member could still change the channel's chat through new threads, reactions, forum posts and Lore announcements. | low | later `64ad66a`, `fb05935` | `message_delivery_contract.rs::a_channel_muted_member_cannot_create_threads_or_react`; `lore_capability_enforcement_contract.rs::a_muted_member_cannot_promote_into_the_muted_channel` | Partly fixed on the branch. Chat, threads, reactions, forum posts and Lore announcements are closed. Whether a mute should also stop uploads, whiteboards, wiki pages, gallery items and votes is prepared owner question 13. |
@@ -412,7 +421,7 @@ The tables below have 65 rows; some rows group several findings about the same h
 | Moving yourself past room rules (L12; sio-voice-moderation-breakout#1) | A member could move themselves into a voice room and skip its listen-only rule and its user limit. | medium | `a9e3af1`; repair `4fc4aee` | `realtime_security_contract.rs::self_move_cannot_bypass_destination_listen_only_policy`; `realtime_security_contract.rs::self_move_respects_destination_capacity_but_moderators_may_still_move_members`; `realtime_security_contract.rs::queued_self_move_is_refused_after_a_destination_channel_ban` | Fixed on the branch. The repair closed a race with a ban landing at the same moment. |
 | Listen-only skipped through "subscribe" (sio-voice-channels#1) | Entering a listen-only voice room through its second entry path let a member speak anyway. | medium | `d762a7f` | `channel_access_contract.rs::policy_listener_admitted_by_subscribe_cannot_publish_microphone_via_all_listening` | Fixed on the branch. |
 | Timeout did not stop speaking (sio-voice-channels#3) | A member timed out in a channel could still speak in its voice room. | low | `5c64e09`; repairs `a80a294`, `4f378e9` | `realtime_security_contract.rs::timed_out_member_is_admitted_to_voice_only_as_a_listener`; `realtime_security_contract.rs::timeout_stops_a_member_already_speaking_and_a_self_move_lands_as_a_listener`; `helper_resource_security_contract.rs::livekit_refresh_keeps_a_timed_out_participant_unable_to_publish` | Fixed on the branch. The owner asked for this change. The review found a timed-out speaker on LiveKit kept speaking, and a member stayed a listener after the timeout ended; the repairs fixed both. |
-| Voice mute, deafen and kick ignored rank (sio-voice-channels#2, sio-voice-moderation-breakout#2) | An admin could mute, deafen or kick the owner or another admin in voice. A moderator could do the same to an admin. | low | `951988d`; later `9a238d8` | `realtime_security_contract.rs::voice_mute_deafen_and_kick_refuse_targets_of_equal_or_higher_rank`; `realtime_security_contract.rs::voice_lifts_refuse_equal_or_higher_rank_and_restrictions_placed_by_others` | Fixed on the branch. The owner asked for this change. The review found that lifting a mute or deafen had no rank check; that part waited for the rank rule and was fixed in that later round. |
+| Voice mute, deafen and kick ignored rank (sio-voice-channels#2, sio-voice-moderation-breakout#2) | An admin could mute, deafen or kick the owner or another admin in voice. A moderator could do the same to an admin. | low | `951988d`; later `9a238d8` | `realtime_security_contract.rs::voice_mute_deafen_and_kick_refuse_targets_of_equal_or_higher_rank`; `realtime_security_contract.rs::voice_lifts_refuse_equal_or_higher_rank_and_restrictions_placed_by_others` | Fixed on the branch. The owner asked for this change. The review found that lifting a mute or deafen had no rank check; that part waited for the rank rule and was fixed in that later round. An admin acting on another admin is refused while the owner's "Admins can act on other admins" switch is off (the default). With it on, admins may mute, deafen, kick and move each other in community voice, by the owner's choice. Nobody can do this to the owner. |
 | Moving higher ranks out of voice (role-ladder#1) | A moderator could throw the owner, an admin or another moderator out of a voice room by moving them elsewhere. | medium | `389018a` | `realtime_security_contract.rs::voice_relocation_refuses_targets_of_equal_or_higher_rank` | Fixed on the branch. |
 | Restricted voice room members shown to all (L04, roster part) | The list of people in a role-restricted voice room was sent to everyone. | low | `c43482b` | `realtime_security_contract.rs::restricted_voice_rosters_reach_only_accounts_that_can_access_the_room` | Fixed on the branch. The owner asked for this change. |
 | Recording notice sent to all (L01; sio-media-reactions-signaling-2#1) | When someone recording a direct call disconnected, the "recording stopped" notice went to every connected user. | low | `4a62ae7` | `realtime_security_contract.rs::recorder_disconnect_tells_only_the_call_audience_and_own_devices` | Fixed on the branch. |
@@ -421,7 +430,7 @@ The tables below have 65 rows; some rows group several findings about the same h
 | Old voice entry still counted after a ban (revocation-lifecycle#4) | After a channel ban, the person's leftover place in the voice room still counted as consent for screen sharing and recording. | medium | later `fc8fed3` | `realtime_security_contract.rs::channel_ban_drops_voice_roster_consent_for_screen_share_and_recording` | Fixed on the branch, in a later round. |
 | Any name on LiveKit (identity-fields#4) | A voice participant on LiveKit could appear under any name they chose. | low | later `911c408` | `helper_resource_security_contract.rs::livekit_token_name_is_the_callers_username_not_the_body` | Fixed on the branch, in a later round. |
 | Screen share and group calls skip timeout and listen-only (rest-socket-parity#8) | A timed-out or listen-only member can still send screen share, and can still send in peer-to-peer group calls, because that set-up path skips the rules the other paths apply. | medium | none | none | Open. A second reader confirmed it. No fix was made, and it is not among the prepared owner questions. |
-| LiveKit keeps people who lost access (revocation-lifecycle#7) | On LiveKit, a person who is banned, kicked, timed out or signed out stays in the voice room and can keep listening and speaking until they leave on their own. | low | none | none | Open. A second reader confirmed it. No fix was made, and it is not among the prepared owner questions. |
+| LiveKit keeps people who lost access (revocation-lifecycle#7) | On LiveKit, a person who is banned, kicked, gated out or signed out stays in the voice room and can keep listening and speaking until they leave on their own. (A timeout now stops them speaking on LiveKit; see the timeout row above.) | low | none | none | Open. A second reader confirmed it. No fix was made, and it is not among the prepared owner questions. |
 
 ### Files and uploads
 
@@ -464,21 +473,21 @@ Lore is an optional add-on that keeps a channel's files and their version histor
 
 | Hole | What someone could do | Severity | Fix | Test | State now |
 |---|---|---|---|---|---|
-| Operator commands behind a same-machine proxy (L19) | The emergency operator commands trust any request coming from the server machine itself. Behind a web proxy on the same machine, the recommended setup, every internet request looks local, so only the operator secret protected them. | medium | `fbf0bb2`; repair `fbe5cf9` | `checkpoint_operator_contract.rs::proxied_loopback_request_with_the_secret_is_not_an_operator`; `service_access_contract.rs::registry_refuses_the_authoritys_own_listener` | Partly fixed. Requests that carry the usual proxy headers are now refused, and the secret is compared safely. A same-machine proxy that adds no such header still looks local; that is prepared owner question 44. |
+| Operator commands behind a same-machine proxy (L19) | The emergency operator commands trust any request coming from the server machine itself. Behind a web proxy on the same machine, the recommended setup, every internet request looks local, so only the operator secret protected them. | medium | `fbf0bb2`; repair `fbe5cf9` | `checkpoint_operator_contract.rs::proxied_loopback_request_with_the_secret_is_not_an_operator`; `service_access_contract.rs::registry_refuses_the_authoritys_own_listener` | Partly fixed. Requests that carry the usual proxy headers are now refused, and the secret is compared safely. The repair also stops the service gateway (the feature that lets members reach approved local services) from pointing at the server's own port, which was a second way to look local. A same-machine proxy that adds no such header still looks local; that is prepared owner question 44. |
 | Tailcat counted as the local console (node-secrets#1) | A person connecting through Tailcat (the private-access add-on) counted as a local console caller on the operator commands. | medium | `d99f319` | `checkpoint_operator_contract.rs::tailcat_pipe_tagged_loopback_request_with_the_secret_is_not_an_operator` | Fixed on the branch. |
 | TURN relay reaches the private network (execution-proxy#5) | The bundled TURN relay (it helps calls get through firewalls) will relay any account, guests and bots included, to private addresses on the operator's own network. | medium | none | none | Open. A second reader confirmed it. No fix was made, and it is not among the prepared owner questions. |
 | Local-network route ignores what a helper offers (L20) | When the app asks for a helper machine on the local network, the server picks the first one online without checking that it offers the service asked for. | low | none | none | Open. It was left unchanged and was not put to the owner. |
 
 ### Desktop app
 
-No hole in the desktop app was found in this pass. Desktop findings came from a later round.
+The desktop app was not examined in this pass. It was looked at later, in the extra hunts; those findings are in the later-rounds section.
 
 ### Other
 
 | Hole | What someone could do | Severity | Fix | Test | State now |
 |---|---|---|---|---|---|
 | Invisible accounts shown online (sio-presence-inline#1, broadcast-leaks#4) | An account set to Invisible was listed as online to others when it connected or switched to Invisible. | low | `e10318d`, `3c628a6`; repairs `ee3b249`, `29b008b`, `4fc4aee` | `channel_access_contract.rs::invisible_account_is_absent_from_other_rosters_but_sees_itself`; `channel_access_contract.rs::invisible_first_socket_and_presence_switches_look_like_absence_join_and_leave`; `channel_access_contract.rs::invisible_account_profile_save_does_not_announce_it_online` | Fixed on the branch. The review found a profile save still announced the account, and two open tabs could race; the repairs fixed both. |
-| Ban notice showed staff reason and name (L04, ban part) | The notice sent to everyone when someone was banned included the staff member's reason and who did it. | low | `4a62ae7`; repair `a257af7` | `realtime_security_contract.rs::ban_broadcast_names_the_account_but_not_the_staff_reason_or_actor` | Fixed on the branch. The review found the unban notice still named the staff member, and the repair fixed it. Whether guests should receive the full member list was left for the owner. |
+| Ban notice showed staff reason and name (L04, ban part) | The notice sent to everyone when someone was banned included the staff member's reason and who did it. | low | `4a62ae7`; repair `a257af7` | `realtime_security_contract.rs::ban_broadcast_names_the_account_but_not_the_staff_reason_or_actor` | Fixed on the branch. The review found the unban notice still named the staff member, and the repair fixed it. Whether guests should receive the full member list was raised by the fixer for the owner, but it is not among the prepared owner questions and is unchanged. |
 | Two routes answered without sign-in | Anyone without an account could read the donation summary and the place list. | not rated | `d1cdd52` | `payment_access_contract.rs::donation_summary_is_read_only_with_an_account_credential`; `workspace_contract.rs::place_registry_is_read_only_with_an_account_credential` | Fixed on the branch. A new "fence" test, `authz_default_deny_contract.rs::every_api_route_refuses_an_anonymous_caller_unless_listed`, found these. It also found four more routes that answer anyone: file download by fingerprint, that file's details, and the add-on list and its entries. Those wait for the owner (prepared owner question 38 covers the files, question 39 the add-on list). |
 
 ### Leads that were not real, or were deliberate
@@ -490,16 +499,16 @@ No hole in the desktop app was found in this pass. Desktop findings came from a 
 - L23: the list of stored files is admin-only. Downloading a file by its fingerprint without signing in is a separate, open owner question (38).
 - L27: the old minimum-role check on joining a channel never runs, because nothing stores that setting; the minimum role that is enforced lives in Server Center.
 - L02 (deliberate at the time): the previous owner's recovery codes were meant to keep working. The owner chose to change this; see the table above.
-- L14 (deliberate): a member may upload a file that is not tied to any channel. This was not put to the owner and is unchanged.
+- L14 (deliberate): any signed-in non-guest account, bots and timed-out or channel-banned members included, may upload a file of any size that is not tied to any channel, and the file is then served to anyone with its address without signing in. The code and a test treat this as supported. It was not put to the owner and is unchanged.
 
 ## What was wrong and what was fixed: later rounds
 
 After the first fixes, two more sources turned up real holes.
 
 - **Smaller notes.** Readers had written 186 notes that were not clear holes: hardening ideas and design questions. Each note was sorted against the fixed code. Eight of them turned out to be real holes and were escalated. A second reader confirmed all 8 (1 medium, 7 low).
-- **Extra hunts.** A critic named six areas the earlier passes had not covered: backups and restore, the time between a check and the write it guards, account names, live events outside the rate limit, the desktop app's native side, and the link between recovery nodes. The hunts there produced 23 findings. Five were classed as vulnerabilities, and a second reader confirmed all 5 (1 medium, 4 low). The other 18 were hardening ideas or design questions. No second reader checked those 18 as holes. Three of them were fixed alongside the rest (marked "not checked by a second reader" below). The others became owner questions or backlog items, or were set aside with a reason.
+- **Extra hunts.** A separate AI reader named six areas the earlier passes had not covered: backups and restore, the time between a check and the write it guards, account names, live events outside the rate limit, the desktop app's native side, and the link between recovery nodes. The hunts there produced 23 findings. Five were classed as vulnerabilities, and a second reader confirmed all 5 (1 medium, 4 low). The other 18 were hardening ideas or design questions. No second reader checked those 18 as holes. Three of them were fixed alongside the rest (marked "not checked by a second reader" below). The others became owner questions or backlog items, or were set aside with a reason.
 
-These 13 confirmed holes went into 12 fix tasks. Eleven were fixed on 9 December between 05:24 and 06:58 UTC. One was blocked and was fixed later that day (see the desktop section below). One more small hole, a backlog note about whiteboard cursors, was fixed alongside.
+The 13 confirmed holes went into 11 fix tasks, all fixed on 9 December between 05:24 and 06:58 UTC. Those tasks also fixed three smaller items: the whiteboard-cursor backlog note and two items no second reader had checked. A twelfth task took on the desktop CORS finding, which no second reader had checked as a hole; it was blocked and was fixed later that day (see the desktop section below).
 
 Independent readers then reviewed the new fix commits without seeing the fixers' reasoning. They reported 13 problems in them, and a second reader confirmed all 13 (4 medium, 9 low). Eight repair commits followed. The tables name them next to the fix they repair.
 
@@ -522,8 +531,8 @@ How to read the tables:
 | Hole | What someone could do | How serious | Fix commit | Proving test | State now |
 |---|---|---|---|---|---|
 | Muted member keeps posting (policy-bypass#2) | A member muted in a channel could still create forum threads and posts, edit a forum post, add emoji reactions and post a Lore announcement in that channel. | Low | `64ad66a`, `fb05935` | `a_channel_muted_member_cannot_create_threads_or_react` and `a_channel_muted_member_cannot_post_forum_threads_over_rest` (`message_delivery_contract.rs`); `a_muted_member_cannot_promote_into_the_muted_channel` (`lore_capability_enforcement_contract.rs`) | Partly fixed on the branch. These paths are closed. A mute still does not stop uploads, whiteboards, wiki pages, gallery items or votes. That waits for an owner decision. |
-| Timed-out member keeps playing (sio-game#2) | A member timed out in a channel, or who had not accepted the rules, could still create, claim, move and pass in that channel's board game. The review found that the web Go panel showed a vague error for the new refusal. | Low | `659a456`; the client wording repaired in `673ce80` | `timed_out_member_cannot_create_claim_move_or_pass_in_the_channel_game` and `unacknowledged_rules_block_game_create_and_claim` (`realtime_security_contract.rs`); "participation refusals say why and do not suggest a new game" in `frontend/src/lib/game-sync/present.test.ts` | Fixed on the branch. Resigning your own game while timed out is still allowed on purpose: it harms nobody. |
-| Timed-out member's whiteboard cursor (sio-whiteboard#1) | A member timed out in a channel, or who had not accepted the rules, could keep sending a cursor with a free-text label to everyone on that channel's whiteboard. | Low | `eb013de` | `timed_out_member_cursor_is_not_relayed` and `unacknowledged_rules_member_cursor_is_not_relayed` (`realtime_security_contract.rs`) | Fixed on the branch |
+| Timed-out member keeps playing (sio-game#2) | A member timed out in a channel, or who had not accepted the rules, could still create, claim, move and pass in that channel's board game. The review found that the web Go panel showed a vague error for the new refusal. | Low | `659a456`; the client wording repaired in `673ce80` | `timed_out_member_cannot_create_claim_move_or_pass_in_the_channel_game` and `unacknowledged_rules_block_game_create_and_claim` (`realtime_security_contract.rs`); "participation refusals say why and do not suggest a new game" in `frontend/src/lib/game-sync/present.test.ts` | Fixed on the branch. Resigning your own game while timed out is still allowed. The audit judged that this needs no owner decision, because resigning only ends the player's own game. The owner has not been asked. |
+| Timed-out member's whiteboard cursor (sio-whiteboard#1) | A member timed out in a channel, or who had not accepted the rules, could keep moving a live cursor, labelled with their own name, on that channel's whiteboard for everyone viewing it. (An earlier fix had already stopped people choosing the label.) | Low (not checked by a second reader) | `eb013de` | `timed_out_member_cursor_is_not_relayed` and `unacknowledged_rules_member_cursor_is_not_relayed` (`realtime_security_contract.rs`) | Fixed on the branch |
 | Outsider slows a channel through its whiteboard (gap-socketio-outside-rate-limit#4) | Each channel has one queue that puts its writes in order. A non-member's whiteboard event joined that queue before it was refused, so any account, a guest included, could slow down sending in a channel it was not in. The fix first covered joining a board. The review found the same wait in snapshot, patch and cursor events. | Low (not checked by a second reader) | `eb013de`, repaired in `8fd4db6` | `non_member_whiteboard_join_does_not_wait_on_the_channel_gate` and `non_member_whiteboard_snapshot_patch_and_cursor_do_not_wait_on_the_channel_gate` (`realtime_security_contract.rs`) | Fixed on the branch |
 
 ### Lore
@@ -532,7 +541,7 @@ How to read the tables:
 
 | Hole | What someone could do | How serious | Fix commit | Proving test | State now |
 |---|---|---|---|---|---|
-| Lore announcement after a ban (gap-guard-to-commit-atomicity#2) | The ban check ran once, before Lore's slow write queue. A member banned or timed out while their promote waited in that queue still had its chat announcement posted. | Low | `fb05935` | `a_promote_in_flight_when_the_author_is_banned_posts_no_announcement` (`lore_capability_enforcement_contract.rs`) | Partly fixed on the branch. The chat announcement is now refused. A Lore upload, file delete or merge that is already waiting still lands in the project after the ban. |
+| Lore announcement after a ban (gap-guard-to-commit-atomicity#2) | The ban check ran once, before Lore's slow write queue. A member banned or timed out while their promote waited in that queue still had its chat announcement posted. | Low | `fb05935` | `a_promote_in_flight_when_the_author_is_banned_posts_no_announcement` (`lore_capability_enforcement_contract.rs`) | Partly fixed on the branch. The chat announcement is now refused. A Lore upload, snapshot, file delete or merge that is already waiting still lands in the project after the ban. |
 
 ### Voice and calls
 
@@ -559,7 +568,7 @@ A **handle** is the short @name. Several screens show it in place of the person'
 
 | Hole | What someone could do | How serious | Fix commit | Proving test | State now |
 |---|---|---|---|---|---|
-| Copying someone's handle at sign-up (gap-name-canonicalisation#1) | Sign-up accepted any handle without checking that it was unique or well formed. Anyone who could register could take the owner's handle and look like the owner on those screens. Mentions could also go to the wrong account. The review found two side effects of the first fix: a name clash used up the invitation, and a name typed with a trailing space at sign-up no longer signed in. Both were repaired. | Medium | `4ae8e4e`, repaired in `00ecb9d` | `registration_refuses_duplicate_or_malformed_handles`, `invite_survives_registration_refused_for_a_taken_handle` and `login_accepts_the_same_padded_name_registration_trimmed` (`first_boot_onboarding.rs`); `preflight_admits_no_new_name_equal_to_another_handle_but_replays_old_duplicates` (`core/crates/wabidb/src/projections/users.rs`) | Fixed on the branch for new accounts. Accounts that already share a handle stay as they are. |
+| Copying someone's handle at sign-up (gap-name-canonicalisation#1) | Sign-up accepted any handle without checking that it was unique or well formed. Anyone who could register could take the owner's handle and look like the owner on those screens. Mentions could also go to the wrong account. The review found two side effects of the first fix: a name clash used up the invitation, and a name typed with a trailing space at sign-up no longer signed in. Both were repaired. One narrow case is left: two sign-ups racing for the same name, one with an invitation and one without, can still use up the invitation. It was judged an engineering fix and has not been done. | Medium | `4ae8e4e`, repaired in `00ecb9d` | `registration_refuses_duplicate_or_malformed_handles`, `invite_survives_registration_refused_for_a_taken_handle` and `login_accepts_the_same_padded_name_registration_trimmed` (`first_boot_onboarding.rs`); `preflight_admits_no_new_name_equal_to_another_handle_but_replays_old_duplicates` (`core/crates/wabidb/src/projections/users.rs`) | Fixed on the branch for new accounts. Accounts that already share a handle stay as they are. |
 | Hidden characters in names (gap-name-canonicalisation#2) | Sign-up, guest join and renames accepted names with line breaks, invisible characters or great length, so a new name could pass for someone else's. A rename could also take the built-in bot's name. The review found more invisible characters the first list missed, and the bot-name gap on rename. | Low | `4ae8e4e`, repaired in `00ecb9d` and `8652a99` | `register_and_guest_apply_username_rules`, `profile_rename_refuses_newlines_and_invisible_characters`, `new_names_refuse_every_invisible_format_character` and `profile_rename_refuses_the_hermes_bot_name` (`first_boot_onboarding.rs`) | Partly fixed on the branch. Invisible characters on a fixed list are refused. Names that only look alike, such as the same letters from another alphabet, are still accepted. That waits for an owner decision. |
 
 ### The link between recovery nodes (experimental)
@@ -568,7 +577,7 @@ Recovery nodes are extra servers used by the experimental replication and standb
 
 | Hole | What someone could do | How serious | Fix commit | Proving test | State now |
 |---|---|---|---|---|---|
-| Strangers jam the recovery link (gap-consensus-recovery-transport#1) | Anyone who could reach a node's recovery port could open idle connections that took every slot, with no key or account. Real peer nodes were then turned away, and publishing recovery checkpoints stopped until a restart. The review found that a steady stream of idle connections could still jam the first fix. | Low | `3835e8d`, repaired in `add4812` | `actual_handler_unauthenticated_idle_sockets_do_not_starve_enrolled_peer`, `idle_handshakes_expire_at_the_handshake_deadline` and `actual_handler_full_handshake_pool_of_idle_sockets_does_not_starve_enrolled_peer` (`core/crates/wabi-consensus/src/transport/tests.rs`) | Partly fixed on the branch. The attack is harder, not closed: a fast enough flood can still push out a real peer. |
+| Strangers jam the recovery link (gap-consensus-recovery-transport#1) | Anyone who could reach a node's recovery port could open idle connections that took every slot, with no key or account. Real peer nodes were then turned away, and publishing recovery checkpoints stopped until a restart. The review found that a steady stream of idle connections could still jam the first fix. | Low | `3835e8d`, repaired in `add4812` | `actual_handler_unauthenticated_idle_sockets_do_not_starve_enrolled_peer`, `idle_handshakes_expire_at_the_handshake_deadline` and `actual_handler_full_handshake_pool_of_idle_sockets_does_not_starve_enrolled_peer` (`core/crates/wabi-consensus/src/transport/tests.rs`) | Partly fixed on the branch. The attack is harder, not closed: a fast enough flood can still push out a real peer, and publishing can still stop until a restart if a flood hits during a publication. |
 | One passing error stops the recovery link (gap-consensus-recovery-transport#2) | A short-lived error, such as the server running out of open files for a moment, shut the recovery listener down until restart. | Low (not checked by a second reader) | `3835e8d` | `transient_accept_errors_are_not_fatal` (`core/crates/wabi-consensus/src/transport/tests.rs`) | Fixed on the branch |
 
 ### Two earlier repairs that are not part of these rounds
@@ -578,7 +587,7 @@ The call-signalling fix `f5266af` and the voice reordering fix `32b75fc` came fr
 | Hole | What someone could do | How serious | Fix commit | Proving test | State now |
 |---|---|---|---|---|---|
 | Cancelled call keeps its connection (calls#1) | A cancel that arrived while a callee was answering could leave the two accounts linked, so call set-up data kept flowing for a call that had been cancelled. This repairs `fc67fb2`. | Low | `f5266af` | `racing_answer_and_cancel_never_leave_a_signalling_link` (`channel_access_contract.rs`); `dm_ring_accept_turns_one_ring_into_one_link` (`core/crates/wabi-server/src/socketio/call_security.rs`) | Fixed on the branch. The test sometimes times out when many tests run at once, because of a separate connection bug (see below). Not tried as a real two-device call. |
-| Voice room reordering could hang the server (x-locks-and-awaits#1 and #2) | Two locks were taken in opposite orders. An admin moving a voice room at the same moment as a password reset or ownership transfer could stop every later live event. A voice room set as its own parent also made the server recurse until it crashed. This repairs `fd32a86` and `7fd5a10`. | High for the hang, medium for the loop | `32b75fc` | `admin_voice_relink_reorder_never_holds_a_credential_reader_while_waiting_for_the_membership_writer`, `admin_voice_parent_setting_never_holds_a_credential_reader_while_waiting_for_the_membership_writer` and `channel_eviction_terminates_on_cyclic_voice_parents` (`realtime_security_contract.rs`) | Fixed on the branch. Dragging channels that have breakouts has not been tried in a real browser. |
+| Voice room reordering could hang the server (x-locks-and-awaits#1 and #2) | Two locks were taken in opposite orders. An admin moving a voice room at the same moment as a password reset or ownership transfer could stop every later live event. If a voice room was set as its own parent, or two rooms as each other's parent, a ban in that room started a loop that never ended. The loop kept the server's live events from responding. This repairs `fd32a86` and `7fd5a10`. | High for the hang, medium for the loop | `32b75fc` | `admin_voice_relink_reorder_never_holds_a_credential_reader_while_waiting_for_the_membership_writer`, `admin_voice_parent_setting_never_holds_a_credential_reader_while_waiting_for_the_membership_writer` and `channel_eviction_terminates_on_cyclic_voice_parents` (`realtime_security_contract.rs`) | Fixed on the branch. Dragging channels that have breakouts has not been tried in a real browser. |
 
 ### The desktop-hosted server, and the fix that was blocked
 
@@ -599,21 +608,22 @@ This was the one fix task that was blocked for a while.
 
 - After the repairs above, the whole server test suite ran once in the sandbox: 1326 passed and 12 failed. All 12 are on the list of tests that fail only in this sandbox (`.agents/skills/wabi-run-tests/SKILL.md`), for example because the sandbox has no real frontend build, no IPv6 and runs as the root user.
 - That run covered the server only. The tests for the link between recovery nodes and for the desktop app were run separately, by the fixers that changed them.
-- One test, `racing_answer_and_cancel_never_leave_a_signalling_link`, sometimes times out when many tests run at once. A repeat-run check traced one cause to the test's own connection helper, and commit `5b92f54` changed that helper. The full suite run after the last round still saw it time out once. A later investigation found a second cause, a real bug in how the server's Socket.IO library starts a connection; the tests section explains it.
+- One test, `racing_answer_and_cancel_never_leave_a_signalling_link`, sometimes times out when many tests run at once. A repeat-run check traced one cause to the test's own connection helper, and commit `5b92f54` changed that helper. The full suite run after the last round still saw it time out once. A later check suggested a second cause in how the server's Socket.IO library starts a connection. Its record is not in the evidence files, and it is not fixed; the tests section explains it.
 
 ### Confirmed holes from these rounds that are not fully fixed
 
 - **A mute does not stop every kind of posting** (policy-bypass#2). Chat, forum, reactions and Lore announcements are closed. Uploads, whiteboards, wiki pages, gallery items and votes are not. *Reason:* waiting for an owner decision (should a mute work like a timeout everywhere?).
 - **Lore writes already waiting still land after a ban** (gap-guard-to-commit-atomicity#2). *Reason:* it needs a change inside the Lore add-on so the check runs again just before the write. It was judged an engineering fix, not an owner question, and nobody has done it yet.
+- **An invitation can still be used up by a sign-up race** (gap-name-canonicalisation#1). Two sign-ups racing for the same name, one with an invitation and one without, can use up the invitation. *Reason:* judged an engineering fix; nobody has done it yet.
 - **Look-alike names** (gap-name-canonicalisation#2). *Reason:* waiting for an owner decision. Catching names that only look alike needs a new Unicode library.
 - **Accounts that already share a handle** (gap-name-canonicalisation#1). *Reason:* needs a stored-data change. The stored account record has no way to change a handle, so a fix needs a planned change to how accounts are stored.
-- **Flooding the recovery link** (gap-consensus-recovery-transport#1). The attack is harder but not closed. *Reason:* a full fix, such as accepting connections only from the known peer nodes, was judged engineering hardening for an experimental feature and has not been done.
+- **Flooding the recovery link** (gap-consensus-recovery-transport#1). The attack is harder but not closed. A flood that lands during a checkpoint publication can still make it fail, and a failed publication keeps publishing off until the server restarts. Keeping it off is a deliberate safety default that was not changed. *Reason:* a full fix, such as accepting connections only from the known peer nodes, was judged engineering hardening for an experimental feature and has not been done.
 - **The desktop CORS fix has never run as a release build** (gap-tauri-ipc-boundary#3). *Reason:* needs a real device. The fix is in, but only a release desktop build on a real computer shows the end result, and CI does not yet test the release value.
 - **Voice, call and screen changes** (revocation-lifecycle#4, calls#1, the DM-delete and Go-panel messages). The code is fixed and tested. *Reason:* needs a real device. Nobody has tried them in a real browser or a real two-device call.
 
 ## Who can do what to whom: the rank rule and the admins-on-admins switch
 
-This section covers staff rank: which staff member may use a power on which other account. Everything described here is fixed on the audit's working branch. It is not merged and not deployed. The work was done and checked by AI agents. Each fix was read again by a separate AI reader that had not seen the fixer's reasoning. No human security reviewer has checked any of it. The tests ran in a sandbox, where 12 tests fail for known reasons that have nothing to do with this work (see `.agents/skills/wabi-run-tests/SKILL.md`). Nobody has opened any of the changed screens in a real browser or on a real device.
+This section covers staff rank: which staff member may use a power on which other account. Every change described here is on the audit's working branch. Several items below are still open; each is marked as open. Nothing is merged or deployed. The work was done and checked by AI agents. Each fix was read again by a separate AI reader that had not seen the fixer's reasoning. No human security reviewer has checked any of it. The tests ran in a sandbox, where 12 tests fail for known reasons that have nothing to do with this work (see `.agents/skills/wabi-run-tests/SKILL.md`). Nobody has opened any of the changed screens in a real browser or on a real device.
 
 A note on words used below:
 
@@ -623,11 +633,11 @@ A note on words used below:
 
 ### Part 1: the rank rule
 
-You decided the rule on 9 December 2026. Your own words were that the owner is the final authority on a server, that "a private shouldn't be able to shut the president up by an order", and otherwise "standard logic and good leadership structuring". The plan file `docs/plans/2026-12-08-authorization-adjudication.md` (section "Rank rule") turns that into these rules:
+You decided the rule on 9 December 2026. Your own words were that the owner is the final authority on a server, that "a private shouldn't be able to shut the president up by an order", and otherwise "standard logic and good leadership structuring". The plan file `docs/plans/2026-12-08-authorization-adjudication.md` (section "Rank rule" and the answers that follow it) turns that into these rules. The plan numbers them differently: its rules 3, 4, 5 and 6 are rules 4, 6, 7 and 8 here, and rules 3 and 5 here spell out points from its other rules and later answers.
 
 1. **The ladder.** Owner, then admin, then moderator, then member, then guest. A bot has no staff rank.
 2. **Only downward.** A staff power used on another account, or on something that account wrote or owns, works only if you strictly outrank that account. An admin cannot act on another admin. A moderator cannot act on another moderator. The one exception is your switch "Admins can act on other admins" (Part 3).
-3. **Nobody acts on the owner.** No staff power works on the owner. The owner can use every staff power on anyone.
+3. **Nobody acts on the owner.** No staff power works on the owner. The owner can use every staff power on anyone, except the limits in rules 6 and 8.
 4. **Lifting follows the same comparison.** Lifting a restriction (unmute, undeafen, unban, ending a timeout) is itself a staff power on the restricted person. So you need to outrank them. There is one extra rule: a voice mute or deafen that the owner placed on an admin can be lifted only by the owner. This holds with the switch on or off. "The owner" means the current owner. A mute placed by a previous owner, before ownership was transferred, counts as placed by a non-owner.
 5. **A lower rank may undo a higher rank's restriction on someone below both.** For example, a moderator who hears an appeal may lift a timeout an admin placed on a member. The check compares the person lifting with the restricted person. It does not look at who placed the restriction.
 6. **Making and unmaking admins.** Giving or removing a role needs two things: you outrank the person as they are now, and the new role is below your own rank. So only the owner makes an admin. Only the owner unmakes one, with one exception: while the switch is on, an admin can demote another admin to Moderator or Member. An admin listed in the server's configuration file (the setting `WABI_ADMIN_USER_IDS`, here called a "configured admin") cannot be demoted by anyone in the app, the owner included. That needs a change to the configuration.
@@ -636,10 +646,11 @@ You decided the rule on 9 December 2026. Your own words were that the owner is t
 
 The rule only adds refusals. It never gives anyone a power they did not already have, except through your switch.
 
-Two places still give staff some reach inside DMs and groups. Both are waiting for your answer:
+At least three places still give staff some reach inside DMs and groups. All are waiting for your answer:
 
 - Inside a DM or group, a participant who is an admin can still pin messages. You have not yet decided who may pin there (question 23 in the open owner questions).
-- The owner can still close a media room that belongs to a DM or group call. This waits on the question of how far the owner reaches into private conversations. A media room is the server-side relay that carries a call's audio and video.
+- The owner can still close a media room that belongs to a DM or group call. This waits on the question of how far the owner reaches into private conversations. A media room is the server-side relay that carries a call's audio and video (question 28).
+- The owner can still permanently revoke a file shared inside a DM or group, even one the owner is not in (question 27).
 
 ### Part 2: the map, and what was changed
 
@@ -647,10 +658,10 @@ Before changing anything, the AI agents made a read-only map of every staff powe
 
 | Count | What it means |
 |---|---|
-| 136 | Staff powers mapped |
+| 136 | Map entries for staff powers (some describe the same power from two angles) |
 | 21 | Already followed the rule |
 | 19 | The rule does not apply (for example, the action has no target person) |
-| 84 | Broke the rule: someone could reach an equal or higher rank |
+| 84 | Broke the rule as written: someone could reach an equal or higher rank (67 entries), or a server-wide setting could be changed (17 entries) |
 | 12 | Marked as a question for you, not as a clear break |
 
 Of the 84 that broke the rule:
@@ -658,7 +669,7 @@ Of the 84 that broke the rule:
 - **78 were changed on the branch.** The fix reports list all 78 as fixed, each with a named test and a record of how that test failed before the fix.
 - **6 were left for you.** These are: automatic safety rules (word filters) that time out or ban an admin, which the map lists three times; making a voice room listen-only, which silences the owner too; publishing new community rules that everyone but the owner must accept before posting; and any admin deleting a whole community channel.
 
-So 18 map entries are not changed and wait for you: those 6 plus the 12 questions. One of the 6, accepting new community rules, was later taken off the question list with a cautious default: everyone but the owner, admins included, keeps re-accepting changed rules, as today. Two of the changes were also narrowed before they were made (pinning, and closing media rooms; see Part 1).
+So 18 map entries were not changed: those 6 plus the 12 questions. When the open questions were merged, 7 of the 12 were found already settled by your 9 December answers (rank rules, hosting powers) or not to need a decision. Nine map entries are now in the 45 open questions (11, 16, 17, 21 and 34). One of the 6, accepting new community rules, was later taken off the question list with a cautious default: everyone but the owner, admins included, keeps re-accepting changed rules, as today. Two of the changes were also narrowed before they were made (pinning, and closing media rooms; see Part 1).
 
 Deleting a whole channel needs a closer look. When the open questions were merged, that item was dropped from your list. The reason given was that your rule 7 already settles it and it should be fixed. But it was not fixed. In the code as it stands now on the branch, `delete_channel` in `core/crates/wabi-server/src/api/channels.rs` still lets any admin delete any community channel. That includes channels you created and everything in them. It is not on any later fix list and not among the 45 open questions.
 
@@ -669,10 +680,10 @@ Deleting a whole channel needs a closer look. When the open questions were merge
 | What changed | Commit | Test that failed before the fix |
 |---|---|---|
 | One shared rank check now serves the whole server. A voice mute or deafen is lifted only by a higher rank, or by the person who placed it on themselves. | `9a238d8` | `tests/realtime_security_contract.rs::voice_lifts_refuse_equal_or_higher_rank_and_restrictions_placed_by_others`; `tests/admin_role_contract.rs::staff_rank_orders_owner_admin_moderator_and_ignores_bots_and_lore_tiers` |
-| Over the live connection, an admin changes the role of, or lifts a ban on, only someone it outranks. Custom emoji uploaded by a higher rank are protected the same way. | `6ee22b3` | `tests/admin_role_contract.rs::a_non_owner_admin_cannot_change_a_peer_admins_role_or_make_an_admin`; `tests/realtime_security_contract.rs::unbanning_an_administrator_is_for_the_owner`; `tests/realtime_security_contract.rs::emoji_deletion_reaches_only_uploads_of_lower_rank` |
+| Over the live connection, an admin changes the role of, or lifts a ban on, only someone it outranks. Custom emoji uploaded by an equal or higher rank are protected the same way. | `6ee22b3` | `tests/admin_role_contract.rs::a_non_owner_admin_cannot_change_a_peer_admins_role_or_make_an_admin`; `tests/realtime_security_contract.rs::unbanning_an_administrator_is_for_the_owner`; `tests/realtime_security_contract.rs::emoji_deletion_reaches_only_uploads_of_lower_rank` |
 | Profile badges on the owner or another admin need the owner. | `48efe53` | `tests/admin_role_contract.rs::badges_on_the_owner_or_a_peer_admin_need_the_owner` |
 | Staff delete someone else's chat message only if they outrank its author. Only the owner clears a whole channel. | `cb1475b` | `tests/channel_access_contract.rs::moderation_delete_reaches_only_authors_of_lower_rank`; `tests/channel_access_contract.rs::only_the_owner_clears_a_channel` |
-| An admin rewrites or pins someone else's message only in a community channel and only if it outranks the author. | `4407951` | `tests/realtime_security_contract.rs::staff_edit_reaches_only_authors_of_lower_rank`; `tests/channel_access_contract.rs::pinning_needs_strictly_higher_rank_outside_conversations` |
+| In a community channel, an admin rewrites or pins someone else's message only if it outranks the author. Pinning inside DMs and groups was left as it was (see Part 1). | `4407951` | `tests/realtime_security_contract.rs::staff_edit_reaches_only_authors_of_lower_rank`; `tests/channel_access_contract.rs::pinning_needs_strictly_higher_rank_outside_conversations` |
 | Closing a voice room's breakout rooms needs to outrank everyone in them and everyone who created them. | `a6aefa5` | `tests/realtime_security_contract.rs::closing_breakouts_needs_to_outrank_every_occupant_and_creator` |
 | Only the owner signs every account out or cancels a sign-in by its id. Revoking an uploaded file needs to outrank whoever uploaded it. | `0c7e219` | `tests/admin_rank_contract.rs::only_the_owner_signs_out_every_account`; `tests/admin_rank_contract.rs::only_the_owner_revokes_a_session_by_jti`; `tests/admin_rank_contract.rs::upload_revocation_reaches_only_files_of_lower_rank_outside_conversations` |
 | In payments, blocking, unblocking and handling another person's requests follow rank. | `88c7fb1` | `tests/payments_projection_contract.rs::payment_blocks_on_the_owner_or_a_peer_admin_need_the_owner`; `tests/payments_projection_contract.rs::lifting_a_payment_block_needs_higher_rank_or_your_own_block`; `tests/payments_projection_contract.rs::admins_close_or_confirm_requests_only_of_lower_rank` |
@@ -682,7 +693,7 @@ Deleting a whole channel needs a closer look. When the open questions were merge
 | Gallery works, feedback, albums, album items and incident reports follow rank. | `cbf1b58` | `tests/resource_ownership_contract.rs::gallery_staff_reach_only_works_and_feedback_by_lower_rank` and three more in the same file |
 | Tailcat device keys (keys for private network access): an admin changes only its own keys or those of a lower rank. | `474c6e2` | `tests/tailcat_private_access_contract.rs::device_key_admin_actions_reach_only_keys_of_lower_rank` |
 | Boosters (members' volunteer relay sessions): an admin stops only a lower rank's session. Turning boosting off over a higher rank is for the owner. | `a6e40fb` | `tests/volunteer_boosters_contract.rs::admins_stop_only_booster_sessions_of_lower_rank`; `tests/volunteer_boosters_contract.rs::turning_boosting_off_over_higher_ranks_is_for_the_owner` |
-| Lore: revoking another person's connect token, or deleting or taking over their project, needs to outrank them. | `fbc0cda` | `tests/lore_credential_contract.rs::connect_token_revocation_protects_equal_and_higher_staff`; `tests/lore_capability_enforcement_contract.rs::deleting_or_taking_over_a_repo_needs_to_outrank_its_creator` |
+| Lore: revoking a staff member's connect token, or deleting or taking over a project a staff member created, needs to outrank them. For a member's token or project, the Lore permission alone still decides. | `fbc0cda` | `tests/lore_credential_contract.rs::connect_token_revocation_protects_equal_and_higher_staff`; `tests/lore_capability_enforcement_contract.rs::deleting_or_taking_over_a_repo_needs_to_outrank_its_creator` |
 | An admin ends someone else's slide presentation only if it outranks them. | `362bc75` | `tests/workspace_contract.rs::admins_end_only_presentations_of_lower_rank` |
 | Closing a media room is for the owner only. | `98ec0ab` | `tests/helper_resource_security_contract.rs::closing_a_media_room_is_for_the_owner_only` |
 | Service access: only the owner changes which services the owner's and admins' built-in roles reach. | `69800e7` | `tests/service_access_contract.rs::service_roles_of_the_owner_and_peer_admins_need_the_owner` |
@@ -690,11 +701,11 @@ Deleting a whole channel needs a closer look. When the open questions were merge
 
 #### What the independent review of these changes found, and the repairs
 
-Separate AI readers then reviewed these commits. They reported 40 problems against the rank-change work (its commits, and in a few cases older code next to them). A second reader confirmed 31, judged 8 not to be a problem, and left 1 with no recorded verdict. (The same review also covered the hole fixes made in the same round; those 13 problems are in the later-rounds section.) The main repairs:
+Separate AI readers then reviewed these commits. They reported 41 problems against the rank-change work, counting one found in a repair (its commits, and in a few cases older code next to them). A second reader confirmed 32, judged 8 not to be a problem, and left 1 with no recorded verdict. (The same review also covered the hole fixes made in the same round; those 13 problems are in the later-rounds section.) The main repairs:
 
 | Problem found | Repair | Commit | Test |
 |---|---|---|---|
-| A stored role that could not be read counted as "member", so the check could fail open. | An unreadable role now leaves the rank unknown, and the check refuses. | `c424480` | `tests/admin_role_contract.rs::staff_rank_fails_closed_when_the_stored_role_does_not_decode` |
+| A stored role that could not be read counted as "member", so the check could fail open (no second reading was recorded; it was repaired anyway). | An unreadable role now leaves the rank unknown, and the check refuses. | `c424480` | `tests/admin_role_contract.rs::staff_rank_fails_closed_when_the_stored_role_does_not_decode` |
 | After that repair, the owner could no longer fix such an account. | The owner may still act on an account whose role cannot be read. | `1263881` | `tests/admin_role_contract.rs::the_owner_can_repair_an_account_whose_stored_role_does_not_decode` |
 | Four older hand-written checks still let an admin act on an admin whose role could not be read. | Those four places now use the shared rank check. | `f98318a` | `tests/admin_role_contract.rs::non_owner_admin_cannot_act_on_an_admin_whose_role_does_not_decode` |
 | A voice restriction on the owner with no recorded placer could not be lifted by the owner. | The owner can always lift a voice restriction on itself. | `30cb0f5` | `tests/realtime_security_contract.rs::owner_lifts_an_unattributed_voice_restriction_on_itself_and_an_admin_does_not` |
@@ -705,7 +716,7 @@ Separate AI readers then reviewed these commits. They reported 40 problems again
 | Lore: deleting, detaching or importing over a project skipped the rank check in some cases. | The check now always runs. | `5d23e43`, `533b8ca` | `tests/lore_capability_enforcement_contract.rs::deleting_a_repo_missing_its_binding_still_needs_to_outrank_its_creator` |
 | A project run's bot could rewrite a higher rank's wiki page. | Refused. | `9de5c5e` | `tests/resource_ownership_contract.rs::a_non_member_admins_run_cannot_have_a_bot_rewrite_a_higher_ranks_page` |
 | Album items: the rank was compared with the wrong person. | Partly fixed (see below). | `604d9d9`, `8b45f73` | `tests/resource_ownership_contract.rs::staff_remove_a_lower_ranks_item_from_a_higher_ranks_album`; `tests/resource_ownership_contract.rs::album_item_with_unknown_adder_is_left_to_the_album_or_server_owner` |
-| Smaller repairs: media rooms, Tailcat keys, boosters, forum wording. | Each closed. | `67079a9`, `967e6b4`, `eb0a4b9`, `024383c` | `tests/helper_resource_security_contract.rs::repointing_a_placed_media_room_is_for_the_owner_only` and others |
+| Smaller repairs: media rooms, Tailcat keys, boosters, a broken forum category rename and its refusal text. | Each closed (the boosters item is a stronger test, not a code change). | `67079a9`, `967e6b4`, `eb0a4b9`, `024383c` | `tests/helper_resource_security_contract.rs::repointing_a_placed_media_room_is_for_the_owner_only` and others |
 | The web app still offered buttons the server now refuses. | Message delete and forum buttons now appear only when you outrank the author. | `1ed8d4b`, `00d655a` | `frontend/src/lib/channelStore.voicePolicy.test.ts` ("staff message delete is offered only on authors of strictly lower rank"); `frontend/src/lib/forumIdentity.test.ts` ("staff manage only posts by a strictly lower rank, as the server checks") |
 
 These are still open from this part of the work:
@@ -719,14 +730,16 @@ These are still open from this part of the work:
 
 On 9 December 2026 you approved one switch: "Admins can act on other admins". You set these conditions. It is off by default. Only you can change it. It is for admins only. A server that wants to stay strict is not pushed out of strictness, and one that wants to loosen is not held back. With nothing configured, the server works on the strict setting.
 
+Three designs were compared before building (`peer-power-design.json`): a "deputy" rank between owner and admin, staff powers granted per role, and owner-only on/off switches. A reduced form of the switch design was recommended: it is off by default, needs no change to stored WabiDB records, lets each community choose, and touches about eight files.
+
 The switch was built on the branch, then reviewed and repaired. The statements below were checked against the code as it stands now on the branch, mainly `AppState::outranks_or_peer` and `AppState::admin_peer_actions_granted` in `core/crates/wabi-server/src/state.rs` and `save_policy` in `core/crates/wabi-server/src/api/admin.rs`, and against `tests/staff_peer_actions_contract.rs`.
 
-**Nobody has looked at the switch screen in a real browser.** The evidence is the server tests and the frontend unit tests (small automatic tests of screen logic, run without a browser). Right after the switch was built, the two new server test files were run three times each with the same result every time. A full server test run then gave 1355 passed and 12 failed; all 12 are the known sandbox-only failures.
+**Nobody has looked at the switch screen in a real browser.** The evidence is the server tests and the frontend unit tests (small automatic tests of screen logic, run without a browser). Right after the switch was built, and before the repairs, the two new server test files were run three times each with the same result every time. At that point one file had 18 tests. It has 22 now, and the 4 tests added by the repairs have not been repeat-checked. After the repairs, a full server test run gave 1355 passed and 12 failed; all 12 are the known sandbox-only failures.
 
 #### Who can flip it, and what turning it on requires
 
 - **Reading the setting.** Any admin can read it. When nothing is saved, the answer is "off".
-- **Changing it.** Only the owner can change it. Anyone else gets "refused" (HTTP 403) before the server even reads the request body (`tests/staff_peer_actions_contract.rs::non_owner_is_refused_before_body_is_parsed`).
+- **Changing it.** Only the owner can change it. Any other signed-in account gets "refused" (HTTP 403), and a request with no sign-in gets HTTP 401. Both happen before the server reads the request body (`tests/staff_peer_actions_contract.rs::non_owner_is_refused_before_body_is_parsed`).
 - **Turning it on** needs a fresh password check (a step-up): you type your password again and get a short-lived proof. The proof must be your own and must be at most 120 seconds old (`owner_turning_on_needs_fresh_stepup`).
 - **Turning it off** needs no password (`owner_turning_off_needs_no_stepup`). Saving "on" while it is already on also needs none.
 - **What the server stores.** The server accepts only `{"adminsOnAdmins": true}` or `{"adminsOnAdmins": false}`. Anything else is refused. The server itself adds who changed it and when (`stored_value_is_built_by_the_server`).
@@ -748,7 +761,7 @@ The check is used in only three kinds of place. With the switch on, an admin can
 1. **Demote them** to Moderator or Member (`switch_on_admin_demotes_peer_admin_attributed`). The record of the change names the admin who did it. Once demoted, that person is an ordinary moderator or member.
 2. **Voice moderation, in voice channels only:**
    - mute, deafen or kick them, or move them to another voice channel or a breakout room (`switch_on_admin_mutes_deafens_kicks_and_moves_peer_admin`);
-   - close breakout rooms they are in, but not while you are in one of the rooms or created one (`switch_on_close_breakouts_with_peer_admin_inside`);
+   - close breakout rooms they are in, but not while you, the owner, are in one of the rooms or created one (`switch_on_close_breakouts_with_peer_admin_inside`);
    - lift a voice mute or deafen on them, but only when the record names who placed it and that person is not you, the current owner (`switch_on_peer_lift_only_for_non_owner_placed`). A restriction with no recorded placer, or one that cannot be read, is refused.
 3. **Community content, in community channels only (never in a DM or group):**
    - delete or pin their chat messages;
@@ -782,7 +795,7 @@ Signing everyone out was already owner-only. Many other places, such as Lore tok
 
 #### What it never does
 
-- It never acts on the owner. The check returns "no" whenever the owner is either party (`outranks_or_peer_matrix`).
+- It never acts on the owner. The switch's extra allowance never applies when the owner is either party. An admin's action on the owner is always refused, and the owner's own actions follow the normal strict rule (`outranks_or_peer_matrix`).
 - It never makes anyone an admin.
 - It never applies in a DM or group. One thing in a group did not change, and it does not come from the switch: an admin who is a participant can pin there, with the switch on or off.
 - It never changes any other pair of ranks. A moderator still cannot act on a moderator, and so on (`outranks_or_peer_matrix`). The strict check itself is unchanged and never reads the switch (`outranks_is_unchanged_with_switch_on`, `the_strict_rank_primitives_never_read_the_switch`).
@@ -814,7 +827,8 @@ The review reported 27 problems. A second reader confirmed 22 and judged 3 not t
 | Problem found | Repair | Commit |
 |---|---|---|
 | **Serious.** With the switch on, an admin could get around "only the owner lifts the owner's mute". It would place its own mute over yours, which made it the placer, and then lift it. | Placing a mute or deafen over one the caller could not lift is refused. | `728f298` (test `switch_on_remute_cannot_launder_owner_placed_restriction`) |
-| An admin you muted could clear the mute by muting itself and then lifting its own mute. This was possible even with the switch off, and existed before the switch. | Refused. | `175250c` (test `self_replace_cannot_launder_restriction_placed_by_another`) |
+| An admin you muted could clear the mute by muting itself and then lifting its own mute. This was possible even with the switch off, and existed before the switch. | Refused. | `728f298` (test `switch_on_remute_cannot_launder_owner_placed_restriction`) |
+| The same trick worked on a mute another admin had placed. | Refused, switch on or off. | `175250c` (test `self_replace_cannot_launder_restriction_placed_by_another`) |
 | Deleting another admin's forum posts, gallery works, feedback and albums was on your approved list but had not been built. The screen text had been reworded to match. | Built, and your approved wording restored. | `ac4e8f4` |
 | The test that lists every rank-check call could be fooled by a helper hiding a switch call. It also wrongly forbade the strict callers the design needs. | The test was tightened twice. | `943a3b7`, `6adacc0` |
 | No test proved that the turn-on password check must be the owner's own. | Test case added. | `943a3b7` |
@@ -824,13 +838,13 @@ The review reported 27 problems. A second reader confirmed 22 and judged 3 not t
 | The Thai text was in English. A failed turn-on left the switch looking on. The help text spoke to "you" when shown to other admins. Voice-lift refusals gave the wrong reason. | Each fixed. | `5c7e514`, `ab807a4` |
 | Some voice actions had no test showing they are refused when the switch is off, missing or corrupt. | Tests added. | `ca50eda` |
 
-The plan file says the switch was built in commits `9c24158` to `4c39c03`. The repairs above came after that, up to `53a3e31`.
+The plan file says the switch was built in commits `9c24158` to `4c39c03`. Most repairs above came after that, up to `53a3e31`. One, `943a3b7`, was made during the build, right after the first two switch commits were reviewed.
 
 #### What a demoted admin is exposed to
 
 The warning you see on screen says this, and it is worth repeating. Once an admin is demoted to Moderator or Member, the strict rule treats them like any moderator or member. Any admin can then ban them, sign them out, or reset their password and sign in as them.
 
-Signing in as them shows their server-readable private messages, meaning messages the server can read: those in older rooms and any plaintext fallbacks. New-room encryption is experimental and not independently verified. Encrypted messages sent to them before that sign-in stay on their own devices. But the sign-in adds a new device, and other people's apps accept that device without asking. So encrypted messages sent to them after the sign-in can be read too (`docs/ENCRYPTION_STATUS.md`, known gaps).
+Signing in as them shows their server-readable private messages, meaning messages the server can read: those in older rooms and any plaintext fallbacks. New-room encryption is experimental, not independently verified and not operator-blind. Encrypted messages sent to them before that sign-in stay on their own devices. But the sign-in adds a new device, and other people's apps accept that device without asking. So encrypted messages sent to them after the sign-in can be read too (`docs/ENCRYPTION_STATUS.md`, known gaps).
 
 The current warning text differs from the wording you approved on 9 December. It was reworded to stay true. You may want to read and approve it again.
 
@@ -864,7 +878,7 @@ Two of these need a real check before any deploy: a real two-device call, and th
 
 #### Not decided
 
-These are still open questions: what guests may do, what bots may do in DMs and groups, what admins may see of private conversations, the Lore defaults, and the routes anyone can reach without signing in. All 45 open questions have a recommended answer each. You have not answered them, and nothing was built for them.
+These are still open questions: what guests may do, what bots may do in DMs and groups, what admins may see of private conversations, the Lore defaults, and the routes anyone can reach without signing in. All 46 open questions (45 from the checked list plus question 46) have a recommended answer each. You have not answered them, and nothing was built for them.
 
 #### Ideas you raised that were recorded and not built
 
@@ -875,7 +889,7 @@ These are still open questions: what guests may do, what bots may do in DMs and 
 
 ## Second opinions: the independent reviews and repairs
 
-Every fix in this audit was read again by a reviewer who saw only the commit and the code. The reviewer did not see the fixer's notes or reasoning. A fixer who explains their own change tends to repeat the same blind spot, so a fresh reader is more likely to notice what the fix missed, broke or claimed without proof. Each problem a reviewer reported was then checked by a second reader against the code, and a repair task acted only on the problems that held up.
+The fix commits of each round were given to reviewers who had not seen the fixer's notes or reasoning. The reviewers read the commits, the code and the audit's plan. The evidence records the problems they reported, not a list of every commit each one read. A fixer who explains their own change tends to repeat the same blind spot, so a fresh reader is more likely to notice what the fix missed, broke or claimed without proof. A second reader then checked almost every reported problem against the code (all but three; see (b)). Repair tasks acted on the problems that held up and on the three that were never checked.
 
 All of this was done by AI agents. No human security reviewer has checked the reviews or the repairs. Every repair is fixed on the branch only: nothing here is merged or deployed. The tests ran in a sandbox where 12 tests fail for known reasons that apply only to that sandbox (listed in `.agents/skills/wabi-run-tests/SKILL.md`). Repairs to the web and terminal screens were checked with unit tests only. Nobody has looked at them in a real browser or on a real device.
 
@@ -894,7 +908,7 @@ A reviewer could report six kinds of problem. Across all reviews:
 
 ### The numbers, round by round
 
-The fixes came in four rounds: the first fixes, the rank-rule round (which also fixed 12 holes found later; 40 of its 53 problems concern the rank changes and 13 the hole fixes), the owner's switch "Admins can act on other admins", and a last round that added tests for refusals that already worked.
+The fixes came in four rounds: the first fixes, the rank-rule round (which also ran 12 fix tasks for holes found later: 11 were done in that round, and the twelfth, a desktop CORS setting, was fixed in the last round in `15f5852`; 40 of its 53 problems concern the rank changes and 13 the hole fixes), the owner's switch "Admins can act on other admins", and a last round that added tests for refusals that already worked.
 
 "Confirmed" means a second reader checked the claim against the code and agreed. "Rejected" means the second reader found it was not a problem. "Not verified" means no second-reader result exists for it. A repair task could cover several problems. Its overall outcome is "fixed", "partly fixed" (some of its problems were left open) or "changed nothing" (it stopped before changing code because an owner decision was needed).
 
@@ -906,6 +920,8 @@ The fixes came in four rounds: the first fixes, the rank-rule round (which also 
 | Missing refusal tests | 9 | 9 | 0 | 0 | 8 | 8 | 0 | 0 |
 | **Total** | **145** | **129** | **13** | **3** | **74** | **68** | **4** | **2** |
 
+One of the rank-rule round's 28 repair tasks fixed an unstable test helper rather than a reviewed problem.
+
 These totals match the summary line of the collection script (`docs/audits/evidence/2026-12-authz/collect.py`): 145 problems, 129 confirmed, 13 not a problem, 3 unverified, 74 repair tasks done.
 
 For each problem, the repair task also recorded its own outcome. Of the 132 problems that were confirmed or not verified:
@@ -916,6 +932,8 @@ For each problem, the repair task also recorded its own outcome. Of the 132 prob
 | Already fixed on the branch by an earlier commit, or the test passed on the old code | 11 |
 | Left for the owner, no change | 3 |
 | Blocked, no change | 2 |
+
+These are the labels each repair task gave. One problem counted as fixed, the operator console (operator#1), was only partly fixed; see (c). At least five counted as fixed had in fact been fixed by an earlier commit, so the true split between the first two rows is about 111 and 16.
 
 The second readers rated the 129 confirmed problems as 3 high, 35 medium and 91 low. Some problems were reported more than once by different reviewers, so these counts are slightly higher than the number of distinct issues. For example, the missing peer deletion of forum posts, gallery works and albums under the switch was reported five times.
 
@@ -950,7 +968,7 @@ Confirmed problems of the kind "new bug" (10 of the 11 reported; one was rejecte
 | (peer-core-repair#2) | A repair of the switch's checking test made that test refuse a call shape the design requires. | `6adacc0` | `the_table_checks_catch_a_peer_call_hidden_from_classification` |
 | (x-docs-and-records#5) | A refusal from Lore confirmed that a repo name was bound to a private channel. The second reader noted this was what remained of a worse leak the fix had closed, not a fresh one. | `ceb6ddc` | `linking_another_channels_repo_answers_like_a_missing_repo` |
 | (rank-gallery-albums-incidents-rank#2) | A member could add someone else's upload to an album and so choose which staff could remove it. | none, left for the owner | none |
-| (helper-repair#1) | A fault a repair added, not a fix: a repair (`c424480`) made an account whose stored role could not be read count as "unknown rank". That also locked out the owner, so nobody could repair the account. | `1263881` | `the_owner_can_repair_an_account_whose_stored_role_does_not_decode` |
+| (helper-repair#1) | A fault a repair added, not a fix: a repair (`c424480`) made an account whose stored role could not be read count as "unknown rank". That also locked out the owner, so nobody could repair the account from inside the app; only an offline data repair would work. | `1263881` | `the_owner_can_repair_an_account_whose_stored_role_does_not_decode` |
 
 #### Fixes that blocked something people should be able to do
 
@@ -962,7 +980,7 @@ All 19 problems of this kind were confirmed.
 | (admin-hierarchy-stepup#3, x-frontend#1) | The terminal client's admin password reset always failed, because it sent no step-up. | `c7a4122` | `admin_reset_password_sends_own_stepup_and_never_temporary` |
 | (x-frontend#3) | An idle admin's reset failed because an expired login token was sent to the step-up. | `76a0cea` | `admin reset refreshes an expired access token before stepping up` (frontend) |
 | (message-authorship-edit#1, x-frontend#4) | A refused edit or delete stayed on screen as if it had worked. | `ae1ccab`, `aa26779` | `a refused edit`, `a refused delete` (frontend) |
-| (x-frontend#5) | Voice kick and drag were offered against equal or higher rank, and the refusal was never shown. | `aa26779` | `voice kick and drag are offered only against a lower-ranked member` (frontend) |
+| (x-frontend#5) | Voice kick and drag were offered against equal or higher rank, and the refusal was never shown. | `aa26779` | `voice kick and drag are offered only against a lower-ranked member` (frontend; tests the helper only, the sidebar's own check has no test) |
 | (voice-reparent#1) | Dragging channels to the top level failed when breakout rooms existed. | `b5835b0` | `breakout rows keep their voice parent for reorders` (frontend) |
 | (voice-policy#3) | A moderator could not move a timed-out listener, but was told the move worked. | `a80a294` | `moderator_move_of_a_timed_out_listener_moves_them_and_a_move_of_nobody_is_an_error` |
 | (lore#2) | A Lore repo bound to a deleted channel could never be linked again, not even by the owner. | `636f95a` | `owner_can_relink_the_repo_of_a_deleted_channel` |
@@ -987,7 +1005,7 @@ For these three, `results/review.json` holds no second-reader result. The eviden
 |---|---|---|
 | (helper#1) on commit `9a238d8`, rated low | The shared rank helper promised to fail closed when an account's stored role could not be read. Fail closed means: when in doubt, refuse. In fact an unreadable role counted as an ordinary member, so a moderator could act on an admin whose role record was damaged. The reviewer noted the old code had the same weakness, so this was not a regression. | The repair agreed and added a test that failed first: `staff_rank_fails_closed_when_the_stored_role_does_not_decode` (`c424480`). That repair then locked the owner out of such accounts. A reviewer caught this (helper-repair#1) and it was repaired in `1263881`. |
 | (peer-core#1) on commit `e6ff894`, rated low | The test that lists every rank check could miss a new helper that wraps the switch, or a call written in an unusual form. So "a forgotten call fails the test" was only partly true. | The repair added checks, plus a test that runs those checks on deliberately bad examples (`943a3b7`). No existing test check failed; the repair showed the gap by reading the test. A reviewer then found two faults in that repair (peer-core-repair#1 and #2), both confirmed and repaired in `6adacc0`. |
-| (peer-core#2) on commit `9c24158`, rated low | The code was correct, but no test proved that the step-up for turning the switch on must belong to the owner's own account. | The repair added that case to `owner_turning_on_needs_fresh_stepup` (`943a3b7`). It passes on the current code. It would fail if the account check were dropped. |
+| (peer-core#2) on commit `9c24158`, rated low | The code was correct, but no test proved that the step-up for turning the switch on must belong to the owner's own account. | The repair added that case to `owner_turning_on_needs_fresh_stepup` (`943a3b7`). It passes on the current code. The repair says it would fail if the account check were dropped; that was not shown by running it. |
 
 ### (c) Repairs that were only partly done or changed nothing
 
@@ -995,16 +1013,20 @@ Six repair tasks did not finish everything they were given. Two of the open item
 
 | Repair | Outcome | What is left, and why |
 |---|---|---|
-| Admin step-up and admin hierarchy | Partly fixed (`dc4669f`, `c7a4122`) | A non-owner admin could still demote another admin through the role-change event that the web screen uses (admin-hierarchy-stepup#1). The fix would have changed an existing test, so the repair stopped for an owner decision. The owner's rank rule settled it later. The latest code on the branch refuses this, in `6ee22b3`, test `a_non_owner_admin_cannot_change_a_peer_admins_role_or_make_an_admin`. The title of commit `1c2e1fe` still claims more than that commit did. |
+| Admin step-up and admin hierarchy | Partly fixed (`dc4669f`, `c7a4122`) | A non-owner admin could still demote another admin through the role-change event that the web screen uses (admin-hierarchy-stepup#1). The fix would have changed an existing test, so the repair stopped for an owner decision. The owner's rank rule settled it later. With the owner's admins-on-admins switch off (the default), the latest code on the branch refuses this, in `6ee22b3`, test `a_non_owner_admin_cannot_change_a_peer_admins_role_or_make_an_admin`. With the switch on, an admin may demote another admin to moderator or member, as the owner approved. The title of commit `1c2e1fe` still claims more than that commit did. |
 | Voice lifts by rank | Changed nothing | Lifting a voice mute or deafen had no rank check (voice-rank-roster#1). An existing test described the old behaviour as intended, so the repair stopped. The rank rule settled it later, in `9a238d8`, test `voice_lifts_refuse_equal_or_higher_rank_and_restrictions_placed_by_others`. |
 | Albums | Changed nothing | A member who adds someone else's chat attachment to an album cannot remove it again (albums-incidents#1). The fix needs a new stored field saying who added each item. That is a change to stored data, which needs a planned migration (a careful, versioned conversion of the stored data). Open; it is owner question 31. |
 | Album and incident ranks | Partly fixed (`604d9d9`) | A member can pick whose upload an album item points to, and so which staff can remove it (rank-gallery-albums-incidents-rank#2). The real fix is the same stored field as above. The other option would reverse an existing test. Open; same owner question 31. |
 | Service access and rank consistency | Partly fixed (`14b0865`) | Automatic word-filter rules written by any admin can time out or ban other admins and moderators; only the owner is exempt (y-rank-consistency#2). Which rule is right is a product choice. Open; it is owner question 16. |
 | Operator console | Partly fixed (`fbe5cf9`) | The emergency console trusts requests from the server machine itself. A web proxy on the same machine that adds no forwarding header looks like a local caller, so only the operator secret protects these commands (operator#1). Open; it is owner question 44. The repair also reported two smaller leftovers: the checkpoint job routes sit outside the rate limiter (the part that slows down repeated attempts), so they allow unlimited guesses of the operator secret; and a proxy on a different local port in front of the server is not detected. |
 
+Repair tasks marked "fixed" also noted smaller items they left for the owner. Examples that are still open at the head of the branch: a voice room can still be stored as its own parent; a screen that is offline when the owner changes the switch misses the change until a reload; Lore repo names are still not checked when a repo is created. These are listed in `results/review.json` under each repair's notes, and the ones still open are in the last section of this report.
+
 ### (d) What the rejected problems had in common
 
 In 11 of the 13 rejected problems the code did what the reviewer said, but the second reader judged it intended rather than a fault: the owner's rank rule allows it (for example, staff acting on reports about themselves), the plan had accepted it as a known limit, or the same answer was already available by another route. In the other 2, the harm the reviewer predicted did not follow from the code (a slowdown that was not significant, and a hidden message that comes back on reconnect).
+
+Two of the 11 need a closer note. Admins removing breakout rooms by deleting the channel (rank-socket-breakout-close#1) was not judged harmless. It was left unchanged because it had been parked as an owner question. Other admins' screens missing a change of the switch (z-frontend-and-words#5) was rejected by one second reader, but a different second reader confirmed the same issue (z-setting-and-recovery#3), and it was repaired in `dbce5f5`.
 
 ## How the fixes are held in place: the tests
 
@@ -1016,7 +1038,7 @@ Everything described here is on the audit branch. It is not merged and not deplo
 
 Each fix came with a regression test. The rule was that the test must fail on the code before the fix and pass after it. A test that passes on the broken code proves nothing about the fix.
 
-The fix records show how well this rule held. Across the fixing and building work (repairs and the last test round not counted), 195 items are recorded as fixed. For 179 of them the record describes how the test failed before the change. Of the other 16, 15 come from building the "Admins can act on other admins" switch. Those tests pin behaviour that must not change, or check a new table, so they passed both before and after by design. The 16th is a first-pass voice fix whose mute and deafen half was not seen failing on its own, because the kick half of the same test failed first (sio-voice-moderation-breakout#2).
+The fix records show how well this rule held. Across the fixing and building work (repairs and the last test round not counted), 195 items are recorded as fixed. For 172 of them the record describes how a test failed before the change. The other 23 are: 14 items from building the "Admins can act on other admins" switch whose tests pin behaviour that must not change, add a new source check, update a table or check syntax, so they passed before and after by design; 6 items with no test at all (5 documentation changes and 1 startup log message); and 3 items where one part of a test was never seen failing on its own, because an earlier part of the same test failed first (two in the switch work, and a first-pass voice fix, sio-voice-moderation-breakout#2).
 
 ### Proving a test can fail when nothing needs fixing
 
@@ -1034,26 +1056,26 @@ The switch-off proofs themselves were never committed. They were done in a worki
 
 ### The fence test: no credential, no entry
 
-`core/crates/wabi-server/tests/authz_default_deny_contract.rs` holds one test, `every_api_route_refuses_an_anonymous_caller_unless_listed`. It reads the route list in `docs/audits/authz-routes.json`, which has 377 entries. A route is one web address plus a method, such as `GET /places`. For each route, the test sends a request with no login at all. The answer must be 401 or 403, which mean "not signed in" and "not allowed".
+`core/crates/wabi-server/tests/authz_default_deny_contract.rs` holds one test, `every_api_route_refuses_an_anonymous_caller_unless_listed`. It reads the route list in `docs/audits/authz-routes.json`, which has 377 entries. A route is one web address plus a method, such as `GET /places`. For each route that is switched on in the test build, the test sends a request with no login at all. The answer must be 401 or 403, which mean "not signed in" and "not allowed". Routes that exist only with an optional setting the tests never turn on (10 field-pilot routes and 3 replication routes) are not checked for a refusal: 12 are only checked to be absent, and 1 duplicate is skipped.
 
-A route that answers anything else must be listed in the test file, with a reason. There are four lists:
+A route that answers anything else must be listed in the test file, with a reason. There are three allow-lists, plus a fourth list of mount conditions:
 
 | List | Entries | What it means |
 |---|---|---|
 | Public on purpose | 13 | Pages needed before sign-in, such as the login policy and build info. |
 | Other credential, or body read first | 43 | Routes that use a password, node secret, upload token or similar, or that read the request body before checking the caller. For most of these the test also sends a well-formed body and checks the refusal. |
 | Open, waiting for the owner | 4 | `GET /addons`, `GET /addons/{id}`, `GET /blobs/{hash}` and `GET /blobs/{hash}/meta`. These are **not approved**. The test prints them on every run. |
-| Mount conditions | 4 | Routes that exist only with an optional feature or setting. The test checks they are absent when that is off. |
+| Mount conditions | 4 | Four mount conditions (an optional build feature or a server setting). Together they cover 51 routes. When a condition is off, the test checks that its routes are absent; when it is on, they are probed like any other route. |
 
 When it was first added (3783de3), the test failed on purpose on six open routes. A later fix (d1cdd52) made two of them require sign-in: the donation summary and the place list. The other four went into the "waiting for the owner" list. The test also fails if a list entry no longer names a real route, so the lists cannot quietly go stale.
 
-What the fence test does **not** prove matters as much. It only proves that a route refuses a caller with no credential. It says nothing about a signed-in member reaching something meant for admins. It says nothing about one member reaching another member's private room. It does not cover Socket.IO events or WebSocket messages, only web routes. Those wrong-user cases are covered, where they are covered, by the separate tests named in each fix.
+What the fence test does **not** prove matters as much. It only proves that a route refuses a caller with no credential. It says nothing about a signed-in member reaching something meant for admins. It says nothing about one member reaching another member's private room. It does not cover Socket.IO events or WebSocket messages, only web routes. The route list covers the main API router only. Routes served elsewhere (the app shell router, checkpoint jobs, the WebSocket endpoint, and the separate helper, inbox and replica programs) are not in it. Those wrong-user cases are covered, where they are covered, by the separate tests named in each fix.
 
 ### The rank tests and the switch tests
 
-The server owner decided a rank rule: owner, then admin, then moderator, then member, then guest. Staff can act only on someone of strictly lower rank. The owner also approved a switch, "Admins can act on other admins". Two test files guard this.
+The server owner decided a rank rule: owner, then admin, then moderator, then member, then guest. Staff can act only on someone of strictly lower rank. The owner also approved a switch, "Admins can act on other admins". Two test files are dedicated to the switch and to finding every rank check. The rank rule itself is also tested by behaviour tests in many other files, for example `admin_rank_contract.rs` and `server_center_rank_contract.rs`.
 
-`core/crates/wabi-server/tests/staff_peer_classification_contract.rs` has 7 tests. They read the server's source code as text; they do not run the server. Its main test, `every_rank_helper_call_is_classified`, finds every call of a rank helper (a small function that compares two people's ranks). Each call must appear in a table of 101 rows: 51 strict, 27 allowed to use the switch, 14 helpers built on other helpers, and 9 helper definitions. A new rank check that is not in the table fails the test, so a forgotten place stays visible. Other tests in the file check that only the approved places can read the switch, and that the strict rank check never reads it. One test, `the_table_checks_catch_a_peer_call_hidden_from_classification`, proves the checker itself catches a hidden call. The file says plainly what it cannot see: rank comparisons written by hand, without the helpers.
+`core/crates/wabi-server/tests/staff_peer_classification_contract.rs` has 7 tests. They read the server's source code as text; they do not run the server. Its main test, `every_rank_helper_call_is_classified`, finds every call of a rank helper (a small function that compares two people's ranks). Each call must appear in a table of 101 rows: 51 strict, 27 calls inside the 17 functions approved for the switch (8 of those calls are themselves strict rank checks kept beside the switch-aware one), 14 helpers built on other helpers, and 9 helper definitions. A new rank check that is not in the table fails the test, so a forgotten place stays visible. Other tests in the file check that only the approved places can read the switch, and that the strict rank check never reads it. One test, `the_table_checks_catch_a_peer_call_hidden_from_classification`, proves the checker itself catches a hidden call. The file says plainly what it cannot see: rank comparisons written by hand, without the helpers.
 
 `core/crates/wabi-server/tests/staff_peer_actions_contract.rs` has 22 tests. These do run the server. They check that only the owner can change the switch, and that turning it on needs a fresh password check. A missing or damaged setting must read as "off". With the switch on, an admin can act on another admin only in the approved places. Some actions stay strict even then, for example `keep_strict_sites_refuse_a_peer_admin_with_switch_on`. Behaviour must be unchanged when the switch is off, missing or damaged (`peer_sites_unchanged_when_off_missing_or_corrupt`).
 
@@ -1069,7 +1091,7 @@ Three cases were not written, because an existing test already covered them:
 |---|---|---|
 | A peer admin cannot ban another admin, even with the switch on | `keep_strict_sites_refuse_a_peer_admin_with_switch_on` | By reading only; no switch-off proof was run. |
 | Only the owner clears a room's history | `only_the_owner_clears_a_channel` | By reading only; not run. |
-| Someone with no role on a slide deck cannot read its questions | `presentation_owner_removed_from_channel_cannot_read_new_questions` | Switched the check off; the existing test failed. |
+| Someone with no role on a slide deck cannot read its questions when it is presented outside a room | `presentation_owner_removed_from_channel_cannot_read_new_questions` | Switched the check off; the existing test failed. |
 
 One case is left open. The resumable upload chunk route, `PUT /upload/resumable/chunk`, accepts the per-upload token alone. It does not check which account sends the data. So if account B somehow held A's upload id and token, B could add data to A's unfinished upload. B cannot get that token through the normal start or finish steps. Whether the chunk route must also check the account is a decision for the owner, so no test was written. The other parts of that task were done: an outsider cannot start an upload into a private room (`outsider_cannot_start_an_upload_into_a_private_conversation`), another account cannot resume or finish my upload (`another_account_cannot_continue_or_complete_my_upload_session`), and only admins upload branding (`branding_upload_is_admin_only`).
 
@@ -1083,6 +1105,8 @@ A flaky test passes or fails by chance, usually because of timing. To catch thes
 | The rank-rule work | 18 | 3 | One older test changed result (see below). One new check allows only 1 second for a reply, noted as a risk. |
 | The switch | 2 | 3 | No test changed result. |
 | The missing-refusal tests | 21 | 3 | No test changed result. No new fixed waits. |
+
+The last check ran before that round's repairs. The tests the repairs changed or added (8 commits) were run once in the full run, not three times. The desktop shell's tests were not in any repeat-run check.
 
 In every run the only steady failure was a test on the sandbox-only list below.
 
@@ -1137,9 +1161,9 @@ Nothing in the records shows these 12 running on a machine where they could pass
 
 ### The one test that timed out once
 
-In the last full run, one test outside the sandbox list failed: `channel_access_contract::racing_answer_and_cancel_never_leave_a_signalling_link`. It checks that a call answered and cancelled at the same moment leaves no open signalling link (the link two callers use to set up a call). This time it waited 3 seconds for a reply from the test server and gave up. That happened once, while the whole suite was running and the machine was busy. It then passed in four separate re-runs: three times alone, and once with its whole file. This is a different symptom from the earlier connection-helper problem fixed in 5b92f54. Passing four re-runs did not settle the cause, so it was investigated separately.
+In the last full run, one test outside the sandbox list failed: `channel_access_contract::racing_answer_and_cancel_never_leave_a_signalling_link`. It checks that a call answered and cancelled at the same moment leaves no open signalling link (the link two callers use to set up a call). This time it waited 3 seconds for a reply from the test server and gave up. That happened once, while the whole suite was running and the machine was busy. It then passed in four separate re-runs: three times alone, and once with its whole file. This is a different symptom from the earlier connection-helper problem fixed in 5b92f54. The run record (`round6-tests.json`) calls it very likely a timing flake under load, but not proven.
 
-The investigation found a real bug, not a slow machine. The Socket.IO library the server uses (socketioxide 0.16.3) tells the client "you are connected" before the server has registered its event handlers, so a message the client sends straight away, such as "join", can be dropped without any error; the test then waits for a reply that never comes. With a temporary 300-millisecond pause added to the server's connect step, the test failed every time, and on a busy machine it failed 7 times in 95 runs. The web app also sends "join" right after connecting and does not retry, so on a busy server a real client could sometimes connect and never receive its first update. This is not fixed: it needs a reviewed fix (for example registering the handlers before the client is told it is connected) and a regression test that pauses the connect step.
+A possible cause was found later, but it is not verified. In the source of the Socket.IO library the server uses (socketioxide 0.16.3), the server sends the client its "you are connected" message before it runs the server's own connect step, where the event handlers are set up. So a message the client sends straight away, such as "join", could be missed, and the test would then wait for a reply that never comes. The library's order can be read in its source. A separate investigation also reported measurements (a test that failed every time with an added pause, and a failure rate on a busy machine), but no record of that investigation is in the evidence files, no second reader checked it, and nothing was committed. If it is confirmed, the web app could be affected too, because it sends "join" right after connecting and does not retry. It needs a recorded investigation and, if confirmed, a reviewed fix and a regression test.
 
 ### The frontend checks
 
@@ -1157,7 +1181,7 @@ The second is unit tests for the code behind the switch's screens. The records s
 | `frontend/src/lib/components/userPopoutModel.test.ts` | 18 passed, 0 failed |
 | `frontend/src/lib/forumIdentity.test.ts` | 4 passed, 0 failed |
 
-When the switch's screens were first built, the whole frontend unit suite was also run once: 3635 passed, 3 skipped, 1 failed and 1 error. The failure and the error both come from the same missing `xlsx` library. No frontend file has changed on the branch since the last of these checks.
+When the switch's screens were first built, the whole frontend unit suite was also run once: 3635 passed, 3 skipped, 1 failed and 1 error. The failure and the error both come from the same missing `xlsx` library; the record says no test itself failed. After that whole-suite run, four more commits changed frontend code. After them only the single test files in the table above were run, not the whole suite. No frontend file has changed since the last of those single-file runs.
 
 ### What was not tested
 
@@ -1169,7 +1193,7 @@ When the switch's screens were first built, the whole frontend unit suite was al
 
 ### Has GitHub's own test system run on this branch?
 
-GitHub's API shows no check runs for the current branch head (d6d4651), and its combined status is "pending" with zero status reports. There is no pull request for this branch, and the repository's test setup runs on pushes to `main` and on pull requests, so the branch has not been tested there.
+GitHub's API shows no check runs for the branch head when this report was first written (d6d4651), and its combined status was "pending" with zero status reports. The same holds for the commit that added this report (f163ff6): zero check runs. There is no pull request for this branch, and the repository's test setup runs on pushes to `main` and on pull requests, so the branch has not been tested there.
 
 ## Decisions waiting for the owner
 
@@ -1177,7 +1201,7 @@ These are choices about how your community should work, and the audit could not 
 
 To answer, reply with one line, for example: "all a except 7b, 23c". That example means (b) for question 7, (c) for question 23 and (a) for every other question.
 
-Questions 1 to 45 come from the audit's list of open questions. Question 46 was found at the very end and is added here. For every (a), a build plan was written and then checked against the code by a second AI reader. It is only a plan. No human security reviewer has read it, and nobody has tried any of these changes in a real browser or on a real device.
+Questions 1 to 45 come from the audit's list of open questions. Question 46 was found at the very end and is added here. For the (a) of each of questions 1 to 45, a build plan was written and then checked against the code by a second AI reader. Question 46 has no checked plan. It is only a plan. No human security reviewer has read it, and nobody has tried any of these changes in a real browser or on a real device.
 
 How to read each question:
 
@@ -1187,7 +1211,7 @@ How to read each question:
 - **Stored-data change** means the upgrade is one-way. Take a backup with the server stopped before you install it.
 - **Needs your devices** means part of the check can only be done by you, on your own phone, computer or server.
 
-Most plans also list a short check in a real browser (38 of the 51 build tasks list a hands-on check).
+Most plans also list a short hands-on check: 38 of the 51 build tasks list one, 30 of them in a real browser; the others need a phone, the desktop app, your server or a script.
 
 ### Guests
 
@@ -1201,7 +1225,7 @@ A guest is a visitor who joins without registering an account.
 
 **2. When you switch guest access off, or turn on invite-only, closed or raid mode, should guests already inside be signed out?** (Raid mode is the emergency setting for a flood of unwanted visitors.)
 - Today: switching guests off only stops new guests. Guests already inside keep their login and their powers with no end date.
-- (a) Sign them out within about 15 minutes. *Recommended:* off should mean off, and during a raid this is your quick way to clear guests out.
+- (a) Sign them out within about 15 minutes (the limit the question names; in practice the check below runs about once a minute). *Recommended:* off should mean off, and during a raid this is your quick way to clear guests out.
 - (b) Let them stay until they leave.
 - If you choose (a): a background check that runs about once a minute signs guests out. Switching guests off, choosing Invite only and turning on raid mode all sign guests out. Choosing "Closed" alone does not, because today's Closed button leaves the guest switch as it was, so you would also switch guest access off. Size: medium, 1 build task.
 
@@ -1219,7 +1243,7 @@ A guest is a visitor who joins without registering an account.
 - (b) Yes, guests may use the assistant.
 - If you choose (a): guests can still see the list of assistant runs. In place of the request form, they see a line telling them to register. Size: small, 1 build task.
 
-**5. When Lore is set to "open", should guests be able to add, change or delete files in a channel's Lore project?**
+**5. When Lore is set to "open", should guests be able to add, change or delete files in a channel's Lore project?** ("Open" is Lore's default setting: every account in the channel gets every Lore right except Lore admin rights. Lore rights can also be handed out through Lore roles.)
 - Today: under open Lore, a guest can upload, change and delete project files, although guests are blocked from every other kind of upload.
 - (a) No, block guests from changing Lore files. *Recommended:* it matches the existing rule that guests cannot upload files anywhere else.
 - (b) Yes, allow it.
@@ -1263,7 +1287,7 @@ A guest is a visitor who joins without registering an account.
 - (a) Yes, ask for my password again. *Recommended:* these powers outlive "sign everyone out", so a stolen session alone should not be able to create them.
 - (b) Only for bots.
 - (c) No, the signed-in session is enough.
-- If you choose (a): Wabi asks for your password when you make someone an admin and when you connect an AI app to a project. Your own scripts that create bots or renew their keys must first get a password proof that lasts 10 minutes. One test script in the automatic build checks is updated to match. A configuration-file admin giving itself the admin role is a separate gap, and this answer does not close it. Size: medium, 3 build tasks.
+- If you choose (a): Wabi asks for your password when you make someone an admin and when you connect an AI app to a project. Your own scripts that create bots, renew their keys or give them a channel must first get a password proof (a short-lived token you get by typing your password again) that lasts 10 minutes. One test script in the automatic build checks is updated to match. A configuration-file admin giving itself the admin role is a separate gap, and this answer does not close it. Size: medium, 3 build tasks.
 
 **12. When someone is banned, has their password reset or is signed out everywhere, should phone notifications to their devices stop?**
 - Today: their devices keep getting notifications, showing sender and room names, after a ban or a sign-out.
@@ -1278,7 +1302,7 @@ A guest is a visitor who joins without registering an account.
 - Today: a mute stops chat, forum posts and reactions. A muted member can still upload, draw on whiteboards, edit wiki pages and vote.
 - (a) Yes, the same as a timeout. *Recommended:* a muted person should not keep posting through a side door.
 - (b) No, a mute stops only chat-style posts.
-- If you choose (a): no button in any Wabi app places a channel mute today, so most servers see no difference until one exists. The question says "moderator", but only admins and you can place a mute, and only in a voice channel. With "Admins can act on other admins" switched on, an admin's mute of another admin would then also block that admin's writing in that one channel. Size: small, 1 build task.
+- If you choose (a): no button in any Wabi app places a channel mute today, so most servers see no difference until one exists. The first wording said a moderator places the mute; in fact only admins and you can, and only in a voice channel. With "Admins can act on other admins" switched on, an admin's mute of another admin would then also block that admin's writing in that one channel. Size: small, 1 build task.
 
 **14. Should only moderators and above be able to post in Announcement channels?**
 - Today: "Announcement" is only a label. Any member or guest who joins can post there.
@@ -1320,10 +1344,10 @@ A guest is a visitor who joins without registering an account.
 - (a) Yes, it carries into breakouts. *Recommended:* bans already carry over, and a moderator who silences someone expects it to hold in the breakouts.
 - (b) No, each breakout is separate.
 - If you choose (a): a restriction placed in the main room applies in every breakout under it, and can be lifted only in the main room. Nothing new is stored. The server does a little more work for each audio packet it passes on. Size: large, 1 build task.
-- Needs your devices: the check uses several devices and an experimental build with LiveKit.
+- Needs your devices: the check uses several devices and an experimental build with LiveKit (an optional separate media server for voice and video).
 
 **20. When someone is server-muted in a voice room, should they still be able to share their screen (with sound) and their camera?**
-- Today: the first wording ("on the built-in relay only the microphone is blocked") is out of date. The built-in relay already drops everything a server-muted member sends, camera and screen included, and LiveKit gives them nothing to send. The remaining gap is the browser-to-browser screen share used in voice rooms, which never checks the mute.
+- Today: the first wording ("on the built-in relay only the microphone is blocked") is out of date. (The built-in relay is the server's own media relay for voice rooms. It is not the TURN relay of question 22.) The built-in relay already drops everything a server-muted member sends, camera and screen included, and LiveKit gives them nothing to send. The remaining gap is the browser-to-browser screen share used in voice rooms, which never checks the mute.
 - (a) Block everything they send, on every kind of call. *Recommended:* one rule for every kind of call, so nobody can talk through a shared window.
 - (b) Block voice and screen sound, but allow the picture.
 - (c) Block only the microphone.
@@ -1342,7 +1366,7 @@ A guest is a visitor who joins without registering an account.
 - (a) Refuse bots and shorten it to about 2 hours. *Recommended:* bots do not join calls, and a shorter life makes a ban take effect sooner.
 - (b) Only shorten it.
 - (c) Leave it as it is.
-- If you choose (a): after a ban, the account can keep using the relay for at most 2 hours. The cost: browsers do not yet fetch a fresh relay password during a call. So a direct call, group call or screen share that goes through the relay and lasts longer than about 2 hours may drop. Community voice rooms are not affected. Size: small, 1 build task.
+- If you choose (a): after a ban, the account can keep using the relay for at most 2 hours. The cost: browsers do not yet fetch a fresh relay password during a call. So a direct call, a group call, a voice-room screen share that falls back to browser-to-browser, or a direct file transfer that goes through the relay and lasts longer than about 2 hours may drop. Voice and video in community voice rooms are not affected. Size: small, 1 build task.
 - Needs your devices: checking that cost needs a relayed call kept open for over 2 hours.
 
 ### DMs and groups
@@ -1358,7 +1382,7 @@ A guest is a visitor who joins without registering an account.
 - Today: deleting a DM keeps its messages. Opening a new DM with the same person brings the history back, even messages whose keep-time had run out.
 - (a) Erase for both, permanently. *Recommended:* people expect delete to mean delete, and expired messages should never come back.
 - (b) Hide only; the history returns on reopen.
-- If you choose (a): the messages are marked deleted and no longer served, as with the "clear channel" button. The server's internal event log still holds the original records, as it does for every deleted message today, so someone with access to the server's disk could still recover messages that were not encrypted. Whiteboards, albums, wiki pages and attached files are not removed. Size: medium, 1 build task.
+- If you choose (a): the messages are marked deleted and no longer served, as with the "clear channel" button. The server's internal event log still holds the original records, as it does for every deleted message today, so someone with access to the server's disk could still recover messages that were not encrypted. Whiteboards, albums, wiki pages and attached files are not removed. They come back if either person opens a new DM with the other. Size: medium, 1 build task.
 - Needs your devices, if you use them: a phone or desktop app that was offline during the delete.
 
 **25. Should anyone, guests included, be able to send a direct file offer to any person on the server, even a stranger?**
@@ -1405,12 +1429,14 @@ A guest is a visitor who joins without registering an account.
 - If you choose (a): staff can delete someone else's page only if they rank strictly above its author, and the admins-on-admins switch does not change that. In a DM or group, only the author can delete. No Wabi app has a wiki delete button today. Size: small, 1 build task.
 
 **31. If a member adds someone else's chat picture to an album, should they be able to take it out again?** This needs a change to stored data.
-- Today: they cannot. Only the picture's uploader, the album's owner, you, or staff who outrank the uploader can remove it.
+- Today: they cannot. Only the picture's uploader, the album's owner, or (outside DMs and groups) you or staff who outrank the uploader can remove it.
 - (a) Yes, record who added each item. *Recommended:* people expect to undo their own additions, and it is one small, planned storage change.
 - (b) No, leave it as today.
-- If you choose (a): **stored-data change: one-way upgrade, back up first.** New album items are saved in a new format that older server versions cannot read. You can roll back only by restoring a backup taken with the server stopped. An experimental replication copy running an older version stops at the first new item. The first start after the upgrade rebuilds the read index and may be slow. Items added before the upgrade keep today's rule. Everyone who can see an album can see who added each new item. Size: medium, 2 build tasks.
+- If you choose (a): **stored-data change: one-way upgrade, back up first.** New album items are saved in a new format that older server versions cannot read. You can roll back only by restoring a backup taken with the server stopped. An experimental replication copy running an older version stops at the first new item. The first start after the upgrade rebuilds the read index (the lookup tables the server builds from its stored history) and may be slow. Items added before the upgrade keep today's rule. Everyone who can see an album can see who added each new item. Size: medium, 2 build tasks.
 
 ### Lore and projects
+
+In Lore, rights are separate from server rank. "Commit rights" let someone change a project's files. "Lore admin rights" let someone manage projects and access. You, admins, and anyone you give a Lore role that includes Lore admin rights (called a Lore manager below) hold Lore admin rights.
 
 **32. When a member asks a project's assistant for work and picks the bot and AI company, may other members switch it to another bot?**
 - Today: any project member can pause someone's request and restart it on another bot, sometimes one run by another AI company.
@@ -1431,10 +1457,10 @@ A guest is a visitor who joins without registering an account.
 - If you choose (a): Wabi keeps a new small file in the data folder that records who holds each lock; include it in your backups. Locks taken before the update can then be released only by a Lore admin or you. A lock is a notice, not a barrier: Wabi does not check locks when files are uploaded. Size: medium, 1 build task.
 
 **35. Should bringing back an unlinked Lore project, or importing over an existing empty one, need Lore admin rights, as changing an existing project does?**
-- Today: any member who can commit can bring back an unlinked project with its history by creating it again, or import over a plain member's empty project. (Linking an unlinked name through the separate link route already needs Lore admin rights since commit `636f95a`; the create and import routes do not.)
+- Today: any member who can commit can bring back an unlinked project with its history by creating it again, or import over a plain member's empty project. (Linking an unlinked name through the separate link route already needs Lore admin rights since commit `636f95a`; the create, import and register-mirror routes do not.)
 - (a) Yes, it needs Lore admin rights. *Recommended:* unlinking already needs Lore admin, so undoing it or taking a project over should too.
 - (b) No, commit rights are enough.
-- If you choose (a): members without Lore admin rights, moderators included, can no longer import into an empty project they made themselves; they ask a Lore admin. A member you made a Lore manager can bring back any unlinked project, even yours, and becomes its creator. Size: small, 1 build task.
+- If you choose (a): members without Lore admin rights, moderators included, can no longer import into an empty project they made themselves; they ask a Lore admin. Registering an outside mirror over an unlinked project's kept files also needs Lore admin rights. A member you made a Lore manager can bring back any unlinked project, even yours, and becomes its creator. Size: small, 1 build task.
 
 **36. A plain member you made a Lore manager can delete other plain members' Lore projects and access. Should they keep that power?**
 - Today: Lore managers can act on any plain member's projects and access. Staff are protected from them.
@@ -1444,7 +1470,7 @@ A guest is a visitor who joins without registering an account.
 
 **37. In a Lore project, may a bot approve, reject or merge uploads waiting for review, including its own?**
 - Today: if Lore is set to "open", or if a bot holds a Lore role that can approve, the bot can approve, reject or merge with no person looking.
-- (a) No, only people handle reviews. *Recommended:* promoting a file already refuses bots, so a person stays in charge of what reaches the main line.
+- (a) No, only people handle reviews. *Recommended:* promoting a file already refuses bots, so a person stays in charge of what reaches the main line (the project's main version).
 - (b) Yes, as today.
 - If you choose (a): a bot can no longer merge any Lore branch. Any automation that uses a bot to approve stops working. With review switched off (the default), a bot's uploads still go straight onto the main line. Size: small, 1 build task.
 
@@ -1468,7 +1494,7 @@ A guest is a visitor who joins without registering an account.
 - (b) Members only.
 - If you choose (a): the server's behaviour stays as it is. The only change is one new line in the admin editor, in English, Spanish and Thai. A poster that offers a role reveals that role's id to anyone. Size: small, 1 build task.
 
-**41. The Welcome board lists rooms that need a role. Should it show their names and descriptions to everyone, even people without the role?**
+**41. The Welcome board (the reception page that lists rooms) lists rooms that need a role. Should it show their names and descriptions to everyone, even people without the role?**
 - Today: every signed-in account, guests and bots included, sees the name and description of every role-locked room, except staff-only rooms.
 - (a) List only rooms whose role members can pick for themselves. *Recommended:* the board stays useful for picking roles, while rooms behind staff-given roles stay hidden.
 - (b) Hide role-locked rooms from people without the role.
@@ -1484,14 +1510,14 @@ A guest is a visitor who joins without registering an account.
 - If you choose (a): everyone, you included, signs in again with their password. This does not bring back bans made after the backup. Someone banned since then can sign in again until you ban them again, and the restore screen will say so. If your signing key comes from a server setting rather than the data folder, the tool cannot change it and warns you to change it yourself. Size: medium, 2 build tasks (one shared with question 43).
 - Needs your devices: the restore check is done in your desktop app.
 
-**43. Should the experimental backup copy server receive the key that lets it sign in as anyone?** (The backup copy is an experimental standby server that receives copies of your data. Switching over to it is not a tested recovery path.)
+**43. Should the experimental backup copy server receive the key that lets it sign in as anyone?** (The backup copy is an experimental standby server that receives copies of your data. Switching over to it is experimental: it has been tried only in disposable test runs and is not a production recovery path.)
 - Today: the copy receives the signing key and other secrets, unencrypted, so whoever holds the copy can sign in as anyone.
-- (a) Keep the key out; you set it by hand if you ever switch over. *Recommended:* switching over to the copy is not built yet, so the key gains nothing there today.
+- (a) Keep the key out; you set it by hand if you ever switch over. *Recommended:* switching over to the copy is experimental and not a production recovery path. Until it is, the copy does not need a key that lets it sign in as anyone.
 - (b) Copy it, trusting the copy like the main server.
 - If you choose (a): switching over takes one more manual step. A copy made before this change still holds the key, so delete it there by hand, and consider changing the main server's key. Upgrade the main server and the copy together. The copy still receives other private files. Size: medium, 2 build tasks.
 
 **44. The emergency console commands trust any request that comes from the server machine itself. Should they get their own local-only door that a web proxy can never reach?** (A web proxy is a program that passes internet traffic on to your server.)
-- Today: a web proxy on the same machine looks like the console, so only the operator secret (a password set in the server's settings) protects these commands.
+- Today: a web proxy on the same machine that does not add a forwarding header (such as X-Forwarded-For) looks like the console, so only the operator secret (a password set in the server's settings) protects these commands.
 - (a) Yes, give them their own door. *Recommended:* it closes the hole for good, and you change how you run console commands only once.
 - (b) No, keep today's setup and the proxy warning.
 - If you choose (a): you set one new setting, a local port number for the console. Until you set it, the emergency commands are off. If the server runs in a Docker container, you run the commands inside the container. Size: large, 2 build tasks (one medium, one large).
@@ -1509,8 +1535,8 @@ A guest is a visitor who joins without registering an account.
 ### Found last: who may send the pieces of an upload
 
 **46. Should the route that receives a large file in pieces also check which account is sending each piece?** This question is not in the checked plan.
-- Today: a large file is sent in pieces. Starting an upload needs a signed-in account, and returns an upload id and a per-upload token (a random secret for that one upload). The piece route (PUT /api/upload/resumable/chunk) does not ask who is signed in. Its only check of who is sending is that the token in the x-upload-token header matches the upload. It also takes a piece only at the next free position, and only within the size declared at the start. Finishing the upload requires the account that started it.
-- What is proven: a test shows that another account cannot get the token by resuming or finishing someone else's upload (`another_account_cannot_continue_or_complete_my_upload_session` in `core/crates/wabi-server/tests/resumable_upload_contract.rs`).
+- Today: a large file is sent in pieces. Starting an upload needs a signed-in account, and returns an upload id and a per-upload token (a random secret for that one upload). The piece route (PUT /api/upload/resumable/chunk) does not ask who is signed in. Its only check of who is sending is that the token sent with each piece (in a request header called `x-upload-token`) matches the upload. It also takes a piece only at the next free position, and only within the size declared at the start. Finishing the upload requires the account that started it.
+- What is proven: a test shows that another account cannot learn the token by resuming someone else's upload, and cannot finish that upload even when it holds the upload id and token (`another_account_cannot_continue_or_complete_my_upload_session` in `core/crates/wabi-server/tests/resumable_upload_contract.rs`).
 - The gap: an account that somehow holds another account's upload id and token could add bytes to that unfinished upload. Nobody has tested whether such bytes could end up in the finished file.
 - (a) The piece route also requires the signed-in account to be the one that started the upload. *Recommended:* the token then stops being the only lock.
 - (b) Keep the token as the only credential, and document it as a capability token (a secret that works for whoever holds it).
@@ -1522,13 +1548,15 @@ The plan for (a) has **51 build tasks**: 28 small, 20 medium and 3 large. Two of
 
 | Steps | Tasks | What | Questions |
 |---|---|---|---|
-| 1 to 12 | 12 | Small server changes that stand alone | 8, 22, 6, 28, 29, 41, 38, 39, 40, 43, 24, 23 |
+| 1 to 12 | 12 | Mostly small server changes that stand alone (question 24's task is medium) | 8, 22, 6, 28, 29, 41, 38, 39, 40, 43, 24, 23 |
 | 13 to 21 | 9 | Guests, assistant work and look-alike names | 3, 1, 2, 4, 33, 32, 7, 9 |
 | 22 to 26 | 5 | Lore | 5, 37, 36, 34, 35 |
 | 27 to 38 | 12 | Staff, safety rules, voice and private chats | 13, 14, 15, 30, 16, 17 and 18, 20, 21, 19, 25, 26, 27 |
 | 39 to 43 | 5 | Password reset record and password re-entry | 10, 11 |
 | 44 to 49 | 6 | Console door, restores, desktop tunnel, phone notifications (these need your devices) | 44, 42 and 43, 45, 12 |
 | 50 to 51 | 2 | The stored-data change, last | 31 |
+
+Question 43 has two tasks: one in steps 1 to 12 and one, shared with question 42, in steps 44 to 49.
 
 Five tasks cannot be built without another one first:
 
@@ -1546,7 +1574,7 @@ This section lists what is left. Everything in this report is on a branch. It is
 
 The audit was run by AI agents. Independent AI agents read the fixes a second time. No human security reviewer has checked any of it. The tests ran in a sandbox. In that sandbox 12 tests always fail for known reasons that have nothing to do with this work (see `.agents/skills/wabi-run-tests/SKILL.md`). Nobody has looked at any screen in a real browser or on a real device.
 
-Five readers went through every fix and repair report and listed what was left open, and checked each item against the code on the branch. They marked 25 of their entries as closed by a later commit (24 distinct items, because two readers reported the same one). Those are left out below. Three examples: a non-owner admin can no longer demote another admin through the "assign role" event (closed by `6ee22b3`); game moves now reach the other players (`2dfe9f9`); and the desktop app no longer trusts the developer web address in release builds (`15f5852`).
+Items that later commits on the branch closed are left out below. Three examples: while the "Admins can act on other admins" switch is off (the default), a non-owner admin can no longer demote another admin through the "assign role" event (`6ee22b3`); with the switch on, demoting another admin to Moderator or Member is allowed on purpose; game moves now reach the other players (`2dfe9f9`); and the desktop app no longer trusts the developer web address in release builds (`15f5852`).
 
 ### Before any deploy
 
@@ -1565,16 +1593,39 @@ These checks need a real browser, a real terminal or real devices. Only you can 
 
 ### Known gaps that are not fixed
 
-These are gaps the agents found and left. They are grouped by area. "Recorded in" names where the gap is written down. Owner question numbers refer to the 45 open questions in `docs/audits/evidence/2026-12-authz/results/owner-questions.json`.
+**Confirmed holes that are still open or only partly fixed**
+
+These are the most serious open items. Each was confirmed by a second AI reader.
+
+| Hole | Severity | State | Where it is described |
+|---|---|---|---|
+| TURN relay reaches the private network (execution-proxy#5) | medium | Open, no fix | First pass, hosting |
+| Phone notifications outlive a ban or sign-out (push-messages#2) | medium | Open, no fix; owner question 12 | First pass, accounts |
+| Screen share and peer-to-peer group calls skip timeout and listen-only (rest-socket-parity#8) | medium | Open, no fix | First pass, calls and voice |
+| LiveKit keeps people who lost access (revocation-lifecycle#7) | low | Open, no fix | First pass, calls and voice |
+| Bot storing server-readable Lore files in DMs (bot-reach#8) | low | Open, no fix | First pass, bots |
+| Local-network route ignores what a helper offers (L20) | low | Open, no fix | First pass, hosting |
+| Detached Lore project history still reachable (execution-proxy#2) | medium | Partly fixed; owner question 35 | First pass, Lore |
+| Operator commands behind a same-machine proxy (L19) | medium | Partly fixed; owner question 44 | First pass, hosting |
+| Signed Lore download link after "sign out everywhere" (L15) | low | Partly fixed | First pass, Lore |
+| A mute does not stop every kind of posting (policy-bypass#2) | low | Partly fixed; owner question 13 | First pass and later rounds |
+| Lore writes already waiting still land after a ban (gap-guard-to-commit-atomicity#2) | low | Partly fixed | Later rounds |
+| Copied handles: existing clashes and an invitation race (gap-name-canonicalisation#1) | medium | Fixed for new accounts only | Later rounds |
+| Look-alike names (gap-name-canonicalisation#2) | low | Partly fixed; owner question 9 | Later rounds |
+| Flooding the recovery link (gap-consensus-recovery-transport#1) | low | Partly fixed | Later rounds |
+
+**Other gaps**
+
+These are gaps the agents found and left. They are grouped by area. "Recorded in" names where the gap is written down. Owner question numbers 1 to 45 refer to the open questions in `docs/audits/evidence/2026-12-authz/results/owner-questions.json`; question 46 is in this report only.
 
 **Staff powers and the rank rule**
 
 | What is open | Why it is open | Recorded in |
 |---|---|---|
-| Any admin can delete a whole community channel with everyone's messages in it, including channels the owner or another admin created. Deleting a voice room this way also deletes breakout rooms that a higher rank created, which the breakout close event now refuses. A second reader confirmed this. Rule 7 of the rank rule (an action that hits everyone at once is owner-only) was judged to settle it, but no fix was made. `delete_channel` in `core/crates/wabi-server/src/api/channels.rs` still checks only "is admin". | Sent to the fix list, then never built. | `review.json` (rank-socket-breakout-close#1); `rank-map.json` (critic-missing#1); `owner-questions.json` (folded, not asked) |
+| Any admin can delete a whole community channel with everyone's messages in it, including channels the owner or another admin created. Deleting a voice room this way also deletes breakout rooms that a higher rank created, which the breakout close event now refuses. A second reader agreed the code behaves this way, but marked it "not a problem" for the commit under review, because it had been parked as an owner question. Rule 7 of the rank rule (an action that hits everyone at once is owner-only) was judged to settle it, but no fix was made. `delete_channel` in `core/crates/wabi-server/src/api/channels.rs` still checks only "is admin". | Sent to the fix list, then never built. | `review.json` (rank-socket-breakout-close#1); `rank-map.json` (critic-missing#1); `owner-questions.json` (folded, not asked) |
 | If an account's stored role record is damaged and cannot be read, most checks treat it as "no role". Only the staff rank checks now treat it as "unknown, so refuse" (`c424480`). | Changing the general admin check touches much more code. | `fix-results.json` (rank round repairs) |
 | Several other rank checks read the target's rank and then act without a lock in between: boosters, upload revoke in admin, Server Center reaction roles and reports, Tailcat keys. A role change in that short moment could slip through. Only the member-roles path was moved under a lock (`bc95055`). | Each needs its own reproduction. Not checked one by one. | `fix-results.json` (rank round repairs) |
-| When a report's status changes, the subject's account number is converted with a plain cast (`as i64`). A number above the largest signed 64-bit value would turn negative and skip the rank check. No real account number is that large. | The brief specified the cast. | `fix-results.json`; `core/crates/wabi-server/src/api/server_center.rs` |
+| When a report's status changes, the subject's account number is converted with a plain cast (`as i64`). A number above the largest signed 64-bit value would turn negative and skip the rank check. No real account number is that large. | The fix instructions specified the cast. | `fix-results.json`; `core/crates/wabi-server/src/api/server_center.rs` |
 | A non-owner admin can still rename a custom service role that you or another admin belong to. The admin screen still offers member checkboxes the server refuses. The "widen" guard may refuse more than needed. | Rename judged harmless; the screen lacks members' ranks. | `fix-results.json` (rank round repairs) |
 | An admin who is not the owner can never lift a block on their own Tailcat device key, even one they placed. The server does not store who placed a key block. Any member can still register a new key, which starts allowed. | Storing "who placed it" is a change to saved data. | `fix-results.json`; `core/crates/wabi-server/src/api/tailcat.rs` |
 | Some refused uploads answer "server error" (500) instead of "forbidden" (403): a guest's general upload, a guest's branding upload and a non-admin's branding upload. The upload is still refused. | Outside the fixes that touched upload errors (`c0d9bfe`). | `core/crates/wabi-server/src/api/upload.rs` |
@@ -1621,7 +1672,7 @@ These are gaps the agents found and left. They are grouped by area. "Recorded in
 | After a channel ban in a DM or group, three spots still use the full member list: the "DM deleted" notice, the retention-change notice and the group details. They carry only small facts, not messages. No test covers them. | The fixer was told to leave them. The first two were checked in the code. | `fix-results.json` (revocation-lifecycle#1) |
 | The web app's direct-call offer handler checks the route plan, not whether a direct call is current. The server already refuses offers before a call is accepted. | Only the server change was asked for. | `frontend/src/lib/calling_impl_core.ts` |
 | A voice mute placed by a previous owner counts as non-owner, so a peer admin can lift it; nothing tests this. An expired old restriction still blocks placing a new one. A strict branch of the voice rank helper is never called. | Untested or harmless over-refusal. | `core/crates/wabi-server/src/socketio/voice_moderation.rs` |
-| The recovery link between experimental backup peers can still be starved by someone reopening idle connections. The fix raises the cost (`3835e8d`, `add4812`) but does not remove it. Accepting only enrolled peers' addresses was not built and needs a deployment choice from you. | Optional in the brief. | `core/crates/wabi-consensus/src/transport/server.rs` |
+| The recovery link between experimental backup peers can still be starved by someone reopening idle connections. The fix raises the cost (`3835e8d`, `add4812`) but does not remove it. Accepting only enrolled peers' addresses was not built and needs a deployment choice from you. | Optional in the fix instructions. | `core/crates/wabi-consensus/src/transport/server.rs` |
 
 **Messages, mutes and channel content**
 
@@ -1630,7 +1681,7 @@ These are gaps the agents found and left. They are grouped by area. "Recorded in
 | A send over the web API checks a channel mute before waiting for the channel lock, but not again after. A mute that lands mid-send can be missed. | A narrow timing gap, marked optional. | `core/crates/wabi-server/src/api/messages.rs` |
 | Shared notes in DMs and groups skip the automatic word filters. | A wider follow-up. | `core/crates/wabi-server/src/api/conversation_notes.rs` |
 | A muted member starting a forum thread or reply sees "Forbidden", not "You are muted in this channel". | Kept the change small. | `frontend/src/lib/forumStore.ts` |
-| Any participant can change the tags or category of someone else's forum post. Text and title are protected. | Kept on purpose as a member feature; no rule decided for tags. | `core/crates/wabi-server/src/api/forum.rs` |
+| In community channels, any participant can change the tags or category of someone else's forum post. Text and title are protected. | Kept on purpose as a member feature; no rule decided for tags. | `core/crates/wabi-server/src/api/forum.rs` |
 | Three live notices still go to every connected socket: channel reorder, channel deletion and channel access policy. They carry only ids and positions, but can show that a role-locked room exists. | Needs per-recipient lists. | `core/crates/wabi-server/src/socketio/channel_ops.rs`; `api/channels.rs`; `api/server_center.rs` |
 | The web app still shows guests actions the server refuses: reactions, whiteboard images and fonts. A guest who reacted before the fix cannot remove that reaction. | Needs wider UI work; no reliable guest flag. | `fix-results.json` |
 | Two old badge functions send changes without listening for a refusal. Nothing calls them today. | Unrelated edit avoided. | `frontend/src/lib/presenceStore.ts` |
@@ -1660,14 +1711,14 @@ These are gaps the agents found and left. They are grouped by area. "Recorded in
 
 | What is open | Why it is open | Recorded in |
 |---|---|---|
-| The tests that a timed-out member's LiveKit token cannot publish run only with an experimental feature that CI does not switch on. They ran once by hand. | Not changed. | `core/crates/wabi-server/Cargo.toml`; `.github/workflows/ci.yml` |
+| Two LiveKit tests run only with the experimental `experimental-livekit-broker` feature, which CI does not switch on: `delayed_media_credentials_recheck_revocation_and_moderation` (a freshly minted token gives a timed-out member no right to speak) and `livekit_token_name_is_the_callers_username_not_the_body`. They ran by hand. The refresh test named below runs in normal builds. | Not changed. | `core/crates/wabi-server/Cargo.toml`; `.github/workflows/ci.yml` |
 | Many "nothing was sent" checks use a quick round trip and then look at what arrived. The server runs each event in its own task, so a late leak could go unnoticed. These checks cannot fail by luck, but can pass by luck. Some tests also wait a fixed 50, 150 or 1000 milliseconds. | Noted in the repeat-run checks; only some sleeps were removed. | `fix-results.json`; `round6-tests.json` |
-| `racing_answer_and_cancel_never_leave_a_signalling_link` was fixed once (`5b92f54`), then timed out once more in the last full run under load. It passed four re-runs. A separate investigation then traced it to a real bug: the Socket.IO library tells a client it is connected before the server's event handlers are registered, so a "join" sent at once can be lost (see the tests section). The web app does not retry, so real clients can be hit too. | Not fixed; it needs a reviewed fix and a regression test. Nothing was committed by the investigation. | `round6-tests.json`; `core/crates/wabi-server/src/socketio/wiring.rs` |
+| `racing_answer_and_cancel_never_leave_a_signalling_link` was fixed once (`5b92f54`), then timed out once more in the last full run under load. It passed four re-runs. The test record (`round6-tests.json`) calls it a likely timing flake. A later investigation, not recorded in any evidence file and not committed, pointed to a possible real bug: the Socket.IO library tells a client it is connected before the server's connect step runs, so a "join" sent at once could be lost (see the tests section). This is not verified. If it is real, the web app, which does not retry, could be hit too. | Not fixed; it needs a recorded investigation, a reviewed fix and a regression test. | Test record: `round6-tests.json`; the investigation is not recorded in the evidence files |
 | `livekit_refresh_keeps_a_timed_out_participant_unable_to_publish` failed once in 17 runs, probably because tests share one global list of media nodes. | Unrelated to the fixes. | `fix-results.json` |
 | The feedback-deletion part of `gallery_staff_reach_only_works_and_feedback_by_lower_rank` was never shown failing before its fix. | The edited test was not re-run on the old code. | `fix-results.json` |
 | Two refusals rely on existing tests that nobody ran with the check removed: an admin banning another admin, and a non-owner clearing a channel. | Argued from reading the code. | `round6-tests.json` |
 | A guest session carrying a staff account id is tested only on the report list, not the other staff-only pages behind the same check. | Pinned through one route only. | `round6-tests.json` |
-| With the switch on, Lore and Tailcat actions are not in the test that strict actions still refuse a peer admin. The startup log line is not tested. I found no test of a peer-admin reset aimed at an admin listed in the server configuration. | Optional or not drivable by the harness. | `fix-results.json` |
+| With the switch on, Lore and Tailcat actions are not in the test that strict actions still refuse a peer admin. The startup log line is not tested. One fix record notes that no test was found of a peer-admin reset aimed at an admin listed in the server configuration. | Optional, or the test setup cannot drive it. | `fix-results.json` |
 | The 12 sandbox-only failures have never been confirmed passing anywhere. The whole-workspace suite, the features-full checks and the power-loss checks were not run. | The sandbox cannot run them. | `round6-tests.json`; `.agents/skills/wabi-run-tests/SKILL.md` |
 | The socket module source is compiled twice under two names, so one piece of shared state is stored untyped. | Engineering clean-up. | `core/crates/wabi-server/src/lib.rs` |
 
@@ -1678,14 +1729,14 @@ These are gaps the agents found and left. They are grouped by area. "Recorded in
 | `docs/SECURITY-MODEL.md` line 407 says the revoke-user route "cannot target owner". It does not say a non-owner admin also cannot target another admin. The default-deny test labels the password-reset row "admin_auth after Json", which is out of date. | Fixers were told not to edit other files. | Those two files |
 | The titles of commits `1c2e1fe` and `3c75f27` claim more than they did. History cannot be rewritten. | A rewrite was forbidden. | Git history; `46e42e8` states the narrower claim |
 | One example in `notes.json` still shows a placeholder address (192.0.2.5) where a private address was meant. | The file is not regenerated. | `docs/audits/evidence/2026-12-authz/results/notes.json` |
-| The Spanish and Thai text for the switch was written by AI agents. No native speaker has checked it. | Needs a human translator. | `5c7e514` |
+| The Spanish and Thai text for the switch was written by AI agents. No native speaker has checked it. | Needs a human translator. | `4c39c03`, `ac4e8f4`, `5c7e514`, `ab807a4` (`frontend/src/lib/i18n/locales/es.json` and `th.json`) |
 | `fix-results.json` quotes private-range example network addresses (lines 1620 and 1632). Because of them, the repository's private-details check fails, and so do 2 tests in `scripts/tests`. | The evidence file was committed as written; nobody has cleaned it. | `docs/audits/evidence/2026-12-authz/results/fix-results.json` |
 
 A few smaller notes were recorded as deliberate, not as gaps. A timed-out player can still resign a game they are seated in. A banned presenter can no longer end their own presentation. An expired payment block still stops an admin lifting it on themselves. Deleting an inactive DM through the general room route is now refused.
 
 ### Open decisions beyond the numbered questions
 
-These choices are yours. None of the 45 numbered questions covers them, or a question covers only part. Nothing was built for them.
+These choices are yours. None of the 46 numbered questions covers them, or a question covers only part. Nothing was built for them.
 
 | Area | The open choice |
 |---|---|
@@ -1695,21 +1746,22 @@ These choices are yours. None of the 45 numbered questions covers them, or a que
 | Voice moves by moderators | A moved member gets no entry in the new room, so in a listen-only room they can speak until their app rejoins. Dropping audio from such connections would cut off people a moderator just moved. |
 | Voice and server rules | Joining voice does not check whether a member accepted the server rules. (The breakout-room part of timeouts is question 19.) |
 | Emergency console | Its checkpoint routes have no rate limit, so the operator secret can be guessed without limit from the server machine. There is no minimum secret length. A service-gateway entry pointing at a local port that proxies to the server is not detected. Question 44 covers only a separate local-only door. |
-| Whiteboard "desktop only" | The app follows it, the server does not. The label "Web viewing has been disabled by the board owner" promises more than the server does. |
+| Whiteboard "desktop only" | The server checks it only against a label the app sends about itself, which a web browser can fake, and reading the board over the web API ignores it. The label "Web viewing has been disabled by the board owner" promises more than the server enforces. |
 | Bots in rooms with experimental encryption | Bots can no longer choose server-readable mode. They can still record album agreement and enable or rekey a conversation. Consent saved before the fix may list a bot. |
 | Recovery codes | Codes left by older ownership transfers, or kept through an operator reset, keep working until the next transfer. Recovery is not refused for a banned or deactivated account. If someone steals your password re-check and transfers ownership, your codes are spent too (written down in `docs/SECURITY-MODEL.md`). A rare race answers 500 instead of "not allowed". |
 | Lore projects | Creating a project does not check its name; checking it would break names with spaces. Deleting a channel leaves its Lore binding behind. A non-admin trying to relink a name once held by a deleted channel learns that a deleted channel held it. Question 35 covers only relinking and importing. |
 | Invisible presence | The full member list shows every member as "active". An Invisible account's own screens see its status message cleared. |
 | Web voice and channel controls | Non-admins are still offered breakout drags and folder moves the server refuses. Refused voice mute or deafen shows no message. |
 | Admin password reset screen | Keeping the new password after a failed reset. A "bad request" or "not found" answer still says "check the connection". |
-| Switch wording | The help text and warning changed twice after you approved them. One addition says a sign-in as a demoted admin can read experimental encrypted messages sent to that account afterwards. The connection error still says "enter your password and confirm again". |
+| Switch wording | The help text and warning were changed in three commits after the switch was first built (`ac4e8f4`, `5c7e514`, `ab807a4`), and `ab807a4` added a separate version shown to other admins. One addition says a sign-in as a demoted admin can read experimental encrypted messages sent to that account afterwards. The connection error still says "enter your password and confirm again". |
 | Staff voice controls | The apps offer no staff controls to server-mute or server-deafen someone else, or end another person's presentation. The server supports these. |
 | Switch updates | An admin's app that is offline when you flip the switch catches up only on reload or account change. The server decides either way. |
 | Old voice mutes with no recorded placer | Only you can lift them, even on an admin's own account. |
 | Server Center defaults | A staff comment on a report about an equal or higher rank is kept but does not move the report to "reviewing". A role-list save that would clear role reactions on a higher rank's message is refused whole. |
 | Media room placement | You also get an error for an unregistered or revoked relay node. A non-owner admin moving an already placed room gets 403, not 409. Only you can move a placed room. |
-| Resumable uploads | The step that accepts each piece of a large upload checks only the secret upload token, not which account sends it. |
 | Timeouts in projects | A timed-out member cannot read the list of assistant runs, but can read project cards. |
+| Direct file transfers | The answer and connection-detail messages of a direct file transfer are not tied to an earlier offer between the same two people. Question 25 covers only offers. |
+| Helper route passes | `GET /api/lan/route` gives a short-lived pass for any resource without checking access. Nothing accepts the pass yet; it must check access before any helper machine trusts it. |
 
 ### Findings nobody finished checking
 
@@ -1769,5 +1821,5 @@ In `review.json`, 3 of the 145 problems reported against fix commits have no sec
 - **The encryption itself.** The audit asked who may call what. It did not review the cryptography. New-room encryption stays experimental and is not independently verified or operator-blind. Plaintext fallbacks are server-readable.
 - **Denial of service and rate limits** were out of scope, except where one gets around a permission check. A few findings touched them anyway. One weakness on the recovery link was made harder to exploit but not removed. Two socket rate-limit findings were never second-read and were set aside. Password login has no per-account attempt limit (a backlog note).
 - **Dependency advisories** (known holes in third-party libraries) were not checked.
-- **The 45 owner questions are unanswered.** A plan exists for the recommended answer to each, but nothing in it is approved or built.
+- **The 46 owner questions are unanswered** (45 from the checked list plus question 46). A plan exists for the recommended answer to each of the first 45, but nothing in it is approved or built.
 
