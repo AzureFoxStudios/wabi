@@ -22,7 +22,9 @@ receipt statuses are coordination records, not bank statements or settlement pro
 4. The receiving person checks their own account and opens **My Payment Requests**
    to record receipt manually. Other ordinary users cannot confirm or close their
    request. Administrators retain the existing ability to inspect requests and
-   record manual status; that does not establish provider verification.
+   record manual status on requests of accounts they strictly outrank (only the
+   owner does so on an administrator's request); that does not establish
+   provider verification.
 5. If payment never arrives, close the pending request. Closing does not cancel
    a bank transfer or refund money. Arrange refunds outside Wabi using the
    provider's permitted process.
@@ -61,7 +63,10 @@ checks fail closed without rewriting the durable request.
   fallback.
 - **My Payment Requests** supplies history, exports, instructions and manual
   receipt/close. Disabling creation does not erase existing records.
-- **Admin → Payments** controls request eligibility and blocks, not a working
+- **Admin → Payments** controls request eligibility and blocks. An admin blocks,
+  or lifts the block of, only an account it strictly outranks (only the owner
+  does so for an administrator), and lifts a block on itself only when it placed
+  that block. It is not a working
   Stripe/PayPal gateway. Donation checkout/ledger/refund routes are incomplete;
   unsupported creation is refused, not reported as a tracked donation.
 - Phone/citizen-ID proxies, names, IBANs, wallet addresses and account numbers are

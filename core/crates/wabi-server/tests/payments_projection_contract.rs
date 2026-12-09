@@ -678,3 +678,241 @@ async fn payment_user_blocks_admin_only() {
     .await;
     assert!(after["blocks"].as_array().unwrap().is_empty());
 }
+
+async fn fresh_server_with_state() -> (tempfile::TempDir, Arc<AppState>, axum::Router) {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let config = test_config(tmp.path());
+    let state = Arc::new(AppState::new(config).await.unwrap());
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    (tmp, state, app)
+}
+
+async fn make_admin(state: &AppState, user_id: i64) {
+    use wabidb::engine::wabi_store::WabiStore;
+    state
+        .wdb
+        .ingest_event(
+            "rbac",
+            "assign_role",
+            &serde_json::json!({
+                "userId": user_id, "workspaceId": "default-workspace", "role": "Admin",
+            }),
+        )
+        .await
+        .unwrap();
+}
+
+async fn blocked_user_ids(app: &axum::Router, owner: &str) -> Vec<i64> {
+    let list: Value = body_json(
+        app.clone()
+            .oneshot(authed("GET", "/payments/user-blocks", owner, None))
+            .await
+            .unwrap(),
+    )
+    .await;
+    let mut ids: Vec<i64> = list["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|block| block["userId"].as_i64().unwrap())
+        .collect();
+    ids.sort();
+    ids
+}
+
+async fn send(app: &axum::Router, method: &str, path: &str, token: &str, body: Option<Value>) -> StatusCode {
+    app.clone()
+        .oneshot(authed(method, path, token, body))
+        .await
+        .unwrap()
+        .status()
+}
+
+#[tokio::test]
+async fn payment_blocks_on_the_owner_or_a_peer_admin_need_the_owner() {
+    let (_tmp, state, app) = fresh_server_with_state().await;
+    let owner = register(&app, "alice").await;
+    let admin_a = register(&app, "admina").await;
+    let admin_b = register(&app, "adminb").await;
+    let member = register(&app, "bob").await;
+    let owner_id = actor_user_id(&app, &owner).await;
+    let a_id = actor_user_id(&app, &admin_a).await;
+    let b_id = actor_user_id(&app, &admin_b).await;
+    let member_id = actor_user_id(&app, &member).await;
+    make_admin(&state, a_id).await;
+    make_admin(&state, b_id).await;
+
+    for (path, target) in [
+        ("/payments/user-blocks", owner_id),
+        ("/payments/user-blocks", b_id),
+        ("/admin/payments/blocks", owner_id),
+        ("/admin/payments/blocks", b_id),
+    ] {
+        assert_eq!(
+            send(&app, "POST", path, &admin_a, Some(serde_json::json!({ "userId": target, "reason": "x" }))).await,
+            StatusCode::FORBIDDEN,
+            "a non-owner admin must not block {target} through {path}"
+        );
+    }
+    assert!(blocked_user_ids(&app, &owner).await.is_empty(), "a refused block wrote nothing");
+    assert_eq!(
+        send(&app, "POST", "/payments/intents", &owner, Some(promptpay_create())).await,
+        StatusCode::OK,
+        "the owner is not blocked"
+    );
+
+    assert_eq!(
+        send(&app, "POST", "/payments/user-blocks", &admin_a, Some(serde_json::json!({ "userId": member_id }))).await,
+        StatusCode::OK,
+        "an admin blocks a member"
+    );
+    assert_eq!(
+        send(&app, "POST", "/admin/payments/blocks", &owner, Some(serde_json::json!({ "userId": b_id }))).await,
+        StatusCode::OK,
+        "the owner blocks an admin"
+    );
+    let mut expected = vec![member_id, b_id];
+    expected.sort();
+    assert_eq!(blocked_user_ids(&app, &owner).await, expected);
+}
+
+#[tokio::test]
+async fn lifting_a_payment_block_needs_higher_rank_or_your_own_block() {
+    let (_tmp, state, app) = fresh_server_with_state().await;
+    let owner = register(&app, "alice").await;
+    let admin_b = register(&app, "adminb").await;
+    let admin_c = register(&app, "adminc").await;
+    let b_id = actor_user_id(&app, &admin_b).await;
+    let c_id = actor_user_id(&app, &admin_c).await;
+    make_admin(&state, b_id).await;
+    make_admin(&state, c_id).await;
+
+    assert_eq!(
+        send(&app, "POST", "/payments/user-blocks", &owner, Some(serde_json::json!({ "userId": b_id }))).await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        send(&app, "DELETE", &format!("/payments/user-blocks/{b_id}"), &admin_b, None).await,
+        StatusCode::FORBIDDEN,
+        "an admin cannot lift a block the owner placed on it"
+    );
+    assert_eq!(
+        send(&app, "DELETE", &format!("/admin/payments/blocks/{b_id}"), &admin_b, None).await,
+        StatusCode::FORBIDDEN,
+        "nor through the admin alias"
+    );
+    for path in [
+        format!("/payments/user-blocks/{b_id}"),
+        format!("/admin/payments/blocks/{b_id}"),
+    ] {
+        assert_eq!(
+            send(&app, "DELETE", &path, &admin_c, None).await,
+            StatusCode::FORBIDDEN,
+            "a peer admin cannot lift the block through {path}"
+        );
+    }
+    assert_eq!(blocked_user_ids(&app, &owner).await, vec![b_id], "the block remains");
+
+    assert_eq!(
+        send(&app, "DELETE", &format!("/payments/user-blocks/{b_id}"), &owner, None).await,
+        StatusCode::OK,
+        "the owner lifts it"
+    );
+    assert!(blocked_user_ids(&app, &owner).await.is_empty());
+
+    assert_eq!(
+        send(&app, "POST", "/payments/user-blocks", &admin_b, Some(serde_json::json!({ "userId": b_id }))).await,
+        StatusCode::OK,
+        "an admin blocks itself"
+    );
+    assert_eq!(
+        send(&app, "DELETE", &format!("/admin/payments/blocks/{b_id}"), &admin_b, None).await,
+        StatusCode::OK,
+        "and lifts its own block"
+    );
+    assert!(blocked_user_ids(&app, &owner).await.is_empty());
+}
+
+#[tokio::test]
+async fn admins_close_or_confirm_requests_only_of_lower_rank() {
+    use wabidb::engine::wabi_store::WabiStore;
+    let (_tmp, state, app) = fresh_server_with_state().await;
+    let owner = register(&app, "alice").await;
+    let admin = register(&app, "adminb").await;
+    let peer = register(&app, "adminc").await;
+    let member = register(&app, "bob").await;
+    let admin_id = actor_user_id(&app, &admin).await;
+    let peer_id = actor_user_id(&app, &peer).await;
+    make_admin(&state, admin_id).await;
+    make_admin(&state, peer_id).await;
+
+    async fn create(app: &axum::Router, token: &str) -> String {
+        let response = app
+            .clone()
+            .oneshot(authed("POST", "/payments/intents", token, Some(promptpay_create())))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        body_json(response).await["intent"]["id"].as_str().unwrap().to_string()
+    }
+
+    for creator in [&owner, &peer] {
+        let id = create(&app, creator).await;
+        for action in ["reject", "confirm"] {
+            assert_eq!(
+                send(
+                    &app,
+                    "POST",
+                    &format!("/payments/intents/{id}/{action}"),
+                    &admin,
+                    Some(serde_json::json!({})),
+                )
+                .await,
+                StatusCode::FORBIDDEN,
+                "a non-owner admin must not {action} an equal or higher rank's request"
+            );
+        }
+        let intent = state.wdb.get_payment_intent(&id).await.unwrap().unwrap();
+        assert_eq!(intent.status, "pending", "a refused close wrote nothing");
+    }
+
+    let member_request = create(&app, &member).await;
+    assert_eq!(
+        send(
+            &app,
+            "POST",
+            &format!("/payments/intents/{member_request}/reject"),
+            &admin,
+            Some(serde_json::json!({})),
+        )
+        .await,
+        StatusCode::OK,
+        "an admin closes a member's request"
+    );
+    let peer_request = create(&app, &peer).await;
+    assert_eq!(
+        send(
+            &app,
+            "POST",
+            &format!("/payments/intents/{peer_request}/confirm"),
+            &owner,
+            Some(serde_json::json!({})),
+        )
+        .await,
+        StatusCode::OK,
+        "the owner confirms an admin's request"
+    );
+    let own_request = create(&app, &admin).await;
+    assert_eq!(
+        send(
+            &app,
+            "POST",
+            &format!("/payments/intents/{own_request}/reject"),
+            &admin,
+            Some(serde_json::json!({})),
+        )
+        .await,
+        StatusCode::OK,
+        "an admin closes its own request"
+    );
+}

@@ -65,6 +65,12 @@ pub(super) async fn admit_payment(
 }
 
 impl PaymentAdmission {
+    /// The server owner as read under the held owner guard. Rank checks inside
+    /// `run` take it from here instead of reading `owner_user_id` again.
+    pub(crate) fn owner_id(&self) -> Option<i64> {
+        *self.owner
+    }
+
     /// Own admitted work until its durable command and projection finish,
     /// including when the caller disconnects. Move policy guards into the
     /// operation too when the action depends on mutable payment access.
@@ -89,6 +95,45 @@ impl PaymentAdmission {
             Ok(response) => response,
             Err(error) => error.into_response(),
         }
+    }
+}
+
+/// A payment staff power on `target` (blocking it, lifting its block,
+/// closing its request) needs `target` to be the actor or strictly lower in
+/// rank. Takes the owner from the admission: never reread it inside `run`.
+pub(crate) async fn may_act_on(state: &AppState, owner: Option<i64>, actor: i64, target: i64) -> bool {
+    target == actor || state.outranks_with_owner(owner, actor, target).await
+}
+
+/// Lifting a payment block: on another account it needs higher rank; on the
+/// actor itself it needs the block to be the actor's own (or the actor to be
+/// the owner). Call with `payment_policy_lock` held.
+pub(crate) async fn may_lift_block(
+    state: &AppState,
+    owner: Option<i64>,
+    actor: i64,
+    blocked_user_id: i64,
+) -> Result<(), Response> {
+    if !may_act_on(state, owner, actor, blocked_user_id).await {
+        return Err(json_error(
+            StatusCode::FORBIDDEN,
+            "Only the server owner can lift a block on an administrator",
+        ));
+    }
+    if blocked_user_id != actor || owner == Some(actor) {
+        return Ok(());
+    }
+    let blocks = state
+        .wdb
+        .list_payment_user_blocks(super::DEFAULT_WORKSPACE_ID)
+        .await
+        .map_err(|error| access_unavailable(&error.into()))?;
+    match blocks.iter().find(|block| block.user_id == actor) {
+        Some(block) if block.blocked_by_user_id != Some(actor) => Err(json_error(
+            StatusCode::FORBIDDEN,
+            "A block someone else placed on you is lifted by a higher rank",
+        )),
+        _ => Ok(()),
     }
 }
 

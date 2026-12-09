@@ -311,9 +311,16 @@ pub async fn create_user_block(
         Err(response) => return response,
     };
     let admin_id = admission.user_id;
+    let owner = admission.owner_id();
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
+            if !super::may_act_on(&state, owner, admin_id, input.user_id).await {
+                return json_error(
+                    StatusCode::FORBIDDEN,
+                    "Only the server owner can restrict another administrator",
+                );
+            }
             let _policy = state.payment_policy_lock.clone().lock_owned().await;
             let workspace_id = input
                 .workspace_id
@@ -350,10 +357,17 @@ pub async fn clear_user_block(
         Ok(admission) => admission,
         Err(response) => return response,
     };
+    let actor = admission.user_id;
+    let owner = admission.owner_id();
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
             let _policy = state.payment_policy_lock.clone().lock_owned().await;
+            if let Err(response) =
+                super::may_lift_block(&state, owner, actor, blocked_user_id).await
+            {
+                return response;
+            }
             if let Err(e) = state
                 .wdb
                 .delete_payment_user_block(DEFAULT_WORKSPACE_ID, blocked_user_id)

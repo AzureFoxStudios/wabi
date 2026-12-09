@@ -17,7 +17,7 @@ use serde_json::Value;
 use crate::state::AppState;
 pub(crate) use access::{
     access_unavailable, account_user_id, admit_payment_admin, authenticate_account,
-    load_access_policy, parse_access_policy, save_access_policy,
+    load_access_policy, may_act_on, may_lift_block, parse_access_policy, save_access_policy,
 };
 use wabidb::engine::wabi_store::WabiStore;
 use wabidb::projections::payments::{PaymentAccountLinkRecord, PaymentUserBlockRecord};

@@ -592,6 +592,7 @@ pub async fn confirm_intent(
         Err(response) => return response,
     };
     let admin = admission.is_admin;
+    let owner = admission.owner_id();
     let operation_state = state.clone();
     admission.run(&operation_state, async move {
     let existing = match state.wdb.get_payment_intent(&id).await {
@@ -608,6 +609,9 @@ pub async fn confirm_intent(
     // handshake. Recording receipt is an assertion, never provider evidence.
     if existing.user_id != auth.user_id && !admin {
         return json_error(StatusCode::FORBIDDEN, "Only the request creator or an administrator can record receipt");
+    }
+    if !super::may_act_on(&state, owner, auth.user_id, existing.user_id).await {
+        return json_error(StatusCode::FORBIDDEN, "Only the request creator or an administrator of higher rank can record receipt");
     }
     if existing.status != "pending" {
         return json_error(StatusCode::CONFLICT, "Intent is not pending");
@@ -656,6 +660,7 @@ pub async fn reject_intent(
         Err(response) => return response,
     };
     let admin = admission.is_admin;
+    let owner = admission.owner_id();
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
@@ -673,6 +678,12 @@ pub async fn reject_intent(
                 return json_error(
                     StatusCode::FORBIDDEN,
                     "Only the request creator or an administrator can close requests",
+                );
+            }
+            if !super::may_act_on(&state, owner, auth.user_id, existing.user_id).await {
+                return json_error(
+                    StatusCode::FORBIDDEN,
+                    "Only the request creator or an administrator of higher rank can close requests",
                 );
             }
             if existing.status != "pending" {

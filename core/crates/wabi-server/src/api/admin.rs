@@ -1506,8 +1506,15 @@ async fn create_payment_block(
         Err(response) => return response,
     };
     let admin_id = admission.user_id;
+    let owner = admission.owner_id();
     let operation_state = state.clone();
     admission.run(&operation_state, async move {
+        if !crate::api::payments::may_act_on(&state, owner, admin_id, input.user_id).await {
+            return json_error(
+                StatusCode::FORBIDDEN,
+                "Only the server owner can restrict another administrator",
+            );
+        }
         let _policy = state.payment_policy_lock.clone().lock_owned().await;
         let now = chrono::Utc::now().timestamp_millis();
         let block = PaymentUserBlock {
@@ -1539,9 +1546,16 @@ async fn clear_payment_block(
         Ok(admission) => admission,
         Err(response) => return response,
     };
+    let actor = admission.user_id;
+    let owner = admission.owner_id();
     let operation_state = state.clone();
     admission.run(&operation_state, async move {
         let _policy = state.payment_policy_lock.clone().lock_owned().await;
+        if let Err(response) =
+            crate::api::payments::may_lift_block(&state, owner, actor, blocked_user_id).await
+        {
+            return response;
+        }
         if let Err(e) = state
             .wdb
             .delete_payment_user_block("default-workspace", blocked_user_id)
