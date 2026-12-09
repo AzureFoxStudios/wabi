@@ -48,33 +48,29 @@ async fn on_join(socket: SocketRef, username: String, state: SioState, io: Socke
     // Inherit presence from another live socket of the same account
     // (multi-tab): a second tab shouldn't flip Invisible back to Active.
     // The first socket starts with the presence its handshake carried.
-    let inherited_presence = {
-        let connected = state.connected_users.read().await;
-        connected
+    // Read and register under one lock, so a concurrent set-presence either
+    // sees this socket or is seen by it.
+    {
+        let mut connected = state.connected_users.write().await;
+        let inherited_presence = connected
             .values()
             .find(|u| u.db_user_id == Some(user_id_num))
             .map(|u| u.presence)
             .or_else(|| socket.extensions.get::<HandshakePresence>().map(|p| p.0))
-            .unwrap_or(UserPresence::Active)
-    };
-
-    let connected_user = ConnectedUser {
-        stable_id: stable_id.clone(),
-        db_user_id: if user_id_num > 0 {
-            Some(user_id_num)
-        } else {
-            None
-        },
-        username: authed_username.clone(),
-        color: color.clone(),
-        presence: inherited_presence,
-        last_seen_micros: now_micros(),
-    };
-
-    // Register in presence map
-    {
-        let mut connected = state.connected_users.write().await;
-        connected.insert(socket.id.to_string(), connected_user.clone());
+            .unwrap_or(UserPresence::Active);
+        let connected_user = ConnectedUser {
+            stable_id: stable_id.clone(),
+            db_user_id: if user_id_num > 0 {
+                Some(user_id_num)
+            } else {
+                None
+            },
+            username: authed_username.clone(),
+            color: color.clone(),
+            presence: inherited_presence,
+            last_seen_micros: now_micros(),
+        };
+        connected.insert(socket.id.to_string(), connected_user);
     }
 
     let owner_id = *state.app.owner_user_id.read().await;
@@ -176,10 +172,23 @@ async fn on_join(socket: SocketRef, username: String, state: SioState, io: Socke
     }
 
     // Broadcast arrival to all other connected sockets, unless the account is
-    // Invisible: a new tab must not reveal it is online.
-    if inherited_presence != UserPresence::Invisible {
-        let user_view = connected_user_to_view(&connected_user, owner_id, &state).await;
+    // Invisible: a new tab must not reveal it is online. The presence is read
+    // again now, not taken from join time: another tab may have gone Invisible
+    // meanwhile. The read guard is held across the emit, so a set-presence
+    // racing it lands either before the check or after this user-joined.
+    let socket_key = socket.id.to_string();
+    loop {
+        let Some(current) = state.connected_users.read().await.get(&socket_key).cloned() else { break };
+        if current.presence == UserPresence::Invisible {
+            break;
+        }
+        let user_view = connected_user_to_view(&current, owner_id, &state).await;
+        let connected = state.connected_users.read().await;
+        if connected.get(&socket_key).map(|u| u.presence) != Some(current.presence) {
+            continue;
+        }
         let _ = socket.broadcast().emit("user-joined", &user_view).await;
+        break;
     }
     let _ = io; // keep io alive
 }
@@ -436,15 +445,34 @@ async fn on_update_profile(socket: SocketRef, data: Value, state: SioState, io: 
     for user in state.connected_users.write().await.values_mut() {
         if user.db_user_id == Some(db_user_id) { user.username = username.clone(); user.color = color.clone(); }
     }
-    let view = build_user_view(
+    let mut view = build_user_view(
         &state, db_user_id, &username, &color, profile_picture, username_font, bio, status_message,
         !current.password_hash.is_empty(), media_patch.map(|(media, _)| media),
     ).await;
+    // Report the account's real presence, with the same masking as
+    // connected_user_to_view. An Invisible account's profile save reaches
+    // only its own sockets: user-updated would list it online to others.
+    // The read guard is held across the emits so a concurrent set-presence
+    // is ordered entirely before or after them.
+    let connected = state.connected_users.read().await;
+    let mut entries = connected.values().filter(|u| u.db_user_id == Some(db_user_id)).map(|u| u.presence);
+    let first = entries.next();
+    let presence = match first {
+        Some(UserPresence::Invisible) => entries.find(|p| *p != UserPresence::Invisible).unwrap_or(UserPresence::Invisible),
+        Some(presence) => presence,
+        None => socket.extensions.get::<HandshakePresence>().map(|p| p.0).unwrap_or(UserPresence::Active),
+    };
+    let invisible = presence == UserPresence::Invisible;
+    view["status"] = json!(if invisible { "offline" } else { presence.as_str() });
+    if invisible { view["statusMessage"] = Value::Null; }
     let mut receipt = view.clone();
     if !request_id.is_null() { receipt["profileRequestId"] = request_id; }
     let _ = socket.emit("profile-updated", &receipt);
     let _ = io.to(format!("user-{}", db_user_id)).emit("user-updated", &view).await;
-    let _ = socket.broadcast().emit("user-updated", &view).await;
+    if !invisible {
+        let _ = socket.broadcast().emit("user-updated", &view).await;
+    }
+    drop(connected);
 }
 
 /// Handle `set-presence`: update this account's self-selected presence
@@ -474,18 +502,19 @@ async fn on_set_presence(socket: SocketRef, data: Value, state: SioState, io: So
 
     // Update every live socket of this account (multi-tab consistency),
     // remembering what others were last told about it.
-    let (previous, joined) = {
+    // An account with any visible socket counts as announced to others.
+    let (was_visible, joined) = {
         let mut connected = state.connected_users.write().await;
-        let mut previous = None;
+        let mut was_visible = false;
         let mut joined = None;
         for u in connected.values_mut() {
             if u.db_user_id == Some(user_id) {
-                previous.get_or_insert(u.presence);
+                was_visible |= u.presence != UserPresence::Invisible;
                 u.presence = presence;
                 joined.get_or_insert_with(|| u.clone());
             }
         }
-        (previous, joined)
+        (was_visible, joined)
     };
 
     // Masked view: invisible → "offline", sent to the account's own sockets.
@@ -501,8 +530,7 @@ async fn on_set_presence(socket: SocketRef, data: Value, state: SioState, io: So
     let _ = io.to(stable_id.clone()).emit("presence-changed", &view).await;
 
     // An account with no joined socket was never announced to others.
-    let (Some(previous), Some(user)) = (previous, joined) else { return };
-    let was_visible = previous != UserPresence::Invisible;
+    let Some(user) = joined else { return };
     match (was_visible, presence != UserPresence::Invisible) {
         (true, false) => {
             let _ = io

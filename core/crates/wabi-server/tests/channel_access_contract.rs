@@ -1531,6 +1531,153 @@ async fn invisible_first_socket_and_presence_switches_look_like_absence_join_and
         }])],
         "going Invisible must send others only the payload a real leave sends"
     );
+
+    // The Invisible account's last socket closes: its leave stays silent,
+    // since others already saw it leave when it went Invisible.
+    observer.events.clear();
+    close_socket(&hidden, &state).await;
+    stranger.emit("set-presence", json!({"presence":"active"})).await;
+    let after_close = hidden_events_until_marker(&mut observer, hidden_id, stranger_id, "active").await;
+    assert!(
+        after_close.is_empty(),
+        "an Invisible account's last disconnect must send others nothing: {after_close:?}"
+    );
+    // Control: a visible account's last disconnect does reach the observer,
+    // so the silence above is not a transport that never delivers leaves.
+    close_socket(&stranger, &state).await;
+    loop {
+        let left = observer.event("user-left").await;
+        assert_ne!(left["dbUserId"], json!(hidden_id), "{left}");
+        if left["dbUserId"] == json!(stranger_id) {
+            break;
+        }
+    }
+}
+
+/// Close a socket and wait until its disconnect handler has finished: the
+/// handler runs under `membership_gate.read()`, so a second write() returns
+/// only after its user-left decision has been made.
+async fn close_socket(client: &SocketClient, state: &AppState) {
+    let gate = state.membership_gate.write().await;
+    SocketClient::transport(&client.app, Method::POST, &client.path(), "41".into()).await;
+    tokio::task::yield_now().await;
+    drop(gate);
+    drop(state.membership_gate.write().await);
+}
+
+#[tokio::test]
+async fn invisible_account_profile_save_does_not_announce_it_online() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (observer_id, hidden_id, stranger_id) = users(&state).await;
+    let app = create_api_router(state.clone())
+        .with_state(state.clone())
+        .layer(wabi_server::socketio::create_socket_layer(state.clone()));
+    let mut hidden = SocketClient::connect(&app, &jwt(&state, hidden_id)).await;
+    hidden.emit("set-presence", json!({"presence":"invisible"})).await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let mut observer = SocketClient::connect(&app, &jwt(&state, observer_id)).await;
+    observer.events.clear();
+
+    hidden
+        .emit("update-profile", json!({"bio":"new bio","statusMessage":"secret"}))
+        .await;
+    let receipt = hidden.event("profile-updated").await;
+    assert_eq!(receipt["bio"], "new bio");
+    assert_eq!(receipt["status"], "offline");
+    assert_eq!(receipt["statusMessage"], Value::Null);
+    let own = hidden.event("user-updated").await;
+    assert_eq!(own["status"], "offline");
+    assert_eq!(own["statusMessage"], Value::Null);
+
+    // A later visible profile save bounds the wait, and reports the real
+    // presence rather than a hardcoded "active".
+    let mut stranger = SocketClient::connect(&app, &jwt(&state, stranger_id)).await;
+    stranger.emit("set-presence", json!({"presence":"busy"})).await;
+    stranger.event("presence-changed").await;
+    stranger
+        .emit("update-profile", json!({"bio":"visible","statusMessage":"shown"}))
+        .await;
+    assert_eq!(stranger.event("profile-updated").await["status"], "busy");
+    loop {
+        let ev = observer.event("user-updated").await;
+        assert_ne!(
+            ev["dbUserId"],
+            json!(hidden_id),
+            "an Invisible account's profile save must not reach other sockets as user-updated: {ev}"
+        );
+        if ev["dbUserId"] == json!(stranger_id) {
+            assert_eq!(ev["status"], "busy");
+            assert_eq!(ev["statusMessage"], "shown");
+            break;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_tab_joining_while_another_goes_invisible_leaves_no_ghost_online() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (observer_id, hidden_id, stranger_id) = users(&state).await;
+    let app = create_api_router(state.clone())
+        .with_state(state.clone())
+        .layer(wabi_server::socketio::create_socket_layer(state.clone()));
+    let mut observer = SocketClient::connect(&app, &jwt(&state, observer_id)).await;
+    let stranger = SocketClient::connect(&app, &jwt(&state, stranger_id)).await;
+    let mut a = SocketClient::connect(&app, &jwt(&state, hidden_id)).await; // joined, Active
+    let mut b = SocketClient::handshake(&app, &jwt(&state, hidden_id)).await;
+
+    // Pin the interleaving: tab B's join registers its socket and then reads
+    // the owner id, so holding that lock parks B after it is in the presence
+    // map but before it announces itself. Tab A goes Invisible meanwhile.
+    let owner_lock = state.owner_user_id.write().await;
+    b.emit("join", json!("hidden")).await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    a.emit("set-presence", json!({"presence":"invisible"})).await;
+    loop {
+        if a.event("presence-changed").await["status"] == "offline" {
+            break;
+        }
+    }
+    drop(owner_lock);
+    b.event("init").await;
+    // restorePresence re-asserts the stored choice after init.
+    b.emit("set-presence", json!({"presence":"invisible"})).await;
+    loop {
+        if b.event("presence-changed").await["status"] == "offline" {
+            break;
+        }
+    }
+    close_socket(&a, &state).await;
+    close_socket(&b, &state).await;
+
+    // A visible marker bounds the wait for everything sent about H.
+    stranger.emit("set-presence", json!({"presence":"away"})).await;
+    loop {
+        let changed = observer.event("presence-changed").await;
+        if changed["dbUserId"] == json!(stranger_id) && changed["status"] == "away" {
+            break;
+        }
+    }
+    // Fold the observer's user-joined / user-left events for H, in order.
+    let mut online = false;
+    let mut seen = Vec::new();
+    for e in observer.events.drain(..) {
+        if e[1]["dbUserId"] != json!(hidden_id) {
+            continue;
+        }
+        if e[0] == "user-joined" {
+            online = true;
+        }
+        if e[0] == "user-left" {
+            online = false;
+        }
+        seen.push(e[0].clone());
+    }
+    assert!(
+        !online,
+        "H must not stay announced online after going Invisible and closing: {seen:?}"
+    );
 }
 
 #[tokio::test]
