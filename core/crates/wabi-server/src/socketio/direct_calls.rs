@@ -457,7 +457,10 @@ async fn on_call_answer(socket: SocketRef, data: Value, state: SioState, io: Soc
             is_stable_connected(&connected, &caller_id)
         };
 
-        if !is_connected || !dm_ring_exists(&caller_id, &my_stable_id) {
+        // SEC-3: the callee's answer is what links the DM pair for signalling.
+        // Consuming the ring and linking is one step, so a racing cancel or
+        // decline either wins the ring or finds the link and removes it.
+        if !is_connected || !dm_ring_accept(&caller_id, &my_stable_id) {
             let _ = socket.emit(
                 "call-error",
                 &json!({
@@ -468,10 +471,6 @@ async fn on_call_answer(socket: SocketRef, data: Value, state: SioState, io: Soc
             );
             return;
         }
-
-        // SEC-3: the callee's answer is what links the DM pair for signalling.
-        dm_ring_forget(&caller_id, &my_stable_id);
-        dm_link_remember(&my_stable_id, &caller_id);
 
         let mut accepted = json!({
             "userId": my_stable_id,
@@ -656,10 +655,12 @@ async fn on_call_end(socket: SocketRef, data: Value, state: SioState, io: Socket
             .filter(|peer| dm_link_exists(&my_stable_id, peer)
                 || dm_ring_exists(&my_stable_id, peer) || dm_ring_exists(peer, &my_stable_id))
             .collect();
+        // Rings before the link: an answer racing this end either loses the
+        // ring or has already linked the pair, and the link goes too.
         for peer in &authorized_peers {
-            dm_link_forget(&my_stable_id, peer);
             dm_ring_forget(&my_stable_id, peer);
             dm_ring_forget(peer, &my_stable_id);
+            dm_link_forget(&my_stable_id, peer);
         }
         // Round 5 hot-mic fix: the DM's wabidb media room membership dies
         // with the call — room membership is the relay's only authorization,

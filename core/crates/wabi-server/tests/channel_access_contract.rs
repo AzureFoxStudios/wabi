@@ -1904,6 +1904,50 @@ async fn direct_call_signalling_reaches_the_callee_only_after_accept() {
     callee.event("call-ended").await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn racing_answer_and_cancel_never_leave_a_signalling_link() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    // Registries are process-wide; skip past the ids the other direct-call
+    // tests in this binary use.
+    let mut ids = Vec::new();
+    for name in ["r_1", "r_2", "r_3", "r_4", "r_5", "r_6", "r_7", "r_8", "race_caller", "race_callee"] {
+        ids.push(state.wdb.create_user(name, None, "registered-test-hash").await.unwrap());
+    }
+    let (caller_id, callee_id) = (ids[8], ids[9]);
+    let callee_stable = format!("user-{callee_id}");
+    let caller_stable = format!("user-{caller_id}");
+    let app = create_api_router(state.clone())
+        .with_state(state.clone())
+        .layer(wabi_server::socketio::create_socket_layer(state.clone()));
+    let caller = SocketClient::connect(&app, &jwt(&state, caller_id)).await;
+    let mut callee = SocketClient::connect(&app, &jwt(&state, callee_id)).await;
+
+    for round in 0..=50 {
+        caller.emit("call-initiate", json!({"targetUserId": callee_stable, "requestId": format!("race-{round}")})).await;
+        // Everything the previous round let through arrives before this ring.
+        callee.event("call-incoming").await;
+        assert!(
+            !callee.events.iter().any(|e| e[0] == "call-offer"),
+            "round {}: a cancelled ring left a signalling link",
+            round.max(1) - 1
+        );
+        if round == 50 {
+            break;
+        }
+        // The callee answers while the caller's ring deadline cancels.
+        tokio::join!(
+            callee.emit("call-answer", json!({"callerId": caller_stable})),
+            caller.emit("call-cancel", json!({"targetUserId": callee_stable})),
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        // Whichever won, the call is cancelled: no signalling may pass.
+        caller.emit("call-offer", json!({"targetId": callee_stable, "offer": {"canary": round}})).await;
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    caller.emit("call-cancel", json!({"targetUserId": callee_stable})).await;
+}
+
 #[tokio::test]
 async fn calls_can_start_for_offline_members_without_presence_admission() {
     let dir = tempfile::tempdir().unwrap();

@@ -287,14 +287,14 @@ pub fn dm_link_peers(stable_id: &str) -> Vec<String> {
 
 /// Remove every link and ring mentioning `stable_id` (disconnect cleanup).
 pub fn dm_link_clear_user(stable_id: &str) {
+    // Hold the ring lock across both, so an answer cannot turn a ring into a
+    // link between the two clears.
+    let mut rings = dm_call_rings().write().expect("dm ring lock");
     dm_call_links()
         .write()
         .expect("dm link lock")
         .retain(|(a, b)| a != stable_id && b != stable_id);
-    dm_call_rings()
-        .write()
-        .expect("dm ring lock")
-        .retain(|(caller, callee)| caller != stable_id && callee != stable_id);
+    rings.retain(|(caller, callee)| caller != stable_id && callee != stable_id);
 }
 
 /// Directional (caller, callee) pairs of a DM call that is still ringing.
@@ -322,6 +322,22 @@ pub fn dm_ring_forget(caller: &str, callee: &str) -> bool {
         .write()
         .expect("dm ring lock")
         .remove(&(caller.to_string(), callee.to_string()))
+}
+
+/// The callee's answer: consume the ring and link the pair in one step, so a
+/// cancel or decline racing it sees either the ring or the link, never
+/// neither. True only for the one answer that consumed the ring. Lock order
+/// is ring then link, as in `dm_link_clear_user`.
+pub fn dm_ring_accept(caller: &str, callee: &str) -> bool {
+    let mut rings = dm_call_rings().write().expect("dm ring lock");
+    if !rings.remove(&(caller.to_string(), callee.to_string())) {
+        return false;
+    }
+    dm_call_links()
+        .write()
+        .expect("dm link lock")
+        .insert(dm_link_key(caller, callee));
+    true
 }
 
 pub fn dm_ring_exists(caller: &str, callee: &str) -> bool {
@@ -748,6 +764,23 @@ mod call_security_tests {
         assert!(dm_link_exists("user-12", "user-13"));
         dm_link_clear_user("user-13");
         assert!(!dm_link_exists("user-12", "user-13"));
+    }
+
+    #[test]
+    fn dm_ring_accept_turns_one_ring_into_one_link() {
+        // Distinct ids from the other tests — the registry is global.
+        assert!(!dm_ring_accept("user-20", "user-21"), "no ring, no link");
+        assert!(!dm_link_exists("user-20", "user-21"));
+        dm_ring_remember("user-20", "user-21");
+        assert!(!dm_ring_accept("user-21", "user-20"), "only the callee answers");
+        assert!(dm_ring_accept("user-20", "user-21"));
+        assert!(!dm_ring_exists("user-20", "user-21"));
+        assert!(dm_link_exists("user-21", "user-20"));
+        assert!(!dm_ring_accept("user-20", "user-21"), "a ring is accepted once");
+        // A cancel after the accept finds no ring but the link.
+        assert!(!dm_ring_forget("user-20", "user-21"));
+        dm_link_forget("user-20", "user-21");
+        assert!(!dm_link_exists("user-20", "user-21"));
     }
 
     #[test]
