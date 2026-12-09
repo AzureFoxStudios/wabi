@@ -74,6 +74,14 @@ const ERROR_COPY: Record<string, Omit<PanelError, 'raw'>> = {
     title: "You can't open this channel",
     text: 'Your access may have changed. Choose another channel, or reload the app.'
   },
+  'You are timed out in this channel': {
+    title: 'You are timed out here',
+    text: 'You can watch this board, but you cannot play until the timeout ends.'
+  },
+  "Read and acknowledge this server's current rules before posting": {
+    title: 'Accept the server rules first',
+    text: "Open this server's rules and acknowledge them, then play."
+  },
   'A game is already in progress in this channel': {
     title: 'This channel already has a game',
     text: 'Finish the current board before starting another.'
