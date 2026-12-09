@@ -18,6 +18,7 @@
 	import { selectWorkspaceView } from '$lib/workspaceNavigationState';
 	import { layoutStore } from '$lib/layoutStore';
 	import { getAuthToken, authSessionGeneration, onAuthSessionCleared } from '$lib/authSession';
+	import { staffPeerActions, peerAdminsAllowed } from '$lib/staffPeerActions';
 	import { refreshSavedServer, currentSavedServer } from '$lib/savedServers';
 	import { getServerUrl, resolveServerUrl, activeServerUrl } from '$lib/serverUrl';
 	import {
@@ -276,6 +277,18 @@
 		return true;
 	}
 
+	// Changing a role is the one roster control the owner's "Admins can act on other admins"
+	// switch reaches: another admin may then move an admin down (never to admin). Everything else
+	// on an admin (badges, password, payments, the actions block) keeps canManageTargetUser.
+	function canChangeTargetRole(user: User): boolean {
+		if (canManageTargetUser(user)) return true;
+		if (!canManageRoles || !$currentUser || isCurrentUserEntry(user)) return false;
+		if (!user.dbUserId || user.isRegistered === false) return false;
+		const latest = rosterUsers.find((entry) => entry.dbUserId === user.dbUserId) ?? user;
+		if (latest.highestRole === 'owner' || latest.isRegistered === false || !userHasRole(latest, 'admin')) return false;
+		return peerAdminsAllowed($currentUser.highestRole, 'admin', $staffPeerActions.adminsOnAdmins);
+	}
+
 	// The server refuses a non-owner resetting another administrator's password.
 	function canResetTargetPassword(user: User): boolean {
 		if (!canManageTargetUser(user)) return false;
@@ -305,7 +318,9 @@
 	async function setUserRoleLevel(user: User, nextRole: ManagedUserRole) {
 		const isCurrent = captureAdminWork();
 		if (!isCurrent()) return;
-		if (!canManageTargetUser(user) || !user.dbUserId || roleBusyUserIds.includes(user.dbUserId)) return;
+		if (!canChangeTargetRole(user) || !user.dbUserId || roleBusyUserIds.includes(user.dbUserId)) return;
+		// Only the owner makes an administrator; the server refuses anyone else.
+		if ($currentUser?.highestRole !== 'owner' && nextRole === 'admin') return;
 		const currentRole = getManagedUserRole(user);
 		if (currentRole === nextRole) return;
 		// The server uses one authoritative role, so replacing it is one command.
@@ -820,6 +835,7 @@
 			{searchQuery}
 			{canManageRoles}
 			{canManageTargetUser}
+			{canChangeTargetRole}
 			{canResetTargetPassword}
 			{getRoleLabel}
 			{getManagedUserRole}
@@ -864,6 +880,7 @@
 		{searchQuery}
 		{canManageRoles}
 		{canManageTargetUser}
+		{canChangeTargetRole}
 		{canResetTargetPassword}
 		{getRoleLabel}
 		{getManagedUserRole}

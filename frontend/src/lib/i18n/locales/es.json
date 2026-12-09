@@ -6602,7 +6602,20 @@
     "staff_desc": "Asigna o quita roles a una persona en Personas.",
     "badges_intro": "Las insignias son marcas que puedes dar a personas en",
     "badges_how": "(abre un miembro y luego «Insignias»). Las marcas de propietario y personal provienen del rol de personal del miembro y se configuran en Marca.",
-    "fixed_badges": "Este servidor incluye una lista fija de insignias, así que aún no se pueden crear nuevas aquí."
+    "fixed_badges": "Este servidor incluye una lista fija de insignias, así que aún no se pueden crear nuevas aquí.",
+    "peer_label": "Los administradores pueden actuar sobre otros administradores",
+    "peer_hint": "Desactivado de forma predeterminada. Cuando está activado, un administrador puede hacer estas cosas a otro administrador: quitarle el rol de administrador (solo a Moderador o Miembro); silenciarlo, ensordecerlo, expulsarlo o moverlo en canales de voz; levantar un silencio o ensordecimiento de voz que tú no pusiste; cerrar las salas de grupos en las que esté; terminar su presentación en un canal de la comunidad; y borrar o fijar sus mensajes en canales de la comunidad. Nunca se aplica a ti, nunca convierte a nadie en administrador y nunca se aplica en mensajes directos ni grupos. Todo lo demás sobre un administrador sigue siendo tuyo: expulsiones del servidor, restablecimientos de contraseña, cierres de sesión, reportes, edición de su contenido, archivos subidos, emoji, dispositivos, pagos, roles listados y de servicio, e insignias.",
+    "peer_warning": "Una vez degradado a Moderador o Miembro, se le trata como a cualquier moderador o miembro: cualquier administrador puede entonces expulsarlo del servidor, cerrar su sesión o restablecer su contraseña e iniciar sesión como él, lo que muestra sus mensajes privados legibles por el servidor (los mensajes cifrados experimentales se quedan en sus dispositivos). Los mensajes borrados no se pueden restaurar. Activa esto solo si confías en cada administrador con cada uno de los demás. Activarlo pide tu contraseña; desactivarlo surte efecto en la siguiente acción.",
+    "peer_owner_only": "Solo el propietario del servidor puede cambiar esto.",
+    "peer_changed": "Último cambio por {name} el {date}.",
+    "peer_password": "Tu contraseña",
+    "peer_confirm": "Activar",
+    "peer_error": "El ajuste no se cambió. Si lo estabas activando, escribe tu contraseña y confirma de nuevo.",
+    "peer_retry": "Reintentar",
+    "peer_loading": "Cargando este ajuste…",
+    "peer_load_failed": "No se pudo cargar este ajuste.",
+    "peer_saving": "Guardando…",
+    "peer_saved": "Guardado."
   },
   "ttm": {
     "edit_task": "Editar tarea",

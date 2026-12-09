@@ -15,8 +15,29 @@ function rank(role: string | null | undefined): number {
 	}
 }
 
-export function voiceModeratorOutranks(actorRole: string | null | undefined, targetRole: string | null | undefined): boolean {
-	return rank(actorRole) > rank(targetRole);
+/**
+ * The owner's "Admins can act on other admins" switch between two admins (re-exported by
+ * staffPeerActions.ts, which loads the switch). True only when both roles are admin and the
+ * switch is on; the owner acting on an admin is the strict rule, not this. Callers still
+ * exclude acting on oneself.
+ */
+export function peerAdminsAllowed(
+	actorRole: string | null | undefined,
+	targetRole: string | null | undefined,
+	adminsOnAdmins: boolean
+): boolean {
+	return adminsOnAdmins === true
+		&& (actorRole ?? '').toLowerCase() === 'admin'
+		&& (targetRole ?? '').toLowerCase() === 'admin';
+}
+
+/**
+ * `adminsOnAdmins` is the owner's "Admins can act on other admins" switch (staffPeerActions.ts):
+ * pass it only where the server's peer-aware form applies (community voice moderation and
+ * community message deletion). Omitted, the strict rank rule holds.
+ */
+export function voiceModeratorOutranks(actorRole: string | null | undefined, targetRole: string | null | undefined, adminsOnAdmins = false): boolean {
+	return rank(actorRole) > rank(targetRole) || peerAdminsAllowed(actorRole, targetRole, adminsOnAdmins);
 }
 
 /**

@@ -7,6 +7,7 @@
 	import { themeStore } from '$lib/theme/themeStore';
 	import { deletionModeEnabled as deletionModeStore } from '$lib/moderationDeleteMode';
 	import { voiceMemberRole, voiceModeratorOutranks } from '$lib/voiceModerationRank';
+	import { staffPeerActions } from '$lib/staffPeerActions';
 	import MessageItem from './MessageItem.svelte';
 	import MessageListOverlays from './message/MessageListOverlays.svelte';
 	import LorePromoteModal from './lore/LorePromoteModal.svelte';
@@ -1494,10 +1495,12 @@
 	$: canUseDeletionMode = currentUserModeratorTools && !activeChannelIsPrivateConversation;
 	$: if (!canUseDeletionMode && deletionModeEnabled) deletionModeEnabled = false;
 
-	// Someone else's message needs a higher rank than its author's, as the server checks.
+	// Someone else's message needs a higher rank than its author's, as the server checks; with the
+	// owner's "Admins can act on other admins" switch on, an admin also reaches another admin's
+	// message (deletion mode is never offered in a DM or group).
 	// Reactive so the affordances follow role and roster updates.
 	$: canDeleteMessage = (message: Message): boolean =>
-		isOwnMessage(message) || (canUseDeletionMode && voiceModeratorOutranks($currentUser?.highestRole, voiceMemberRole(message.userId, $users, $serverMembers)));
+		isOwnMessage(message) || (canUseDeletionMode && voiceModeratorOutranks($currentUser?.highestRole, voiceMemberRole(message.userId, $users, $serverMembers), $staffPeerActions.adminsOnAdmins));
 
 	function setDeletionModeDeleting(messageId: string, deleting: boolean): void {
 		const next = new Set(deletionModeDeletingIds);

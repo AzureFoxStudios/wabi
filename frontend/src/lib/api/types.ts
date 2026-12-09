@@ -179,7 +179,8 @@ export type AdminPolicyKey =
 	| 'community_node_access'
 	| 'frontend_app_metadata'
 	| 'auth_policy'
-	| 'translator_assist';
+	| 'translator_assist'
+	| 'staff_peer_actions';
 export interface DictionaryEntry {
 	id?: number;
 	term: string;

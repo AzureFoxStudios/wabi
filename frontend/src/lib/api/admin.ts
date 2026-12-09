@@ -27,7 +27,8 @@ export type AdminPolicyKey =
 	| 'community_node_announcements'
 	| 'community_node_access'
 	| 'frontend_app_metadata'
-	| 'translator_assist';
+	| 'translator_assist'
+	| 'staff_peer_actions';
 
 export async function listAdminRelays(token: string | null | undefined): Promise<AdminRelayNode[]> {
 	const res = await fetchWithTimeout(`${getApiBase()}/api/relays/admin`, {
@@ -168,7 +169,7 @@ export async function getAdminPolicy<T>(token: string, key: AdminPolicyKey): Pro
 	}
 }
 
-export async function saveAdminPolicy<T>(token: string, key: AdminPolicyKey, config: T): Promise<T> {
+export async function saveAdminPolicy<T>(token: string, key: AdminPolicyKey, config: T, stepupToken?: string): Promise<T> {
 	const controller = new AbortController();
 	const timeout = setTimeout(() => controller.abort(), 8000);
 	try {
@@ -176,7 +177,8 @@ export async function saveAdminPolicy<T>(token: string, key: AdminPolicyKey, con
 			method: 'POST',
 			headers: {
 				Authorization: `Bearer ${token}`,
-				'Content-Type': 'application/json'
+				'Content-Type': 'application/json',
+				...(stepupToken ? { 'X-Stepup-Token': stepupToken } : {})
 			},
 			credentials: 'include',
 			body: JSON.stringify(config),

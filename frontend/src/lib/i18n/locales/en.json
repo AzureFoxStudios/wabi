@@ -6602,7 +6602,20 @@
     "staff_desc": "Give or take roles for a person in People.",
     "badges_intro": "Badges are marks you can give people in",
     "badges_how": "(open a member, then “Badges”). Owner and staff marks come from the member’s staff role and are set under Branding.",
-    "fixed_badges": "This server ships a fixed badge list, so new badges can’t be created here yet."
+    "fixed_badges": "This server ships a fixed badge list, so new badges can’t be created here yet.",
+    "peer_label": "Admins can act on other admins",
+    "peer_hint": "Off by default. When on, an admin can do these things to another admin: take away their admin role (Moderator or Member only); mute, deafen, kick or move them in voice channels; lift a voice mute or deafen you did not place; close breakout rooms they are in; end their presentation in a community channel; and delete or pin their messages in community channels. It never applies to you, never makes anyone an admin, and never applies in DMs or groups. Everything else on an admin stays yours: bans, password resets, sign-outs, reports, editing their content, uploads, emoji, devices, payments, listed and service roles, and badges.",
+    "peer_warning": "Once demoted to Moderator or Member, they are treated like any moderator or member: any admin can then ban them, sign them out, or reset their password and sign in as them, which shows their server-readable private messages (experimental encrypted messages stay on their devices). Deleted messages cannot be restored. Turn this on only if you trust every admin with every other admin. Turning it on asks for your password; turning it off takes effect on the next action.",
+    "peer_owner_only": "Only the server owner can change this.",
+    "peer_changed": "Last changed by {name} on {date}.",
+    "peer_password": "Your password",
+    "peer_confirm": "Turn on",
+    "peer_error": "The setting was not changed. If you were turning it on, enter your password and confirm again.",
+    "peer_retry": "Retry",
+    "peer_loading": "Loading this setting…",
+    "peer_load_failed": "Could not load this setting.",
+    "peer_saving": "Saving…",
+    "peer_saved": "Saved."
   },
   "ttm": {
     "edit_task": "Edit Task",

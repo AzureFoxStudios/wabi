@@ -53,3 +53,61 @@ describe('member menu follows the rank rule', () => {
 		expect(SURFACED_SOCKET_ERRORS).toContain('delete-emoji-error');
 	});
 });
+
+// The owner's "Admins can act on other admins" switch: an admin may move another admin down
+// to a role below admin, never make an admin, and never ban or unban an admin.
+const peerMenu = (viewer: User, target: User, banned: boolean, adminsOnAdmins?: boolean) =>
+	buildUserMenuItems({
+		contextMenuUser: target,
+		currentUser: viewer,
+		rolePriority: buildRolePriority([]),
+		localNicknamesEnabled: false,
+		hasLocalNickname: false,
+		socket: null,
+		bannedUserIds: banned ? new Set([target.dbUserId as number]) : null,
+		roleDefinitions: null,
+		adminsOnAdmins
+	}).map((item) => item.id);
+
+describe('member menu with the admins-on-admins switch', () => {
+	test('with the switch on, an admin may demote another admin but not ban or unban them', () => {
+		for (const banned of [false, true]) {
+			const ids = peerMenu(user(2, 'admin'), user(3, 'admin'), banned, true);
+			expect(ids).toContain('make-role:mod');
+			expect(ids).toContain('reset-member');
+			expect(ids.some((id) => id.endsWith(':admin'))).toBe(false);
+			expect(ids).not.toContain('ban-user');
+			expect(ids).not.toContain('unban-user');
+		}
+	});
+
+	test('the switch never reaches the owner, oneself, or a moderator acting on anyone above', () => {
+		expect(peerMenu(user(2, 'admin'), user(1, 'owner'), false, true).some((id) => id.startsWith('make-role:') || id === 'reset-member')).toBe(false);
+		expect(peerMenu(user(2, 'admin'), user(2, 'admin'), false, true).some((id) => id.startsWith('make-role:') || id === 'reset-member')).toBe(false);
+		expect(peerMenu(user(5, 'mod'), user(6, 'mod'), false, true).some((id) => id.startsWith('make-role:') || id === 'reset-member')).toBe(false);
+		expect(peerMenu(user(5, 'mod'), user(3, 'admin'), false, true).some((id) => id.startsWith('make-role:') || id === 'reset-member')).toBe(false);
+	});
+
+	test('with the switch off or unknown, the menu is exactly as before', () => {
+		const pairs: Array<[User, User]> = [
+			[user(2, 'admin'), user(3, 'admin')],
+			[user(2, 'admin'), user(4, 'member')],
+			[user(1, 'owner'), user(3, 'admin')],
+			[user(5, 'mod'), user(4, 'member')]
+		];
+		for (const [viewer, target] of pairs) {
+			for (const banned of [false, true]) {
+				const before = menu(viewer, target, banned);
+				expect(peerMenu(viewer, target, banned, false)).toEqual(before);
+				expect(peerMenu(viewer, target, banned, undefined)).toEqual(before);
+			}
+		}
+	});
+
+	test('the owner keeps every action on an admin with the switch on', () => {
+		const ids = peerMenu(user(1, 'owner'), user(3, 'admin'), false, true);
+		expect(ids).toContain('remove-role:admin');
+		expect(ids).toContain('ban-user');
+		expect(peerMenu(user(1, 'owner'), user(3, 'admin'), true, true)).toContain('unban-user');
+	});
+});

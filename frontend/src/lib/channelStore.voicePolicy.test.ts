@@ -94,6 +94,16 @@ test('staff message delete is offered only on authors of strictly lower rank', a
   expect(canStaffDelete('owner', 'user-2')).toBe(true);
 });
 
+test('the owner switch lets an admin reach a different admin, and nothing else', async () => {
+  const { voiceModeratorOutranks } = await import('./voiceModerationRank');
+  expect(voiceModeratorOutranks('admin', 'admin', true)).toBe(true);
+  expect(voiceModeratorOutranks('admin', 'admin', false)).toBe(false);
+  expect(voiceModeratorOutranks('admin', 'owner', true)).toBe(false);
+  expect(voiceModeratorOutranks('mod', 'mod', true)).toBe(false);
+  expect(voiceModeratorOutranks('mod', 'admin', true)).toBe(false);
+  expect(voiceModeratorOutranks('member', 'member', true)).toBe(false);
+});
+
 test('voice relocation and kick refusals are surfaced as toasts', async () => {
   const { SURFACED_SOCKET_ERRORS } = await import('./surfacedSocketErrors');
   for (const evt of ['voice-channel-kick-error', 'move-user-to-voice-channel-error', 'breakout-rooms-error'] as const) {

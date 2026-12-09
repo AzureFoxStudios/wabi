@@ -5,6 +5,7 @@ import { queueConversationPaymentLaunch } from '$lib/payments/paymentLaunch';
 import { getUserIdentityKey } from '$lib/localNicknames';
 import { startCall } from '$lib/calling';
 import { canFriendUser, type FriendshipRelation } from '$lib/friendshipRelation';
+import { peerAdminsAllowed } from '$lib/voiceModerationRank';
 
 const fallbackRolePriority: Record<string, number> = {
 	owner: 100, admin: 90, mod: 70, member: 10, guest: 0
@@ -116,6 +117,11 @@ export interface BuildMenuContext {
 		priority: number;
 		capabilities?: string[];
 	}> | null;
+	/**
+	 * The owner's "Admins can act on other admins" switch (staffPeerActions). When on, an admin
+	 * may move another admin down to a role below admin; bans stay the owner's. Default off.
+	 */
+	adminsOnAdmins?: boolean;
 }
 
 import { selectAssignableRoles } from './roleCatalog';
@@ -205,11 +211,13 @@ export function buildUserMenuItems(ctx: BuildMenuContext): ContextMenuItem[] {
 	const myRole = currentUser?.highestRole;
 	const canManageRoles = myRole === 'owner' || myRole === 'admin';
 
-	// Staff powers need a strictly higher rank: only the owner acts on an admin.
+	// Staff powers need a strictly higher rank: only the owner acts on an admin. With the owner's
+	// switch on, another admin may also change an admin's role (never to admin), but not ban them.
 	const targetIsAdmin = getTargetRoleNames(contextMenuUser).has('admin');
+	const peerDemotion = targetIsAdmin && peerAdminsAllowed(myRole, 'admin', ctx.adminsOnAdmins === true);
 	const canManageContextUserRoles = (): boolean => {
 		if (!contextMenuUser.dbUserId || contextMenuUser.isRegistered === false || isSelf || !canManageRoles) return false;
-		if (myRole !== 'owner' && targetIsAdmin) return false;
+		if (myRole !== 'owner' && targetIsAdmin && !peerDemotion) return false;
 		return contextMenuUser.highestRole !== 'owner';
 	};
 
@@ -287,17 +295,18 @@ export function buildUserMenuItems(ctx: BuildMenuContext): ContextMenuItem[] {
 			});
 		}
 
-		if (offerable.some((role) => targetRoles.has(role.roleName))) {
+		if (peerDemotion || offerable.some((role) => targetRoles.has(role.roleName))) {
 			items.push({ id: 'reset-member', label: 'Reset to Member', icon: 'settings', danger: true, onSelect: () => {} });
 		}
 
 		const isBanned = typeof contextMenuUser.dbUserId === 'number'
 			? ctx.bannedUserIds?.has(contextMenuUser.dbUserId) ?? false
 			: false;
-		if (isBanned) {
-			if (myRole === 'owner' || !targetIsAdmin) items.push({ id: 'unban-user', label: 'Unban', icon: 'settings', onSelect: () => {} });
+		// Banning an admin and lifting an admin's ban stay the owner's, switch or not.
+		if (myRole === 'owner' || !targetIsAdmin) {
+			if (isBanned) items.push({ id: 'unban-user', label: 'Unban', icon: 'settings', onSelect: () => {} });
+			else items.push({ id: 'ban-user', label: 'Ban from server', icon: 'settings', danger: true, onSelect: () => {} });
 		}
-		else items.push({ id: 'ban-user', label: 'Ban from server', icon: 'settings', danger: true, onSelect: () => {} });
 	}
 
 	return items;

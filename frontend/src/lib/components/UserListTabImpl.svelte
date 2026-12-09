@@ -10,6 +10,7 @@
 	import { get, type Readable } from 'svelte/store';
 	import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
 	import { users, serverMembers, currentUser, currentChannel, channels, createDM, joinChannel, socket, roleDefinitions, voiceChannelMembers, typingUsers } from '$lib/socket';
+	import { staffPeerActions } from '$lib/staffPeerActions';
 	import { attachUserBanListeners, bannedUserIds } from '$lib/presenceStore';
 	import { showToast } from '$lib/toast';
 	import { layoutStore } from '$lib/layoutStore';
@@ -560,7 +561,8 @@
 		hasLocalNickname: Boolean(contextMenuUser && getLocalNickname(contextMenuUser)),
 		socket: $socket,
 		bannedUserIds: $bannedUserIds,
-		roleDefinitions: $roleDefinitions
+		roleDefinitions: $roleDefinitions,
+		adminsOnAdmins: $staffPeerActions.adminsOnAdmins
 	} satisfies BuildMenuContext);
 	$: userMenuItems = rawMenuItems.map((item): MenuEntry => {
 		const handlers: Record<string, () => void> = {

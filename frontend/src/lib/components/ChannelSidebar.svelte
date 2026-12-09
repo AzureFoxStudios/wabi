@@ -41,6 +41,7 @@
 	import { sharedChannelsOnly } from '$lib/channelReorder';
 	import { showToast } from '$lib/toast';
 	import { voiceMemberRole, voiceModeratorOutranks } from '$lib/voiceModerationRank';
+	import { staffPeerActions } from '$lib/staffPeerActions';
 	import { mobileTabQueue } from '$lib/mobileTabQueue';
 	import {
 		activeVoiceChannel as callActiveVoiceChannel,
@@ -472,7 +473,8 @@
 	}
 	function handleCloseBreakoutRooms(ch: Channel) { closeBreakoutRooms(ch.id); }
 	// Moving or kicking someone else needs a higher rank than theirs, as the server checks.
-	function outranksVoiceMember(uid: string) { return canModerateVoiceMembers && voiceModeratorOutranks($currentUser?.highestRole, voiceMemberRole(uid, $users, $serverMembers)); }
+	// With the owner's "Admins can act on other admins" switch on, an admin also reaches another admin.
+	function outranksVoiceMember(uid: string) { return canModerateVoiceMembers && voiceModeratorOutranks($currentUser?.highestRole, voiceMemberRole(uid, $users, $serverMembers), $staffPeerActions.adminsOnAdmins); }
 	function canDragVoiceMember(uid: string) { return !!$currentUser && (uid === $currentUser.id || ($currentUser.dbUserId && uid === `user-${$currentUser.dbUserId}`) || outranksVoiceMember(uid)); }
 	function canKickVoiceMember(uid: string) { return !!$currentUser && uid !== $currentUser.id && !($currentUser.dbUserId && uid === `user-${$currentUser.dbUserId}`) && outranksVoiceMember(uid); }
 	function handleKickVoiceMember(chId: string, uid: string) { if (!canKickVoiceMember(uid)) return; kickVoiceMember(chId, uid); }

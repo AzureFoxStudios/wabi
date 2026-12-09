@@ -40,6 +40,7 @@
 	import { memberSince, noteProblemCopy, presenceLabelKey, presenceOf, stampInitial, type NoteProblemKind } from './userPopoutModel';
 	import RoleBadge from '$lib/components/RoleBadge.svelte';
 	import { requestLiveRoleChange, selectAssignableRoles } from './userListHelpers';
+	import { staffPeerActions, peerAdminsAllowed } from '$lib/staffPeerActions';
 	import { attachUserBanListeners, bannedUserIds } from '$lib/presenceStore';
 	import { mediaUrl } from '$lib/mediaUrl';
 	import { resolveDmEntry } from '$lib/dmEntry';
@@ -496,10 +497,16 @@
 		if (isOwnProfile) return false;
 		if ((self.highestRole !== 'owner' && self.highestRole !== 'admin')) return false;
 		if (user.highestRole === 'owner') return false;
-		// Staff powers need a strictly higher rank: only the owner acts on an admin.
-		if (self.highestRole !== 'owner' && (user.highestRole === 'admin' || (user.roles || []).includes('admin'))) return false;
+		// Staff powers need a strictly higher rank: only the owner acts on an admin. With the
+		// owner's "Admins can act on other admins" switch on, another admin may change an admin's
+		// role (never to admin; the options below leave Admin out), but not ban them.
+		if (self.highestRole !== 'owner' && (user.highestRole === 'admin' || (user.roles || []).includes('admin'))) {
+			return peerAdminsAllowed(self.highestRole, 'admin', $staffPeerActions.adminsOnAdmins);
+		}
 		return true;
 	})();
+	// Banning an admin and lifting an admin's ban stay the owner's, switch or not.
+	$: canBanTarget = canManageRoles && ($currentUser?.highestRole === 'owner' || !(user?.highestRole === 'admin' || (user?.roles || []).includes('admin')));
 
 	// Live role list for the moderation buttons: lore roles from the catalog
 	// plus mod. Kept compact — the member list shows the full set.
@@ -531,7 +538,7 @@
 	}
 
 	async function handleBanUser() {
-		if (!user?.dbUserId || !canManageRoles || !browser) return;
+		if (!user?.dbUserId || !canBanTarget || !browser) return;
 		const handle = user.handle || user.username;
 		const confirmed = await confirmAction({
 			title: $_('upop.ban_title', { values: { handle } }),
@@ -553,7 +560,7 @@
 	}
 
 	async function handleUnbanUser() {
-		if (!user?.dbUserId || !canManageRoles) return;
+		if (!user?.dbUserId || !canBanTarget) return;
 		banActionStatus = $_('upop.unbanning');
 		try {
 			const { unbanUser } = await import('$lib/presenceStore');
@@ -699,6 +706,7 @@
 				{localNickname}
 				localNicknamesEnabled={$displayEnhancementSettingsStore.localNicknamesEnabled}
 				canManageRoles={canManageRoles}
+				canBanUser={canBanTarget}
 				targetRole={user?.highestRole || 'member'}
 				roles={popoutRoles}
 				hiddenRoleCount={hiddenRoleCount}

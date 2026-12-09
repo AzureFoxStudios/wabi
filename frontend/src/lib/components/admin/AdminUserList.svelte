@@ -8,13 +8,13 @@
 
 	type ManagedUserRole = 'member' | 'mod' | 'admin';
 
-	let { sortedUsers, searchQuery, canManageRoles, canManageTargetUser, canResetTargetPassword = canManageTargetUser, getRoleLabel,
+	let { sortedUsers, searchQuery, canManageRoles, canManageTargetUser, canChangeTargetRole = canManageTargetUser, canResetTargetPassword = canManageTargetUser, getRoleLabel,
 		getManagedUserRole, manageableUserRoleOptions, isUserPaymentBlocked, paymentBlockBusyUserId, paymentControlsReady = false,
 		onSearchInput, onMessage, onUserRoleChange, onTogglePaymentBlock, onResetPassword, roleBusyUserIds = [], messagePendingUserId = null,
 		badgeCatalog = [], onAssignBadge = null, onRemoveBadge = null,
 		badgeMutationState = { pending: null, error: '', status: '' }, badgeControlsOnline = false }: {
 		sortedUsers: User[]; searchQuery: string; canManageRoles: boolean;
-		canManageTargetUser: (user: User) => boolean; canResetTargetPassword?: (user: User) => boolean; getRoleLabel: (roleName?: string) => string;
+		canManageTargetUser: (user: User) => boolean; canChangeTargetRole?: (user: User) => boolean; canResetTargetPassword?: (user: User) => boolean; getRoleLabel: (roleName?: string) => string;
 		getManagedUserRole: (user: User) => ManagedUserRole; manageableUserRoleOptions: ManagedUserRole[];
 		isUserPaymentBlocked: (user: User) => boolean; paymentBlockBusyUserId: number | null;
 		paymentControlsReady?: boolean;
@@ -94,7 +94,7 @@
 							<select
 								class="admin-select admin-user-role-select"
 								value={user.highestRole === 'owner' ? 'owner' : user.isRegistered === false ? 'guest' : getManagedUserRole(user)}
-								disabled={!canManageTargetUser(user) || roleBusyUserIds.includes(user.dbUserId ?? 0)}
+								disabled={!canChangeTargetRole(user) || roleBusyUserIds.includes(user.dbUserId ?? 0)}
 								aria-label={$_('aul.role_for', { values: { username: user.username } })}
 								onchange={(event) => {
 									const select = event.currentTarget;

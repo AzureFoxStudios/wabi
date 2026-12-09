@@ -5,6 +5,7 @@
 	import { channels } from '$lib/socket';
 	import { normalizeListedRoles, refreshRoleHolders } from '$lib/serverRoles';
 	import { channelAccessPolicyVersion } from '$lib/channelAccessPolicyVersion';
+	import StaffPeerActionsRow from './StaffPeerActionsRow.svelte';
 
 	type CommunityRole = { id: string; name: string; description: string; selfAssignable: boolean };
 	/** The fixed staff ranks, shown at the top of the one list (read-only here). */
@@ -108,6 +109,7 @@
 			{#each staffRanks as rank (rank)}
 				<div class="role-row role-row--fixed"><strong>{rank}</strong><span>{$_('community_roles.staff_rank_note')}</span></div>
 			{/each}
+			<StaffPeerActionsRow />
 			{#each roles as role (role.id)}
 				<div class="role-row">
 					<label>{$_('community_roles.role_name')}<input maxlength="40" value={role.name} oninput={event => updateRole(role.id, 'name', event.currentTarget.value)} placeholder={$_('community_roles.role_name_ph')} /></label>

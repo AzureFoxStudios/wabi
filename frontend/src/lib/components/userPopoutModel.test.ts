@@ -152,6 +152,20 @@ describe('profile ⋯ menu (§8.9)', () => {
 		expect(other.filter((entry) => entry.icon === 'shield').map((entry) => entry.id)).toEqual(['ban']);
 	});
 
+	test('a peer role change shows the role rows but no ban or unban row', () => {
+		// An admin on another admin with the owner's switch on: role rows only; bans stay the owner's.
+		for (const isBanned of [false, true]) {
+			const peer = ids({ canManageRoles: true, canBan: false, isBanned, targetRole: 'admin', roles: [{ roleName: 'mod', displayName: 'Moderator' }] });
+			expect(peer).toContain('role-member');
+			expect(peer).toContain('role-mod');
+			expect(peer).not.toContain('ban');
+			expect(peer).not.toContain('unban');
+		}
+		const impl = readFileSync(new URL('./UserPopoutImpl.svelte', import.meta.url), 'utf8');
+		expect(impl).toContain('canBanUser={canBanTarget}');
+		expect(impl).toContain("if (!user?.dbUserId || !canBanTarget || !browser) return;");
+	});
+
 	test('every row label is sentence case', () => {
 		const rows = buildProfileMenu(input({ canManageRoles: true, friendState: 'friend', localNickname: 'x' }));
 		for (const entry of rows) {
