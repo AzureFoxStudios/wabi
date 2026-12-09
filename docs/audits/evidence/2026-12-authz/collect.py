@@ -14,6 +14,11 @@ a {"type": "started", "agentId", "label"} line, then a {"type": "result",
     verify:<group>           verdicts on a group of leads (no '#')
     sweep:<lens>:r<round>    findings from one whole-server sweep
     triage:sweeps            which sweep findings repeat earlier ones or are fixed
+    notes:<n>                decisions on a slice of the hardening and design notes
+    rows:uncertain           resolution of the rows first judged UNCERTAIN
+    review:<unit>            problems an independent reader found in the fix commits
+    rverify:<unit>#<n>       second reader's verdict on one such problem
+    repair:<task>            the repair of confirmed problems
 
 Finding ids are "<unit>#<n>" in the order the finder returned them.
 
@@ -89,6 +94,12 @@ examined = {}
 
 def verdict(f):
     fid = f['id']
+    nd = note_decisions.get(fid)
+    if nd and not results.get(f'verify:{fid}'):
+        f['note_decision'] = nd
+        return {'fixed': 'already-fixed', 'escalate': 'escalated-unverified'}.get(nd['decision'], nd['decision']), f['severity']
+    if nd:
+        f['note_decision'] = nd
     t = triage.get(fid)
     if t and t['decision'] != 'new':
         f['triage'] = t
@@ -164,6 +175,11 @@ for lens in sorted({l.split(':')[1] for l in results if l.startswith('sweep:')})
 
 lead_by_id = {l['id']: l for l in leads}
 triage = {t['id']: t for t in (results.get('triage:sweeps') or {}).get('items', [])}
+note_decisions = {}
+for label, res in results.items():
+    if label.startswith('notes:'):
+        for item in res.get('items', []):
+            note_decisions[item['id']] = item
 for f in findings:
     f['status'], f['final_severity'] = verdict(f)
 
@@ -171,6 +187,20 @@ leads.sort(key=lambda l: l['id'])
 (out_dir / 'rows.json').write_text(scrub(json.dumps(rows, indent=1, sort_keys=True)))
 (out_dir / 'findings.json').write_text(scrub(json.dumps(findings, indent=1)))
 (out_dir / 'leads.json').write_text(scrub(json.dumps({'leads': leads, 'extra': lead_extra}, indent=1, sort_keys=True)))
+if results.get('rows:uncertain'):
+    (out_dir / 'uncertain.json').write_text(scrub(json.dumps(results['rows:uncertain'], indent=1, sort_keys=True)))
+review = []
+for label in sorted(results):
+    if label.startswith('review:'):
+        unit = label.split(':', 1)[1]
+        for i, f in enumerate(results[label]['findings'], 1):
+            fid = f'{unit}#{i}'
+            review.append(dict(f, id=fid, unit=unit, verify=results.get(f'rverify:{fid}')))
+repairs = {label.split(':', 1)[1]: results[label] for label in sorted(results) if label.startswith('repair:')}
+if review:
+    (out_dir / 'review.json').write_text(scrub(json.dumps({'problems': review, 'repairs': repairs}, indent=1, sort_keys=True)))
+    rc = collections.Counter((p['verify'] or {}).get('verdict', 'unverified') for p in review)
+    print(f"fix review: {len(review)} problems {dict(rc)}; {len(repairs)} repair tasks done")
 if examined:
     (out_dir / 'examined.json').write_text(scrub(json.dumps(examined, indent=1, sort_keys=True)))
 
