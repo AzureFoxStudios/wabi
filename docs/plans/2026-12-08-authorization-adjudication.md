@@ -140,7 +140,13 @@ The map and the plan are in `results/rank-map.json` and `results/round5-plan.jso
 - Narrowed: pinning. The rank comparison is added for community channels only. Pinning inside a DM or group, which today only a participant who is an admin can do, is left as it is until the owner decides whether every participant or nobody may pin there.
 - Narrowed: closing an SFU media room becomes owner-only. The plan also refused it to the owner for a DM or group call; the owner keeps that power until the question of the owner's reach into private conversations is decided.
 
-Not settled by this, still listed as questions: what guests may do, what bots may do in DMs and groups, what admins may see of private conversations, who may issue helper-node and bot credentials, the Lore defaults, the anonymous routes, and whether a lower rank may undo a decision a higher rank took about a member below both.
+Three points the first message left open were answered by the owner later the same day:
+
+- Equal rank. Communities build their own structures, so acting on an equal (an admin on an admin) should be an ability the owner grants when a role is set up, not something fixed either way. The default stays "strictly lower only", which is what the round builds, in one helper. An owner-granted opt-in is being designed in a read-only round and is built only after the owner confirms its shape.
+- Undoing. A lower rank may lift a restriction a higher rank placed on an account below both of them, for example a moderator who hears an appeal. There is no comparison with whoever placed it; the actor only has to outrank the restricted account. A server that wants more can add approvals later (an idea, not built); otherwise people talk it through or place the restriction again.
+- Hosting powers. Issuing helper-node credentials and similar set-up work stays with the owner and admins, so a group can share it. No change.
+
+Not settled, still listed as questions: what guests may do, what bots may do in DMs and groups, what admins may see of private conversations, the Lore defaults and the anonymous routes.
 
 Ideas the owner raised, recorded and not built: an optional mode, off by default, in which admins can vote to replace an owner (off by default because a corrupt set of admins could abuse it); the owner's options to move the hosting or stop hosting; a full teardown was judged overreach toward the people running anchors.
 
