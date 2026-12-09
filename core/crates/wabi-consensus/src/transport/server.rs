@@ -4,6 +4,7 @@ use super::{
 };
 use crate::ConsensusTypes;
 use std::{
+    collections::VecDeque,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -134,11 +135,21 @@ async fn serve_inner(
     }
     // Unauthenticated connections hold a handshake slot only until the
     // handshake completes or its short deadline passes; the RPC slots are
-    // taken only by authenticated peers.
+    // taken only by authenticated peers. When the handshake pool is full, a
+    // new connection evicts the oldest pending handshake instead of being
+    // dropped, so idle sockets cannot keep a newly arriving peer out: to
+    // displace it an attacker must open a whole pool of newer connections
+    // before that peer finishes its hello and Noise exchange. This raises the
+    // cost of starving peers; it does not make it impossible for a flood fast
+    // enough to beat a peer's handshake round trips.
     let handshakes = Arc::new(Semaphore::new(config.limits.inbound_connections * 2));
     let permits = Arc::new(Semaphore::new(config.limits.inbound_connections));
     let handshake_deadline = config.limits.rpc_deadline.min(HANDSHAKE_DEADLINE);
-    let mut tasks: JoinSet<Result<()>> = JoinSet::new();
+    // Oldest first. A closed sender means that handshake already ended.
+    let mut pending: VecDeque<oneshot::Sender<()>> = VecDeque::new();
+    // `None` is a connection evicted before authentication, already counted
+    // as a budget drop.
+    let mut tasks: JoinSet<Option<Result<()>>> = JoinSet::new();
     let mut report = ServerReport::default();
     let mut failure = None;
     loop {
@@ -147,10 +158,10 @@ async fn serve_inner(
             _ = &mut stop => break,
             completed = tasks.join_next(), if !tasks.is_empty() => {
                 match completed {
-                    Some(Ok(Ok(()))) => report.authenticated_rpcs += 1,
-                    Some(Ok(Err(_))) => report.refused_connections += 1,
+                    Some(Ok(Some(Ok(())))) => report.authenticated_rpcs += 1,
+                    Some(Ok(Some(Err(_)))) => report.refused_connections += 1,
                     Some(Err(_)) => report.aborted_connections += 1,
-                    None => (),
+                    Some(Ok(None)) | None => (),
                 }
             }
             accepted = listener.accept() => {
@@ -165,11 +176,36 @@ async fn serve_inner(
                     }
                     Err(_) => { failure = Some(Error::Io); break; }
                 };
-                let Ok(handshake) = handshakes.clone().try_acquire_owned() else {
-                    report.budget_drops += 1;
-                    drop(stream);
-                    continue;
+                pending.retain(|evict| !evict.is_closed());
+                let handshake = match handshakes.clone().try_acquire_owned() {
+                    Ok(handshake) => handshake,
+                    Err(_) => {
+                        let mut evicted = false;
+                        while let Some(evict) = pending.pop_front() {
+                            if evict.send(()).is_ok() {
+                                evicted = true;
+                                break;
+                            }
+                        }
+                        let freed = if evicted {
+                            report.budget_drops += 1;
+                            tokio::time::timeout(ACCEPT_RETRY_DELAY, handshakes.clone().acquire_owned())
+                                .await
+                                .ok()
+                                .and_then(|permit| permit.ok())
+                        } else {
+                            None
+                        };
+                        let Some(handshake) = freed else {
+                            report.budget_drops += 1;
+                            drop(stream);
+                            continue;
+                        };
+                        handshake
+                    }
                 };
+                let (evict, evicted) = oneshot::channel();
+                pending.push_back(evict);
                 let config = config.clone();
                 let raft = raft.clone();
                 let material = material.clone();
@@ -178,13 +214,19 @@ async fn serve_inner(
                     let started = Instant::now();
                     let (source, mut channel) = {
                         let _handshake = handshake;
-                        stream.set_nodelay(true).map_err(|_| Error::Io)?;
-                        tokio::time::timeout(handshake_deadline, config.accept(stream))
-                            .await
-                            .map_err(|_| Error::Deadline)??
+                        if stream.set_nodelay(true).is_err() { return Some(Err(Error::Io)); }
+                        tokio::select! {
+                            biased;
+                            _ = evicted => return None,
+                            accepted = tokio::time::timeout(handshake_deadline, config.accept(stream)) => match accepted {
+                                Ok(Ok(accepted)) => accepted,
+                                Ok(Err(error)) => return Some(Err(error)),
+                                Err(_) => return Some(Err(Error::Deadline)),
+                            },
+                        }
                     };
                     let remaining = config.limits.rpc_deadline.saturating_sub(started.elapsed());
-                    tokio::time::timeout(remaining, async {
+                    Some(tokio::time::timeout(remaining, async {
                         let _permit = permits.acquire_owned().await.map_err(|_| Error::Budget)?;
                         let bytes = channel.receive().await?;
                         let request: Request = serde_json::from_slice(&bytes).map_err(|_| Error::Protocol)?;
@@ -206,7 +248,7 @@ async fn serve_inner(
                         if started.elapsed() >= config.limits.rpc_deadline { return Err(Error::Deadline); }
                         channel.send(&response).await?;
                         Ok(())
-                    }).await.map_err(|_| Error::Deadline)?
+                    }).await.map_err(|_| Error::Deadline).and_then(|served| served))
                 });
             }
         }
@@ -218,8 +260,9 @@ async fn serve_inner(
     tasks.abort_all();
     while let Some(completed) = tasks.join_next().await {
         match completed {
-            Ok(Ok(())) => report.authenticated_rpcs += 1,
-            Ok(Err(_)) => report.refused_connections += 1,
+            Ok(Some(Ok(()))) => report.authenticated_rpcs += 1,
+            Ok(Some(Err(_))) => report.refused_connections += 1,
+            Ok(None) => (),
             Err(_) => report.aborted_connections += 1,
         }
     }

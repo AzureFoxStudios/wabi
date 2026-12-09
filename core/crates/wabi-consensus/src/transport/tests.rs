@@ -640,6 +640,7 @@ async fn actual_handler_caps_stalled_connections_and_shutdown_drains_owned_tasks
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn actual_handler_unauthenticated_idle_sockets_do_not_starve_enrolled_peer() {
+    use openraft::Vote;
     let server = HandlerFixture::start(Duration::from_secs(3), 2).await;
     // As many idle unauthenticated sockets as there are RPC slots.
     let mut idle = Vec::new();
@@ -651,13 +652,88 @@ async fn actual_handler_unauthenticated_idle_sockets_do_not_starve_enrolled_peer
         );
     }
     tokio::time::sleep(Duration::from_millis(50)).await;
-    // An enrolled peer still completes its handshake within one second.
-    let peer = server.connect(0).await;
+    // The enrolled peer is authenticated and served well before the idle
+    // sockets' 500 ms handshake deadline frees anything they hold.
+    let started = std::time::Instant::now();
+    let mut peer = server.connect(0).await;
+    let request = rpc::Request::Vote(openraft::raft::VoteRequest {
+        vote: Vote::new(7, 1),
+        last_log_id: None,
+    });
+    peer.send(&serde_json::to_vec(&request).unwrap())
+        .await
+        .unwrap();
+    let bytes = tokio::time::timeout(Duration::from_millis(350), peer.receive())
+        .await
+        .expect("enrolled peer RPC waited on idle unauthenticated sockets")
+        .unwrap();
+    assert!(started.elapsed() < Duration::from_millis(350));
+    assert!(matches!(
+        serde_json::from_slice::<rpc::RemoteResponse>(&bytes).unwrap(),
+        rpc::RemoteResponse::Vote(_)
+    ));
+    assert!(tokio::time::timeout(Duration::from_secs(1), peer.receive())
+        .await
+        .unwrap()
+        .is_err());
     drop(peer);
     drop(idle);
     let report = server.finish().await;
     assert_eq!(report.budget_drops, 0);
-    assert_eq!(report.authenticated_rpcs, 0);
+    assert_eq!(report.authenticated_rpcs, 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn actual_handler_full_handshake_pool_of_idle_sockets_does_not_starve_enrolled_peer() {
+    use openraft::Vote;
+    let server = HandlerFixture::start(Duration::from_secs(3), 2).await;
+    let address = server.address;
+    // Keep more idle sockets open than the whole handshake pool (2 * inbound)
+    // and keep renewing them, as an attacker would.
+    let flood = tokio::spawn(async move {
+        let mut idle = std::collections::VecDeque::new();
+        loop {
+            while idle.len() < 2 * 2 + 4 {
+                if let Ok(stream) = tokio::net::TcpStream::connect(address).await {
+                    idle.push_back(stream);
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            idle.drain(..2);
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    // The enrolled peer still completes its handshake and is served.
+    let stream = tokio::net::TcpStream::connect(address).await.unwrap();
+    let mut peer = tokio::time::timeout(Duration::from_secs(2), server.clients[0].connect(stream, 2))
+        .await
+        .expect("enrolled peer handshake starved by unauthenticated sockets")
+        .expect("enrolled peer dropped at accept by unauthenticated sockets");
+    let request = rpc::Request::Vote(openraft::raft::VoteRequest {
+        vote: Vote::new(7, 1),
+        last_log_id: None,
+    });
+    peer.send(&serde_json::to_vec(&request).unwrap())
+        .await
+        .unwrap();
+    let bytes = tokio::time::timeout(Duration::from_secs(1), peer.receive())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        serde_json::from_slice::<rpc::RemoteResponse>(&bytes).unwrap(),
+        rpc::RemoteResponse::Vote(_)
+    ));
+    assert!(tokio::time::timeout(Duration::from_secs(1), peer.receive())
+        .await
+        .unwrap()
+        .is_err());
+    drop(peer);
+    flood.abort();
+    let _ = flood.await;
+    let report = server.finish().await;
+    assert!(report.budget_drops >= 1);
+    assert_eq!(report.authenticated_rpcs, 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
