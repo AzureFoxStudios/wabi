@@ -77,6 +77,8 @@ pub struct LivekitTokenRequest {
     pub channel_id: String,
     #[serde(default)]
     pub socket_id: String,
+    /// Ignored: the token's name is always the caller's own account name.
+    /// Kept so that older clients that still send it deserialize.
     #[serde(default)]
     pub display_name: Option<String>,
 }
@@ -500,15 +502,9 @@ async fn create_livekit_token(
     } else {
         serde_json::json!(["microphone", "camera", "screen_share", "screen_share_audio"])
     };
-    let display_name = req
-        .display_name
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .unwrap_or(auth.username.as_str())
-        .chars()
-        .take(128)
-        .collect::<String>();
+    // Other callers see this name on the participant's tiles, so it is always
+    // the caller's own account name; `req.display_name` is ignored.
+    let display_name = auth.username.chars().take(128).collect::<String>();
     let identity = livekit_device_identity(auth.user_id, &req.socket_id);
     let stable_user_id = format!("user-{}", auth.user_id);
 

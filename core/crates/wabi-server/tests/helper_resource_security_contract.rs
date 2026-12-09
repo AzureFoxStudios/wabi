@@ -712,6 +712,93 @@ async fn delayed_media_credentials_recheck_revocation_and_moderation() {
 }
 
 #[tokio::test]
+#[cfg(feature = "experimental-livekit-broker")]
+async fn livekit_token_name_is_the_callers_username_not_the_body() {
+    use wabi_server::jobs::JobKind;
+    for body_name in [Some("owner"), None] {
+        let dir = tempfile::tempdir().unwrap();
+        let state = server(dir.path()).await;
+        let user = state
+            .wdb
+            .create_user("caller", None, "registered-test-hash")
+            .await
+            .unwrap();
+        let channel = state
+            .wdb
+            .create_channel("voice", ChannelKind::Voice, user, false)
+            .await
+            .unwrap();
+        state
+            .wdb
+            .add_channel_member(&channel, user, MemberRole::Member)
+            .await
+            .unwrap();
+        let app = create_api_router(state.clone())
+            .with_state(state.clone())
+            .layer(wabi_server::socketio::create_socket_layer(state.clone()));
+        let node_id = advertised_livekit_node(&state, &app).await;
+        let room = state
+            .media_registry
+            .create_room(channel.clone(), 10)
+            .await
+            .unwrap();
+        state
+            .media_registry
+            .assign_room(&room.room_id, &node_id, Some("wss://media.example".into()))
+            .await
+            .unwrap();
+        state
+            .media_registry
+            .mark_active(&room.room_id, &node_id, "wss://media.example".into())
+            .await
+            .unwrap();
+        let access = token(&state, user, "access", false);
+        let mut client = SocketClient::connect(&app, &access).await;
+        client
+            .emit("voice-channel-join", json!({"channelId": channel}))
+            .await;
+        client.event("voice-channel-admitted").await;
+        let mut body = json!({"channelId": channel, "socketId": client.socket_id.clone()});
+        if let Some(name) = body_name {
+            body["displayName"] = json!(name);
+        }
+        let pending = tokio::spawn(async move {
+            request(&app, "POST", "/media/livekit/token", Some(&access), body).await
+        });
+        let job = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                if let Some(job) = state
+                    .job_queue
+                    .list_jobs(None)
+                    .await
+                    .into_iter()
+                    .find(|job| {
+                        job.kind == JobKind::MediaRelay && job.payload["operation"] == "mint_token"
+                    })
+                {
+                    break job;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        // The name other callers see comes from the caller's own account,
+        // never from the request body.
+        assert_eq!(
+            job.payload["displayName"],
+            format!("user-{user}"),
+            "body displayName={body_name:?}"
+        );
+        assert!(job.payload["identity"]
+            .as_str()
+            .unwrap()
+            .starts_with(&format!("user:{user}:device:")));
+        pending.abort();
+    }
+}
+
+#[tokio::test]
 async fn job_submission_rejects_a_token_revoked_while_its_body_is_pending() {
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
