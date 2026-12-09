@@ -884,6 +884,36 @@ async fn admins_end_only_presentations_of_lower_rank() {
     assert_eq!(status, StatusCode::OK, "{value}");
     assert_eq!(value["ended"], true, "{value}");
 
+    // A member's session handed off to the owner or a peer admin: an admin may
+    // not end the live presenting of an account it does not outrank.
+    let handed = present_in(&state, &app, member, &channel).await;
+    for target in [owner, admin_b] {
+        let key = format!("session:{handed}");
+        let before = state.wdb.workspace_get(&key).unwrap().unwrap();
+        let (status, value) = request(
+            &app,
+            Method::POST,
+            &format!("/workspace/presentations/{handed}"),
+            &jwt(&state, before.value["controller"].as_u64().unwrap()),
+            json!({"action":"handoff","targetUserId":target,
+                   "generation":before.value["controllerGeneration"],
+                   "sequence":before.value["sequence"]}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{value}");
+        let (status, value, unchanged) = end_presentation(&state, &app, admin_a, &handed).await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "an admin ended a presentation {target} is giving: {value}"
+        );
+        assert!(unchanged, "a refused end must not rewrite the session");
+    }
+    // The session's creator can still end it.
+    let (status, value, _) = end_presentation(&state, &app, member, &handed).await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    assert_eq!(value["ended"], true, "{value}");
+
     // Server rank gives no power inside a group conversation, even over a
     // member. Such a session cannot be started there today, so a stored one
     // is rebound to stand in for an older record.

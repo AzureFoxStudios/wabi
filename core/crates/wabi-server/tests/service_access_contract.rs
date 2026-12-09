@@ -783,15 +783,23 @@ async fn service_roles_of_the_owner_and_peer_admins_need_the_owner() {
     // A lower rank, itself, and lower built-in roles stay in the admin's reach.
     let mut data = data;
     data["access"]["roles"][6]["members"] = json!([a, member]);
+    let (status, data) = save(&app, &a_token, &data).await;
+    assert_eq!(status, StatusCode::OK, "{data}");
+    let mut widened = data.clone();
+    widened["access"]["roles"][6]["services"] = json!(["printer", "minecraft"]);
+    refused(
+        widened,
+        "a non-owner admin adds a service admins lack to a role it holds",
+    )
+    .await;
+    let mut data = data;
+    data["access"]["roles"][6]["members"] = json!([member]);
     let (status, mut data) = save(&app, &a_token, &data).await;
     assert_eq!(status, StatusCode::OK, "{data}");
     data["access"]["roles"][6]["services"] = json!(["printer", "minecraft"]);
     let (status, mut data) = save(&app, &a_token, &data).await;
     assert_eq!(status, StatusCode::OK, "{data}");
     data["access"]["roles"][6]["services"] = json!(["printer"]);
-    let (status, mut data) = save(&app, &a_token, &data).await;
-    assert_eq!(status, StatusCode::OK, "{data}");
-    data["access"]["roles"][6]["members"] = json!([member]);
     let (status, mut data) = save(&app, &a_token, &data).await;
     assert_eq!(status, StatusCode::OK, "{data}");
     data["access"]["roles"][5]["services"] = json!(["minecraft"]);
@@ -815,4 +823,90 @@ async fn service_roles_of_the_owner_and_peer_admins_need_the_owner() {
     data["access"]["roles"][1]["services"] = json!(["minecraft"]);
     let (status, _) = save(&app, &owner_token, &data).await;
     assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_non_owner_admin_cannot_widen_its_own_or_a_peers_service_role() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (owner, _member, _) = seed(&state).await;
+    let app = router(&state);
+    register(dir.path(), "127.0.0.1:9100".parse().unwrap(), true);
+    let mut ids = vec![];
+    for name in ["admin-a", "admin-b"] {
+        let uid = state
+            .wdb
+            .create_user(name, None, "registered-test-hash")
+            .await
+            .unwrap();
+        state.wdb.ingest_event("rbac", "assign_role", &json!({"userId":uid,"workspaceId":"default-workspace","role":"Admin","assignedBy":owner})).await.unwrap();
+        ids.push(uid);
+    }
+    let (a, b) = (ids[0], ids[1]);
+    let (owner_token, a_token) = (token(&state, owner), token(&state, a));
+    let reaches = |token: String, id: &'static str| {
+        let app = app.clone();
+        async move {
+            let (_, visible) = request(&app, Method::GET, "/services", Some(&token), Value::Null).await;
+            visible["services"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s["id"] == id)
+        }
+    };
+    // The owner withholds the printer from admins, gives peer admin B a
+    // Minecraft role and gives A alone a Minecraft role.
+    let mut data = catalog(&app, &owner_token).await;
+    data["access"]["roles"][1]["services"] = json!([]);
+    custom(&mut data, b);
+    data["access"]["roles"][6]["services"] = json!(["minecraft"]);
+    data["access"]["roles"].as_array_mut().unwrap().push(
+        json!({"id":uuid::Uuid::new_v4().to_string(),"name":"Solo","members":[a],"services":["minecraft"]}),
+    );
+    let (status, data) = save(&app, &owner_token, &data).await;
+    assert_eq!(status, StatusCode::OK, "{data}");
+    let refused = |data: Value, why: &'static str| {
+        let app = app.clone();
+        let a_token = a_token.clone();
+        async move {
+            let (status, body) = save(&app, &a_token, &data).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{why}: {body}");
+            let after = catalog(&app, &a_token).await;
+            assert_eq!(
+                after["access"]["revision"], data["access"]["revision"],
+                "{why}: a refused save must not write"
+            );
+        }
+    };
+    // Case 1: A creates a role holding only itself with the withheld service.
+    let mut mine = data.clone();
+    mine["access"]["roles"].as_array_mut().unwrap().push(
+        json!({"id":uuid::Uuid::new_v4().to_string(),"name":"Mine","members":[a],"services":["printer"]}),
+    );
+    refused(mine, "a non-owner admin grants itself a service withheld from admins").await;
+    // Nor joins a role that reaches it.
+    let mut joined = data.clone();
+    joined["access"]["roles"][6]["members"] = json!([b, a]);
+    refused(joined, "a non-owner admin joins a peer's role").await;
+    // Nor adds it to a role it already holds.
+    let mut widened = data.clone();
+    widened["access"]["roles"][7]["services"] = json!(["minecraft", "printer"]);
+    refused(widened, "a non-owner admin widens a role it holds").await;
+    assert!(!reaches(a_token.clone(), "printer").await);
+    // Case 2: A changes the services of a role peer admin B holds.
+    let mut peer = data.clone();
+    peer["access"]["roles"][6]["services"] = json!(["printer"]);
+    refused(peer, "a non-owner admin changes what a peer admin reaches").await;
+    assert!(reaches(token(&state, b), "minecraft").await);
+    assert!(!reaches(token(&state, b), "printer").await);
+    // A may still narrow its own role and leave it.
+    let mut data = data;
+    data["access"]["roles"][7]["services"] = json!([]);
+    let (status, mut data) = save(&app, &a_token, &data).await;
+    assert_eq!(status, StatusCode::OK, "{data}");
+    data["access"]["roles"][7]["members"] = json!([]);
+    let (status, data) = save(&app, &a_token, &data).await;
+    assert_eq!(status, StatusCode::OK, "{data}");
+    assert!(!reaches(a_token.clone(), "minecraft").await);
 }

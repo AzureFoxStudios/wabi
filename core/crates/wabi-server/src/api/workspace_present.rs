@@ -476,6 +476,12 @@ async fn control(
                         && state
                             .app
                             .outranks(auth.user_id, session.owner_user_id as i64)
+                            .await
+                        // The presenter is the controller, who may differ
+                        // from the creator after a handoff.
+                        && state
+                            .app
+                            .outranks(auth.user_id, session.controller as i64)
                             .await));
             let owner_recovery = input.action == "handoff"
                 && session.controller_lost

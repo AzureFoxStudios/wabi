@@ -272,6 +272,25 @@ async fn admin_save(
                     }
                 }
             }
+            // The caller may not grant itself, through a role it joins or
+            // holds, a service the owner has not given to administrators.
+            if after.contains(&(actor as u64)) {
+                let held = if before.contains(&(actor as u64)) {
+                    services_of(&previous.roles, id)
+                } else {
+                    HashSet::new()
+                };
+                let admin = services_of(&input.roles, "builtin:admin");
+                if services_of(&input.roles, id)
+                    .iter()
+                    .any(|s| !held.contains(s) && !admin.contains(s))
+                {
+                    return Err(json_error(
+                        StatusCode::FORBIDDEN,
+                        "Only the server owner can widen what an administrator reaches",
+                    ));
+                }
+            }
         }
     }
     let services = registry(&state).await?;

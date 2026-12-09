@@ -69,8 +69,10 @@ refresh tokens, step-up tokens and bot credentials cannot access services.
   Only the server owner may change the services of `builtin:owner` or
   `builtin:admin`, add or remove a custom-role member the caller does not
   strictly outrank, or change the services of a custom role that holds such an
-  account (403); an administrator may still add or remove itself and change
-  the services of a role whose other members it outranks.
+  account (403). An administrator may still remove itself from a role and
+  change the services of a role whose other members it outranks, but may not
+  join a role or add a service to a role it holds when that would reach a
+  service `builtin:admin` does not list (403).
 - `GET /services`: registered-account list of currently exposed and granted
   services, `{services:[{id,name,kind}]}`. This list is informational; it is not
   an access ticket.
