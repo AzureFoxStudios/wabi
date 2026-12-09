@@ -19,7 +19,7 @@ use std::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[allow(dead_code)]
 enum Class {
-    /// Uses the strict rank rule; must not mention `PeerAction::`.
+    /// Uses the strict rank rule; must not mention `PeerAction`.
     Strict,
     /// Reaches the peer-aware form for this `PeerAction` variant.
     Peer(&'static str),
@@ -256,9 +256,86 @@ fn recorded(sources: &[Source]) -> Vec<(String, String, &'static str, bool)> {
     out
 }
 
+/// Whether `text` names the `PeerAction` type as a whole word (a parameter,
+/// a variant or a path), not merely as part of a longer identifier.
+fn names_peer_action(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    text.match_indices("PeerAction").any(|(at, word)| {
+        let end = at + word.len();
+        (at == 0 || !ident(bytes[at - 1])) && (end == bytes.len() || !ident(bytes[end]))
+    })
+}
+
+/// Problems in the table itself, independent of the source: a call of the
+/// peer form or of a peer wrapper listed as Strict, and a peer wrapper whose
+/// callers are not tracked because its name is not a token.
+fn table_problems(table: &[(&str, &str, &str, Class)], tokens: &[&str], peer_wrappers: &[&str]) -> Vec<String> {
+    let mut problems = Vec::new();
+    for wrapper in peer_wrappers {
+        let token = format!("{wrapper}(");
+        if !tokens.contains(&token.as_str()) {
+            problems.push(format!("peer wrapper {wrapper} is not in TOKENS, so its callers are not classified"));
+        }
+    }
+    for (rel, name, token, class) in table {
+        let reaches_peer = *token == ".outranks_or_peer("
+            || peer_wrappers.iter().any(|wrapper| *token == format!("{wrapper}("));
+        if reaches_peer && *class == Strict {
+            problems.push(format!("{rel} {name} {token} reaches the peer form but is listed as Strict"));
+        }
+    }
+    problems
+}
+
+/// Calls of the peer form not written as a method call (`.outranks_or_peer(`)
+/// or its definition, e.g. `AppState::outranks_or_peer(&state, ..)`, which the
+/// token count would not see.
+fn hidden_peer_calls(rel: &str, lines: &[String]) -> Vec<String> {
+    let mut problems = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        if is_comment(line) {
+            continue;
+        }
+        let total = line.matches("outranks_or_peer").count();
+        let seen = line.matches(".outranks_or_peer(").count() + line.matches("fn outranks_or_peer(").count();
+        if total > seen {
+            problems.push(format!("{rel}:{}: outranks_or_peer reached other than by `.outranks_or_peer(`", index + 1));
+        }
+    }
+    problems
+}
+
+#[test]
+fn the_table_checks_catch_a_peer_call_hidden_from_classification() {
+    // A helper reaching the peer form listed as Strict.
+    let rows = [("api/x.rs", "peer_ok", ".outranks_or_peer(", Strict)];
+    assert!(!table_problems(&rows, TOKENS, &[]).is_empty());
+    // A peer wrapper whose own callers are not tokens.
+    let rows = [("api/x.rs", "peer_ok", ".outranks_or_peer(", Wrapper)];
+    assert!(!table_problems(&rows, TOKENS, &["peer_ok"]).is_empty());
+    // Callers of a tracked peer wrapper listed as Strict.
+    let tokens = [".outranks_or_peer(", "peer_ok("];
+    let rows = [("api/x.rs", "caller", "peer_ok(", Strict)];
+    assert!(!table_problems(&rows, &tokens, &["peer_ok"]).is_empty());
+    // A parameter typed `PeerAction` counts as naming it; a longer identifier does not.
+    assert!(names_peer_action("async fn peer_ok(state: &AppState, action: PeerAction, a: i64)"));
+    assert!(!names_peer_action("struct StaffPeerActionsInput {"));
+    // A UFCS call escapes the token count, so it is reported.
+    let lines = ["    AppState::outranks_or_peer(&s, action, a, t).await".to_string()];
+    assert!(!hidden_peer_calls("api/x.rs", &lines).is_empty());
+    let lines = ["    state.outranks_or_peer(action, a, t).await".to_string()];
+    assert!(hidden_peer_calls("api/x.rs", &lines).is_empty());
+}
+
 #[test]
 fn every_rank_helper_call_is_classified() {
     let sources = sources();
+    let mut problems = table_problems(TABLE, TOKENS, PEER_WRAPPERS);
+    for source in &sources {
+        problems.extend(hidden_peer_calls(&source.rel, &source.lines));
+    }
+    assert!(problems.is_empty(), "peer-form classification is unsound:\n{}", problems.join("\n"));
     let mut seen: BTreeMap<(String, String, &str, bool), i64> = BTreeMap::new();
     for row in recorded(&sources) {
         *seen.entry(row).or_default() += 1;
@@ -301,7 +378,7 @@ fn every_rank_helper_call_is_classified() {
                 text.contains(&format!("PeerAction::{variant}")),
                 "{rel} {name} is Peer({variant}) but does not mention PeerAction::{variant}"
             ),
-            Strict => assert!(!text.contains("PeerAction::"), "{rel} {name} is Strict but mentions PeerAction::"),
+            Strict => assert!(!names_peer_action(&text), "{rel} {name} is Strict but mentions PeerAction"),
             Wrapper => {
                 // (v) Wrappers outside the state.rs primitives take an explicit peer argument.
                 if !(*rel == "state.rs" && STATE_PRIMITIVES.contains(name)) {

@@ -235,7 +235,7 @@ async fn owner_turning_on_needs_fresh_stepup() {
     let tmp = tempfile::TempDir::new().unwrap();
     let state = server(tmp.path()).await;
     let app = app(&state);
-    let (owner, _admin_a, _admin_b, _member) = seed(&state).await;
+    let (owner, admin_a, _admin_b, _member) = seed(&state).await;
     let bearer = token(&state, owner, "o-access", false);
     let on = json!({"adminsOnAdmins": true});
 
@@ -250,6 +250,12 @@ async fn owner_turning_on_needs_fresh_stepup() {
     let stale = token_at(&state, owner, "o-stale", true, chrono::Utc::now().timestamp() - 300);
     let (status, reply) = request(&app, "POST", PATH, &bearer, Some(&stale), Some(on.clone())).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "stale step-up: {reply}");
+    assert!(policy_bytes(tmp.path()).is_none());
+    assert!(!state.admin_peer_actions_granted().await);
+
+    let other = token(&state, admin_a, "a-fresh", true);
+    let (status, reply) = request(&app, "POST", PATH, &bearer, Some(&other), Some(on.clone())).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "another account's step-up: {reply}");
     assert!(policy_bytes(tmp.path()).is_none());
     assert!(!state.admin_peer_actions_granted().await);
 
