@@ -75,7 +75,7 @@ The adjudication workflow checkpoints itself: every six units a small agent rebu
 
 ## Progress
 
-Updated 2026-12-08 17:10 UTC, during the third usage window. A window has paid for roughly 8 million agent tokens (about 50 Opus agents); finished agents are kept and cut-off ones are re-run from the journal.
+Updated 2026-12-08 17:10 UTC, during the third usage window; the Fence, Full suite and Running now rows were corrected 2026-12-09 for the fence routes settled in `d1cdd52`. A window has paid for roughly 8 million agent tokens (about 50 Opus agents); finished agents are kept and cut-off ones are re-run from the journal.
 
 | Step | State |
 |---|---|
@@ -84,9 +84,9 @@ Updated 2026-12-08 17:10 UTC, during the third usage window. A window has paid f
 | Units | Done. All 60 adjudicated, 528 entry points: 426 sufficient, 43 public by design, 25 insufficient, 25 not in a production build, 9 uncertain. `results/rows.json` |
 | Unit findings | 136. All 23 classed as vulnerabilities are confirmed: 8 restate a lead (`same_as`), 15 were verified against the current code. The 113 hardening and design notes are not verified yet. |
 | Fixes | 20 groups committed, each with a regression test that failed first: 10 from the leads (`da74b14` to `7fd5a10`) and 10 from the unit findings (`1c9922a` to `e10318d`). |
-| Fence | Added in `3783de3`: `tests/authz_default_deny_contract.rs` probes all 377 routes in `docs/audits/authz-routes.json` with no credential. It fails on purpose on six routes that answer anonymously with no stated intent; settling those is a task in the running round. |
-| Full suite | After the 20 fixes: 1182 passed, 13 failed. Twelve are the sandbox-only failures in `.agents/skills/wabi-run-tests/SKILL.md`; the thirteenth is the fence, red on purpose as above. No regression. |
-| Running now | One workflow: the seven owner-approved fixes and the six fence routes, one at a time; then 14 whole-server sweeps on the fixed code (two rounds each at most), triage against what is already known, verification of what is new, a third fix round, and the full suite again. |
+| Fence | Added in `3783de3`: `tests/authz_default_deny_contract.rs` probes all 377 routes in `docs/audits/authz-routes.json` with no credential. It first failed on purpose on six routes that answered anonymously with no stated intent. `d1cdd52` closed `GET /payments/donations` and `GET /places` to anonymous callers and listed the other four (`GET /addons`, `/addons/{id}`, `/blobs/{hash}`, `/blobs/{hash}/meta`) in `OPEN_PENDING_OWNER_DECISION`, which is not an approval: they are the owner items "the public add-on list (F-08)" and "anonymous blob download by hash" under "Not asked, left unchanged" below. The fence now passes and prints those four on every run, so a red fence is a real regression: a new route open to anonymous callers, or a listed route that started refusing. |
+| Full suite | After the 20 fixes: 1182 passed, 13 failed. Twelve were the sandbox-only failures in `.agents/skills/wabi-run-tests/SKILL.md`; the thirteenth was the fence, which now passes (see above). No regression. Counts after the later rounds wait on the next full run. |
+| Running now | One workflow: the seven owner-approved fixes, one at a time (the six fence routes are done, as above); then 14 whole-server sweeps on the fixed code (two rounds each at most), triage against what is already known, verification of what is new, a third fix round, and the full suite again. |
 | Still to do | Check the 113 hardening and design notes and the 9 uncertain rows; refusal tests for sensitive handlers that have none; the report; the final review. |
 
 Left for the owner by the fix rounds, beyond the table below:
