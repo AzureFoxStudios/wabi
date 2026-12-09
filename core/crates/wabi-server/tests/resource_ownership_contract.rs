@@ -1802,6 +1802,93 @@ async fn forum_staff_reach_only_posts_by_lower_rank() {
 }
 
 #[tokio::test]
+async fn forum_recategorise_with_client_payload_reaches_higher_rank_threads() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let ([owner, admin_a, _admin_b, mod_m, _mod_n, member], ch) = ranked_forum(&state).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let tags = vec!["kept".to_string()];
+    for (actor, author) in [(mod_m, owner), (admin_a, owner), (member, mod_m), (mod_m, member)] {
+        let thread = state
+            .wdb
+            .create_forum_thread(
+                &ch,
+                "original body",
+                author,
+                Some("original title"),
+                Some(&tags),
+                Some("General"),
+            )
+            .await
+            .unwrap();
+        // Exactly what forumStore.renameForumCategory sends.
+        let payload =
+            json!({"body": "original body", "title": null, "tags": null, "category": "Renamed"});
+        let path = format!("/forum/{ch}/threads/{thread}/posts/{thread}");
+        let (status, body) = request(&app, Method::PUT, &path, &jwt(&state, actor), payload).await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "user {actor} could not recategorise {author}'s thread: {body}"
+        );
+        let post = state
+            .wdb
+            .get_forum_post(&ch, &thread, &thread)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(post.category.as_deref(), Some("Renamed"));
+        assert_eq!(post.title, "original title", "recategorising blanked the title");
+        assert_eq!(post.tags, tags, "recategorising dropped the tags");
+        assert_eq!(post.body, "original body");
+    }
+
+    // A member still cannot retitle someone else's thread.
+    let thread = state
+        .wdb
+        .create_forum_thread(&ch, "original body", owner, Some("original title"), None, None)
+        .await
+        .unwrap();
+    let path = format!("/forum/{ch}/threads/{thread}/posts/{thread}");
+    let payload = json!({"body": "original body", "title": "retitled", "tags": null, "category": null});
+    assert_eq!(
+        request(&app, Method::PUT, &path, &jwt(&state, member), payload).await.0,
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[tokio::test]
+async fn forum_rank_refusal_names_rank_not_role() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let ([_owner, _admin_a, _admin_b, mod_m, mod_n, member], ch) = ranked_forum(&state).await;
+    let thread = state
+        .wdb
+        .create_forum_thread(&ch, "body", mod_n, Some("title"), None, Some("General"))
+        .await
+        .unwrap();
+    let reply = state
+        .wdb
+        .create_forum_post(&ch, &thread, "answer", member, None)
+        .await
+        .unwrap();
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let path = format!("/forum/{ch}/threads/{thread}/posts/{thread}");
+    let solution = format!("/forum/{ch}/threads/{thread}/posts/{reply}/solution");
+    for (method, path, payload) in [
+        (Method::DELETE, &path, Value::Null),
+        (Method::PUT, &path, forum_edit("peer rewrite")),
+        (Method::POST, &solution, Value::Null),
+    ] {
+        let (status, body) = request(&app, method, path, &jwt(&state, mod_m), payload).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let text = body.to_string();
+        assert!(!text.contains("or a moderator"), "refusal blames role: {text}");
+        assert!(text.contains("outrank"), "refusal should name rank: {text}");
+    }
+}
+
+#[tokio::test]
 async fn forum_solution_on_a_higher_ranks_thread_needs_its_author() {
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;

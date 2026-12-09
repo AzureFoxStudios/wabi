@@ -220,10 +220,10 @@ async fn update_post(
                         .await?;
                 if crate::channel_access::is_conversation(channel.channel_kind)
                     || payload.body != existing.body
-                    || payload.title.as_deref().unwrap_or("") != existing.title
+                    || payload.title.as_deref().is_some_and(|title| title != existing.title)
                 {
                     return Err(AppError::Forbidden(
-                        "Only the author or a moderator can edit this post's text".into(),
+                        "Only the author, or staff who outrank the author, can edit this post's text".into(),
                     ));
                 }
             }
@@ -268,7 +268,7 @@ async fn delete_post(
                 && !can_moderate(&state, &auth, &channel_id, existing.author_user_id).await?
             {
                 return Err(AppError::Forbidden(
-                    "Only the author or a moderator can delete this post".into(),
+                    "Only the author, or staff who outrank the author, can delete this post".into(),
                 ));
             }
             state
@@ -349,7 +349,7 @@ async fn mark_solution(
                     && !can_moderate(&state, &auth, &channel_id, starter.author_user_id).await?)
             {
                 return Err(AppError::Forbidden(
-                    "Only the thread's author or a moderator can choose its solution, and not on their own reply".into(),
+                    "Only the thread's author, or staff who outrank them, can choose its solution, and not on their own reply".into(),
                 ));
             }
             state

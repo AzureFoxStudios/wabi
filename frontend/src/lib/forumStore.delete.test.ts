@@ -24,11 +24,17 @@ test('late acknowledgement does not mutate a replacement channel',async()=>{
 });
 test('a refused edit, deletion or solution shows the server reason',async()=>{
  const w=createForumWorkspace();respond=()=>json({threads:[post]});await w.loadThreads('forum');
- respond=()=>json({error:'Only the author or a moderator can delete this post'},403);
- expect(await w.deleteForumPost('forum','thread','starter')).toBe(false);expect(get(w.forumErrorStore)).toBe('Only the author or a moderator can delete this post');
- respond=()=>json({error:"Only the author or a moderator can edit this post's text"},403);
- expect(await w.updateForumPost('forum','thread','starter',{body:'new'})).toBeNull();expect(get(w.forumErrorStore)).toBe("Only the author or a moderator can edit this post's text");
- respond=()=>json({error:'Only the thread\'s author or a moderator can choose its solution'},403);
+ respond=()=>json({error:'Only the author, or staff who outrank the author, can delete this post'},403);
+ expect(await w.deleteForumPost('forum','thread','starter')).toBe(false);expect(get(w.forumErrorStore)).toBe('Only the author, or staff who outrank the author, can delete this post');
+ respond=()=>json({error:"Only the author, or staff who outrank the author, can edit this post's text"},403);
+ expect(await w.updateForumPost('forum','thread','starter',{body:'new'})).toBeNull();expect(get(w.forumErrorStore)).toBe("Only the author, or staff who outrank the author, can edit this post's text");
+ respond=()=>json({error:'Only the thread\'s author, or staff who outrank them, can choose its solution'},403);
  expect(await w.markSolution('forum','thread','starter')).toBeNull();expect(get(w.forumErrorStore)).toContain('choose its solution');
  expect(get(w.forumThreadsStore)[0].body).toBe('Body');w.dispose();
+});
+test('renaming a category re-sends each thread title and tags',async()=>{
+ const w=createForumWorkspace();respond=()=>json({threads:[{...post,tags:['kept'],category:'General'}]});await w.loadThreads('forum');
+ const sent:unknown[]=[];respond=(_url,init)=>{if(init?.method==='PUT'){sent.push(JSON.parse(String(init.body)));return json({...post,tags:['kept'],category:'Renamed'});}return json({threads:[]});};
+ expect(await w.renameForumCategory('forum','General','Renamed')).toBe(true);
+ expect(sent).toEqual([{body:'Body',title:'Title',tags:['kept'],category:'Renamed'}]);w.dispose();
 });

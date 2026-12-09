@@ -2816,11 +2816,12 @@ impl WabiStore for WdbAdapter {
         let state = self.engine.projection_state();
         let existing = forum::ForumProjection::get_post(&state, channel_id, thread_id, post_id)?;
         let record = match existing {
+            // A missing title or tag list leaves the stored one unchanged.
             Some(r) => ForumPostRecord {
                 body: body.to_string(),
                 edited_at_micros: Some(now_micros()),
-                title: title.unwrap_or("").to_string(),
-                tags: tags.map(|t| t.to_vec()).unwrap_or_default(),
+                title: title.map_or_else(|| r.title.clone(), str::to_string),
+                tags: tags.map_or_else(|| r.tags.clone(), <[String]>::to_vec),
                 category: category.map(|c| c.to_string()),
                 ..r
             },

@@ -386,8 +386,8 @@ export function createForumWorkspace() {
 					headers: headers(),
 					body: JSON.stringify({
 						body: patch.body ?? current?.body ?? '',
-						title: patch.title ?? null,
-						tags: patch.tags ?? null,
+						title: patch.title ?? current?.title ?? null,
+						tags: patch.tags ?? current?.tags ?? null,
 						category: patch.category ?? null,
 					}),
 				}
