@@ -2,6 +2,7 @@ import { authSessionGeneration, getAuthToken } from '$lib/authSession';
 import { verifyCommunityRoster, type CommunityEntry, type SignedCommunityRoster } from '$lib/communityRoster';
 import { normalizeServerUrl } from '$lib/serverUrl';
 import { requestStepupToken } from './stepup';
+import { ensureFreshAccessToken } from './authRefresh';
 
 function authenticatedSource(serverUrl: string): { server: string; token: string; generation: number } {
 	const server = normalizeServerUrl(serverUrl);
@@ -46,8 +47,13 @@ export async function publishCommunityEntryPoints(
 	expectedVersion: number,
 	entries: CommunityEntry[]
 ): Promise<SignedCommunityRoster> {
-	const source = authenticatedSource(serverUrl);
+	const opened = authenticatedSource(serverUrl);
 	if (!password) throw new Error('Enter your account password to publish entry points');
+	// The step-up uses plain fetch so a wrong password never refreshes; renew an
+	// expired or expiring access token first so it is not mistaken for one.
+	await ensureFreshAccessToken(opened.server);
+	const source = authenticatedSource(serverUrl);
+	if (source.generation !== opened.generation) throw new Error('The account session changed before publishing');
 	const stepupToken = await requestStepupToken(source.server, source.token, password).catch((error: unknown) => {
 		if (!sameSession(source)) throw new Error('The account session changed before publishing');
 		throw error;

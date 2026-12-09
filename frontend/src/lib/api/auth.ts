@@ -3,6 +3,8 @@ import type { AuthResponse, FollowedChannelPollChannelResult as SharedFollowedCh
 import { authStore } from '../authStore';
 import { getApiBase, getApiBaseFor, fetchWithTimeout, safeJsonParse } from './utils';
 import { requestStepupToken } from './stepup';
+import { ensureFreshAccessToken } from './authRefresh';
+import { getAuthToken } from '../authSession';
 
 export type FollowedChannelPollChannelResult = SharedFollowedChannelPollChannelResult<Message>;
 export type FollowedChannelPollResponse = SharedFollowedChannelPollResponse<Message>;
@@ -112,11 +114,15 @@ export async function adminResetUserPassword(
 	actorPassword = ''
 ): Promise<void> {
 	if (!token || !actorPassword) throw new Error('Enter your own account password to reset this password');
-	const stepupToken = await requestStepupToken(getApiBase(), token, actorPassword);
+	// The step-up uses plain fetch so a wrong password never refreshes; renew an
+	// expired or expiring access token first so it is not mistaken for one.
+	await ensureFreshAccessToken(getApiBase());
+	const bearer = getAuthToken(getApiBase()) || token;
+	const stepupToken = await requestStepupToken(getApiBase(), bearer, actorPassword);
 	const res = await fetchWithTimeout(`${getApiBase()}/api/admin/users/reset-password`, {
 		method: 'POST',
 		headers: {
-			Authorization: `Bearer ${token}`,
+			Authorization: `Bearer ${bearer}`,
 			'X-Stepup-Token': stepupToken,
 			'Content-Type': 'application/json'
 		},

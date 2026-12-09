@@ -26,7 +26,10 @@ Object.defineProperty(globalThis, 'window', {
 Object.defineProperty(globalThis, 'document', { value: {}, configurable: true });
 
 const { setAuthToken } = await import('../authSession');
+const { setRefreshToken } = await import('./authRefresh');
 const { adminResetUserPassword } = await import('./auth');
+
+const jwt = (expSec: number) => `h.${btoa(JSON.stringify({ exp: expSec })).replace(/=+$/, '')}.s`;
 
 beforeEach(() => {
 	localStorage.clear(); sessionStorage.clear();
@@ -70,4 +73,46 @@ test('a refused step-up and a refused reset carry their status for the dialog', 
 		: Response.json({ error: 'Only the server owner can reset another administrator\'s password' }, { status: 403 })));
 	await expect(adminResetUserPassword('admin-access', 7, 'member-new-pass', false, 'admin-own-pass'))
 		.rejects.toMatchObject({ status: 403 });
+});
+
+test('admin reset refreshes an expired access token before stepping up', async () => {
+	const expired = jwt(Math.floor(Date.now() / 1000) - 60);
+	const fresh = jwt(Math.floor(Date.now() / 1000) + 900);
+	setAuthToken(expired, 'https://app.example');
+	setRefreshToken('refresh-1', 'https://app.example');
+	const calls: Array<{ url: string; auth: string | null }> = [];
+	stubFetch(async (input, init) => {
+		const url = String(input);
+		const auth = new Headers(init?.headers).get('Authorization');
+		calls.push({ url, auth });
+		if (url.endsWith('/api/auth/refresh')) return Response.json({ accessToken: fresh, refreshToken: 'refresh-2' });
+		if (url.endsWith('/api/auth/stepup')) {
+			return auth === `Bearer ${fresh}`
+				? Response.json({ stepupToken: 'proof' })
+				: Response.json({ error: 'token expired' }, { status: 401 });
+		}
+		return Response.json({ success: true });
+	});
+	await adminResetUserPassword(expired, 7, 'member-new-pass', false, 'admin-own-pass');
+	expect(calls.map((c) => c.url)).toEqual([
+		'https://app.example/api/auth/refresh',
+		'https://app.example/api/auth/stepup',
+		'https://app.example/api/admin/users/reset-password'
+	]);
+	expect(calls[1].auth).toBe(`Bearer ${fresh}`);
+	expect(calls[2].auth).toBe(`Bearer ${fresh}`);
+});
+
+test('a wrong own password with a fresh access token never triggers a refresh', async () => {
+	const fresh = jwt(Math.floor(Date.now() / 1000) + 900);
+	setAuthToken(fresh, 'https://app.example');
+	setRefreshToken('refresh-1', 'https://app.example');
+	const calls: string[] = [];
+	stubFetch(async (input) => {
+		calls.push(String(input));
+		return Response.json({ error: 'Invalid password' }, { status: 401 });
+	});
+	await expect(adminResetUserPassword(fresh, 7, 'member-new-pass', false, 'wrong'))
+		.rejects.toMatchObject({ status: 401, stage: 'stepup' });
+	expect(calls).toEqual(['https://app.example/api/auth/stepup']);
 });

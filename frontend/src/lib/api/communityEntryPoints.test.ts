@@ -26,7 +26,10 @@ Object.defineProperty(globalThis, 'window', {
 Object.defineProperty(globalThis, 'document', { value: {}, configurable: true });
 
 const { setAuthToken, clearAuthSession } = await import('../authSession');
+const { setRefreshToken } = await import('./authRefresh');
 const { readCommunityEntryPoints, publishCommunityEntryPoints } = await import('./communityEntryPoints');
+
+const jwt = (expSec: number) => `h.${btoa(JSON.stringify({ exp: expSec })).replace(/=+$/, '')}.s`;
 
 function base64url(bytes: ArrayBuffer | Uint8Array): string {
 	const octets = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
@@ -88,4 +91,34 @@ test('session change after step-up prevents sending the roster update', async ()
 	await expect(publishCommunityEntryPoints('https://site-a.example', 'password123', 0,
 		[{ nodeId: 'site_a', role: 'authority', url: 'https://site-a.example' }])).rejects.toThrow('session changed');
 	expect(calls).toBe(1);
+});
+
+test('publish refreshes an expired access token before stepping up', async () => {
+	const roster = await signedRoster(1);
+	const expired = jwt(Math.floor(Date.now() / 1000) - 60);
+	const fresh = jwt(Math.floor(Date.now() / 1000) + 900);
+	setAuthToken(expired, 'https://site-a.example');
+	setRefreshToken('refresh-1', 'https://site-a.example');
+	const calls: Array<{ url: string; auth: string | null }> = [];
+	stubFetch(async (input, init) => {
+		const url = String(input);
+		const auth = new Headers(init?.headers).get('Authorization');
+		calls.push({ url, auth });
+		if (url.endsWith('/api/auth/refresh')) return Response.json({ accessToken: fresh, refreshToken: 'refresh-2' });
+		if (url.endsWith('/api/auth/stepup')) {
+			return auth === `Bearer ${fresh}`
+				? Response.json({ stepupToken: 'proof' })
+				: Response.json({ error: 'token expired' }, { status: 401 });
+		}
+		return Response.json(roster);
+	});
+	const result = await publishCommunityEntryPoints('https://site-a.example', 'password123', 0, roster.body.entries);
+	expect(result.body.version).toBe(1);
+	expect(calls.map((call) => call.url)).toEqual([
+		'https://site-a.example/api/auth/refresh',
+		'https://site-a.example/api/auth/stepup',
+		'https://site-a.example/api/community/roster'
+	]);
+	expect(calls[1].auth).toBe(`Bearer ${fresh}`);
+	expect(calls[2].auth).toBe(`Bearer ${fresh}`);
 });

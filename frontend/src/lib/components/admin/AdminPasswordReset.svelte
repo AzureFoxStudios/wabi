@@ -46,8 +46,10 @@
 		stepupPassword = actorPassword;
 		const outcome = request.submit(password, confirmation);
 		stepupPassword = '';
-		if (resetState.pending) { password = ''; confirmation = ''; actorPassword = ''; }
-		await outcome;
+		// The own password is spent on this one step-up. The new password stays
+		// only until the reset succeeds, so a refused attempt need not be retyped.
+		if (resetState.pending) actorPassword = '';
+		if (await outcome) { password = ''; confirmation = ''; }
 	}
 </script>
 
