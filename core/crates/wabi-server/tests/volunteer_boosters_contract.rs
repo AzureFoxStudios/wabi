@@ -630,9 +630,21 @@ async fn turning_boosting_off_over_higher_ranks_is_for_the_owner() {
     boost(member_t.clone()).await;
     assert_eq!(policy(a_t.clone(), false).await, StatusCode::OK);
     assert!(admin_session_ids(&app, &owner_t).await.is_empty());
-    // The owner may turn it off while a peer admin boosts.
+    // A non-owner admin cannot switch boosting off over a peer admin's session.
     assert_eq!(policy(a_t.clone(), true).await, StatusCode::OK);
-    boost(b_t.clone()).await;
+    let b_s = boost(b_t.clone()).await;
+    assert_eq!(policy(a_t.clone(), false).await, StatusCode::FORBIDDEN);
+    assert_eq!(admin_session_ids(&app, &owner_t).await, vec![b_s.clone()]);
+    let status = request(&app, "GET", "/boosters/status", Some(&member_t), None, &[]).await;
+    assert_eq!(status.1["enabled"], true, "refused request must not change the policy");
+    let saved: Value = serde_json::from_slice(&tokio::fs::read(dir.path().join("volunteer_boosters.json")).await.unwrap()).unwrap();
+    assert_eq!(saved["enabled"], true, "refused request must not write the policy file");
+    // The owner may turn it off while a peer admin boosts.
     assert_eq!(policy(owner_t.clone(), false).await, StatusCode::OK);
+    assert!(admin_session_ids(&app, &owner_t).await.is_empty());
+    // An admin's own session never blocks it from turning boosting off.
+    assert_eq!(policy(a_t.clone(), true).await, StatusCode::OK);
+    boost(a_t.clone()).await;
+    assert_eq!(policy(a_t.clone(), false).await, StatusCode::OK);
     assert!(admin_session_ids(&app, &owner_t).await.is_empty());
 }
