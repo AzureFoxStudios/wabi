@@ -1111,3 +1111,99 @@ async fn deleting_a_repo_missing_its_binding_still_needs_to_outrank_its_creator(
         assert!(lore.get_repo(f.repo).await.is_some(), "a refused {mode} removed the repo");
     }
 }
+
+/// A channel's Lore binding belongs to that channel. An account that holds
+/// lore.manage-binding and can see the target repo, but is not in the chat,
+/// can neither read nor change the chat's binding.
+#[tokio::test]
+async fn outsider_cannot_read_or_change_a_channels_lore_binding() {
+    let mut f = fixture().await;
+    let owner = f.state.owner_user_id.read().await.unwrap() as u64;
+    let outsider = f.state.wdb.create_user("outsider", None, "test-registered-hash").await.unwrap();
+    f.state
+        .wdb
+        .ingest_event(
+            "rbac",
+            "assign_role",
+            &json!({
+                "userId": outsider,
+                "workspaceId": "default-workspace",
+                "role": "binder",
+                "assignedBy": owner,
+            }),
+        )
+        .await
+        .unwrap();
+    let repo_channel = format!("ch_{:x}", f.repo);
+    f.state.wdb.add_channel_member(&repo_channel, outsider, MemberRole::Member).await.unwrap();
+    f.tokens.insert("outsider", jwt(&f.state, outsider, "outsider"));
+
+    let uri = format!("/addons/lore/binding/{}", chat_id(&f).await);
+    let binding = |path: &str| Some(json!({ "repo_channel_id": f.repo, "path": path, "mode": "stage" }));
+    let (status, body) = call(&f, "binder", Method::PUT, &uri, binding("/art")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, body) = call(&f, "outsider", Method::GET, &uri, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "an outsider read the chat's binding: {body}");
+    let (status, body) = call(&f, "outsider", Method::PUT, &uri, binding("/forged")).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "an outsider rewrote the chat's binding: {body}");
+    let (status, body) = call(&f, "outsider", Method::DELETE, &uri, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "an outsider removed the chat's binding: {body}");
+
+    let (status, body) = call(&f, "binder", Method::GET, &uri, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["binding"]["path"], "/art", "a refused request changed the binding: {body}");
+}
+
+/// Changing a binding is a write in the chat, so a timeout there stops it.
+/// Reading it stays open, as for every other Lore read.
+#[tokio::test]
+async fn member_timed_out_in_the_chat_cannot_change_its_binding_but_can_read_it() {
+    let f = fixture().await;
+    let uri = format!("/addons/lore/binding/{}", chat_id(&f).await);
+    let binding = |path: &str| Some(json!({ "repo_channel_id": f.repo, "path": path, "mode": "stage" }));
+    let (status, body) = call(&f, "binder", Method::PUT, &uri, binding("/art")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    time_out(&f, &chat_channel(&f).await, "binder").await;
+
+    let (status, body) = call(&f, "binder", Method::PUT, &uri, binding("/timed")).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a timed-out member rewrote the binding: {body}");
+    let (status, body) = call(&f, "binder", Method::DELETE, &uri, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a timed-out member removed the binding: {body}");
+
+    let (status, body) = call(&f, "binder", Method::GET, &uri, None).await;
+    assert_eq!(status, StatusCode::OK, "a timed-out member must still read the binding: {body}");
+    assert_eq!(body["binding"]["path"], "/art", "a refused request changed the binding: {body}");
+}
+
+/// Promote state names the repo, path and revision a chat attachment landed
+/// on. Only members of the chat the message was posted in may read it.
+#[tokio::test]
+async fn promote_state_is_hidden_from_non_members_of_the_channel() {
+    let mut f = fixture().await;
+    let (status, body) = call(
+        &f,
+        "committer",
+        Method::POST,
+        "/addons/lore/promote/from-message",
+        Some(promote_body(&f, "assets")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let stranger = f.state.wdb.create_user("stranger", None, "test-registered-hash").await.unwrap();
+    f.tokens.insert("stranger", jwt(&f.state, stranger, "stranger"));
+    let uri = format!("/addons/lore/promotes/{}", f.message_id);
+
+    let (status, body) = call(&f, "stranger", Method::GET, &uri, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a stranger read the promote state: {body}");
+    assert!(body.get("promotes").is_none(), "a refusal carried promote state: {body}");
+
+    let (status, body) = call(&f, "committer", Method::GET, &uri, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        !body["promotes"].as_array().map(Vec::is_empty).unwrap_or(true),
+        "a member must see the promote: {body}"
+    );
+}
