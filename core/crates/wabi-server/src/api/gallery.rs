@@ -14,6 +14,7 @@ pub(crate) async fn require_author_or_moderator(
     auth: &AuthUser,
     channel_id: &str,
     author_user_id: u64,
+    peer: Option<crate::state::PeerAction>,
 ) -> Result<(), AppError> {
     if author_user_id == auth.user_id as u64 {
         return Ok(());
@@ -23,7 +24,10 @@ pub(crate) async fn require_author_or_moderator(
         && auth.user_id > 0
         && !crate::channel_access::is_conversation(channel.channel_kind)
         && (state.is_admin(auth.user_id).await || state.has_role(auth.user_id, "Moderator").await)
-        && state.outranks(auth.user_id, author_user_id as i64).await
+        && match peer {
+            Some(action) => state.outranks_or_peer(action, auth.user_id, author_user_id as i64).await,
+            None => state.outranks(auth.user_id, author_user_id as i64).await,
+        }
     {
         return Ok(());
     }
@@ -156,7 +160,7 @@ async fn edit_work(
                 .await?
                 .filter(|work| !work.is_deleted)
                 .ok_or_else(|| AppError::NotFound("gallery work not found".into()))?;
-            require_author_or_moderator(&state, &auth, &channel_id, existing.author_user_id)
+            require_author_or_moderator(&state, &auth, &channel_id, existing.author_user_id, None)
                 .await?;
             state
                 .wdb
@@ -196,8 +200,14 @@ async fn delete_work(
                 .await?
                 .filter(|work| !work.is_deleted)
                 .ok_or_else(|| AppError::NotFound("gallery work not found".into()))?;
-            require_author_or_moderator(&state, &auth, &channel_id, existing.author_user_id)
-                .await?;
+            require_author_or_moderator(
+                &state,
+                &auth,
+                &channel_id,
+                existing.author_user_id,
+                Some(crate::state::PeerAction::CommunityContent),
+            )
+            .await?;
             state
                 .wdb
                 .delete_gallery_work(&channel_id, &work_id, auth.user_id as u64)
@@ -282,8 +292,14 @@ async fn delete_feedback(
                 .into_iter()
                 .find(|item| item.feedback_id == feedback_id && !item.is_deleted)
                 .ok_or_else(|| AppError::NotFound("gallery feedback not found".into()))?;
-            require_author_or_moderator(&state, &auth, &channel_id, feedback.author_user_id)
-                .await?;
+            require_author_or_moderator(
+                &state,
+                &auth,
+                &channel_id,
+                feedback.author_user_id,
+                Some(crate::state::PeerAction::CommunityContent),
+            )
+            .await?;
             state
                 .wdb
                 .delete_gallery_feedback(&channel_id, &work_id, &feedback_id, auth.user_id as u64)

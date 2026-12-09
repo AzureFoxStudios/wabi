@@ -229,8 +229,9 @@ this branch the owner can turn on "Admins can act on other admins"
 different admin, never the owner, only at these sites: demotion to Moderator or
 Member, community voice moderation (mute, deafen, kick, move, breakouts, and
 lifting a restriction whose record names a placer other than the current
-owner), and deleting or pinning messages and ending presentations in community
-channels (`AppState::outranks_or_peer`). The DM and group fences are unchanged: the switch
+owner), deleting or pinning messages, deleting forum posts, gallery works,
+feedback and albums, and ending presentations in community channels
+(`AppState::outranks_or_peer`). The DM and group fences are unchanged: the switch
 gives no power inside a DM or group.
 
 The legacy always-true stub has been removed — `is_admin` is now a genuine gate

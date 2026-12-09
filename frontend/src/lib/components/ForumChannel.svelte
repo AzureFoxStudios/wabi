@@ -4,6 +4,7 @@
 	import { mediaUrl } from '$lib/mediaUrl';
 	import ForumBody from './ForumBody.svelte';
 	import { forumAuthors, canManageForumPost as canManagePostByRank } from '$lib/forumIdentity';
+	import { staffPeerActions } from '$lib/staffPeerActions';
 	import type { User } from '$lib/socket-types';
 	import { onDestroy, tick } from 'svelte';
 	import { get } from 'svelte/store';
@@ -114,10 +115,13 @@
 	// each check reads the author's roster role. Reactive so controls follow role updates.
 	$: canManageForumPost = (user: User | null, authorId: number): boolean =>
 		canManagePostByRank(user, authorId, $forumAuthors.get(authorId)?.highestRole);
+	// Deleting also follows the owner's "Admins can act on other admins" switch, as the server does.
+	$: canDeleteForumPost = (user: User | null, authorId: number): boolean =>
+		canManagePostByRank(user, authorId, $forumAuthors.get(authorId)?.highestRole, $staffPeerActions.adminsOnAdmins);
 
 	let deletingPostId: string | null = null;
 	async function handleDeletePost(post: ForumPost) {
-		if (deletingPostId || !effectiveChannel || !canManageForumPost($currentUser, post.author_user_id)) return;
+		if (deletingPostId || !effectiveChannel || !canDeleteForumPost($currentUser, post.author_user_id)) return;
 		const reply = !post.is_thread_starter;
 		const confirmed = await confirmAction(reply
 			? { title: $_('forum_channel.delete_reply_title'), body: $_('forum_channel.delete_reply_body'), confirm: $_('forum_channel.delete_reply'), danger: true }
@@ -351,7 +355,7 @@
 	$: threadMenuItems = threadStarter
 		? forumShareItems(
 			{ kind: 'forum_post', id: threadStarter.post_id, slug: slugify(threadStarter.title), title: threadStarter.title, channelId: effectiveChannel, subtitle: threadStarterAuthor?.username },
-			canManageForumPost($currentUser, threadStarter.author_user_id)
+			canDeleteForumPost($currentUser, threadStarter.author_user_id)
 				? [{ id: 'remove-thread', label: $_('forum_channel.remove_thread'), icon: 'trash', danger: true, disabled: Boolean(deletingPostId), onSelect: () => void handleDeletePost(threadStarter as ForumPost) }]
 				: [],
 		)

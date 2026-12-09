@@ -13,8 +13,10 @@ export function buildForumAuthorLookup(members: User[], online: User[], self: Us
 export const forumAuthors = derived([serverMembers, users, currentUser], ([members, online, self]) => buildForumAuthorLookup(members, online, self));
 /**
  * Own post, or staff who strictly outrank the author, as the server checks (an author missing
- * from the roster reads as a member). The server stays the authority.
+ * from the roster reads as a member). The server stays the authority. Pass `adminsOnAdmins` (the
+ * owner's "Admins can act on other admins" switch, staffPeerActions.ts) only for deleting a post;
+ * editing and choosing a solution keep the strict rule.
  */
-export function canManageForumPost(user: User | null, authorId: number, authorRole?: string | null): boolean {
- return !!user?.dbUserId && user.isRegistered !== false && (user.dbUserId === authorId || voiceModeratorOutranks(user.highestRole, authorRole));
+export function canManageForumPost(user: User | null, authorId: number, authorRole?: string | null, adminsOnAdmins = false): boolean {
+ return !!user?.dbUserId && user.isRegistered !== false && (user.dbUserId === authorId || voiceModeratorOutranks(user.highestRole, authorRole, adminsOnAdmins));
 }

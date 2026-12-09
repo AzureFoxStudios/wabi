@@ -54,19 +54,21 @@ const TABLE: &[(&str, &str, &str, Class)] = &[
     ("api/admin.rs", "reset_user_password", ".outranks(", Strict),
     ("api/admin.rs", "revoke_upload", ".outranks(", Strict),
     ("api/admin.rs", "revoke_user", ".outranks(", Strict),
-    ("api/albums.rs", "delete_album", "require_author_or_moderator(", Strict),
+    ("api/albums.rs", "delete_album", "require_author_or_moderator(", Peer("CommunityContent")),
     ("api/albums.rs", "delete_item", "require_author_or_moderator(", Strict),
     ("api/boosters.rs", "policy", ".outranks(", Strict),
     ("api/boosters.rs", "stop", ".outranks(", Strict),
-    ("api/forum.rs", "can_moderate", ".outranks(", Strict),
+    ("api/forum.rs", "can_moderate", ".outranks(", Wrapper),
+    ("api/forum.rs", "can_moderate", ".outranks_or_peer(", Wrapper),
     ("api/forum.rs", "can_moderate", "can_moderate(", Def),
-    ("api/forum.rs", "delete_post", "can_moderate(", Strict),
+    ("api/forum.rs", "delete_post", "can_moderate(", Peer("CommunityContent")),
     ("api/forum.rs", "mark_solution", "can_moderate(", Strict),
     ("api/forum.rs", "update_post", "can_moderate(", Strict),
-    ("api/gallery.rs", "delete_feedback", "require_author_or_moderator(", Strict),
-    ("api/gallery.rs", "delete_work", "require_author_or_moderator(", Strict),
+    ("api/gallery.rs", "delete_feedback", "require_author_or_moderator(", Peer("CommunityContent")),
+    ("api/gallery.rs", "delete_work", "require_author_or_moderator(", Peer("CommunityContent")),
     ("api/gallery.rs", "edit_work", "require_author_or_moderator(", Strict),
-    ("api/gallery.rs", "require_author_or_moderator", ".outranks(", Strict),
+    ("api/gallery.rs", "require_author_or_moderator", ".outranks(", Wrapper),
+    ("api/gallery.rs", "require_author_or_moderator", ".outranks_or_peer(", Wrapper),
     ("api/gallery.rs", "require_author_or_moderator", "require_author_or_moderator(", Def),
     ("api/incidents.rs", "resolve_incident", "require_author_or_moderator(", Strict),
     ("api/incidents.rs", "update_incident", "require_author_or_moderator(", Strict),
@@ -152,7 +154,12 @@ const TABLE: &[(&str, &str, &str, Class)] = &[
 
 /// Wrappers that take an explicit `peer: Option<PeerAction>` argument. Later
 /// tasks add a name here when they give the wrapper that parameter.
-const PEER_WRAPPERS: &[&str] = &["voice_moderator_outranks", "voice_relocation_allowed"];
+const PEER_WRAPPERS: &[&str] = &[
+    "voice_moderator_outranks",
+    "voice_relocation_allowed",
+    "can_moderate",
+    "require_author_or_moderator",
+];
 
 /// The rank primitives in state.rs, which take no `peer` argument.
 const STATE_PRIMITIVES: &[&str] = &["outranks", "outranks_with_owner", "staff_rank", "outranks_or_peer"];

@@ -27,3 +27,13 @@ test('staff manage only posts by a strictly lower rank, as the server checks', (
  expect(canManageForumPost(mod,3,'moderator')).toBe(true); // own post
  expect(canManageForumPost(member(7,'Member'),2,'member')).toBe(false);
 });
+test('with the admins-on-admins switch an admin also deletes a different admin\'s post, and nothing more', () => {
+ const mod = member(3,'Mod','moderator'), admin = member(4,'Admin','admin'), owner = member(1,'Owner','owner');
+ expect(canManageForumPost(admin,6,'admin',true)).toBe(true);
+ expect(canManageForumPost(admin,6,'admin',false)).toBe(false);
+ expect(canManageForumPost(admin,1,'owner',true)).toBe(false);
+ expect(canManageForumPost(mod,5,'moderator',true)).toBe(false);
+ expect(canManageForumPost(mod,4,'admin',true)).toBe(false);
+ expect(canManageForumPost(owner,4,'admin',true)).toBe(true);
+ expect(canManageForumPost({...admin,isRegistered:false},6,'admin',true)).toBe(false);
+});

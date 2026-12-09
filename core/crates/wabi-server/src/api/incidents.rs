@@ -128,6 +128,7 @@ async fn update_incident(
                     &auth,
                     &channel_id,
                     existing.reporter_user_id,
+                    None,
                 )
                 .await?;
             }
@@ -178,6 +179,7 @@ async fn resolve_incident(
                     &auth,
                     &channel_id,
                     existing.reporter_user_id,
+                    None,
                 )
                 .await?;
             }

@@ -239,7 +239,11 @@ async fn delete_album(
             crate::channel_access::require_participation(&state, auth.user_id, &album.scope_id)
                 .await?;
             crate::api::gallery::require_author_or_moderator(
-                &state, &auth, &album.scope_id, album.owner_user_id,
+                &state,
+                &auth,
+                &album.scope_id,
+                album.owner_user_id,
+                Some(crate::state::PeerAction::CommunityContent),
             )
             .await?;
             state
@@ -351,7 +355,7 @@ async fn delete_item(
                 // points at, so the adder chooses this attribution until items record their adder.
                 let target = uploader.map(|u| u as u64).unwrap_or(album.owner_user_id);
                 crate::api::gallery::require_author_or_moderator(
-                    &state, &auth, &album.scope_id, target,
+                    &state, &auth, &album.scope_id, target, None,
                 )
                 .await?;
                 if uploader.is_none() && !state.is_owner(auth.user_id).await {

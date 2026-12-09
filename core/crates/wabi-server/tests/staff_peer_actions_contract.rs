@@ -1339,12 +1339,33 @@ async fn switch_on_peer_content_actions() {
     socket.join_channel(&room).await;
     socket.join_channel(&group).await;
 
-    // Pinning in a group is unchanged: allowed for an admin participant, off and on.
-    for switch in [None, Some(SWITCH_ON)] {
+    // Pins live in the session cache, which state.wdb.send_message does not
+    // fill; seed it as the socket send path would, so a pin is observable.
+    {
+        let mut session = state.session_messages.write().await;
+        for (channel, id, text) in [(&room, &b_pinned, "admin b pin me"), (&group, &b_group_message, "admin b in the group")] {
+            session.entry(channel.clone()).or_default().push(json!({
+                "id": id, "userId": format!("user-{admin_b}"), "text": text, "isPinned": false,
+            }));
+        }
+    }
+    let cached_pin = |channel: String, id: String| {
+        let state = state.clone();
+        async move {
+            let session = state.session_messages.read().await;
+            session.get(&channel).unwrap().iter().find(|m| m["id"] == id.as_str()).unwrap()["isPinned"].clone()
+        }
+    };
+
+    // Pinning in a group is unchanged: allowed for an admin participant, off
+    // and on. Each toggle flips the pin, so it reads pinned, then unpinned.
+    for (switch, expected) in [(None, true), (Some(SWITCH_ON), false)] {
         set_switch(tmp.path(), switch);
         socket.emit("toggle-pin-message", json!({"channelId": group, "messageId": b_group_message})).await;
         let pinned = socket.outcome("message-pinned", "pin-error", "message-pinned").await;
         assert_eq!(pinned["messageId"], b_group_message.as_str(), "{switch:?}");
+        assert_eq!(pinned["isPinned"], expected, "{switch:?}: {pinned}");
+        assert_eq!(cached_pin(group.clone(), b_group_message.clone()).await, expected, "{switch:?}");
     }
     assert!(state.admin_peer_actions_granted().await);
 
@@ -1400,10 +1421,101 @@ async fn switch_on_peer_content_actions() {
     socket.emit("toggle-pin-message", json!({"channelId": room, "messageId": b_pinned})).await;
     let pinned = socket.outcome("message-pinned", "pin-error", "message-pinned").await;
     assert_eq!(pinned["messageId"], b_pinned.as_str());
+    assert_eq!(pinned["isPinned"], true, "admin A pinned admin B's message: {pinned}");
+    assert_eq!(cached_pin(room.clone(), b_pinned.clone()).await, true);
     let current = presentation(&app, &a_bearer, &in_channel).await;
     let (status, body) = present_action(&app, &a_bearer, &in_channel, &current, json!({"action": "end"})).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(presentation_ended(&state, &in_channel));
+}
+
+/// Switch on: an admin deletes a different admin's forum post, gallery work,
+/// feedback on a gallery work and album in a community channel. With the
+/// switch off each is refused as before; with it on, the owner's post, work,
+/// feedback and album stay out of reach and editing stays refused.
+#[tokio::test(flavor = "current_thread")]
+async fn switch_on_admin_deletes_peer_admin_forum_gallery_feedback_album() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let state = server(tmp.path()).await;
+    let (owner, admin_a, admin_b, member) = seed(&state).await;
+    let app = app(&state);
+    let board = state.wdb.create_channel("peer delete board", ChannelKind::Forum, owner, false).await.unwrap();
+    for id in [owner, admin_a, admin_b, member] {
+        state.wdb.add_channel_member(&board, id, MemberRole::Member).await.unwrap();
+    }
+    let thread = state.wdb.create_forum_thread(&board, "admin b post", admin_b, Some("admin b title"), None, Some("General")).await.unwrap();
+    let owner_thread = state.wdb.create_forum_thread(&board, "owner post", owner, Some("owner title"), None, Some("General")).await.unwrap();
+    let work = state.wdb.upload_gallery_work(&board, "admin b work", "caption", "/uploads/b-work.png", "image/png", "General", false, admin_b)
+        .await.unwrap();
+    let owner_work = state.wdb.upload_gallery_work(&board, "owner work", "caption", "/uploads/o-work.png", "image/png", "General", false, owner)
+        .await.unwrap();
+    let feedback = state.wdb.add_gallery_feedback(&board, &owner_work, "admin b feedback", 10.0, 10.0, admin_b).await.unwrap();
+    let owner_feedback = state.wdb.add_gallery_feedback(&board, &work, "owner feedback", 20.0, 20.0, owner).await.unwrap();
+    let b_album = state.wdb.create_album("channel", &board, "admin b album", admin_b).await.unwrap();
+    let owner_album = state.wdb.create_album("channel", &board, "owner album", owner).await.unwrap();
+    let a_bearer = token(&state, admin_a, "a-access", false);
+    let feedback_live = |work: String, id: String| {
+        let state = state.clone();
+        let board = board.clone();
+        async move {
+            state.wdb.list_gallery_feedback(&board, &work).await.unwrap().iter().any(|f| f.feedback_id == id && !f.is_deleted)
+        }
+    };
+    let album_live = |id: String| {
+        let state = state.clone();
+        let board = board.clone();
+        async move { state.wdb.list_albums("channel", &board).await.unwrap().iter().any(|album| album.album_id == id) }
+    };
+    let peer_paths = [
+        format!("/forum/{board}/threads/{thread}/posts/{thread}"),
+        format!("/gallery/{board}/works/{owner_work}/feedback/{feedback}"),
+        format!("/gallery/{board}/works/{work}"),
+        format!("/albums/{b_album}"),
+    ];
+
+    // Switch off: refused as before, nothing written.
+    set_switch(tmp.path(), None);
+    let before = applied(&state);
+    for path in &peer_paths {
+        let (status, body) = call(&app, http("DELETE", path, &a_bearer, None, Value::Null)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "switch off {path}: {body}");
+    }
+    assert_eq!(applied(&state), before, "a refused action writes nothing");
+
+    set_switch(tmp.path(), Some(SWITCH_ON));
+    assert!(state.admin_peer_actions_granted().await);
+    // The owner's post, work, feedback and album stay out of reach, and
+    // editing admin B's content stays refused (owner decision 2026-12-09).
+    for path in [
+        format!("/forum/{board}/threads/{owner_thread}/posts/{owner_thread}"),
+        format!("/gallery/{board}/works/{work}/feedback/{owner_feedback}"),
+        format!("/gallery/{board}/works/{owner_work}"),
+        format!("/albums/{owner_album}"),
+    ] {
+        let (status, body) = call(&app, http("DELETE", &path, &a_bearer, None, Value::Null)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "owner content {path}: {body}");
+    }
+    let (status, body) = call(&app, http("PUT", &format!("/forum/{board}/threads/{thread}/posts/{thread}"), &a_bearer, None,
+        json!({"body": "admin a rewrote it", "title": "admin b title", "tags": [], "category": "General"}))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = call(&app, http("PUT", &format!("/gallery/{board}/works/{work}"), &a_bearer, None,
+        json!({"title": "admin a work", "caption": "caption", "category": "General", "isWip": false}))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(applied(&state), before, "a refused action writes nothing");
+
+    // Allowed: admin A deletes admin B's post, feedback, work and album.
+    for path in &peer_paths {
+        let (status, body) = call(&app, http("DELETE", path, &a_bearer, None, Value::Null)).await;
+        assert!(status.is_success(), "{path}: {status} {body}");
+    }
+    assert!(state.wdb.get_forum_post(&board, &thread, &thread).await.unwrap().unwrap().is_deleted);
+    assert!(!feedback_live(owner_work.clone(), feedback.clone()).await);
+    assert!(state.wdb.get_gallery_work(&board, &work).await.unwrap().unwrap().is_deleted);
+    assert!(!album_live(b_album.clone()).await);
+    // The owner's content is untouched.
+    assert!(!state.wdb.get_forum_post(&board, &owner_thread, &owner_thread).await.unwrap().unwrap().is_deleted);
+    assert!(!state.wdb.get_gallery_work(&board, &owner_work).await.unwrap().unwrap().is_deleted);
+    assert!(album_live(owner_album.clone()).await);
 }
 
 const PEER_SITE_BROADCASTS: &[&str] = &[

@@ -4,6 +4,7 @@
 	import { mediaUrl } from '$lib/mediaUrl';
 	import ForumBody from './ForumBody.svelte';
 	import { forumAuthors, canManageForumPost } from '$lib/forumIdentity';
+	import { staffPeerActions } from '$lib/staffPeerActions';
 	import { currentUser } from '$lib/presenceIdentity';
 	import type { ForumPost } from '$lib/forumStore';
 	import { formatForumTime, extractForumAttachments, resolveForumFileUrl, stripForumImageMarkdown, formatForumFileSize } from '$lib/forumStore';
@@ -59,7 +60,7 @@
 			channelId,
 			subtitle: author?.username,
 		},
-		canManageForumPost($currentUser, reply.author_user_id, author?.highestRole)
+		canManageForumPost($currentUser, reply.author_user_id, author?.highestRole, $staffPeerActions.adminsOnAdmins)
 			? [{ id: 'delete-reply', label: 'Delete reply', icon: 'trash', danger: true, disabled: deleting, onSelect: onDelete }]
 			: [],
 	);
