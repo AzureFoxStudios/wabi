@@ -34,7 +34,7 @@ Crate: `core/crates/wabi-tui` (workspace member). Target: admins and power users
 | Key | Screen | Notes |
 |-----|--------|-------|
 | 1 | Chat | 22/58/20 channels \| messages \| detail |
-| 2 | Users | Directory; admin `p` reset password, `c` clear lockout |
+| 2 | Users | Directory; admin `p` reset password (asks for the new password, then the admin's own password for step-up; always permanent), `c` clear lockout |
 | 3 | Server | Health, URL, role, admin stats, switch server / logout |
 | 4 | Logs | Local event log |
 | 5 | Lore | `:lore` list/new/push/import/health |
@@ -47,7 +47,7 @@ Crate: `core/crates/wabi-tui` (workspace member). Target: admins and power users
 
 - `GET /api/users`
 - `GET /api/admin/stats` (may stub zeros — 403 → Info/log, not spam Error)
-- `POST /api/admin/users/reset-password` — `targetUserId`, `newPassword`, `temporary`
+- `POST /api/admin/users/reset-password` — `targetUserId`, `newPassword`, `temporary: false`, header `X-Stepup-Token` from `POST /api/auth/stepup`
 - `POST /api/admin/users/clear-login-lockout` — `targetUserId` (currently a no-op that returns success; `api/admin.rs`)
 
 ## Build

@@ -68,12 +68,21 @@ Frontend (`frontend/src/lib/api/auth.ts`) has called
 backend had NO matching routes (grep `api/routes.rs` + `api/admin.rs` found nothing) —
 every admin reset attempt 404'd. Implemented 2026-08-06 in `api/admin.rs`:
 
-- `reset_user_password`: `admin_auth` (bearer-only — the frontend sends no
+- `reset_user_password` (as implemented 2026-08-06; superseded, see below): `admin_auth` (bearer-only — the frontend sends no
   `X-Stepup-Token`; **no stepup flow exists anywhere in the frontend**, stepup-gated
   endpoints like `revoke_user` are API-only) → min 6 chars → reject guest-only targets
   (empty hash) → `bcrypt::hash` → `wdb.update_user(user_id, UserUpdate{password_hash})`
   → `state.revoke_user(user_id)`.
 - `clear_login_lockout`: honest no-op returning success (no lockout store exists).
+
+The `reset_user_password` description above is historical (2026-08-06). Now
+(December 2026 branch, not merged): `reset_user_password` needs
+`Authorization: Bearer` plus the caller's own `X-Stepup-Token` from
+`POST /api/auth/stepup` (`admin_auth_stepup_user`). It refuses the owner as a
+target, and refuses another admin unless the caller is the owner (or strictly
+outranks the target). It refuses guest-only and bot targets, and refuses
+`temporary: true`. The web reset dialog (`frontend/src/lib/api/stepup.ts`) and
+the terminal client both step up first.
 
 General lesson: when a frontend admin feature "doesn't work", grep the backend for the
 route BEFORE blaming the UI — the frontend may anticipate endpoints the backend never

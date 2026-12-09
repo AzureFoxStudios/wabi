@@ -195,13 +195,18 @@ The Authority's LiveKit token endpoint currently verifies:
 - an authenticated non-bot account;
 - current access to a Voice channel;
 - assignment to an authenticated advertised LiveKit Media Node;
-- current per-channel server mute/deafen state.
+- current per-channel server mute/deafen state;
+- no current channel timeout: a timeout removes the publish grant, also for a
+  member already in the call (rechecked after the mint job and on permission
+  refresh; fixed on branch `claude/bold-pasteur-gfch5s`, not merged);
+- the token name is always the caller's account name; a `displayName` in the
+  request is ignored (same branch).
 
 Server mute removes publish permission from the token; server deafen removes
-subscribe permission. The remaining voice-policy work (muted-on-entry,
-listen-only/stage speaking policy, and stronger binding to the exact admitted
-voice session/device) must be completed before this is called the final voice
-permission model.
+subscribe permission. Listen-only admission already removes publish
+permission. Muted-on-entry, stage speaking policy and stronger binding to the
+exact admitted voice session/device remain to be completed before this is
+called the final voice permission model.
 
 ## 8. Simple-setup target
 

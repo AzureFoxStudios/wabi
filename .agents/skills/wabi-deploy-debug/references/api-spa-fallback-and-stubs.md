@@ -13,13 +13,13 @@ return (StatusCode::NOT_FOUND, [(CONTENT_TYPE, "application/json")], r#"{"error"
 | Route | Body |
 |---|---|
 | `GET/PUT /api/user/theme`, `POST .../reset` | default theme JSON; in-memory map OK until WDB field |
-| `GET /api/places` | `{"places":[]}` |
+| `GET /api/places` | `{"places":[]}` (signed-in callers only; 401 JSON without a token) |
 | `GET /api/plugins` | `{"plugins":[]}` |
 
 ## Verify
 ```bash
 curl -s -o /dev/null -w "%{http_code}" https://wabi.chat/api/does-not-exist  # 404
-curl -s https://wabi.chat/api/places   # {"places":[]}
+curl -s -H "Authorization: Bearer $T" https://wabi.chat/api/places   # {"places":[]}  (without a token: 401 JSON, which is expected)
 # with token:
 curl -s -H "Authorization: Bearer $T" https://wabi.chat/api/user/theme
 ```

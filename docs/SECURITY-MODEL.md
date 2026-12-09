@@ -249,13 +249,13 @@ the `RevocationStore` (`state.rs:120`) on every authenticated request
 Revocation kinds:
 - **single token** — by `jti` (`revoke_token`).
 - **whole user** — `revoke_user(user_id)` force-logs out every token for that
-  user (cannot target the owner).
+  user (cannot target the owner; another administrator only by the owner).
 - **all tokens (epoch bump)** — `revoke_all_tokens()` raises an epoch; any token
   issued before it is rejected.
 
 HTTP endpoints:
 - `POST /api/auth/logout` — revokes the caller's own `jti`.
-- `POST /api/admin/revoke/user`  `{ "userId": <id> }` (admin)
+- `POST /api/admin/revoke/user`  `{ "userId": <id> }` (admin + step-up; only the owner may target another administrator)
 - `POST /api/admin/revoke/token` `{ "jti": "<id>" }` (owner only: a `jti`
   names no account, so no rank comparison is possible)
 - `POST /api/admin/revoke/all`    (owner only; global re-auth; see step-up, §6)
@@ -404,7 +404,7 @@ and `has_role` O(1) and live, instead of a hardcoded constant.
 | POST | `/api/auth/logout` | bearer | revokes own `jti` |
 | POST | `/api/auth/recover` | none | one-time recovery code → reassert owner |
 | POST | `/api/auth/stepup` | bearer | password → 10-min step-up token |
-| POST | `/api/admin/revoke/user` | admin + **step-up** | cannot target owner |
+| POST | `/api/admin/revoke/user` | admin + **step-up** | cannot target the owner; only the owner can revoke another administrator's sessions |
 | POST | `/api/admin/revoke/token` | owner | by `jti` |
 | POST | `/api/admin/revoke/all` | owner + **step-up** | global epoch bump |
 | POST | `/api/admin/transfer-ownership` | owner + **step-up** | |

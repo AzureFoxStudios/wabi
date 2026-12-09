@@ -7,6 +7,7 @@ curl -sS -o /dev/null -w '%{http_code} %{content_type}\n' http://<host>:3001/api
 curl -sS -o /dev/null -w '%{http_code} %{content_type}\n' http://<host>:3001/api/addons
 curl -sS -o /dev/null -w '%{http_code} %{content_type}\n' http://<host>:3001/api/channels
 # Broken: places/addons → 200 text/html (SPA index)
+# Healthy: places → 401 application/json without a token (JSON, not SPA HTML); with a token 200 application/json
 # Healthy control: channels → 200 application/json
 ```
 
@@ -37,6 +38,6 @@ Also prefer JSON-404 catch-all for unknown `/api/*` before SPA fallback (see `ap
 ## After deploy prove
 
 ```bash
-curl -s http://HOST:3001/api/places   # {"places":[]}
+curl -s -H "Authorization: Bearer $T" http://HOST:3001/api/places   # {"places":[]}
 curl -sI http://HOST:3001/api/addons | rg -i content-type
 ```

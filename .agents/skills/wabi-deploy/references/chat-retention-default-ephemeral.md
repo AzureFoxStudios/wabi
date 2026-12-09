@@ -72,5 +72,5 @@ The frontend worker referenced `shared/` as `frontend/../../shared/messageRetent
 ## UI copy
 
 - Prefer “Keep forever (opt-in)” over “Never”
-- Purge = clear-channel-messages (owner/admin); confirm destructive
+- Purge = clear-channel-messages (server owner only; admins are refused; not available in DMs or groups); confirm destructive
 - Leaving forever → timed: offer purge existing history

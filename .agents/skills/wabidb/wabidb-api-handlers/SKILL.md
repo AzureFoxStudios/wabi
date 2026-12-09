@@ -237,14 +237,20 @@ Admin handlers use admin_auth for shared account-access authentication, revocati
 and the owner/admin check; admin_auth_stepup additionally requires X-Stepup-Token.
 Do not introduce a signature-only JWT decoder: refresh, pre-auth, scoped Lore
 and step-up tokens are not account access credentials. Payments handlers share
-this account boundary. Revoke/transfer operations retain step-up. Password reset
-does not claim a newly implemented frontend step-up flow.
+this account boundary. Revoke, transfer and password-reset operations require
+step-up. The web admin reset dialog and the terminal client ask for the acting
+admin's own password and send `X-Stepup-Token` (December 2026 branch, not merged).
 
 ### Admin user password reset (2026-09-08)
 
 POST /api/admin/users/reset-password takes targetUserId, newPassword and optional
-temporary. Authenticate → reject self/owner/guest targets and temporary:true →
-validate/hash → await WabiDB user update → revoke target credentials.
+temporary. Step-up auth (`admin_auth_stepup_user`) → reject self and the owner →
+refuse another administrator unless the caller is the owner (or strictly
+outranks the target) → reject `temporary: true` → validate the password →
+reject guest-only and bot targets → hash → await the WabiDB user update →
+revoke the target's credentials. `POST /admin/revoke/user`
+is step-up gated too, and only the owner may revoke another administrator's
+sessions; `revoke/token` and `revoke/all` are owner-only.
 The UI offers a permanent reset with confirmation, never a temporary/force-change
 promise. The old clear-login-lockout endpoint is a no-op, not a usable recovery
 action, and is no longer presented in Settings. Revocation file durability is
@@ -296,3 +302,7 @@ When creating channels, the `channel_type` string is mapped to `ChannelKind` in 
 3. Add `use super::my_feature;` to `api/routes.rs`
 4. Add `.nest("/my-feature", my_feature::routes(state.clone()))` to the router
 5. Follow the read/write/auth patterns above
+6. Regenerate `docs/audits/authz-routes.json` with `python3 scripts/security/generate_authz_matrix.py`
+   (`scripts/tests/test_authz_routes.py` fails when it is out of date). Make the route refuse a
+   caller with no credential (401/403), or add it, with the reason, to the right list in
+   `core/crates/wabi-server/tests/authz_default_deny_contract.rs`. That test fails otherwise.
