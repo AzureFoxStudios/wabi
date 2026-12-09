@@ -4240,6 +4240,176 @@ async fn emoji_deletion_reaches_only_uploads_of_lower_rank() {
     assert!(exists("by_owner").await);
 }
 
+/// Emoji deletion is a staff power: a member or a guest socket is refused
+/// before any rank comparison, and nothing is deleted or broadcast.
+#[tokio::test]
+async fn non_admin_cannot_delete_a_custom_emoji() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, guest) = accounts(&state).await;
+    state
+        .wdb
+        .upsert_emote("party", "/uploads/party.png", "Party", "", "custom", "image", owner)
+        .await
+        .unwrap();
+    let app = app(&state);
+    let mut observer = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let member_client = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let guest_client = connect_guest(&app, &state, guest).await;
+    let exists = || {
+        let state = state.clone();
+        async move { state.wdb.get_emotes().await.unwrap().iter().any(|emote| emote.name == "party") }
+    };
+    observer.barrier().await;
+    observer.events.clear();
+
+    for mut actor in [member_client, guest_client] {
+        actor.emit("delete-emoji", json!({"name": "party"})).await;
+        let (kind, reply) = reply_of(&mut actor, &["delete-emoji-success", "delete-emoji-error"]).await;
+        assert_eq!(kind, "delete-emoji-error", "{reply}");
+        assert_eq!(reply["error"], "Only admins can delete emojis");
+        assert!(exists().await, "the emote must survive a refused delete");
+    }
+    observer.barrier().await;
+    assert!(!observer.events.iter().any(|event| event[0] == "emojis-list"), "a refused delete broadcasts nothing");
+
+    observer.emit("delete-emoji", json!({"name": "party"})).await;
+    observer.event("delete-emoji-success").await;
+    assert!(!exists().await);
+}
+
+/// Banning is a staff power: a member or a guest socket is refused, and the
+/// refusal neither blacklists, commits, evicts nor announces anything.
+#[tokio::test]
+async fn non_staff_cannot_ban_and_nothing_is_revoked_or_broadcast() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, guest) = accounts(&state).await;
+    let target = state.wdb.create_user("ban target", None, "registered-test-hash").await.unwrap();
+    let app = app(&state);
+    let mut owner_client = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let mut target_client = SocketClient::connect(&app, &jwt(&state, &claims(target, false))).await;
+    let member_client = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let guest_client = connect_guest(&app, &state, guest).await;
+    let blacklist = state.get_blacklist().await.unwrap();
+    for client in [&mut owner_client, &mut target_client] {
+        client.barrier().await;
+        client.events.clear();
+    }
+    let before = state.wdb.engine().projection_state().applied_commit_seq();
+
+    for mut actor in [member_client, guest_client] {
+        actor.emit("admin-ban-user", json!({"requestId": "x", "targetUserId": target})).await;
+        let (kind, reply) = reply_of(&mut actor, &["admin-ban-success", "admin-ban-error"]).await;
+        assert_eq!(kind, "admin-ban-error", "{reply}");
+        assert_eq!(reply["error"], "Only admins can ban users");
+        assert!(blacklist.is_user_banned(target as i64).await.is_none());
+        assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), before);
+    }
+    target_client.barrier().await;
+    assert!(!target_client.events.iter().any(|event| event[0] == "auth-revoked" || event[0] == "user-banned"),
+        "the target was evicted or told of a ban by a refused request");
+    owner_client.barrier().await;
+    assert!(!owner_client.events.iter().any(|event| event[0] == "user-banned"), "a refused ban broadcasts nothing");
+
+    owner_client.emit("admin-ban-user", json!({"requestId": "x", "targetUserId": target})).await;
+    owner_client.event("admin-ban-success").await;
+    assert!(blacklist.is_user_banned(target as i64).await.is_some());
+}
+
+/// Lifting a server ban is a staff power: a member socket is refused and the
+/// ban holds.
+#[tokio::test]
+async fn non_staff_cannot_lift_a_server_ban() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let stranger = state.wdb.create_user("stranger", None, "registered-test-hash").await.unwrap();
+    let app = app(&state);
+    let mut owner_client = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let mut actor = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let blacklist = state.get_blacklist().await.unwrap();
+    owner_client.emit("admin-ban-user", json!({"requestId": "b", "targetUserId": stranger})).await;
+    owner_client.event("admin-ban-success").await;
+    assert!(blacklist.is_user_banned(stranger as i64).await.is_some());
+    owner_client.barrier().await;
+    owner_client.events.clear();
+
+    actor.emit("admin-unban-user", json!({"requestId": "u", "targetUserId": stranger})).await;
+    let (kind, reply) = reply_of(&mut actor, &["admin-unban-success", "admin-unban-error"]).await;
+    assert_eq!(kind, "admin-unban-error", "{reply}");
+    assert_eq!(reply["error"], "Only admins can unban users");
+    assert!(blacklist.is_user_banned(stranger as i64).await.is_some(), "the ban still holds");
+    owner_client.barrier().await;
+    assert!(!owner_client.events.iter().any(|event| event[0] == "user-unbanned"), "a refused unban broadcasts nothing");
+
+    owner_client.emit("admin-unban-user", json!({"requestId": "u", "targetUserId": stranger})).await;
+    owner_client.event("admin-unban-success").await;
+    assert!(blacklist.is_user_banned(stranger as i64).await.is_none());
+}
+
+/// Reception is the owner's alone: a non-owner admin and a member are refused
+/// and no namespace-wide toggle is announced.
+#[tokio::test]
+async fn only_the_owner_toggles_reception() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let admin = staff_account(&state, "reception admin", "Admin", owner).await;
+    let app = app(&state);
+    let mut observer = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let admin_client = SocketClient::connect(&app, &jwt(&state, &claims(admin, false))).await;
+    let member_client = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let owner_client = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    observer.barrier().await;
+    observer.events.clear();
+
+    for mut actor in [admin_client, member_client] {
+        actor.emit("toggle-reception", json!({"enabled": true})).await;
+        let (kind, reply) = reply_of(&mut actor, &["toggle-reception-success", "toggle-reception-error"]).await;
+        assert_eq!(kind, "toggle-reception-error", "{reply}");
+        assert_eq!(reply["error"], "Only the server owner can manage Reception");
+    }
+    observer.barrier().await;
+    assert!(!observer.events.iter().any(|event| event[0] == "toggle-reception-success"), "a refused toggle broadcasts nothing");
+
+    owner_client.emit("toggle-reception", json!({"enabled": true})).await;
+    assert_eq!(observer.event("toggle-reception-success").await["enabled"], true);
+}
+
+/// Nobody bans the server owner, and the refusal says so rather than falling
+/// through to the rank check.
+#[tokio::test]
+async fn nobody_can_ban_the_server_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let admin = staff_account(&state, "owner ban admin", "Admin", owner).await;
+    let app = app(&state);
+    let mut owner_client = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let mut actor = SocketClient::connect(&app, &jwt(&state, &claims(admin, false))).await;
+    let blacklist = state.get_blacklist().await.unwrap();
+    owner_client.barrier().await;
+    owner_client.events.clear();
+    let before = state.wdb.engine().projection_state().applied_commit_seq();
+
+    actor.emit("admin-ban-user", json!({"requestId": "o", "targetUserId": owner})).await;
+    let (kind, reply) = reply_of(&mut actor, &["admin-ban-success", "admin-ban-error"]).await;
+    assert_eq!(kind, "admin-ban-error", "{reply}");
+    assert_eq!(reply["error"], "The server owner cannot be banned");
+    assert!(blacklist.is_user_banned(owner as i64).await.is_none());
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), before);
+    owner_client.barrier().await;
+    assert!(!owner_client.events.iter().any(|event| event[0] == "auth-revoked" || event[0] == "user-banned"),
+        "the owner was evicted or told of a ban by a refused request");
+
+    // The same admin still bans a member, so the refusal is about the target.
+    actor.emit("admin-ban-user", json!({"requestId": "m", "targetUserId": member})).await;
+    let (kind, reply) = reply_of(&mut actor, &["admin-ban-success", "admin-ban-error"]).await;
+    assert_eq!(kind, "admin-ban-success", "{reply}");
+    assert!(blacklist.is_user_banned(member as i64).await.is_some());
+}
+
 /// A server whose config names `admins` as configured admins.
 async fn server_with_admins(path: &Path, admins: Vec<i64>) -> Arc<AppState> {
     Arc::new(
