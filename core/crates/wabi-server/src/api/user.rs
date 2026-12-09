@@ -45,6 +45,34 @@ pub(crate) fn profile_text(
     Ok(text.to_owned())
 }
 
+/// A new or changed account name: 1-32 visible characters after trimming.
+/// Applies to new input only; stored names are not rewritten.
+pub(crate) fn account_username(raw: &str) -> std::result::Result<String, String> {
+    let name = raw.trim();
+    let invisible = |c: char| {
+        matches!(
+            c,
+            '\u{00AD}'
+                | '\u{034F}'
+                | '\u{061C}'
+                | '\u{115F}'
+                | '\u{1160}'
+                | '\u{180E}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2060}'..='\u{2064}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{3164}'
+                | '\u{FEFF}'
+        )
+    };
+    let count = name.chars().count();
+    if count == 0 || count > 32 || name.chars().any(|c| c.is_control() || invisible(c)) {
+        return Err("Username must be 1-32 visible characters".into());
+    }
+    Ok(name.to_owned())
+}
+
 pub(crate) fn profile_image_url(
     value: &serde_json::Value,
     field: &str,
@@ -136,7 +164,8 @@ pub(crate) fn profile_user_patch(
 ) -> std::result::Result<wabidb::domain::UserUpdate, String> {
     let mut patch = wabidb::domain::UserUpdate::default();
     if let Some(value) = data.get("username") {
-        patch.username = Some(profile_text(value, "username", 32, false)?);
+        let raw = value.as_str().ok_or("username must be text")?;
+        patch.username = Some(account_username(raw)?);
     }
     if let Some(value) = data.get("profilePicture") {
         patch.profile_picture = Some(profile_image_url(value, "profilePicture")?);

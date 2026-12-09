@@ -176,10 +176,21 @@ pub fn preflight_command(
             });
         }
         let name = record.username.to_lowercase();
-        if users.iter().any(|user| user.username.to_lowercase() == name && (registered || user.user_id != record.user_id)) {
+        if users.iter().any(|user| (registered || user.user_id != record.user_id)
+            && (user.username.to_lowercase() == name
+                || user.handle.as_ref().is_some_and(|handle| handle.to_lowercase() == name))) {
             return Err(crate::error::WabiError::Validation {
                 command: "user_identity".into(), reason: "username is already taken".into(),
             });
+        }
+        if let Some(handle) = record.handle.as_ref().filter(|_| registered) {
+            let handle = handle.to_lowercase();
+            if users.iter().any(|user| user.username.to_lowercase() == handle
+                || user.handle.as_ref().is_some_and(|other| other.to_lowercase() == handle)) {
+                return Err(crate::error::WabiError::Validation {
+                    command: "user_identity".into(), reason: "handle is already taken".into(),
+                });
+            }
         }
         if registered { users.push(record); }
         else if let Some(current) = users.iter_mut().find(|user| user.user_id == record.user_id) {
@@ -486,5 +497,76 @@ mod tests {
         }
         let results = proj.query(&state, &UsersFilter { limit: Some(2), ..Default::default() }).unwrap();
         assert_eq!(results.len(), 2);
+    }
+
+    #[test]
+    fn preflight_admits_no_new_name_equal_to_another_handle_but_replays_old_duplicates() {
+        use crate::format::record::RecordKind;
+        use crate::sequencer::types::EventToWrite;
+        let user = |username: &str, handle: Option<&str>| UserRecord {
+            user_id: 0,
+            username: username.into(),
+            handle: handle.map(String::from),
+            color: "blue".into(),
+            password_hash: "hash".into(),
+            is_registered: true,
+            is_active: true,
+            created_at_micros: 1_000_000,
+            last_seen_micros: 1_000_000,
+            profile_picture: None,
+            username_font: None,
+            bio: None,
+            status_message: None,
+        };
+        let write = |event_type: &str, record: &UserRecord| EventToWrite {
+            stream_id: "users".into(),
+            event_type: event_type.into(),
+            stream_kind: 6,
+            record_kind: RecordKind::Event,
+            plaintext: encode_record(record),
+        };
+        // Two stored accounts already share a handle: replay applies both.
+        let state = ProjectionState::new();
+        for (seq, record) in [(1, user("ronin", Some("ronin"))), (2, user("ronin-old", Some("ronin")))] {
+            UsersProjection.apply(&DurableEvent {
+                commit_seq: seq, stream_id: "users".into(), event_type: "user_registered".into(),
+                payload: encode_record(&record),
+            }, &state).unwrap();
+        }
+        assert_eq!(UsersProjection.query(&state, &UsersFilter::default()).unwrap().len(), 2);
+
+        let taken = |result: Result<()>, reason: &str| match result {
+            Err(crate::error::WabiError::Validation { command, reason: got }) => {
+                assert_eq!(command, "user_identity");
+                assert_eq!(got, reason);
+            }
+            other => panic!("expected {reason:?}, got {other:?}"),
+        };
+        // A new handle equal to another account's username or handle.
+        taken(preflight_command(&[write("user_registered", &user("ronin-2", Some("Ronin")))], &state), "handle is already taken");
+        taken(preflight_command(&[write("user_registered", &user("someone", Some("ronin-old")))], &state), "handle is already taken");
+        // A new or renamed username equal to another account's handle.
+        let mut other = user("alice", Some("ali"));
+        other.user_id = 3;
+        UsersProjection.apply(&DurableEvent {
+            commit_seq: 3, stream_id: "users".into(), event_type: "user_registered".into(),
+            payload: encode_record(&other),
+        }, &state).unwrap();
+        taken(preflight_command(&[write("user_registered", &user("ALI", None))], &state), "username is already taken");
+        let mut rename = user("Ali", None);
+        rename.user_id = 1;
+        taken(preflight_command(&[write("user_updated", &rename)], &state), "username is already taken");
+        // Within one batch, a later registration sees an earlier one's handle.
+        taken(preflight_command(&[
+            write("user_registered", &user("bea", Some("bee"))),
+            write("user_registered", &user("bee", None)),
+        ], &state), "username is already taken");
+
+        // Allowed: an account takes its own handle as its name, and fresh names pass.
+        let mut own = user("Ali", None);
+        own.user_id = 3;
+        preflight_command(&[write("user_updated", &own)], &state).unwrap();
+        preflight_command(&[write("user_registered", &user("carol", Some("carol")))], &state).unwrap();
+        preflight_command(&[write("user_registered", &user("guest", None))], &state).unwrap();
     }
 }

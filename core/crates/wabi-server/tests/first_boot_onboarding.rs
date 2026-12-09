@@ -1440,3 +1440,238 @@ async fn encrypted_stopped_move_preserves_community_id_and_retires_original() {
         "reseeded passive tree lost the new Authority's write"
     );
 }
+
+fn request_from(path: &str, body: serde_json::Value, bearer: Option<&str>, last_octet: u8) -> Request<Body> {
+    let mut request = api_request(path, body, bearer);
+    request
+        .extensions_mut()
+        .insert(ConnectInfo(SocketAddr::from(([10, 9, 8, last_octet], 42001))));
+    request
+}
+
+async fn identity_server() -> (tempfile::TempDir, Arc<AppState>, axum::Router) {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let state = Arc::new(AppState::new(test_config(tmp.path())).await.unwrap());
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    (tmp, state, app)
+}
+
+async fn account_names(state: &AppState) -> Vec<(String, Option<String>)> {
+    use wabidb::engine::wabi_store::WabiStore;
+    let mut names: Vec<_> = state
+        .wdb
+        .list_users()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|user| (user.username, user.handle))
+        .collect();
+    names.sort();
+    names
+}
+
+#[tokio::test]
+async fn registration_refuses_duplicate_or_malformed_handles() {
+    let (_tmp, state, app) = identity_server().await;
+    let owner = app.clone().oneshot(register_request("ronin")).await.unwrap();
+    assert_eq!(owner.status(), StatusCode::OK);
+    let before = account_names(&state).await;
+
+    let long = "a".repeat(10_000);
+    let attempts = [
+        ("ronin", true),
+        ("RONIN", true),
+        ("@ronin", true),
+        ("hermes-bot", false),
+        ("ro\u{202e}nin", false),
+        ("has space", false),
+        ("line\nbreak", false),
+        (long.as_str(), false),
+    ];
+    for (index, (handle, taken)) in attempts.into_iter().enumerate() {
+        let response = app
+            .clone()
+            .oneshot(request_from(
+                "/auth/register",
+                serde_json::json!({"username":"ronin-2","password":"password123","handle":handle}),
+                None,
+                index as u8 + 1,
+            ))
+            .await
+            .unwrap();
+        let status = response.status();
+        if taken {
+            assert!(
+                matches!(status, StatusCode::BAD_REQUEST | StatusCode::CONFLICT),
+                "a handle equal to another account's handle was accepted: {handle:?} -> {status}"
+            );
+        } else {
+            assert_eq!(status, StatusCode::BAD_REQUEST, "malformed handle {:?} was accepted", handle.chars().take(20).collect::<String>());
+        }
+    }
+    assert_eq!(account_names(&state).await, before, "a refused registration created an account");
+
+    // A well-formed unique handle still works, and is stored lowercased.
+    let alice = app
+        .clone()
+        .oneshot(request_from(
+            "/auth/register",
+            serde_json::json!({"username":"alice","password":"password123","handle":"@Ali"}),
+            None,
+            40,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(alice.status(), StatusCode::OK);
+    assert_eq!(json_response(alice).await["user"]["handle"], "ali");
+
+    // A later username equal to that handle is refused.
+    let ali = app
+        .clone()
+        .oneshot(request_from(
+            "/auth/register",
+            serde_json::json!({"username":"Ali","password":"password123"}),
+            None,
+            41,
+        ))
+        .await
+        .unwrap();
+    assert!(
+        matches!(ali.status(), StatusCode::BAD_REQUEST | StatusCode::CONFLICT),
+        "a username equal to another account's handle was accepted: {}",
+        ali.status()
+    );
+    let names = account_names(&state).await;
+    assert_eq!(names.len(), 2, "{names:?}");
+    assert_eq!(
+        names.iter().filter(|(_, handle)| handle.as_deref() == Some("ronin")).count(),
+        1,
+        "{names:?}"
+    );
+}
+
+#[tokio::test]
+async fn register_and_guest_apply_username_rules() {
+    let (_tmp, state, app) = identity_server().await;
+    assert_eq!(app.clone().oneshot(register_request("ronin")).await.unwrap().status(), StatusCode::OK);
+    let before = account_names(&state).await;
+
+    let long = "b".repeat(33);
+    let refused = ["ronin\u{200b}", " ronin", "ro\u{202e}nin", "a\nb", "a\tb", "hermes-bot", long.as_str()];
+    let mut octet = 0u8;
+    for name in refused {
+        for path in ["/auth/register", "/auth/guest"] {
+            octet += 1;
+            let response = app
+                .clone()
+                .oneshot(request_from(
+                    path,
+                    serde_json::json!({"username":name,"password":"password123"}),
+                    None,
+                    octet,
+                ))
+                .await
+                .unwrap();
+            let status = response.status();
+            assert!(
+                matches!(status, StatusCode::BAD_REQUEST | StatusCode::CONFLICT),
+                "{path} accepted username {name:?}: {status}"
+            );
+        }
+    }
+    assert_eq!(account_names(&state).await, before, "a refused join created an account");
+
+    // Allowed: a server-made guest name, a visible guest name, and a
+    // registered name with outer whitespace, stored trimmed.
+    octet += 1;
+    let generated = app
+        .clone()
+        .oneshot(request_from("/auth/guest", serde_json::json!({}), None, octet))
+        .await
+        .unwrap();
+    assert_eq!(generated.status(), StatusCode::OK);
+    octet += 1;
+    let visitor = app
+        .clone()
+        .oneshot(request_from("/auth/guest", serde_json::json!({"username":"visitor"}), None, octet))
+        .await
+        .unwrap();
+    assert_eq!(visitor.status(), StatusCode::OK);
+    octet += 1;
+    let trimmed = app
+        .clone()
+        .oneshot(request_from(
+            "/auth/register",
+            serde_json::json!({"username":"  Bea Two ","password":"password123"}),
+            None,
+            octet,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(trimmed.status(), StatusCode::OK);
+    assert_eq!(json_response(trimmed).await["user"]["username"], "Bea Two");
+    assert_eq!(account_names(&state).await.len(), 4);
+}
+
+#[tokio::test]
+async fn profile_rename_refuses_newlines_and_invisible_characters() {
+    let (_tmp, state, app) = identity_server().await;
+    let owner = app.clone().oneshot(register_request("ronin")).await.unwrap();
+    assert_eq!(owner.status(), StatusCode::OK);
+    let member = app
+        .clone()
+        .oneshot(request_from(
+            "/auth/register",
+            serde_json::json!({"username":"member","password":"password123","handle":"memb"}),
+            None,
+            1,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(member.status(), StatusCode::OK);
+    let member = json_response(member).await;
+    let carol = app
+        .clone()
+        .oneshot(request_from(
+            "/auth/register",
+            serde_json::json!({"username":"carol","password":"password123","handle":"cee"}),
+            None,
+            2,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(carol.status(), StatusCode::OK);
+    let token = member["accessToken"].as_str().unwrap();
+    let before = account_names(&state).await;
+
+    let put = |body: serde_json::Value| {
+        let mut request = Request::put("/user/settings")
+            .header("content-type", "application/json")
+            .header("authorization", format!("Bearer {token}"))
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        request
+            .extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 42001))));
+        request
+    };
+    for name in ["a\nb", "a\tb", "ron\u{200b}in", "\u{2066}ronin", &"c".repeat(33)] {
+        let response = app.clone().oneshot(put(serde_json::json!({"displayName":name}))).await.unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "rename to {name:?} was accepted");
+    }
+    // Another account's handle is not a free display name either.
+    let taken_handle = app.clone().oneshot(put(serde_json::json!({"displayName":"Cee"}))).await.unwrap();
+    assert!(
+        matches!(taken_handle.status(), StatusCode::BAD_REQUEST | StatusCode::CONFLICT),
+        "a rename to another account's handle was accepted: {}",
+        taken_handle.status()
+    );
+    assert_eq!(account_names(&state).await, before, "a refused rename changed an account");
+
+    // An account renames itself, including to its own handle.
+    for name in ["Ronin Two", "Memb"] {
+        let response = app.clone().oneshot(put(serde_json::json!({"displayName":name}))).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "rename to {name:?} was refused");
+    }
+    assert!(account_names(&state).await.iter().any(|(name, handle)| name == "Memb" && handle.as_deref() == Some("memb")));
+}

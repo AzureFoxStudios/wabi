@@ -184,6 +184,23 @@ pub(crate) fn validate_new_password(password: &str) -> Result<()> {
     Ok(())
 }
 
+/// A chosen handle: one leading '@' dropped, lowercased, then
+/// `[a-z][a-z0-9_]{1,31}` (the rule the sign-up form already applies).
+fn account_handle(raw: &str) -> Result<String> {
+    let trimmed = raw.trim();
+    let handle = trimmed.strip_prefix('@').unwrap_or(trimmed).to_lowercase();
+    let mut chars = handle.chars();
+    let well_formed = chars.next().is_some_and(|c| c.is_ascii_lowercase())
+        && (2..=32).contains(&handle.len())
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+    if !well_formed {
+        return Err(AppError::BadRequest(
+            "Handle must be 2-32 lowercase letters, digits or _".into(),
+        ));
+    }
+    Ok(handle)
+}
+
 /// Register a new user
 async fn handle_register(
     State(state): State<Arc<AppState>>,
@@ -231,9 +248,14 @@ async fn handle_register(
         }
         None
     };
-    if req.username.trim().is_empty() {
-        return Err(AppError::BadRequest("Username cannot be empty".into()));
+    let username = crate::api::user::account_username(&req.username).map_err(AppError::BadRequest)?;
+    if username.eq_ignore_ascii_case(crate::api::bots::HERMES_BOT_USERNAME) {
+        return Err(AppError::BadRequest("Username already taken".into()));
     }
+    let handle = match req.handle.as_deref() {
+        Some(raw) => account_handle(raw)?,
+        None => username.to_lowercase(),
+    };
     validate_new_password(&req.password)?;
 
     if let Some(name) = &req.community_name {
@@ -301,7 +323,7 @@ async fn handle_register(
 
     let password_hash = bcrypt::hash(&req.password, bcrypt::DEFAULT_COST)?;
 
-    let existing = state.wdb.get_user_by_username(&req.username).await?;
+    let existing = state.wdb.get_user_by_username(&username).await?;
     if existing.is_some() {
         return Err(AppError::BadRequest("Username already taken".into()));
     }
@@ -321,19 +343,15 @@ async fn handle_register(
             .map_err(|error| AppError::Internal(format!("Cannot save community name: {error}")))?;
     }
 
-    let handle = req
-        .handle
-        .clone()
-        .unwrap_or_else(|| req.username.to_lowercase());
     let user_id_u64 = state
         .wdb
-        .create_user(&req.username, Some(&handle), &password_hash)
+        .create_user(&username, Some(&handle), &password_hash)
         .await?;
     let user_id = user_id_u64 as i64;
 
     // First registrant on a fresh server automatically becomes the owner.
     let was_first = state
-        .claim_ownership(user_id, &req.username)
+        .claim_ownership(user_id, &username)
         .await
         .map_err(|error| {
             AppError::Internal(format!(
@@ -384,7 +402,7 @@ async fn handle_register(
     }
 
     let (access_token, refresh_token) =
-        generate_account_jwts(&state, user_id, &req.username, false, None).await?;
+        generate_account_jwts(&state, user_id, &username, false, None).await?;
 
     Ok(Json(AuthResponse::new(
         access_token,
@@ -392,7 +410,7 @@ async fn handle_register(
         false,
         AuthUserProfile {
             id: user_id,
-            username: req.username,
+            username,
             handle: Some(handle),
             color: "#98D8C8".to_string(),
             is_registered: true,
@@ -659,9 +677,18 @@ async fn handle_guest(
             "Guest access is disabled on this server".into(),
         ));
     }
-    let username = req
-        .username
-        .unwrap_or_else(|| format!("Guest_{}", uuid::Uuid::new_v4()));
+    // The generated default is server-made; only a chosen name is checked.
+    let username = match req.username.as_deref() {
+        Some(raw) => {
+            let username =
+                crate::api::user::account_username(raw).map_err(AppError::BadRequest)?;
+            if username.eq_ignore_ascii_case(crate::api::bots::HERMES_BOT_USERNAME) {
+                return Err(AppError::BadRequest("Username already taken".into()));
+            }
+            username
+        }
+        None => format!("Guest_{}", uuid::Uuid::new_v4()),
+    };
 
     // Guest users: empty password hash, handle = username.
     let user_id_u64 = state.wdb.create_user(&username, None, "").await?;
