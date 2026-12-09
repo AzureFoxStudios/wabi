@@ -241,11 +241,12 @@ Revocation kinds:
 - **all tokens (epoch bump)** — `revoke_all_tokens()` raises an epoch; any token
   issued before it is rejected.
 
-HTTP endpoints (all require admin):
+HTTP endpoints:
 - `POST /api/auth/logout` — revokes the caller's own `jti`.
-- `POST /api/admin/revoke/user`  `{ "userId": <id> }`
-- `POST /api/admin/revoke/token` `{ "jti": "<id>" }`
-- `POST /api/admin/revoke/all`    (global re-auth; see step-up, §6)
+- `POST /api/admin/revoke/user`  `{ "userId": <id> }` (admin)
+- `POST /api/admin/revoke/token` `{ "jti": "<id>" }` (owner only: a `jti`
+  names no account, so no rank comparison is possible)
+- `POST /api/admin/revoke/all`    (owner only; global re-auth; see step-up, §6)
 
 Tokens are signed with `jwt_secret` (§8) using HS256.
 
@@ -388,8 +389,8 @@ and `has_role` O(1) and live, instead of a hardcoded constant.
 | POST | `/api/auth/recover` | none | one-time recovery code → reassert owner |
 | POST | `/api/auth/stepup` | bearer | password → 10-min step-up token |
 | POST | `/api/admin/revoke/user` | admin + **step-up** | cannot target owner |
-| POST | `/api/admin/revoke/token` | admin | by `jti` |
-| POST | `/api/admin/revoke/all` | admin + **step-up** | global epoch bump |
+| POST | `/api/admin/revoke/token` | owner | by `jti` |
+| POST | `/api/admin/revoke/all` | owner + **step-up** | global epoch bump |
 | POST | `/api/admin/transfer-ownership` | owner + **step-up** | |
 | POST | `/api/admin/recovery-codes` | owner + **step-up** | returns codes once |
 | POST | `/api/admin/users/reset-password` | admin + **step-up** | not self, owner or bot; only the owner can reset another admin |
@@ -416,7 +417,7 @@ them: the transfer spends them. After a transfer, only the new owner's codes rec
 
 **Suspected bearer-token theft:**
 1. `POST /api/auth/stepup` (re-prove password) → get step-up token.
-2. `POST /api/admin/revoke/all` with the step-up token → force everyone
+2. As the owner, `POST /api/admin/revoke/all` with the step-up token → force everyone
    (including the attacker) to re-authenticate.
 3. Optionally revoke a specific user with `/api/admin/revoke/user`.
 
@@ -518,6 +519,9 @@ A defensive security review of wabi-server/socket.io/addons/Tauri was conducted
 - Registry-backed kill-switch: `UploadRegistry::revoke/is_revoked`.
 - `serve_upload` returns 410 for revoked names.
 - Admin routes: `POST /api/admin/uploads/revoke` + `GET /api/admin/uploads`.
+  A non-owner admin revokes only its own files, or files whose recorded
+  uploader it strictly outranks and that are not in a DM or group; a file with
+  no recorded uploader is the owner's to revoke.
 - Whiteboard `serve_whiteboard_file` requires real auth.
 
 ### WS-7 — Tauri hardening

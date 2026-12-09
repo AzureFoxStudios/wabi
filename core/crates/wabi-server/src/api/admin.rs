@@ -1956,8 +1956,15 @@ async fn revoke_all(
     State(state): State<Arc<AppState>>,
     headers: axum::http::HeaderMap,
 ) -> Response {
-    if let Err(resp) = admin_auth_stepup(&headers, &state).await {
-        return resp;
+    let actor = match admin_auth_stepup(&headers, &state).await {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
+    if !state.is_owner(actor).await {
+        return json_error(
+            StatusCode::FORBIDDEN,
+            "Only the server owner can sign out every account",
+        );
     }
     if state.revoke_all_tokens().await.is_err() {
         return json_error(StatusCode::INTERNAL_SERVER_ERROR, "Failed to durably revoke sessions");
@@ -1971,8 +1978,17 @@ async fn revoke_token(
     headers: axum::http::HeaderMap,
     Json(input): Json<RevokeTokenInput>,
 ) -> Response {
-    if let Err(resp) = admin_auth(&headers, &state).await {
-        return resp;
+    let actor = match admin_auth(&headers, &state).await {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
+    // A jti names no account, so no rank comparison is possible: only the
+    // owner, who outranks everyone, may revoke a session by its id.
+    if !state.is_owner(actor).await {
+        return json_error(
+            StatusCode::FORBIDDEN,
+            "Only the server owner can revoke a session by its id",
+        );
     }
     if state
         .revoke_token_with_exp(input.jti.clone(), input.exp.unwrap_or(i64::MAX))
@@ -2047,6 +2063,42 @@ async fn revoke_upload(
         Ok(id) => id,
         Err(resp) => return resp,
     };
+    if !state.is_owner(caller).await {
+        let meta = state.upload_registry.get(&req.filename).await;
+        let Some(uploader) = meta.as_ref().and_then(|meta| meta.uploader_id) else {
+            return json_error(
+                StatusCode::FORBIDDEN,
+                "Only the server owner can revoke a file with no recorded uploader",
+            );
+        };
+        if uploader != caller && !state.outranks(caller, uploader).await {
+            return json_error(
+                StatusCode::FORBIDDEN,
+                "You can only revoke files uploaded by members of lower rank",
+            );
+        }
+        if let Some(channel_id) = meta.and_then(|meta| meta.channel_id) {
+            if uploader != caller {
+                match state.wdb.get_channel(&channel_id).await {
+                    Err(_) => {
+                        return json_error(
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            "The file's room could not be checked",
+                        );
+                    }
+                    Ok(Some(channel))
+                        if crate::channel_access::is_conversation(channel.channel_kind) =>
+                    {
+                        return json_error(
+                            StatusCode::FORBIDDEN,
+                            "Files in private conversations are not revoked by server rank",
+                        );
+                    }
+                    Ok(_) => {}
+                }
+            }
+        }
+    }
     let newly_revoked = match state
         .upload_registry
         .revoke_canonical(&req.filename, state.wdb.engine(), u64::try_from(caller).unwrap_or(0))
