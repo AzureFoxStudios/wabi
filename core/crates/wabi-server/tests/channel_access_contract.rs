@@ -4457,3 +4457,173 @@ async fn admins_cannot_tell_an_existing_dm_from_a_missing_one() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
 }
+
+/// Rooms are made, renamed and removed by admins: a member's create, rename
+/// and delete are each refused and the room list is unchanged; the owner's
+/// rename of the same room succeeds.
+#[tokio::test]
+async fn non_admin_cannot_create_rename_or_delete_a_room() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, _outsider, owner) = users(&state).await;
+    let room = channel(&state, owner, ChannelKind::Text).await;
+    // The member can open the room, so only the admin check refuses its writes.
+    state.wdb.add_channel_member(&room, member, MemberRole::Member).await.unwrap();
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let member_token = jwt(&state, member);
+    let before = state.wdb.list_channels(None).await.unwrap().len();
+    let path = format!("/channels/{room}");
+
+    for (method, path, body, error) in [
+        (Method::POST, "/channels", json!({"name": "forged", "channel_type": "text"}), "only admins can create channels"),
+        (Method::PATCH, path.as_str(), json!({"name": "renamed"}), "only admins can update channels"),
+        (Method::DELETE, path.as_str(), json!(null), "only admins can delete channels"),
+    ] {
+        let (status, body) = request(&app, method.clone(), path, &member_token, body).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {path}: {body}");
+        assert_eq!(body["error"], error, "{method} {path}");
+    }
+    let channels = state.wdb.list_channels(None).await.unwrap();
+    assert_eq!(channels.len(), before, "a refused request changed the room list");
+    assert!(!channels.iter().any(|c| c.name == "forged"), "a member created a room");
+    let stored = state.wdb.get_channel(&room).await.unwrap().expect("a member deleted the room");
+    assert_eq!(stored.name, "private canary", "a member renamed the room");
+
+    let (status, body) = request(&app, Method::PATCH, &path, &jwt(&state, owner), json!({"name": "renamed"})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(state.wdb.get_channel(&room).await.unwrap().unwrap().name, "renamed");
+}
+
+/// A room gate is an admin setting: a member and a moderator are refused, no
+/// gate is stored and the member still joins; the owner sets the gate.
+#[tokio::test]
+async fn only_admins_set_a_room_gate() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, moderator, owner) = users(&state).await;
+    state.wdb.ingest_event("rbac", "assign_role", &json!({"userId": moderator,
+        "workspaceId": "default-workspace", "role": "Moderator", "assignedBy": owner})).await.unwrap();
+    let room = channel(&state, owner, ChannelKind::Text).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let owner_token = jwt(&state, owner);
+    let gate = format!("/server-center/channel-gates/{room}");
+
+    for (label, actor) in [("member", member), ("moderator", moderator)] {
+        let (status, body) = request(&app, Method::PUT, &gate, &jwt(&state, actor), json!({"minRole": "admin"})).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{label}: {body}");
+        assert_eq!(body["error"], "Admin access required", "{label}");
+    }
+    let (status, gates) = request(&app, Method::GET, "/server-center/channel-gates", &owner_token, json!(null)).await;
+    assert_eq!(status, StatusCode::OK, "{gates}");
+    assert!(gates["minRoles"].get(&room).is_none(), "a refused gate was stored: {gates}");
+    let (status, body) = request(&app, Method::POST, &format!("/channels/{room}/join"), &jwt(&state, member), json!(null)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, body) = request(&app, Method::PUT, &gate, &owner_token, json!({"minRole": "admin"})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["minRole"], "admin");
+}
+
+/// Raid posture, community rules and the community role list are admin
+/// settings: a member's save of each is refused and the stored values are
+/// unchanged; the owner turns raid posture on.
+#[tokio::test]
+async fn non_admin_cannot_change_raid_posture_rules_or_community_roles() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, _outsider, owner) = users(&state).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let owner_token = jwt(&state, owner);
+    let member_token = jwt(&state, member);
+    let (status, body) = request(&app, Method::PUT, "/server-center/rules", &owner_token,
+        json!({"text": "be kind", "requireAckBeforePosting": false, "materialChange": true})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let rules_before = request(&app, Method::GET, "/server-center/rules", &owner_token, json!(null)).await.1["rules"].clone();
+    assert_eq!(rules_before["text"], "be kind", "{rules_before}");
+    let (status, roles_before) = request(&app, Method::GET, "/server-center/community-roles", &owner_token, json!(null)).await;
+    assert_eq!(status, StatusCode::OK, "{roles_before}");
+
+    for (path, body) in [
+        ("/server-center/raid-mode", json!({"minutes": 30})),
+        ("/server-center/rules", json!({"text": "forged", "requireAckBeforePosting": false, "materialChange": true})),
+        ("/server-center/community-roles", json!({"expectedRevision": 0, "roles": [], "channelRoles": {}})),
+    ] {
+        let (status, body) = request(&app, Method::PUT, path, &member_token, body).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {body}");
+        assert_eq!(body["error"], "Admin access required", "{path}");
+    }
+    let (status, raid) = request(&app, Method::GET, "/server-center/raid-mode", &owner_token, json!(null)).await;
+    assert_eq!(status, StatusCode::OK, "{raid}");
+    assert_eq!(raid["active"], false, "a member turned raid posture on: {raid}");
+    let rules = request(&app, Method::GET, "/server-center/rules", &owner_token, json!(null)).await.1["rules"].clone();
+    assert_eq!(rules, rules_before, "a member changed the rules");
+    let roles = request(&app, Method::GET, "/server-center/community-roles", &owner_token, json!(null)).await.1;
+    assert_eq!(roles["revision"], roles_before["revision"], "a member changed the role list: {roles}");
+
+    let (status, body) = request(&app, Method::PUT, "/server-center/raid-mode", &owner_token, json!({"minutes": 30})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["active"], true);
+}
+
+/// The ban list is for staff: a member is refused, a moderator reads it.
+#[tokio::test]
+async fn ban_list_is_staff_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, moderator, owner) = users(&state).await;
+    state.wdb.ingest_event("rbac", "assign_role", &json!({"userId": moderator,
+        "workspaceId": "default-workspace", "role": "Moderator", "assignedBy": owner})).await.unwrap();
+    let app = create_api_router(state.clone()).with_state(state.clone());
+
+    let (status, body) = request(&app, Method::GET, "/server-center/bans", &jwt(&state, member), json!(null)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["error"], "Staff access required");
+    assert!(body.get("userIds").is_none(), "a member read the ban list: {body}");
+
+    let (status, body) = request(&app, Method::GET, "/server-center/bans", &jwt(&state, moderator), json!(null)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["userIds"].is_array(), "{body}");
+}
+
+/// A guest session cannot change voice policy even when it carries an admin
+/// account's id; the same account's ordinary session can.
+#[tokio::test]
+async fn guest_session_of_an_admin_account_cannot_change_voice_policy() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, _outsider, owner) = users(&state).await;
+    let voice = channel(&state, member, ChannelKind::Voice).await;
+    state.wdb.add_channel_member(&voice, owner, MemberRole::Member).await.unwrap();
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let owner_token = jwt(&state, owner);
+    let now = chrono::Utc::now().timestamp();
+    let guest_token = jsonwebtoken::encode(
+        &jsonwebtoken::Header::default(),
+        &JwtClaims {
+            sub: owner.to_string(),
+            username: format!("user-{owner}"),
+            is_guest: true,
+            exp: now + 3600,
+            iat: now,
+            jti: uuid::Uuid::new_v4().to_string(),
+            stepup: false,
+            token_type: "access".into(),
+        },
+        &jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes()),
+    )
+    .unwrap();
+    let path = format!("/voice-policy/{voice}");
+    let (status, before) = request(&app, Method::GET, &path, &owner_token, json!(null)).await;
+    assert_eq!(status, StatusCode::OK, "{before}");
+
+    let (status, body) = request(&app, Method::PUT, &path, &guest_token, json!({"entryMode": "listen_only"})).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    assert_eq!(body["error"], "only admins can change voice policy");
+    let (status, after) = request(&app, Method::GET, &path, &owner_token, json!(null)).await;
+    assert_eq!(status, StatusCode::OK, "{after}");
+    assert_eq!(after["voiceSettings"], before["voiceSettings"], "a guest session changed voice policy");
+
+    let (status, body) = request(&app, Method::PUT, &path, &owner_token, json!({"entryMode": "listen_only"})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_ne!(body["voiceSettings"], before["voiceSettings"], "{body}");
+}
