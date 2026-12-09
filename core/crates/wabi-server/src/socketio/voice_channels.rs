@@ -625,7 +625,7 @@ async fn on_voice_channel_kick(socket: SocketRef, data: Value, state: SioState, 
         return;
     }
     let target_rank_ok = match target_user_id.strip_prefix("user-").and_then(|id| id.parse::<i64>().ok()) {
-        Some(target) if target > 0 => voice_moderator_outranks(&state, my_user_id, target).await,
+        Some(target) if target > 0 => voice_moderator_outranks(&state, my_user_id, target, Some(crate::state::PeerAction::VoiceModeration)).await,
         _ => false,
     };
     if !target_rank_ok {

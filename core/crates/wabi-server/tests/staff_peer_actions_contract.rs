@@ -748,3 +748,407 @@ async fn unban_of_admin_is_owner_only_inline() {
         assert!(blacklist.is_user_banned(admin_b as i64).await.is_none(), "{switch:?}");
     }
 }
+
+// ─── Demotion and community voice moderation (switch ON) ────────────────────
+
+/// A community voice channel with a process-unique id (media replay is
+/// process-wide), as in realtime_security_contract.rs.
+async fn unique_voice_channel(state: &Arc<AppState>, name: &str, owner: u64) -> String {
+    let channel_id = format!("voice-fixture-{}", uuid::Uuid::new_v4());
+    let mut channel = wabidb::domain::Channel::new(&channel_id, name, owner);
+    channel.channel_kind = ChannelKind::Voice;
+    let engine = state.wdb.engine();
+    engine.get_or_create_stream_key(&channel_id).await.unwrap();
+    engine
+        .run_command(wabidb::sequencer::types::CommandCommit {
+            caller_user_id: owner,
+            caller_device_id: "fixture".into(),
+            command_name: "unique_voice_channel_fixture".into(),
+            idempotency_key: None,
+            room_owner_precondition: None,
+            essential: true,
+            response_tx: tokio::sync::oneshot::channel().0,
+            events: vec![wabidb::sequencer::types::EventToWrite {
+                stream_id: channel_id.clone(),
+                event_type: "channel_created".into(),
+                stream_kind: 6,
+                record_kind: wabidb::format::record::RecordKind::Event,
+                plaintext: serde_json::to_vec(&channel).unwrap(),
+            }],
+        })
+        .await
+        .unwrap();
+    assert_eq!(state.wdb.get_channel(&channel_id).await.unwrap().unwrap().channel_kind, ChannelKind::Voice);
+    channel_id
+}
+
+async fn admin_account(state: &AppState, name: &str, role: &str, owner: u64) -> u64 {
+    let uid = state.wdb.create_user(name, None, "registered-test-hash").await.unwrap();
+    state
+        .wdb
+        .ingest_event(
+            "rbac",
+            "assign_role",
+            &json!({"userId": uid, "workspaceId": "default-workspace", "role": role, "assignedBy": owner}),
+        )
+        .await
+        .unwrap();
+    uid
+}
+
+impl Client {
+    async fn assign(&mut self, target: u64, role: &str, expected: &str) -> Value {
+        let request = uuid::Uuid::new_v4().to_string();
+        self.emit("assign-role", json!({"targetUserId": target, "roleName": role, "requestId": request})).await;
+        let result = self.outcome("assign-role-success", "assign-role-error", expected).await;
+        assert_eq!(result["requestId"], request.as_str());
+        result
+    }
+    /// Waits for either `ok` or `err` and asserts that `expected` came, so a
+    /// refusal where success is expected fails with the refusal shown.
+    async fn outcome(&mut self, ok: &str, err: &str, expected: &str) -> Value {
+        for _ in 0..20 {
+            if let Some(index) = self.events.iter().position(|event| event[0] == ok || event[0] == err) {
+                let event = self.events.remove(index);
+                assert_eq!(event[0], expected, "{event}");
+                return event[1].clone();
+            }
+            let batch = Self::transport(&self.app, Method::GET, &self.path(), String::new()).await;
+            for packet in batch.split('\u{1e}') {
+                if let Some(payload) = packet.strip_prefix("42") { self.events.push(serde_json::from_str(payload).unwrap()); }
+                else if packet == "2" { Self::transport(&self.app, Method::POST, &self.path(), "3".into()).await; }
+            }
+        }
+        panic!("missing {ok} or {err} event");
+    }
+    async fn join_voice(&mut self, room: &str) {
+        self.emit("voice-channel-join", json!({"channelId": room})).await;
+        assert_eq!(self.event("voice-channel-admitted").await["channelId"], room);
+    }
+    fn saw(&self, name: &str) -> bool {
+        self.events.iter().any(|event| event[0] == name)
+    }
+}
+
+fn stored_role(role: Option<String>) -> String {
+    role.unwrap_or_default()
+}
+
+/// With the switch on an admin demotes a different admin to Member or
+/// Moderator, and the change is recorded as that admin's. With it off,
+/// missing or unreadable the same request is refused and writes nothing.
+#[tokio::test]
+async fn switch_on_admin_demotes_peer_admin_attributed() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let state = server(tmp.path()).await;
+    let (owner, admin_a, admin_b, _member) = seed(&state).await;
+    let admin_c = admin_account(&state, "admin-c", "Admin", owner).await;
+    let app = app(&state).layer(wabi_server::socketio::create_socket_layer(state.clone()));
+    let mut socket = Client::connect(&app, &token(&state, admin_a, "a-socket", false)).await;
+
+    for off in SWITCH_OFF_STATES {
+        set_switch(tmp.path(), off);
+        let before = applied(&state);
+        let refused = socket.assign(admin_b, "member", "assign-role-error").await;
+        assert_eq!(refused["error"], "Only the server owner can change another administrator's role", "{off:?}");
+        assert!(state.is_admin(admin_b as i64).await, "{off:?}");
+        assert_eq!(applied(&state), before, "{off:?}: a refused demotion writes nothing");
+    }
+
+    set_switch(tmp.path(), Some(SWITCH_ON));
+    let done = socket.assign(admin_b, "member", "assign-role-success").await;
+    assert_eq!(done["targetUserId"], admin_b);
+    assert!(!state.is_admin(admin_b as i64).await);
+    assert_eq!(stored_role(state.wdb.get_user_role("default-workspace", admin_b).await.unwrap()), "Member");
+    let (status, stats) = call(&app, http("GET", "/admin/stats", &token(&state, owner, "o-stats", false), None, Value::Null)).await;
+    assert_eq!(status, StatusCode::OK, "{stats}");
+    assert!(
+        stats["recentAudit"].as_array().unwrap().iter().any(|row| row["action"] == "role_assigned"
+            && row["targetUser"] == "admin-b"
+            && row["performedBy"] == "admin-a"
+            && row["details"] == "Assigned Member role"),
+        "the demotion is recorded as admin A's: {}",
+        stats["recentAudit"]
+    );
+
+    let done = socket.assign(admin_c, "mod", "assign-role-success").await;
+    assert_eq!(done["targetUserId"], admin_c);
+    assert_eq!(stored_role(state.wdb.get_user_role("default-workspace", admin_c).await.unwrap()), "Moderator");
+    assert_eq!(state.staff_rank(admin_c as i64).await, Some(1));
+}
+
+/// Pins, switch on: nobody but the owner makes an admin, the owner's role and
+/// a configured admin's role cannot be changed this way, and the old
+/// remove-role command still refuses an admin target. Nothing is written or
+/// broadcast.
+#[tokio::test]
+async fn switch_on_admin_still_cannot_make_admin_or_touch_owner_or_configured_admin() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let state = configured_server(tmp.path(), vec![MATRIX_CONFIGURED_ADMIN]).await;
+    let x = matrix(&state).await;
+    let app = app(&state).layer(wabi_server::socketio::create_socket_layer(state.clone()));
+    set_switch(tmp.path(), Some(SWITCH_ON));
+    let mut observer = Client::connect(&app, &token(&state, x.u as u64, "u-socket", false)).await;
+    observer.settle().await;
+    observer.events.clear();
+    let mut socket = Client::connect(&app, &token(&state, x.a as u64, "a-socket", false)).await;
+    let before = applied(&state);
+
+    for target in [x.u, x.m] {
+        let refused = socket.assign(target as u64, "Admin", "assign-role-error").await;
+        assert_eq!(refused["error"], "Only the server owner can make an administrator", "target {target}");
+    }
+    // Re-granting Admin to a peer admin is refused too (by rank before the
+    // switch existed, by the grant ceiling once the peer check passes).
+    socket.assign(x.b as u64, "Admin", "assign-role-error").await;
+    let refused = socket.assign(x.owner as u64, "member", "assign-role-error").await;
+    assert_eq!(refused["error"], "The server owner's role cannot be changed");
+    for role in ["member", "mod"] {
+        let refused = socket.assign(x.configured as u64, role, "assign-role-error").await;
+        assert_eq!(
+            refused["error"],
+            "This member is a configured administrator. Change the server configuration to remove administrator access."
+        );
+    }
+    socket.emit("remove-role", json!({"targetUserId": x.b, "roleName": "member"})).await;
+    assert_eq!(socket.event("remove-role-error").await["error"], "Only the server owner can change another administrator's role");
+
+    assert_eq!(applied(&state), before, "a refused role change writes nothing");
+    assert!(state.is_admin(x.b).await && state.is_admin(x.configured).await && state.is_owner(x.owner).await);
+    assert!(!state.is_admin(x.u).await && !state.is_admin(x.m).await);
+    observer.settle().await;
+    assert!(
+        !observer.events.iter().any(|event| event[0] == "role-updated" || event[0] == "user-role-updated"),
+        "a refused role change is not broadcast: {:?}",
+        observer.events
+    );
+}
+
+/// Switch on, community voice: an admin mutes, deafens, kicks and moves a
+/// different admin. The owner stays out of reach, and a moderator gains
+/// nothing over another moderator.
+#[tokio::test(flavor = "current_thread")]
+async fn switch_on_admin_mutes_deafens_kicks_and_moves_peer_admin() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let state = server(tmp.path()).await;
+    let (owner, admin_a, admin_b, _member) = seed(&state).await;
+    let moderator = admin_account(&state, "mod-m", "Moderator", owner).await;
+    let peer_moderator = admin_account(&state, "mod-n", "Moderator", owner).await;
+    let room = unique_voice_channel(&state, "peer voice", owner).await;
+    let other = unique_voice_channel(&state, "peer voice two", owner).await;
+    for channel in [&room, &other] {
+        for uid in [owner, admin_a, admin_b, moderator, peer_moderator] {
+            state.wdb.add_channel_member(channel, uid, MemberRole::Member).await.unwrap();
+        }
+    }
+    let app = app(&state).layer(wabi_server::socketio::create_socket_layer(state.clone()));
+    set_switch(tmp.path(), Some(SWITCH_ON));
+    let mut owner_c = Client::connect(&app, &token(&state, owner, "o-socket", false)).await;
+    let mut a_c = Client::connect(&app, &token(&state, admin_a, "a-socket", false)).await;
+    let mut b_c = Client::connect(&app, &token(&state, admin_b, "b-socket", false)).await;
+    let mut mod_c = Client::connect(&app, &token(&state, moderator, "m-socket", false)).await;
+    let mut peer_mod_c = Client::connect(&app, &token(&state, peer_moderator, "n-socket", false)).await;
+    for client in [&mut owner_c, &mut a_c, &mut b_c, &mut peer_mod_c] {
+        client.join_voice(&room).await;
+    }
+
+    // Refused: the owner as target, and a moderator on a peer moderator.
+    let before = applied(&state);
+    for (command, error) in [("voice-mute", "voice-mute-error"), ("voice-deafen", "voice-deafen-error")] {
+        a_c.emit(command, json!({"channelId": room, "targetUserId": owner})).await;
+        assert!(a_c.event(error).await["error"].as_str().unwrap().contains("lower rank"), "{command} on the owner");
+    }
+    a_c.emit("voice-channel-kick", json!({"channelId": room, "targetUserId": format!("user-{owner}")})).await;
+    assert_eq!(a_c.event("voice-channel-kick-error").await["error"], "You can only kick members of lower rank");
+    a_c.emit("move-user-to-voice-channel", json!({"targetUserId": format!("user-{owner}"), "toChannelId": other})).await;
+    assert!(a_c.event("move-user-to-voice-channel-error").await["error"].as_str().unwrap().contains("lower rank"));
+    mod_c.emit("voice-channel-kick", json!({"channelId": room, "targetUserId": format!("user-{peer_moderator}")})).await;
+    assert_eq!(mod_c.event("voice-channel-kick-error").await["error"], "You can only kick members of lower rank");
+    assert_eq!(applied(&state), before, "a refused action writes nothing");
+    assert!(!state.wdb.is_user_muted(&room, owner).await.unwrap() && !state.wdb.is_user_deafened(&room, owner).await.unwrap());
+    for client in [&mut owner_c, &mut peer_mod_c] {
+        client.settle().await;
+        for name in ["voice-self-kicked", "voice-self-moved", "voice-user-muted", "voice-user-deafened"] {
+            assert!(!client.saw(name), "a refused action reached {name}: {:?}", client.events);
+        }
+    }
+
+    // Allowed: admin A on admin B.
+    a_c.emit("move-user-to-voice-channel", json!({"targetUserId": format!("user-{admin_b}"), "toChannelId": other})).await;
+    assert_eq!(a_c.outcome("breakout-user-moved", "move-user-to-voice-channel-error", "breakout-user-moved").await["toChannelId"], other.as_str());
+    assert_eq!(b_c.event("voice-self-moved").await["toChannelId"], other.as_str());
+    a_c.emit("voice-channel-kick", json!({"channelId": other, "targetUserId": format!("user-{admin_b}")})).await;
+    a_c.settle().await;
+    assert!(!a_c.saw("voice-channel-kick-error"), "{:?}", a_c.events);
+    assert_eq!(b_c.event("voice-self-kicked").await["channelId"], other.as_str());
+    a_c.emit("voice-mute", json!({"channelId": room, "targetUserId": admin_b})).await;
+    assert_eq!(a_c.outcome("voice-user-muted", "voice-mute-error", "voice-user-muted").await["dbUserId"], admin_b);
+    assert!(state.wdb.is_user_muted(&room, admin_b).await.unwrap());
+    a_c.emit("voice-deafen", json!({"channelId": room, "targetUserId": admin_b})).await;
+    assert_eq!(a_c.outcome("voice-user-deafened", "voice-deafen-error", "voice-user-deafened").await["dbUserId"], admin_b);
+    assert!(state.wdb.is_user_deafened(&room, admin_b).await.unwrap());
+}
+
+/// Switch on: an admin lifts a voice mute or deafen on a different admin only
+/// when it is attributed to someone other than the current owner.
+#[tokio::test(flavor = "current_thread")]
+async fn switch_on_peer_lift_only_for_non_owner_placed() {
+    use wabidb::projections::voice_restrictions::{encode_key, DEAFENS, MUTES};
+    let tmp = tempfile::TempDir::new().unwrap();
+    let state = server(tmp.path()).await;
+    let (owner, admin_a, admin_b, _member) = seed(&state).await;
+    let admin_c = admin_account(&state, "admin-c", "Admin", owner).await;
+    let room = unique_voice_channel(&state, "peer lift", owner).await;
+    for uid in [owner, admin_a, admin_b, admin_c] {
+        state.wdb.add_channel_member(&room, uid, MemberRole::Member).await.unwrap();
+    }
+    let app = app(&state).layer(wabi_server::socketio::create_socket_layer(state.clone()));
+    set_switch(tmp.path(), Some(SWITCH_ON));
+    let mut owner_c = Client::connect(&app, &token(&state, owner, "o-socket", false)).await;
+    let mut a_c = Client::connect(&app, &token(&state, admin_a, "a-socket", false)).await;
+    let mut b_c = Client::connect(&app, &token(&state, admin_b, "b-socket", false)).await;
+    let mut c_c = Client::connect(&app, &token(&state, admin_c, "c-socket", false)).await;
+    for client in [&mut owner_c, &mut a_c, &mut b_c, &mut c_c] {
+        client.join_voice(&room).await;
+    }
+
+    let cases = [
+        ("voice-mute", "voice-user-muted", "voice-unmute", "voice-unmute-error", "voice-user-unmuted",
+            "You can only unmute members of lower rank"),
+        ("voice-deafen", "voice-user-deafened", "voice-undeafen", "voice-undeafen-error", "voice-user-undeafened",
+            "You can only undeafen members of lower rank"),
+    ];
+    let restricted = |state: Arc<AppState>, room: String, place: &'static str| async move {
+        if place == "voice-mute" {
+            state.wdb.is_user_muted(&room, admin_b).await.unwrap()
+        } else {
+            state.wdb.is_user_deafened(&room, admin_b).await.unwrap()
+        }
+    };
+    for (place, placed, lift, error, lifted, refusal) in cases {
+        // The current owner's restriction stays the owner's to lift.
+        owner_c.emit(place, json!({"channelId": room, "targetUserId": admin_b})).await;
+        assert_eq!(owner_c.event(placed).await["dbUserId"], admin_b);
+        a_c.settle().await;
+        a_c.events.clear();
+        b_c.settle().await;
+        b_c.events.clear();
+        let before = applied(&state);
+        a_c.emit(lift, json!({"channelId": room, "targetUserId": admin_b})).await;
+        assert_eq!(a_c.event(error).await["error"], refusal, "{lift} of the owner's {place}");
+        assert!(restricted(state.clone(), room.clone(), place).await);
+        assert_eq!(applied(&state), before, "a refused lift writes nothing");
+        b_c.settle().await;
+        assert!(!b_c.saw(lifted), "a refused lift was broadcast");
+        owner_c.emit(lift, json!({"channelId": room, "targetUserId": admin_b})).await;
+        assert_eq!(owner_c.event(lifted).await["dbUserId"], admin_b);
+
+        // Another admin's restriction, and one admin B placed on itself, can be lifted.
+        for placer in [&mut c_c, &mut b_c] {
+            placer.emit(place, json!({"channelId": room, "targetUserId": admin_b})).await;
+            assert_eq!(placer.event(placed).await["dbUserId"], admin_b);
+            a_c.settle().await;
+            a_c.events.clear();
+            a_c.emit(lift, json!({"channelId": room, "targetUserId": admin_b})).await;
+            assert_eq!(a_c.outcome(lifted, error, lifted).await["dbUserId"], admin_b);
+            assert!(!restricted(state.clone(), room.clone(), place).await);
+        }
+    }
+
+    // An unattributed restriction (written before actor metadata) is not
+    // shown to be non-owner, so the peer lift refuses it.
+    let ps = state.wdb.engine().projection_state();
+    let seq = ps.applied_commit_seq();
+    ps.insert(MUTES, encode_key(&room, admin_b), serde_json::to_vec(&json!({"channel_id": room, "user_id": admin_b,
+        "muted_by_user_id": 0, "until_micros": i64::MAX, "set_at_micros": 0})).unwrap(), seq);
+    ps.insert(DEAFENS, encode_key(&room, admin_b), serde_json::to_vec(&json!({"channel_id": room, "user_id": admin_b,
+        "deafened_by_user_id": 0, "set_at_micros": 0})).unwrap(), seq);
+    a_c.settle().await;
+    a_c.events.clear();
+    for (_, _, lift, error, _, refusal) in cases {
+        a_c.emit(lift, json!({"channelId": room, "targetUserId": admin_b})).await;
+        assert_eq!(a_c.event(error).await["error"], refusal, "{lift} of an unattributed restriction");
+    }
+    assert!(state.wdb.is_user_muted(&room, admin_b).await.unwrap() && state.wdb.is_user_deafened(&room, admin_b).await.unwrap());
+    assert_eq!(applied(&state), seq);
+}
+
+/// Switch on: an admin auto-assigns, moves into and closes breakout rooms
+/// holding a different admin; the owner inside a room still blocks closing.
+#[tokio::test(flavor = "current_thread")]
+async fn switch_on_close_breakouts_with_peer_admin_inside() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let state = server(tmp.path()).await;
+    let (owner, admin_a, admin_b, _member) = seed(&state).await;
+    let mut parents = Vec::new();
+    for name in ["peer breakouts", "auto breakouts", "owner breakouts"] {
+        let parent = unique_voice_channel(&state, name, owner).await;
+        for uid in [owner, admin_a, admin_b] {
+            state.wdb.add_channel_member(&parent, uid, MemberRole::Member).await.unwrap();
+        }
+        parents.push(parent);
+    }
+    let app = app(&state).layer(wabi_server::socketio::create_socket_layer(state.clone()));
+    set_switch(tmp.path(), Some(SWITCH_ON));
+    let mut owner_c = Client::connect(&app, &token(&state, owner, "o-socket", false)).await;
+    let mut a_c = Client::connect(&app, &token(&state, admin_a, "a-socket", false)).await;
+    let mut b_c = Client::connect(&app, &token(&state, admin_b, "b-socket", false)).await;
+
+    async fn create(creator: &mut Client, parent: &str, auto_assign: bool) -> Vec<String> {
+        creator.emit("create-breakout-rooms", json!({"parentChannelId": parent, "roomCount": 2, "autoAssign": auto_assign})).await;
+        let rooms = loop {
+            let rooms = creator.event("breakout-rooms-created").await;
+            if rooms["parentChannelId"] == parent { break rooms; }
+        };
+        rooms["rooms"].as_array().unwrap().iter().map(|room| room["id"].as_str().unwrap().to_string()).collect()
+    }
+
+    // Move admin B into admin A's breakout, then close it with B inside.
+    b_c.join_voice(&parents[0]).await;
+    let rooms = create(&mut a_c, &parents[0], false).await;
+    a_c.emit("move-user-to-breakout", json!({"parentChannelId": parents[0], "targetUserId": format!("user-{admin_b}"),
+        "toChannelId": rooms[0]})).await;
+    assert_eq!(a_c.outcome("breakout-user-moved", "breakout-rooms-error", "breakout-user-moved").await["toChannelId"], rooms[0].as_str());
+    assert_eq!(b_c.event("voice-self-moved").await["toChannelId"], rooms[0].as_str());
+    a_c.emit("close-breakout-rooms", json!({"parentChannelId": parents[0]})).await;
+    let closed = a_c.outcome("breakout-rooms-closed", "breakout-rooms-error", "breakout-rooms-closed").await;
+    assert_eq!(closed["parentChannelId"], parents[0].as_str());
+    assert_eq!(b_c.event("voice-self-moved").await["toChannelId"], parents[0].as_str());
+    for room in &rooms {
+        assert!(state.wdb.get_channel(room).await.unwrap().is_none());
+    }
+
+    // Auto-assign takes admin B along, and leaves the owner where it is.
+    b_c.join_voice(&parents[1]).await;
+    owner_c.join_voice(&parents[1]).await;
+    owner_c.settle().await;
+    owner_c.events.clear();
+    let rooms = create(&mut a_c, &parents[1], true).await;
+    a_c.settle().await;
+    b_c.settle().await;
+    assert!(b_c.saw("voice-self-moved"), "auto-assign left admin B behind: {:?}", a_c.events);
+    let moved = b_c.event("voice-self-moved").await;
+    assert!(rooms.iter().any(|room| moved["toChannelId"] == room.as_str()), "{moved}");
+    owner_c.settle().await;
+    assert!(!owner_c.saw("voice-self-moved"), "auto-assign moved the owner");
+    a_c.events.clear();
+    a_c.emit("close-breakout-rooms", json!({"parentChannelId": parents[1]})).await;
+    let closed = a_c.outcome("breakout-rooms-closed", "breakout-rooms-error", "breakout-rooms-closed").await;
+    assert_eq!(closed["parentChannelId"], parents[1].as_str());
+
+    // The owner inside an admin's breakouts still blocks closing.
+    let rooms = create(&mut a_c, &parents[2], false).await;
+    owner_c.join_voice(&rooms[0]).await;
+    owner_c.settle().await;
+    owner_c.events.clear();
+    a_c.settle().await;
+    a_c.events.clear();
+    a_c.emit("close-breakout-rooms", json!({"parentChannelId": parents[2]})).await;
+    let error = a_c.event("breakout-rooms-error").await;
+    assert!(error["error"].as_str().unwrap().contains("outranks"), "{error}");
+    owner_c.settle().await;
+    assert!(!owner_c.saw("voice-self-moved") && !owner_c.saw("breakout-rooms-closed"), "{:?}", owner_c.events);
+    for room in &rooms {
+        assert!(state.wdb.get_channel(room).await.unwrap().is_some(), "a refused close deleted {room}");
+    }
+}

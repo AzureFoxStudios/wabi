@@ -19,9 +19,24 @@ async fn synchronize_voice_moderation_roster(state: &SioState, io: &SocketIo, ch
 // Voice mute, deafen and kick reach only a target of lower rank (owner above
 // admin above moderator above member), using the same owner/admin predicates
 // as admin-ban-user plus the moderator role. A bot holds no staff rank there.
-// Acting on yourself is not a rank question and stays allowed.
-async fn voice_moderator_outranks(state: &SioState, actor: i64, target: i64) -> bool {
-    actor == target || state.app.outranks(actor, target).await
+// Acting on yourself is not a rank question and stays allowed. With
+// `Some(PeerAction::VoiceModeration)` an admin also reaches a different admin
+// while the owner's staff_peer_actions switch is on; every caller is
+// Voice-kind only (require_call_channel / breakout_moderator), so this never
+// applies in a DM or group. `None` keeps the strict rank rule.
+async fn voice_moderator_outranks(state: &SioState, actor: i64, target: i64, peer: Option<crate::state::PeerAction>) -> bool {
+    actor == target || match peer {
+        Some(action) => state.app.outranks_or_peer(action, actor, target).await,
+        None => state.app.outranks(actor, target).await,
+    }
+}
+
+// A peer admin may lift a voice restriction on a different admin only when
+// the stored record names who placed it and that is not the current owner:
+// a restriction the owner placed stays the owner's to lift. A record that is
+// missing, unreadable or unattributed (0) refuses.
+fn voice_restriction_placed_by_non_owner(placed_by: Option<u64>, owner: Option<i64>) -> bool {
+    matches!(placed_by, Some(by) if by > 0 && Some(by as i64) != owner)
 }
 
 // Commit canonical WabiDB restrictions before updating local voice state and
@@ -50,7 +65,7 @@ async fn on_voice_mute(socket: SocketRef, data: Value, state: SioState, io: Sock
         let _ = socket.emit("voice-mute-error", &json!({ "error": "Only admins can mute users" }));
         return;
     }
-    if !voice_moderator_outranks(&state, my_user_id, target_user_id).await {
+    if !voice_moderator_outranks(&state, my_user_id, target_user_id, Some(crate::state::PeerAction::VoiceModeration)).await {
         let _ = socket.emit("voice-mute-error", &json!({ "error": "You can only mute members of lower rank" }));
         return;
     }
@@ -109,10 +124,23 @@ async fn on_voice_unmute(socket: SocketRef, data: Value, state: SioState, io: So
         return;
     }
     // Lifting is a staff power on the restricted account: it needs a higher
-    // rank, except that an account lifts a mute it placed on itself.
+    // rank, except that an account lifts a mute it placed on itself. While the
+    // owner's staff_peer_actions switch is on, an admin also lifts a mute on a
+    // different admin that the current owner did not place.
     if target_user_id != my_user_id && !state.app.outranks(my_user_id, target_user_id).await {
-        let _ = socket.emit("voice-unmute-error", &json!({ "channelId": channel_id, "error": "You can only unmute members of lower rank" }));
-        return;
+        use wabidb::projections::voice_restrictions;
+        let peer_lift = state.app.outranks_or_peer(crate::state::PeerAction::VoiceModeration, my_user_id, target_user_id).await
+            && voice_restriction_placed_by_non_owner(
+                state.app.wdb.engine().projection_state()
+                    .get(voice_restrictions::MUTES, &voice_restrictions::encode_key(&channel_id, target_user_id as u64))
+                    .and_then(|bytes| voice_restrictions::decode_mute(&bytes).ok())
+                    .map(|record| record.muted_by_user_id),
+                *state.app.owner_user_id.read().await,
+            );
+        if !peer_lift {
+            let _ = socket.emit("voice-unmute-error", &json!({ "channelId": channel_id, "error": "You can only unmute members of lower rank" }));
+            return;
+        }
     }
     // Nobody outranks the owner, so a restriction on the owner, attributed or
     // not, is lifted by the owner.
@@ -184,7 +212,7 @@ async fn on_voice_deafen(socket: SocketRef, data: Value, state: SioState, io: So
         let _ = socket.emit("voice-deafen-error", &json!({ "error": "Only admins can deafen users" }));
         return;
     }
-    if !voice_moderator_outranks(&state, my_user_id, target_user_id).await {
+    if !voice_moderator_outranks(&state, my_user_id, target_user_id, Some(crate::state::PeerAction::VoiceModeration)).await {
         let _ = socket.emit("voice-deafen-error", &json!({ "error": "You can only deafen members of lower rank" }));
         return;
     }
@@ -245,10 +273,23 @@ async fn on_voice_undeafen(socket: SocketRef, data: Value, state: SioState, io: 
         return;
     }
     // Lifting is a staff power on the restricted account: it needs a higher
-    // rank, except that an account lifts a deafen it placed on itself.
+    // rank, except that an account lifts a deafen it placed on itself. While
+    // the owner's staff_peer_actions switch is on, an admin also lifts a
+    // deafen on a different admin that the current owner did not place.
     if target_user_id != my_user_id && !state.app.outranks(my_user_id, target_user_id).await {
-        let _ = socket.emit("voice-undeafen-error", &json!({ "channelId": channel_id, "error": "You can only undeafen members of lower rank" }));
-        return;
+        use wabidb::projections::voice_restrictions;
+        let peer_lift = state.app.outranks_or_peer(crate::state::PeerAction::VoiceModeration, my_user_id, target_user_id).await
+            && voice_restriction_placed_by_non_owner(
+                state.app.wdb.engine().projection_state()
+                    .get(voice_restrictions::DEAFENS, &voice_restrictions::encode_key(&channel_id, target_user_id as u64))
+                    .and_then(|bytes| voice_restrictions::decode_deafen(&bytes).ok())
+                    .map(|record| record.deafened_by_user_id),
+                *state.app.owner_user_id.read().await,
+            );
+        if !peer_lift {
+            let _ = socket.emit("voice-undeafen-error", &json!({ "channelId": channel_id, "error": "You can only undeafen members of lower rank" }));
+            return;
+        }
     }
     // Nobody outranks the owner, so a restriction on the owner, attributed or
     // not, is lifted by the owner.

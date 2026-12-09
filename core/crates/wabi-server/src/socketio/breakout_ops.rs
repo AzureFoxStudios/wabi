@@ -60,7 +60,7 @@ async fn breakout_moderator(socket: &SocketRef, state: &SioState, parent: &str) 
     Some(identity)
 }
 
-async fn voice_relocation_allowed(socket: &SocketRef, state: &SioState, actor: &SocketIdentity, target: &str, destination: &str, error_event: &str) -> bool {
+async fn voice_relocation_allowed(socket: &SocketRef, state: &SioState, actor: &SocketIdentity, target: &str, destination: &str, error_event: &str, peer: Option<crate::state::PeerAction>) -> bool {
     let Some(target_uid) = target.strip_prefix("user-").and_then(|id| id.parse::<i64>().ok())
         .filter(|uid| *uid > 0 && target == format!("user-{uid}")) else { return false; };
     let self_move = target_uid == actor.user_id;
@@ -73,8 +73,9 @@ async fn voice_relocation_allowed(socket: &SocketRef, state: &SioState, actor: &
         && crate::auth_extractor::ensure_active_principal(&state.app, target_uid).await.is_ok()
         && can_access_channel(state, target_uid, destination).await;
     // A relocation takes the target off its room like a kick, so it reaches
-    // only a member of lower rank.
-    if allowed && !self_move && !voice_moderator_outranks(state, actor.user_id, target_uid).await {
+    // only a member of lower rank (or, with `peer`, a different admin while
+    // the owner's staff_peer_actions switch is on).
+    if allowed && !self_move && !voice_moderator_outranks(state, actor.user_id, target_uid, peer).await {
         allowed = false;
     }
     if allowed && !self_move {
@@ -459,7 +460,7 @@ async fn on_create_breakout_rooms(socket: SocketRef, data: Value, state: SioStat
         let assignments = assign_breakout_round_robin(primary_members.len(), created.len());
         for (member, room_idx) in primary_members.iter().zip(assignments) {
             let Some(room) = created.get(room_idx) else { continue };
-            if !voice_relocation_allowed(&socket, &state, &identity, member, &room.id, "breakout-rooms-error").await { continue; }
+            if !voice_relocation_allowed(&socket, &state, &identity, member, &room.id, "breakout-rooms-error", Some(crate::state::PeerAction::VoiceModeration)).await { continue; }
             let Ok((changed, moved)) = move_voice_participant(&state, member, &room.id, None).await else { continue; };
             if let Some(m) = &moved {
                 emit_voice_self_moved(&io, m, &room.id).await;
@@ -499,7 +500,9 @@ async fn on_close_breakout_rooms(socket: SocketRef, data: Value, state: SioState
     }
 
     // Closing moves every occupant and deletes rooms a staff member created,
-    // all at once: it needs to outrank each occupant and each room's creator.
+    // all at once: it needs to outrank each occupant and each room's creator
+    // (an admin also passes a different admin while the owner's
+    // staff_peer_actions switch is on; the owner still blocks).
     let mut accounts: HashSet<i64> = state.voice_channels.read().await.iter()
         .filter(|(id, _)| rooms.iter().any(|room| room.id == **id))
         .flat_map(|(_, members)| members.iter()
@@ -516,7 +519,7 @@ async fn on_close_breakout_rooms(socket: SocketRef, data: Value, state: SioState
         }
     }
     for uid in accounts {
-        if uid > 0 && uid != identity.user_id && !state.app.outranks(identity.user_id, uid).await {
+        if uid > 0 && uid != identity.user_id && !state.app.outranks_or_peer(crate::state::PeerAction::VoiceModeration, identity.user_id, uid).await {
             let _ = socket.emit("breakout-rooms-error", &json!({ "parentChannelId": parent_channel_id, "error": "Only someone who outranks everyone in the breakout rooms can close them" }));
             return;
         }
@@ -635,7 +638,7 @@ async fn on_move_user_to_breakout(socket: SocketRef, data: Value, state: SioStat
     let channel_gate = crate::channel_access::publication_gate(&state.app, &payload.to_channel_id).lock().await;
     if require_call_channel(&socket, &state, &payload.to_channel_id,
         wabidb::domain::ChannelKind::Voice, "breakout-rooms-error", None).await.is_none() { return; }
-    if !voice_relocation_allowed(&socket, &state, &identity, &payload.target_user_id, &payload.to_channel_id, "breakout-rooms-error").await { return; }
+    if !voice_relocation_allowed(&socket, &state, &identity, &payload.target_user_id, &payload.to_channel_id, "breakout-rooms-error", Some(crate::state::PeerAction::VoiceModeration)).await { return; }
     let Ok(entry) = self_move_entry(&socket, &state, &identity, &payload.target_user_id, &payload.to_channel_id, "breakout-rooms-error").await else { return; };
 
     let (changed, moved) =
@@ -699,7 +702,7 @@ async fn on_move_user_to_voice_channel(socket: SocketRef, data: Value, state: Si
     let channel_gate = crate::channel_access::publication_gate(&state.app, &payload.to_channel_id).lock().await;
     if require_call_channel(&socket, &state, &payload.to_channel_id,
         wabidb::domain::ChannelKind::Voice, "move-user-to-voice-channel-error", None).await.is_none() { return; }
-    if !voice_relocation_allowed(&socket, &state, &identity, &payload.target_user_id, &payload.to_channel_id, "move-user-to-voice-channel-error").await { return; }
+    if !voice_relocation_allowed(&socket, &state, &identity, &payload.target_user_id, &payload.to_channel_id, "move-user-to-voice-channel-error", Some(crate::state::PeerAction::VoiceModeration)).await { return; }
     let Ok(entry) = self_move_entry(&socket, &state, &identity, &payload.target_user_id, &payload.to_channel_id, "move-user-to-voice-channel-error").await else { return; };
 
     let (changed, moved) =

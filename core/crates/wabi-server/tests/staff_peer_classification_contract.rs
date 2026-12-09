@@ -110,26 +110,29 @@ const TABLE: &[(&str, &str, &str, Class)] = &[
     ("api/workspace_present.rs", "control", ".outranks(", Strict),
     ("socketio/badges_ops.rs", "handle_assign_badge", ".outranks(", Strict),
     ("socketio/badges_ops.rs", "handle_remove_badge", ".outranks(", Strict),
-    ("socketio/breakout_ops.rs", "on_close_breakout_rooms", ".outranks(", Strict),
-    ("socketio/breakout_ops.rs", "on_create_breakout_rooms", "voice_relocation_allowed(", Strict),
-    ("socketio/breakout_ops.rs", "on_move_user_to_breakout", "voice_relocation_allowed(", Strict),
-    ("socketio/breakout_ops.rs", "on_move_user_to_voice_channel", "voice_relocation_allowed(", Strict),
-    ("socketio/breakout_ops.rs", "voice_relocation_allowed", "voice_moderator_outranks(", Strict),
+    ("socketio/breakout_ops.rs", "on_close_breakout_rooms", ".outranks_or_peer(", Peer("VoiceModeration")),
+    ("socketio/breakout_ops.rs", "on_create_breakout_rooms", "voice_relocation_allowed(", Peer("VoiceModeration")),
+    ("socketio/breakout_ops.rs", "on_move_user_to_breakout", "voice_relocation_allowed(", Peer("VoiceModeration")),
+    ("socketio/breakout_ops.rs", "on_move_user_to_voice_channel", "voice_relocation_allowed(", Peer("VoiceModeration")),
+    ("socketio/breakout_ops.rs", "voice_relocation_allowed", "voice_moderator_outranks(", Wrapper),
     ("socketio/breakout_ops.rs", "voice_relocation_allowed", "voice_relocation_allowed(", Def),
     ("socketio/group_members_messages.rs", "on_edit_message", ".outranks(", Strict),
     ("socketio/group_members_messages.rs", "on_toggle_pin", ".outranks(", Strict),
     ("socketio/messages.rs", "on_delete_message", ".outranks(", Strict),
-    ("socketio/voice_channels.rs", "on_voice_channel_kick", "voice_moderator_outranks(", Strict),
-    ("socketio/voice_moderation.rs", "on_voice_deafen", "voice_moderator_outranks(", Strict),
-    ("socketio/voice_moderation.rs", "on_voice_mute", "voice_moderator_outranks(", Strict),
-    ("socketio/voice_moderation.rs", "on_voice_undeafen", ".outranks(", Strict),
-    ("socketio/voice_moderation.rs", "on_voice_unmute", ".outranks(", Strict),
-    ("socketio/voice_moderation.rs", "voice_moderator_outranks", ".outranks(", Strict),
+    ("socketio/voice_channels.rs", "on_voice_channel_kick", "voice_moderator_outranks(", Peer("VoiceModeration")),
+    ("socketio/voice_moderation.rs", "on_voice_deafen", "voice_moderator_outranks(", Peer("VoiceModeration")),
+    ("socketio/voice_moderation.rs", "on_voice_mute", "voice_moderator_outranks(", Peer("VoiceModeration")),
+    ("socketio/voice_moderation.rs", "on_voice_undeafen", ".outranks(", Peer("VoiceModeration")),
+    ("socketio/voice_moderation.rs", "on_voice_undeafen", ".outranks_or_peer(", Peer("VoiceModeration")),
+    ("socketio/voice_moderation.rs", "on_voice_unmute", ".outranks(", Peer("VoiceModeration")),
+    ("socketio/voice_moderation.rs", "on_voice_unmute", ".outranks_or_peer(", Peer("VoiceModeration")),
+    ("socketio/voice_moderation.rs", "voice_moderator_outranks", ".outranks(", Wrapper),
+    ("socketio/voice_moderation.rs", "voice_moderator_outranks", ".outranks_or_peer(", Wrapper),
     ("socketio/voice_moderation.rs", "voice_moderator_outranks", "voice_moderator_outranks(", Def),
     ("socketio/wiring_handlers.rs", "handle_admin_ban_user", ".outranks(", Strict),
     ("socketio/wiring_handlers.rs", "handle_admin_unban_user", ".outranks(", Strict),
-    ("socketio/wiring_handlers.rs", "handle_assign_role", ".outranks(", Strict),
-    ("socketio/wiring_handlers.rs", "handle_assign_role", ".staff_rank(", Strict),
+    ("socketio/wiring_handlers.rs", "handle_assign_role", ".outranks_or_peer(", Peer("DemoteAdmin")),
+    ("socketio/wiring_handlers.rs", "handle_assign_role", ".staff_rank(", Peer("DemoteAdmin")),
     ("socketio/wiring_handlers.rs", "handle_delete_emoji", ".outranks(", Strict),
     ("socketio/wiring_handlers.rs", "handle_remove_role", ".outranks(", Strict),
     ("state.rs", "outranks", ".outranks_with_owner(", Wrapper),
@@ -143,7 +146,7 @@ const TABLE: &[(&str, &str, &str, Class)] = &[
 
 /// Wrappers that take an explicit `peer: Option<PeerAction>` argument. Later
 /// tasks add a name here when they give the wrapper that parameter.
-const PEER_WRAPPERS: &[&str] = &[];
+const PEER_WRAPPERS: &[&str] = &["voice_moderator_outranks", "voice_relocation_allowed"];
 
 /// The rank primitives in state.rs, which take no `peer` argument.
 const STATE_PRIMITIVES: &[&str] = &["outranks", "outranks_with_owner", "staff_rank", "outranks_or_peer"];

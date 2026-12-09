@@ -399,9 +399,12 @@ pub async fn handle_assign_role(socket: SocketRef, data: Value, state: &SioState
 
     // Changing another account's role is a staff power on that account: the
     // caller must strictly outrank it, and may grant only roles below its own
-    // rank, so only the owner makes or unmakes an administrator.
+    // rank, so only the owner makes an administrator. While the owner's
+    // staff_peer_actions switch is on, an admin may also demote a different
+    // admin (to Moderator or Member only, by the grant ceiling below); the
+    // event records that admin as the one who did it.
     if target_user_id != caller_id {
-        if !state.app.outranks(caller_id, target_user_id).await {
+        if !state.app.outranks_or_peer(crate::state::PeerAction::DemoteAdmin, caller_id, target_user_id).await {
             warn!("[sio] assign-role: user {} does not outrank {}", caller_id, target_user_id);
             let _ = socket.emit("assign-role-error", &json!({ "requestId": request_id, "targetUserId": target_user_id,
                 "error": "Only the server owner can change another administrator's role" }));
