@@ -222,9 +222,9 @@ async fn non_owner_admin_cannot_change_switch_and_file_is_byte_identical() {
             assert_eq!(status, StatusCode::FORBIDDEN, "{body} -> {reply}");
             assert_eq!(policy_bytes(tmp.path()), before, "{body} wrote the file");
         }
-        let (status, _) =
+        let (status, reply) =
             request(&app, "POST", PATH, &bearer, Some(&stepup), Some(json!("garbage"))).await;
-        assert!(status.is_client_error(), "garbage body -> {status}");
+        assert_eq!(status, StatusCode::FORBIDDEN, "garbage body -> {reply}");
         assert_eq!(policy_bytes(tmp.path()), before);
         assert!(!state.admin_peer_actions_granted().await);
     }
@@ -1773,7 +1773,7 @@ async fn non_owner_is_refused_before_body_is_parsed() {
     let tmp = tempfile::TempDir::new().unwrap();
     let state = server(tmp.path()).await;
     let app = app(&state);
-    let (owner, admin_a, _admin_b, _member) = seed(&state).await;
+    let (owner, admin_a, _admin_b, member) = seed(&state).await;
     let bearer = token(&state, admin_a, "a-access", false);
     let stepup = token(&state, admin_a, "a-stepup", true);
     let before = policy_bytes(tmp.path());
@@ -1807,6 +1807,15 @@ async fn non_owner_is_refused_before_body_is_parsed() {
     }
     let (status, reply) = call(&app, raw(None, Some("application/json"), "\"garbage\"")).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "no token garbage -> {reply}");
+    // A member is refused as a non-admin, also before the body is parsed.
+    let member_bearer = token(&state, member, "m-access", false);
+    let member_stepup = token(&state, member, "m-stepup", true);
+    for body in [json!("garbage"), json!([1, 2]), json!(42)] {
+        let (status, reply) =
+            request(&app, "POST", PATH, &member_bearer, Some(&member_stepup), Some(body.clone())).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "member {body} -> {reply}");
+        assert_eq!(policy_bytes(tmp.path()), before, "member {body} wrote the file");
+    }
     assert!(!state.admin_peer_actions_granted().await);
 
     // The owner gets the request parser's own rejections, as before.
