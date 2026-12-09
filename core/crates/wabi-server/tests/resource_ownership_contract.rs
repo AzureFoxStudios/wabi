@@ -2221,6 +2221,66 @@ async fn album_item_staff_removal_needs_to_outrank_the_uploader() {
 }
 
 #[tokio::test]
+async fn album_item_with_unknown_adder_is_left_to_the_album_or_server_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (ids, _) = ranked_forum(&state).await;
+    let [owner, admin_a, _, mod_m, _, member] = ids;
+    let ch = channel(&state, &ids, ChannelKind::Gallery).await;
+    let album = state.wdb.create_album("channel", &ch, "member album", member).await.unwrap();
+    // Neither an /uploads path nor a registered file, so nothing says who added these items.
+    let mut items = Vec::new();
+    for url in ["https://cdn.example/x.png", "/uploads/unregistered.png", "https://cdn.example/y.png"] {
+        items.push(
+            state
+                .wdb
+                .add_item(&album, url, "x.png", None, None, Some("image/png"), owner)
+                .await
+                .unwrap(),
+        );
+    }
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let path = |item: &str| format!("/albums/{album}/items/{item}");
+    let listed = |id: String| {
+        let state = state.clone();
+        let album = album.clone();
+        async move { state.wdb.list_items(&album).await.unwrap().iter().any(|i| i.item_id == id) }
+    };
+
+    let seq = state.wdb.engine().projection_state().applied_commit_seq();
+    for item in &items[..2] {
+        for staff in [mod_m, admin_a] {
+            let (status, body) =
+                request(&app, Method::DELETE, &path(item), &jwt(&state, staff), Value::Null).await;
+            assert_eq!(
+                status,
+                StatusCode::FORBIDDEN,
+                "user {staff} removed an item whose adder is unknown: {body}"
+            );
+        }
+    }
+    assert_eq!(
+        state.wdb.engine().projection_state().applied_commit_seq(),
+        seq,
+        "a refused album item removal wrote something"
+    );
+    assert_eq!(state.wdb.list_items(&album).await.unwrap().len(), 3);
+
+    // The server owner and the album's owner still may.
+    assert_eq!(
+        request(&app, Method::DELETE, &path(&items[0]), &jwt(&state, owner), Value::Null).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert!(!listed(items[0].clone()).await);
+    assert_eq!(
+        request(&app, Method::DELETE, &path(&items[1]), &jwt(&state, member), Value::Null).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert!(!listed(items[1].clone()).await);
+    assert!(listed(items[2].clone()).await);
+}
+
+#[tokio::test]
 async fn staff_remove_a_lower_ranks_item_from_a_higher_ranks_album() {
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;

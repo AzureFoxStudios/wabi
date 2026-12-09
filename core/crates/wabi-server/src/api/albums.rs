@@ -345,7 +345,8 @@ async fn delete_item(
                 None => None,
             };
             if uploader != Some(auth.user_id) && auth.user_id as u64 != album.owner_user_id {
-                // Staff act on whoever added the item; the album's owner only when that is unknown.
+                // Staff act on whoever added the item. When that is unknown it may be anyone,
+                // the server owner included, so only the album's owner or the server owner may.
                 // Known limit (albums-incidents#1): add_item does not check who uploaded the file it
                 // points at, so the adder chooses this attribution until items record their adder.
                 let target = uploader.map(|u| u as u64).unwrap_or(album.owner_user_id);
@@ -353,6 +354,12 @@ async fn delete_item(
                     &state, &auth, &album.scope_id, target,
                 )
                 .await?;
+                if uploader.is_none() && !state.is_owner(auth.user_id).await {
+                    return Err(AppError::Forbidden(
+                        "Only the album's owner or the server owner can remove an item whose adder is unknown"
+                            .into(),
+                    ));
+                }
             }
             state
                 .wdb
