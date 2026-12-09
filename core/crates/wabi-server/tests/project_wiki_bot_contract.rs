@@ -621,6 +621,205 @@ async fn human_and_bot_share_durable_project_cards_without_lost_edits() {
     assert_eq!(saved["description"], "finished");
 }
 
+/// A planning channel owned by `human` holding one unassigned card. Returns
+/// the card's id and the card list as the human sees it.
+async fn board_with_one_card(
+    state: &Arc<AppState>,
+    app: &Router,
+) -> (u64, String, String, Value) {
+    let human = state
+        .wdb
+        .create_user("board-owner", None, "test-hash")
+        .await
+        .unwrap();
+    state.wdb.claim_owner(human).await.unwrap();
+    *state.owner_user_id.write().await = Some(human as i64);
+    let project = state
+        .wdb
+        .create_channel("Project", ChannelKind::Planning, human, false)
+        .await
+        .unwrap();
+    state
+        .wdb
+        .add_channel_member(&project, human, MemberRole::Member)
+        .await
+        .unwrap();
+    let (status, created) = request(
+        app,
+        Method::POST,
+        &format!("/projects/{project}/tasks"),
+        &jwt(state, human),
+        json!({
+            "operationId":"0c9a3f1e-5d7b-4c2a-9e61-7a8b9c0d1e2f",
+            "title":"Shared card", "status":"todo", "priority":"medium"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let task_id = created["taskId"].as_str().unwrap().to_string();
+    let (status, listed) = request(
+        app,
+        Method::GET,
+        &format!("/projects/{project}/tasks"),
+        &jwt(state, human),
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    assert_eq!(listed["tasks"].as_array().unwrap().len(), 1);
+    (human, project, task_id, listed)
+}
+
+/// Sends create, update and claim for the board as `credential`; each must be
+/// refused with 403.
+async fn card_writes_are_refused(
+    app: &Router,
+    credential: &str,
+    project: &str,
+    task_id: &str,
+    revision: &Value,
+) {
+    for (method, path, body) in [
+        (
+            Method::POST,
+            format!("/projects/{project}/tasks"),
+            json!({
+                "operationId":"6f1e2d3c-4b5a-4968-8776-a5b4c3d2e1f0",
+                "title":"Refused card", "status":"todo", "priority":"medium"
+            }),
+        ),
+        (
+            Method::PUT,
+            format!("/projects/{project}/tasks/{task_id}"),
+            json!({
+                "expectedRevision":revision, "title":"Refused edit",
+                "status":"done", "priority":"medium"
+            }),
+        ),
+        (
+            Method::POST,
+            format!("/projects/{project}/tasks/{task_id}/claim"),
+            json!({"expectedRevision":revision}),
+        ),
+    ] {
+        let (status, body) = request(app, method.clone(), &path, credential, body).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path}: {body}");
+    }
+}
+
+/// The card list is exactly what it was, and the owner can still edit the card
+/// at its current revision, so the 403s above are not a broken route.
+async fn board_unchanged_and_owner_still_edits(
+    app: &Router,
+    owner_credential: &str,
+    project: &str,
+    task_id: &str,
+    before: &Value,
+) {
+    let (status, after) = request(
+        app,
+        Method::GET,
+        &format!("/projects/{project}/tasks"),
+        owner_credential,
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{after}");
+    assert_eq!(&after, before);
+    let card = &after["tasks"][0];
+    assert_eq!(card["taskId"], task_id);
+    assert_eq!(card["title"], "Shared card");
+    assert_eq!(card["assigneeUserId"], Value::Null);
+    let (status, edited) = request(
+        app,
+        Method::PUT,
+        &format!("/projects/{project}/tasks/{task_id}"),
+        owner_credential,
+        json!({
+            "expectedRevision":card["revision"], "title":"Owner edit",
+            "status":"in_progress", "priority":"medium"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    assert_eq!(edited["title"], "Owner edit");
+}
+
+#[tokio::test]
+async fn outsider_cannot_create_claim_or_update_project_cards() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let (human, project, task_id, before) = board_with_one_card(&state, &app).await;
+    let outsider = state
+        .wdb
+        .create_user("board-stranger", None, "test-hash")
+        .await
+        .unwrap();
+    // A non-member is refused twice: by the require_channel route layer and
+    // again by require_participation in each handler. This case proves the
+    // pair holds, not either check alone; the timed-out member case below
+    // isolates the handler check.
+    card_writes_are_refused(
+        &app,
+        &jwt(&state, outsider),
+        &project,
+        &task_id,
+        &before["tasks"][0]["revision"],
+    )
+    .await;
+    board_unchanged_and_owner_still_edits(&app, &jwt(&state, human), &project, &task_id, &before)
+        .await;
+}
+
+#[tokio::test]
+async fn member_timed_out_in_the_project_cannot_create_claim_or_update_cards() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let (human, project, task_id, before) = board_with_one_card(&state, &app).await;
+    let member = state
+        .wdb
+        .create_user("board-member", None, "test-hash")
+        .await
+        .unwrap();
+    state
+        .wdb
+        .add_channel_member(&project, member, MemberRole::Member)
+        .await
+        .unwrap();
+    let until = chrono::Utc::now().timestamp() as u64 + 3600;
+    state
+        .get_blacklist()
+        .await
+        .unwrap()
+        .restrict_channel(&project, member as i64, "contract timeout", Some(until))
+        .await
+        .unwrap();
+    // The route layer does not look at timeouts; only require_participation
+    // in each handler refuses these.
+    card_writes_are_refused(
+        &app,
+        &jwt(&state, member),
+        &project,
+        &task_id,
+        &before["tasks"][0]["revision"],
+    )
+    .await;
+    // A timeout stops writes, not reads.
+    let (status, seen) = request(
+        &app,
+        Method::GET,
+        &format!("/projects/{project}/tasks"),
+        &jwt(&state, member),
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{seen}");
+    board_unchanged_and_owner_still_edits(&app, &jwt(&state, human), &project, &task_id, &before)
+        .await;
+}
+
 #[tokio::test]
 async fn wabi_bot_ping_requires_text_channel_membership_and_is_visible_to_human() {
     let dir = tempfile::tempdir().unwrap();
