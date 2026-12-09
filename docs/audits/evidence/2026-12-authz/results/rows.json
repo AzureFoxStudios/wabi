@@ -301,7 +301,7 @@
    {
     "denial_test": "tests/channel_access_contract.rs::album_ids_resolve_to_their_persisted_channel_before_access",
     "entry": "GET /api/albums/",
-    "file_line": "/home/user/wabi/core/crates/wabi-server/src/api/albums.rs:156",
+    "file_line": "core/crates/wabi-server/src/api/albums.rs:156",
     "guard": "AuthUser; membership_gate read + admit_current (albums.rs:161-162); require_scope -> channel_access::require_access on the queried scopeId (albums.rs:163, 70-76; channel_access.rs:159-189).",
     "handler": "list_albums",
     "id_source": "query: scopeType + scopeId",
@@ -313,7 +313,7 @@
    {
     "denial_test": "tests/channel_access_contract.rs::album_ids_resolve_to_their_persisted_channel_before_access",
     "entry": "POST /api/albums/",
-    "file_line": "/home/user/wabi/core/crates/wabi-server/src/api/albums.rs:179",
+    "file_line": "core/crates/wabi-server/src/api/albums.rs:179",
     "guard": "admit_mutation (albums.rs:184); require_scope -> require_access (188); require_participation on the same scopeId (189; channel_access.rs:252-266); e2ee::admit_album_write (191; e2ee.rs:735-766).",
     "handler": "create_album",
     "id_source": "body: scopeType, scopeId, name; owner from caller identity",
@@ -325,7 +325,7 @@
    {
     "denial_test": "tests/channel_access_contract.rs::album_ids_resolve_to_their_persisted_channel_before_access",
     "entry": "GET /api/albums/{id}",
-    "file_line": "/home/user/wabi/core/crates/wabi-server/src/api/albums.rs:213",
+    "file_line": "core/crates/wabi-server/src/api/albums.rs:213",
     "guard": "membership_gate read + admit_current (albums.rs:218-219); authorized_album resolves the persisted scope by id, drops deleted, then require_access on album.scope_id (albums.rs:220, 79-90).",
     "handler": "get_album",
     "id_source": "path: album id (globally sequence-assigned alb_<seq>)",
@@ -337,7 +337,7 @@
    {
     "denial_test": "tests/channel_access_contract.rs::authorized_album_lifecycle_is_truthful_and_cannot_change_a_different_parent",
     "entry": "DELETE /api/albums/{id}",
-    "file_line": "/home/user/wabi/core/crates/wabi-server/src/api/albums.rs:227",
+    "file_line": "core/crates/wabi-server/src/api/albums.rs:227",
     "guard": "admit_mutation (albums.rs:232); authorized_album -> require_access only (236); owner_user_id == caller OR is_admin OR has_role(Moderator) (237-244).",
     "handler": "delete_album",
     "id_source": "path: album id; scope from the stored album",
@@ -349,7 +349,7 @@
    {
     "denial_test": "tests/channel_access_contract.rs::album_ids_resolve_to_their_persisted_channel_before_access",
     "entry": "GET /api/albums/{id}/items",
-    "file_line": "/home/user/wabi/core/crates/wabi-server/src/api/albums.rs:259",
+    "file_line": "core/crates/wabi-server/src/api/albums.rs:259",
     "guard": "membership_gate read + admit_current (albums.rs:264-265); authorized_album -> require_access on stored scope (266); items keyed by (album_id, item_id) (wabidb projections/album_items.rs:47-54).",
     "handler": "list_items",
     "id_source": "path: album id",
@@ -361,7 +361,7 @@
    {
     "denial_test": "tests/channel_access_contract.rs::album_ids_resolve_to_their_persisted_channel_before_access",
     "entry": "POST /api/albums/{id}/items",
-    "file_line": "/home/user/wabi/core/crates/wabi-server/src/api/albums.rs:283",
+    "file_line": "core/crates/wabi-server/src/api/albums.rs:283",
     "guard": "admit_mutation (albums.rs:289); authorized_album (293); require_participation on album.scope_id (294); e2ee::admit_album_write (296); adapter re-resolves the live parent (adapter/mod.rs:259-274, 2383).",
     "handler": "add_item",
     "id_source": "path: album id; body: attachmentUrl, attachmentName, caption, size, mime",
@@ -373,7 +373,7 @@
    {
     "denial_test": "tests/channel_access_contract.rs::album_ids_resolve_to_their_persisted_channel_before_access",
     "entry": "PUT /api/albums/{id}/items/reorder",
-    "file_line": "/home/user/wabi/core/crates/wabi-server/src/api/albums.rs:353",
+    "file_line": "core/crates/wabi-server/src/api/albums.rs:353",
     "guard": "AuthUser; authorized_album -> require_access on stored scope (albums.rs:359).",
     "handler": "reorder_items",
     "id_source": "path: album id; body itemIds (discarded)",
@@ -385,7 +385,7 @@
    {
     "denial_test": "tests/channel_access_contract.rs::album_ids_resolve_to_their_persisted_channel_before_access",
     "entry": "DELETE /api/albums/{id}/items/{item_id}",
-    "file_line": "/home/user/wabi/core/crates/wabi-server/src/api/albums.rs:323",
+    "file_line": "core/crates/wabi-server/src/api/albums.rs:323",
     "guard": "admit_mutation (albums.rs:328); authorized_album (332); require_participation on album.scope_id (333); item must exist in this album (335-343). No owner/uploader/staff comparison.",
     "handler": "delete_item",
     "id_source": "path: album id + item id",
@@ -397,7 +397,7 @@
    {
     "denial_test": "tests/channel_access_contract.rs::album_ids_resolve_to_their_persisted_channel_before_access",
     "entry": "PUT /api/albums/{id}/featured",
-    "file_line": "/home/user/wabi/core/crates/wabi-server/src/api/albums.rs:366",
+    "file_line": "core/crates/wabi-server/src/api/albums.rs:366",
     "guard": "AuthUser; authorized_album -> require_access on stored scope (albums.rs:372).",
     "handler": "set_featured",
     "id_source": "path: album id; body featured (discarded)",

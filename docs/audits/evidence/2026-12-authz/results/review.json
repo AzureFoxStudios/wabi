@@ -3172,16 +3172,16 @@
    "client_impact": "The web admin screen no longer shows Reset on a peer admin's row for a non-owner admin; the owner still sees it. The reset dialog now shows a specific message for a wrong own password (401 at step-up) and for a refusal (403). The TUI reset flow now asks for a second, masked prompt (the admin's own password) and sends temporary:false; before this it could never succeed. No other callers of requestStepupToken or adminResetUserPassword depend on the error shape; communityEntryPoints.ts only catches the error, and the added properties are harmless there.",
    "commit": "c7a4122 (TUI, #3); dc4669f (frontend, #2). Both pushed to claude/bold-pasteur-gfch5s (ae1ccab..c7a4122)",
    "files_changed": [
-    "/home/user/wabi/frontend/src/lib/adminPasswordReset.ts",
-    "/home/user/wabi/frontend/src/lib/adminPasswordReset.test.ts",
-    "/home/user/wabi/frontend/src/lib/api/stepup.ts",
-    "/home/user/wabi/frontend/src/lib/api/auth.ts",
-    "/home/user/wabi/frontend/src/lib/api/adminResetUserPassword.test.ts",
-    "/home/user/wabi/frontend/src/lib/components/AdminWorkspace.svelte",
-    "/home/user/wabi/frontend/src/lib/components/admin/AdminUserList.svelte",
-    "/home/user/wabi/core/crates/wabi-tui/src/api.rs",
-    "/home/user/wabi/core/crates/wabi-tui/src/app.rs",
-    "/home/user/wabi/core/crates/wabi-tui/src/ui.rs"
+    "frontend/src/lib/adminPasswordReset.ts",
+    "frontend/src/lib/adminPasswordReset.test.ts",
+    "frontend/src/lib/api/stepup.ts",
+    "frontend/src/lib/api/auth.ts",
+    "frontend/src/lib/api/adminResetUserPassword.test.ts",
+    "frontend/src/lib/components/AdminWorkspace.svelte",
+    "frontend/src/lib/components/admin/AdminUserList.svelte",
+    "core/crates/wabi-tui/src/api.rs",
+    "core/crates/wabi-tui/src/app.rs",
+    "core/crates/wabi-tui/src/ui.rs"
    ],
    "notes": "I left #1 unfixed for the owner rather than force it in. The fix means changing an existing test, concurrent_admin_replacements_publish_each_committed_role_in_order. The plan doc already lists this item as needing the owner's rule, so the hard rules (\"stop and report rather than editing that test\", \"a product decision nobody has taken\") apply. The plan text at docs/plans/2026-12-08-authorization-adjudication.md:95 already describes the gap correctly. The 1c2e1fe commit title still overstates what that commit did, and only an amend could change it, which is forbidden. The TUI previously showed the typed new password in clear text; both reset prompts are now masked. No browser or real terminal session was used to validate the UI changes.",
    "per_lead": [
@@ -3216,7 +3216,7 @@
    "files_changed": [
     "core/crates/wabi-server/src/auth_credentials.rs"
    ],
-   "notes": "Pushed to origin/claude/bold-pasteur-gfch5s (c7a4122..c96940d). The commit trailer uses this session's own line, 'Co-Authored-By: Claude Opus 5.5', as the task instructions direct, not the 'Claude Fable 5.2' line given in the task text. No frontend files were touched.",
+   "notes": "Pushed to origin/claude/bold-pasteur-gfch5s (c7a4122..c96940d). The commit trailer uses this session's own line, 'Co-Authored-By: [tool name removed]', as the task instructions direct, not the '[tool name removed]' line given in the task text. No frontend files were touched.",
    "per_lead": [
     {
      "failed_before_fix": "With the `|| (target_admin && *owner != Some(actor.user_id))` clause disabled (temporarily rewritten to `false && ...`), the test panicked at auth_credentials.rs:1097: assertion failed: matches!(state.replace_password(actor.clone(), target as i64, proof, ...), Err(AppError::Forbidden(_)))",
@@ -3255,7 +3255,7 @@
     "core/crates/wabi-server/tests/project_wiki_bot_contract.rs",
     "core/crates/wabi-server/tests/whiteboard_policy_security_contract.rs"
    ],
-   "notes": "Pushed d5b8a3c to origin claude/bold-pasteur-gfch5s (c96940d..d5b8a3c). No persisted record or event payload changed: the stored exception is ignored when read, not removed. No existing test was edited. The commit trailer uses this session's own lines (Claude Opus 5.5), not the ones in the task text. Left for the owner: (1) whether channel-access listing should hide or flag conversation exceptions that no longer take effect; (2) an optional shared bot-aware stored-role helper for has_role, get_user_highest_role, lore_role and can_draw.",
+   "notes": "Pushed d5b8a3c to origin claude/bold-pasteur-gfch5s (c96940d..d5b8a3c). No persisted record or event payload changed: the stored exception is ignored when read, not removed. No existing test was edited. The commit trailer uses this session's own lines ([tool name removed]), not the ones in the task text. Left for the owner: (1) whether channel-access listing should hide or flag conversation exceptions that no longer take effect; (2) an optional shared bot-aware stored-role helper for has_role, get_user_highest_role, lore_role and can_draw.",
    "per_lead": [
     {
      "failed_before_fix": "project_wiki_bot_contract.rs:1220 assertion `left == right` failed: Dm  left: 200 right: 403",
@@ -3283,7 +3283,7 @@
     "core/crates/wabi-server/src/socketio/direct_calls.rs",
     "core/crates/wabi-server/tests/channel_access_contract.rs"
    ],
-   "notes": "The race test only catches the bug when the window is widened. On the committed code with no delay it passed, because the window is a few instructions, so it guards against regressions but cannot reliably show the old bug by itself. The fail-first proof used a temporary probe that is not committed. dm_link_remember is no longer called by production code, only by unit tests. I left it in place; it is a pub fn and there is no new warning. No persisted record or event payload changed. No stash left behind. Pushed 46b6eb7..f5266af to origin/claude/bold-pasteur-gfch5s. Commit trailers are the ones from my session instructions (Claude Opus 5.5), which the task says take precedence.",
+   "notes": "The race test only catches the bug when the window is widened. On the committed code with no delay it passed, because the window is a few instructions, so it guards against regressions but cannot reliably show the old bug by itself. The fail-first proof used a temporary probe that is not committed. dm_link_remember is no longer called by production code, only by unit tests. I left it in place; it is a pub fn and there is no new warning. No persisted record or event payload changed. No stash left behind. Pushed 46b6eb7..f5266af to origin/claude/bold-pasteur-gfch5s. Commit trailers are the ones from my session instructions ([tool name removed]), which the task says take precedence.",
    "per_lead": [
     {
      "failed_before_fix": "On committed code with a temporary 30 ms std::thread::sleep between the dm_ring_exists check and dm_ring_forget/dm_link_remember: panicked at channel_access_contract.rs:1930:9 'round 0: a cancelled ring left a signalling link'. With no delay the natural window is too small and the test passed on committed code too. The unit test cannot compile against committed code because dm_ring_accept did not exist.",
@@ -3309,7 +3309,7 @@
     "core/crates/wabi-server/tests/message_delivery_contract.rs",
     "core/crates/wabi-server/tests/realtime_security_contract.rs"
    ],
-   "notes": "Pushed 2dfe9f9 to claude/bold-pasteur-gfch5s. It is a single commit with only the 8 files above staged by path. I used the commit trailer from my own session instructions (Claude Opus 5.5), not the one in the task text, as the task allowed. For the owner:\n1. AppState has a new runtime-only field, group_call_sessions: std::sync::RwLock<Option<Arc<dyn Any + Send + Sync>>>. It is type-erased because the socket module source is compiled twice (lib.rs has both pub mod socketio and pub mod socketio_impl), so GroupCallSession is two different types. Removing that duplicate module would allow a typed field.\n2. evict_channel_user still calls evict_channel_games(channel_id), so one member's channel ban deletes the whole channel game for everyone. This predates my change and I left it alone; the channel-eviction test now creates a new game after the eviction.\n3. Unchanged and out of scope: no push call from the REST send path was checked, and notify_user still does no access check of its own.",
+   "notes": "Pushed 2dfe9f9 to claude/bold-pasteur-gfch5s. It is a single commit with only the 8 files above staged by path. I used the commit trailer from my own session instructions ([tool name removed]), not the one in the task text, as the task allowed. For the owner:\n1. AppState has a new runtime-only field, group_call_sessions: std::sync::RwLock<Option<Arc<dyn Any + Send + Sync>>>. It is type-erased because the socket module source is compiled twice (lib.rs has both pub mod socketio and pub mod socketio_impl), so GroupCallSession is two different types. Removing that duplicate module would allow a typed field.\n2. evict_channel_user still calls evict_channel_games(channel_id), so one member's channel ban deletes the whole channel game for everyone. This predates my change and I left it alone; the channel-eviction test now creates a new game after the eviction.\n3. Unchanged and out of scope: no push call from the REST send path was checked, and notify_user still does no access check of its own.",
    "per_lead": [
     {
      "failed_before_fix": "With the new session cleanup in evict_channel_user disabled, the test panicked at the socket transport timeout (message_delivery_contract.rs:125, 'socket timeout: Elapsed(())'). That is the long-poll waiting for group-call-participant-left, which never came.",
@@ -3340,12 +3340,12 @@
    "client_impact": "none found (evidence/script data only; no frontend or TUI code touched)",
    "commit": "2a19b51",
    "files_changed": [
-    "/home/user/wabi/docs/audits/evidence/2026-12-authz/collect.py",
-    "/home/user/wabi/docs/audits/evidence/2026-12-authz/results/findings.json",
-    "/home/user/wabi/scripts/security/private-details-allowlist.json",
-    "/home/user/wabi/scripts/tests/test_private_details_check.py"
+    "docs/audits/evidence/2026-12-authz/collect.py",
+    "docs/audits/evidence/2026-12-authz/results/findings.json",
+    "scripts/security/private-details-allowlist.json",
+    "scripts/tests/test_private_details_check.py"
    ],
-   "notes": "1) A problem I found outside the task: before this change, test_repository_tree_is_clean was already failing. The cause is docs/audits/evidence/2026-12-authz/results/review.json, committed in 46b6eb7. It quotes the kept range boundaries and 169.254.169.254, but had no allowlist entry. The new test also needs the whole-tree check to pass, so I added a review.json allowlist entry. It lists the boundaries the file contains now, plus 10.0.0.1 and 10.0.0.5. The checker therefore prints two 'allowlist entry no longer needed' notes (notes only, exit code 0) until review.json is regenerated, which will put those two values back in it. I did not regenerate review.json myself: running collect.py over all journals would pull in repair results from the current workflow, which is the orchestrator's job. 2) findings.json was regenerated from the journals in /root/.claude/projects/-home-user-wabi/af1f81d3-12d5-56d6-a9b6-450ac198202e/subagents/workflows. I used wf_41891d52-4ad, 9c5fdb0c-ed2, 5d4ab77b-a86, 9b608e4f-4e7, 3eedcc3f-771, 6be8f0fb-90e, c5541e8b-344 and 20a3995c-b31, the set that reproduces the committed file exactly. Running with all journals would also add note_decision fields, so I did not do that. 3) notes.json is not written by collect.py, and it still has the scrubbed 192.0.2.5 save_layout example at line 2696. I left it alone. 4) In this round's task text the two example addresses had been rewritten to 192.0.2.x; I used the private originals from the 3a5e9b8 diff. Pushed to origin claude/bold-pasteur-gfch5s (cbe7498..2a19b51). The commit uses the trailers from my session instructions (Claude Opus 5.5).",
+   "notes": "1) A problem I found outside the task: before this change, test_repository_tree_is_clean was already failing. The cause is docs/audits/evidence/2026-12-authz/results/review.json, committed in 46b6eb7. It quotes the kept range boundaries and 169.254.169.254, but had no allowlist entry. The new test also needs the whole-tree check to pass, so I added a review.json allowlist entry. It lists the boundaries the file contains now, plus 10.0.0.1 and 10.0.0.5. The checker therefore prints two 'allowlist entry no longer needed' notes (notes only, exit code 0) until review.json is regenerated, which will put those two values back in it. I did not regenerate review.json myself: running collect.py over all journals would pull in repair results from the current workflow, which is the orchestrator's job. 2) findings.json was regenerated from the journals in <session-dir>/subagents/workflows. I used wf_41891d52-4ad, 9c5fdb0c-ed2, 5d4ab77b-a86, 9b608e4f-4e7, 3eedcc3f-771, 6be8f0fb-90e, c5541e8b-344 and 20a3995c-b31, the set that reproduces the committed file exactly. Running with all journals would also add note_decision fields, so I did not do that. 3) notes.json is not written by collect.py, and it still has the scrubbed 192.0.2.5 save_layout example at line 2696. I left it alone. 4) In this round's task text the two example addresses had been rewritten to 192.0.2.x; I used the private originals from the 3a5e9b8 diff. Pushed to origin claude/bold-pasteur-gfch5s (cbe7498..2a19b51). The commit uses the trailers from my session instructions ([tool name removed]).",
    "per_lead": [
     {
      "failed_before_fix": "AssertionError: False is not true : 192.0.2.1 is not in the deny list the finding proposes",
@@ -3362,12 +3362,12 @@
    "client_impact": "none found. Only an account whose role row is corrupt is affected, and staff actions on it are refused through the same rank-check paths that already refuse, so the clients receive an existing refusal. No frontend or TUI code was changed.",
    "commit": "c424480",
    "files_changed": [
-    "/home/user/wabi/core/crates/wabidb/src/projections/audit.rs",
-    "/home/user/wabi/core/crates/wabi-server/src/adapter/mod.rs",
-    "/home/user/wabi/core/crates/wabi-server/src/state.rs",
-    "/home/user/wabi/core/crates/wabi-server/tests/admin_role_contract.rs"
+    "core/crates/wabidb/src/projections/audit.rs",
+    "core/crates/wabi-server/src/adapter/mod.rs",
+    "core/crates/wabi-server/src/state.rs",
+    "core/crates/wabi-server/tests/admin_role_contract.rs"
    ],
-   "notes": "No persisted record type or event payload changed; only read paths changed. No doc stated the old behaviour, so none was edited. The commit used the trailer lines from my session instructions (Claude Opus 5.5), as the task allows. Pushed to origin claude/bold-pasteur-gfch5s (4c39e23..c424480).",
+   "notes": "No persisted record type or event payload changed; only read paths changed. No doc stated the old behaviour, so none was edited. The commit used the trailer lines from my session instructions ([tool name removed]), as the task allows. Pushed to origin claude/bold-pasteur-gfch5s (4c39e23..c424480).",
    "per_lead": [
     {
      "failed_before_fix": "admin_role_contract.rs:891: assertion `left == right` failed: an unreadable role is unknown, not member; left: Some(0), right: None",
@@ -3387,7 +3387,7 @@
     "core/crates/wabi-server/src/state.rs",
     "core/crates/wabi-server/tests/admin_role_contract.rs"
    ],
-   "notes": "No persisted record or event payload changed. Commit 1263881 is pushed to origin/claude/bold-pasteur-gfch5s, a fast-forward from 30cb0f5. Its trailers are the session's own (Claude Opus 5.5), which per the task's rule override the Claude Fable 5.2 line in the task text. The assign-role refusal text at wiring_handlers.rs:406-407 is unchanged: after this fix the owner no longer reaches it, and only non-owners do. racing_answer_and_cancel_never_leave_a_signalling_link failed once under the parallel run and passed 3/3 alone; the owner may want to watch it for flakiness.",
+   "notes": "No persisted record or event payload changed. Commit 1263881 is pushed to origin/claude/bold-pasteur-gfch5s, a fast-forward from 30cb0f5. Its trailers are the session's own ([tool name removed]), which per the task's rule override the [tool name removed] line in the task text. The assign-role refusal text at wiring_handlers.rs:406-407 is unchanged: after this fix the owner no longer reaches it, and only non-owners do. racing_answer_and_cancel_never_leave_a_signalling_link failed once under the parallel run and passed 3/3 alone; the owner may want to watch it for flakiness.",
    "per_lead": [
     {
      "failed_before_fix": "panicked at core/crates/wabi-server/tests/admin_role_contract.rs:929:5: the owner may act on an unknown rank  (assert!(state.outranks(owner, unreadable).await, ...))",
@@ -3404,11 +3404,11 @@
    "client_impact": "None found. The frontend already clears voiceCallRecordingParticipants when it receives call-recording-presence-changed with active:false (callRecordingPresence.ts). The server now sends that event on eviction, and no frontend change was needed.",
    "commit": "03b2f26",
    "files_changed": [
-    "/home/user/wabi/core/crates/wabi-server/src/socketio/call_security.rs",
-    "/home/user/wabi/core/crates/wabi-server/src/socketio/shared.rs",
-    "/home/user/wabi/core/crates/wabi-server/tests/realtime_security_contract.rs"
+    "core/crates/wabi-server/src/socketio/call_security.rs",
+    "core/crates/wabi-server/src/socketio/shared.rs",
+    "core/crates/wabi-server/tests/realtime_security_contract.rs"
    ],
-   "notes": "The commit is pushed to origin/claude/bold-pasteur-gfch5s (8fd4db6..03b2f26). No persisted record or event payload changed: the recording-presence registry is in-memory only.\n\nThe trailer uses my session's 'Claude Opus 5.5' line, not the 'Claude Fable 5.2' line in the task, as the task rules allow.\n\nFor the owner:\n1. The explicit-stop and rescope deactivations still go only to the recorder's own room, because they pass Vec::new() as the audience. This predates the commit and is outside this report.\n2. channel_access_contract::racing_answer_and_cancel_never_leave_a_signalling_link fails every time in the full-file run here, but passes when run alone. It fails the same way without this change. The cause looks like the test client's connect step receiving two packets at once under load.",
+   "notes": "The commit is pushed to origin/claude/bold-pasteur-gfch5s (8fd4db6..03b2f26). No persisted record or event payload changed: the recording-presence registry is in-memory only.\n\nThe trailer uses my session's '[tool name removed]' line, not the '[tool name removed]' line in the task, as the task rules allow.\n\nFor the owner:\n1. The explicit-stop and rescope deactivations still go only to the recorder's own room, because they pass Vec::new() as the audience. This predates the commit and is outside this report.\n2. channel_access_contract::racing_answer_and_cancel_never_leave_a_signalling_link fails every time in the full-file run here, but passes when run alone. It fails the same way without this change. The cause looks like the test client's connect step receiving two packets at once under load.",
    "per_lead": [
     {
      "failed_before_fix": "panicked at realtime_security_contract.rs:116 'socket transport timed out: Elapsed(())'. After the ban, Bob and Carol polled for call-recording-presence-changed {active:false} and none ever arrived, so the transport timed out. The activation events before the ban arrive normally, which the same test confirms after the fix.",
@@ -3432,13 +3432,13 @@
    "client_impact": "None found. grep finds no use of 'rules_ack_required' or the 'Choose an ordinary room' text in frontend/src or core/crates/wabi-tui/src. Non-members who have not acknowledged the rules now get access_denied instead of rules_ack_required. Members see no change.",
    "commit": "2c13d97",
    "files_changed": [
-    "/home/user/wabi/core/crates/wabi-server/src/socketio/messages.rs",
-    "/home/user/wabi/core/crates/wabi-server/src/api/channels.rs",
-    "/home/user/wabi/core/crates/wabi-server/src/api/server_center.rs",
-    "/home/user/wabi/core/crates/wabi-server/tests/realtime_security_contract.rs",
-    "/home/user/wabi/core/crates/wabi-server/tests/channel_access_contract.rs"
+    "core/crates/wabi-server/src/socketio/messages.rs",
+    "core/crates/wabi-server/src/api/channels.rs",
+    "core/crates/wabi-server/src/api/server_center.rs",
+    "core/crates/wabi-server/tests/realtime_security_contract.rs",
+    "core/crates/wabi-server/tests/channel_access_contract.rs"
    ],
-   "notes": "No persisted record or event payload changed, and no frontend file was touched, so bun did not run. Pushed 1ed8d4b..2c13d97 to origin/claude/bold-pasteur-gfch5s. The commit trailer uses this session's own lines (Claude Opus 5.5), as the task's own rule says. One edge case: if a dm- id is in get_channel but not in list_channels (an inactive row) and the caller is a participant, delete_channel now returns 400 'Delete conversations through their dedicated flow' instead of deleting through the admin route. That is stricter than before.",
+   "notes": "No persisted record or event payload changed, and no frontend file was touched, so bun did not run. Pushed 1ed8d4b..2c13d97 to origin/claude/bold-pasteur-gfch5s. The commit trailer uses this session's own lines ([tool name removed]), as the task's own rule says. One edge case: if a dm- id is in get_channel but not in list_channels (an inactive row) and the caller is a participant, delete_channel now returns 400 'Delete conversations through their dedicated flow' instead of deleting through the admin route. That is stricter than before.",
    "per_lead": [
     {
      "failed_before_fix": "assertion `left == right` failed: existing vs missing DM answered differently: [String(\"access_denied\"), String(\"rules_ack_required\")]",
@@ -3462,7 +3462,7 @@
    "client_impact": "None found. Only src-tauri/src/hosting/mod.rs changed. The env and args given to the Authority child are the same as before; the code that builds them moved into a function. Nothing under frontend/src changed.",
    "commit": "26aba18",
    "files_changed": [
-    "/home/user/wabi/src-tauri/src/hosting/mod.rs"
+    "src-tauri/src/hosting/mod.rs"
    ],
    "notes": "For the owner:\n(a) CI does not run the release half of this test yet. build.yml runs `cargo test --locked --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol --lib hosting::`, which is still a debug build. To make CI guard the release value, add a run of that command with `--release` or with CARGO_PROFILE_DEV_DEBUG_ASSERTIONS=false. I did not edit CI, since that is outside this task.\n(b) The note correcting 15f5852's claim that the test \"failed on the old string\" is in the new commit's message. I did not amend or rewrite the old commit.\n(c) I verified the release half with the dev profile and debug assertions off, not with a full `--release` build. Both give cfg!(debug_assertions) == false.\n(d) Pushed to origin/claude/bold-pasteur-gfch5s (15f5852..26aba18).",
    "per_lead": [
@@ -3475,16 +3475,16 @@
     }
    ],
    "status": "fixed",
-   "tests_run": "All runs were in /home/user/wabi/src-tauri. src-tauri is outside the root workspace, so the wabi-server command form did not apply. The build script needs the externalBin files, so I created empty placeholder binaries/tailcat-x86_64-unknown-linux-gnu and binaries/wabi-server-x86_64-unknown-linux-gnu, the same trick office-native-exports.yml uses. I deleted them afterwards and did not commit them.\n(1) CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked --lib hosting:: with the fix (debug): 36 passed, 0 failed.\n(2) Same with CARGO_PROFILE_DEV_DEBUG_ASSERTIONS=false and the old literal restored at the env call, running hosting::tests: 2 passed, 1 failed (the new test).\n(3) Same no-debug-assertions build with authority_cors_origins returning host_cors_origins(true), running hosting::tests: 2 passed, 1 failed (the new test).\n(4) Fix restored, no-debug-assertions build, hosting::: 36 passed, 0 failed.\n(5) Fix restored, debug build, hosting::: 36 passed, 0 failed."
+   "tests_run": "All runs were in src-tauri. src-tauri is outside the root workspace, so the wabi-server command form did not apply. The build script needs the externalBin files, so I created empty placeholder binaries/tailcat-x86_64-unknown-linux-gnu and binaries/wabi-server-x86_64-unknown-linux-gnu, the same trick office-native-exports.yml uses. I deleted them afterwards and did not commit them.\n(1) CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked --lib hosting:: with the fix (debug): 36 passed, 0 failed.\n(2) Same with CARGO_PROFILE_DEV_DEBUG_ASSERTIONS=false and the old literal restored at the env call, running hosting::tests: 2 passed, 1 failed (the new test).\n(3) Same no-debug-assertions build with authority_cors_origins returning host_cors_origins(true), running hosting::tests: 2 passed, 1 failed (the new test).\n(4) Fix restored, no-debug-assertions build, hosting::: 36 passed, 0 failed.\n(5) Fix restored, debug build, hosting::: 36 passed, 0 failed."
   },
   "holes-game-moves-need-participation": {
    "client_impact": "The change is in the web Go panel's wording only. GameSyncPanel.svelte calls errorWords(payload.error) and now shows a specific title and text for these two refusals instead of the generic fallback. Nothing was tried in a browser.",
    "commit": "673ce80",
    "files_changed": [
-    "/home/user/wabi/frontend/src/lib/game-sync/present.ts",
-    "/home/user/wabi/frontend/src/lib/game-sync/present.test.ts"
+    "frontend/src/lib/game-sync/present.ts",
+    "frontend/src/lib/game-sync/present.test.ts"
    ],
-   "notes": "Pushed to origin claude/bold-pasteur-gfch5s (2c13d97..673ce80). The commit trailers follow this session's own instructions (Claude Opus 5.5) instead of the 'Claude Fable 5.2' line in the task text, as the task allowed. The optional generic 'Channel access denied' entry was not needed because it already existed. The TUI client was not checked for these strings.",
+   "notes": "Pushed to origin claude/bold-pasteur-gfch5s (2c13d97..673ce80). The commit trailers follow this session's own instructions ([tool name removed]) instead of the '[tool name removed]' line in the task text, as the task allowed. The optional generic 'Channel access denied' entry was not needed because it already existed. The TUI client was not checked for these strings.",
    "per_lead": [
     {
      "failed_before_fix": "error: expect(received).not.toBe(expected) Expected: not \"The board could not do that\" at present.test.ts:125 (new test) and present.test.ts:114 (known-refusal loop)",
@@ -3501,9 +3501,9 @@
    "client_impact": "None found. No frontend change was needed. /join already trims and sends no handle; it now gets a 400 before the invite is consumed, where before it got a refusal after the invite had been burned. Login.svelte still sends the raw username, which the server now accepts.",
    "commit": "00ecb9d",
    "files_changed": [
-    "/home/user/wabi/core/crates/wabi-server/src/api/auth.rs",
-    "/home/user/wabi/core/crates/wabi-server/src/api/user.rs",
-    "/home/user/wabi/core/crates/wabi-server/tests/first_boot_onboarding.rs"
+    "core/crates/wabi-server/src/api/auth.rs",
+    "core/crates/wabi-server/src/api/user.rs",
+    "core/crates/wabi-server/tests/first_boot_onboarding.rs"
    ],
    "notes": "Pushed 00ecb9d to origin/claude/bold-pasteur-gfch5s; it fast-forwarded from 03b2f26. The 4ae8e4e preflight and its tests are untouched and still green: registration_refuses_duplicate_or_malformed_handles, register_and_guest_apply_username_rules and profile_rename_refuses_newlines_and_invisible_characters all pass. No persisted record type changed.\n\nLeft for the owner:\n(a) The invisible-character refusal is still a fixed list. A complete Cf/Default_Ignorable check would need a new Unicode-property dependency.\n(b) A refusal that comes only from the WabiDB preflight returns 409, while the new pre-consume check returns 400. The pre-consume check now catches every predictable clash first, so clients normally see 400.\n(c) Two registrations racing on invite and non-invite paths can still burn an invite if they collide on a name, because the GRANTS lock does not cover non-invite registrations. This was out of scope and is left as it was.",
    "per_lead": [
@@ -3536,9 +3536,9 @@
    "client_impact": "none found. The only change clients can see is that a rename to hermes-bot (any letter case, with or without padding) now returns 400 \"Username already taken\", the same message registration and guest joins already gave.",
    "commit": "8652a99",
    "files_changed": [
-    "/home/user/wabi/core/crates/wabi-server/src/api/user.rs",
-    "/home/user/wabi/core/crates/wabi-server/src/api/auth.rs",
-    "/home/user/wabi/core/crates/wabi-server/tests/first_boot_onboarding.rs"
+    "core/crates/wabi-server/src/api/user.rs",
+    "core/crates/wabi-server/src/api/auth.rs",
+    "core/crates/wabi-server/tests/first_boot_onboarding.rs"
    ],
    "notes": "The socket update-profile path goes through the same profile_user_patch -> account_username, so it is covered by the shared check, but I did not run a separate socket test. No socket or channel code was touched, so I did not run realtime_security_contract, channel_access_contract or resource_ownership_contract. No persisted record or event payload changed. The commit was pushed to origin claude/bold-pasteur-gfch5s; the remote moved 36537ed..8652a99 as a fast-forward.",
    "per_lead": [
@@ -3587,7 +3587,7 @@
     "core/crates/wabi-server/src/socketio/whiteboard_ops.rs",
     "core/crates/wabi-server/tests/realtime_security_contract.rs"
    ],
-   "notes": "Pushed to origin claude/bold-pasteur-gfch5s (673ce80..8fd4db6). No frontend files changed, so no bun commands were run. No persisted records changed. When a cursor event gets past the first check and then fails the recheck under the gate, it emits a 'Channel access denied' whiteboard:error. That is the same behaviour as before this change. The commit uses the trailer lines from my own session instructions (Claude Opus 5.5), not the ones in the task text. One owner item: channel_access_contract::racing_answer_and_cancel_never_leave_a_signalling_link looks timing-sensitive under parallel load and may be worth a look.",
+   "notes": "Pushed to origin claude/bold-pasteur-gfch5s (673ce80..8fd4db6). No frontend files changed, so no bun commands were run. No persisted records changed. When a cursor event gets past the first check and then fails the recheck under the gate, it emits a 'Channel access denied' whiteboard:error. That is the same behaviour as before this change. The commit uses the trailer lines from my own session instructions ([tool name removed]), not the ones in the task text. One owner item: channel_access_contract::racing_answer_and_cancel_never_leave_a_signalling_link looks timing-sensitive under parallel load and may be worth a look.",
    "per_lead": [
     {
      "failed_before_fix": "panicked at realtime_security_contract.rs:4515: a non-member's whiteboard:snapshot waited on the channel's publication gate: Elapsed(())",
@@ -3644,7 +3644,7 @@
     "frontend/src/lib/messageStoreEditKept.test.ts",
     "frontend/src/lib/socketConnectionCore.ts"
    ],
-   "notes": "Commit ae1ccab is pushed to origin/claude/bold-pasteur-gfch5s (3a5e9b8..ae1ccab). Its trailer is the Co-Authored-By/Claude-Session pair from my own session instructions (Opus 5.5), which differs from the computed text; the task said mine win.\n\nProduct decision for the owner: when a non-owner admin edits another member's message and the text matches a Timeout or Ban rule, the admin is now timed out or banned in that channel, as the send path would do. The author is never restricted. A Flag case is recorded against the editor.\n\nSmall UX difference: an edit refusal shows as a toast and the text is rolled back, while a send refusal marks the row as failed. No browser validation was done.",
+   "notes": "Commit ae1ccab is pushed to origin/claude/bold-pasteur-gfch5s (3a5e9b8..ae1ccab). Its trailer is the Co-Authored-By/Claude-Session pair from my own session instructions ([tool name removed]), which differs from the computed text; the task said mine win.\n\nProduct decision for the owner: when a non-owner admin edits another member's message and the text matches a Timeout or Ban rule, the admin is now timed out or banned in that channel, as the send path would do. The author is never restricted. A Flag case is recorded against the editor.\n\nSmall UX difference: an edit refusal shows as a toast and the text is rolled back, while a send refusal marks the row as failed. No browser validation was done.",
    "per_lead": [
     {
      "failed_before_fix": "With the messageStore.ts/socketConnectionCore.ts changes stashed: TypeError: rejectPendingEdit is not a function (3 fail, 3 pass). Before the fix nothing rolled back a refused edit and there was no hook to call.",
@@ -3671,7 +3671,7 @@
     "core/crates/wabi-server/src/api/forum.rs",
     "core/crates/wabi-server/tests/resource_ownership_contract.rs"
    ],
-   "notes": "Pushed to origin claude/bold-pasteur-gfch5s (636f95a..1a593b2). rustfmt is not installed for the pinned toolchain, so the edits were formatted by hand in rustfmt style and not checked by the tool. The commit uses the trailer lines from my session instructions (Claude Opus 5.5), because the task said those win where they differ. Nothing is left for the owner.",
+   "notes": "Pushed to origin claude/bold-pasteur-gfch5s (636f95a..1a593b2). rustfmt is not installed for the pinned toolchain, so the edits were formatted by hand in rustfmt style and not checked by the tool. The commit uses the trailer lines from my session instructions ([tool name removed]), because the task said those win where they differ. Nothing is left for the owner.",
    "per_lead": [
     {
      "failed_before_fix": "panicked at resource_ownership_contract.rs:608:5: assertion `left == right` failed, left: 200, right: 403",
@@ -3694,7 +3694,7 @@
     "docs/deployment/FRESH_INSTALL.md",
     "docs/NETWORKING.md"
    ],
-   "notes": "The commit was pushed to origin claude/bold-pasteur-gfch5s (b5835b0..fbe5cf9). The trailer lines come from my session instructions (Claude Opus 5.5), which the task says take priority. Left for the owner: (1) The nginx and same-host proxy hole is still open in code. operator_auth still treats a loopback peer with no forwarding header as a console caller. Closing it durably needs a product decision: a separate loopback-only listener or Unix socket for /api/operator and the checkpoint routes, or an explicit opt-in such as WABI_OPERATOR_TRUST_LOOPBACK. (2) checkpoint_jobs routes are merged after the rate limiter, so they still take unlimited operator-secret guesses. (3) A gateway entry for a different local port that runs another proxy in front of the Authority (for example 127.0.0.1:443 to 3001) is not detected. The registry check only covers the Authority's own bound port. docs/audits/evidence was not edited, as instructed, so findings.json node-secrets#5 still says open there.",
+   "notes": "The commit was pushed to origin claude/bold-pasteur-gfch5s (b5835b0..fbe5cf9). The trailer lines come from my session instructions ([tool name removed]), which the task says take priority. Left for the owner: (1) The nginx and same-host proxy hole is still open in code. operator_auth still treats a loopback peer with no forwarding header as a console caller. Closing it durably needs a product decision: a separate loopback-only listener or Unix socket for /api/operator and the checkpoint routes, or an explicit opt-in such as WABI_OPERATOR_TRUST_LOOPBACK. (2) checkpoint_jobs routes are merged after the rate limiter, so they still take unlimited operator-secret guesses. (3) A gateway entry for a different local port that runs another proxy in front of the Authority (for example 127.0.0.1:443 to 3001) is not detected. The registry check only covers the Authority's own bound port. docs/audits/evidence was not edited, as instructed, so findings.json node-secrets#5 still says open there.",
    "per_lead": [
     {
      "failed_before_fix": "assertion `left == right` failed: 127.0.0.1:46233 is the Authority's own listener: {\"services\":[{\"id\":\"printer\",...}]} left: 200 right: 503",
@@ -3718,11 +3718,11 @@
    "client_impact": "The staffPeerActions store, and every component reading $staffPeerActions (UserPopoutImpl, AdminWorkspace, ChannelSidebar voice gating, MessageList deletion), now updates when the owner saves the switch, with no reload. The test file's `$lib/socket` mock gained `socket: writable(null)` because the module now imports `socket`. Nothing was tried in a browser.",
    "commit": "dbce5f5",
    "files_changed": [
-    "/home/user/wabi/core/crates/wabi-server/src/api/admin.rs",
-    "/home/user/wabi/frontend/src/lib/staffPeerActions.ts",
-    "/home/user/wabi/frontend/src/lib/staffPeerActions.test.ts"
+    "core/crates/wabi-server/src/api/admin.rs",
+    "frontend/src/lib/staffPeerActions.ts",
+    "frontend/src/lib/staffPeerActions.test.ts"
    ],
-   "notes": "The commit uses the trailer lines from my session instructions (Co-Authored-By: Claude Opus 5.5 ...), which win over the task's text. Pushed to origin claude/bold-pasteur-gfch5s (ac4e8f4..dbce5f5). The event goes to every connected socket and carries no value. Non-staff clients ignore it: the store's load() returns OFF at once for ineligible scopes and makes no request. Left for the owner: an event emitted while a client's socket is disconnected is missed, and that client still picks the switch up on reconnect only through a scope change or reload. A focus- or reconnect-triggered refresh could be added if that matters. The server stays fail-closed either way.",
+   "notes": "The commit uses the trailer lines from my session instructions (Co-Authored-By: [tool name removed] ...), which win over the task's text. Pushed to origin claude/bold-pasteur-gfch5s (ac4e8f4..dbce5f5). The event goes to every connected socket and carries no value. Non-staff clients ignore it: the store's load() returns OFF at once for ineligible scopes and makes no request. Left for the owner: an event emitted while a client's socket is disconnected is missed, and that client still picks the switch up on reconnect only through a scope change or reload. A focus- or reconnect-triggered refresh could be added if that matters. The server stays fail-closed either way.",
    "per_lead": [
     {
      "failed_before_fix": "staffPeerActions.test.ts:192 expect(listening).toBe(true) -> Expected: true, Received: false (store never subscribed to a change signal); and :210 expect(client).toContain(\"'staff-peer-actions-updated'\") failed. The server-side assertion was also red before the fix: HEAD admin.rs has 0 occurrences of \"staff-peer-actions-updated\" (I checked this with git show HEAD:...|grep -c rather than running the test before the server edit).",
@@ -3739,23 +3739,23 @@
    "client_impact": "ForumChannel.svelte and ForumReply.svelte hid \"Remove thread\" and \"Delete reply\" on another admin's post because canManageForumPost was strict. canManageForumPost (frontend/src/lib/forumIdentity.ts) now takes an optional adminsOnAdmins argument. The two delete affordances pass $staffPeerActions.adminsOnAdmins, while choosing a solution still uses the strict check. A unit test covers this. The albums UI (MediaAlbumsTabImpl canModerateAlbums) already offered album deletion to any admin, so it needed no change. The web client offers no gallery work or feedback deletion at all (galleryFeedbackStore.remove has no UI caller), so nothing changed there. The en, es and th hint and warning text is restored to the approved wording.",
    "commit": "ac4e8f4",
    "files_changed": [
-    "/home/user/wabi/core/crates/wabi-server/src/api/forum.rs",
-    "/home/user/wabi/core/crates/wabi-server/src/api/gallery.rs",
-    "/home/user/wabi/core/crates/wabi-server/src/api/albums.rs",
-    "/home/user/wabi/core/crates/wabi-server/src/api/incidents.rs",
-    "/home/user/wabi/core/crates/wabi-server/tests/staff_peer_actions_contract.rs",
-    "/home/user/wabi/core/crates/wabi-server/tests/staff_peer_classification_contract.rs",
-    "/home/user/wabi/frontend/src/lib/forumIdentity.ts",
-    "/home/user/wabi/frontend/src/lib/forumIdentity.test.ts",
-    "/home/user/wabi/frontend/src/lib/components/ForumChannel.svelte",
-    "/home/user/wabi/frontend/src/lib/components/ForumReply.svelte",
-    "/home/user/wabi/frontend/src/lib/i18n/locales/en.json",
-    "/home/user/wabi/frontend/src/lib/i18n/locales/es.json",
-    "/home/user/wabi/frontend/src/lib/i18n/locales/th.json",
-    "/home/user/wabi/docs/PROJECT_STATUS.md",
-    "/home/user/wabi/docs/SECURITY-MODEL.md",
-    "/home/user/wabi/docs/architecture/ROLES.md",
-    "/home/user/wabi/docs/plans/2026-12-08-authorization-adjudication.md"
+    "core/crates/wabi-server/src/api/forum.rs",
+    "core/crates/wabi-server/src/api/gallery.rs",
+    "core/crates/wabi-server/src/api/albums.rs",
+    "core/crates/wabi-server/src/api/incidents.rs",
+    "core/crates/wabi-server/tests/staff_peer_actions_contract.rs",
+    "core/crates/wabi-server/tests/staff_peer_classification_contract.rs",
+    "frontend/src/lib/forumIdentity.ts",
+    "frontend/src/lib/forumIdentity.test.ts",
+    "frontend/src/lib/components/ForumChannel.svelte",
+    "frontend/src/lib/components/ForumReply.svelte",
+    "frontend/src/lib/i18n/locales/en.json",
+    "frontend/src/lib/i18n/locales/es.json",
+    "frontend/src/lib/i18n/locales/th.json",
+    "docs/PROJECT_STATUS.md",
+    "docs/SECURITY-MODEL.md",
+    "docs/architecture/ROLES.md",
+    "docs/plans/2026-12-08-authorization-adjudication.md"
    ],
    "notes": "Pushed ac4e8f4 to origin/claude/bold-pasteur-gfch5s, a fast-forward from 728f298. No pull request.\n\nNo persisted record or event shape changed, and the outranks, outranks_with_owner, staff_rank and staff_rank_with_owner functions are untouched. With the switch on, deleting another admin's album or gallery work also removes items or feedback others added, the owner's included. The approved text accepts this and the warning states it.\n\nLeft for the owner:\n1. The es.json wording is my own translation of the approved English; th.json holds the English text, as it did before.\n2. I also edited four docs (PROJECT_STATUS, SECURITY-MODEL, ROLES and the adjudication plan) so they no longer say this part was not built. These were outside the narrow task, though AGENTS.md asks for doc updates when a feature's maturity changes; docs/audits/evidence was not touched.",
    "per_lead": [
@@ -3781,10 +3781,10 @@
    "client_impact": "none found (test-only change; no src, frontend or TUI touched)",
    "commit": "943a3b7",
    "files_changed": [
-    "/home/user/wabi/core/crates/wabi-server/tests/staff_peer_classification_contract.rs",
-    "/home/user/wabi/core/crates/wabi-server/tests/staff_peer_actions_contract.rs"
+    "core/crates/wabi-server/tests/staff_peer_classification_contract.rs",
+    "core/crates/wabi-server/tests/staff_peer_actions_contract.rs"
    ],
-   "notes": "The tree was clean at the start, and git log 5f7b7e7..HEAD showed only 9c24158, cd3d252 and e6ff894, so no earlier attempt at this repair existed. Only the two test files were changed; src, docs and persisted types are untouched. Pushed e6ff894..943a3b7 to origin claude/bold-pasteur-gfch5s. The commit uses this session's trailer lines (Claude Opus 5.5), as instructed when the two differ.",
+   "notes": "The tree was clean at the start, and git log 5f7b7e7..HEAD showed only 9c24158, cd3d252 and e6ff894, so no earlier attempt at this repair existed. Only the two test files were changed; src, docs and persisted types are untouched. Pushed e6ff894..943a3b7 to origin claude/bold-pasteur-gfch5s. The commit uses this session's trailer lines ([tool name removed]), as instructed when the two differ.",
    "per_lead": [
     {
      "failed_before_fix": "No assertion failed before: confirmed by reading that the old test passed the reviewer's scenarios. Its Strict check only matched the literal `PeerAction::`, nothing tied `.outranks_or_peer(` rows to Peer/Wrapper, nothing required PEER_WRAPPERS names to be in TOKENS, and UFCS calls were not counted. The new self-test runs each of those scenarios through the new checks (table_problems, names_peer_action, hidden_peer_calls) and asserts that each one is reported.",
@@ -3808,9 +3808,9 @@
    "client_impact": "none found (test-only change; no src or frontend files touched)",
    "commit": "6adacc0",
    "files_changed": [
-    "/home/user/wabi/core/crates/wabi-server/tests/staff_peer_classification_contract.rs"
+    "core/crates/wabi-server/tests/staff_peer_classification_contract.rs"
    ],
-   "notes": "Only the test file changed. The temporary edits to src/socketio/wiring_handlers.rs and to the table were reverted, and git status was clean after the commit. Pushed 4ce1d96..6adacc0 to origin claude/bold-pasteur-gfch5s. rustfmt is not installed for toolchain 1.93, so formatting was checked by hand: no line is over 120 characters and the surrounding style is kept. The commit trailer uses this session's own lines (Claude Opus 5.5), which the task says take precedence. Left for the owner: the forum can_moderate and gallery require_author_or_moderator peer wrappers (8eabe92 left them out) can now pass the classification test, but building them is a separate task.",
+   "notes": "Only the test file changed. The temporary edits to src/socketio/wiring_handlers.rs and to the table were reverted, and git status was clean after the commit. Pushed 4ce1d96..6adacc0 to origin claude/bold-pasteur-gfch5s. rustfmt is not installed for toolchain 1.93, so formatting was checked by hand: no line is over 120 characters and the surrounding style is kept. The commit trailer uses this session's own lines ([tool name removed]), which the task says take precedence. Left for the owner: the forum can_moderate and gallery require_author_or_moderator peer wrappers (8eabe92 left them out) can now pass the classification test, but building them is a separate task.",
    "per_lead": [
     {
      "failed_before_fix": "Ran the reviewer's scenario with a temporary source change: peer_ok calls outranks_or_peer(PeerAction::DemoteAdmin), handle_admin_ban_user's strict outranks is swapped for peer_ok, the table lists peer_ok as Peer and the ban row is removed. Every check that existed before passed. The run failed only at the new check (viii, line 549) with: \"Peer fn peer_ok is called from socketio/wiring_handlers.rs handle_admin_ban_user; make it a Wrapper in PEER_WRAPPERS and TOKENS with a `peer: Option<` argument\". The source change and the table edit were then reverted.",
@@ -3838,7 +3838,7 @@
     "core/crates/wabi-server/tests/staff_peer_actions_contract.rs",
     "core/crates/wabi-server/tests/staff_peer_classification_contract.rs"
    ],
-   "notes": "I added two rows to the checked-in classification table in staff_peer_classification_contract.rs: on_voice_mute and on_voice_deafen, token \".outranks(\", class Peer(\"VoiceModeration\"). Classification is per enclosing fn, and both fns are already Peer fns. These are new rows; no existing row or test was weakened. The guard also refuses to overwrite an unattributed legacy record (muted_by 0), for the same reason the peer lift refuses one. I did not exempt expired owner mutes: the handler always writes i64::MAX, and refusing there is the conservative side. The commit uses this session's own trailer lines (Claude Opus 5.5), because the task said the session's own trailers win. Pushed to origin claude/bold-pasteur-gfch5s (6adacc0..728f298). No PR was opened.",
+   "notes": "I added two rows to the checked-in classification table in staff_peer_classification_contract.rs: on_voice_mute and on_voice_deafen, token \".outranks(\", class Peer(\"VoiceModeration\"). Classification is per enclosing fn, and both fns are already Peer fns. These are new rows; no existing row or test was weakened. The guard also refuses to overwrite an unattributed legacy record (muted_by 0), for the same reason the peer lift refuses one. I did not exempt expired owner mutes: the handler always writes i64::MAX, and refusing there is the conservative side. The commit uses this session's own trailer lines ([tool name removed]), because the task said the session's own trailers win. Pushed to origin claude/bold-pasteur-gfch5s (6adacc0..728f298). No PR was opened.",
    "per_lead": [
     {
      "failed_before_fix": "staff_peer_actions_contract.rs:813: assertion `left == right` failed: [\"voice-user-muted\",{...\"dbUserId\":5...}] left: \"voice-user-muted\" right: \"voice-mute-error\" (admin A's re-mute over the owner's mute on admin B was accepted)",
@@ -3855,10 +3855,10 @@
    "client_impact": "Clients that read the user-updated status are affected: until now it was always \"active\", and it now carries the real presence (active/away/busy), or \"offline\" for the account's own sockets when Invisible. The web client's user-updated handler (frontend/src/lib/socketConnectionCore.ts) upserts into users/serverMembers. Since Invisible saves no longer reach other sockets, the server change is enough to stop the leak, and I made no frontend change. The reviewer's optional hardening, making upsertUser skip adding status-offline users, was not done. For the account's own sockets, user-updated and profile-updated now carry statusMessage null while Invisible, and _mergeCurrentUserProfile copies that into currentUser.statusMessage. The owner may want own-socket views to keep the real status message: that is a product choice, not a leak. Nothing under frontend/src changed, so bun was not run. Nothing was tried in a browser.",
    "commit": "ee3b249",
    "files_changed": [
-    "/home/user/wabi/core/crates/wabi-server/src/socketio/presence.rs",
-    "/home/user/wabi/core/crates/wabi-server/tests/channel_access_contract.rs"
+    "core/crates/wabi-server/src/socketio/presence.rs",
+    "core/crates/wabi-server/tests/channel_access_contract.rs"
    ],
-   "notes": "Pushed ee3b249 to origin/claude/bold-pasteur-gfch5s. No force-push, amend or rebase.\n\nThe commit trailers follow this session's own attribution instructions (Claude Opus 5.5), which the task says take precedence over the lines it listed.\n\nNo persisted record or event payload changed, and no existing test was weakened or edited. The existing invisible_first_socket_and_presence_switches_look_like_absence_join_and_leave test was extended as the repair plan asked.\n\nThe build regenerated nothing under packages/wabi-protocol: git status showed only the two files I edited.\n\nLeft for the owner:\n- build_user_view still hardcodes \"active\" for the serverMembers roster snapshot. I left it as is because that roster lists offline members too.\n- Whether an Invisible account's own sockets should see its own status message.",
+   "notes": "Pushed ee3b249 to origin/claude/bold-pasteur-gfch5s. No force-push, amend or rebase.\n\nThe commit trailers follow this session's own attribution instructions ([tool name removed]), which the task says take precedence over the lines it listed.\n\nNo persisted record or event payload changed, and no existing test was weakened or edited. The existing invisible_first_socket_and_presence_switches_look_like_absence_join_and_leave test was extended as the repair plan asked.\n\nThe build regenerated nothing under packages/wabi-protocol: git status showed only the two files I edited.\n\nLeft for the owner:\n- build_user_view still hardcodes \"active\" for the serverMembers roster snapshot. I left it as is because that roster lists offline members too.\n- Whether an Invisible account's own sockets should see its own status message.",
    "per_lead": [
     {
      "failed_before_fix": "assert_eq!(receipt[\"status\"], \"offline\") -> left: String(\"active\") right: \"offline\" (channel_access_contract.rs:1587)",
@@ -3889,10 +3889,10 @@
    "client_impact": "None found. The account's own sockets get the same presence-changed payload as before, just after the emits to others. Clients that join get the same init payload, just after the user-joined goes to other sockets. No client can rely on ordering across different sockets. Nothing under frontend/src or wabi-tui was changed.",
    "commit": "29b008b",
    "files_changed": [
-    "/home/user/wabi/core/crates/wabi-server/src/socketio/presence.rs",
-    "/home/user/wabi/core/crates/wabi-server/tests/channel_access_contract.rs"
+    "core/crates/wabi-server/src/socketio/presence.rs",
+    "core/crates/wabi-server/tests/channel_access_contract.rs"
    ],
-   "notes": "Left for the owner: dm_encryption_contract::bots_post_in_a_new_room_only_after_every_human_member_chose_server_readable fails at dm_encryption_contract.rs:2043. It gets a 403 with 'Bot posts must reply (replyTo) to a recent message that @-mentions the bot' where it expects a 200. It fails the same way on ee3b249 without my change. It is not on the skill's list of environment-only failures, so it looks like a real regression from an earlier commit on this branch. I did not touch it. The demonstration injections were temporary and are not in the commit (grep for INJECTED returns 0). No persisted records or event payloads were changed, and no frontend code was changed. Pushed to origin/claude/bold-pasteur-gfch5s as ee3b249..29b008b. The commit trailers follow this session's own instructions (Claude Opus 5.5), which take precedence over the task text's lines.",
+   "notes": "Left for the owner: dm_encryption_contract::bots_post_in_a_new_room_only_after_every_human_member_chose_server_readable fails at dm_encryption_contract.rs:2043. It gets a 403 with 'Bot posts must reply (replyTo) to a recent message that @-mentions the bot' where it expects a 200. It fails the same way on ee3b249 without my change. It is not on the skill's list of environment-only failures, so it looks like a real regression from an earlier commit on this branch. I did not touch it. The demonstration injections were temporary and are not in the commit (grep for INJECTED returns 0). No persisted records or event payloads were changed, and no frontend code was changed. Pushed to origin/claude/bold-pasteur-gfch5s as ee3b249..29b008b. The commit trailers follow this session's own instructions ([tool name removed]), which take precedence over the task text's lines.",
    "per_lead": [
     {
      "failed_before_fix": "Before the fix, with a leak injected 300 ms late in the (false,false) set-presence arm, the 'reveal nothing' assertion (then line 1498) PASSED even though the leak was present. The leak only failed the test by chance, at the later after_close check (line 1541: 'an Invisible account's last disconnect must send others nothing: [presence-changed user-4 offline]'). After the fix, with the same injection, the test fails at the right place: line 1499 'an Invisible first socket and its re-asserted choice must reveal nothing: [[\"presence-changed\", {dbUserId:4, status:offline,...}]]'. A late user-joined injected into on_join's Invisible branch also fails at line 1499: [[\"user-joined\", {dbUserId:4}]]. Without any injection the test passes.",
@@ -3930,9 +3930,9 @@
    "client_impact": "none found (test-only change)",
    "commit": "eb0a4b9",
    "files_changed": [
-    "/home/user/wabi/core/crates/wabi-server/tests/volunteer_boosters_contract.rs"
+    "core/crates/wabi-server/tests/volunteer_boosters_contract.rs"
    ],
-   "notes": "No source change was needed; the guard at boosters.rs:224-235 was already correct. I did not run the channel/ownership/socket suites because no channel, ownership or socket code was touched. The commit uses the trailer lines from my session instructions (Claude Opus 5.5), which differ from the task text, as the task allows. The commit was pushed to origin claude/bold-pasteur-gfch5s (1d9eccb..eb0a4b9).",
+   "notes": "No source change was needed; the guard at boosters.rs:224-235 was already correct. I did not run the channel/ownership/socket suites because no channel, ownership or socket code was touched. The commit uses the trailer lines from my session instructions ([tool name removed]), which differ from the task text, as the task allows. The commit was pushed to origin claude/bold-pasteur-gfch5s (1d9eccb..eb0a4b9).",
    "per_lead": [
     {
      "failed_before_fix": "Mutation A (refuse only when the owner strictly outranks the actor) fails at volunteer_boosters_contract.rs:636 with left: 200, right: 403, the new peer-admin refusal. Mutation B (the `owner != actor` exemption removed) fails at :648 with left: 403, right: 200, the new own-session case. Before this repair the test passed under both mutations.",
@@ -3955,7 +3955,7 @@
     "frontend/src/lib/forumStore.ts",
     "frontend/src/lib/forumStore.delete.test.ts"
    ],
-   "notes": "Changed behaviour: in the WdbAdapter's update_forum_post, a None title or tags now means \"keep the stored value\" instead of \"write '' / []\". Category keeps its old meaning (None clears it), and so does the client's category: patch.category ?? null. The member branch still does not check tags, as before this change. No persisted record or event payload was changed. Pushed to origin claude/bold-pasteur-gfch5s (0505d2e..024383c). Commit trailers follow this session's own instructions (Claude Opus 5.5), not the task text's Fable line.",
+   "notes": "Changed behaviour: in the WdbAdapter's update_forum_post, a None title or tags now means \"keep the stored value\" instead of \"write '' / []\". Category keeps its old meaning (None clears it), and so does the client's category: patch.category ?? null. The member branch still does not check tags, as before this change. No persisted record or event payload was changed. Pushed to origin claude/bold-pasteur-gfch5s (0505d2e..024383c). Commit trailers follow this session's own instructions ([tool name removed]), not the task text's [tool name removed] line.",
    "per_lead": [
     {
      "failed_before_fix": "assertion `left == right` failed: user 6 could not recategorise 3's thread: {\"error\":\"Only the author or a moderator can edit this post's text\",\"type\":\"Forbidden\"} left: 403 right: 200",
@@ -3979,9 +3979,9 @@
    "client_impact": "None found. No frontend or TUI code matches the refusal text. MediaAlbumsTabImpl.svelte shows the server's error text, so the media-albums UI now shows the wording that includes rank. The remove button is still offered to staff, and the server now accepts it again for lower-rank items in albums owned by a higher rank. Nothing under frontend/src was changed.",
    "commit": "604d9d9",
    "files_changed": [
-    "/home/user/wabi/core/crates/wabi-server/src/api/albums.rs",
-    "/home/user/wabi/core/crates/wabi-server/src/api/gallery.rs",
-    "/home/user/wabi/core/crates/wabi-server/tests/resource_ownership_contract.rs"
+    "core/crates/wabi-server/src/api/albums.rs",
+    "core/crates/wabi-server/src/api/gallery.rs",
+    "core/crates/wabi-server/tests/resource_ownership_contract.rs"
    ],
    "notes": "Pushed 604d9d9 to claude/bold-pasteur-gfch5s; this is a normal push, with no force, amend or rebase. #2 needs an owner decision. Recording who added an album item (albums-incidents#1) is a persisted-record change. The alternative is to drop the uploader comparison, which would mean flipping the existing regression test's 403. Neither was done here. Since this repair, a staff member can also remove an item in the owner's album that points at a lower rank's upload. The same was true before cbf1b58, so this does not reopen anything that commit had closed.",
    "per_lead": [
@@ -4038,7 +4038,7 @@
     "core/crates/wabi-server/src/media/mod.rs",
     "core/crates/wabi-server/tests/helper_resource_security_contract.rs"
    ],
-   "notes": "The commit trailers use this session's own lines (Claude Opus 5.5), as the task said they win over the Fable lines. Pushed to origin claude/bold-pasteur-gfch5s (5d23e43..67079a9). There are two choices the owner may want to confirm. (1) Owners now also get 400 for an unregistered or revoked node id. An admin's explicit placement accepts Offline or Pending registered relay nodes, not only Online ones. (2) Refusing a non-owner repoint of a placed room returns 403, not 409. A Closed room still returns 409 as before. The second reader's correction is accurate: any admin could previously re-repair the room by assigning a valid node. After this change only the owner can repoint a placed room, whether to repair or to break it.",
+   "notes": "The commit trailers use this session's own lines ([tool name removed]), as the task said they win over the [tool name removed] lines. Pushed to origin claude/bold-pasteur-gfch5s (5d23e43..67079a9). There are two choices the owner may want to confirm. (1) Owners now also get 400 for an unregistered or revoked node id. An admin's explicit placement accepts Offline or Pending registered relay nodes, not only Online ones. (2) Refusing a non-owner repoint of a placed room returns 403, not 409. A Closed room still returns 409 as before. The second reader's correction is accurate: any admin could previously re-repair the room by assigning a valid node. After this change only the owner can repoint a placed room, whether to repair or to break it.",
    "per_lead": [
     {
      "failed_before_fix": "helper_resource_security_contract.rs:1234: assertion `left == right` failed: admin repointed a placed room (active=false) to bogus-node: {... \"assignedNodeId\":\"bogus-node\" ... \"status\":\"assigned\"} left: 200 right: 403",
@@ -4055,11 +4055,11 @@
    "client_impact": "none found. The only new behaviour is a 403 on an admin re-blocking itself while someone else's block is on it, and no frontend or TUI flow relies on that.",
    "commit": "9c60598",
    "files_changed": [
-    "/home/user/wabi/core/crates/wabi-server/src/api/payments/access.rs",
-    "/home/user/wabi/core/crates/wabi-server/src/api/payments/mod.rs",
-    "/home/user/wabi/core/crates/wabi-server/src/api/payments/handlers.rs",
-    "/home/user/wabi/core/crates/wabi-server/src/api/admin.rs",
-    "/home/user/wabi/core/crates/wabi-server/tests/payments_projection_contract.rs"
+    "core/crates/wabi-server/src/api/payments/access.rs",
+    "core/crates/wabi-server/src/api/payments/mod.rs",
+    "core/crates/wabi-server/src/api/payments/handlers.rs",
+    "core/crates/wabi-server/src/api/admin.rs",
+    "core/crates/wabi-server/tests/payments_projection_contract.rs"
    ],
    "notes": "No persisted record or event payload changed. The re-block is refused rather than merged, because keeping the original blocker while accepting the caller's expiresAt would still let a past expiry lift the block. The check is per workspace: a self-block in a different workspace than the owner's block is still allowed, matching how blocks are keyed by (workspace, user). The build printed unused-import and unused-variable warnings; none of them point at the lines this commit added. Commit 9c60598 was pushed to origin/claude/bold-pasteur-gfch5s; no pull request was opened.",
    "per_lead": [
@@ -4081,7 +4081,7 @@
     "core/crates/wabi-server/src/socketio/voice_moderation.rs",
     "core/crates/wabi-server/tests/realtime_security_contract.rs"
    ],
-   "notes": "Pushed to origin claude/bold-pasteur-gfch5s (b622f33..30cb0f5). The commit trailers follow my session instructions (Claude Opus 5.5), which differ from the task's text as the task allowed. Left for the owner: a non-owner admin who holds a legacy restriction with no recorded placer still needs the owner to lift it. This is deliberate, so that an admin cannot lift a mute the owner may have placed. The test also confirms that the error text promising a higher rank is still true for every account it reaches.",
+   "notes": "Pushed to origin claude/bold-pasteur-gfch5s (b622f33..30cb0f5). The commit trailers follow my session instructions ([tool name removed]), which differ from the task's text as the task allowed. Left for the owner: a non-owner admin who holds a legacy restriction with no recorded placer still needs the owner to lift it. This is deliberate, so that an admin cannot lift a mute the owner may have placed. The test also confirms that the error text promising a higher rank is still true for every account it reaches.",
    "per_lead": [
     {
      "failed_before_fix": "panicked at realtime_security_contract.rs:116:10 'socket transport timed out' while waiting for the owner's voice-user-unmuted broadcast. No broadcast came because the server answered with a refusal instead. The admin half of the test is untouched by the fix, so the test passing after the fix shows that the failure was at the owner's self-lift.",
@@ -4098,11 +4098,11 @@
    "client_impact": "None found. ModerationCenter.svelte already reads the status from the server, so a comment on a higher-rank case now just leaves the case in 'needs review'. The roles admin screen gets a 403 with a message when a save would drop another rank's role reactions, the same way the earlier holder check already refused such saves. No frontend files changed.",
    "commit": "0505d2e",
    "files_changed": [
-    "/home/user/wabi/core/crates/wabi-server/src/api/server_center.rs",
-    "/home/user/wabi/core/crates/wabi-server/tests/server_center_rank_contract.rs",
-    "/home/user/wabi/docs/architecture/ROLES.md"
+    "core/crates/wabi-server/src/api/server_center.rs",
+    "core/crates/wabi-server/tests/server_center_rank_contract.rs",
+    "docs/architecture/ROLES.md"
    ],
-   "notes": "Pushed 0505d2e to origin/claude/bold-pasteur-gfch5s (9c60598..0505d2e). No persisted record or event payload changed. The commit uses the trailer lines from my session instructions (Claude Opus 5.5), not the 'Claude Fable 5.2' line in the task text, as the task said to. Owner decision taken by default: the staff comment is kept and only the status move is skipped, as the repair plan preferred, instead of refusing the comment. The 403 for role reactions refuses the whole role-list save. It does not keep the other links and save the rest.",
+   "notes": "Pushed 0505d2e to origin/claude/bold-pasteur-gfch5s (9c60598..0505d2e). No persisted record or event payload changed. The commit uses the trailer lines from my session instructions ([tool name removed]), not the '[tool name removed]' line in the task text, as the task said to. Owner decision taken by default: the staff comment is kept and only the status move is skipped, as the repair plan preferred, instead of refusing the comment. The 403 for role reactions refuses the whole role-list save. It does not keep the other links and save the rest.",
    "per_lead": [
     {
      "failed_before_fix": "assertion `left == right` failed: admin A cleared the owner's role reactions: {\"revision\":2}  left: 200 right: 403 (server_center_rank_contract.rs:427)",
@@ -4143,11 +4143,11 @@
    "client_impact": "None found. Nothing under frontend/src was changed. The admin UI will now get a 403 with the new message if a non-owner admin edits the services of a role that holds the owner or a peer admin.",
    "commit": "48e1364",
    "files_changed": [
-    "/home/user/wabi/core/crates/wabi-server/src/api/service_access.rs",
-    "/home/user/wabi/core/crates/wabi-server/tests/service_access_contract.rs",
-    "/home/user/wabi/docs/features/SERVICE_ACCESS.md"
+    "core/crates/wabi-server/src/api/service_access.rs",
+    "core/crates/wabi-server/tests/service_access_contract.rs",
+    "docs/features/SERVICE_ACCESS.md"
    ],
-   "notes": "The fix from commit 69800e7 is kept: its regression cases all still pass. The doc sentence in docs/features/SERVICE_ACCESS.md was updated to cover the new rule. Pushed to origin claude/bold-pasteur-gfch5s (67079a9..48e1364). The commit trailer uses this session's own Co-Authored-By line (Claude Opus 5.5), as the task text says session instructions win. Left for the owner: renaming a custom role that holds a peer admin is still allowed for a non-owner admin, because it changes no reach.",
+   "notes": "The fix from commit 69800e7 is kept: its regression cases all still pass. The doc sentence in docs/features/SERVICE_ACCESS.md was updated to cover the new rule. Pushed to origin claude/bold-pasteur-gfch5s (67079a9..48e1364). The commit trailer uses this session's own Co-Authored-By line ([tool name removed]), as the task text says session instructions win. Left for the owner: renaming a custom role that holds a peer admin is still allowed for a non-owner admin, because it changes no reach.",
    "per_lead": [
     {
      "failed_before_fix": "service_access_contract.rs:707: assertion `left == right` failed: a non-owner admin empties the services of a role a peer admin holds: ... left: 200 right: 403",
@@ -4164,16 +4164,16 @@
    "client_impact": "MessageList.svelte: deletion mode, the per-row deletion affordance and the context-menu Delete now hide another member's message unless the current user's highestRole strictly outranks the author's. This uses the voiceModerationRank helpers with $users and $serverMembers, as ChannelSidebar does. Your own messages are still always deletable. voiceMemberRole now also resolves a bare account id, which only adds matches to the voice sidebar lookup. The deletion-mode confirmation text was reworded in en, es and th. No TUI code was touched.",
    "commit": "1ed8d4b",
    "files_changed": [
-    "/home/user/wabi/frontend/src/lib/voiceModerationRank.ts",
-    "/home/user/wabi/frontend/src/lib/components/MessageList.svelte",
-    "/home/user/wabi/frontend/src/lib/channelStore.voicePolicy.test.ts",
-    "/home/user/wabi/frontend/src/lib/i18n/locales/en.json",
-    "/home/user/wabi/frontend/src/lib/i18n/locales/es.json",
-    "/home/user/wabi/frontend/src/lib/i18n/locales/th.json",
-    "/home/user/wabi/docs/features/MESSAGE_RETENTION.md",
-    "/home/user/wabi/core/crates/wabi-server/tests/channel_access_contract.rs"
+    "frontend/src/lib/voiceModerationRank.ts",
+    "frontend/src/lib/components/MessageList.svelte",
+    "frontend/src/lib/channelStore.voicePolicy.test.ts",
+    "frontend/src/lib/i18n/locales/en.json",
+    "frontend/src/lib/i18n/locales/es.json",
+    "frontend/src/lib/i18n/locales/th.json",
+    "docs/features/MESSAGE_RETENTION.md",
+    "core/crates/wabi-server/tests/channel_access_contract.rs"
    ],
-   "notes": "The repair plan said voiceMemberRole already accepts bare ids. It did not; that gap is why the new frontend test failed first, and the helper now handles it. canDeleteMessage became a `$:` reactive arrow so the template re-evaluates when roles or rosters load. One limit remains: isOwnMessage reads ownIdentityIds, which the reactive statement does not track, the same as before. The actor's rank comes from $currentUser.highestRole, as in the voice sidebar. Pushed to origin claude/bold-pasteur-gfch5s (1263881..1ed8d4b). No PR was opened. The commit trailers use my session's model line (Claude Opus 5.5), as the task allowed. racing_answer_and_cancel_never_leave_a_signalling_link flaked without any production change; the owner may want to look at it.",
+   "notes": "The repair plan said voiceMemberRole already accepts bare ids. It did not; that gap is why the new frontend test failed first, and the helper now handles it. canDeleteMessage became a `$:` reactive arrow so the template re-evaluates when roles or rosters load. One limit remains: isOwnMessage reads ownIdentityIds, which the reactive statement does not track, the same as before. The actor's rank comes from $currentUser.highestRole, as in the voice sidebar. Pushed to origin claude/bold-pasteur-gfch5s (1263881..1ed8d4b). No PR was opened. The commit trailers use my session's model line ([tool name removed]), as the task allowed. racing_answer_and_cancel_never_leave_a_signalling_link flaked without any production change; the owner may want to look at it.",
    "per_lead": [
     {
      "failed_before_fix": "channelStore.voicePolicy.test.ts:86 expect(canStaffDelete('mod', '4')).toBe(false) -- Expected: false, Received: true (voiceMemberRole did not resolve the bare REST account id, contrary to the plan's claim)",
@@ -4209,7 +4209,7 @@
     "core/crates/wabi-server/tests/tailcat_private_access_contract.rs",
     "docs/features/PRIVATE_ACCESS_GUIDE.md"
    ],
-   "notes": "The change is pushed to origin claude/bold-pasteur-gfch5s (604d9d9..967e6b4), with no force-push, amend or rebase. Only the 4 files listed were staged and committed. The commit trailers are the ones from my session instructions (Claude Opus 5.5), not the 'Claude Fable 5.2' line in the task text; the task says mine win when they differ. The 403 message for this case is the existing 'Ask the server owner to re-allow your own device' wording. Left for the owner: the revoke/forget wording in the UI could explain that a blocked device cannot be forgotten by its admin.",
+   "notes": "The change is pushed to origin claude/bold-pasteur-gfch5s (604d9d9..967e6b4), with no force-push, amend or rebase. Only the 4 files listed were staged and committed. The commit trailers are the ones from my session instructions ([tool name removed]), not the '[tool name removed]' line in the task text; the task says mine win when they differ. The 403 message for this case is the existing 'Ask the server owner to re-allow your own device' wording. Left for the owner: the revoke/forget wording in the UI could explain that a blocked device cannot be forgotten by its admin.",
    "per_lead": [
     {
      "failed_before_fix": "panicked at tailcat_private_access_contract.rs:860:5: must be refused: [\"admin forgets its own blocked key: 200 OK\"]",
@@ -4226,12 +4226,12 @@
    "client_impact": "None found. The frontend and TUI only call /admin/transfer-ownership and /admin/recovery-codes and do not rely on which codes outlive a transfer.",
    "commit": "cbe7498",
    "files_changed": [
-    "/home/user/wabi/core/crates/wabi-server/src/auth_credentials.rs",
-    "/home/user/wabi/core/crates/wabi-server/tests/account_recovery_contract.rs",
-    "/home/user/wabi/docs/SECURITY-MODEL.md",
-    "/home/user/wabi/docs/deployment/ACCOUNT_RECOVERY_STATE.md"
+    "core/crates/wabi-server/src/auth_credentials.rs",
+    "core/crates/wabi-server/tests/account_recovery_contract.rs",
+    "docs/SECURITY-MODEL.md",
+    "docs/deployment/ACCOUNT_RECOVERY_STATE.md"
    ],
-   "notes": "I took the plan's main option: spend every unspent code, the target's included. The narrower option was `user_id != target`. Docs updated: docs/deployment/ACCOUNT_RECOVERY_STATE.md now says 'every unspent code, whichever account it is bound to'. The contradictory 'a former owner never keeps live codes' became an explicit note that an operator reset leaves a former owner's codes live until the next transfer. docs/SECURITY-MODEL.md \u00a75 and the \u00a711 runbook were changed to match. Nothing under docs/audits was touched. A startup cleanup for codes left over from pre-upgrade transfers is not added, so they stay live until the next transfer. Whether to add a one-off cleanup is a decision for the owner. Pushed to origin claude/bold-pasteur-gfch5s (f5266af..cbe7498). The commit uses the session's own trailer lines (Claude Opus 5.5), which differ from the task text's Fable line, as the task allowed.",
+   "notes": "I took the plan's main option: spend every unspent code, the target's included. The narrower option was `user_id != target`. Docs updated: docs/deployment/ACCOUNT_RECOVERY_STATE.md now says 'every unspent code, whichever account it is bound to'. The contradictory 'a former owner never keeps live codes' became an explicit note that an operator reset leaves a former owner's codes live until the next transfer. docs/SECURITY-MODEL.md \u00a75 and the \u00a711 runbook were changed to match. Nothing under docs/audits was touched. A startup cleanup for codes left over from pre-upgrade transfers is not added, so they stay live until the next transfer. Whether to add a one-off cleanup is a decision for the owner. Pushed to origin claude/bold-pasteur-gfch5s (f5266af..cbe7498). The commit uses the session's own trailer lines ([tool name removed]), which differ from the task text's [tool name removed] line, as the task allowed.",
    "per_lead": [
     {
      "failed_before_fix": "account_recovery_contract.rs:422 assertion `left == right` failed, left: 200, right: 401 (the earlier owner's code recovered ownership after the B->C transfer)",
@@ -4255,11 +4255,11 @@
    "client_impact": "None found. frontend/src/lib/presenceStore.ts onUnbanned reads only targetUserId. No other code in frontend/src, wabi-tui or wabi-server reads unbannedByUserId; only the new test assertion mentions it.",
    "commit": "a257af7",
    "files_changed": [
-    "/home/user/wabi/core/crates/wabi-server/src/socketio/wiring_handlers.rs",
-    "/home/user/wabi/core/crates/wabi-server/src/api/server_center.rs",
-    "/home/user/wabi/core/crates/wabi-server/tests/realtime_security_contract.rs"
+    "core/crates/wabi-server/src/socketio/wiring_handlers.rs",
+    "core/crates/wabi-server/src/api/server_center.rs",
+    "core/crates/wabi-server/tests/realtime_security_contract.rs"
    ],
-   "notes": "Pushed a257af7 to origin claude/bold-pasteur-gfch5s with no force, amend or rebase. No persisted record or event payload changed: CaseAction still stores actor_user_id, and only the live broadcast's JSON changed. The person who lifts the ban still gets their own admin-unban-success ack. Nothing under frontend/src changed, so no bun commands ran. The commit trailers came from this session's instructions (Claude Opus 5.5), not the Fable lines in the task text. The compiler warnings about unused imports and variables were already there before this change.",
+   "notes": "Pushed a257af7 to origin claude/bold-pasteur-gfch5s with no force, amend or rebase. No persisted record or event payload changed: CaseAction still stores actor_user_id, and only the live broadcast's JSON changed. The person who lifts the ban still gets their own admin-unban-success ack. Nothing under frontend/src changed, so no bun commands ran. The commit trailers came from this session's instructions ([tool name removed]), not the [tool name removed] lines in the task text. The compiler warnings about unused imports and variables were already there before this change.",
    "per_lead": [
     {
      "failed_before_fix": "panicked at realtime_security_contract.rs:2429:9: user-unbanned names the acting staff member: {\"targetUserId\":7,\"unbannedByUserId\":4}",
@@ -4278,7 +4278,7 @@
    "files_changed": [
     "core/crates/wabi-server/tests/admin_role_contract.rs"
    ],
-   "notes": "The failure seen with the gate widened is a polling-transport timeout. The test helper waits for an error event that never arrives because the request succeeded, so the failure is real but the message is indirect. channel_access_contract, resource_ownership_contract and realtime_security_contract were not run, because no src, channel, ownership or socket code was changed. Pushed to origin claude/bold-pasteur-gfch5s (26aba18..5204dd1). No PR was opened. The commit trailer uses this session's own Co-Authored-By line (Claude Opus 5.5), as the task's override rule says.",
+   "notes": "The failure seen with the gate widened is a polling-transport timeout. The test helper waits for an error event that never arrives because the request succeeded, so the failure is real but the message is indirect. channel_access_contract, resource_ownership_contract and realtime_security_contract were not run, because no src, channel, ownership or socket code was changed. Pushed to origin claude/bold-pasteur-gfch5s (26aba18..5204dd1). No PR was opened. The commit trailer uses this session's own Co-Authored-By line ([tool name removed]), as the task's override rule says.",
    "per_lead": [
     {
      "failed_before_fix": "With require_lore_roles_admin and the handle_remove_role gate temporarily widened to also admit the Moderator role, both tests failed: panicked at admin_role_contract.rs:55:20 'socket timeout: Elapsed(())'. The moderator never got the expected lore-roles-error / remove-role-error because the widened gate let the request through. The src file was restored from a backup afterwards, and git diff shows only the test file changed.",
@@ -4297,7 +4297,7 @@
    "files_changed": [
     "core/crates/wabi-server/tests/channel_access_contract.rs"
    ],
-   "notes": "Only the test file changed. No production code was touched, so resource_ownership_contract and realtime_security_contract were not re-run. Pushed 519eed9..f932fba to origin claude/bold-pasteur-gfch5s. The scratch backup of the test file is at /tmp/claude-0/s/075600926630/scratchpad/cac.rs.bak and is not part of the repository.",
+   "notes": "Only the test file changed. No production code was touched, so resource_ownership_contract and realtime_security_contract were not re-run. Pushed 519eed9..f932fba to origin claude/bold-pasteur-gfch5s. The scratch backup of the test file is at <scratch>/cac.rs.bak and is not part of the repository.",
    "per_lead": [
     {
      "failed_before_fix": "With the fixture temporarily padded by 6 extra users (member=9, outsider=10), the old assertion failed at assert_eq!(dm, format!(\"dm-user-{}-user-{}\", member.min(outsider), member.max(outsider))): left \"dm-user-10-user-9\", right \"dm-user-9-user-10\". With the same padding, the new assertion passed. The padding was reverted before the commit.",
@@ -4314,10 +4314,10 @@
    "client_impact": "Three frontend callers use these routes: ProfileSettingsTab.svelte (upload-profile-media), ChatBackdropSettings.svelte (upload-background-image) and profilePictureUpload.ts (upload-profile-picture). Each one treats any !ok response as a failure. None checks for 500 specifically. profilePictureUpload.ts shows payload.error, so a guest now sees 'Guests cannot upload profile pictures' where it used to show 'Internal server error'. No client change was needed. Nothing under frontend/src was edited.",
    "commit": "c0d9bfe",
    "files_changed": [
-    "/home/user/wabi/core/crates/wabi-server/src/api/upload.rs",
-    "/home/user/wabi/core/crates/wabi-server/tests/profile_appearance_contract.rs"
+    "core/crates/wabi-server/src/api/upload.rs",
+    "core/crates/wabi-server/tests/profile_appearance_contract.rs"
    ],
-   "notes": "I did not run cargo fmt: rustfmt is not installed for the pinned 1.93 toolchain. I formatted the edits by hand to rustfmt's 100-column layout. The commit message uses the trailer lines from my session instructions (Claude Opus 5.5), which take precedence over the ones in the task text. Pushed f932fba..c0d9bfe to origin claude/bold-pasteur-gfch5s with no force, amend or rebase.",
+   "notes": "I did not run cargo fmt: rustfmt is not installed for the pinned 1.93 toolchain. I formatted the edits by hand to rustfmt's 100-column layout. The commit message uses the trailer lines from my session instructions ([tool name removed]), which take precedence over the ones in the task text. Pushed f932fba..c0d9bfe to origin claude/bold-pasteur-gfch5s with no force, amend or rebase.",
    "per_lead": [
     {
      "failed_before_fix": "profile_appearance_contract.rs:676:9: assertion `left == right` failed: guest upload to /upload-profile-media was not refused as forbidden: 500 Internal Server Error {\"error\":\"Internal server error\",\"type\":\"Internal\"} left: 500 right: 403",
@@ -4353,7 +4353,7 @@
    "client_impact": "none found (test-only wording/assertion change; no frontend/src touched, so bun was not run)",
    "commit": "46e42e8",
    "files_changed": [
-    "/home/user/wabi/core/crates/wabi-server/tests/whiteboard_policy_security_contract.rs"
+    "core/crates/wabi-server/tests/whiteboard_policy_security_contract.rs"
    ],
    "notes": "Pushed 63ceb53..46e42e8 to origin/claude/bold-pasteur-gfch5s; nothing was opened as a PR. The owner may still want to record somewhere that 3c75f27's subject line overclaims ('cannot ... fetch its files'). Per the task rules I left docs and evidence alone. The /uploads/{id} capability-URL behaviour is unchanged and intended.",
    "per_lead": [
@@ -4372,10 +4372,10 @@
    "client_impact": "none found (test-only seam; no route, payload or behaviour change)",
    "commit": "63ceb53",
    "files_changed": [
-    "/home/user/wabi/core/crates/wabi-server/src/api/steam.rs",
-    "/home/user/wabi/core/crates/wabi-server/tests/game_profile_contract.rs"
+    "core/crates/wabi-server/src/api/steam.rs",
+    "core/crates/wabi-server/tests/game_profile_contract.rs"
    ],
-   "notes": "Pushed 63ceb53 to origin claude/bold-pasteur-gfch5s. The commit uses the trailer lines from my session instructions (Claude Opus 5.5), which take precedence over the task's lines. The lead's title also names 'tests-tailcat-audit-admin-only', but this task listed only problem #1 (Steam), so I made no Tailcat changes. Owner may want to gate mark_verified_for_tests behind a test-only cargo feature if production must not carry it; today it is a doc(hidden) pub method only on the in-memory cache.",
+   "notes": "Pushed 63ceb53 to origin claude/bold-pasteur-gfch5s. The commit uses the trailer lines from my session instructions ([tool name removed]), which take precedence over the task's lines. The lead's title also names 'tests-tailcat-audit-admin-only', but this task listed only problem #1 (Steam), so I made no Tailcat changes. Owner may want to gate mark_verified_for_tests behind a test-only cargo feature if production must not carry it; today it is a doc(hidden) pub method only on the in-memory cache.",
    "per_lead": [
     {
      "failed_before_fix": "With the owner/session clause temporarily removed from complete() (src/api/steam.rs), the new test panicked at game_profile_contract.rs:214: assert_eq!(status, FORBIDDEN) with left: 200, right: 403. Account B completed A's verified flow and would have bound the Steam id. The old test failed there too, at :179 (left 400, right 403). With the clause restored, both pass.",
@@ -4394,7 +4394,7 @@
    "files_changed": [
     "core/crates/wabi-server/tests/channel_access_contract.rs"
    ],
-   "notes": "Only the test helper changed; the server is untouched, so the fix commit's hole stays closed. Every test in channel_access_contract uses this handshake, and all except the root-only one pass. I did not run resource_ownership_contract or realtime_security_contract: they are separate test files with their own code, and no production channel, ownership or socket code was touched. Pushed to origin claude/bold-pasteur-gfch5s (bc95055..5b92f54). The commit trailers follow this session's instructions (Claude Opus 5.5), not the Claude Fable 5.2 line in the task text.",
+   "notes": "Only the test helper changed; the server is untouched, so the fix commit's hole stays closed. Every test in channel_access_contract uses this handshake, and all except the root-only one pass. I did not run resource_ownership_contract or realtime_security_contract: they are separate test files with their own code, and no production channel, ownership or socket code was touched. Pushed to origin claude/bold-pasteur-gfch5s (bc95055..5b92f54). The commit trailers follow this session's instructions ([tool name removed]), not the [tool name removed] line in the task text.",
    "per_lead": [
     {
      "failed_before_fix": "Ran alone 15 times on the unchanged helper: 3 failed at channel_access_contract.rs:2163:9, assert!(connected.starts_with(\"40\")).",
@@ -4424,7 +4424,7 @@
     "core/crates/wabi-server/tests/helper_resource_security_contract.rs",
     "core/crates/wabi-server/tests/realtime_security_contract.rs"
    ],
-   "notes": "All three problems are fixed in commit a80a294, pushed to origin/claude/bold-pasteur-gfch5s; no PR was opened. The commit trailers are my session's (Claude Opus 5.5), as the task allows.\n\n1. I did not follow the reviewer's plan for #2 and #3. Their plan would have meant editing existing assertions in the two 5c64e09 tests, which the hard rules forbid. My in-memory marker keeps those tests unedited and green.\n\n2. Something the owner may want to decide: after a timeout ends, a member who joined while timed out speaks again only after sending set-voice-transmit-mode once. Nothing pushes a voice-state refresh to them when a moderator lifts the timeout. The reviewer marked that push optional.\n\n3. A moderator move still does not move the destination admission. A moved timeout-held listener has its marker cleared on the next set-voice-transmit-mode when not timed out in the destination, but the admission stays keyed to the source room. That is how moderator moves already worked before this change.\n\n4. The broker-feature test was run here, but CI does not build experimental-livekit-broker by default.\n\n5. No persisted record or event payload changed.",
+   "notes": "All three problems are fixed in commit a80a294, pushed to origin/claude/bold-pasteur-gfch5s; no PR was opened. The commit trailers are my session's ([tool name removed]), as the task allows.\n\n1. I did not follow the reviewer's plan for #2 and #3. Their plan would have meant editing existing assertions in the two 5c64e09 tests, which the hard rules forbid. My in-memory marker keeps those tests unedited and green.\n\n2. Something the owner may want to decide: after a timeout ends, a member who joined while timed out speaks again only after sending set-voice-transmit-mode once. Nothing pushes a voice-state refresh to them when a moderator lifts the timeout. The reviewer marked that push optional.\n\n3. A moderator move still does not move the destination admission. A moved timeout-held listener has its marker cleared on the next set-voice-transmit-mode when not timed out in the destination, but the admission stays keyed to the source room. That is how moderator moves already worked before this change.\n\n4. The broker-feature test was run here, but CI does not build experimental-livekit-broker by default.\n\n5. No persisted record or event payload changed.",
    "per_lead": [
     {
      "failed_before_fix": "refresh test: `assertion left == right failed` left: Bool(true) right: false at canPublish (the job carried all four sources); case-action test: panicked 'a timeout queued no LiveKit update'; delayed recheck: `assertion left == right failed: change=timeout` left: 200 right: 403",
@@ -4458,7 +4458,7 @@
     "core/crates/wabi-server/tests/helper_resource_security_contract.rs",
     "core/crates/wabi-server/tests/channel_access_contract.rs"
    ],
-   "notes": "Only test files changed; the production source is identical to a80a294. The reviewer's pending-timeout gap (the completion recheck not re-reading the timeout) was already closed by a80a294, together with its \"timeout\" FORBIDDEN arm. Note for the owner: the LiveKit token tests only run with --features experimental-livekit-broker, and the CI jobs listed in the run-tests skill do not appear to enable that feature, so CI may not run them. The commit uses this session's own trailer lines (Opus 5.5) rather than the ones in the task text. Pushed to origin claude/bold-pasteur-gfch5s (a80a294..4f378e9).",
+   "notes": "Only test files changed; the production source is identical to a80a294. The reviewer's pending-timeout gap (the completion recheck not re-reading the timeout) was already closed by a80a294, together with its \"timeout\" FORBIDDEN arm. Note for the owner: the LiveKit token tests only run with --features experimental-livekit-broker, and the CI jobs listed in the run-tests skill do not appear to enable that feature, so CI may not run them. The commit uses this session's own trailer lines ([tool name removed]) rather than the ones in the task text. Pushed to origin claude/bold-pasteur-gfch5s (a80a294..4f378e9).",
    "per_lead": [
     {
      "failed_before_fix": "With timed_out dropped from can_publish in media.rs: panicked at helper_resource_security_contract.rs:602 `assert_eq!(job.payload[\"grants\"][\"canPublish\"], false)` left: Bool(true) right: false",
@@ -4505,7 +4505,7 @@
     "frontend/src/lib/breakoutChannels.test.ts",
     "frontend/src/lib/components/ChannelSidebar.svelte"
    ],
-   "notes": "Pushed to origin claude/bold-pasteur-gfch5s (4f378e9..b5835b0). I used the trailer lines from my session instructions (Claude Opus 5.5), which differ from the task text's 'Claude Fable 5.2'; the task said session instructions win. No persisted record or event payload changed. Not changed: when the server refuses a reorder with reorder-channels-error, the client still does not roll back the order it already applied. That is a separate issue I am leaving for the owner. Breakouts also still appear in rootItems(); excluding them is an optional further step.",
+   "notes": "Pushed to origin claude/bold-pasteur-gfch5s (4f378e9..b5835b0). I used the trailer lines from my session instructions ([tool name removed]), which differ from the task text's '[tool name removed]'; the task said session instructions win. No persisted record or event payload changed. Not changed: when the server refuses a reorder with reorder-channels-error, the client still does not roll back the order it already applied. That is a separate issue I am leaving for the owner. Breakouts also still appear in rootItems(); excluding them is an optional further step.",
    "per_lead": [
     {
      "failed_before_fix": "expect(br1.parentId).toBe('V') -> Received: undefined (and expect(out[0].parentId).toBe('W') -> Received: undefined); 2 fail, 6 pass",
@@ -4531,7 +4531,7 @@
    "files_changed": [
     "core/crates/wabi-server/tests/project_assistant_contract.rs"
    ],
-   "notes": "Pushed 6d6c6d2 to origin claude/bold-pasteur-gfch5s (46e42e8..6d6c6d2). The commit trailers follow my session's attribution (Claude Opus 5.5) rather than the task's 'Claude Fable 5.2' line, as the task said session instructions win. The redundant '...in this project' timeout branch in project_runs.rs admission() is left alone: it can never be reached because require_participation refuses first. The owner may remove it or move it earlier.",
+   "notes": "Pushed 6d6c6d2 to origin claude/bold-pasteur-gfch5s (46e42e8..6d6c6d2). The commit trailers follow my session's attribution ([tool name removed]) rather than the task's '[tool name removed]' line, as the task said session instructions win. The redundant '...in this project' timeout branch in project_runs.rs admission() is left alone: it can never be reached because require_participation refuses first. The owner may remove it or move it earlier.",
    "per_lead": [
     {
      "failed_before_fix": "With admission() temporarily changed to require_access and its timeout branch removed: panicked at project_assistant_contract.rs:1298 'assertion left == right failed: /projects/ch_5/runs: {...\"status\":\"queued\"...} left: 200 right: 403'. Source restored afterwards and git diff confirmed src clean.",
@@ -4593,7 +4593,7 @@
     "core/crates/wabi-server/tests/lore_capability_enforcement_contract.rs",
     "core/crates/wabi-server/tests/dm_encryption_contract.rs"
    ],
-   "notes": "The commit is pushed to origin/claude/bold-pasteur-gfch5s (73031d4..ceb6ddc). The trailers come from my session instructions (Claude Opus 5.5), which the task says take precedence.\n\nLeft for the owner: dm_encryption_contract::bots_post_in_a_new_room_only_after_every_human_member_chose_server_readable fails on this branch without my change. At line 2043 it expects 200 but gets 403 'Bot posts must reply (replyTo) to a recent message that @-mentions the bot'. The test sets an unprompted exception for the bot in a group. Earlier commits on this branch (d369dfa, d5b8a3c: 'no unprompted exception in a DM or group') now ignore that exception, so the test pins the old behaviour. I did not edit it.\n\nAlso left alone: the deleted-channel-binding refusal in link_repo still differs from the unbound refusal for non-admin editors. That is a smaller, separate oracle.",
+   "notes": "The commit is pushed to origin/claude/bold-pasteur-gfch5s (73031d4..ceb6ddc). The trailers come from my session instructions ([tool name removed]), which the task says take precedence.\n\nLeft for the owner: dm_encryption_contract::bots_post_in_a_new_room_only_after_every_human_member_chose_server_readable fails on this branch without my change. At line 2043 it expects 200 but gets 403 'Bot posts must reply (replyTo) to a recent message that @-mentions the bot'. The test sets an unprompted exception for the bot in a group. Earlier commits on this branch (d369dfa, d5b8a3c: 'no unprompted exception in a DM or group') now ignore that exception, so the test pins the old behaviour. I did not edit it.\n\nAlso left alone: the deleted-channel-binding refusal in link_repo still differs from the unbound refusal for non-admin editors. That is a smaller, separate oracle.",
    "per_lead": [
     {
      "failed_before_fix": "assertion `left == right` failed: committer: the body must not reveal the binding; left {\"error\":\"repo is bound to a channel you cannot access\",\"type\":\"Forbidden\"} right {\"error\":\"linking an unbound Lore repo requires the lore.admin capability\",\"type\":\"Forbidden\"}",
@@ -4654,14 +4654,14 @@
    "client_impact": "Frontend only. edit-error and delete-error still toast when no local change was pending. reorder-channels-error still shows its toast and now also undoes the refused batch. The sidebar no longer offers voice kick or drag on members of equal or higher rank. The old inline list of surfaced socket errors is now SURFACED_SOCKET_ERRORS in surfacedSocketErrors.ts with the same entries plus three new ones. No server, protocol or persisted-record change. Nothing was tried in a browser.",
    "commit": "aa26779",
    "files_changed": [
-    "/home/user/wabi/frontend/src/lib/messageStore.ts",
-    "/home/user/wabi/frontend/src/lib/socketConnectionCore.ts",
-    "/home/user/wabi/frontend/src/lib/channelStore.ts",
-    "/home/user/wabi/frontend/src/lib/components/ChannelSidebar.svelte",
-    "/home/user/wabi/frontend/src/lib/surfacedSocketErrors.ts",
-    "/home/user/wabi/frontend/src/lib/voiceModerationRank.ts",
-    "/home/user/wabi/frontend/src/lib/messageStoreEditKept.test.ts",
-    "/home/user/wabi/frontend/src/lib/channelStore.voicePolicy.test.ts"
+    "frontend/src/lib/messageStore.ts",
+    "frontend/src/lib/socketConnectionCore.ts",
+    "frontend/src/lib/channelStore.ts",
+    "frontend/src/lib/components/ChannelSidebar.svelte",
+    "frontend/src/lib/surfacedSocketErrors.ts",
+    "frontend/src/lib/voiceModerationRank.ts",
+    "frontend/src/lib/messageStoreEditKept.test.ts",
+    "frontend/src/lib/channelStore.voicePolicy.test.ts"
    ],
    "notes": "On the user's question: all three problems are fixed in aa26779 and pushed to claude/bold-pasteur-gfch5s. The edit rollback from #4 was already on the branch from ae1ccab and is untouched. For #4, #5 and #6 the new tests failed before the fix only because the functions or modules did not exist yet, not on a wrong value. The rank check inside ChannelSidebar.svelte has no unit test: the test covers the extracted helper, not the component wiring. The kick and drag functions are passed to UnifiedChannelList as plain functions, as before. So if a member's role changes while the sidebar is open, the kick control may not update until the next re-render. The server still refuses, and that refusal now shows a toast. For the owner: should the sidebar also hide the breakout drag and folder moves from non-admins (the optional part of #6), and should voice-mute-error and voice-deafen-error also show toasts?",
    "per_lead": [
@@ -4701,7 +4701,7 @@
     "frontend/scripts/admin-actions-browser-checks.mjs",
     "frontend/scripts/workspace-browser-smoke.mjs"
    ],
-   "notes": "I made two commits, 1f6be17 for x-frontend#7 and 470bc67 for x-frontend#8, and pushed both to origin/claude/bold-pasteur-gfch5s. The trailers are the ones from my session instructions (Claude Opus 5.5), as the task allowed. Left for the owner: (a) run workspace-browser-smoke.mjs in a real headful browser with a release binary to confirm the updated admin reset checks; (b) confirm that keeping the new password after a failed reset (76a0cea) is intended, because the script now asserts it; (c) the edit-error handler still does not roll back an optimistic edit, which is the separate edit finding.",
+   "notes": "I made two commits, 1f6be17 for x-frontend#7 and 470bc67 for x-frontend#8, and pushed both to origin/claude/bold-pasteur-gfch5s. The trailers are the ones from my session instructions ([tool name removed]), as the task allowed. Left for the owner: (a) run workspace-browser-smoke.mjs in a real headful browser with a release binary to confirm the updated admin reset checks; (b) confirm that keeping the new password after a failed reset (76a0cea) is intended, because the script now asserts it; (c) the edit-error handler still does not roll back an optimistic edit, which is the separate edit finding.",
    "per_lead": [
     {
      "failed_before_fix": "composerEditLast.test.ts:18 expect(isOwnMessage({ user: 'ronin', userId: 'user-41' }, me)).toBe(false) -> Expected: false, Received: true (also :13 bare id '42' Expected: true, Received: false)",
@@ -4730,7 +4730,7 @@
     "core/crates/wabi-server/src/socketio/wiring_handlers.rs",
     "core/crates/wabi-server/tests/realtime_security_contract.rs"
    ],
-   "notes": "I kept the earlier run's unfinished draft after review. My only change to it fixes an unused-must-use warning in the cyclic test: the writer guard is now bound and dropped. Commit 32b75fc is pushed to origin/claude/bold-pasteur-gfch5s. Its trailer uses the session's own Co-Authored-By line (Claude Opus 5.5), as the task's rules say. Left for the owner: whether reorder and update-channel-settings should also refuse to store a voice-parent cycle. That was optional defence in depth and was not done.",
+   "notes": "I kept the earlier run's unfinished draft after review. My only change to it fixes an unused-must-use warning in the cyclic test: the writer guard is now bound and dropped. Commit 32b75fc is pushed to origin/claude/bold-pasteur-gfch5s. Its trailer uses the session's own Co-Authored-By line ([tool name removed]), as the task's rules say. Left for the owner: whether reorder and update-channel-settings should also refuse to store a voice-parent cycle. That was optional defence in depth and was not done.",
    "per_lead": [
     {
      "failed_before_fix": "panicked at realtime_security_contract.rs:3631: reorder held a credential reader while waiting for the membership writer; and at :3664: a voice parent setting held a credential reader while waiting for the membership writer",
@@ -4805,7 +4805,7 @@
     "frontend/src/lib/socket.ts",
     "frontend/src/lib/components/DMTab.svelte"
    ],
-   "notes": "Two commits were pushed to claude/bold-pasteur-gfch5s, f98318a..908932a:\n- 533b8ca: Lore import rank check.\n- 908932a: the DM delete refusal is now shown to the user.\n\nThe commit trailers use my session's lines (Claude Opus 5.5), as the task allowed.\n\nLeft for the owner:\n1. Whether adopting an existing registration through import should also require lore.admin (CAP_ADMIN), as create_repo does. Without it, any lore.commit holder can still adopt an empty repo created by a member-rank account, because lore_rank_refuses only protects staff-rank creators.\n2. createDM's dm-error handler (socket.ts) resolves on any dm-error without matching the channelId. A delete refusal that arrives while a DM is being created could therefore end that create request too. This was already the case and I did not change it.\n\nI did not run channel_access_contract, resource_ownership_contract or realtime_security_contract: no Rust channel or socket code was touched; the socket change is client-side only.",
+   "notes": "Two commits were pushed to claude/bold-pasteur-gfch5s, f98318a..908932a:\n- 533b8ca: Lore import rank check.\n- 908932a: the DM delete refusal is now shown to the user.\n\nThe commit trailers use my session's lines ([tool name removed]), as the task allowed.\n\nLeft for the owner:\n1. Whether adopting an existing registration through import should also require lore.admin (CAP_ADMIN), as create_repo does. Without it, any lore.commit holder can still adopt an empty repo created by a member-rank account, because lore_rank_refuses only protects staff-rank creators.\n2. createDM's dm-error handler (socket.ts) resolves on any dm-error without matching the channelId. A delete refusal that arrives while a DM is being created could therefore end that create request too. This was already the case and I did not change it.\n\nI did not run channel_access_contract, resource_ownership_contract or realtime_security_contract: no Rust channel or socket code was touched; the socket change is client-side only.",
    "per_lead": [
     {
      "failed_before_fix": "assertion `left == right` failed: an admin imported over the owner's repo: {\"error\":\"Internal server error\",\"type\":\"Internal\"} left: 500 right: 403",
@@ -4869,10 +4869,10 @@
    "client_impact": "none found. No frontend/TUI code changed. Two behaviours change: (1) staff now get a new 403 when deleting an album item whose adder cannot be resolved; (2) a member-roles PUT can now return 403 when the rank check fails under the writer. Both use the existing Forbidden error paths.",
    "commit": "bc95055",
    "files_changed": [
-    "/home/user/wabi/core/crates/wabi-server/src/api/albums.rs",
-    "/home/user/wabi/core/crates/wabi-server/tests/resource_ownership_contract.rs",
-    "/home/user/wabi/core/crates/wabi-server/src/api/server_center.rs",
-    "/home/user/wabi/core/crates/wabi-server/tests/server_center_rank_contract.rs"
+    "core/crates/wabi-server/src/api/albums.rs",
+    "core/crates/wabi-server/tests/resource_ownership_contract.rs",
+    "core/crates/wabi-server/src/api/server_center.rs",
+    "core/crates/wabi-server/tests/server_center_rank_contract.rs"
    ],
    "notes": "Two commits: 8b45f73 (album item, #2) and bc95055 (member roles, #3). Both were pushed to origin claude/bold-pasteur-gfch5s (b06b81d..bc95055). Another agent's commit b06b81d landed between them. No persisted record or event payload changed. Each regression test was added and seen failing on the unfixed code before the fix was written. Existing tests were not edited.",
    "per_lead": [
@@ -4904,7 +4904,7 @@
     "core/crates/wabi-server/tests/workspace_contract.rs",
     "docs/features/SERVICE_ACCESS.md"
    ],
-   "notes": "Commit 14b0865 is pushed to claude/bold-pasteur-gfch5s; no PR was opened. The commit uses the trailers from my session instructions (Claude Opus 5.5), not the Claude Fable 5.2 line in the task text, as the task allowed. One existing test step was changed. In service_roles_of_the_owner_and_peer_admins_need_the_owner, the step where admin A, a member of the role, added a service missing from builtin:admin asserted exactly the hole this task closes. It now expects 403, and the same services edit is made once A has left the role. The guard checks only builtin:admin's services; it does not count services the actor reaches through other custom roles, which can only make it refuse more often. Problem #2 needs an owner decision: should a safety rule saved by an admin be able to time out or ban other admins? The options are a staff-rank exemption, a per-rule author field in server_center.json (a JSON file, not a WabiDB record), or making Ban/Timeout owner-only. Whichever is chosen, message_delivery_contract::an_admin_edit_of_another_members_message_meets_the_safety_rules has to change with it.",
+   "notes": "Commit 14b0865 is pushed to claude/bold-pasteur-gfch5s; no PR was opened. The commit uses the trailers from my session instructions ([tool name removed]), not the [tool name removed] line in the task text, as the task allowed. One existing test step was changed. In service_roles_of_the_owner_and_peer_admins_need_the_owner, the step where admin A, a member of the role, added a service missing from builtin:admin asserted exactly the hole this task closes. It now expects 403, and the same services edit is made once A has left the role. The guard checks only builtin:admin's services; it does not count services the actor reaches through other custom roles, which can only make it refuse more often. Problem #2 needs an owner decision: should a safety rule saved by an admin be able to time out or ban other admins? The options are a staff-rank exemption, a per-rule author field in server_center.json (a JSON file, not a WabiDB record), or making Ban/Timeout owner-only. Whichever is chosen, message_delivery_contract::an_admin_edit_of_another_members_message_meets_the_safety_rules has to change with it.",
    "per_lead": [
     {
      "failed_before_fix": "service_access_contract.rs:866 assertion `left == right` failed: a non-owner admin grants itself a service withheld from admins (left: 200, right: 403)",
@@ -4935,11 +4935,11 @@
    "client_impact": "None found. The error events and HTTP 403 responses are the same ones these handlers already return, and nothing under frontend/src was changed.",
    "commit": "f98318a",
    "files_changed": [
-    "/home/user/wabi/core/crates/wabi-server/src/api/admin.rs",
-    "/home/user/wabi/core/crates/wabi-server/src/socketio/wiring_handlers.rs",
-    "/home/user/wabi/core/crates/wabi-server/tests/admin_role_contract.rs"
+    "core/crates/wabi-server/src/api/admin.rs",
+    "core/crates/wabi-server/src/socketio/wiring_handlers.rs",
+    "core/crates/wabi-server/tests/admin_role_contract.rs"
    ],
-   "notes": "The commit trailers are the ones from my session (Claude Opus 5.5), as the task's rule says they should win over the ones in the task text. The push succeeded: f9136fe..f98318a on claude/bold-pasteur-gfch5s. Things left for the owner: is_admin and has_role still read an undecodable role row as no role in other places, such as channel access. The narrow per-site fix closes the four peer-protection holes only. Making is_admin fail closed everywhere would affect much more code and was not done.",
+   "notes": "The commit trailers are the ones from my session ([tool name removed]), as the task's rule says they should win over the ones in the task text. The push succeeded: f9136fe..f98318a on claude/bold-pasteur-gfch5s. Things left for the owner: is_admin and has_role still read an undecodable role row as no role in other places, such as channel access. The narrow per-site fix closes the four peer-protection holes only. Making is_admin fail closed everywhere would affect much more code and was not done.",
    "per_lead": [
     {
      "failed_before_fix": "assertion `left == right` failed: an admin could delete the owner's unbound repo: {\"mode\":\"deleted\",\"status\":\"ok\"} (left: 200, right: 403). I got this by reverting only 5d23e43's lore.rs hunk for one run, then restored the file.",
@@ -4969,7 +4969,7 @@
     "frontend/src/lib/staffPeerActions.test.ts",
     "docs/plans/2026-12-08-authorization-adjudication.md"
    ],
-   "notes": "Pushed 5c7e514 to origin claude/bold-pasteur-gfch5s (e18933c..5c7e514). Used the session's own trailer (Claude Opus 5.5) per the round's rule that session instructions win. Left for the owner: the new warning tells them that a sign-in as a demoted admin can read encrypted messages sent to that account afterwards. That matches ENCRYPTION_STATUS, but this owner-visible consequence was not in the wording they approved, so they may want to look at it again. The Thai translation has not been checked by a native speaker.",
+   "notes": "Pushed 5c7e514 to origin claude/bold-pasteur-gfch5s (e18933c..5c7e514). Used the session's own trailer ([tool name removed]) per the round's rule that session instructions win. Left for the owner: the new warning tells them that a sign-in as a demoted admin can read encrypted messages sent to that account afterwards. That matches ENCRYPTION_STATUS, but this owner-visible consequence was not in the wording they approved, so they may want to look at it again. The Thai translation has not been checked by a native speaker.",
    "per_lead": [
     {
      "failed_before_fix": "expect(text).not.toContain('(experimental encrypted messages stay on their devices)') -> Expected to not contain: \"(experimental encrypted messages stay on their devices)\"",
@@ -5150,8 +5150,8 @@
    "client_impact": "None found. The web client always sends a well-formed JSON object with the JSON content type, and that path behaves as before. The only responses that change are for a non-owner or a caller with no token sending a bad body to staff_peer_actions. They now get 403 or 401 where they used to get a parse error.",
    "commit": "e18933c",
    "files_changed": [
-    "/home/user/wabi/core/crates/wabi-server/src/api/admin.rs",
-    "/home/user/wabi/core/crates/wabi-server/tests/staff_peer_actions_contract.rs"
+    "core/crates/wabi-server/src/api/admin.rs",
+    "core/crates/wabi-server/tests/staff_peer_actions_contract.rs"
    ],
    "notes": "The commit is pushed to claude/bold-pasteur-gfch5s (175250c..e18933c). I did not touch anything under frontend/src or any docs. The payments_access branch still parses its body before payment admission, the same order as before. Nothing is left for the owner.",
    "per_lead": [

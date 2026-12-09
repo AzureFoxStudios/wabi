@@ -64,7 +64,19 @@ def scrub(text):
         if m.group(0) in KEPT_ADDRESSES or not any(ip in n for n in PRIVATE_NETS):
             return m.group(0)
         return '192.0.2.' + m.group(0).rsplit('.', 1)[1]
-    return re.sub(r'(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])', repl, text)
+    text = re.sub(r'(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])', repl, text)
+    # Agents quote where they worked and which tool wrote a commit trailer.
+    # Neither belongs in the repository: paths become repository-relative or a
+    # placeholder, and tool names are dropped.
+    text = re.sub(r'/tmp/claude-\d+/s/\d+/scratchpad', '<scratch>', text)
+    text = re.sub(r'/tmp/claude-\d+/[A-Za-z0-9_-]+/[0-9a-f-]{20,}', '<session-dir>', text)
+    text = re.sub(r'/root/\.claude/projects/[A-Za-z0-9_-]+/[0-9a-f-]{20,}', '<session-dir>', text)
+    text = re.sub(r'/home/user/wabi/', '', text)
+    text = re.sub(r'/home/user/wabi\b', '<repo>', text)
+    text = re.sub(r'Claude\s+(?:Opus|Fable|Sonnet|Haiku)(?:\s+\d+(?:\.\d+)?)?', '[tool name removed]', text)
+    text = re.sub(r'\b(?:Opus|Fable|Sonnet|Haiku)\s+\d+\.\d+', '[tool name removed]', text)
+    text = re.sub(r'\bFable\b', '[tool name removed]', text)
+    return text
 
 
 args = [a for a in sys.argv[1:] if a != '-v']
@@ -207,6 +219,15 @@ if review:
     print(f"fix review: {len(review)} problems {dict(rc)}; {len(repairs)} repair tasks done")
 if examined:
     (out_dir / 'examined.json').write_text(scrub(json.dumps(examined, indent=1, sort_keys=True)))
+
+# Files in the results folder that other scripts wrote from the same journals
+# (plans, fix results, question lists) get the same scrub.
+for other in sorted(out_dir.glob('*.json')):
+    before = other.read_text()
+    after = scrub(before)
+    if after != before:
+        json.loads(after)
+        other.write_text(after)
 
 vc = collections.Counter(r['verdict'] for u in rows.values() for r in u['rows'])
 print(f"units {len(rows)}  rows {sum(len(u['rows']) for u in rows.values())}  verdicts {dict(vc)}")

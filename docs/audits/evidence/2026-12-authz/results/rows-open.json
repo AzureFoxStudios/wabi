@@ -122,7 +122,7 @@
   {
    "denial_test": "tests/channel_access_contract.rs::authorized_album_lifecycle_is_truthful_and_cannot_change_a_different_parent",
    "entry": "DELETE /api/albums/{id}",
-   "file_line": "/home/user/wabi/core/crates/wabi-server/src/api/albums.rs:227",
+   "file_line": "core/crates/wabi-server/src/api/albums.rs:227",
    "guard": "admit_mutation (albums.rs:232); authorized_album -> require_access only (236); owner_user_id == caller OR is_admin OR has_role(Moderator) (237-244).",
    "handler": "delete_album",
    "id_source": "path: album id; scope from the stored album",
@@ -135,7 +135,7 @@
   {
    "denial_test": "tests/channel_access_contract.rs::album_ids_resolve_to_their_persisted_channel_before_access",
    "entry": "DELETE /api/albums/{id}/items/{item_id}",
-   "file_line": "/home/user/wabi/core/crates/wabi-server/src/api/albums.rs:323",
+   "file_line": "core/crates/wabi-server/src/api/albums.rs:323",
    "guard": "admit_mutation (albums.rs:328); authorized_album (332); require_participation on album.scope_id (333); item must exist in this album (335-343). No owner/uploader/staff comparison.",
    "handler": "delete_item",
    "id_source": "path: album id + item id",

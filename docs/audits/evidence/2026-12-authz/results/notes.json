@@ -81,7 +81,7 @@
   "title": "delete_album is guarded by the read check only, so a timed-out or rules-unacknowledged member can still delete an album",
   "entry": "DELETE /api/albums/{id}",
   "handler": "delete_album",
-  "file_line": "/home/user/wabi/core/crates/wabi-server/src/api/albums.rs:227",
+  "file_line": "core/crates/wabi-server/src/api/albums.rs:227",
   "attacker": "A channel member under an active channel timeout (or who has not acknowledged the current server rules) who owns an album there, or a timed-out Admin/Moderator.",
   "steps": "Precondition: U is a member of channel C, owns album A, and has a channel_timeout entry for C (moderation timeout). U sends POST /api/albums/{A}/items -> 403 'You are timed out in this channel'; DELETE /api/albums/{A}/items/{I} -> 403. U sends DELETE /api/albums/{A} with Authorization: Bearer <U access JWT> -> 204.",
   "impact": "A member who is barred from writing in the channel still performs a destructive write: the album and everything other members added to it disappears. Timeout and rules acknowledgement are bypassed for this one mutation.",
