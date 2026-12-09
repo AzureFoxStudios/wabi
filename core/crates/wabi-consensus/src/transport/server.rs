@@ -3,12 +3,44 @@ use super::{
     Config, Error, Result,
 };
 use crate::ConsensusTypes;
-use std::{sync::Arc, time::Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use tokio::{
     net::TcpListener,
     sync::{oneshot, Semaphore},
     task::JoinSet,
 };
+
+/// An unauthenticated connection must finish the hello and Noise handshake
+/// within this bound (or the RPC deadline, if shorter), so idle sockets cannot
+/// hold handshake slots for the whole RPC deadline.
+const HANDSHAKE_DEADLINE: Duration = Duration::from_millis(500);
+/// Pause after a transient accept error before accepting again.
+const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(50);
+
+/// Accept errors that do not mean the listener itself is broken: a peer that
+/// went away before accept returned, or a temporary shortage of descriptors or
+/// buffers (EMFILE, ENFILE, ENOBUFS, ENOMEM on Linux), which a flood on another
+/// listener of the same process can cause.
+pub(super) fn accept_error_is_transient(error: &std::io::Error) -> bool {
+    use std::io::ErrorKind;
+    if matches!(
+        error.kind(),
+        ErrorKind::ConnectionAborted
+            | ErrorKind::ConnectionReset
+            | ErrorKind::Interrupted
+            | ErrorKind::WouldBlock
+    ) {
+        return true;
+    }
+    #[cfg(target_os = "linux")]
+    if matches!(error.raw_os_error(), Some(24 | 23 | 105 | 12)) {
+        return true;
+    }
+    false
+}
 
 #[derive(Clone)]
 enum MaterialHandler {
@@ -100,7 +132,12 @@ async fn serve_inner(
     if listener.local_addr().map_err(|_| Error::Io)? != config.local_address() {
         return Err(Error::Authentication);
     }
+    // Unauthenticated connections hold a handshake slot only until the
+    // handshake completes or its short deadline passes; the RPC slots are
+    // taken only by authenticated peers.
+    let handshakes = Arc::new(Semaphore::new(config.limits.inbound_connections * 2));
     let permits = Arc::new(Semaphore::new(config.limits.inbound_connections));
+    let handshake_deadline = config.limits.rpc_deadline.min(HANDSHAKE_DEADLINE);
     let mut tasks: JoinSet<Result<()>> = JoinSet::new();
     let mut report = ServerReport::default();
     let mut failure = None;
@@ -119,9 +156,16 @@ async fn serve_inner(
             accepted = listener.accept() => {
                 let (stream, _) = match accepted {
                     Ok(value) => value,
+                    Err(error) if accept_error_is_transient(&error) => {
+                        tokio::select! {
+                            biased;
+                            _ = &mut stop => break,
+                            _ = tokio::time::sleep(ACCEPT_RETRY_DELAY) => continue,
+                        }
+                    }
                     Err(_) => { failure = Some(Error::Io); break; }
                 };
-                let Ok(permit) = permits.clone().try_acquire_owned() else {
+                let Ok(handshake) = handshakes.clone().try_acquire_owned() else {
                     report.budget_drops += 1;
                     drop(stream);
                     continue;
@@ -129,12 +173,19 @@ async fn serve_inner(
                 let config = config.clone();
                 let raft = raft.clone();
                 let material = material.clone();
+                let permits = permits.clone();
                 tasks.spawn(async move {
-                    let _permit = permit;
                     let started = Instant::now();
-                    tokio::time::timeout(config.limits.rpc_deadline, async {
+                    let (source, mut channel) = {
+                        let _handshake = handshake;
                         stream.set_nodelay(true).map_err(|_| Error::Io)?;
-                        let (source, mut channel) = config.accept(stream).await?;
+                        tokio::time::timeout(handshake_deadline, config.accept(stream))
+                            .await
+                            .map_err(|_| Error::Deadline)??
+                    };
+                    let remaining = config.limits.rpc_deadline.saturating_sub(started.elapsed());
+                    tokio::time::timeout(remaining, async {
+                        let _permit = permits.acquire_owned().await.map_err(|_| Error::Budget)?;
                         let bytes = channel.receive().await?;
                         let request: Request = serde_json::from_slice(&bytes).map_err(|_| Error::Protocol)?;
                         config.request_valid(source, config.node_id(), &request)?;
