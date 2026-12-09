@@ -747,6 +747,20 @@ async fn service_roles_of_the_owner_and_peer_admins_need_the_owner() {
         "a non-owner admin creates a role holding a peer admin",
     )
     .await;
+    let mut emptied = data.clone();
+    emptied["access"]["roles"][6]["services"] = json!([]);
+    refused(
+        emptied,
+        "a non-owner admin empties the services of a role a peer admin holds",
+    )
+    .await;
+    let mut swapped = data.clone();
+    swapped["access"]["roles"][6]["services"] = json!(["minecraft"]);
+    refused(
+        swapped,
+        "a non-owner admin changes what a peer admin's role reaches",
+    )
+    .await;
     let (_, visible) = request(
         &app,
         Method::GET,
@@ -769,6 +783,12 @@ async fn service_roles_of_the_owner_and_peer_admins_need_the_owner() {
     // A lower rank, itself, and lower built-in roles stay in the admin's reach.
     let mut data = data;
     data["access"]["roles"][6]["members"] = json!([a, member]);
+    let (status, mut data) = save(&app, &a_token, &data).await;
+    assert_eq!(status, StatusCode::OK, "{data}");
+    data["access"]["roles"][6]["services"] = json!(["printer", "minecraft"]);
+    let (status, mut data) = save(&app, &a_token, &data).await;
+    assert_eq!(status, StatusCode::OK, "{data}");
+    data["access"]["roles"][6]["services"] = json!(["printer"]);
     let (status, mut data) = save(&app, &a_token, &data).await;
     assert_eq!(status, StatusCode::OK, "{data}");
     data["access"]["roles"][6]["members"] = json!([member]);

@@ -261,6 +261,17 @@ async fn admin_save(
                     ));
                 }
             }
+            if services_of(&previous.roles, id) != services_of(&input.roles, id) {
+                for uid in before.union(&after) {
+                    let uid = *uid as i64;
+                    if uid != actor && !state.outranks(actor, uid).await {
+                        return Err(json_error(
+                            StatusCode::FORBIDDEN,
+                            "Only the server owner can change what an administrator's service role reaches",
+                        ));
+                    }
+                }
+            }
         }
     }
     let services = registry(&state).await?;
