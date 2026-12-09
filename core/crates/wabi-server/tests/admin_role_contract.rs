@@ -1198,17 +1198,21 @@ async fn non_admins_cannot_switch_a_compiled_in_addon() {
     assert!(state.addon_enabled("steam", None, false).await);
 }
 
-/// Lore roles are managed by admins only: a member or a guest cannot list,
-/// create, delete or set the default policy, and nothing is stored or sent.
+/// Lore roles are managed by admins only: a member, a guest or a moderator
+/// cannot list, create, delete or set the default policy, and nothing is
+/// stored or sent.
 #[tokio::test]
 async fn non_admin_cannot_list_or_change_lore_roles_or_the_default_policy() {
     let dir = tempfile::tempdir().unwrap(); let state = server(dir.path()).await;
-    let (owner, member, guest) = seed(&state).await; let app = router(&state);
+    let (owner, member, guest) = seed(&state).await;
+    let moderator = moderator(&state, owner).await;
+    let app = router(&state);
     let mut observer = Client::connect(&app, &token(&state, owner)).await;
     let before = state.lore_roles.snapshot();
     assert_ne!(before["defaultPolicy"], "open");
 
-    for (label, bearer) in [("member", token(&state, member)), ("guest", guest_token(&state, guest))] {
+    for (label, bearer) in [("member", token(&state, member)), ("guest", guest_token(&state, guest)),
+        ("moderator", token(&state, moderator))] {
         let mut actor = Client::connect(&app, &bearer).await;
         for (event, payload) in [
             ("lore-roles-set-default", json!({"requestId":"r1","policy":"open"})),
@@ -1235,8 +1239,8 @@ async fn non_admin_cannot_list_or_change_lore_roles_or_the_default_policy() {
     assert_eq!(state.lore_roles.snapshot()["defaultPolicy"], "open");
 }
 
-/// Removing a server role is an admin power: a member or a guest is refused
-/// and the moderator keeps the role.
+/// Removing a server role is an admin power: a member, a guest or a
+/// moderator is refused, and the moderator keeps the role.
 #[tokio::test]
 async fn non_admin_cannot_remove_a_server_role() {
     let dir = tempfile::tempdir().unwrap(); let state = server(dir.path()).await;
@@ -1252,6 +1256,17 @@ async fn non_admin_cannot_remove_a_server_role() {
         assert_eq!(state.get_user_highest_role(moderator as i64).await, "Moderator", "{label}");
         assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), before, "{label} wrote a role change");
     }
+
+    // A moderator outranks the member, so only the admin gate can refuse it.
+    assert!(state.outranks(moderator as i64, member as i64).await);
+    let mut actor = Client::connect(&app, &token(&state, moderator)).await;
+    for target in [member, moderator] {
+        actor.emit("remove-role", json!({"targetUserId":target,"roleName":"moderator"})).await;
+        assert_eq!(actor.event("remove-role-error").await["error"], "Only admins can remove roles", "moderator on {target}");
+    }
+    assert_eq!(state.get_user_highest_role(moderator as i64).await, "Moderator");
+    assert_eq!(state.get_user_highest_role(member as i64).await, "Member");
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), before, "the moderator wrote a role change");
 
     // The owner still removes it.
     let mut admin = Client::connect(&app, &token(&state, owner)).await;
