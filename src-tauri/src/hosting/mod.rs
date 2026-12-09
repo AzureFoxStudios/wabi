@@ -77,6 +77,15 @@ pub(crate) fn local_main_origin(label: &str, url: &url::Url, development: bool) 
         && url.port() == Some(5173);
     packaged || development
 }
+
+pub(crate) fn host_cors_origins(development: bool) -> String {
+    let packaged = "tauri://localhost,http://tauri.localhost,https://tauri.localhost";
+    if development {
+        format!("{packaged},http://localhost:5173")
+    } else {
+        packaged.to_string()
+    }
+}
 fn root(app: &tauri::AppHandle) -> Result<PathBuf> {
     let root = app
         .path()
@@ -257,7 +266,7 @@ async fn start_inner(app: &tauri::AppHandle, host: &mut Host, lan: bool) -> Resu
         .env("WABI_DESKTOP_BOOTSTRAP_TOKEN", &bootstrap_token)
         .env("WABI_LOG_DIR", root.join("logs"))
         .env("WABI_UPLOADS_DIR", root.join("data/uploads"))
-        .env("WABI_CORS_ORIGINS", "tauri://localhost,http://tauri.localhost,https://tauri.localhost,http://localhost:5173");
+        .env("WABI_CORS_ORIGINS", host_cors_origins(cfg!(debug_assertions)));
     // The field pilot is a deliberate local opt-in. Forward only its exact
     // enabled value; keep the desktop Authority's general env isolation.
     if std::env::var("WABI_FIELD_PILOT").as_deref() == Ok("1") {
@@ -707,7 +716,7 @@ pub async fn shutdown(app: tauri::AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::local_main_origin;
+    use super::{host_cors_origins, local_main_origin};
 
     #[test]
     fn native_controls_require_the_local_main_origin() {
@@ -737,5 +746,15 @@ mod tests {
         let dev = url::Url::parse("http://localhost:5173/host").unwrap();
         assert!(local_main_origin("main", &dev, true));
         assert!(!local_main_origin("main", &dev, false));
+    }
+
+    #[test]
+    fn release_host_cors_excludes_the_dev_origin() {
+        let release = host_cors_origins(false);
+        assert!(!release.contains("localhost:5173"), "{release}");
+        assert!(release.split(',').any(|origin| origin == "tauri://localhost"));
+        assert!(host_cors_origins(true)
+            .split(',')
+            .any(|origin| origin == "http://localhost:5173"));
     }
 }
