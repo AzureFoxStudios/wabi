@@ -1,7 +1,8 @@
 # Evidence for the 2026-11-03 backend security audit
 
-All artifacts in this directory were produced in the sandbox on 2026-11-03 and
-are committed so a reviewer can re-check claims without trusting prose.
+The top-level artifacts in this directory were produced in the sandbox on 2026-11-03 and
+are committed so a reviewer can re-check claims without trusting prose. The
+`2026-12-authz/` folder holds the December 2026 authorization audit (below).
 
 | File | What it proves |
 | --- | --- |
@@ -17,6 +18,34 @@ are committed so a reviewer can re-check claims without trusting prose.
 | `supply-chain-{advisory,blocking}.txt` | `scripts/security/supply_chain_check.py` in both modes |
 | `pin-actions-check.txt` | all GitHub Actions pinned to 40-char SHAs |
 | `supply-chain-unittests.txt` | `python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v` → 57 tests OK |
+
+## `2026-12-authz/`: the December 2026 authorization audit
+
+Evidence for [the December authorization audit](../2026-12-authorization-adjudication.md)
+(backlog item B-13 and items B-20 to B-26). The work is on branch
+`claude/bold-pasteur-gfch5s`: not merged, not deployed. AI agents produced it and
+independent AI second readers checked it; no human security reviewer has checked it.
+Tests ran in a sandbox. Several files are over 1 MB: read them with a script, not whole.
+
+| File | What it holds |
+| --- | --- |
+| `guard-model-primer.md` | the map of the server's guards every reader started from; written before the fixes, so the code wins where they differ |
+| `units.json` | the 60 units and the entry points in each |
+| `leads/`, `pilot/` | notes of the 11 lead-check groups, and the pilot unit |
+| `collect.py` | rebuilds the `results/` files from the workflow journals (the journals are not committed) |
+| `results/rows.json` | one row per entry point (528) with guard, verdict, file and line, and each unit's side observations |
+| `results/rows-open.json`, `results/uncertain.json` | the 25 insufficient and 9 uncertain rows, and how each was settled (later commits supersede some of it; the code at the branch head wins) |
+| `results/examined.json` | what each of the 14 whole-server sweeps and 6 extra hunts examined (20 entries) |
+| `results/leads.json` | the 27 early leads and their verdicts |
+| `results/findings.json` | all 259 findings with kind and status (56 confirmed, 18 unverified) |
+| `results/notes.json` | how the 186 smaller notes were sorted |
+| `results/fix-results.json` | what every fix, repair, build task, repeat-run check and full test run reported, with commit, test and how the test failed before the fix. It quotes private-range example addresses, so `scripts/security/private_details_check.py` currently fails on it |
+| `results/review.json` | the 145 problems the independent reviews reported, their second-reader verdicts, and the 74 repair tasks |
+| `results/rank-map.json`, `results/round5-plan.json` | the 136 staff-power entries checked against the owner's rank rule, and the plan that applied it |
+| `results/peer-power-design.json`, `results/peer-switch-plan.json` | the design and build plan of the "Admins can act on other admins" switch |
+| `results/round6-tests.json` | the missing-refusal-tests tasks, their repeat-run check and the last full test run (1410 passed, 13 failed; 12 sandbox-only, 1 timed out once) |
+| `results/owner-questions.json` | the 45 open owner questions, each with a recommended answer (a) (key `check:questions`) |
+| `results/owner-answers-plan.json` | the checked build plan for answer (a) of each question and its build order; nothing in it is approved or built |
 
 ## Reproducing the frontend verification harness
 
