@@ -1705,3 +1705,72 @@ async fn peer_sites_unchanged_when_off_missing_or_corrupt() {
         assert!(!a_c.saw("voice-channel-kick-error"), "{switch:?}: {:?}", a_c.events);
     }
 }
+
+/// A non-owner, or a caller with no token, is refused before the body is
+/// parsed: whatever the body's shape or content type, the answer is the
+/// same refusal and the file is not touched. The owner's bad bodies are
+/// still rejected as before.
+#[tokio::test]
+async fn non_owner_is_refused_before_body_is_parsed() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let state = server(tmp.path()).await;
+    let app = app(&state);
+    let (owner, admin_a, _admin_b, _member) = seed(&state).await;
+    let bearer = token(&state, admin_a, "a-access", false);
+    let stepup = token(&state, admin_a, "a-stepup", true);
+    let before = policy_bytes(tmp.path());
+    let raw = |auth: Option<&str>, content_type: Option<&str>, body: &str| {
+        let mut req = Request::builder().method("POST").uri(PATH);
+        if let Some(auth) = auth {
+            req = req.header("authorization", format!("Bearer {auth}"));
+        }
+        if let Some(content_type) = content_type {
+            req = req.header("content-type", content_type);
+        }
+        req.body(Body::from(body.to_string())).unwrap()
+    };
+    for body in [json!("garbage"), json!([1, 2]), json!(null), json!(42)] {
+        let (status, reply) =
+            request(&app, "POST", PATH, &bearer, Some(&stepup), Some(body.clone())).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body} -> {reply}");
+        assert_eq!(policy_bytes(tmp.path()), before, "{body} wrote the file");
+    }
+    for (content_type, body) in [
+        (Some("application/json"), "{not json"),
+        (Some("application/json"), ""),
+        (None, r#"{"adminsOnAdmins": true}"#),
+        (Some("text/plain"), r#"{"adminsOnAdmins": true}"#),
+    ] {
+        let (status, reply) = call(&app, raw(Some(&bearer), content_type, body)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{content_type:?} {body} -> {reply}");
+        let (status, reply) = call(&app, raw(None, content_type, body)).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "no token {content_type:?} {body} -> {reply}");
+        assert_eq!(policy_bytes(tmp.path()), before, "{body} wrote the file");
+    }
+    let (status, reply) = call(&app, raw(None, Some("application/json"), "\"garbage\"")).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "no token garbage -> {reply}");
+    assert!(!state.admin_peer_actions_granted().await);
+
+    // The owner gets the request parser's own rejections, as before.
+    let owner_bearer = token(&state, owner, "o-access", false);
+    for (content_type, body, expected) in [
+        (Some("application/json"), "\"garbage\"", StatusCode::UNPROCESSABLE_ENTITY),
+        (Some("application/json"), "{not json", StatusCode::BAD_REQUEST),
+        (None, r#"{"adminsOnAdmins": false}"#, StatusCode::UNSUPPORTED_MEDIA_TYPE),
+        (Some("text/plain"), r#"{"adminsOnAdmins": false}"#, StatusCode::UNSUPPORTED_MEDIA_TYPE),
+    ] {
+        let (status, reply) = call(&app, raw(Some(&owner_bearer), content_type, body)).await;
+        assert_eq!(status, expected, "owner {content_type:?} {body} -> {reply}");
+        assert_eq!(policy_bytes(tmp.path()), before, "owner {body} wrote the file");
+    }
+    // Another key keeps the parser's rejections for an admin too.
+    let other = Request::builder()
+        .method("POST")
+        .uri("/admin/policies/auth_policy")
+        .header("authorization", format!("Bearer {bearer}"))
+        .body(Body::from(r#"{"mode": "open"}"#))
+        .unwrap();
+    let (status, reply) = call(&app, other).await;
+    assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE, "other key -> {reply}");
+    assert!(!state.admin_peer_actions_granted().await);
+}

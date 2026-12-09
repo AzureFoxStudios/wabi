@@ -1237,7 +1237,7 @@ async fn save_policy(
     headers: axum::http::HeaderMap,
     Path(key): Path<String>,
     Extension(store): Extension<Arc<RwLock<PolicyStore>>>,
-    Json(input): Json<SavePolicyInput>,
+    request: axum::extract::Request,
 ) -> Response {
     let actor = match admin_auth(&headers, &state).await {
         Ok(id) => id,
@@ -1249,13 +1249,19 @@ async fn save_policy(
             &format!("Unknown policy key: {}", key),
         );
     }
+    // The owner check for the switch runs before the body is read, so a
+    // non-owner gets the same refusal whatever the body is.
+    if key == "staff_peer_actions" && !state.is_owner(actor).await {
+        return json_error(
+            StatusCode::FORBIDDEN,
+            "Only the server owner can change this setting",
+        );
+    }
+    let input = match <Json<SavePolicyInput> as axum::extract::FromRequest<()>>::from_request(request, &()).await {
+        Ok(Json(input)) => input,
+        Err(rejection) => return rejection.into_response(),
+    };
     if key == "staff_peer_actions" {
-        if !state.is_owner(actor).await {
-            return json_error(
-                StatusCode::FORBIDDEN,
-                "Only the server owner can change this setting",
-            );
-        }
         let requested = match serde_json::from_value::<StaffPeerActionsInput>(input.config.clone()) {
             Ok(input) => input.admins_on_admins,
             Err(_) => {
