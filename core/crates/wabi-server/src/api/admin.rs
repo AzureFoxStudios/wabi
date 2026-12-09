@@ -761,6 +761,7 @@ fn policy_default(key: &str) -> Value {
             serde_json::to_value(CommunityNodeAnnouncementsPolicy::default()).unwrap()
         }
         "translator_assist" => json!({ "communityTranslatorUrl": "", "label": "" }),
+        "staff_peer_actions" => json!({ "adminsOnAdmins": false }),
         _ => json!({}),
     }
 }
@@ -832,7 +833,16 @@ fn is_valid_policy_key(key: &str) -> bool {
             | "community_node_access"
             | "community_node_announcements"
             | "translator_assist"
+            | "staff_peer_actions"
     )
+}
+
+/// The only body the owner may send for `staff_peer_actions`; who changed it
+/// and when are filled in by the server.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct StaffPeerActionsInput {
+    admins_on_admins: bool,
 }
 
 // ─── Routes ─────────────────────────────────────────────────────────────────
@@ -1229,14 +1239,74 @@ async fn save_policy(
     Extension(store): Extension<Arc<RwLock<PolicyStore>>>,
     Json(input): Json<SavePolicyInput>,
 ) -> Response {
-    if let Err(resp) = admin_auth(&headers, &state).await {
-        return resp;
-    }
+    let actor = match admin_auth(&headers, &state).await {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
     if !is_valid_policy_key(&key) {
         return json_error(
             StatusCode::NOT_FOUND,
             &format!("Unknown policy key: {}", key),
         );
+    }
+    if key == "staff_peer_actions" {
+        if !state.is_owner(actor).await {
+            return json_error(
+                StatusCode::FORBIDDEN,
+                "Only the server owner can change this setting",
+            );
+        }
+        let requested = match serde_json::from_value::<StaffPeerActionsInput>(input.config.clone()) {
+            Ok(input) => input.admins_on_admins,
+            Err(_) => {
+                return json_error(
+                    StatusCode::BAD_REQUEST,
+                    r#"Send {"adminsOnAdmins": true|false}"#,
+                )
+            }
+        };
+        let mut guard: tokio::sync::RwLockWriteGuard<'_, PolicyStore> = store.write().await;
+        let current = match guard.get(&key) {
+            Ok(value) => value
+                .as_ref()
+                .and_then(|value| value.get("adminsOnAdmins"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            Err(error) => return policy_unavailable(&error),
+        };
+        if requested && !current {
+            // Turning the switch on needs a password step-up the owner made
+            // in the last two minutes; turning it off never does.
+            let Some(token) = headers.get(STEPUP_HEADER).and_then(|v| v.to_str().ok()) else {
+                return json_error(
+                    StatusCode::UNAUTHORIZED,
+                    "Step-up authentication required: present an X-Stepup-Token from POST /api/auth/stepup",
+                );
+            };
+            if let Err(e) = verify_stepup_token(&state, token, actor).await {
+                return json_error(StatusCode::UNAUTHORIZED, &e.to_string());
+            }
+            let fresh = match crate::auth_extractor::decode_token(token, &state.config.jwt_secret).await {
+                Ok(claims) => chrono::Utc::now().timestamp() - claims.iat <= 120,
+                Err(_) => false,
+            };
+            if !fresh {
+                return json_error(
+                    StatusCode::UNAUTHORIZED,
+                    "Confirm your password again to turn this on",
+                );
+            }
+        }
+        let value = json!({
+            "adminsOnAdmins": requested,
+            "changedBy": actor,
+            "changedAt": chrono::Utc::now().to_rfc3339(),
+        });
+        if let Err(error) = guard.set(key.clone(), value.clone()) {
+            return policy_unavailable(&error);
+        }
+        tracing::info!(actor, admins_on_admins = requested, "staff_peer_actions switch saved");
+        return Json(json!({ "key": key, "config": value })).into_response();
     }
     if key == "payments_access" {
         let policy = match crate::api::payments::parse_access_policy(&input.config) {

@@ -479,6 +479,9 @@ pub async fn run_with_modules(
     let state = Arc::new(
         AppState::new_for_host(config.clone(), desktop_bootstrap_token, modules).await?,
     );
+    if state.admin_peer_actions_granted().await {
+        info!("staff_peer_actions: admins can act on other admins (owner switch is ON)");
+    }
     // Create staging only after the missing-registry recovery guard inspects
     // uploads; an empty fresh instance must not look like lost upload history.
     std::fs::create_dir_all(format!("{}/.tmp", config.uploads_dir))?;

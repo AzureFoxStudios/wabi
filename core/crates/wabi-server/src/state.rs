@@ -904,6 +904,39 @@ impl AppState {
         self.outranks_with_owner(owner, actor, target).await
     }
 
+    /// The owner's `staff_peer_actions` switch ("Admins can act on other
+    /// admins"), read from `admin_policies.json` on every call. True only when
+    /// the file holds `{"staff_peer_actions": {"adminsOnAdmins": true}}`; a
+    /// missing or unreadable file, bad JSON, a missing key or a non-bool value
+    /// reads as off. It takes no lock and does not cache, so it is safe to
+    /// call while a handler holds the membership or owner guards.
+    pub async fn admin_peer_actions_granted(&self) -> bool {
+        let path = PathBuf::from(&self.config.data_dir).join("admin_policies.json");
+        let bytes = match tokio::fs::read(&path).await {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return false,
+            Err(error) => {
+                tracing::warn!(%error, "staff_peer_actions: policy file unreadable; switch reads as off");
+                return false;
+            }
+        };
+        let value: serde_json::Value = match serde_json::from_slice(&bytes) {
+            Ok(value) => value,
+            Err(error) => {
+                tracing::warn!(%error, "staff_peer_actions: policy file is not valid JSON; switch reads as off");
+                return false;
+            }
+        };
+        matches!(
+            value
+                .as_object()
+                .and_then(|policies| policies.get("staff_peer_actions"))
+                .and_then(serde_json::Value::as_object)
+                .and_then(|switch| switch.get("adminsOnAdmins")),
+            Some(serde_json::Value::Bool(true))
+        )
+    }
+
     // ─── Token revocation ────────────────────────────────────────────────────
 
     fn revocation_file_path(data_dir: &str) -> PathBuf {
