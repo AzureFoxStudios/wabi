@@ -2159,11 +2159,27 @@ impl SocketClient {
             format!("40{auth}"),
         )
         .await;
-        let connected = Self::transport(app, Method::GET, &client.path(), String::new()).await;
-        assert!(connected.starts_with("40"), "{connected}");
-        let namespace: Value = serde_json::from_str(&connected[2..]).unwrap();
-        client.socket_id = namespace["sid"].as_str().unwrap().into();
-        client
+        // The engine queues its first ping as soon as the session opens, so the
+        // namespace reply can arrive after, or in the same batch as, a `2`.
+        for _ in 0..20 {
+            let batch = Self::transport(app, Method::GET, &client.path(), String::new()).await;
+            for packet in batch.split('\u{1e}') {
+                if let Some(payload) = packet.strip_prefix("40") {
+                    let namespace: Value = serde_json::from_str(payload).unwrap();
+                    client.socket_id = namespace["sid"].as_str().unwrap().into();
+                } else if let Some(payload) = packet.strip_prefix("42") {
+                    client.events.push(serde_json::from_str(payload).unwrap());
+                } else if packet == "2" {
+                    Self::transport(app, Method::POST, &client.path(), "3".into()).await;
+                } else {
+                    panic!("unexpected packet before namespace connect: {batch}");
+                }
+            }
+            if !client.socket_id.is_empty() {
+                return client;
+            }
+        }
+        panic!("no namespace connect packet");
     }
     async fn emit(&self, event: &str, data: Value) {
         Self::transport(
