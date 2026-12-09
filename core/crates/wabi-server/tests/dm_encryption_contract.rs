@@ -2241,6 +2241,93 @@ async fn device_identities_cannot_be_silently_replaced_or_restored() {
 }
 
 #[tokio::test]
+async fn another_account_cannot_revoke_or_list_my_e2ee_devices() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = http(&state);
+    let b = user(&state, "owned-devices-b").await;
+    let c = user(&state, "owned-devices-outsider").await;
+    let (b_device, c_device) = (device_id(b, 1), device_id(c, 1));
+    register_device(&app, &state, b, &b_device).await;
+    register_device(&app, &state, c, &c_device).await;
+    let list = |uid: u64| {
+        let (app, auth) = (app.clone(), bearer(&state, uid));
+        async move {
+            let (status, body) = request(&app, Method::GET, "/e2ee/devices", &auth, Value::Null).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            body["devices"].as_array().unwrap().clone()
+        }
+    };
+
+    // Another account's device id is not found for the caller, and stays active.
+    let (status, body) =
+        request(&app, Method::DELETE, &format!("/e2ee/devices/{b_device}"), &bearer(&state, c), Value::Null).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert!(body.to_string().contains("E2EE device not found"), "{body}");
+    let b_devices = list(b).await;
+    let entry = b_devices.iter().find(|d| d["deviceId"] == b_device.as_str()).expect("b's device listed");
+    assert!(entry["revokedAt"].is_null(), "another account revoked b's device: {entry}");
+
+    // The device list is scoped to the caller.
+    let c_devices = list(c).await;
+    assert_eq!(c_devices.len(), 1, "{c_devices:?}");
+    assert_eq!(c_devices[0]["deviceId"], c_device.as_str());
+    assert!(c_devices.iter().all(|d| d["userId"].as_u64() == Some(c)), "{c_devices:?}");
+    assert!(!c_devices.iter().any(|d| d["userId"].as_u64() == Some(b)), "{c_devices:?}");
+
+    // Control: the owner revokes its own device.
+    let (status, body) =
+        request(&app, Method::DELETE, &format!("/e2ee/devices/{b_device}"), &bearer(&state, b), Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["rekeyRequired"], true);
+    let b_devices = list(b).await;
+    assert!(!b_devices.iter().find(|d| d["deviceId"] == b_device.as_str()).unwrap()["revokedAt"].is_null());
+}
+
+#[tokio::test]
+async fn non_participant_cannot_enable_or_rekey_a_conversation() {
+    // Both refusals come from private_room_members, which set_room calls first.
+    // It refuses an outsider twice: channel_access::require_access, then the
+    // conversation membership check. These cases fail only if that call, or
+    // both of its refusals, are removed; neither line alone is the guard.
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = http(&state);
+    let c = user(&state, "setroom-outsider").await;
+    let c_device = device_id(c, 1);
+    register_device(&app, &state, c, &c_device).await;
+
+    // Rekey of an encrypted room at epoch 1.
+    let room = encrypted_group(&app, &state, "outsider-rekey", &["a", "b"]).await;
+    let all = room.recipients(&[0, 1]);
+    let (status, body) = set_room(&app, &state, (c, &c_device), &room.ch, 2, &all, true).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "outsider rekey: {body}");
+    let (_, status) = room_status(&app, &state, room.users[1], &room.ch).await;
+    assert_eq!(status["epoch"], 1, "{status}");
+    let (status, body) = set_room(&app, &state, room.device(0), &room.ch, 2, &all, true).await;
+    assert_eq!(status, StatusCode::OK, "member rekey control: {body}");
+    let (_, status) = room_status(&app, &state, room.users[1], &room.ch).await;
+    assert_eq!(status["epoch"], 2, "{status}");
+
+    // Enable of a group that is not encrypted yet.
+    let a = user(&state, "outsider-enable-a").await;
+    let b = user(&state, "outsider-enable-b").await;
+    let ch = "group-outsider-enable";
+    state.wdb.create_group(ch, "outsider-enable", a, &[a, b]).await.unwrap();
+    let pending = Room { ch: ch.into(), users: vec![a, b], devices: vec![device_id(a, 1), device_id(b, 1)] };
+    register_device(&app, &state, a, &pending.devices[0]).await;
+    register_device(&app, &state, b, &pending.devices[1]).await;
+    let members = pending.recipients(&[0, 1]);
+    let (status, body) = set_room(&app, &state, (c, &c_device), ch, 1, &members, false).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "outsider enable: {body}");
+    let (_, status) = room_status(&app, &state, a, ch).await;
+    assert_eq!(status["enabled"], false, "{status}");
+    assert_eq!(status["epoch"], 0, "{status}");
+    let (status, body) = set_room(&app, &state, pending.device(0), ch, 1, &members, false).await;
+    assert_eq!(status, StatusCode::OK, "member enable control: {body}");
+}
+
+#[tokio::test]
 async fn room_key_changes_require_current_revision_registered_sender_next_epoch_and_every_member_device() {
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
