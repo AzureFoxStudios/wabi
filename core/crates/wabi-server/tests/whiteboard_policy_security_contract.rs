@@ -1206,6 +1206,177 @@ async fn guest_cannot_publish_whiteboard_image_or_font() {
     assert_eq!(whiteboard_upload_files(&state).len(), 2);
 }
 
+async fn upload_whiteboard_file(
+    app: &Router,
+    state: &AppState,
+    uid: u64,
+    channel: &str,
+    route: &str,
+    name: &str,
+) -> (StatusCode, Value) {
+    let boundary = "wabi-boundary";
+    let body = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\nupload-canary\r\n--{boundary}--\r\n"
+    );
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/whiteboard/boards/channel%3A{channel}/{route}"))
+                .header(
+                    "authorization",
+                    format!("Bearer {}", jwt(state, &claims(uid, false))),
+                )
+                .header(
+                    "content-type",
+                    format!("multipart/form-data; boundary={boundary}"),
+                )
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+async fn fetch_whiteboard_file(
+    app: &Router,
+    state: &AppState,
+    uid: u64,
+    channel: &str,
+    file_id: &str,
+) -> (StatusCode, Vec<u8>) {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(format!(
+                    "/whiteboard/boards/channel%3A{channel}/files/{}",
+                    urlencoding::encode(file_id)
+                ))
+                .header(
+                    "authorization",
+                    format!("Bearer {}", jwt(state, &claims(uid, false))),
+                )
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    (status, bytes.to_vec())
+}
+
+/// A group whose participants are `member` and a second member; the server
+/// owner is not in it.
+async fn group_without_owner(state: &AppState, member: u64) -> (String, u64) {
+    let member2 = state
+        .wdb
+        .create_user("member2", None, "registered-test-hash")
+        .await
+        .unwrap();
+    let group = unique_channel(state, "group-wb", ChannelKind::GroupDm, member).await;
+    for uid in [member, member2] {
+        state
+            .wdb
+            .add_channel_member(&group, uid, MemberRole::Member)
+            .await
+            .unwrap();
+    }
+    (group, member2)
+}
+
+#[tokio::test]
+async fn non_participant_cannot_upload_whiteboard_images_or_fonts_even_as_owner() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = server(directory.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let (group, _) = group_without_owner(&state, member).await;
+    let app = app(&state);
+
+    for (route, name) in [("images", "x.png"), ("fonts", "f.woff2")] {
+        let before = whiteboard_upload_files(&state);
+        let (status, body) = upload_whiteboard_file(&app, &state, owner, &group, route, name).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{route}: {body}");
+        assert_eq!(body, json!({"success": false, "error": "Access denied"}), "{route}");
+        assert_eq!(
+            whiteboard_upload_files(&state),
+            before,
+            "{route}: nothing the owner sent to a group they are not in was published"
+        );
+
+        let (status, body) = upload_whiteboard_file(&app, &state, member, &group, route, name).await;
+        assert_eq!(status, StatusCode::OK, "{route}: {body}");
+        assert_eq!(body["success"], true, "{route}");
+        assert_eq!(
+            whiteboard_upload_files(&state).len(),
+            before.len() + 1,
+            "{route}: the participant's upload was published"
+        );
+    }
+}
+
+#[tokio::test]
+async fn non_participant_cannot_fetch_a_boards_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = server(directory.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let (group, _) = group_without_owner(&state, member).await;
+    let app = app(&state);
+
+    for (route, name, id_field) in [("images", "x.png", "fileId"), ("fonts", "f.woff2", "fontId")] {
+        let (status, uploaded) = upload_whiteboard_file(&app, &state, member, &group, route, name).await;
+        assert_eq!(status, StatusCode::OK, "{route}: {uploaded}");
+        let file_id = uploaded[id_field].as_str().unwrap().to_string();
+
+        let (status, bytes) = fetch_whiteboard_file(&app, &state, owner, &group, &file_id).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{route}");
+        assert_eq!(bytes, b"Access denied", "{route}: the owner got no file bytes");
+
+        let (status, bytes) = fetch_whiteboard_file(&app, &state, member, &group, &file_id).await;
+        assert_eq!(status, StatusCode::OK, "{route}");
+        assert_eq!(bytes, b"upload-canary", "{route}");
+    }
+}
+
+#[tokio::test]
+async fn a_board_file_cannot_be_fetched_through_another_boards_path() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = server(directory.path()).await;
+    let (member, _owner, _) = accounts(&state).await;
+    let (group, member2) = group_without_owner(&state, member).await;
+    let other = unique_channel(&state, "other board", ChannelKind::Text, member2).await;
+    state
+        .wdb
+        .add_channel_member(&other, member2, MemberRole::Member)
+        .await
+        .unwrap();
+    let app = app(&state);
+
+    for (route, name, id_field) in [("images", "x.png", "fileId"), ("fonts", "f.woff2", "fontId")] {
+        let (status, uploaded) = upload_whiteboard_file(&app, &state, member, &group, route, name).await;
+        assert_eq!(status, StatusCode::OK, "{route}: {uploaded}");
+        let file_id = uploaded[id_field].as_str().unwrap().to_string();
+
+        // member2 reads both boards, but the group's file is not the other board's.
+        let (status, bytes) = fetch_whiteboard_file(&app, &state, member2, &other, &file_id).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{route}");
+        assert_eq!(bytes, b"Access denied", "{route}");
+
+        let (status, bytes) = fetch_whiteboard_file(&app, &state, member2, &group, &file_id).await;
+        assert_eq!(status, StatusCode::OK, "{route}");
+        assert_eq!(bytes, b"upload-canary", "{route}");
+    }
+}
+
 #[tokio::test]
 async fn custom_member_draw_role_excludes_guest_accounts() {
     let directory = tempfile::tempdir().unwrap();
