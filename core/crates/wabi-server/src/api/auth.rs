@@ -249,9 +249,6 @@ async fn handle_register(
         None
     };
     let username = crate::api::user::account_username(&req.username).map_err(AppError::BadRequest)?;
-    if username.eq_ignore_ascii_case(crate::api::bots::HERMES_BOT_USERNAME) {
-        return Err(AppError::BadRequest("Username already taken".into()));
-    }
     let handle = match req.handle.as_deref() {
         Some(raw) => account_handle(raw)?,
         None => username.to_lowercase(),
@@ -708,14 +705,7 @@ async fn handle_guest(
     }
     // The generated default is server-made; only a chosen name is checked.
     let username = match req.username.as_deref() {
-        Some(raw) => {
-            let username =
-                crate::api::user::account_username(raw).map_err(AppError::BadRequest)?;
-            if username.eq_ignore_ascii_case(crate::api::bots::HERMES_BOT_USERNAME) {
-                return Err(AppError::BadRequest("Username already taken".into()));
-            }
-            username
-        }
+        Some(raw) => crate::api::user::account_username(raw).map_err(AppError::BadRequest)?,
         None => format!("Guest_{}", uuid::Uuid::new_v4()),
     };
 

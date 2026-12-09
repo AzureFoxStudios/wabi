@@ -45,7 +45,8 @@ pub(crate) fn profile_text(
     Ok(text.to_owned())
 }
 
-/// A new or changed account name: 1-32 visible characters after trimming.
+/// A new or changed account name: 1-32 visible characters after trimming,
+/// and not the reserved service-bot name.
 /// Applies to new input only; stored names are not rewritten.
 pub(crate) fn account_username(raw: &str) -> std::result::Result<String, String> {
     let name = raw.trim();
@@ -78,6 +79,10 @@ pub(crate) fn account_username(raw: &str) -> std::result::Result<String, String>
     let count = name.chars().count();
     if count == 0 || count > 32 || name.chars().any(|c| c.is_control() || invisible(c)) {
         return Err("Username must be 1-32 visible characters".into());
+    }
+    // Reserved for the service bot, which is created directly, not through here.
+    if name.eq_ignore_ascii_case(crate::api::bots::HERMES_BOT_USERNAME) {
+        return Err("Username already taken".into());
     }
     Ok(name.to_owned())
 }

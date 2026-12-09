@@ -1677,6 +1677,40 @@ async fn profile_rename_refuses_newlines_and_invisible_characters() {
 }
 
 #[tokio::test]
+async fn profile_rename_refuses_the_hermes_bot_name() {
+    let (_tmp, state, app) = identity_server().await;
+    let owner = app.clone().oneshot(register_request("ronin")).await.unwrap();
+    assert_eq!(owner.status(), StatusCode::OK);
+    let member = app
+        .clone()
+        .oneshot(request_from(
+            "/auth/register",
+            serde_json::json!({"username":"member","password":"password123"}),
+            None,
+            1,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(member.status(), StatusCode::OK);
+    let token = json_response(member).await["accessToken"].as_str().unwrap().to_owned();
+    let before = account_names(&state).await;
+    // No bot account exists in this harness, so only an explicit reservation can refuse it.
+    for name in ["hermes-bot", "Hermes-Bot", " HERMES-BOT "] {
+        let mut request = Request::put("/user/settings")
+            .header("content-type", "application/json")
+            .header("authorization", format!("Bearer {token}"))
+            .body(Body::from(serde_json::json!({"displayName":name}).to_string()))
+            .unwrap();
+        request
+            .extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 42001))));
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "rename to {name:?} was accepted");
+    }
+    assert_eq!(account_names(&state).await, before, "a refused rename changed an account");
+}
+
+#[tokio::test]
 async fn invite_survives_registration_refused_for_a_taken_handle() {
     let dir = tempfile::tempdir().unwrap();
     let (state, app) = managed_server(dir.path()).await;
