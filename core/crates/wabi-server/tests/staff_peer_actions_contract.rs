@@ -1132,6 +1132,64 @@ async fn switch_on_remute_cannot_launder_owner_placed_restriction() {
     }
 }
 
+/// Switch off or on: an admin cannot place a voice mute or deafen on itself
+/// over one someone else placed, which would re-attribute it to the admin
+/// and let it lift that restriction alone.
+#[tokio::test(flavor = "current_thread")]
+async fn self_replace_cannot_launder_restriction_placed_by_another() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let state = server(tmp.path()).await;
+    let (owner, admin_a, admin_b, _member) = seed(&state).await;
+    let room = unique_voice_channel(&state, "self launder", owner).await;
+    for uid in [owner, admin_a, admin_b] {
+        state.wdb.add_channel_member(&room, uid, MemberRole::Member).await.unwrap();
+    }
+    let app = app(&state).layer(wabi_server::socketio::create_socket_layer(state.clone()));
+    let mut b_c = Client::connect(&app, &token(&state, admin_b, "b-socket", false)).await;
+    b_c.join_voice(&room).await;
+
+    for switch in [None, Some(SWITCH_ON)] {
+        set_switch(tmp.path(), switch);
+        for (place, placed, place_error, lift, lift_error, lifted) in [
+            ("voice-mute", "voice-user-muted", "voice-mute-error", "voice-unmute", "voice-unmute-error", "voice-user-unmuted"),
+            ("voice-deafen", "voice-user-deafened", "voice-deafen-error", "voice-undeafen", "voice-undeafen-error", "voice-user-undeafened"),
+        ] {
+            // Admin A's restriction on admin B (placed under the switch, or
+            // while B ranked lower).
+            if place == "voice-mute" {
+                state.wdb.mute_user(&room, admin_a, admin_b, i64::MAX).await.unwrap();
+            } else {
+                state.wdb.deafen_user(&room, admin_a, admin_b).await.unwrap();
+            }
+            let restricted = || {
+                let (state, room) = (state.clone(), room.clone());
+                async move {
+                    if place == "voice-mute" {
+                        state.wdb.is_user_muted(&room, admin_b).await.unwrap()
+                    } else {
+                        state.wdb.is_user_deafened(&room, admin_b).await.unwrap()
+                    }
+                }
+            };
+            b_c.settle().await;
+            b_c.events.clear();
+            let before = applied(&state);
+            b_c.emit(place, json!({"channelId": room, "targetUserId": admin_b})).await;
+            assert_eq!(b_c.outcome(placed, place_error, place_error).await["error"],
+                "A restriction someone else placed on you is changed only by a higher rank", "self re-{place} ({switch:?})");
+            b_c.emit(lift, json!({"channelId": room, "targetUserId": admin_b})).await;
+            b_c.outcome(lifted, lift_error, lift_error).await;
+            assert_eq!(applied(&state), before, "a refused self re-{place} or {lift} writes nothing ({switch:?})");
+            assert!(restricted().await, "admin A's {place} must survive ({switch:?})");
+            if place == "voice-mute" {
+                state.wdb.unmute_user(&room, owner, admin_b).await.unwrap();
+            } else {
+                state.wdb.undeafen_user(&room, owner, admin_b).await.unwrap();
+            }
+        }
+    }
+}
+
 /// Switch on: an admin auto-assigns, moves into and closes breakout rooms
 /// holding a different admin; the owner inside a room still blocks closing.
 #[tokio::test(flavor = "current_thread")]
