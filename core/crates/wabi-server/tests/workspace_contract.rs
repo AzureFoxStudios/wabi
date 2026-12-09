@@ -941,3 +941,280 @@ async fn admins_end_only_presentations_of_lower_rank() {
     let (status, value, _) = end_presentation(&state, &app, member, &in_group).await;
     assert_eq!(status, StatusCode::OK, "the presenter ends their own: {value}");
 }
+
+/// The server owner `a` enables sheets and presentations, creates a document
+/// and grants `b` "editor" on it directly. Returns (a, b, outsider, id).
+async fn editor_shared_document(state: &Arc<AppState>, app: &Router) -> (u64, u64, u64, String) {
+    let mut users = Vec::new();
+    for name in ["acl-owner", "acl-editor", "acl-outsider"] {
+        users.push(state.wdb.create_user(name, None, "hash").await.unwrap());
+    }
+    let (a, b, outsider) = (users[0], users[1], users[2]);
+    *state.owner_user_id.write().await = Some(a as i64);
+    let ta = jwt(state, a);
+    let (status, value) = request(
+        app,
+        Method::PUT,
+        "/workspace/capabilities",
+        &ta,
+        json!({"sheets":true,"present":true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    let id = uuid::Uuid::new_v4().to_string();
+    let (status, created) = request(
+        app,
+        Method::POST,
+        "/workspace/artifacts",
+        &ta,
+        json!({"id":id,"kind":"document","format":"markdown","mode":"live","update":encoded(&document())}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let (status, shared) = request(
+        app,
+        Method::POST,
+        &format!("/workspace/artifacts/{id}/access"),
+        &ta,
+        json!({"expectedRevision":1,"grants":{b.to_string():"editor"},"channelId":null,"channelRole":"viewer","mode":"live"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{shared}");
+    (a, b, outsider, id)
+}
+
+/// The artifact's metadata as its owner lists it.
+async fn owner_meta(app: &Router, owner_token: &str, id: &str) -> Value {
+    let (status, list) =
+        request(app, Method::GET, "/workspace/artifacts", owner_token, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    list["artifacts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|meta| meta["id"] == id)
+        .cloned()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn editor_grantee_cannot_change_sharing() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let (a, b, outsider, id) = editor_shared_document(&state, &app).await;
+    let ta = jwt(&state, a);
+    let before = state.wdb.workspace_get(&format!("artifact:{id}")).unwrap().unwrap();
+    let meta = owner_meta(&app, &ta, &id).await;
+    assert_eq!(meta["accessRevision"], 2);
+    let widened = json!({"expectedRevision":2,
+        "grants":{b.to_string():"editor",outsider.to_string():"editor"},
+        "channelId":null,"channelRole":"viewer","mode":"live"});
+    let (status, value) = request(
+        &app,
+        Method::POST,
+        &format!("/workspace/artifacts/{id}/access"),
+        &jwt(&state, b),
+        widened.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "an editor grantee changed sharing: {value}");
+    assert_eq!(
+        state.wdb.workspace_get(&format!("artifact:{id}")).unwrap().unwrap(),
+        before,
+        "a refused sharing change must not rewrite the artifact"
+    );
+    let meta = owner_meta(&app, &ta, &id).await;
+    assert_eq!(meta["accessRevision"], 2);
+    assert_eq!(meta["grants"], json!({b.to_string():"editor"}));
+    let (_, list) =
+        request(&app, Method::GET, "/workspace/artifacts", &jwt(&state, outsider), Value::Null).await;
+    assert_eq!(list["artifacts"], json!([]), "the outsider gained no access");
+
+    // The owner's same request is accepted.
+    let (status, value) = request(
+        &app,
+        Method::POST,
+        &format!("/workspace/artifacts/{id}/access"),
+        &ta,
+        widened,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    assert_eq!(value["meta"]["accessRevision"], 3);
+}
+
+#[tokio::test]
+async fn editor_grantee_cannot_change_protected_ranges() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let (a, b, _, id) = editor_shared_document(&state, &app).await;
+    let before = state.wdb.workspace_get(&format!("artifact:{id}")).unwrap().unwrap();
+    let protection = json!({"expectedRevision":before.revision,"ranges":[]});
+    let (status, value) = request(
+        &app,
+        Method::POST,
+        &format!("/workspace/artifacts/{id}/protection"),
+        &jwt(&state, b),
+        protection.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "an editor grantee changed protection: {value}");
+    assert_eq!(
+        state.wdb.workspace_get(&format!("artifact:{id}")).unwrap().unwrap(),
+        before,
+        "a refused protection change must not rewrite the artifact"
+    );
+
+    // The owner's same request gets past the owner check and is refused only
+    // because a document has no cell ranges.
+    let (status, value) = request(
+        &app,
+        Method::POST,
+        &format!("/workspace/artifacts/{id}/protection"),
+        &jwt(&state, a),
+        protection,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{value}");
+    assert_eq!(value["error"], "Only spreadsheets have protected cell ranges", "{value}");
+}
+
+/// The server owner enables presentations, creates a one-slide deck, grants
+/// `viewer` "viewer" on it directly, and starts a presentation with no
+/// channel. Returns (presenter, viewer, deck id, deck sequence, session).
+async fn shared_presentation(state: &Arc<AppState>, app: &Router) -> (u64, u64, String, Value, String) {
+    let presenter = state.wdb.create_user("deck-presenter", None, "hash").await.unwrap();
+    let viewer = state.wdb.create_user("deck-viewer", None, "hash").await.unwrap();
+    *state.owner_user_id.write().await = Some(presenter as i64);
+    let token = jwt(state, presenter);
+    let (status, value) = request(
+        app,
+        Method::PUT,
+        "/workspace/capabilities",
+        &token,
+        json!({"sheets":false,"present":true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    let deck = document();
+    {
+        use yrs::Map;
+        let data = deck.get_or_insert_map("data");
+        let mut tx = deck.transact_mut();
+        data.insert(&mut tx, "schema", yrs::Any::from_json("1").unwrap());
+        let slides = json!({uuid::Uuid::new_v4().to_string():{"title":"Agenda","body":"Visible","position":0}});
+        data.insert(
+            &mut tx,
+            "slides",
+            yrs::Any::from_json(&slides.to_string()).unwrap(),
+        );
+    }
+    let deck_id = uuid::Uuid::new_v4().to_string();
+    let (status, created) = request(
+        app,
+        Method::POST,
+        "/workspace/artifacts",
+        &token,
+        json!({"id":deck_id,"kind":"present","format":"native","mode":"live","update":encoded(&deck)}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let (status, shared) = request(
+        app,
+        Method::POST,
+        &format!("/workspace/artifacts/{deck_id}/access"),
+        &token,
+        json!({"expectedRevision":1,"grants":{viewer.to_string():"viewer"},"channelId":null,"channelRole":"viewer","mode":"live"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{shared}");
+    let sequence = shared["meta"]["sequence"].clone();
+    let session = uuid::Uuid::new_v4().to_string();
+    let (status, started) = request(
+        app,
+        Method::POST,
+        "/workspace/presentations",
+        &token,
+        json!({"id":session,"artifactId":deck_id,"channelId":null,"sourceSequence":sequence}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    (presenter, viewer, deck_id, sequence, session)
+}
+
+#[tokio::test]
+async fn viewer_cannot_control_slides() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let (presenter, viewer, _, _, session) = shared_presentation(&state, &app).await;
+    assert!(!state.is_admin(viewer as i64).await);
+    let path = format!("/workspace/presentations/{session}");
+    let (status, current) = request(&app, Method::GET, &path, &jwt(&state, viewer), Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "the viewer reads the presentation: {current}");
+    assert_eq!(current["canControl"], false);
+    let key = format!("session:{session}");
+    let before = state.wdb.workspace_get(&key).unwrap().unwrap();
+    let control = json!({"action":"slide","slideId":current["slideId"],
+        "generation":current["generation"],"sequence":current["sequence"]});
+    let (status, value) = request(&app, Method::POST, &path, &jwt(&state, viewer), control.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a viewer controlled slides: {value}");
+    assert_eq!(value["error"], "Only the current presenter can control slides", "{value}");
+    assert_eq!(
+        state.wdb.workspace_get(&key).unwrap().unwrap(),
+        before,
+        "a refused control must not rewrite the session"
+    );
+    let (_, after) = request(&app, Method::GET, &path, &jwt(&state, presenter), Value::Null).await;
+    assert_eq!(after["sequence"], current["sequence"]);
+    assert_eq!(after["slideId"], current["slideId"]);
+
+    // The presenter's same control is accepted.
+    let (status, value) = request(&app, Method::POST, &path, &jwt(&state, presenter), control).await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    assert_ne!(value["sequence"], current["sequence"], "{value}");
+}
+
+#[tokio::test]
+async fn guest_cannot_start_a_presentation() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let (presenter, _, deck_id, sequence, _) = shared_presentation(&state, &app).await;
+    // A guest session of the deck owner's own account: only the session kind
+    // differs from the owner's accepted start below.
+    let now = chrono::Utc::now().timestamp();
+    let guest_token = jsonwebtoken::encode(
+        &jsonwebtoken::Header::default(),
+        &JwtClaims {
+            sub: presenter.to_string(),
+            username: format!("user-{presenter}"),
+            is_guest: true,
+            exp: now + 3600,
+            iat: now,
+            jti: uuid::Uuid::new_v4().to_string(),
+            stepup: false,
+            token_type: "access".into(),
+        },
+        &jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes()),
+    )
+    .unwrap();
+    let session = uuid::Uuid::new_v4().to_string();
+    let start = json!({"id":session,"artifactId":deck_id,"channelId":null,"sourceSequence":sequence});
+    let (status, value) =
+        request(&app, Method::POST, "/workspace/presentations", &guest_token, start.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a guest started a presentation: {value}");
+    assert_eq!(value["error"], "A registered account is required to share work", "{value}");
+    assert!(
+        state.wdb.workspace_get(&format!("session:{session}")).unwrap().is_none(),
+        "a refused start must not store a session"
+    );
+
+    // The same account's registered session starts it.
+    let (status, value) =
+        request(&app, Method::POST, "/workspace/presentations", &jwt(&state, presenter), start).await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    assert_eq!(value["artifactId"], deck_id);
+}
