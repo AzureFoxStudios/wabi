@@ -358,6 +358,11 @@ async fn close_room(
             if auth.is_guest || auth.is_bot || !state.is_admin(auth.user_id).await {
                 return Err(MediaApiError::Forbidden);
             }
+            // A media room carries no participant list, so a close by server
+            // rank may reach accounts of equal or higher rank: owner only.
+            if !state.is_owner(auth.user_id).await {
+                return Err(MediaApiError::Forbidden);
+            }
             let room = state
                 .media_registry
                 .close_room(&room_id)

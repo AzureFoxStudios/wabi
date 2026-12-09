@@ -1040,6 +1040,132 @@ async fn waiting_media_reads_and_bodyless_close_recheck_original_credential() {
     assert!(state.job_queue.list_jobs(None).await.is_empty());
 }
 
+/// Rank rule 5 (role-plumbing#21): a media room has no participant list to
+/// compare against, so closing one by server rank is for the owner only. A
+/// non-owner admin is refused for a community call's room and for a group
+/// call it is part of; the owner still closes both.
+#[tokio::test]
+async fn closing_a_media_room_is_for_the_owner_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (owner, voice) = owner_voice_channel(&state).await;
+    let admin = state
+        .wdb
+        .create_user("admin", None, "registered-test-hash")
+        .await
+        .unwrap();
+    state
+        .wdb
+        .ingest_event(
+            "rbac",
+            "assign_role",
+            &json!({"userId":admin, "workspaceId":"default-workspace",
+                    "role":"Admin", "assignedBy":owner}),
+        )
+        .await
+        .unwrap();
+    assert!(state.is_admin(admin as i64).await);
+    assert!(!state.is_owner(admin as i64).await);
+    state
+        .wdb
+        .add_channel_member(&voice, admin, MemberRole::Member)
+        .await
+        .unwrap();
+    let group = state
+        .wdb
+        .create_channel("group call", ChannelKind::GroupDm, owner, false)
+        .await
+        .unwrap();
+    for uid in [owner, admin] {
+        state
+            .wdb
+            .add_channel_member(&group, uid, MemberRole::Member)
+            .await
+            .unwrap();
+    }
+    let voice_room = state
+        .media_registry
+        .create_room(voice.clone(), 10)
+        .await
+        .unwrap();
+    let group_room = state
+        .media_registry
+        .create_room(group.clone(), 10)
+        .await
+        .unwrap();
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let admin_token = token(&state, admin, "access", false);
+    let owner_token = token(&state, owner, "access", false);
+
+    let before = media_snapshot(&state).await;
+    let seq = state.wdb.engine().projection_state().applied_commit_seq();
+    for room in [&voice_room, &group_room] {
+        let (status, body) = request(
+            &app,
+            "POST",
+            &format!("/media/rooms/{}/close", room.room_id),
+            Some(&admin_token),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "a non-owner admin closed the media room of {}: {body}",
+            room.channel_id
+        );
+        assert_ne!(
+            state
+                .media_registry
+                .get_room(&room.room_id)
+                .await
+                .unwrap()
+                .status,
+            wabi_server::media::MediaRoomStatus::Closed
+        );
+    }
+    assert_eq!(media_snapshot(&state).await, before, "refused close side effects");
+    assert_eq!(
+        state.wdb.engine().projection_state().applied_commit_seq(),
+        seq
+    );
+    let (status, listed) = request(
+        &app,
+        "GET",
+        "/media/rooms",
+        Some(&admin_token),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|room| room["roomId"] == voice_room.room_id.as_str()));
+
+    for room in [&voice_room, &group_room] {
+        let (status, body) = request(
+            &app,
+            "POST",
+            &format!("/media/rooms/{}/close", room.room_id),
+            Some(&owner_token),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "owner close {}: {body}", room.channel_id);
+        assert_eq!(
+            state
+                .media_registry
+                .get_room(&room.room_id)
+                .await
+                .unwrap()
+                .status,
+            wabi_server::media::MediaRoomStatus::Closed
+        );
+    }
+}
+
 #[tokio::test]
 async fn corrupt_durable_mute_queues_deny_all_for_an_active_livekit_participant() {
     use wabi_server::api::media_permissions::refresh_participant_permissions;
