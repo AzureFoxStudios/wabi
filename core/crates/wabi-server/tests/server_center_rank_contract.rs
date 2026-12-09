@@ -392,3 +392,91 @@ async fn removing_a_listed_role_held_by_the_owner_or_a_peer_admin_needs_the_owne
         assert!(holders[gone.to_string()].as_array().map_or(true, Vec::is_empty), "{holders}");
     }
 }
+
+#[tokio::test]
+async fn role_list_changes_do_not_clear_role_reactions_on_higher_rank_messages() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let r = ranked(&state).await;
+    let app = app(&state);
+    let role = roles_setup(&state, &app, r.owner).await;
+    let put_list = |actor: u64, revision: u64, roles: Value| {
+        let (app, token) = (app.clone(), jwt(&state, actor));
+        async move {
+            request(&app, Method::PUT, "/server-center/community-roles", &token,
+                json!({"expectedRevision": revision, "roles": roles, "channelRoles": {}})).await
+        }
+    };
+    let link = |actor: u64, message: String| {
+        let (app, token, room, role) = (app.clone(), jwt(&state, actor), r.room.clone(), role.clone());
+        async move {
+            let (status, body) = request(&app, Method::PUT, &format!("/server-center/reaction-roles/{message}"), &token,
+                json!({"channelId": room, "rules": [{"emojiId": "1F34C", "roleId": role}]})).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+        }
+    };
+    let by_owner = state.wdb.send_message(&r.room, r.owner, "owner message", false, &[]).await.unwrap();
+    link(r.owner, by_owner.clone()).await;
+    let before = role_holders(&state, &app, r.owner).await;
+    let revision = before["revision"].as_u64().unwrap();
+
+    // Flipping the role to staff-given (keeping its id), or deleting it while
+    // nobody holds it, would clear the owner's links: refused, nothing written.
+    for roles in [json!([{"id": role, "name": "Banana Jammers", "selfAssignable": false}]), json!([])] {
+        let (status, body) = put_list(r.admin_a, revision, roles).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "admin A cleared the owner's role reactions: {body}");
+        assert_eq!(role_holders(&state, &app, r.owner).await, before, "a refused change touched the roles");
+    }
+
+    // The owner still may.
+    let (status, body) = put_list(r.owner, revision, json!([])).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(role_holders(&state, &app, r.owner).await["reactionRoles"].get(by_owner.as_str()).is_none());
+    let revision = revision + 1;
+    let (status, body) = put_list(r.owner, revision,
+        json!([{"id": role, "name": "Banana Jammers", "selfAssignable": true}])).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // Links on a member's message are admin A's to clear.
+    let by_member = state.wdb.send_message(&r.room, r.member_u, "member message", false, &[]).await.unwrap();
+    link(r.admin_a, by_member.clone()).await;
+    let (status, body) = put_list(r.admin_a, revision + 1,
+        json!([{"id": role, "name": "Banana Jammers", "selfAssignable": false}])).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(role_holders(&state, &app, r.owner).await["reactionRoles"].get(by_member.as_str()).is_none());
+}
+
+#[tokio::test]
+async fn staff_comment_does_not_move_a_case_about_equal_or_higher_rank() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let r = ranked(&state).await;
+    let app = app(&state);
+    let comment = |actor: u64, id: String| {
+        let (app, token) = (app.clone(), jwt(&state, actor));
+        async move { request(&app, Method::POST, &format!("/server-center/reports/{id}/comment"), &token, json!({"body": "looking"})).await }
+    };
+
+    // A peer moderator may discuss a case about moderator N, but it stays open.
+    let about_n = report_about(&state, &app, &r, r.mod_n, "moderator message").await;
+    let (status, body) = comment(r.mod_m, about_n.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let case = report(&state, &app, r.owner, &about_n).await;
+    assert_eq!(case["status"], "open", "a peer moderator's comment moved the case: {case}");
+
+    // Same for an admin commenting on a case about the owner or a peer admin.
+    for subject in [r.owner, r.admin_b] {
+        let about = report_about(&state, &app, &r, subject, "higher message").await;
+        assert_eq!(comment(r.admin_a, about.clone()).await.0, StatusCode::OK);
+        assert_eq!(report(&state, &app, r.owner, &about).await["status"], "open");
+    }
+
+    // A higher rank's comment still takes the case into review.
+    let (status, body) = comment(r.admin_a, about_n.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(report(&state, &app, r.owner, &about_n).await["status"], "reviewing");
+
+    // A moderator commenting on a member's case still moves it.
+    let about_u = report_about(&state, &app, &r, r.member_u, "member message").await;
+    assert_eq!(comment(r.mod_m, about_u.clone()).await.0, StatusCode::OK);
+    assert_eq!(report(&state, &app, r.owner, &about_u).await["status"], "reviewing");
+}

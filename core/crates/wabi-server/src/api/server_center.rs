@@ -740,6 +740,24 @@ async fn put_community_roles(
             }
         }
     }
+    // Pruning clears role reactions too: only on messages the actor may set them on.
+    if !state.is_owner(actor).await {
+        let pickable: std::collections::HashSet<&str> = candidate.community_roles.iter()
+            .filter(|role| role.self_assignable).map(|role| role.id.as_str()).collect();
+        for (message_id, entry) in &guard.data.reaction_roles {
+            if entry.rules.iter().all(|rule| pickable.contains(rule.role_id.as_str())) { continue; }
+            match state.wdb.get_message_typed(message_id).await {
+                Ok(Some(message)) if !message.is_deleted => {
+                    let author = message.author_user_id as i64;
+                    if author != actor && !state.outranks(actor, author).await {
+                        return json_error(StatusCode::FORBIDDEN, "Only the owner can change role reactions on messages by an administrator");
+                    }
+                }
+                Ok(_) => {}
+                Err(error) => { tracing::error!(%error, "role reaction message lookup failed"); return json_error(StatusCode::SERVICE_UNAVAILABLE, "The message could not be checked"); }
+            }
+        }
+    }
     for roles in candidate.member_community_roles.values_mut() { roles.retain(|role| valid_ids.contains(role.as_str())); }
     prune_reaction_roles(&mut candidate);
     if let Err(error) = validate_server_center_data(&candidate) {
@@ -1316,6 +1334,13 @@ async fn add_staff_comment(
     let (user_id, username) = match staff_auth(&headers, &state).await { Ok(v) => v, Err(resp) => return resp };
     let body: String = input.body.trim().chars().take(2000).collect();
     if body.is_empty() { return json_error(StatusCode::BAD_REQUEST, "Comment cannot be empty"); }
+    // Anyone on staff may discuss a case; only a higher rank takes one about
+    // a member of the commenter's rank or above into review.
+    let subject = match store.read().await.data.reports.iter().find(|report| report.id == report_id) {
+        Some(report) => report.author_user_id as i64,
+        None => return json_error(StatusCode::NOT_FOUND, "Report not found"),
+    };
+    let may_move = subject <= 0 || subject == user_id || state.outranks(user_id, subject).await;
     let mut guard = store.write().await;
     let before = guard.data.clone();
     let Some(report) = guard.data.reports.iter_mut().find(|report| report.id == report_id) else {
@@ -1323,7 +1348,7 @@ async fn add_staff_comment(
     };
     let comment = StaffComment { id: uuid::Uuid::new_v4().to_string(), author_user_id: user_id, author_username: username, body, created_at: chrono::Utc::now().to_rfc3339() };
     report.staff_comments.push(comment.clone());
-    if matches!(report.status, ReportStatus::Open) { report.status = ReportStatus::Reviewing; }
+    if may_move && matches!(report.status, ReportStatus::Open) { report.status = ReportStatus::Reviewing; }
     if let Err(error) = guard.persist() {
         guard.data = before;
         tracing::error!(%error, "failed to persist moderation comment");
