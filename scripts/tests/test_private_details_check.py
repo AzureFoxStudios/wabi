@@ -121,6 +121,27 @@ class PrivateDetailsCheck(unittest.TestCase):
                            cwd=ROOT, capture_output=True, text=True, timeout=60)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
+    def test_authz_evidence_turn_example_stays_in_a_denied_range(self) -> None:
+        # The evidence scrub must not move a "should be refused" example out of
+        # the private ranges the same finding tells coturn to deny.
+        import ipaddress
+        import re
+        path = ROOT / "docs/audits/evidence/2026-12-authz/results/findings.json"
+        findings = json.loads(path.read_text())
+        f = next(x for x in findings if x["id"] == "execution-proxy#5")
+        denied = [ipaddress.ip_network(n) for n in (
+            "10.0.0.0/8", "100.64.0.0/10", "169.254.0.0/16",
+            "172.16.0.0/12", "192.168.0.0/16", "198.18.0.0/15")]
+        m = re.search(r"TURN Connect to (\d+\.\d+\.\d+\.\d+)", f["test_idea"])
+        self.assertIsNotNone(m, f["test_idea"])
+        ip = ipaddress.ip_address(m.group(1))
+        self.assertTrue(any(ip in n for n in denied),
+                        f"{ip} is not in the deny list the finding proposes")
+        # The private-details check must still pass with the kept example.
+        p = subprocess.run([sys.executable, "scripts/security/private_details_check.py"],
+                           cwd=ROOT, capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

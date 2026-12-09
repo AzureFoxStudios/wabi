@@ -54,13 +54,18 @@
     },
     {
       "path": "docs/audits/evidence/2026-12-authz/results/findings.json",
-      "values": ["10.0.0.0", "10.255.255.255", "100.64.0.0", "100.127.255.255", "169.254.0.0", "169.254.255.255", "169.254.169.254", "172.16.0.0", "172.31.255.255", "192.168.0.0", "192.168.255.255"],
-      "reason": "First and last address of each private, shared and link-local range, and the cloud metadata address, quoted by audit findings about which destinations a relay or a server-side fetch should refuse. No real host. collect.py rewrites every other private address in this file to 192.0.2.0/24."
+      "values": ["10.0.0.0", "10.255.255.255", "100.64.0.0", "100.127.255.255", "169.254.0.0", "169.254.255.255", "169.254.169.254", "172.16.0.0", "172.31.255.255", "192.168.0.0", "192.168.255.255", "10.0.0.1", "10.0.0.5"],
+      "reason": "First and last address of each private, shared and link-local range, and the cloud metadata address, quoted by audit findings about which destinations a relay or a server-side fetch should refuse; plus 10.0.0.1, an example peer inside 10/8 for the TURN deny-list test idea, and 10.0.0.5, the example internal host in a URL a client would fetch. No real host. collect.py rewrites every other private address in this file to 192.0.2.0/24."
+    },
+    {
+      "path": "docs/audits/evidence/2026-12-authz/results/review.json",
+      "values": ["10.0.0.0", "10.255.255.255", "100.64.0.0", "169.254.0.0", "169.254.169.254", "172.16.0.0", "192.168.0.0", "10.0.0.1", "10.0.0.5"],
+      "reason": "The same kept addresses as findings.json, quoted by the fix review and repair reports that discuss those findings. No real host. collect.py rewrites every other private address in this file to 192.0.2.0/24."
     },
     {
       "path": "docs/audits/evidence/2026-12-authz/collect.py",
-      "values": ["10.0.0.0", "100.64.0.0", "169.254.0.0", "169.254.169.254", "172.16.0.0", "192.168.0.0"],
-      "reason": "The private ranges the collector rewrites to documentation addresses, and the metadata address it keeps. Range definitions, not hosts."
+      "values": ["10.0.0.0", "100.64.0.0", "169.254.0.0", "169.254.169.254", "172.16.0.0", "192.168.0.0", "10.0.0.1", "10.0.0.5"],
+      "reason": "The private ranges the collector rewrites to documentation addresses, and the addresses it keeps: the metadata address and two examples whose point is that they are private. Range definitions and examples, not hosts."
     }
   ]
 }

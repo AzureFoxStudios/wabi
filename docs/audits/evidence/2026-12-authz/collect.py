@@ -29,7 +29,8 @@ Example addresses from private ranges that agents used in reproductions
 (a made-up LAN client, a made-up proxy hop) are rewritten to the
 documentation range 192.0.2.0/24, as scripts/security/private_details_check.py
 asks. The range boundaries themselves and the cloud metadata address are
-kept, because a finding about which destinations to refuse has to name them.
+kept, because a finding about which destinations to refuse has to name them,
+and so are the two examples listed in KEPT_ADDRESSES.
 """
 import collections
 import ipaddress
@@ -48,7 +49,10 @@ SAME_AS_LEAD = {
 LEAD_STATUS = {'real': 'confirmed', 'real-but-deliberate': 'confirmed-deliberate', 'not-real': 'rejected'}
 
 PRIVATE_NETS = [ipaddress.ip_network(n) for n in ('10.0.0.0/8', '100.64.0.0/10', '169.254.0.0/16', '172.16.0.0/12', '192.168.0.0/16')]
-KEPT_ADDRESSES = {str(a) for n in PRIVATE_NETS for a in (n.network_address, n.broadcast_address)} | {'169.254.169.254'}
+# 10.0.0.1 and 10.0.0.5 are the example peer and internal host of findings whose
+# point is that the address is private (a TURN peer coturn must refuse, an
+# internal-host URL); moving them to 192.0.2.0/24 would change what they test.
+KEPT_ADDRESSES = {str(a) for n in PRIVATE_NETS for a in (n.network_address, n.broadcast_address)} | {'169.254.169.254', '10.0.0.1', '10.0.0.5'}
 
 
 def scrub(text):
