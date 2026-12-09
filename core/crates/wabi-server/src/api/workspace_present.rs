@@ -234,11 +234,11 @@ pub(super) fn routes() -> Router<WorkspaceState> {
         )
 }
 async fn allowed(state: &WorkspaceState, session: &Session, user: i64) -> Result<()> {
-    if session.owner_user_id == user as u64 {
-        return Ok(());
-    }
     if let Some(channel) = &session.channel_id {
         channel_access::require_access(&state.app, user, channel).await?;
+        return Ok(());
+    }
+    if session.owner_user_id == user as u64 {
         return Ok(());
     }
     let (_, artifact) = artifact(state, &session.artifact_id)?;

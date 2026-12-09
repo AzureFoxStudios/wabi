@@ -492,3 +492,247 @@ async fn place_registry_is_read_only_with_an_account_credential() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["places"], json!([]));
 }
+
+/// Starts a presentation by `presenter` in a fresh text channel shared with
+/// `member`, with the present capability enabled by a separate server owner.
+async fn channel_presentation(
+    state: &Arc<AppState>,
+    app: &Router,
+    names: &str,
+) -> (u64, u64, String, String, String) {
+    use wabidb::domain::{ChannelKind, MemberRole};
+    let admin = state
+        .wdb
+        .create_user(&format!("{names}-admin"), None, "hash")
+        .await
+        .unwrap();
+    let presenter = state
+        .wdb
+        .create_user(&format!("{names}-presenter"), None, "hash")
+        .await
+        .unwrap();
+    let member = state
+        .wdb
+        .create_user(&format!("{names}-member"), None, "hash")
+        .await
+        .unwrap();
+    *state.owner_user_id.write().await = Some(admin as i64);
+    let (status, value) = request(
+        app,
+        Method::PUT,
+        "/workspace/capabilities",
+        &jwt(state, admin),
+        json!({"sheets":false,"present":true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    let channel = state
+        .wdb
+        .create_channel(&format!("{names}-room"), ChannelKind::Text, presenter, false)
+        .await
+        .unwrap();
+    for (user, role) in [(presenter, MemberRole::Owner), (member, MemberRole::Member)] {
+        state
+            .wdb
+            .add_channel_member(&channel, user, role)
+            .await
+            .unwrap();
+    }
+    let slide = uuid::Uuid::new_v4().to_string();
+    let deck = document();
+    {
+        use yrs::Map;
+        let data = deck.get_or_insert_map("data");
+        let mut tx = deck.transact_mut();
+        data.insert(&mut tx, "schema", yrs::Any::from_json("1").unwrap());
+        let slides = json!({slide.clone():{"title":"Agenda","body":"Visible slide","position":0}});
+        data.insert(
+            &mut tx,
+            "slides",
+            yrs::Any::from_json(&slides.to_string()).unwrap(),
+        );
+    }
+    let deck_id = uuid::Uuid::new_v4().to_string();
+    let presenter_token = jwt(state, presenter);
+    let (status, created) = request(
+        app,
+        Method::POST,
+        "/workspace/artifacts",
+        &presenter_token,
+        json!({"id":deck_id,"kind":"present","format":"native","mode":"live","update":encoded(&deck)}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let session = uuid::Uuid::new_v4().to_string();
+    let (status, started) = request(
+        app,
+        Method::POST,
+        "/workspace/presentations",
+        &presenter_token,
+        json!({"id":session,"artifactId":deck_id,"channelId":channel,"sourceSequence":created["meta"]["sequence"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    (presenter, member, channel, session, slide)
+}
+
+/// After the presenter loses the channel, a member's new question must not
+/// reach them through the presentation read or a re-POST of its start.
+async fn assert_presenter_cannot_read_new_questions(
+    state: &Arc<AppState>,
+    app: &Router,
+    presenter: u64,
+    member: u64,
+    session_slide: (&str, &str),
+) {
+    let (session, slide) = session_slide;
+    let (status, value) = request(
+        app,
+        Method::POST,
+        &format!("/workspace/presentations/{session}/questions"),
+        &jwt(state, member),
+        json!({"action":"add","id":uuid::Uuid::new_v4().to_string(),"slideId":slide,"body":"after removal"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    let before = state
+        .wdb
+        .workspace_get(&format!("session:{session}"))
+        .unwrap()
+        .unwrap();
+    let presenter_token = jwt(state, presenter);
+    let (status, value) = request(
+        app,
+        Method::GET,
+        &format!("/workspace/presentations/{session}"),
+        &presenter_token,
+        Value::Null,
+    )
+    .await;
+    assert!(
+        status == StatusCode::FORBIDDEN || status == StatusCode::NOT_FOUND,
+        "presenter outside the channel read the presentation: {status} {value}"
+    );
+    assert!(!value.to_string().contains("after removal"), "{value}");
+    let (status, value) = request(
+        app,
+        Method::POST,
+        "/workspace/presentations",
+        &presenter_token,
+        json!({"id":session,"artifactId":uuid::Uuid::new_v4().to_string(),"channelId":null,"sourceSequence":1}),
+    )
+    .await;
+    assert_ne!(status, StatusCode::OK, "{value}");
+    assert!(!value.to_string().contains("after removal"), "{value}");
+    assert_eq!(
+        state
+            .wdb
+            .workspace_get(&format!("session:{session}"))
+            .unwrap()
+            .unwrap(),
+        before,
+        "a refused presenter request must not rewrite the session"
+    );
+}
+
+#[tokio::test]
+async fn presentation_owner_removed_from_channel_cannot_read_new_questions() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let (presenter, member, channel, session, slide) =
+        channel_presentation(&state, &app, "present-removed").await;
+    let (status, value) = request(
+        &app,
+        Method::GET,
+        &format!("/workspace/presentations/{session}"),
+        &jwt(&state, presenter),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "a member presenter reads their session: {value}");
+    state
+        .wdb
+        .remove_channel_member(&channel, presenter)
+        .await
+        .unwrap();
+    assert_presenter_cannot_read_new_questions(&state, &app, presenter, member, (&session, &slide))
+        .await;
+
+    // A presentation with no channel stays readable by its owner alone.
+    let deck = document();
+    {
+        use yrs::Map;
+        let data = deck.get_or_insert_map("data");
+        let mut tx = deck.transact_mut();
+        data.insert(&mut tx, "schema", yrs::Any::from_json("1").unwrap());
+        let slides = json!({uuid::Uuid::new_v4().to_string():{"title":"Solo","body":"Private","position":0}});
+        data.insert(
+            &mut tx,
+            "slides",
+            yrs::Any::from_json(&slides.to_string()).unwrap(),
+        );
+    }
+    let deck_id = uuid::Uuid::new_v4().to_string();
+    let token = jwt(&state, presenter);
+    let (status, created) = request(
+        &app,
+        Method::POST,
+        "/workspace/artifacts",
+        &token,
+        json!({"id":deck_id,"kind":"present","format":"native","mode":"live","update":encoded(&deck)}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let solo = uuid::Uuid::new_v4().to_string();
+    let (status, value) = request(
+        &app,
+        Method::POST,
+        "/workspace/presentations",
+        &token,
+        json!({"id":solo,"artifactId":deck_id,"channelId":null,"sourceSequence":created["meta"]["sequence"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    let (status, value) = request(
+        &app,
+        Method::GET,
+        &format!("/workspace/presentations/{solo}"),
+        &token,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "an owner reads a session with no channel: {value}");
+    assert_eq!(value["artifactId"], deck_id);
+    assert_eq!(
+        request(
+            &app,
+            Method::GET,
+            &format!("/workspace/presentations/{solo}"),
+            &jwt(&state, member),
+            Value::Null,
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND,
+        "a session with no channel is not readable by an account without a deck role"
+    );
+}
+
+#[tokio::test]
+async fn presentation_owner_banned_from_channel_cannot_read_new_questions() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let (presenter, member, channel, session, slide) =
+        channel_presentation(&state, &app, "present-banned").await;
+    state
+        .get_blacklist()
+        .await
+        .unwrap()
+        .restrict_channel(&channel, presenter as i64, "ban", None)
+        .await
+        .unwrap();
+    assert_presenter_cannot_read_new_questions(&state, &app, presenter, member, (&session, &slide))
+        .await;
+}
