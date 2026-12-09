@@ -707,7 +707,7 @@ async fn put_community_roles(
     State(state): State<Arc<AppState>>, headers: HeaderMap,
     Extension(store): Extension<Arc<RwLock<ServerCenterStore>>>, Json(input): Json<PutCommunityRolesInput>,
 ) -> Response {
-    if let Err(resp) = crate::api::admin::admin_auth(&headers, &state).await { return resp; }
+    let actor = match crate::api::admin::admin_auth(&headers, &state).await { Ok(id) => id, Err(resp) => return resp };
     if input.channel_roles.len() > 128 { return json_error(StatusCode::BAD_REQUEST, "Too many role-gated rooms"); }
     let _membership = state.membership_gate.write().await;
     let _message_commit = state.retention_policy_lock.lock().await;
@@ -726,6 +726,17 @@ async fn put_community_roles(
     candidate.channel_community_roles = input.channel_roles;
     candidate.community_roles_revision = candidate.community_roles_revision.saturating_add(1);
     let valid_ids: std::collections::HashSet<_> = candidate.community_roles.iter().map(|role| role.id.as_str()).collect();
+    // Dropping a role strips it from every holder: only for holders the actor outranks.
+    let dropped: Vec<&str> = guard.data.community_roles.iter().map(|role| role.id.as_str())
+        .filter(|id| !valid_ids.contains(id)).collect();
+    if !dropped.is_empty() && !state.is_owner(actor).await {
+        for (holder, roles) in &guard.data.member_community_roles {
+            if *holder != actor && roles.iter().any(|role| dropped.contains(&role.as_str()))
+                && !state.outranks(actor, *holder).await {
+                return json_error(StatusCode::FORBIDDEN, "Only the owner can remove a role an administrator holds");
+            }
+        }
+    }
     for roles in candidate.member_community_roles.values_mut() { roles.retain(|role| valid_ids.contains(role.as_str())); }
     prune_reaction_roles(&mut candidate);
     if let Err(error) = validate_server_center_data(&candidate) {

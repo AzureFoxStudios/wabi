@@ -7,7 +7,7 @@
 A server has one role list, shown under Admin, Roles:
 
 1. **Staff ranks, fixed:** Owner, Admin, Moderator. A person has at most one. They are given in People and can never be self-picked. They live with the account (`highestRole`, the RBAC projection).
-2. **Listed roles, the server's own:** for example "Strawberry Crew" or "Banana Jammers". Admins create, rename and remove them.
+2. **Listed roles, the server's own:** for example "Strawberry Crew" or "Banana Jammers". Admins create, rename and remove them; removing a role takes it from everyone who holds it, so only the owner can remove a role that the owner or an account the admin does not strictly outrank holds.
 
 Rules:
 
@@ -32,7 +32,7 @@ Staff can link emoji on a message to listed roles (message menu, "Role reactions
 Listed roles were introduced as "community roles", and storage keeps that name so existing servers and older apps keep working. Only the wording changed.
 
 - `server_center.json`: `communityRoles` (`id`, `name`, `description`, `selfAssignable`), `memberCommunityRoles` (user id to role ids), `channelCommunityRoles` (room id to the role it needs). A role stored without `selfAssignable` is self-pickable, as every role was before the field existed.
-- `GET/PUT /api/server-center/community-roles` (admins): the list and the rooms. A PUT that omits `selfAssignable` for an existing role keeps the stored value.
+- `GET/PUT /api/server-center/community-roles` (admins): the list and the rooms. A PUT that omits `selfAssignable` for an existing role keeps the stored value. A PUT that leaves out a role held by the owner, or by an account the caller does not strictly outrank (other than the caller), is refused with 403 unless the caller is the owner.
 - `PUT /api/server-center/reception/roles` (a member, for themselves): only self-pickable roles; roles staff gave are kept whatever the request says.
 - `PUT /api/server-center/members/{userId}/roles` (admins): set the listed roles of the caller or of an account the caller strictly outranks.
 - `GET /api/server-center/role-holders` (signed-in members): the list and who holds what.

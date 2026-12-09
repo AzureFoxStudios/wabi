@@ -321,3 +321,74 @@ async fn role_reactions_go_only_on_messages_of_lower_rank() {
     let listed = role_holders(&state, &app, r.owner).await["reactionRoles"].clone();
     assert!(listed.get(by_member.as_str()).is_some() && listed.get(by_a.as_str()).is_none(), "{listed}");
 }
+
+#[tokio::test]
+async fn removing_a_listed_role_held_by_the_owner_or_a_peer_admin_needs_the_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let r = ranked(&state).await;
+    let app = app(&state);
+    let role = |name: &str| json!({"id": format!("community-{name}"), "name": name, "description": "", "selfAssignable": false});
+    let list = |names: &[&str]| Value::Array(names.iter().map(|name| role(name)).collect());
+    let put_list = |actor: u64, revision: u64, roles: Value| {
+        let (app, token) = (app.clone(), jwt(&state, actor));
+        async move {
+            request(&app, Method::PUT, "/server-center/community-roles", &token,
+                json!({"expectedRevision": revision, "roles": roles, "channelRoles": {}})).await
+        }
+    };
+    let give = |target: u64, ids: Value| {
+        let (app, token) = (app.clone(), jwt(&state, r.owner));
+        async move {
+            let (status, body) = request(&app, Method::PUT, &format!("/server-center/members/{target}/roles"), &token,
+                json!({"roleIds": ids})).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+        }
+    };
+    let all = ["owners", "peers", "members", "selfs"];
+    let (status, body) = put_list(r.owner, 0, list(&all)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    give(r.owner, json!(["community-owners"])).await;
+    give(r.admin_b, json!(["community-peers"])).await;
+    give(r.member_u, json!(["community-members"])).await;
+    give(r.mod_m, json!(["community-members"])).await;
+    give(r.admin_a, json!(["community-selfs"])).await;
+    let before = role_holders(&state, &app, r.owner).await;
+    assert_eq!(before["revision"], 1);
+
+    // Admin A cannot drop a role the owner or a peer admin holds; nothing is written.
+    for (kept, holder) in [(["peers", "members", "selfs"], r.owner), (["owners", "members", "selfs"], r.admin_b)] {
+        let (status, body) = put_list(r.admin_a, 1, list(&kept)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "admin A removed a role held by {holder}: {body}");
+        assert_eq!(role_holders(&state, &app, r.owner).await, before, "a refused removal changed the roles");
+    }
+    // The configured admin is no higher than a stored admin either.
+    let (status, body) = put_list(r.configured, 1, list(&["owners", "members", "selfs"])).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(role_holders(&state, &app, r.owner).await, before);
+
+    // Renaming a role the owner holds, keeping its id, is still allowed.
+    let mut renamed = list(&all);
+    renamed[0]["name"] = json!("Owners renamed");
+    let (status, body) = put_list(r.admin_a, 1, renamed).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let after = role_holders(&state, &app, r.owner).await;
+    assert_eq!(after["roles"][0]["name"], "Owners renamed");
+    assert_eq!(after["holders"][r.owner.to_string()], json!(["community-owners"]));
+
+    // A role held only by a member and a moderator, and one held by admin A itself, can go.
+    let (status, body) = put_list(r.admin_a, 2, list(&["owners", "peers"])).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let holders = role_holders(&state, &app, r.owner).await["holders"].clone();
+    for gone in [r.member_u, r.mod_m, r.admin_a] {
+        assert!(holders[gone.to_string()].as_array().map_or(true, Vec::is_empty), "{holders}");
+    }
+
+    // The owner removes the roles the owner and a peer admin hold.
+    let (status, body) = put_list(r.owner, 3, list(&[])).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let holders = role_holders(&state, &app, r.owner).await["holders"].clone();
+    for gone in [r.owner, r.admin_b] {
+        assert!(holders[gone.to_string()].as_array().map_or(true, Vec::is_empty), "{holders}");
+    }
+}
