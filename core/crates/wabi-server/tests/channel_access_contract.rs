@@ -4061,6 +4061,50 @@ async fn moderation_delete_reaches_only_authors_of_lower_rank() {
     }
 }
 
+// A live_ message exists only in the session cache, so its author must come
+// from the cached `userId` (`user-<id>` from socket sends, the bare id from
+// REST). One that does not parse is left to the owner.
+#[tokio::test]
+async fn moderation_delete_of_live_messages_resolves_authors_from_the_session_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (room, [owner, admin_a, _, mod_m, _, member_u]) = ranked_text_room(&state).await;
+    state.session_messages.write().await.insert(room.clone(), vec![
+        json!({"id": "live_admin", "userId": format!("user-{admin_a}")}),
+        json!({"id": "live_owner", "userId": owner.to_string()}),
+        json!({"id": "live_ghost", "userId": "ghost"}),
+        json!({"id": "live_member", "userId": format!("user-{member_u}")}),
+    ]);
+    let app = create_api_router(state.clone())
+        .with_state(state.clone())
+        .layer(wabi_server::socketio::create_socket_layer(state.clone()));
+    let cached = |id: &'static str| {
+        let state = state.clone();
+        let room = room.clone();
+        async move { state.session_messages.read().await[&room].iter().any(|m| m["id"] == id) }
+    };
+    let mut m = SocketClient::connect(&app, &jwt(&state, mod_m)).await;
+    let mut a = SocketClient::connect(&app, &jwt(&state, admin_a)).await;
+    for (by_mod, id) in [(true, "live_admin"), (true, "live_owner"), (false, "live_ghost")] {
+        let client = if by_mod { &mut m } else { &mut a };
+        client.emit("delete-message", json!({"channelId": room, "messageId": id})).await;
+        let (name, error) = first_of(client, &["delete-error", "message-deleted"]).await;
+        assert_eq!(name, "delete-error", "{id}: {error}");
+        assert_eq!(error["code"], "rank", "{id}: {error}");
+        assert!(cached(id).await, "{id} must stay cached");
+    }
+    m.emit("delete-message", json!({"channelId": room, "messageId": "live_member"})).await;
+    let (name, event) = first_of(&mut m, &["delete-error", "message-deleted"]).await;
+    assert_eq!(name, "message-deleted", "{event}");
+    assert!(!cached("live_member").await);
+    let mut o = SocketClient::connect(&app, &jwt(&state, owner)).await;
+    o.emit("delete-message", json!({"channelId": room, "messageId": "live_ghost"})).await;
+    let (name, event) = first_of(&mut o, &["delete-error", "message-deleted"]).await;
+    assert_eq!(name, "message-deleted", "{event}");
+    assert!(!cached("live_ghost").await);
+    assert!(cached("live_admin").await && cached("live_owner").await);
+}
+
 #[tokio::test]
 async fn only_the_owner_clears_a_channel() {
     let dir = tempfile::tempdir().unwrap();

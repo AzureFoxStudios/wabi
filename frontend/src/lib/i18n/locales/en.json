@@ -7395,7 +7395,7 @@
     "translator_model": "Select a translator model in Settings > Add-ons > Translator Assist.",
     "translation_failed": "Translation failed",
     "deletion_on_title": "Turn on deletion mode?",
-    "deletion_on_body": "Each message you click is removed immediately for everyone.",
+    "deletion_on_body": "Each message you click, from a member of lower rank or your own, is removed immediately for everyone.",
     "deletion_on_btn": "Turn on deletion mode",
     "temporary": "Temporary",
     "temp_expires": "Temporary | expires in {n} min",

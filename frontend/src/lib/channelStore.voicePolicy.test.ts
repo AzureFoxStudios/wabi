@@ -68,6 +68,32 @@ test('voice kick and drag are offered only against a lower-ranked member', async
   expect(voiceMemberRole('user-8', [{ id: 'x', dbUserId: 7, highestRole: 'admin' }])).toBeUndefined();
 });
 
+test('staff message delete is offered only on authors of strictly lower rank', async () => {
+  const { voiceModeratorOutranks, voiceMemberRole } = await import('./voiceModerationRank');
+  const users = [
+    { id: 'user-1', dbUserId: 1, highestRole: 'owner' },
+    { id: 'user-2', dbUserId: 2, highestRole: 'admin' },
+    { id: 'user-3', dbUserId: 3, highestRole: 'mod' },
+    { id: 'user-4', dbUserId: 4, highestRole: 'mod' },
+    { id: 'user-5', dbUserId: 5, highestRole: null },
+  ];
+  const canStaffDelete = (actorRole: string, authorId: string) =>
+    voiceModeratorOutranks(actorRole, voiceMemberRole(authorId, users));
+  // moderator: never owner, admin or a peer moderator; socket (`user-<id>`) and bare REST ids
+  expect(canStaffDelete('mod', 'user-1')).toBe(false);
+  expect(canStaffDelete('mod', 'user-2')).toBe(false);
+  expect(canStaffDelete('mod', 'user-4')).toBe(false);
+  expect(canStaffDelete('mod', '4')).toBe(false);
+  expect(canStaffDelete('mod', '1')).toBe(false);
+  expect(canStaffDelete('mod', 'user-5')).toBe(true);
+  // admin: moderators and members, not the owner or a peer admin
+  expect(canStaffDelete('admin', 'user-3')).toBe(true);
+  expect(canStaffDelete('admin', 'user-1')).toBe(false);
+  expect(canStaffDelete('admin', '2')).toBe(false);
+  // owner reaches everyone else
+  expect(canStaffDelete('owner', 'user-2')).toBe(true);
+});
+
 test('voice relocation and kick refusals are surfaced as toasts', async () => {
   const { SURFACED_SOCKET_ERRORS } = await import('./surfacedSocketErrors');
   for (const evt of ['voice-channel-kick-error', 'move-user-to-voice-channel-error', 'breakout-rooms-error'] as const) {

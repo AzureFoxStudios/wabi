@@ -7395,7 +7395,7 @@
     "translator_model": "Selecciona un modelo de traducción en Ajustes > Complementos > Asistente de traducción.",
     "translation_failed": "La traducción falló",
     "deletion_on_title": "¿Activar el modo de eliminación?",
-    "deletion_on_body": "Cada mensaje en el que hagas clic se elimina de inmediato para todos.",
+    "deletion_on_body": "Cada mensaje en el que hagas clic, de un miembro de rango inferior o tuyo, se elimina de inmediato para todos.",
     "deletion_on_btn": "Activar el modo de eliminación",
     "temporary": "Temporal",
     "temp_expires": "Temporal | caduca en {n} min",

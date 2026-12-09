@@ -3,9 +3,10 @@
 	import { get } from 'svelte/store';
 	import { browser } from '$app/environment';
 	import type { Message, User, Emoji, Channel, FileAttachment } from '$lib/socket';
-	import { users, currentUser, currentChannel, editMessage, deleteMessage, togglePinMessage, addReaction, removeReaction, emojis, channels, loadOlderMessages, channelAvailableArchives, channelLoadedArchives, channelLoadingOlder, loadOlderHistory, channelHistoryLoading, channelHasMoreHistory, roleDefinitions } from '$lib/socket';
+	import { users, currentUser, currentChannel, editMessage, deleteMessage, togglePinMessage, addReaction, removeReaction, emojis, channels, loadOlderMessages, channelAvailableArchives, channelLoadedArchives, channelLoadingOlder, loadOlderHistory, channelHistoryLoading, channelHasMoreHistory, roleDefinitions, serverMembers } from '$lib/socket';
 	import { themeStore } from '$lib/theme/themeStore';
 	import { deletionModeEnabled as deletionModeStore } from '$lib/moderationDeleteMode';
+	import { voiceMemberRole, voiceModeratorOutranks } from '$lib/voiceModerationRank';
 	import MessageItem from './MessageItem.svelte';
 	import MessageListOverlays from './message/MessageListOverlays.svelte';
 	import LorePromoteModal from './lore/LorePromoteModal.svelte';
@@ -1493,9 +1494,10 @@
 	$: canUseDeletionMode = currentUserModeratorTools && !activeChannelIsPrivateConversation;
 	$: if (!canUseDeletionMode && deletionModeEnabled) deletionModeEnabled = false;
 
-	function canDeleteMessage(message: Message): boolean {
-		return isOwnMessage(message) || canUseDeletionMode;
-	}
+	// Someone else's message needs a higher rank than its author's, as the server checks.
+	// Reactive so the affordances follow role and roster updates.
+	$: canDeleteMessage = (message: Message): boolean =>
+		isOwnMessage(message) || (canUseDeletionMode && voiceModeratorOutranks($currentUser?.highestRole, voiceMemberRole(message.userId, $users, $serverMembers)));
 
 	function setDeletionModeDeleting(messageId: string, deleting: boolean): void {
 		const next = new Set(deletionModeDeletingIds);

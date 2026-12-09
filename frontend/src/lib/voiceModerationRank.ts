@@ -19,10 +19,13 @@ export function voiceModeratorOutranks(actorRole: string | null | undefined, tar
 	return rank(actorRole) > rank(targetRole);
 }
 
-/** The highest role known for a voice member id (`user-<dbUserId>`); unknown reads as a member. */
+/**
+ * The highest role known for a member id (`user-<dbUserId>`, or the bare account id that REST
+ * message sends carry); unknown reads as a member. Message deletion by staff uses the same rule.
+ */
 export function voiceMemberRole(uid: string, ...lists: RankedUser[][]): string | undefined {
 	for (const list of lists) {
-		const found = list.find((u) => u.id === uid || (u.dbUserId != null && uid === `user-${u.dbUserId}`));
+		const found = list.find((u) => u.id === uid || (u.dbUserId != null && (uid === `user-${u.dbUserId}` || uid === String(u.dbUserId))));
 		if (found?.highestRole) return found.highestRole;
 	}
 	return undefined;
