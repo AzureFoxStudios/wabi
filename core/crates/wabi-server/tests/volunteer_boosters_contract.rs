@@ -514,6 +514,210 @@ async fn voluntary_sessions_authorization_identity_stop_and_fallback_contract() 
     );
 }
 
+#[tokio::test]
+async fn booster_offers_admin_tickets_and_receipts_refuse_the_wrong_principal() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (owner, source) = seed(&state).await;
+    let recipient = state
+        .wdb
+        .create_user("recipient", None, "registered")
+        .await
+        .unwrap();
+    let stranger = state
+        .wdb
+        .create_user("stranger", None, "registered")
+        .await
+        .unwrap();
+    let auth = |id| sign(&state, &serde_json::to_value(claims(id)).unwrap());
+    let owner_token = auth(owner);
+    let source_token = auth(source);
+    let recipient_token = auth(recipient);
+    let stranger_token = auth(stranger);
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    macro_rules! call {
+        ($method:expr,$path:expr,$token:expr,$body:expr) => {
+            request(&app, $method, $path, $token, $body, &[])
+        };
+    }
+    assert_eq!(
+        call!(
+            "PUT",
+            "/boosters/policy",
+            Some(&owner_token),
+            Some(json!({"enabled":true}))
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    let start = json!({"consent":true,"name":"Voluntary laptop","uploadKiBPerSecond":512,"cacheMiB":8,"sessionMiB":8});
+    let created = call!(
+        "POST",
+        "/boosters/sessions",
+        Some(&source_token),
+        Some(start)
+    )
+    .await;
+    assert_eq!(created.0, StatusCode::OK);
+    let id = created.1["id"].as_str().unwrap();
+    let channel = state
+        .wdb
+        .create_channel("files", ChannelKind::Text, owner, false)
+        .await
+        .unwrap();
+    for uid in [source, recipient] {
+        state
+            .wdb
+            .add_channel_member(&channel, uid, MemberRole::Member)
+            .await
+            .unwrap();
+    }
+    tokio::fs::create_dir_all(&state.config.uploads_dir)
+        .await
+        .unwrap();
+    tokio::fs::write(
+        std::path::Path::new(&state.config.uploads_dir).join("fixture.bin"),
+        b"original bytes",
+    )
+    .await
+    .unwrap();
+    state
+        .upload_registry
+        .record(
+            "fixture.bin",
+            "fixture.bin",
+            Some(channel.clone()),
+            Some(source as i64),
+            wabi_server::upload_registry::UploadKind::Attachment,
+            14,
+        )
+        .await.unwrap();
+    let query = json!({"path":"/uploads/fixture.bin"});
+    let descriptor = call!("POST", "/boosters/file", Some(&source_token), Some(query)).await;
+    assert_eq!(descriptor.0, StatusCode::OK);
+    let file = descriptor.1["file"].clone();
+    assert_eq!(
+        call!(
+            "POST",
+            &format!("/boosters/sessions/{id}/heartbeat"),
+            Some(&source_token),
+            Some(json!({"files":[file.clone()],"sentBytes":0}))
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    let ticket = call!(
+        "POST",
+        "/boosters/tickets",
+        Some(&recipient_token),
+        Some(json!({"source":id,"path":"/uploads/fixture.bin","offer":"fixture-sdp"}))
+    )
+    .await;
+    assert_eq!(ticket.0, StatusCode::OK);
+    let ticket_id = ticket.1["id"].as_str().unwrap();
+    let offers_path = format!("/boosters/sessions/{id}/offers");
+
+    // Only the session's owner reads the offers made to it.
+    let peek = call!("GET", &offers_path, Some(&stranger_token), None).await;
+    assert_eq!(peek.0, StatusCode::FORBIDDEN);
+    assert!(!peek.1.to_string().contains("fixture-sdp"));
+    let mine = call!("GET", &offers_path, Some(&source_token), None).await;
+    assert_eq!(mine.0, StatusCode::OK);
+    assert_eq!(mine.1["offers"][0]["offer"], "fixture-sdp");
+
+    // Only an admin reads the booster admin view.
+    assert_eq!(
+        call!("GET", "/boosters/admin", Some(&source_token), None)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        call!("GET", "/boosters/admin", Some(&owner_token), None)
+            .await
+            .0,
+        StatusCode::OK
+    );
+
+    // A caller who cannot read the file cannot open a ticket for it.
+    assert_eq!(
+        call!(
+            "POST",
+            "/boosters/tickets",
+            Some(&stranger_token),
+            Some(json!({"source":id,"path":"/uploads/fixture.bin","offer":"stranger-sdp"}))
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+
+    // A guest session, even on the recipient's account, cannot open one either.
+    let mut guest_claims = claims(recipient);
+    guest_claims.is_guest = true;
+    let guest_token = sign(&state, &serde_json::to_value(guest_claims).unwrap());
+    assert_eq!(
+        call!(
+            "POST",
+            "/boosters/tickets",
+            Some(&guest_token),
+            Some(json!({"source":id,"path":"/uploads/fixture.bin","offer":"guest-sdp"}))
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    let offers = call!("GET", &offers_path, Some(&source_token), None).await;
+    assert_eq!(offers.0, StatusCode::OK);
+    assert_eq!(offers.1["offers"].as_array().unwrap().len(), 1);
+    assert!(!offers.1.to_string().contains("stranger-sdp"));
+    assert!(!offers.1.to_string().contains("guest-sdp"));
+
+    // The source cannot confirm its own transfer; only the recipient can.
+    let ticket_path = format!("/boosters/tickets/{ticket_id}");
+    assert_eq!(
+        call!(
+            "POST",
+            &format!("{ticket_path}/answer"),
+            Some(&source_token),
+            Some(json!({"answer":"fixture-answer"}))
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        call!(
+            "POST",
+            &format!("{ticket_path}/receipt"),
+            Some(&source_token),
+            Some(json!({"hash":file["hash"]}))
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    let counters = call!("GET", "/boosters/admin", Some(&owner_token), None).await;
+    assert_eq!(counters.1["completedTransfers"], 0);
+    assert_eq!(counters.1["recipientConfirmedBytes"], 0);
+    assert_eq!(
+        call!(
+            "POST",
+            &format!("{ticket_path}/receipt"),
+            Some(&recipient_token),
+            Some(json!({"hash":file["hash"]}))
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    let counters = call!("GET", "/boosters/admin", Some(&owner_token), None).await;
+    assert_eq!(counters.1["completedTransfers"], 1);
+    assert_eq!(counters.1["recipientConfirmedBytes"], 14);
+}
+
 async fn make_admin(state: &AppState, uid: u64, by: u64) {
     state
         .wdb
