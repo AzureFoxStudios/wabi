@@ -3339,15 +3339,113 @@ async fn voice_mute_deafen_and_kick_refuse_targets_of_equal_or_higher_rank() {
     owner_c.emit("voice-deafen", json!({"channelId": room, "targetUserId": peer_admin})).await;
     assert_eq!(owner_c.event("voice-user-deafened").await["dbUserId"], peer_admin);
     assert!(state.wdb.is_user_deafened(&room, peer_admin).await.unwrap());
-    // Lifting is not rank-limited: a peer admin's deafen is lifted by an admin.
+    // Lifting is rank-limited too: an admin cannot lift a peer admin's deafen, the owner can.
     admin_c.emit("voice-undeafen", json!({"channelId": room, "targetUserId": peer_admin})).await;
-    assert_eq!(admin_c.event("voice-user-undeafened").await["dbUserId"], peer_admin);
+    assert!(admin_c.event("voice-undeafen-error").await["error"].as_str().unwrap().contains("rank"));
+    assert!(state.wdb.is_user_deafened(&room, peer_admin).await.unwrap());
+    owner_c.emit("voice-undeafen", json!({"channelId": room, "targetUserId": peer_admin})).await;
+    assert_eq!(owner_c.event("voice-user-undeafened").await["dbUserId"], peer_admin);
     assert!(!state.wdb.is_user_deafened(&room, peer_admin).await.unwrap());
     // Acting on yourself is unchanged.
     admin_c.emit("voice-mute", json!({"channelId": room, "targetUserId": admin})).await;
     assert_eq!(admin_c.event("voice-user-muted").await["dbUserId"], admin);
     admin_c.emit("voice-unmute", json!({"channelId": room, "targetUserId": admin})).await;
     assert_eq!(admin_c.event("voice-user-unmuted").await["dbUserId"], admin);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn voice_lifts_refuse_equal_or_higher_rank_and_restrictions_placed_by_others() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_, owner, _) = accounts(&state).await;
+    let admin = staff_account(&state, "admin", "Admin", owner).await;
+    let peer_admin = staff_account(&state, "peer admin", "Admin", owner).await;
+    let moderator = staff_account(&state, "moderator", "Moderator", owner).await;
+    let room = unique_relay_channel(&state, "lift room", owner).await;
+    for uid in [owner, admin, peer_admin, moderator] {
+        state.wdb.add_channel_member(&room, uid, MemberRole::Member).await.unwrap();
+    }
+    let app = app(&state);
+    let connect = |uid: u64| {
+        let app = app.clone();
+        let token = jwt(&state, &claims(uid, false));
+        async move { SocketClient::connect(&app, &token).await }
+    };
+    let mut owner_c = connect(owner).await;
+    let mut admin_c = connect(admin).await;
+    let mut peer_c = connect(peer_admin).await;
+    let mut mod_c = connect(moderator).await;
+    for client in [&mut owner_c, &mut admin_c, &mut peer_c, &mut mod_c] {
+        client.emit("voice-channel-join", json!({"channelId": room})).await;
+        client.event("voice-channel-admitted").await;
+    }
+
+    // The owner restricts a peer admin; another admin cannot lift either.
+    owner_c.emit("voice-mute", json!({"channelId": room, "targetUserId": peer_admin})).await;
+    assert_eq!(owner_c.event("voice-user-muted").await["dbUserId"], peer_admin);
+    owner_c.emit("voice-deafen", json!({"channelId": room, "targetUserId": peer_admin})).await;
+    assert_eq!(owner_c.event("voice-user-deafened").await["dbUserId"], peer_admin);
+    for (command, error, lifted) in [
+        ("voice-unmute", "voice-unmute-error", "voice-user-unmuted"),
+        ("voice-undeafen", "voice-undeafen-error", "voice-user-undeafened"),
+    ] {
+        let seq = state.wdb.engine().projection_state().applied_commit_seq();
+        admin_c.emit(command, json!({"channelId": room, "targetUserId": peer_admin})).await;
+        admin_c.barrier().await;
+        assert!(state.wdb.is_user_muted(&room, peer_admin).await.unwrap(), "an admin lifted a peer admin's mute");
+        assert!(state.wdb.is_user_deafened(&room, peer_admin).await.unwrap(), "an admin lifted a peer admin's deafen");
+        assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), seq);
+        let refusal = admin_c.event(error).await;
+        assert!(refusal["error"].as_str().unwrap().contains("rank"), "{command} of a peer admin: {refusal}");
+        for client in [&mut owner_c, &mut peer_c] {
+            client.barrier().await;
+            assert!(!client.events.iter().any(|e| e[0] == lifted), "a refused {command} was broadcast");
+        }
+    }
+
+    // A mute the owner placed on an admin is not lifted by that admin.
+    owner_c.emit("voice-mute", json!({"channelId": room, "targetUserId": admin})).await;
+    assert_eq!(owner_c.event("voice-user-muted").await["dbUserId"], admin);
+    let seq = state.wdb.engine().projection_state().applied_commit_seq();
+    admin_c.emit("voice-unmute", json!({"channelId": room, "targetUserId": admin})).await;
+    admin_c.barrier().await;
+    assert!(state.wdb.is_user_muted(&room, admin).await.unwrap(), "an admin lifted the owner's mute on themself");
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), seq);
+    let refusal = admin_c.event("voice-unmute-error").await;
+    assert!(refusal["error"].as_str().unwrap().contains("rank"), "{refusal}");
+    owner_c.barrier().await;
+    assert!(!owner_c.events.iter().any(|e| e[0] == "voice-user-unmuted"), "a refused self unmute was broadcast");
+
+    // Allowed: the owner lifts anyone's restriction.
+    for (command, lifted) in [("voice-unmute", "voice-user-unmuted"), ("voice-undeafen", "voice-user-undeafened")] {
+        owner_c.emit(command, json!({"channelId": room, "targetUserId": peer_admin})).await;
+        assert_eq!(owner_c.event(lifted).await["dbUserId"], peer_admin);
+    }
+    assert!(!state.wdb.is_user_muted(&room, peer_admin).await.unwrap());
+    assert!(!state.wdb.is_user_deafened(&room, peer_admin).await.unwrap());
+    owner_c.emit("voice-unmute", json!({"channelId": room, "targetUserId": admin})).await;
+    assert_eq!(owner_c.event("voice-user-unmuted").await["dbUserId"], admin);
+    assert!(!state.wdb.is_user_muted(&room, admin).await.unwrap());
+    // Allowed: an admin lifts a mute the owner placed on a moderator.
+    owner_c.emit("voice-mute", json!({"channelId": room, "targetUserId": moderator})).await;
+    assert_eq!(owner_c.event("voice-user-muted").await["dbUserId"], moderator);
+    // Drop the broadcasts of the owner's actions so each answer below is the admin's own.
+    admin_c.barrier().await;
+    admin_c.events.clear();
+    admin_c.emit("voice-unmute", json!({"channelId": room, "targetUserId": moderator})).await;
+    assert_eq!(admin_c.event("voice-user-unmuted").await["dbUserId"], moderator);
+    assert!(!state.wdb.is_user_muted(&room, moderator).await.unwrap());
+    // Allowed: an admin lifts a mute and a deafen they placed on themself.
+    admin_c.emit("voice-mute", json!({"channelId": room, "targetUserId": admin})).await;
+    assert_eq!(admin_c.event("voice-user-muted").await["dbUserId"], admin);
+    admin_c.emit("voice-unmute", json!({"channelId": room, "targetUserId": admin})).await;
+    assert_eq!(admin_c.event("voice-user-unmuted").await["dbUserId"], admin);
+    assert!(!state.wdb.is_user_muted(&room, admin).await.unwrap());
+    admin_c.emit("voice-deafen", json!({"channelId": room, "targetUserId": admin})).await;
+    assert_eq!(admin_c.event("voice-user-deafened").await["dbUserId"], admin);
+    admin_c.emit("voice-undeafen", json!({"channelId": room, "targetUserId": admin})).await;
+    assert_eq!(admin_c.event("voice-user-undeafened").await["dbUserId"], admin);
+    assert!(!state.wdb.is_user_deafened(&room, admin).await.unwrap());
 }
 
 #[tokio::test(flavor = "current_thread")]

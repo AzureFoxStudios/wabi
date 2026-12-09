@@ -804,3 +804,60 @@ async fn a_bot_cannot_be_given_or_use_a_moderator_or_admin_role() {
         assert_eq!(state.get_user_highest_role(bot as i64).await, "Member");
     }
 }
+
+/// One shared ladder for staff powers: owner 3 > admin 2 (configured admins
+/// included) > moderator 1 > everyone else 0. Bots and the Lore tiers hold no
+/// staff rank, and the comparison is strict with no self exemption.
+#[tokio::test]
+async fn staff_rank_orders_owner_admin_moderator_and_ignores_bots_and_lore_tiers() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = configured_server(dir.path(), vec![]).await;
+    let (owner, member, _) = seed(&state).await;
+    let account = |name: &'static str, role: Option<&'static str>| {
+        let state = state.clone();
+        async move {
+            let uid = state.wdb.create_user(name, None, "registered-test-hash").await.unwrap();
+            if let Some(role) = role {
+                state.wdb.ingest_event("rbac", "assign_role", &json!({
+                    "userId": uid, "workspaceId": "default-workspace", "role": role, "assignedBy": owner,
+                })).await.unwrap();
+            }
+            uid as i64
+        }
+    };
+    let admin = account("rank admin", Some("Admin")).await;
+    let peer_admin = account("rank peer admin", Some("Admin")).await;
+    let moderator = account("rank moderator", Some("Moderator")).await;
+    let peer_moderator = account("rank peer moderator", Some("Moderator")).await;
+    let developer = account("rank developer", Some("Developer")).await;
+    let bot = account("rank bot", Some("Admin")).await;
+    state.bot_registry.create(bot as u64).await.unwrap();
+    let owner = owner as i64;
+    let member = member as i64;
+
+    // A configured admin is ranked like a stored Admin role.
+    let configured_dir = tempfile::tempdir().unwrap();
+    let configured = configured_server(configured_dir.path(), vec![member]).await;
+    assert_eq!(configured.staff_rank(member).await, Some(2));
+
+    assert_eq!(state.staff_rank(owner).await, Some(3));
+    assert_eq!(state.staff_rank(admin).await, Some(2));
+    assert_eq!(state.staff_rank(moderator).await, Some(1));
+    assert_eq!(state.staff_rank(developer).await, Some(0));
+    assert_eq!(state.staff_rank(member).await, Some(0));
+    assert_eq!(state.staff_rank(bot).await, Some(0), "a bot holding the Admin role is not staff");
+    assert_eq!(state.staff_rank(0).await, Some(0));
+
+    assert!(state.outranks(owner, admin).await);
+    assert!(state.outranks(admin, moderator).await);
+    assert!(state.outranks(moderator, member).await);
+    assert!(!state.outranks(admin, peer_admin).await, "equal rank is refused");
+    assert!(!state.outranks(moderator, peer_moderator).await, "equal rank is refused");
+    assert!(!state.outranks(admin, owner).await, "nobody outranks the owner");
+    assert!(!state.outranks(bot, member).await);
+    for uid in [owner, admin, moderator, member] {
+        assert!(!state.outranks(uid, uid).await, "the helper has no self exemption");
+    }
+    assert!(state.outranks_with_owner(Some(owner), owner, admin).await);
+    assert_eq!(state.staff_rank_with_owner(None, owner).await, Some(0));
+}

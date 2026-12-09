@@ -21,13 +21,7 @@ async fn synchronize_voice_moderation_roster(state: &SioState, io: &SocketIo, ch
 // as admin-ban-user plus the moderator role. A bot holds no staff rank there.
 // Acting on yourself is not a rank question and stays allowed.
 async fn voice_moderator_outranks(state: &SioState, actor: i64, target: i64) -> bool {
-    async fn rank(state: &SioState, user_id: i64) -> u8 {
-        if state.app.is_owner(user_id).await { 3 }
-        else if state.app.is_admin(user_id).await { 2 }
-        else if state.app.has_role(user_id, "Moderator").await { 1 }
-        else { 0 }
-    }
-    actor == target || rank(state, actor).await > rank(state, target).await
+    actor == target || state.app.outranks(actor, target).await
 }
 
 // Commit canonical WabiDB restrictions before updating local voice state and
@@ -113,6 +107,34 @@ async fn on_voice_unmute(socket: SocketRef, data: Value, state: SioState, io: So
     if identity.is_guest || !state.app.is_admin(my_user_id).await {
         let _ = socket.emit("voice-unmute-error", &json!({ "error": "Only admins can unmute users" }));
         return;
+    }
+    // Lifting is a staff power on the restricted account: it needs a higher
+    // rank, except that an account lifts a mute it placed on itself.
+    if target_user_id != my_user_id && !state.app.outranks(my_user_id, target_user_id).await {
+        let _ = socket.emit("voice-unmute-error", &json!({ "channelId": channel_id, "error": "You can only unmute members of lower rank" }));
+        return;
+    }
+    if target_user_id == my_user_id {
+        use wabidb::projections::voice_restrictions;
+        let placed_by_other = match state.app.wdb.is_user_muted(&channel_id, my_user_id as u64).await {
+            Ok(false) => Ok(false),
+            Ok(true) => state.app.wdb.engine().projection_state()
+                .get(voice_restrictions::MUTES, &voice_restrictions::encode_key(&channel_id, my_user_id as u64))
+                .map(|bytes| voice_restrictions::decode_mute(&bytes).map(|record| record.muted_by_user_id != my_user_id as u64).map_err(|_| ()))
+                .unwrap_or(Ok(false)),
+            Err(_) => Err(()),
+        };
+        match placed_by_other {
+            Ok(false) => {}
+            Ok(true) => {
+                let _ = socket.emit("voice-unmute-error", &json!({ "channelId": channel_id, "error": "A mute someone else placed on you is lifted by a higher rank" }));
+                return;
+            }
+            Err(_) => {
+                let _ = socket.emit("voice-unmute-error", &json!({ "channelId": channel_id, "error": "The mute could not be checked" }));
+                return;
+            }
+        }
     }
 
     // Unmute the user on this channel
@@ -219,6 +241,34 @@ async fn on_voice_undeafen(socket: SocketRef, data: Value, state: SioState, io: 
     if identity.is_guest || !state.app.is_admin(my_user_id).await {
         let _ = socket.emit("voice-undeafen-error", &json!({ "error": "Only admins can undeafen users" }));
         return;
+    }
+    // Lifting is a staff power on the restricted account: it needs a higher
+    // rank, except that an account lifts a deafen it placed on itself.
+    if target_user_id != my_user_id && !state.app.outranks(my_user_id, target_user_id).await {
+        let _ = socket.emit("voice-undeafen-error", &json!({ "channelId": channel_id, "error": "You can only undeafen members of lower rank" }));
+        return;
+    }
+    if target_user_id == my_user_id {
+        use wabidb::projections::voice_restrictions;
+        let placed_by_other = match state.app.wdb.is_user_deafened(&channel_id, my_user_id as u64).await {
+            Ok(false) => Ok(false),
+            Ok(true) => state.app.wdb.engine().projection_state()
+                .get(voice_restrictions::DEAFENS, &voice_restrictions::encode_key(&channel_id, my_user_id as u64))
+                .map(|bytes| voice_restrictions::decode_deafen(&bytes).map(|record| record.deafened_by_user_id != my_user_id as u64).map_err(|_| ()))
+                .unwrap_or(Ok(false)),
+            Err(_) => Err(()),
+        };
+        match placed_by_other {
+            Ok(false) => {}
+            Ok(true) => {
+                let _ = socket.emit("voice-undeafen-error", &json!({ "channelId": channel_id, "error": "A deafen someone else placed on you is lifted by a higher rank" }));
+                return;
+            }
+            Err(_) => {
+                let _ = socket.emit("voice-undeafen-error", &json!({ "channelId": channel_id, "error": "The deafen could not be checked" }));
+                return;
+            }
+        }
     }
 
     // Undeafen the user on this channel

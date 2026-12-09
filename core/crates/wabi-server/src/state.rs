@@ -838,6 +838,61 @@ impl AppState {
         self.has_role(user_id, "Admin").await
     }
 
+    /// Staff rank of one account on the ladder owner 3 > admin 2 (configured
+    /// admins included) > moderator 1 > everyone else 0. Bots, system authors
+    /// (`user_id <= 0`) and the Lore tiers rank 0. `None` when the role read
+    /// fails, so callers can fail closed.
+    ///
+    /// Takes the owner from the caller and never reads `owner_user_id`, so a
+    /// caller already holding that guard (payments admission) can use it.
+    pub async fn staff_rank_with_owner(&self, owner: Option<i64>, user_id: i64) -> Option<u8> {
+        if user_id <= 0 || self.bot_registry.is_bot(user_id as u64).await {
+            return Some(0);
+        }
+        if owner == Some(user_id) {
+            return Some(3);
+        }
+        if self.config.admin_user_ids.contains(&user_id) {
+            return Some(2);
+        }
+        match self
+            .wdb
+            .get_user_role("default-workspace", user_id as u64)
+            .await
+        {
+            Ok(Some(role)) => match role.as_str() {
+                "Owner" | "Admin" => Some(2),
+                "Moderator" => Some(1),
+                _ => Some(0),
+            },
+            Ok(None) => Some(0),
+            Err(_) => None,
+        }
+    }
+
+    /// Staff rank of one account (see `staff_rank_with_owner`), reading the
+    /// server owner once.
+    pub async fn staff_rank(&self, user_id: i64) -> Option<u8> {
+        let owner = *self.owner_user_id.read().await;
+        self.staff_rank_with_owner(owner, user_id).await
+    }
+
+    /// True when `actor` strictly outranks `target` on the staff ladder
+    /// (owner 3 > admin 2 > moderator 1 > everyone else and bots 0). Equal
+    /// rank is refused, nobody outranks the owner, and there is no self
+    /// exemption: callers that allow self-actions check `actor == target`
+    /// themselves. A failed role read fails closed (actor 0, target 3).
+    pub async fn outranks_with_owner(&self, owner: Option<i64>, actor: i64, target: i64) -> bool {
+        self.staff_rank_with_owner(owner, actor).await.unwrap_or(0)
+            > self.staff_rank_with_owner(owner, target).await.unwrap_or(3)
+    }
+
+    /// `outranks_with_owner`, reading the server owner once.
+    pub async fn outranks(&self, actor: i64, target: i64) -> bool {
+        let owner = *self.owner_user_id.read().await;
+        self.outranks_with_owner(owner, actor, target).await
+    }
+
     // ─── Token revocation ────────────────────────────────────────────────────
 
     fn revocation_file_path(data_dir: &str) -> PathBuf {
