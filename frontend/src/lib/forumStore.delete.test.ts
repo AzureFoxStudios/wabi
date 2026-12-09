@@ -22,3 +22,13 @@ test('late acknowledgement does not mutate a replacement channel',async()=>{
  const pending=w.deleteForumPost('forum','thread','starter');respond=()=>json({threads:[{...post,post_id:'new',channel_id:'other'}]});await w.loadThreads('other');resolve(new Response('{"deleted":true}'));
  expect(await pending).toBe(false);expect(get(w.forumThreadsStore)[0].post_id).toBe('new');w.dispose();
 });
+test('a refused edit, deletion or solution shows the server reason',async()=>{
+ const w=createForumWorkspace();respond=()=>json({threads:[post]});await w.loadThreads('forum');
+ respond=()=>json({error:'Only the author or a moderator can delete this post'},403);
+ expect(await w.deleteForumPost('forum','thread','starter')).toBe(false);expect(get(w.forumErrorStore)).toBe('Only the author or a moderator can delete this post');
+ respond=()=>json({error:"Only the author or a moderator can edit this post's text"},403);
+ expect(await w.updateForumPost('forum','thread','starter',{body:'new'})).toBeNull();expect(get(w.forumErrorStore)).toBe("Only the author or a moderator can edit this post's text");
+ respond=()=>json({error:'Only the thread\'s author or a moderator can choose its solution'},403);
+ expect(await w.markSolution('forum','thread','starter')).toBeNull();expect(get(w.forumErrorStore)).toContain('choose its solution');
+ expect(get(w.forumThreadsStore)[0].body).toBe('Body');w.dispose();
+});

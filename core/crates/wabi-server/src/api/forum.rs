@@ -19,12 +19,14 @@ async fn can_moderate(
     state: &AppState,
     auth: &AuthUser,
     channel_id: &str,
+    author_user_id: u64,
 ) -> Result<bool, AppError> {
     let channel = crate::channel_access::require_access(state, auth.user_id, channel_id).await?;
     Ok(!auth.is_guest
         && auth.user_id > 0
         && !crate::channel_access::is_conversation(channel.channel_kind)
-        && (state.is_admin(auth.user_id).await || state.has_role(auth.user_id, "Moderator").await))
+        && (state.is_admin(auth.user_id).await || state.has_role(auth.user_id, "Moderator").await)
+        && state.outranks(auth.user_id, author_user_id as i64).await)
 }
 
 async fn live_post(
@@ -209,7 +211,7 @@ async fn update_post(
                 .await;
             let existing = live_post(&state, &channel_id, &thread_id, &post_id).await?;
             if existing.author_user_id != auth.user_id as u64
-                && !can_moderate(&state, &auth, &channel_id).await?
+                && !can_moderate(&state, &auth, &channel_id, existing.author_user_id).await?
             {
                 // The existing category organizer updates other members' thread
                 // metadata. It must not also replace text under their identity.
@@ -263,7 +265,7 @@ async fn delete_post(
                 .await;
             let existing = live_post(&state, &channel_id, &thread_id, &post_id).await?;
             if existing.author_user_id != auth.user_id as u64
-                && !can_moderate(&state, &auth, &channel_id).await?
+                && !can_moderate(&state, &auth, &channel_id, existing.author_user_id).await?
             {
                 return Err(AppError::Forbidden(
                     "Only the author or a moderator can delete this post".into(),
@@ -344,7 +346,7 @@ async fn mark_solution(
             let caller = auth.user_id as u64;
             if target.author_user_id == caller
                 || (starter.author_user_id != caller
-                    && !can_moderate(&state, &auth, &channel_id).await?)
+                    && !can_moderate(&state, &auth, &channel_id, starter.author_user_id).await?)
             {
                 return Err(AppError::Forbidden(
                     "Only the thread's author or a moderator can choose its solution, and not on their own reply".into(),

@@ -34,6 +34,17 @@ export interface ForumPost {
 
 export type ForumCategory = string;
 
+// A refused change shows the server's reason when it sent one.
+async function refusalReason(res: Response, fallback: string): Promise<string> {
+	try {
+		const body = await res.json();
+		if (typeof body?.error === 'string' && body.error.trim()) return body.error;
+	} catch {
+		// Not JSON: keep the fallback.
+	}
+	return fallback;
+}
+
 // Each mounted Forum owns its navigation and request lifetime.
 export function createForumWorkspace() {
 	const forumThreads = writable<ForumPost[]>([]);
@@ -344,7 +355,7 @@ export function createForumWorkspace() {
 					headers: headers(),
 				}
 			);
-			if (!res.ok) throw new Error(`Failed to mark solution: ${res.statusText}`);
+			if (!res.ok) throw new Error(await refusalReason(res, `Failed to mark solution: ${res.statusText}`));
 			const post: ForumPost = mapForumPost(await res.json());
 	 if (!isCurrent()) return null;
 			updatePostInStore(threadId, post);
@@ -381,7 +392,7 @@ export function createForumWorkspace() {
 					}),
 				}
 			);
-			if (!res.ok) throw new Error(`Failed to update post: ${res.statusText}`);
+			if (!res.ok) throw new Error(await refusalReason(res, `Failed to update post: ${res.statusText}`));
 			const post: ForumPost = mapForumPost(await res.json());
 	 if (!isCurrent()) return null;
 			updatePostInStore(threadId, post);
@@ -398,7 +409,7 @@ export function createForumWorkspace() {
 	 if (!isCurrent()) return false;
 	 try {
 	  const response = await fetchChannel(channelId, `${apiBase()}/${encodeURIComponent(channelId)}/threads/${encodeURIComponent(threadId)}/posts/${encodeURIComponent(postId)}`, { method: 'DELETE', headers: headers() });
-	  if (!response.ok) throw new Error(`Could not delete post (${response.status}).`);
+	  if (!response.ok) throw new Error(await refusalReason(response, `Could not delete post (${response.status}).`));
 	  const result = await response.json();
 	  if (!isCurrent()) return false;
 	  if (result.deleted !== true) throw new Error('The server did not confirm deletion.');

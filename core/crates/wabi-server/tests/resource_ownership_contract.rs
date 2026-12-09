@@ -1653,3 +1653,241 @@ async fn another_member_cannot_rewrite_or_resolve_someone_elses_incident() {
         StatusCode::NOT_FOUND
     );
 }
+
+/// Owner, admins A and B, moderators M and N, member U, all in one forum channel.
+async fn ranked_forum(state: &AppState) -> ([u64; 6], String) {
+    let mut ids = [0u64; 6];
+    for (slot, name) in ["owner", "admin a", "admin b", "moderator m", "moderator n", "member u"]
+        .into_iter()
+        .enumerate()
+    {
+        ids[slot] = state
+            .wdb
+            .create_user(name, None, "registered-test-hash")
+            .await
+            .unwrap();
+    }
+    let [owner, admin_a, admin_b, mod_m, mod_n, _] = ids;
+    *state.owner_user_id.write().await = Some(owner as i64);
+    role(state, admin_a, "Admin").await;
+    role(state, admin_b, "Admin").await;
+    role(state, mod_m, "Moderator").await;
+    role(state, mod_n, "Moderator").await;
+    let ch = channel(state, &ids, ChannelKind::Forum).await;
+    (ids, ch)
+}
+
+#[tokio::test]
+async fn forum_staff_reach_only_posts_by_lower_rank() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let ([owner, admin_a, admin_b, mod_m, mod_n, member], ch) = ranked_forum(&state).await;
+    let mut threads = std::collections::HashMap::new();
+    for author in [owner, admin_a, admin_b, mod_m, mod_n, member] {
+        let thread = state
+            .wdb
+            .create_forum_thread(
+                &ch,
+                "original body",
+                author,
+                Some("original title"),
+                None,
+                Some("General"),
+            )
+            .await
+            .unwrap();
+        threads.insert(author, thread);
+    }
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let path = |author: u64| {
+        let thread = &threads[&author];
+        format!("/forum/{ch}/threads/{thread}/posts/{thread}")
+    };
+    let post = |author: u64| {
+        let state = state.clone();
+        let ch = ch.clone();
+        let thread = threads[&author].clone();
+        async move {
+            state
+                .wdb
+                .get_forum_post(&ch, &thread, &thread)
+                .await
+                .unwrap()
+                .unwrap()
+        }
+    };
+
+    let seq = state.wdb.engine().projection_state().applied_commit_seq();
+    let (status, body) = request(
+        &app,
+        Method::PUT,
+        &path(owner),
+        &jwt(&state, mod_m),
+        forum_edit("moderator rewrite of the owner's post"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "moderator rewrote the owner's post: {body}");
+    for (actor, author) in [
+        (mod_m, admin_a),
+        (mod_m, mod_n),
+        (mod_m, owner),
+        (admin_a, admin_b),
+        (admin_a, owner),
+    ] {
+        let (status, body) =
+            request(&app, Method::DELETE, &path(author), &jwt(&state, actor), Value::Null).await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "user {actor} deleted the post of equal or higher rank {author}: {body}"
+        );
+    }
+    assert_eq!(
+        state.wdb.engine().projection_state().applied_commit_seq(),
+        seq,
+        "a refused forum moderation wrote something"
+    );
+    assert_eq!(post(owner).await.body, "original body");
+    for author in [owner, admin_a, admin_b, mod_n] {
+        assert!(!post(author).await.is_deleted);
+    }
+
+    // Recategorising stays a member feature, without changing the text.
+    let mut metadata = forum_edit("original body");
+    metadata["category"] = json!("Moved by moderator");
+    assert_eq!(
+        request(&app, Method::PUT, &path(owner), &jwt(&state, mod_m), metadata)
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(post(owner).await.body, "original body");
+
+    // A higher rank still reaches a lower one, and an author its own post.
+    assert_eq!(
+        request(
+            &app,
+            Method::PUT,
+            &path(member),
+            &jwt(&state, mod_m),
+            forum_edit("moderator edit")
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(post(member).await.body, "moderator edit");
+    assert_eq!(
+        request(
+            &app,
+            Method::PUT,
+            &path(mod_n),
+            &jwt(&state, mod_n),
+            forum_edit("own edit")
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    for (actor, author) in [(mod_m, member), (admin_a, mod_m), (owner, admin_a)] {
+        assert_eq!(
+            request(&app, Method::DELETE, &path(author), &jwt(&state, actor), Value::Null)
+                .await
+                .0,
+            StatusCode::OK,
+            "user {actor} could not delete the post of lower rank {author}"
+        );
+        assert!(post(author).await.is_deleted);
+    }
+}
+
+#[tokio::test]
+async fn forum_solution_on_a_higher_ranks_thread_needs_its_author() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let ([owner, _, _, mod_m, _, member], ch) = ranked_forum(&state).await;
+    let owners = state
+        .wdb
+        .create_forum_thread(&ch, "question", owner, Some("t"), None, None)
+        .await
+        .unwrap();
+    let reply_to_owner = state
+        .wdb
+        .create_forum_post(&ch, &owners, "member answer", member, None)
+        .await
+        .unwrap();
+    let members = state
+        .wdb
+        .create_forum_thread(&ch, "question", member, Some("t"), None, None)
+        .await
+        .unwrap();
+    let reply_to_member = state
+        .wdb
+        .create_forum_post(&ch, &members, "owner answer", owner, None)
+        .await
+        .unwrap();
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let path = |thread: &str, post: &str| {
+        format!("/forum/{ch}/threads/{thread}/posts/{post}/solution")
+    };
+    let is_solution = |thread: String, post: String| {
+        let state = state.clone();
+        let ch = ch.clone();
+        async move {
+            state
+                .wdb
+                .get_forum_post(&ch, &thread, &post)
+                .await
+                .unwrap()
+                .unwrap()
+                .is_solution
+        }
+    };
+
+    let seq = state.wdb.engine().projection_state().applied_commit_seq();
+    let (status, body) = request(
+        &app,
+        Method::POST,
+        &path(&owners, &reply_to_owner),
+        &jwt(&state, mod_m),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "moderator chose the solution on the owner's thread: {body}"
+    );
+    assert_eq!(
+        state.wdb.engine().projection_state().applied_commit_seq(),
+        seq
+    );
+    assert!(!is_solution(owners.clone(), reply_to_owner.clone()).await);
+
+    assert_eq!(
+        request(
+            &app,
+            Method::POST,
+            &path(&members, &reply_to_member),
+            &jwt(&state, mod_m),
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert!(is_solution(members.clone(), reply_to_member.clone()).await);
+    assert_eq!(
+        request(
+            &app,
+            Method::POST,
+            &path(&owners, &reply_to_owner),
+            &jwt(&state, owner),
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert!(is_solution(owners, reply_to_owner).await);
+}
