@@ -21,6 +21,9 @@ account-management privileges, a backup, or an election/failover role.
    files. Closing/reloading Wabi, signing out, switching server/account, losing
    the lease, or an admin stopping the session also ends contribution. It does
    not automatically restart. Restarting manually begins a new upload budget.
+   An admin stops another account's session only when it strictly outranks
+   that account (owner > admin > moderator > member), and only the server owner
+   can turn boosting off while an account of equal or higher rank is boosting.
 
 Controls apply to file payload. Connection/signaling overhead uses additional
 data. Budget is per session, not per day or per account across devices. The

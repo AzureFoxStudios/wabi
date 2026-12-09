@@ -190,11 +190,10 @@ async fn enabled(state: &AppState) -> Result<()> {
     }
     Ok(())
 }
-async fn admin_gate(state: &Arc<AppState>, headers: &HeaderMap) -> Result<()> {
+async fn admin_gate(state: &Arc<AppState>, headers: &HeaderMap) -> Result<i64> {
     super::admin::admin_auth(headers, state)
         .await
-        .map_err(|_| denied())?;
-    Ok(())
+        .map_err(|_| denied())
 }
 async fn status(auth: AuthUser, State(state): State<Arc<AppState>>) -> Result<Json<Value>> {
     member(&auth)?;
@@ -220,8 +219,21 @@ async fn policy(
     headers: HeaderMap,
     Json(req): Json<Policy>,
 ) -> Result<Json<Value>> {
-    admin_gate(&state, &headers).await?;
+    let actor = admin_gate(&state, &headers).await?;
     let mut data = state.boosters.inner.lock().await;
+    if !req.enabled && !state.is_owner(actor).await {
+        data.prune();
+        let owners: std::collections::BTreeSet<i64> =
+            data.sessions.values().map(|s| s.owner).collect();
+        for owner in owners {
+            if owner != actor && !state.outranks(actor, owner).await {
+                return Err(AppError::Forbidden(
+                    "Only the server owner can turn boosting off while an administrator is boosting"
+                        .into(),
+                ));
+            }
+        }
+    }
     let tmp = state.boosters.policy_path.with_extension("json.tmp");
     tokio::fs::write(
         &tmp,
@@ -292,13 +304,23 @@ async fn stop(
     Path(id): Path<String>,
 ) -> Result<Json<Value>> {
     member(&auth)?;
-    let is_admin = state.is_admin(auth.user_id).await;
-    let mut data = state.boosters.inner.lock().await;
-    if let Some(session) = data.sessions.get(&id) {
-        if session.owner != auth.user_id && !is_admin {
+    let owner = state
+        .boosters
+        .inner
+        .lock()
+        .await
+        .sessions
+        .get(&id)
+        .map(|s| s.owner);
+    if let Some(owner) = owner {
+        if owner != auth.user_id
+            && (!state.is_admin(auth.user_id).await
+                || !state.outranks(auth.user_id, owner).await)
+        {
             return Err(denied());
         }
     }
+    let mut data = state.boosters.inner.lock().await;
     data.remove(&id);
     Ok(Json(json!({"stopped":true})))
 }
