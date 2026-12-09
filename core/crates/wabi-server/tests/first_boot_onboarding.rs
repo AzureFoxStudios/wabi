@@ -1675,3 +1675,125 @@ async fn profile_rename_refuses_newlines_and_invisible_characters() {
     }
     assert!(account_names(&state).await.iter().any(|(name, handle)| name == "Memb" && handle.as_deref() == Some("memb")));
 }
+
+#[tokio::test]
+async fn invite_survives_registration_refused_for_a_taken_handle() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, app) = managed_server(dir.path()).await;
+    let owner = managed_owner(&app).await;
+    let owner_token = owner["accessToken"].as_str().unwrap();
+    let invite = || async {
+        let response = app
+            .clone()
+            .oneshot(api_request("/invites", serde_json::json!({"expiresInHours":24}), Some(owner_token)))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        json_response(response).await["token"].as_str().unwrap().to_string()
+    };
+    let first = invite().await;
+    let robert = app
+        .clone()
+        .oneshot(api_request(
+            "/auth/register",
+            serde_json::json!({"username":"robert","handle":"bob","password":"password123","inviteToken":first}),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(robert.status(), StatusCode::OK);
+    let second = invite().await;
+    // The /join page sends no handle, so the handle defaults to "bob".
+    for body in [
+        serde_json::json!({"username":"Bob","password":"password123","inviteToken":second}),
+        serde_json::json!({"username":"dora","handle":"Robert","password":"password123","inviteToken":second}),
+        serde_json::json!({"username":"erin","handle":"BOB","password":"password123","inviteToken":second}),
+    ] {
+        let clash = app.clone().oneshot(api_request("/auth/register", body.clone(), None)).await.unwrap();
+        assert_eq!(clash.status(), StatusCode::BAD_REQUEST, "{body} was not refused");
+    }
+    // The same invite must still admit a non-conflicting name.
+    let retry = app
+        .clone()
+        .oneshot(api_request(
+            "/auth/register",
+            serde_json::json!({"username":"carol","password":"password123","inviteToken":second}),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(retry.status(), StatusCode::OK, "the refused registrations burned the invite");
+    drop(state);
+}
+
+#[tokio::test]
+async fn new_names_refuse_every_invisible_format_character() {
+    let (_tmp, state, app) = identity_server().await;
+    assert_eq!(app.clone().oneshot(register_request("ronin")).await.unwrap().status(), StatusCode::OK);
+    let before = account_names(&state).await;
+    let refused = [
+        "ronin\u{206A}", "ronin\u{206F}", "ronin\u{E0020}", "ronin\u{E0001}",
+        "ronin\u{FE0F}", "ronin\u{E0100}", "ronin\u{180B}", "ronin\u{FFA0}",
+        "ronin\u{1BCA0}", "ron\u{2028}in",
+    ];
+    let mut octet = 0u8;
+    for name in refused {
+        for path in ["/auth/register", "/auth/guest"] {
+            octet += 1;
+            let response = app
+                .clone()
+                .oneshot(request_from(
+                    path,
+                    serde_json::json!({"username":name,"password":"password123"}),
+                    None,
+                    octet,
+                ))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{path} accepted {name:?}");
+        }
+    }
+    assert_eq!(account_names(&state).await, before, "an invisible-character name created an account");
+}
+
+#[tokio::test]
+async fn login_accepts_the_same_padded_name_registration_trimmed() {
+    let (_tmp, _state, app) = identity_server().await;
+    let registered = app
+        .clone()
+        .oneshot(request_from(
+            "/auth/register",
+            serde_json::json!({"username":"alice ","password":"password123"}),
+            None,
+            1,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(registered.status(), StatusCode::OK);
+    assert_eq!(json_response(registered).await["user"]["username"], "alice");
+
+    for (octet, typed) in [(2u8, "alice "), (3, "alice"), (4, "  ALICE ")] {
+        let login = app
+            .clone()
+            .oneshot(request_from(
+                "/auth/login",
+                serde_json::json!({"username": typed, "password":"password123"}),
+                None,
+                octet,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(login.status(), StatusCode::OK, "login as {typed:?} refused");
+    }
+    let wrong = app
+        .clone()
+        .oneshot(request_from(
+            "/auth/login",
+            serde_json::json!({"username":"alice ","password":"wrong-password"}),
+            None,
+            5,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
+}

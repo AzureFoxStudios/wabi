@@ -327,6 +327,23 @@ async fn handle_register(
     if existing.is_some() {
         return Err(AppError::BadRequest("Username already taken".into()));
     }
+    // Same rule as the WabiDB identity preflight, checked before an invite is
+    // redeemed so a predictable name clash cannot burn the grant. The
+    // preflight stays the authoritative check against concurrent admission.
+    let taken = |name: &str| {
+        let name = name.to_lowercase();
+        move |user: &wabidb::domain::User| {
+            user.username.to_lowercase() == name
+                || user.handle.as_ref().is_some_and(|other| other.to_lowercase() == name)
+        }
+    };
+    let accounts = state.wdb.list_users().await?;
+    if accounts.iter().any(taken(&username)) {
+        return Err(AppError::BadRequest("Username already taken".into()));
+    }
+    if accounts.iter().any(taken(&handle)) {
+        return Err(AppError::BadRequest("Handle already taken".into()));
+    }
 
     // Redeem once before durable account creation. A failure can burn this
     // grant; retrying admission must never reuse it after a crash.
@@ -435,11 +452,23 @@ async fn handle_login(
         // during password verification must not turn the old password proof
         // into a new session beyond that reset's cutoff.
         let revocations = state.revocations.read().await;
-        let user = state
+        // Exact name first so accounts stored with outer whitespace before
+        // admission trimmed names still sign in; then the trimmed name, the
+        // same rule registration applies.
+        let mut user = state
             .wdb
             .get_user_by_username(&req.username)
             .await
-            .map_err(|e| AppError::Internal(format!("wdb get_user_by_username: {e}")))?
+            .map_err(|e| AppError::Internal(format!("wdb get_user_by_username: {e}")))?;
+        let trimmed = req.username.trim();
+        if user.is_none() && trimmed != req.username {
+            user = state
+                .wdb
+                .get_user_by_username(trimmed)
+                .await
+                .map_err(|e| AppError::Internal(format!("wdb get_user_by_username: {e}")))?;
+        }
+        let user = user
             .ok_or_else(|| AppError::Unauthorized("Invalid username or password".into()))?;
         let watermark = revocations.account_watermark(user.user_id as i64);
         (user, watermark)
