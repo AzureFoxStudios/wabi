@@ -4627,3 +4627,180 @@ async fn guest_session_of_an_admin_account_cannot_change_voice_policy() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_ne!(body["voiceSettings"], before["voiceSettings"], "{body}");
 }
+
+#[tokio::test]
+async fn ordinary_member_cannot_pin_a_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, _, owner) = users(&state).await;
+    let room = channel(&state, member, ChannelKind::Text).await;
+    state.wdb.add_channel_member(&room, owner, MemberRole::Member).await.unwrap();
+    let by_owner = state.wdb.send_message(&room, owner, "owner", false, &[]).await.unwrap();
+    let by_member = state.wdb.send_message(&room, member, "member", false, &[]).await.unwrap();
+    state.session_messages.write().await.insert(room.clone(), vec![
+        json!({"id": by_owner, "userId": format!("user-{owner}")}),
+        json!({"id": by_member, "userId": format!("user-{member}")}),
+    ]);
+    let app = create_api_router(state.clone())
+        .with_state(state.clone())
+        .layer(wabi_server::socketio::create_socket_layer(state.clone()));
+    let mut actor = SocketClient::connect(&app, &jwt(&state, member)).await;
+    actor.emit("join-channel", json!(room)).await;
+    actor.event("channel-messages").await;
+    let pinned = |id: String| {
+        let state = state.clone();
+        let room = room.clone();
+        async move {
+            state.session_messages.read().await[&room].iter()
+                .find(|m| m["id"] == json!(id)).unwrap()["isPinned"].as_bool().unwrap_or(false)
+        }
+    };
+    // Not another account's message, and not the member's own either.
+    for message in [&by_owner, &by_member] {
+        actor.emit("toggle-pin-message", json!({"channelId": room, "messageId": message})).await;
+        let (name, error) = first_of(&mut actor, &["pin-error", "message-pinned"]).await;
+        assert_eq!(name, "pin-error", "a member pinned {message}: {error}");
+        assert_eq!(error["messageId"], json!(message));
+        assert_eq!(error["error"], "Only the server owner or an admin can pin messages");
+        assert!(!pinned(message.clone()).await, "{message} was pinned");
+    }
+
+    let owner_client = SocketClient::connect(&app, &jwt(&state, owner)).await;
+    owner_client.emit("toggle-pin-message", json!({"channelId": room, "messageId": by_member})).await;
+    // The first pin the room hears is the owner's, and it pins rather than
+    // undoing an earlier refused toggle.
+    let (name, event) = first_of(&mut actor, &["pin-error", "message-pinned"]).await;
+    assert_eq!(name, "message-pinned", "{event}");
+    assert_eq!(event["messageId"], json!(by_member));
+    assert_eq!(event["isPinned"], true);
+    assert!(pinned(by_member.clone()).await);
+    assert!(!pinned(by_owner.clone()).await);
+}
+
+// The server owner holds no rank inside a group it is not in.
+#[tokio::test]
+async fn outsider_leave_group_with_a_valid_revision_is_unavailable() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, participant, owner) = users(&state).await;
+    let group = "group-outsider-leave";
+    let revision = state.wdb.create_group(group, "outsider leave", member, &[member, participant]).await.unwrap();
+    let app = create_api_router(state.clone())
+        .with_state(state.clone())
+        .layer(wabi_server::socketio::create_socket_layer(state.clone()));
+    let leave = || json!({"requestId": uuid::Uuid::new_v4().to_string(), "channelId": group,
+        "expectedRevision": revision.to_string()});
+    let mut stranger = SocketClient::connect(&app, &jwt(&state, owner)).await;
+    stranger.emit("leave-group", leave()).await;
+    let refused = stranger.event("group-operation-result").await;
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert_eq!(refused["code"], "UNAVAILABLE", "{refused}");
+    assert_eq!(state.wdb.list_channel_members(group).await.unwrap().len(), 2);
+
+    let mut leaver = SocketClient::connect(&app, &jwt(&state, participant)).await;
+    leaver.emit("leave-group", leave()).await;
+    let left = leaver.event("group-operation-result").await;
+    assert_eq!(left["ok"], true, "{left}");
+    let members = state.wdb.list_channel_members(group).await.unwrap();
+    assert_eq!(members.len(), 1);
+    assert_eq!(members[0].user_id, member);
+}
+
+#[tokio::test]
+async fn outsider_cannot_load_group_history_even_as_server_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, participant, owner) = users(&state).await;
+    let group = "group-outsider-history";
+    state.wdb.create_group(group, "outsider history", member, &[member, participant]).await.unwrap();
+    let message = state.wdb.send_message(group, member, "group canary", false, &[]).await.unwrap();
+    let app = create_api_router(state.clone())
+        .with_state(state.clone())
+        .layer(wabi_server::socketio::create_socket_layer(state.clone()));
+    let mut stranger = SocketClient::connect(&app, &jwt(&state, owner)).await;
+    stranger.emit("load-history", json!({"channelId": group, "limit": 10})).await;
+    let (name, error) = first_of(&mut stranger, &["history-error", "history-loaded"]).await;
+    assert_eq!(name, "history-error", "the server owner read a group it is not in: {error}");
+    assert_eq!(error["error"], "access denied");
+    assert_eq!(error["channelId"], group);
+
+    let mut reader = SocketClient::connect(&app, &jwt(&state, member)).await;
+    reader.emit("load-history", json!({"channelId": group, "limit": 10})).await;
+    let (name, loaded) = first_of(&mut reader, &["history-error", "history-loaded"]).await;
+    assert_eq!(name, "history-loaded", "{loaded}");
+    assert!(loaded["messages"].as_array().unwrap().iter().any(|m| m["id"] == json!(message)), "{loaded}");
+}
+
+#[tokio::test]
+async fn outsider_typing_is_refused_and_never_broadcast() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, participant, owner) = users(&state).await;
+    let group = "group-outsider-typing";
+    state.wdb.create_group(group, "outsider typing", member, &[member, participant]).await.unwrap();
+    let app = create_api_router(state.clone())
+        .with_state(state.clone())
+        .layer(wabi_server::socketio::create_socket_layer(state.clone()));
+    let mut observer = SocketClient::connect(&app, &jwt(&state, participant)).await;
+    observer.emit("join-channel", json!(group)).await;
+    observer.event("channel-messages").await;
+    let mut stranger = SocketClient::connect(&app, &jwt(&state, owner)).await;
+    stranger.emit("typing", json!({"channelId": group})).await;
+    let (name, error) = first_of(&mut stranger, &["typing-error", "typing"]).await;
+    assert_eq!(name, "typing-error", "{error}");
+    assert_eq!(error["error"], "Channel access denied");
+
+    let typist = SocketClient::connect(&app, &jwt(&state, member)).await;
+    typist.emit("typing", json!({"channelId": group})).await;
+    // The refused request came first, so the first typing the group sees
+    // must be the member's.
+    let seen = observer.event("typing").await;
+    assert_eq!(seen["channelId"], group);
+    assert_eq!(seen["usernames"], json!([format!("user-{member}")]), "{seen}");
+}
+
+#[tokio::test]
+async fn guest_cannot_open_a_dm() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, outsider, _) = users(&state).await;
+    let guest = state.wdb.create_user("guest", None, "").await.unwrap();
+    let now = chrono::Utc::now().timestamp();
+    let guest_token = jsonwebtoken::encode(
+        &jsonwebtoken::Header::default(),
+        &JwtClaims {
+            sub: guest.to_string(),
+            username: "guest".into(),
+            is_guest: true,
+            exp: now + 3600,
+            iat: now,
+            jti: uuid::Uuid::new_v4().to_string(),
+            stepup: false,
+            token_type: "access".into(),
+        },
+        &jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes()),
+    )
+    .unwrap();
+    let app = create_api_router(state.clone())
+        .with_state(state.clone())
+        .layer(wabi_server::socketio::create_socket_layer(state.clone()));
+    let mut visitor = SocketClient::connect(&app, &guest_token).await;
+    visitor.emit("create-dm", json!({"targetUserId": format!("user-{member}")})).await;
+    let (name, error) = first_of(&mut visitor, &["dm-error", "dm-created"]).await;
+    assert_eq!(name, "dm-error", "a guest opened a DM: {error}");
+    assert_eq!(error["error"], "Guests cannot create DMs");
+    let guest_dm = format!("user-{guest}");
+    assert!(
+        state.wdb.list_channels(None).await.unwrap().iter()
+            .all(|c| !(c.channel_id.starts_with("dm-") && c.channel_id.contains(&guest_dm))),
+        "a guest DM channel exists"
+    );
+
+    let mut registered = SocketClient::connect(&app, &jwt(&state, outsider)).await;
+    registered.emit("create-dm", json!({"targetUserId": format!("user-{member}")})).await;
+    let (name, created) = first_of(&mut registered, &["dm-error", "dm-created"]).await;
+    assert_eq!(name, "dm-created", "{created}");
+    let dm = created["channelId"].as_str().unwrap();
+    assert_eq!(dm, format!("dm-user-{}-user-{}", member.min(outsider), member.max(outsider)));
+    assert!(state.wdb.get_channel(dm).await.unwrap().is_some());
+}
