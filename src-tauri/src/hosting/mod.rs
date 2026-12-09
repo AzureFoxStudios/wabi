@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use std::{
     fs,
     net::SocketAddr,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Command,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -85,6 +85,10 @@ pub(crate) fn host_cors_origins(development: bool) -> String {
     } else {
         packaged.to_string()
     }
+}
+/// The only CORS origin list a desktop-hosted Authority is started with.
+pub(crate) fn authority_cors_origins() -> String {
+    host_cors_origins(cfg!(debug_assertions))
 }
 fn root(app: &tauri::AppHandle) -> Result<PathBuf> {
     let root = app
@@ -203,6 +207,46 @@ async fn stop(host: &mut Host) -> Result<bool> {
     }
     Ok(host.clean)
 }
+/// The Authority child process before any opt-in extras: a cleared
+/// environment and the fixed settings every desktop-hosted Authority receives.
+fn authority_command(
+    executable: &Path,
+    root: &Path,
+    port: u16,
+    lan: bool,
+    bootstrap_token: &str,
+) -> Command {
+    let mut command = Command::new(executable);
+    command.env_clear();
+    // OS runtime variables only. Never inherit WABI_ADMIN_USER_IDS, root keys,
+    // maintenance modes, helper settings, uploads paths or deployment secrets.
+    for key in [
+        "SystemRoot",
+        "WINDIR",
+        "TEMP",
+        "TMP",
+        "HOME",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "LANG",
+        "LC_ALL",
+    ] {
+        if let Some(value) = std::env::var_os(key) {
+            command.env(key, value);
+        }
+    }
+    command.args(["--host", if lan { "0.0.0.0" } else { "127.0.0.1" }, "--port", &port.to_string(), "--data-dir"])
+        .arg(root.join("data"))
+        .args(["--print-bound-address", "--shutdown-on-stdin-close", "--desktop-managed"])
+        .current_dir(root)
+        .env("WABI_SERVER_ROLE", "authority").env("WABI_MESH_ENABLED", "false")
+        .env("WABI_DESKTOP_BOOTSTRAP_TOKEN", bootstrap_token)
+        .env("WABI_LOG_DIR", root.join("logs"))
+        .env("WABI_UPLOADS_DIR", root.join("data/uploads"))
+        .env("WABI_CORS_ORIGINS", authority_cors_origins());
+    command
+}
 async fn start_inner(app: &tauri::AppHandle, host: &mut Host, lan: bool) -> Result<()> {
     check_exit(host)?;
     if host.child.is_some() {
@@ -238,35 +282,7 @@ async fn start_inner(app: &tauri::AppHandle, host: &mut Host, lan: bool) -> Resu
         }
         Err(error) => return Err(error.to_string()),
     }
-    let mut command = Command::new(&executable);
-    command.env_clear();
-    // OS runtime variables only. Never inherit WABI_ADMIN_USER_IDS, root keys,
-    // maintenance modes, helper settings, uploads paths or deployment secrets.
-    for key in [
-        "SystemRoot",
-        "WINDIR",
-        "TEMP",
-        "TMP",
-        "HOME",
-        "USERPROFILE",
-        "APPDATA",
-        "LOCALAPPDATA",
-        "LANG",
-        "LC_ALL",
-    ] {
-        if let Some(value) = std::env::var_os(key) {
-            command.env(key, value);
-        }
-    }
-    command.args(["--host", if lan { "0.0.0.0" } else { "127.0.0.1" }, "--port", &port.to_string(), "--data-dir"])
-        .arg(root.join("data"))
-        .args(["--print-bound-address", "--shutdown-on-stdin-close", "--desktop-managed"])
-        .current_dir(&root)
-        .env("WABI_SERVER_ROLE", "authority").env("WABI_MESH_ENABLED", "false")
-        .env("WABI_DESKTOP_BOOTSTRAP_TOKEN", &bootstrap_token)
-        .env("WABI_LOG_DIR", root.join("logs"))
-        .env("WABI_UPLOADS_DIR", root.join("data/uploads"))
-        .env("WABI_CORS_ORIGINS", host_cors_origins(cfg!(debug_assertions)));
+    let mut command = authority_command(&executable, &root, port, lan, &bootstrap_token);
     // The field pilot is a deliberate local opt-in. Forward only its exact
     // enabled value; keep the desktop Authority's general env isolation.
     if std::env::var("WABI_FIELD_PILOT").as_deref() == Ok("1") {
@@ -716,7 +732,8 @@ pub async fn shutdown(app: tauri::AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::{host_cors_origins, local_main_origin};
+    use super::{authority_command, authority_cors_origins, host_cors_origins, local_main_origin};
+    use std::{ffi::OsStr, path::Path};
 
     #[test]
     fn native_controls_require_the_local_main_origin() {
@@ -756,5 +773,34 @@ mod tests {
         assert!(host_cors_origins(true)
             .split(',')
             .any(|origin| origin == "http://localhost:5173"));
+    }
+
+    #[test]
+    fn authority_receives_build_appropriate_cors_origins() {
+        // Read the value off the Command start_inner spawns, not the helper.
+        let command = authority_command(
+            Path::new("wabi-server"),
+            Path::new("hosting-root"),
+            0,
+            false,
+            "token",
+        );
+        let sent = command
+            .get_envs()
+            .find(|(key, _)| *key == OsStr::new("WABI_CORS_ORIGINS"))
+            .and_then(|(_, value)| value)
+            .and_then(OsStr::to_str)
+            .expect("WABI_CORS_ORIGINS is set")
+            .to_string();
+        assert_eq!(sent, authority_cors_origins());
+        let origins: Vec<&str> = sent.split(',').collect();
+        assert!(origins.contains(&"tauri://localhost"), "{sent}");
+        if cfg!(debug_assertions) {
+            assert!(origins.contains(&"http://localhost:5173"), "{sent}");
+        } else {
+            // Release (cargo test --release): the dev origin must be absent.
+            assert!(!sent.contains("localhost:5173"), "{sent}");
+            assert_eq!(sent, host_cors_origins(false));
+        }
     }
 }
