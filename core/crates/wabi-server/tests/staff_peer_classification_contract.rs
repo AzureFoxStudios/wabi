@@ -1,0 +1,422 @@
+//! Every call of a staff-rank helper in `src/` is classified here, by file,
+//! enclosing fn and token. The strict `outranks` is the rank rule; the
+//! peer-aware `outranks_or_peer` (the owner's "Admins can act on other
+//! admins" switch) may be reached only from a fn listed as Peer, and such a fn
+//! names its `PeerAction::` in its own text. A new or moved rank call that is
+//! not in the table fails this test, so a forgotten site stays visible; it
+//! should be listed as Strict unless the owner approved it for the switch.
+//!
+//! Classification is per enclosing fn: every row of a Peer fn is Peer, even a
+//! strict `.outranks(` kept next to the peer call. Hand-written comparisons
+//! through `has_role` / `get_user_role` / `is_admin` are not detected here;
+//! the switch-ON behaviour tests in `staff_peer_actions_contract.rs` cover
+//! those.
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[allow(dead_code)]
+enum Class {
+    /// Uses the strict rank rule; must not mention `PeerAction::`.
+    Strict,
+    /// Reaches the peer-aware form for this `PeerAction` variant.
+    Peer(&'static str),
+    /// A rank helper built on the others.
+    Wrapper,
+    /// The definition line of a wrapper helper.
+    Def,
+}
+use Class::*;
+
+const TOKENS: &[&str] = &[
+    ".outranks(",
+    ".outranks_with_owner(",
+    ".outranks_or_peer(",
+    ".staff_rank(",
+    ".staff_rank_with_owner(",
+    "voice_moderator_outranks(",
+    "voice_relocation_allowed(",
+    "can_moderate(",
+    "require_author_or_moderator(",
+    "lore_rank_refuses(",
+    "may_act_on(",
+    "may_lift_block(",
+    "may_change_keys(",
+    "require_bypass_rank(",
+];
+
+/// (file relative to src, enclosing fn, token, class). One row per call.
+const TABLE: &[(&str, &str, &str, Class)] = &[
+    ("api/admin.rs", "clear_payment_block", "may_lift_block(", Strict),
+    ("api/admin.rs", "create_payment_block", "may_act_on(", Strict),
+    ("api/admin.rs", "reset_user_password", ".outranks(", Strict),
+    ("api/admin.rs", "revoke_upload", ".outranks(", Strict),
+    ("api/admin.rs", "revoke_user", ".outranks(", Strict),
+    ("api/albums.rs", "delete_album", "require_author_or_moderator(", Strict),
+    ("api/albums.rs", "delete_item", "require_author_or_moderator(", Strict),
+    ("api/boosters.rs", "policy", ".outranks(", Strict),
+    ("api/boosters.rs", "stop", ".outranks(", Strict),
+    ("api/forum.rs", "can_moderate", ".outranks(", Strict),
+    ("api/forum.rs", "can_moderate", "can_moderate(", Def),
+    ("api/forum.rs", "delete_post", "can_moderate(", Strict),
+    ("api/forum.rs", "mark_solution", "can_moderate(", Strict),
+    ("api/forum.rs", "update_post", "can_moderate(", Strict),
+    ("api/gallery.rs", "delete_feedback", "require_author_or_moderator(", Strict),
+    ("api/gallery.rs", "delete_work", "require_author_or_moderator(", Strict),
+    ("api/gallery.rs", "edit_work", "require_author_or_moderator(", Strict),
+    ("api/gallery.rs", "require_author_or_moderator", ".outranks(", Strict),
+    ("api/gallery.rs", "require_author_or_moderator", "require_author_or_moderator(", Def),
+    ("api/incidents.rs", "resolve_incident", "require_author_or_moderator(", Strict),
+    ("api/incidents.rs", "update_incident", "require_author_or_moderator(", Strict),
+    ("api/lore.rs", "create_repo", "lore_rank_refuses(", Strict),
+    ("api/lore.rs", "delete_repo", "lore_rank_refuses(", Strict),
+    ("api/lore.rs", "import_repo", "lore_rank_refuses(", Strict),
+    ("api/lore.rs", "link_repo", "lore_rank_refuses(", Strict),
+    ("api/lore.rs", "lore_rank_refuses", ".outranks(", Strict),
+    ("api/lore.rs", "lore_rank_refuses", ".staff_rank(", Strict),
+    ("api/lore.rs", "lore_rank_refuses", "lore_rank_refuses(", Def),
+    ("api/lore.rs", "revoke_connect_token", "lore_rank_refuses(", Strict),
+    ("api/payments/access.rs", "may_act_on", ".outranks_with_owner(", Strict),
+    ("api/payments/access.rs", "may_act_on", "may_act_on(", Def),
+    ("api/payments/access.rs", "may_lift_block", "may_act_on(", Strict),
+    ("api/payments/access.rs", "may_lift_block", "may_lift_block(", Def),
+    ("api/payments/handlers.rs", "clear_user_block", "may_lift_block(", Strict),
+    ("api/payments/handlers.rs", "create_user_block", "may_act_on(", Strict),
+    ("api/payments/intents.rs", "confirm_intent", "may_act_on(", Strict),
+    ("api/payments/intents.rs", "reject_intent", "may_act_on(", Strict),
+    ("api/project_runs.rs", "control", ".outranks(", Strict),
+    ("api/project_runs.rs", "step", "require_bypass_rank(", Strict),
+    ("api/server_center.rs", "add_staff_comment", ".outranks(", Strict),
+    ("api/server_center.rs", "apply_report_action", ".outranks(", Strict),
+    ("api/server_center.rs", "commit_member_roles", ".outranks(", Strict),
+    ("api/server_center.rs", "put_community_roles", ".outranks(", Strict),
+    ("api/server_center.rs", "put_community_roles", ".outranks(", Strict),
+    ("api/server_center.rs", "put_member_roles", ".outranks(", Strict),
+    ("api/server_center.rs", "put_reaction_roles", ".outranks(", Strict),
+    ("api/server_center.rs", "update_report_status", ".outranks(", Strict),
+    ("api/service_access.rs", "admin_save", ".outranks(", Strict),
+    ("api/service_access.rs", "admin_save", ".outranks(", Strict),
+    ("api/tailcat.rs", "may_change_keys", ".outranks(", Strict),
+    ("api/tailcat.rs", "may_change_keys", "may_change_keys(", Def),
+    ("api/tailcat.rs", "revoke_key", "may_change_keys(", Strict),
+    ("api/tailcat.rs", "set_key_access", "may_change_keys(", Strict),
+    ("api/wiki.rs", "delete_page", "require_bypass_rank(", Strict),
+    ("api/wiki.rs", "require_bypass_rank", ".outranks(", Strict),
+    ("api/wiki.rs", "require_bypass_rank", "require_bypass_rank(", Def),
+    ("api/wiki.rs", "update_page", "require_bypass_rank(", Strict),
+    ("api/workspace_present.rs", "control", ".outranks(", Strict),
+    ("api/workspace_present.rs", "control", ".outranks(", Strict),
+    ("socketio/badges_ops.rs", "handle_assign_badge", ".outranks(", Strict),
+    ("socketio/badges_ops.rs", "handle_remove_badge", ".outranks(", Strict),
+    ("socketio/breakout_ops.rs", "on_close_breakout_rooms", ".outranks(", Strict),
+    ("socketio/breakout_ops.rs", "on_create_breakout_rooms", "voice_relocation_allowed(", Strict),
+    ("socketio/breakout_ops.rs", "on_move_user_to_breakout", "voice_relocation_allowed(", Strict),
+    ("socketio/breakout_ops.rs", "on_move_user_to_voice_channel", "voice_relocation_allowed(", Strict),
+    ("socketio/breakout_ops.rs", "voice_relocation_allowed", "voice_moderator_outranks(", Strict),
+    ("socketio/breakout_ops.rs", "voice_relocation_allowed", "voice_relocation_allowed(", Def),
+    ("socketio/group_members_messages.rs", "on_edit_message", ".outranks(", Strict),
+    ("socketio/group_members_messages.rs", "on_toggle_pin", ".outranks(", Strict),
+    ("socketio/messages.rs", "on_delete_message", ".outranks(", Strict),
+    ("socketio/voice_channels.rs", "on_voice_channel_kick", "voice_moderator_outranks(", Strict),
+    ("socketio/voice_moderation.rs", "on_voice_deafen", "voice_moderator_outranks(", Strict),
+    ("socketio/voice_moderation.rs", "on_voice_mute", "voice_moderator_outranks(", Strict),
+    ("socketio/voice_moderation.rs", "on_voice_undeafen", ".outranks(", Strict),
+    ("socketio/voice_moderation.rs", "on_voice_unmute", ".outranks(", Strict),
+    ("socketio/voice_moderation.rs", "voice_moderator_outranks", ".outranks(", Strict),
+    ("socketio/voice_moderation.rs", "voice_moderator_outranks", "voice_moderator_outranks(", Def),
+    ("socketio/wiring_handlers.rs", "handle_admin_ban_user", ".outranks(", Strict),
+    ("socketio/wiring_handlers.rs", "handle_admin_unban_user", ".outranks(", Strict),
+    ("socketio/wiring_handlers.rs", "handle_assign_role", ".outranks(", Strict),
+    ("socketio/wiring_handlers.rs", "handle_assign_role", ".staff_rank(", Strict),
+    ("socketio/wiring_handlers.rs", "handle_delete_emoji", ".outranks(", Strict),
+    ("socketio/wiring_handlers.rs", "handle_remove_role", ".outranks(", Strict),
+    ("state.rs", "outranks", ".outranks_with_owner(", Wrapper),
+    ("state.rs", "outranks_or_peer", ".outranks_with_owner(", Wrapper),
+    ("state.rs", "outranks_or_peer", ".staff_rank_with_owner(", Wrapper),
+    ("state.rs", "outranks_or_peer", ".staff_rank_with_owner(", Wrapper),
+    ("state.rs", "outranks_with_owner", ".staff_rank_with_owner(", Wrapper),
+    ("state.rs", "outranks_with_owner", ".staff_rank_with_owner(", Wrapper),
+    ("state.rs", "staff_rank", ".staff_rank_with_owner(", Wrapper),
+];
+
+/// Wrappers that take an explicit `peer: Option<PeerAction>` argument. Later
+/// tasks add a name here when they give the wrapper that parameter.
+const PEER_WRAPPERS: &[&str] = &[];
+
+/// The rank primitives in state.rs, which take no `peer` argument.
+const STATE_PRIMITIVES: &[&str] = &["outranks", "outranks_with_owner", "staff_rank", "outranks_or_peer"];
+
+struct Source {
+    rel: String,
+    lines: Vec<String>,
+}
+
+fn sources() -> Vec<Source> {
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                out.push(path);
+            }
+        }
+    }
+    let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src"));
+    let mut paths = Vec::new();
+    walk(root, &mut paths);
+    paths.sort();
+    assert!(paths.len() > 50, "walked {} files under {}", paths.len(), root.display());
+    paths
+        .into_iter()
+        .map(|path| Source {
+            rel: path.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/"),
+            lines: std::fs::read_to_string(&path).unwrap().lines().map(str::to_owned).collect(),
+        })
+        .collect()
+}
+
+fn is_comment(line: &str) -> bool {
+    line.trim_start().starts_with("//")
+}
+
+/// The name of a fn declared on this line: `fn <ident>(` or `fn <ident><`.
+fn fn_name(line: &str) -> Option<String> {
+    if is_comment(line) {
+        return None;
+    }
+    let bytes = line.as_bytes();
+    let mut from = 0;
+    while let Some(at) = line[from..].find("fn ") {
+        let start = from + at;
+        from = start + 3;
+        if start > 0 && (bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'_') {
+            continue;
+        }
+        let rest = &line[start + 3..];
+        let ident: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
+        if ident.is_empty() || ident.starts_with(|c: char| c.is_ascii_digit()) {
+            continue;
+        }
+        if matches!(rest[ident.len()..].chars().next(), Some('(') | Some('<')) {
+            return Some(ident);
+        }
+    }
+    None
+}
+
+/// Every fn in a file: (name, its code lines from the fn line up to the next
+/// fn line, comment lines dropped).
+fn fns(source: &Source) -> Vec<(String, Vec<String>)> {
+    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    for line in &source.lines {
+        if let Some(name) = fn_name(line) {
+            out.push((name, Vec::new()));
+        }
+        if is_comment(line) {
+            continue;
+        }
+        if let Some((_, body)) = out.last_mut() {
+            body.push(line.clone());
+        }
+    }
+    out
+}
+
+fn body_of<'a>(sources: &'a [Source], rel: &str, name: &str) -> Vec<String> {
+    let source = sources.iter().find(|s| s.rel == rel).unwrap_or_else(|| panic!("{rel} exists"));
+    let found: Vec<_> = fns(source).into_iter().filter(|(n, _)| n == name).collect();
+    assert_eq!(found.len(), 1, "exactly one fn {name} in {rel}");
+    found.into_iter().next().unwrap().1
+}
+
+/// (file, enclosing fn, token, is the definition line) for every call.
+fn recorded(sources: &[Source]) -> Vec<(String, String, &'static str, bool)> {
+    let mut out = Vec::new();
+    for source in sources {
+        let mut current = String::from("<file>");
+        for line in &source.lines {
+            if is_comment(line) {
+                continue;
+            }
+            if let Some(name) = fn_name(line) {
+                current = name;
+            }
+            for token in TOKENS {
+                let name = token.trim_start_matches('.').trim_end_matches('(');
+                let is_def = line.contains(&format!("fn {name}("));
+                for _ in line.matches(token) {
+                    out.push((source.rel.clone(), current.clone(), *token, is_def));
+                }
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn every_rank_helper_call_is_classified() {
+    let sources = sources();
+    let mut seen: BTreeMap<(String, String, &str, bool), i64> = BTreeMap::new();
+    for row in recorded(&sources) {
+        *seen.entry(row).or_default() += 1;
+    }
+    let mut listed: BTreeMap<(String, String, &str, bool), i64> = BTreeMap::new();
+    for (rel, name, token, class) in TABLE {
+        *listed.entry((rel.to_string(), name.to_string(), *token, *class == Def)).or_default() += 1;
+    }
+    let mut problems = Vec::new();
+    for (key, count) in &seen {
+        let want = listed.get(key).copied().unwrap_or(0);
+        if *count > want {
+            problems.push(format!("unclassified ({} more): {key:?}", count - want));
+        }
+    }
+    for (key, count) in &listed {
+        let have = seen.get(key).copied().unwrap_or(0);
+        if *count > have {
+            problems.push(format!("table row with no matching call ({} more): {key:?}", count - have));
+        }
+    }
+    assert!(problems.is_empty(), "rank-helper classification is out of date:\n{}", problems.join("\n"));
+
+    // Per enclosing fn, every non-definition row carries one class.
+    let mut per_fn: BTreeMap<(&str, &str), Class> = BTreeMap::new();
+    for (rel, name, token, class) in TABLE {
+        if *class == Def {
+            continue;
+        }
+        if let Some(previous) = per_fn.insert((*rel, *name), *class) {
+            assert_eq!(previous, *class, "{rel} {name} {token}: one class per fn");
+        }
+    }
+
+    // (i) A Peer fn names its PeerAction; a Strict fn names none.
+    for ((rel, name), class) in &per_fn {
+        let text = body_of(&sources, rel, name).join("\n");
+        match class {
+            Peer(variant) => assert!(
+                text.contains(&format!("PeerAction::{variant}")),
+                "{rel} {name} is Peer({variant}) but does not mention PeerAction::{variant}"
+            ),
+            Strict => assert!(!text.contains("PeerAction::"), "{rel} {name} is Strict but mentions PeerAction::"),
+            Wrapper => {
+                // (v) Wrappers outside the state.rs primitives take an explicit peer argument.
+                if !(*rel == "state.rs" && STATE_PRIMITIVES.contains(name)) {
+                    assert!(PEER_WRAPPERS.contains(name), "{rel} {name} is a Wrapper but not in PEER_WRAPPERS");
+                }
+            }
+            Def => unreachable!(),
+        }
+    }
+}
+
+#[test]
+fn the_switch_reader_is_called_only_from_the_peer_form_and_startup() {
+    // (ii)
+    let sources = sources();
+    let mut found = Vec::new();
+    for source in &sources {
+        let mut current = String::from("<file>");
+        for line in &source.lines {
+            if is_comment(line) {
+                continue;
+            }
+            if let Some(name) = fn_name(line) {
+                current = name;
+            }
+            for _ in line.matches("admin_peer_actions_granted(") {
+                found.push((source.rel.clone(), current.clone(), line.contains("fn admin_peer_actions_granted(")));
+            }
+        }
+    }
+    found.sort();
+    let mut expected = vec![
+        ("startup.rs".to_string(), "run_with_modules".to_string(), false),
+        ("state.rs".to_string(), "admin_peer_actions_granted".to_string(), true),
+        ("state.rs".to_string(), "outranks_or_peer".to_string(), false),
+    ];
+    expected.sort();
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn the_peer_form_never_runs_in_the_payments_admission() {
+    // (iii)
+    let sources = sources();
+    for source in &sources {
+        if source.rel.starts_with("api/payments/") {
+            assert!(
+                !source.lines.iter().any(|line| line.contains("outranks_or_peer")),
+                "{} mentions outranks_or_peer",
+                source.rel
+            );
+        }
+        for (name, body) in fns(source) {
+            let text = body.join("\n");
+            if text.contains("may_act_on(") || text.contains("may_lift_block(") {
+                assert!(!text.contains("outranks_or_peer"), "{} {name} runs the payments admission", source.rel);
+            }
+        }
+    }
+}
+
+#[test]
+fn the_strict_rank_primitives_never_read_the_switch() {
+    // (iv)
+    let sources = sources();
+    for name in ["staff_rank", "staff_rank_with_owner", "outranks_with_owner", "outranks"] {
+        let text = body_of(&sources, "state.rs", name).join("\n");
+        assert!(!text.contains("admin_peer_actions_granted"), "{name} reads the switch");
+        assert!(!text.contains("staff_peer"), "{name} reads the switch");
+        assert!(!text.contains("outranks_or_peer"), "{name} reaches the peer form");
+    }
+}
+
+#[test]
+fn peer_wrappers_take_an_explicit_peer_argument() {
+    // (v)
+    let sources = sources();
+    for wrapper in PEER_WRAPPERS {
+        let mut signatures = Vec::new();
+        for source in &sources {
+            let mut lines = source.lines.iter();
+            while let Some(line) = lines.next() {
+                if fn_name(line).as_deref() != Some(*wrapper) {
+                    continue;
+                }
+                let mut signature = line.clone();
+                while !signature.contains('{') {
+                    match lines.next() {
+                        Some(next) => signature.push_str(next),
+                        None => break,
+                    }
+                }
+                signatures.push((source.rel.clone(), signature));
+            }
+        }
+        assert!(!signatures.is_empty(), "wrapper {wrapper} exists");
+        for (rel, signature) in signatures {
+            assert!(signature.contains("peer: Option<"), "{rel} {wrapper} has no `peer: Option<` argument");
+        }
+    }
+}
+
+#[test]
+fn only_the_owner_makes_an_admin_and_lifts_a_ban_on_one() {
+    let sources = sources();
+    // (vi) The grant ceiling: a role at or above the caller's own rank is refused.
+    let assign = body_of(&sources, "socketio/wiring_handlers.rs", "handle_assign_role").join("\n");
+    assert!(
+        assign.contains("if role_rank >= state.app.staff_rank(caller_id).await.unwrap_or(0) {"),
+        "handle_assign_role lost its grant ceiling"
+    );
+    // (vii) Lifting a server ban on an admin is guarded inline as owner-only.
+    let unban = body_of(&sources, "socketio/wiring_handlers.rs", "handle_admin_unban_user").join("\n");
+    assert!(
+        unban.contains("!state.app.is_owner(caller_id).await && state.app.is_admin(target_user_id).await"),
+        "handle_admin_unban_user lost its inline owner guard"
+    );
+}

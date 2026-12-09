@@ -5,19 +5,23 @@
 //! as off. All accounts, tokens and files are fixtures.
 use axum::{
     body::{to_bytes, Body},
-    http::{Request, StatusCode},
+    http::{Method, Request, StatusCode},
     Router,
 };
 use serde_json::{json, Value};
-use std::{path::Path, sync::Arc};
+use std::{path::Path, sync::Arc, time::Duration};
 use tower::ServiceExt;
 use wabi_server::{
     api::routes::create_api_router,
     auth_extractor::JwtClaims,
     config::{LoreAddonConfig, ServerConfig, ServerRole},
-    state::AppState,
+    state::{AppState, PeerAction},
+    upload_registry::UploadKind,
 };
-use wabidb::engine::wabi_store::WabiStore;
+use wabidb::{
+    domain::{ChannelKind, MemberRole},
+    engine::wabi_store::WabiStore,
+};
 
 const PATH: &str = "/admin/policies/staff_peer_actions";
 
@@ -325,4 +329,416 @@ async fn corrupt_file_save_is_503_and_unchanged() {
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(policy_bytes(tmp.path()).as_deref(), Some(&b"not-json"[..]));
     assert!(!state.admin_peer_actions_granted().await);
+}
+
+/// A server with `admin_user_ids` from the configuration file.
+async fn configured_server(path: &Path, admin_user_ids: Vec<i64>) -> Arc<AppState> {
+    Arc::new(
+        AppState::new(ServerConfig {
+            host: "127.0.0.1".into(),
+            port: 0,
+            data_dir: path.to_string_lossy().into_owned(),
+            uploads_dir: path.join("uploads").to_string_lossy().into_owned(),
+            jwt_secret: "staff-peer-actions-contract-only".into(),
+            turn_enabled: false,
+            turn_uri: None,
+            turn_secret: None,
+            node_id: "test".into(),
+            is_primary: true,
+            server_role: ServerRole::Authority,
+            authority_url: None,
+            admin_user_ids,
+            blacklist_file: path.join("blacklist").to_string_lossy().into_owned(),
+            max_body_size: None,
+            mesh_enabled: false,
+            mesh_peers: vec![],
+            lore: LoreAddonConfig::default(),
+        })
+        .await
+        .unwrap(),
+    )
+}
+
+/// Writes the switch straight into the policy file (the owner's route is
+/// covered above); `None` removes the file.
+fn set_switch(dir: &Path, body: Option<&str>) {
+    let path = dir.join("admin_policies.json");
+    match body {
+        Some(body) => std::fs::write(path, body).unwrap(),
+        None => {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+const SWITCH_ON: &str = r#"{"staff_peer_actions":{"adminsOnAdmins":true}}"#;
+const SWITCH_OFF_STATES: [Option<&str>; 3] = [
+    None,
+    Some("not-json"),
+    Some(r#"{"staff_peer_actions":{"adminsOnAdmins":false}}"#),
+];
+
+/// Overwrites an account's stored role row with bytes that do not decode
+/// (the rbac_roles key layout: workspace length, workspace, user id).
+fn corrupt_role_row(state: &AppState, uid: u64) {
+    let workspace = "default-workspace";
+    let mut key = (workspace.len() as u64).to_le_bytes().to_vec();
+    key.extend_from_slice(workspace.as_bytes());
+    key.extend_from_slice(&uid.to_le_bytes());
+    let projection = state.wdb.engine().projection_state();
+    assert!(projection.get("rbac_roles", &key).is_some(), "the key layout matches the stored row");
+    projection.insert("rbac_roles", key, b"not a role record".to_vec(), 0);
+}
+
+/// owner, stored admins A and B, moderators M and N, member U, an admin whose
+/// role row does not decode, and configured admin C.
+struct Matrix { owner: i64, a: i64, b: i64, m: i64, n: i64, u: i64, corrupt: i64, configured: i64 }
+
+/// The configured admin is the eighth account created in a fresh store.
+const MATRIX_CONFIGURED_ADMIN: i64 = 10;
+
+async fn matrix(state: &AppState) -> Matrix {
+    let mut ids = Vec::new();
+    for name in ["owner", "admin-a", "admin-b", "mod-m", "mod-n", "member-u", "corrupt", "configured-c"] {
+        ids.push(state.wdb.create_user(name, None, "registered-test-hash").await.unwrap());
+    }
+    assert_eq!(ids[7] as i64, MATRIX_CONFIGURED_ADMIN, "the configured admin id is predicted from creation order");
+    state.wdb.claim_owner(ids[0]).await.unwrap();
+    *state.owner_user_id.write().await = Some(ids[0] as i64);
+    for (id, role) in [(ids[1], "Admin"), (ids[2], "Admin"), (ids[3], "Moderator"), (ids[4], "Moderator"), (ids[6], "Admin")] {
+        state
+            .wdb
+            .ingest_event(
+                "rbac",
+                "assign_role",
+                &json!({"userId": id, "workspaceId": "default-workspace", "role": role, "assignedBy": ids[0]}),
+            )
+            .await
+            .unwrap();
+    }
+    corrupt_role_row(state, ids[6]);
+    let ids: Vec<i64> = ids.into_iter().map(|id| id as i64).collect();
+    assert_eq!(state.staff_rank(ids[7]).await, Some(2));
+    assert_eq!(state.staff_rank(ids[6]).await, None);
+    Matrix { owner: ids[0], a: ids[1], b: ids[2], m: ids[3], n: ids[4], u: ids[5], corrupt: ids[6], configured: ids[7] }
+}
+
+const ACTIONS: [PeerAction; 3] = [PeerAction::DemoteAdmin, PeerAction::VoiceModeration, PeerAction::CommunityContent];
+
+/// The peer-aware form: the strict answer first; past that only an admin on a
+/// different admin (neither the owner) while the switch is on.
+#[tokio::test]
+async fn outranks_or_peer_matrix() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let state = configured_server(tmp.path(), vec![MATRIX_CONFIGURED_ADMIN]).await;
+    let x = matrix(&state).await;
+
+    for off in SWITCH_OFF_STATES {
+        set_switch(tmp.path(), off);
+        for action in ACTIONS {
+            assert!(!state.outranks_or_peer(action, x.a, x.b).await, "{off:?} {action:?}: admin over admin");
+            assert!(!state.outranks_or_peer(action, x.configured, x.a).await, "{off:?}: configured over admin");
+            assert!(state.outranks_or_peer(action, x.a, x.m).await, "{off:?}: strict admin over moderator");
+            assert!(state.outranks_or_peer(action, x.owner, x.a).await, "{off:?}: strict owner over admin");
+        }
+    }
+
+    set_switch(tmp.path(), Some(SWITCH_ON));
+    for action in ACTIONS {
+        // The one thing the switch opens.
+        assert!(state.outranks_or_peer(action, x.a, x.b).await, "{action:?}: admin A over admin B");
+        assert!(state.outranks_or_peer(action, x.b, x.a).await, "{action:?}: admin B over admin A");
+        assert!(state.outranks_or_peer(action, x.configured, x.a).await, "{action:?}: configured over stored");
+        assert!(state.outranks_or_peer(action, x.a, x.configured).await, "{action:?}: stored over configured");
+        // Never oneself, never the owner.
+        assert!(!state.outranks_or_peer(action, x.a, x.a).await, "{action:?}: admin over itself");
+        assert!(!state.outranks_or_peer(action, x.a, x.owner).await, "{action:?}: admin over the owner");
+        assert!(!state.outranks_or_peer(action, x.owner, x.owner).await, "{action:?}: owner over itself");
+        assert!(state.outranks_or_peer(action, x.owner, x.a).await, "{action:?}: owner over admin (strict)");
+        // No other pair of ranks changes.
+        assert!(!state.outranks_or_peer(action, x.m, x.n).await, "{action:?}: moderator over moderator");
+        assert!(!state.outranks_or_peer(action, x.m, x.a).await, "{action:?}: moderator over admin");
+        assert!(!state.outranks_or_peer(action, x.u, x.m).await, "{action:?}: member over moderator");
+        assert!(!state.outranks_or_peer(action, x.m, x.owner).await, "{action:?}: moderator over owner");
+        assert!(state.outranks_or_peer(action, x.a, x.m).await, "{action:?}: admin over moderator (strict)");
+        assert!(state.outranks_or_peer(action, x.a, x.u).await, "{action:?}: admin over member (strict)");
+        // An unreadable role is an unknown rank: it fails closed for an admin
+        // and grants nothing as an actor; the owner's repair branch is kept.
+        assert!(!state.outranks_or_peer(action, x.a, x.corrupt).await, "{action:?}: admin over corrupt row");
+        assert!(!state.outranks_or_peer(action, x.corrupt, x.a).await, "{action:?}: corrupt row over admin");
+        assert!(state.outranks_or_peer(action, x.owner, x.corrupt).await, "{action:?}: owner repairs corrupt row");
+    }
+}
+
+/// The strict helpers ignore the switch.
+#[tokio::test]
+async fn outranks_is_unchanged_with_switch_on() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let state = configured_server(tmp.path(), vec![MATRIX_CONFIGURED_ADMIN]).await;
+    let x = matrix(&state).await;
+    set_switch(tmp.path(), Some(SWITCH_ON));
+    assert!(state.admin_peer_actions_granted().await);
+    let owner = Some(x.owner);
+    for (actor, target) in [(x.a, x.b), (x.b, x.a), (x.configured, x.a), (x.a, x.configured), (x.m, x.n)] {
+        assert!(!state.outranks(actor, target).await, "{actor} over {target}");
+        assert!(!state.outranks_with_owner(owner, actor, target).await, "{actor} over {target}");
+    }
+    assert_eq!(state.staff_rank(x.a).await, Some(2));
+    assert_eq!(state.staff_rank_with_owner(owner, x.b).await, Some(2));
+    assert!(!state.outranks(x.a, x.corrupt).await);
+    assert!(state.outranks(x.owner, x.corrupt).await, "the owner repair branch is kept");
+    assert!(state.outranks(x.a, x.m).await);
+}
+
+/// The Socket.IO polling client of admin_role_contract.rs.
+struct Client { app: Router, sid: String, events: Vec<Value> }
+impl Client {
+    async fn transport(app: &Router, method: Method, path: &str, body: String) -> String {
+        let response = tokio::time::timeout(Duration::from_secs(3), app.clone().oneshot(Request::builder()
+            .method(method).uri(path).header("content-type", "text/plain;charset=UTF-8").body(Body::from(body)).unwrap()))
+            .await.expect("socket timeout").unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        String::from_utf8(to_bytes(response.into_body(), 1024 * 1024).await.unwrap().to_vec()).unwrap()
+    }
+    fn path(&self) -> String { format!("/socket.io/?EIO=4&transport=polling&sid={}", self.sid) }
+    async fn connect(app: &Router, token: &str) -> Self {
+        let open = Self::transport(app, Method::GET, "/socket.io/?EIO=4&transport=polling", String::new()).await;
+        let handshake: Value = serde_json::from_str(open.strip_prefix('0').unwrap()).unwrap();
+        let mut client = Self { app: app.clone(), sid: handshake["sid"].as_str().unwrap().into(), events: vec![] };
+        Self::transport(app, Method::POST, &client.path(), format!("40{}", json!({"token":token}))).await;
+        let connected = Self::transport(app, Method::GET, &client.path(), String::new()).await;
+        assert!(connected.starts_with("40"), "{connected}");
+        client.emit("join", json!("test client")).await;
+        client.event("init").await;
+        client
+    }
+    async fn emit(&self, event: &str, payload: Value) {
+        Self::transport(&self.app, Method::POST, &self.path(), format!("42{}", json!([event, payload]))).await;
+    }
+    async fn event(&mut self, name: &str) -> Value {
+        for _ in 0..20 {
+            if let Some(index) = self.events.iter().position(|event| event[0] == name) {
+                return self.events.remove(index)[1].clone();
+            }
+            let batch = Self::transport(&self.app, Method::GET, &self.path(), String::new()).await;
+            for packet in batch.split('\u{1e}') {
+                if let Some(payload) = packet.strip_prefix("42") { self.events.push(serde_json::from_str(payload).unwrap()); }
+                else if packet == "2" { Self::transport(&self.app, Method::POST, &self.path(), "3".into()).await; }
+            }
+        }
+        panic!("missing {name} event");
+    }
+    /// A round trip is an ordering barrier: a broadcast queued before it is
+    /// observed here.
+    async fn settle(&mut self) {
+        self.emit("get-role-definitions", json!(null)).await;
+        self.event("role-definitions-updated").await;
+    }
+}
+
+fn http(method: &str, path: &str, bearer: &str, stepup: Option<&str>, body: Value) -> Request<Body> {
+    let mut req = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {bearer}"));
+    if let Some(stepup) = stepup {
+        req = req.header("x-stepup-token", stepup);
+    }
+    req.body(Body::from(if body.is_null() { String::new() } else { body.to_string() })).unwrap()
+}
+
+async fn call(app: &Router, req: Request<Body>) -> (StatusCode, Value) {
+    let response = app.clone().oneshot(req).await.unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or_else(|_| json!(String::from_utf8_lossy(&bytes))))
+}
+
+fn applied(state: &AppState) -> u64 {
+    state.wdb.engine().projection_state().applied_commit_seq()
+}
+
+const BROADCASTS: &[&str] = &[
+    "user-banned", "user-unbanned", "channel-access-policy-updated", "message-edited", "message-updated",
+    "role-updated", "user-role-updated", "server-center-updated",
+];
+
+/// With the switch on, every action that stays the owner's on an admin is
+/// still refused for admin A on admin B, with the existing refusal, and
+/// writes and broadcasts nothing.
+#[tokio::test]
+async fn keep_strict_sites_refuse_a_peer_admin_with_switch_on() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let state = server(tmp.path()).await;
+    let (owner, admin_a, admin_b, member) = seed(&state).await;
+    let app = app(&state).layer(wabi_server::socketio::create_socket_layer(state.clone()));
+    let room = state.wdb.create_channel("peer room", ChannelKind::Text, owner, false).await.unwrap();
+    for id in [owner, admin_a, admin_b, member] {
+        state.wdb.add_channel_member(&room, id, MemberRole::Member).await.unwrap();
+    }
+    let b_message = state.wdb.send_message(&room, admin_b, "admin b wrote this", false, &[]).await.unwrap();
+    state.upload_registry
+        .record("peer.bin", "peer.bin", Some(room.clone()), Some(admin_b as i64), UploadKind::Attachment, 4)
+        .await
+        .unwrap();
+    let owner_bearer = token(&state, owner, "o-access", false);
+    let a_bearer = token(&state, admin_a, "a-access", false);
+    let a_stepup = token(&state, admin_a, "a-stepup", true);
+    let b_session = "b-session";
+    let b_iat = chrono::Utc::now().timestamp() - 10;
+    // The member reports admin B's message.
+    let (status, body) = call(&app, http("POST", "/server-center/reports", &token(&state, member, "m-access", false), None,
+        json!({"channelId": room, "messageId": b_message, "reason": "spam"}))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let report_id = body["report"]["id"].as_str().unwrap().to_string();
+    // The owner lists a community role and gives it to admin B.
+    let role = format!("community-{}", uuid::Uuid::new_v4());
+    let (status, body) = call(&app, http("PUT", "/server-center/community-roles", &owner_bearer, None, json!({
+        "expectedRevision": 0,
+        "roles": [{"id": role, "name": "Banana Jammers", "description": "", "selfAssignable": true}],
+        "channelRoles": {},
+    }))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = call(&app, http("PUT", &format!("/server-center/members/{admin_b}/roles"), &owner_bearer, None,
+        json!({"roleIds": [role]}))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    set_switch(tmp.path(), Some(SWITCH_ON));
+    assert!(state.admin_peer_actions_granted().await);
+    let blacklist = state.get_blacklist().await.unwrap();
+    let mut observer = Client::connect(&app, &token(&state, member, "m-socket", false)).await;
+    observer.emit("join-channel", json!(room)).await;
+    observer.settle().await;
+    observer.events.clear();
+    let mut socket = Client::connect(&app, &a_bearer).await;
+    let before = applied(&state);
+
+    // Server ban, legacy remove-role, and editing admin B's message.
+    socket.emit("admin-ban-user", json!({"targetUserId": admin_b, "reason": "x", "requestId": "ban"})).await;
+    assert_eq!(socket.event("admin-ban-error").await["error"], "Only the server owner can ban another administrator");
+    assert!(blacklist.is_user_banned(admin_b as i64).await.is_none());
+    socket.emit("remove-role", json!({"targetUserId": admin_b, "roleName": "member"})).await;
+    assert_eq!(socket.event("remove-role-error").await["error"], "Only the server owner can change another administrator's role");
+    assert!(state.is_admin(admin_b as i64).await);
+    socket.emit("edit-message", json!({"channelId": room, "messageId": b_message, "newText": "admin a rewrote it"})).await;
+    assert_eq!(socket.event("edit-error").await["code"], "rank");
+    assert_eq!(state.wdb.get_message_typed(&b_message).await.unwrap().unwrap().content, "admin b wrote this");
+
+    // Password reset and sign-out, with admin A's own fresh step-up.
+    let (status, body) = call(&app, http("POST", "/admin/users/reset-password", &a_bearer, Some(&a_stepup),
+        json!({"targetUserId": admin_b, "newPassword": "attacker-chosen-pass-1"}))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = call(&app, http("POST", "/admin/revoke/user", &a_bearer, Some(&a_stepup),
+        json!({"userId": admin_b}))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(state.wdb.get_user(admin_b).await.unwrap().unwrap().password_hash, "registered-test-hash");
+    assert!(!state.is_token_revoked(b_session, admin_b as i64, b_iat).await);
+
+    // Report case action and case status about admin B.
+    let (status, body) = call(&app, http("POST", &format!("/server-center/reports/{report_id}/action"), &a_bearer, None,
+        json!({"kind": "channel_timeout", "minutes": 10, "reason": "cool off"}))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(blacklist.is_channel_timed_out(&room, admin_b as i64).await.is_none());
+    let (status, body) = call(&app, http("PUT", &format!("/server-center/reports/{report_id}/status"), &a_bearer, None,
+        json!({"status": "dismissed", "resolution": "nothing here", "assignToMe": true}))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = call(&app, http("GET", "/server-center/reports", &owner_bearer, None, Value::Null)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let report = body["reports"].as_array().unwrap().iter().find(|item| item["id"] == report_id.as_str()).unwrap().clone();
+    assert_eq!(report["status"], "open", "{report}");
+    assert_eq!(report["actions"], json!([]), "{report}");
+
+    // Listed community roles.
+    let (status, body) = call(&app, http("PUT", &format!("/server-center/members/{admin_b}/roles"), &a_bearer, None,
+        json!({"roleIds": []}))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = call(&app, http("GET", "/server-center/role-holders", &owner_bearer, None, Value::Null)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["holders"][admin_b.to_string()], json!([role]));
+
+    // Revoking admin B's upload.
+    let (status, body) = call(&app, http("POST", "/admin/uploads/revoke", &a_bearer, None, json!({"filename": "peer.bin"}))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(!state.upload_registry.is_revoked("peer.bin").await);
+
+    // Placing a payment block on admin B.
+    for path in ["/payments/user-blocks", "/admin/payments/blocks"] {
+        let (status, body) = call(&app, http("POST", path, &a_bearer, None, json!({"userId": admin_b, "reason": "x"}))).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {body}");
+    }
+    let blocks = |app: Router, bearer: String| async move {
+        let (status, body) = call(&app, http("GET", "/payments/user-blocks", &bearer, None, Value::Null)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body["blocks"].as_array().unwrap().iter().map(|b| b["userId"].as_i64().unwrap()).collect::<Vec<_>>()
+    };
+    assert!(blocks(app.clone(), owner_bearer.clone()).await.is_empty(), "a refused block wrote nothing");
+    assert_eq!(applied(&state), before, "a refused action writes nothing");
+
+    // Lifting the owner's payment block on admin B.
+    let (status, body) = call(&app, http("POST", "/payments/user-blocks", &owner_bearer, None,
+        json!({"userId": admin_b, "reason": "owner block"}))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let before = applied(&state);
+    for path in [format!("/payments/user-blocks/{admin_b}"), format!("/admin/payments/blocks/{admin_b}")] {
+        let (status, body) = call(&app, http("DELETE", &path, &a_bearer, None, Value::Null)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {body}");
+    }
+    assert_eq!(blocks(app.clone(), owner_bearer.clone()).await, vec![admin_b as i64]);
+
+    // Lifting a server ban on admin B.
+    blacklist.add_user(admin_b as i64, "owner ban", None).await.unwrap();
+    socket.emit("admin-unban-user", json!({"targetUserId": admin_b, "requestId": "unban"})).await;
+    assert_eq!(socket.event("admin-unban-error").await["error"], "Only the server owner can lift a ban on an administrator");
+    assert!(blacklist.is_user_banned(admin_b as i64).await.is_some());
+    assert_eq!(applied(&state), before, "a refused action writes nothing");
+
+    observer.settle().await;
+    assert!(
+        !observer.events.iter().any(|event| BROADCASTS.iter().any(|name| event[0] == *name)),
+        "a refused action is not broadcast: {:?}",
+        observer.events
+    );
+    assert!(state.admin_peer_actions_granted().await, "the switch stayed on throughout");
+}
+
+/// Lifting a server ban on an admin is the owner's alone, switch on or off,
+/// with the same refusal as before; the owner can still lift it, and an
+/// admin still lifts a ban on a member.
+#[tokio::test]
+async fn unban_of_admin_is_owner_only_inline() {
+    for switch in [None, Some(SWITCH_ON)] {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let state = server(tmp.path()).await;
+        let (owner, admin_a, admin_b, member) = seed(&state).await;
+        let app = app(&state).layer(wabi_server::socketio::create_socket_layer(state.clone()));
+        set_switch(tmp.path(), switch);
+        let banned_member = state.wdb.create_user("banned-member", None, "registered-test-hash").await.unwrap();
+        let blacklist = state.get_blacklist().await.unwrap();
+        for id in [admin_b, banned_member] {
+            blacklist.add_user(id as i64, "fixture ban", None).await.unwrap();
+        }
+        let mut observer = Client::connect(&app, &token(&state, member, "m-socket", false)).await;
+        observer.settle().await;
+        observer.events.clear();
+        let mut admin = Client::connect(&app, &token(&state, admin_a, "a-socket", false)).await;
+
+        admin.emit("admin-unban-user", json!({"targetUserId": admin_b, "requestId": "peer"})).await;
+        let error = admin.event("admin-unban-error").await;
+        assert_eq!(error["error"], "Only the server owner can lift a ban on an administrator", "{switch:?}");
+        assert_eq!(error["requestId"], "peer");
+        assert_eq!(error["targetUserId"], admin_b);
+        assert!(blacklist.is_user_banned(admin_b as i64).await.is_some(), "{switch:?}");
+        observer.settle().await;
+        assert!(!observer.events.iter().any(|event| event[0] == "user-unbanned"), "{switch:?}");
+
+        admin.emit("admin-unban-user", json!({"targetUserId": banned_member, "requestId": "member"})).await;
+        assert_eq!(admin.event("admin-unban-success").await["targetUserId"], banned_member);
+        assert!(blacklist.is_user_banned(banned_member as i64).await.is_none());
+
+        let mut owner_socket = Client::connect(&app, &token(&state, owner, "o-socket", false)).await;
+        owner_socket.emit("admin-unban-user", json!({"targetUserId": admin_b, "requestId": "owner"})).await;
+        assert_eq!(owner_socket.event("admin-unban-success").await["targetUserId"], admin_b);
+        assert!(blacklist.is_user_banned(admin_b as i64).await.is_none(), "{switch:?}");
+    }
 }

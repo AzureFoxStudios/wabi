@@ -329,6 +329,21 @@ impl RevocationStore {
     }
 }
 
+/// What an admin may do to a different admin while the owner's
+/// `staff_peer_actions` switch is on (see `AppState::outranks_or_peer`).
+/// Each variant is one line of the help text the owner reads next to the
+/// switch; a variant is added only together with an owner-approved change to
+/// that help text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PeerAction {
+    /// Take away another admin's admin role (Moderator or Member only).
+    DemoteAdmin,
+    /// Mute, deafen, kick or move another admin in community voice.
+    VoiceModeration,
+    /// Delete or pin another admin's community content.
+    CommunityContent,
+}
+
 impl AppState {
     /// Socket.IO is installed synchronously while the router is constructed.
     /// A Tokio try_write could lose this handle forever if a startup reader
@@ -902,6 +917,37 @@ impl AppState {
     pub async fn outranks(&self, actor: i64, target: i64) -> bool {
         let owner = *self.owner_user_id.read().await;
         self.outranks_with_owner(owner, actor, target).await
+    }
+
+    /// The peer-aware form of `outranks`, for the owner-approved actions in
+    /// `PeerAction` only. It first returns the strict answer; when that
+    /// refuses, it allows `actor` on `target` only if both rank exactly admin
+    /// (2), they are different accounts, neither is the owner, and the owner's
+    /// `staff_peer_actions` switch reads on (`admin_peer_actions_granted`).
+    ///
+    /// It reads `owner_user_id`, so it must never be called from a fn that
+    /// runs the payments admission (`PaymentAdmission` / `may_act_on` /
+    /// `may_lift_block`), which holds the owner guard. Every caller must be
+    /// listed as Peer in `tests/staff_peer_classification_contract.rs`.
+    /// Every other rank decision uses the strict `outranks`.
+    pub async fn outranks_or_peer(&self, action: PeerAction, actor: i64, target: i64) -> bool {
+        let owner = *self.owner_user_id.read().await;
+        if self.outranks_with_owner(owner, actor, target).await {
+            return true;
+        }
+        if actor == target || owner == Some(target) || owner == Some(actor) {
+            return false;
+        }
+        let a = self.staff_rank_with_owner(owner, actor).await;
+        let t = self.staff_rank_with_owner(owner, target).await;
+        if a != Some(2) || t != Some(2) {
+            return false;
+        }
+        let granted = self.admin_peer_actions_granted().await;
+        if granted {
+            tracing::info!(?action, actor, target, "peer admin action allowed by staff_peer_actions");
+        }
+        granted
     }
 
     /// The owner's `staff_peer_actions` switch ("Admins can act on other

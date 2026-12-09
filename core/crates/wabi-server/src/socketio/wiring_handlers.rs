@@ -582,6 +582,15 @@ pub async fn handle_admin_unban_user(socket: SocketRef, data: Value, state: &Sio
         return;
     }
 
+    // Lifting a server ban on an admin stays with the owner whatever the
+    // owner's staff_peer_actions switch says; the strict check below already
+    // refuses it, and this inline guard keeps it so if that check changes.
+    if !state.app.is_owner(caller_id).await && state.app.is_admin(target_user_id).await {
+        warn!("[sio] admin-unban-user: non-owner {} tried to unban admin {}", caller_id, target_user_id);
+        let _ = socket.emit("admin-unban-error", &json!({ "requestId": request_id, "targetUserId": target_user_id, "error": "Only the server owner can lift a ban on an administrator" }));
+        return;
+    }
+
     if !state.app.outranks(caller_id, target_user_id).await {
         warn!("[sio] admin-unban-user: user {} does not outrank {}", caller_id, target_user_id);
         let _ = socket.emit("admin-unban-error", &json!({ "requestId": request_id, "targetUserId": target_user_id, "error": "Only the server owner can lift a ban on an administrator" }));
