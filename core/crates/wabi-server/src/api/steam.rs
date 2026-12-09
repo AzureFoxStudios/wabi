@@ -83,6 +83,15 @@ impl SteamCache {
         if e.1>=max {return Err(AppError::TooManyRequests("Please wait before trying Steam again".into()));}
         e.1+=1; Ok(())
     }
+    /// Moves a waiting flow to Verified as the Steam callback would, so tests can
+    /// reach /link/complete without Steam's servers. Not reachable over HTTP.
+    #[doc(hidden)]
+    pub fn mark_verified_for_tests(&mut self, ticket: &str, steam_id: &str, receipt: &str) -> bool {
+        match self.flows.get_mut(ticket) {
+            Some(f) if matches!(f.stage,Stage::Waiting) => {f.stage=Stage::Verified {steam_id:steam_id.into(),receipt:digest(receipt)}; true}
+            _ => false,
+        }
+    }
 }
 pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
     Router::new()

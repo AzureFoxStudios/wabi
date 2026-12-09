@@ -159,8 +159,11 @@ async fn games_replay_after_process_exit_preserves_account_and_private_board() {
     let row=store.get_game_profile(user.user_id).unwrap();assert_eq!(row.entries.len(),1);assert_eq!(row.steam_id.as_deref(),Some("76561198000000000"));
     assert_eq!(row.entries[0].visibility,wabidb::projections::game_profiles::Visibility::Private);
 }
+// The Steam tests set and clear one process-wide variable; run them one at a time.
+static STEAM_ENV: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 #[tokio::test]
 async fn steam_link_complete_refuses_another_account_and_another_session() {
+    let _env=STEAM_ENV.lock().await;
     let dir=tempfile::tempdir().unwrap();let state=server(dir.path()).await;
     std::env::set_var("WABI_STEAM_PUBLIC_URL","https://wabi.example");
     state.set_addon_enabled("steam",true).await.unwrap();
@@ -186,5 +189,40 @@ async fn steam_link_complete_refuses_another_account_and_another_session() {
     assert_eq!(status,StatusCode::BAD_REQUEST,"{reply}");
     assert!(reply.to_string().contains("Complete Steam sign-in first"),"{reply}");
     assert!(state.wdb.get_game_profile(a).unwrap().steam_id.is_none());
+    std::env::remove_var("WABI_STEAM_PUBLIC_URL");
+}
+#[tokio::test]
+async fn steam_link_complete_binds_only_for_starting_session_when_verified() {
+    let _env=STEAM_ENV.lock().await;
+    let dir=tempfile::tempdir().unwrap();let state=server(dir.path()).await;
+    std::env::set_var("WABI_STEAM_PUBLIC_URL","https://wabi.example");
+    state.set_addon_enabled("steam",true).await.unwrap();
+    let a=state.wdb.create_user("steam-va",None,"hash").await.unwrap();
+    let b=state.wdb.create_user("steam-vb",None,"hash").await.unwrap();
+    let (ta1,ta2,tb)=(jwt(&state,a),jwt(&state,a),jwt(&state,b));
+    let app=create_api_router(state.clone()).with_state(state.clone());
+    let (status,started)=request(&app,Method::POST,"/steam/link/start",&ta1,json!({"revision":"0"})).await;
+    assert_eq!(status,StatusCode::OK,"{started}");
+    // Steam has verified the flow and the browser holds the real receipt.
+    let receipt="cd".repeat(32);let sid="76561198000000000";
+    assert!(state.steam_cache.lock().await.mark_verified_for_tests(started["ticket"].as_str().unwrap(),sid,&receipt));
+    let body=json!({"ticket":started["ticket"],"proof":started["proof"],"receipt":receipt});
+    // Ticket, proof and the valid receipt are still refused to another account
+    // and to A's other session, and neither account gets the Steam id.
+    for tok in [&tb,&ta2] {
+        let (status,reply)=request(&app,Method::POST,"/steam/link/complete",tok,body.clone()).await;
+        assert_eq!(status,StatusCode::FORBIDDEN,"{reply}");
+        assert!(state.wdb.get_game_profile(a).unwrap().steam_id.is_none(),"{reply}");
+        assert!(state.wdb.get_game_profile(b).unwrap().steam_id.is_none(),"{reply}");
+    }
+    // The same body from the starting session binds the id.
+    let (status,reply)=request(&app,Method::POST,"/steam/link/complete",&ta1,body.clone()).await;
+    assert_eq!(status,StatusCode::OK,"{reply}");
+    assert_eq!(state.wdb.get_game_profile(a).unwrap().steam_id.as_deref(),Some(sid));
+    assert!(state.wdb.get_game_profile(b).unwrap().steam_id.is_none());
+    // One-shot: the ticket cannot be replayed.
+    let (status,reply)=request(&app,Method::POST,"/steam/link/complete",&ta1,body).await;
+    assert_eq!(status,StatusCode::BAD_REQUEST,"{reply}");
+    assert!(reply.to_string().contains("Connection expired"),"{reply}");
     std::env::remove_var("WABI_STEAM_PUBLIC_URL");
 }
