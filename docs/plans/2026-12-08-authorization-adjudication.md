@@ -134,6 +134,12 @@ Read as the rules below. They only ever add refusals; they never give a power to
 
 This settles the two items left for the owner below (an admin removing another admin's role through `assign-role`; lifting a voice mute without a rank check) and the rank questions among the sorted notes. It is applied in its own round: a read-only map of every staff power first, then fixes one at a time with a failing test first.
 
+The map and the plan are in `results/rank-map.json` and `results/round5-plan.json`: 136 staff powers, 84 of which let an actor reach an equal or higher rank today. The round applies 19 of the 20 planned rank tasks. Changed before it started:
+
+- Held back as an owner question: making a voice room listen-only. The plan made it owner-only because the setting silences the owner too; that would take an ordinary room setting away from admins. The alternative is that listen-only never silences the owner or an admin.
+- Narrowed: pinning. The rank comparison is added for community channels only. Pinning inside a DM or group, which today only a participant who is an admin can do, is left as it is until the owner decides whether every participant or nobody may pin there.
+- Narrowed: closing an SFU media room becomes owner-only. The plan also refused it to the owner for a DM or group call; the owner keeps that power until the question of the owner's reach into private conversations is decided.
+
 Not settled by this, still listed as questions: what guests may do, what bots may do in DMs and groups, what admins may see of private conversations, who may issue helper-node and bot credentials, the Lore defaults, the anonymous routes, and whether a lower rank may undo a decision a higher rank took about a member below both.
 
 Ideas the owner raised, recorded and not built: an optional mode, off by default, in which admins can vote to replace an owner (off by default because a corrupt set of admins could abuse it); the owner's options to move the hosting or stop hosting; a full teardown was judged overreach toward the people running anchors.
