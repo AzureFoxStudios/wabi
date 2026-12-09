@@ -265,6 +265,20 @@
    }
   },
   {
+   "commit": "9a238d8",
+   "confidence": "high",
+   "evidence": "core/crates/wabidb/src/projections/audit.rs:163-170 (`serde_json::from_slice::<CurrentRole>(&bytes).ok()`); core/crates/wabi-server/src/adapter/mod.rs:1103-1117 (always `Ok(role)`); state.rs:860-871 (`Ok(None) => Some(0)`, `Err(_) => None`); tests/admin_role_contract.rs new test has no failure-path assertion",
+   "file_line": "core/crates/wabi-server/src/state.rs:869-871",
+   "id": "helper#1",
+   "kind": "fix-incomplete",
+   "scenario": "An admin's or moderator's `rbac_roles` row in the projection fails to deserialize (corrupt bytes or a future/foreign layout). AuditProjection::get_role turns the serde error into None with `.ok()`, and WdbAdapter::get_user_role then returns Ok(None), never Err. staff_rank_with_owner maps Ok(None) to Some(0), so outranks(moderator, that_admin) becomes 1 > 0 = true. A moderator can then use staff powers on an account whose stored role is Admin. The documented promise ('None when the role read fails ... target 3') never applies. Old voice_moderator_outranks (has_role) failed open in the same way, so this is not a regression. But the shared helper's contract says it fails closed, and about twenty callers will rely on that. No test covers the Err/None path, and the current store could not produce it anyway.",
+   "severity": "low",
+   "suggested_fix": "Either have the adapter return Err when an rbac row exists but does not decode (e.g. a get_role variant returning Result<Option<String>>, mapped to Err in get_user_role), so the helper's None/unwrap_or(3) path really applies; or correct the doc comment and the task brief so they no longer claim fail-closed on a corrupt record. Add a test that stores an undecodable rbac row and asserts the target is not outranked.",
+   "title": "The fail-closed branch of staff_rank_with_owner cannot trigger: an unreadable role record ranks as member, not as unknown",
+   "unit": "helper",
+   "verify": null
+  },
+  {
    "commit": "c590da0",
    "confidence": "medium",
    "evidence": "lore.rs:582 `let repo_name = payload[\"repoName\"].as_str().unwrap_or(\"default\")` with no validation; lore.rs:594 exact `==` comparison; core/addons/lore/backend/src/lib.rs:1098 `format!(\"{}/{}\", self.config.lore_server_url, repo_name)` passed straight to `clone`",
@@ -1423,6 +1437,28 @@
    ],
    "status": "fixed",
    "tests_run": "No cargo run was needed because no Rust was touched. Before the fix, python3 -m unittest scripts.tests.test_private_details_check gave 9 tests with 2 failures: the new test, plus the existing test_repository_tree_is_clean, which was already red. After the fix, python3 scripts/security/private_details_check.py exits 0 and prints 'clean', and python3 -m unittest discover -s scripts/tests ran 72 tests, all OK."
+  },
+  "helper": {
+   "client_impact": "none found. Only an account whose role row is corrupt is affected, and staff actions on it are refused through the same rank-check paths that already refuse, so the clients receive an existing refusal. No frontend or TUI code was changed.",
+   "commit": "c424480",
+   "files_changed": [
+    "/home/user/wabi/core/crates/wabidb/src/projections/audit.rs",
+    "/home/user/wabi/core/crates/wabi-server/src/adapter/mod.rs",
+    "/home/user/wabi/core/crates/wabi-server/src/state.rs",
+    "/home/user/wabi/core/crates/wabi-server/tests/admin_role_contract.rs"
+   ],
+   "notes": "No persisted record type or event payload changed; only read paths changed. No doc stated the old behaviour, so none was edited. The commit used the trailer lines from my session instructions (Claude Opus 5.5), as the task allows. Pushed to origin claude/bold-pasteur-gfch5s (4c39e23..c424480).",
+   "per_lead": [
+    {
+     "failed_before_fix": "admin_role_contract.rs:891: assertion `left == right` failed: an unreadable role is unknown, not member; left: Some(0), right: None",
+     "id": "helper#1",
+     "note": "The report was correct: AuditProjection::get_role used .ok() on the serde error, so an undecodable row read as no role and staff_rank_with_owner ranked it 0. I found an earlier attempt's uncommitted draft in the tree, checked it and kept it. It adds AuditProjection::get_role_checked, which returns a Corrupt error for an undecodable row, and WdbAdapter::get_user_role_checked, which keeps the legacy-Owner-to-Member downgrade. staff_rank_with_owner now calls the checked version, so such an account ranks None: as an actor it counts as 0, as a target as 3. get_role and get_user_role still treat an undecodable row as no role, so has_role, is_admin and their callers behave as before. To prove the test fails first, I put the old get_user_role call back in state.rs, ran the test, saw it fail, then restored the fix.",
+     "outcome": "fixed",
+     "test": "tests/admin_role_contract.rs::staff_rank_fails_closed_when_the_stored_role_does_not_decode"
+    }
+   ],
+   "status": "fixed",
+   "tests_run": "All with CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0. Before the fix (old get_user_role call put back in state.rs): cargo test --locked -p wabi-server --features addons --test admin_role_contract staff_rank, 1 passed, 1 failed (the new test). After the fix: --test admin_role_contract, 19 passed, 0 failed, 1 ignored (that test was already #[ignore] at HEAD); --test voice_restriction_contract, 4 passed; --test realtime_security_contract, 42 passed; --test call_state_contract, 10 passed; cargo test --locked -p wabidb --lib audit, 5 passed; cargo test --locked -p wabi-server --features addons --lib voice, 17 passed."
   },
   "lore": {
    "client_impact": "frontend/src/lib/components/lore/LoreConnectModal.svelte ('link' mode) trims repoName and POSTs it, then shows err.error from the server on failure. Two link cases that used to succeed are now refused with a readable error: a name with characters outside [A-Za-z0-9._-] gets 400, and a committer without lore.admin linking a name no channel currently holds gets 403. The modal already surfaces the server message, so no frontend change was made and bun was not run. Nothing was tried in a browser.",
