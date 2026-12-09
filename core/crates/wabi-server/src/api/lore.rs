@@ -473,6 +473,18 @@ async fn ensure_channel_participant(state: &AppState, channel_id: i64, user_id: 
     Ok(())
 }
 
+/// A repo name that is one plain URL path segment: `[A-Za-z0-9._-]`, not
+/// empty, not `.` or `..`. Anything else could name the same repo as a
+/// different string once the Lore server normalises the clone URL.
+fn is_plain_repo_segment(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
 async fn lore_service(state: &AppState) -> Result<Arc<wabi_lore::LoreService>> {
     state
         .lore_service
@@ -580,6 +592,14 @@ async fn link_repo(
                 ));
             }
             let repo_name = payload["repoName"].as_str().unwrap_or("default");
+            // The name goes into the clone URL as is. Only one plain path
+            // segment is accepted, so no other spelling ("x/../secret",
+            // "secret/", "%73ecret") can reach a repo the check below misses.
+            if !is_plain_repo_segment(repo_name) {
+                return Err(AppError::BadRequest(
+                    "repoName must be one segment of letters, digits, '.', '_' or '-'".into(),
+                ));
+            }
 
             let lore = lore_service(&state).await?;
             // Embedded mode runs offline with no server to clone an existing repo from.
@@ -589,17 +609,47 @@ async fn link_repo(
                 ));
             }
             // A name bound to another channel clones that channel's repo, so
-            // the caller must be able to access that channel too.
+            // the caller must be able to access that channel too. Names are
+            // compared case-insensitively in case the Lore server folds case.
+            let mut bound = false;
             for other in lore.list_repos().await {
-                if other.repo_name == repo_name && other.channel_id != channel_id {
-                    ensure_channel_member(&state, other.channel_id, auth.user_id)
-                        .await
-                        .map_err(|_| {
-                            AppError::Forbidden(
-                                "repo is bound to a channel you cannot access".into(),
-                            )
-                        })?;
+                if !other.repo_name.eq_ignore_ascii_case(repo_name) {
+                    continue;
                 }
+                bound = true;
+                if other.channel_id == channel_id {
+                    continue;
+                }
+                let other_ch = format!("ch_{:x}", other.channel_id);
+                if state.wdb.get_channel(&other_ch).await?.is_none() {
+                    // The channel was deleted and its binding left behind.
+                    // No member can vouch for its history any more, so only
+                    // the server owner or an admin may pick it up.
+                    if !(state.is_owner(auth.user_id).await
+                        || state.is_admin(auth.user_id).await)
+                    {
+                        return Err(AppError::Forbidden(
+                            "repo is bound to a deleted channel; only an admin can re-link it"
+                                .into(),
+                        ));
+                    }
+                    continue;
+                }
+                ensure_channel_member(&state, other.channel_id, auth.user_id)
+                    .await
+                    .map_err(|_| {
+                        AppError::Forbidden(
+                            "repo is bound to a channel you cannot access".into(),
+                        )
+                    })?;
+            }
+            // A detached or never-bound name may still hold another
+            // channel's history on the Lore server, and nothing records whose
+            // it was. Linking it is repo administration.
+            if !bound && !can_lore(&state, auth.user_id, crate::lore_roles::CAP_ADMIN).await {
+                return Err(AppError::Forbidden(
+                    "linking an unbound Lore repo requires the lore.admin capability".into(),
+                ));
             }
             let repo = lore.link_repo(channel_id, auth.user_id, repo_name).await?;
 

@@ -482,6 +482,135 @@ async fn linking_another_channels_repo_requires_membership_of_that_channel() {
     assert_eq!(lore.get_repo(chat_id).await.unwrap().repo_name, "repo");
 }
 
+/// A Sidecar LoreService whose CLI logs argv to `f.commit_log` and makes the
+/// clone target exist, as in
+/// `linking_another_channels_repo_requires_membership_of_that_channel`.
+fn sidecar_lore(f: &Fixture) -> Arc<wabi_lore::LoreService> {
+    let dir = f.commit_log.parent().unwrap().to_path_buf();
+    let binary = dir.join("lore-sidecar-fixture");
+    std::fs::write(
+        &binary,
+        format!(
+            "#!/bin/sh\n\
+             echo \"$*\" >> '{log}'\n\
+             case \"$1\" in\n\
+               clone) mkdir -p \"$3\" ;;\n\
+               branch) [ \"$2\" = list ] && echo '* main' ; exit 0 ;;\n\
+               *) exit 0 ;;\n\
+             esac\n",
+            log = f.commit_log.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+    Arc::new(wabi_lore::LoreService::new(wabi_lore::LoreConfig {
+        enabled: true,
+        mode: wabi_lore::LoreMode::Sidecar,
+        lore_binary_path: binary,
+        lore_data_dir: dir.join("lore-sidecar"),
+        ..Default::default()
+    }))
+}
+
+async fn chat_id(f: &Fixture) -> i64 {
+    let chat = f
+        .state
+        .wdb
+        .list_channels(None)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|c| c.name == "chat")
+        .unwrap();
+    numeric(&chat.channel_id)
+}
+
+/// The repo name goes into the clone URL. Another spelling of a foreign
+/// channel's repo name must not slip past the membership check.
+#[tokio::test]
+async fn linking_another_channels_repo_by_an_equivalent_spelling_is_refused() {
+    let f = fixture().await;
+    let owner = f.state.owner_user_id.read().await.unwrap() as u64;
+    let secret =
+        f.state.wdb.create_channel("secret", ChannelKind::Lore, owner, false).await.unwrap();
+    f.state.wdb.add_channel_member(&secret, owner, MemberRole::Member).await.unwrap();
+    let lore = sidecar_lore(&f);
+    lore.create_repo(numeric(&secret), owner as i64, "secret").await.unwrap();
+    f.state.set_lore_service(lore.clone()).await;
+    let _ = std::fs::remove_file(&f.commit_log);
+
+    let chat_id = chat_id(&f).await;
+    let uri = format!("/addons/lore/repos/{chat_id}/link");
+    for name in ["x/../secret", "secret/", "./secret", " secret", "Secret", "%73ecret", "..", ""] {
+        let (status, body) =
+            call(&f, "committer", Method::POST, &uri, Some(json!({ "repoName": name }))).await;
+        assert!(
+            matches!(status, StatusCode::BAD_REQUEST | StatusCode::FORBIDDEN),
+            "{name:?} linked a foreign channel's repo: {status} {body}"
+        );
+        assert!(
+            !std::fs::read_to_string(&f.commit_log).unwrap_or_default().contains("clone"),
+            "{name:?} still reached `lore clone`"
+        );
+        assert!(lore.get_repo(chat_id).await.is_none(), "{name:?} bound the repo");
+    }
+}
+
+/// A channel deletion leaves its Lore binding behind. The owner can still
+/// re-link that repo elsewhere; a plain committer cannot pick up its history.
+#[tokio::test]
+async fn owner_can_relink_the_repo_of_a_deleted_channel() {
+    let f = fixture().await;
+    let owner = f.state.owner_user_id.read().await.unwrap() as u64;
+    let old =
+        f.state.wdb.create_channel("old-art", ChannelKind::Lore, owner, false).await.unwrap();
+    f.state.wdb.add_channel_member(&old, owner, MemberRole::Member).await.unwrap();
+    let lore = sidecar_lore(&f);
+    lore.create_repo(numeric(&old), owner as i64, "old-art").await.unwrap();
+    f.state.set_lore_service(lore.clone()).await;
+    f.state.wdb.delete_channel(&old, owner).await.unwrap();
+
+    let chat_id = chat_id(&f).await;
+    let uri = format!("/addons/lore/repos/{chat_id}/link");
+    let (status, body) =
+        call(&f, "committer", Method::POST, &uri, Some(json!({ "repoName": "old-art" }))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a committer took a deleted channel's repo: {body}");
+    assert!(lore.get_repo(chat_id).await.is_none());
+
+    let (status, body) =
+        call(&f, "owner", Method::POST, &uri, Some(json!({ "repoName": "old-art" }))).await;
+    assert_eq!(status, StatusCode::OK, "owner could not relink a deleted channel's repo: {body}");
+    assert_eq!(lore.get_repo(chat_id).await.unwrap().repo_name, "old-art");
+}
+
+/// A detached repo keeps its history on the Lore server, and nothing records
+/// which channel it belonged to. A committer must not re-link it from another
+/// channel; that needs lore.admin.
+#[tokio::test]
+async fn linking_a_detached_repo_of_another_channel_is_refused() {
+    let f = fixture().await;
+    let owner = f.state.owner_user_id.read().await.unwrap() as u64;
+    let secret =
+        f.state.wdb.create_channel("secret", ChannelKind::Lore, owner, false).await.unwrap();
+    f.state.wdb.add_channel_member(&secret, owner, MemberRole::Member).await.unwrap();
+    let lore = sidecar_lore(&f);
+    lore.create_repo(numeric(&secret), owner as i64, "secret").await.unwrap();
+    f.state.set_lore_service(lore.clone()).await;
+
+    let del = format!("/addons/lore/repos/{}?mode=detach", numeric(&secret));
+    let (status, body) = call(&f, "owner", Method::DELETE, &del, None).await;
+    assert_eq!(status, StatusCode::OK, "owner must detach: {body}");
+    let _ = std::fs::remove_file(&f.commit_log);
+
+    let chat_id = chat_id(&f).await;
+    let uri = format!("/addons/lore/repos/{chat_id}/link");
+    let (status, body) =
+        call(&f, "committer", Method::POST, &uri, Some(json!({ "repoName": "secret" }))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "re-linked a detached foreign repo: {body}");
+    assert!(!std::fs::read_to_string(&f.commit_log).unwrap_or_default().contains("clone"));
+    assert!(lore.get_repo(chat_id).await.is_none());
+}
+
 async fn time_out(f: &Fixture, channel: &str, username: &str) {
     let uid = f.state.wdb.get_user_by_username(username).await.unwrap().unwrap().user_id;
     let expires = (chrono::Utc::now().timestamp() + 3600) as u64;
