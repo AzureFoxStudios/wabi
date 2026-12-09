@@ -1516,6 +1516,17 @@ async fn create_payment_block(
             );
         }
         let _policy = state.payment_policy_lock.clone().lock_owned().await;
+        if let Err(response) = crate::api::payments::may_place_block(
+            &state,
+            owner,
+            admin_id,
+            "default-workspace",
+            input.user_id,
+        )
+        .await
+        {
+            return response;
+        }
         let now = chrono::Utc::now().timestamp_millis();
         let block = PaymentUserBlock {
             user_id: input.user_id,

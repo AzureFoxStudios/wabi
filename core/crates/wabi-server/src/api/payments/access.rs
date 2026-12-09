@@ -137,6 +137,33 @@ pub(crate) async fn may_lift_block(
     }
 }
 
+/// Placing a payment block on the actor itself must not overwrite a block
+/// someone else placed (an expired one included): the stored blocker decides
+/// who may lift it. Call with `payment_policy_lock` held.
+pub(crate) async fn may_place_block(
+    state: &AppState,
+    owner: Option<i64>,
+    actor: i64,
+    workspace_id: &str,
+    target: i64,
+) -> Result<(), Response> {
+    if target != actor || owner == Some(actor) {
+        return Ok(());
+    }
+    let blocks = state
+        .wdb
+        .list_payment_user_blocks(workspace_id)
+        .await
+        .map_err(|error| access_unavailable(&error.into()))?;
+    match blocks.iter().find(|block| block.user_id == actor) {
+        Some(block) if block.blocked_by_user_id != Some(actor) => Err(json_error(
+            StatusCode::FORBIDDEN,
+            "A block someone else placed on you is lifted by a higher rank",
+        )),
+        _ => Ok(()),
+    }
+}
+
 pub(crate) async fn admit_payment_admin(
     headers: &HeaderMap,
     state: &Arc<AppState>,

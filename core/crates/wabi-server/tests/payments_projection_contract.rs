@@ -834,6 +834,47 @@ async fn lifting_a_payment_block_needs_higher_rank_or_your_own_block() {
 }
 
 #[tokio::test]
+async fn an_admin_cannot_overwrite_a_block_the_owner_placed_on_it() {
+    let (_tmp, state, app) = fresh_server_with_state().await;
+    let owner = register(&app, "alice").await;
+    let admin_b = register(&app, "adminb").await;
+    let b_id = actor_user_id(&app, &admin_b).await;
+    make_admin(&state, b_id).await;
+
+    assert_eq!(
+        send(&app, "POST", "/payments/user-blocks", &owner, Some(serde_json::json!({ "userId": b_id }))).await,
+        StatusCode::OK
+    );
+    for (path, body) in [
+        ("/payments/user-blocks", serde_json::json!({ "userId": b_id })),
+        ("/admin/payments/blocks", serde_json::json!({ "userId": b_id })),
+        ("/payments/user-blocks", serde_json::json!({ "userId": b_id, "expiresAt": 1 })),
+        ("/admin/payments/blocks", serde_json::json!({ "userId": b_id, "expiresAt": 1 })),
+    ] {
+        assert_eq!(
+            send(&app, "POST", path, &admin_b, Some(body)).await,
+            StatusCode::FORBIDDEN,
+            "a blocked admin cannot re-block itself through {path}"
+        );
+    }
+    assert_eq!(
+        send(&app, "DELETE", &format!("/admin/payments/blocks/{b_id}"), &admin_b, None).await,
+        StatusCode::FORBIDDEN,
+        "and still cannot lift the owner's block afterwards"
+    );
+    assert_eq!(blocked_user_ids(&app, &owner).await, vec![b_id], "the owner's block remains");
+    let access: Value = body_json(
+        app.clone()
+            .oneshot(authed("GET", "/payments/access", &admin_b, None))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(access["actor"]["blocked"], true, "the admin is still blocked");
+    assert_eq!(access["actor"]["reasonCode"], "blocked");
+}
+
+#[tokio::test]
 async fn admins_close_or_confirm_requests_only_of_lower_rank() {
     use wabidb::engine::wabi_store::WabiStore;
     let (_tmp, state, app) = fresh_server_with_state().await;

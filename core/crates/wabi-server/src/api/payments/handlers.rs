@@ -326,6 +326,11 @@ pub async fn create_user_block(
                 .workspace_id
                 .clone()
                 .unwrap_or_else(|| DEFAULT_WORKSPACE_ID.to_string());
+            if let Err(response) =
+                super::may_place_block(&state, owner, admin_id, &workspace_id, input.user_id).await
+            {
+                return response;
+            }
             let now = chrono::Utc::now().timestamp_millis();
             let block = PaymentUserBlock {
                 user_id: input.user_id,
