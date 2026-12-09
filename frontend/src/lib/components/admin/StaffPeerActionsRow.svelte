@@ -92,8 +92,17 @@
 		} catch (error) {
 			console.warn('[Admin] staff_peer_actions save failed:', error);
 			if (server !== $activeServerUrl) return;
-			// Nothing changed: the switch shows the server's value again; turning it on can be retried.
-			note = { text: $_('rnp.peer_error'), error: true };
+			// Nothing changed. Only a refused password keeps the form open for a retry, with the
+			// switch still showing the pending "on"; any other failure closes it, so the Switch
+			// re-mounted below shows the server's value. Never the server's raw error text.
+			const e = error as { status?: unknown; stage?: unknown } | null;
+			if (on && e?.stage === 'stepup' && e?.status === 401) {
+				note = { text: $_('rnp.peer_wrong_password'), error: true };
+			} else {
+				confirming = false;
+				password = '';
+				note = { text: $_(typeof e?.status === 'number' ? 'rnp.peer_refused' : 'rnp.peer_error'), error: true };
+			}
 		} finally {
 			saving = false;
 			if (server === $activeServerUrl) {
@@ -109,7 +118,7 @@
 		<div class="w-srow">
 			<div class="w-srow__text">
 				<p class="w-srow__label" id="staff-peer-actions-label">{$_('rnp.peer_label')}</p>
-				<p class="w-srow__hint" id="staff-peer-actions-hint">{$_('rnp.peer_hint')}</p>
+				<p class="w-srow__hint" id="staff-peer-actions-hint">{$_(isOwner ? 'rnp.peer_hint' : 'rnp.peer_hint_admin')}</p>
 			</div>
 			<div class="w-srow__control">
 				{#key switchKey}
@@ -123,7 +132,7 @@
 				{/key}
 			</div>
 		</div>
-		<p class="peer-warning" id="staff-peer-actions-warning">{$_('rnp.peer_warning')}</p>
+		<p class="peer-warning" id="staff-peer-actions-warning">{$_(isOwner ? 'rnp.peer_warning' : 'rnp.peer_warning_admin')}</p>
 		{#if !isOwner}<p class="peer-note">{$_('rnp.peer_owner_only')}</p>{/if}
 		{#if $staffPeerActions.state === 'loading'}
 			<p class="peer-note" role="status">{$_('rnp.peer_loading')}</p>

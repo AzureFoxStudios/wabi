@@ -179,6 +179,64 @@ describe('the switch is wired where the plan puts it', () => {
 		expect(text).toContain('also removes what others, you included, added to it');
 	});
 
+	test('a failed turn-on tells a wrong password apart and otherwise shows the server value', () => {
+		const row = read('components/admin/StaffPeerActionsRow.svelte');
+		const catchBlock = row.match(/\} catch \(error\) \{[\s\S]*?\} finally \{/)?.[0] ?? '';
+		expect(catchBlock).not.toBe('');
+		// A refused password (step-up 401) is named and keeps the form open for a retry.
+		expect(catchBlock).toContain("stage === 'stepup'");
+		expect(catchBlock).toContain('401');
+		expect(catchBlock).toContain("'rnp.peer_wrong_password'");
+		// A server refusal is told apart from a lost connection, by status.
+		expect(catchBlock).toContain("'rnp.peer_refused'");
+		expect(catchBlock).toContain("'rnp.peer_error'");
+		// Any other failure closes the confirm state so the re-mounted Switch shows the server's value.
+		expect(catchBlock).toMatch(/\} else \{\s*confirming = false;/);
+		// Never a raw server or Error message (frontend AGENTS.md rule 14).
+		expect(catchBlock).not.toMatch(/\.message/);
+		// The finally block still re-reads the server and re-mounts the Switch.
+		expect(row).toMatch(/finally \{[\s\S]*?staffPeerActions\.refresh\(\);[\s\S]*?switchKey \+= 1;/);
+		// The comment no longer claims something the code does not do.
+		expect(catchBlock).not.toContain("the switch shows the server's value again; turning it on can be retried");
+		// The policy save carries the HTTP status so a refusal can be told from a lost connection.
+		const api = read('api/admin.ts');
+		const saver = api.match(/export async function saveAdminPolicy[\s\S]*?\n\}/)?.[0] ?? '';
+		expect(saver).toContain('{ status: res.status }');
+	});
+
+	test('admins see admin-facing hint and warning, the owner sees the owner text', () => {
+		const row = read('components/admin/StaffPeerActionsRow.svelte');
+		expect(row).toMatch(/isOwner \? 'rnp\.peer_hint' : 'rnp\.peer_hint_admin'/);
+		expect(row).toMatch(/isOwner \? 'rnp\.peer_warning' : 'rnp\.peer_warning_admin'/);
+		const locales = ['en', 'es', 'th'].map((name) => JSON.parse(read(`i18n/locales/${name}.json`)) as { rnp: Record<string, string> });
+		for (const locale of locales) {
+			for (const key of ['peer_hint_admin', 'peer_warning_admin', 'peer_wrong_password', 'peer_refused']) {
+				expect(typeof locale.rnp[key]).toBe('string');
+				expect(locale.rnp[key].length).toBeGreaterThan(0);
+			}
+		}
+		for (const locale of locales.slice(1)) {
+			for (const key of ['peer_hint_admin', 'peer_warning_admin', 'peer_wrong_password', 'peer_refused']) {
+				expect(locale.rnp[key]).not.toBe(locales[0].rnp[key]);
+			}
+		}
+		const en = locales[0].rnp;
+		// The admin text must not speak as if the reader were the owner.
+		expect(en.peer_hint_admin).not.toContain('never applies to you');
+		expect(en.peer_hint_admin).not.toContain('stays yours');
+		expect(en.peer_warning_admin).not.toContain('asks for your password');
+		expect(en.peer_warning_admin).not.toContain('Turn this on');
+		expect(en.peer_hint_admin).toContain('server owner');
+		// Neither the admin text nor the owner text promises that encrypted messages stay away.
+		expect(en.peer_warning_admin).toContain('without asking');
+		// Both hints say a restriction with no recorded placer is not a peer's to lift,
+		// and that the apps do not offer every listed power yet.
+		for (const hint of [en.peer_hint, en.peer_hint_admin]) {
+			expect(hint).toContain('no recorded placer');
+			expect(hint).toContain('The apps do not yet offer');
+		}
+	});
+
 	test('non-English locales translate the switch hint, warning and error', () => {
 		const load = (name: string) => JSON.parse(read(`i18n/locales/${name}.json`)) as { rnp: Record<string, string> };
 		const en = load('en');

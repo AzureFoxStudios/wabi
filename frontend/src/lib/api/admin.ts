@@ -186,7 +186,8 @@ export async function saveAdminPolicy<T>(token: string, key: AdminPolicyKey, con
 		});
 		if (!res.ok) {
 			const error = (await safeJsonParse(res)) as Record<string, any>;
-			throw new Error(error.error || `Failed to save policy: ${key}`);
+			// The status lets callers tell a refusal from a lost connection.
+			throw Object.assign(new Error(error.error || `Failed to save policy: ${key}`), { status: res.status });
 		}
 		try {
 			const data = await res.json();

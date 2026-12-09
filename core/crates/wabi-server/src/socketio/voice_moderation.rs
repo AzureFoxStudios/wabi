@@ -39,6 +39,18 @@ fn voice_restriction_placed_by_non_owner(placed_by: Option<u64>, owner: Option<i
     matches!(placed_by, Some(by) if by > 0 && Some(by as i64) != owner)
 }
 
+// Why a peer lift of a voice restriction refuses, given that the actor may
+// otherwise act on the target: rank is not the reason, the placer is.
+fn voice_peer_lift_refusal(placed_by: Option<u64>, owner: Option<i64>, owner_placed: &'static str, unattributed: &'static str) -> Option<&'static str> {
+    if voice_restriction_placed_by_non_owner(placed_by, owner) {
+        None
+    } else if matches!(placed_by, Some(by) if by > 0 && Some(by as i64) == owner) {
+        Some(owner_placed)
+    } else {
+        Some(unattributed)
+    }
+}
+
 // Placing a voice mute or deafen over an existing one re-attributes it to the
 // caller, so a caller without a strictly higher rank may replace only what it
 // could lift: on itself, a restriction it placed; on a peer admin, one not
@@ -159,16 +171,20 @@ async fn on_voice_unmute(socket: SocketRef, data: Value, state: SioState, io: So
     // different admin that the current owner did not place.
     if target_user_id != my_user_id && !state.app.outranks(my_user_id, target_user_id).await {
         use wabidb::projections::voice_restrictions;
-        let peer_lift = state.app.outranks_or_peer(crate::state::PeerAction::VoiceModeration, my_user_id, target_user_id).await
-            && voice_restriction_placed_by_non_owner(
-                state.app.wdb.engine().projection_state()
-                    .get(voice_restrictions::MUTES, &voice_restrictions::encode_key(&channel_id, target_user_id as u64))
-                    .and_then(|bytes| voice_restrictions::decode_mute(&bytes).ok())
-                    .map(|record| record.muted_by_user_id),
-                *state.app.owner_user_id.read().await,
-            );
-        if !peer_lift {
+        if !state.app.outranks_or_peer(crate::state::PeerAction::VoiceModeration, my_user_id, target_user_id).await {
             let _ = socket.emit("voice-unmute-error", &json!({ "channelId": channel_id, "error": "You can only unmute members of lower rank" }));
+            return;
+        }
+        if let Some(error) = voice_peer_lift_refusal(
+            state.app.wdb.engine().projection_state()
+                .get(voice_restrictions::MUTES, &voice_restrictions::encode_key(&channel_id, target_user_id as u64))
+                .and_then(|bytes| voice_restrictions::decode_mute(&bytes).ok())
+                .map(|record| record.muted_by_user_id),
+            *state.app.owner_user_id.read().await,
+            "The server owner placed this mute; only the owner can lift it",
+            "This mute has no recorded placer; only the server owner can lift it",
+        ) {
+            let _ = socket.emit("voice-unmute-error", &json!({ "channelId": channel_id, "error": error }));
             return;
         }
     }
@@ -187,7 +203,7 @@ async fn on_voice_unmute(socket: SocketRef, data: Value, state: SioState, io: So
         match placed_by_other {
             Ok(false) => {}
             Ok(true) => {
-                let _ = socket.emit("voice-unmute-error", &json!({ "channelId": channel_id, "error": "A mute someone else placed on you is lifted by a higher rank" }));
+                let _ = socket.emit("voice-unmute-error", &json!({ "channelId": channel_id, "error": "A mute someone else placed on you is not yours to lift, whatever your rank; staff who may act on you can lift it" }));
                 return;
             }
             Err(_) => {
@@ -323,16 +339,20 @@ async fn on_voice_undeafen(socket: SocketRef, data: Value, state: SioState, io: 
     // deafen on a different admin that the current owner did not place.
     if target_user_id != my_user_id && !state.app.outranks(my_user_id, target_user_id).await {
         use wabidb::projections::voice_restrictions;
-        let peer_lift = state.app.outranks_or_peer(crate::state::PeerAction::VoiceModeration, my_user_id, target_user_id).await
-            && voice_restriction_placed_by_non_owner(
-                state.app.wdb.engine().projection_state()
-                    .get(voice_restrictions::DEAFENS, &voice_restrictions::encode_key(&channel_id, target_user_id as u64))
-                    .and_then(|bytes| voice_restrictions::decode_deafen(&bytes).ok())
-                    .map(|record| record.deafened_by_user_id),
-                *state.app.owner_user_id.read().await,
-            );
-        if !peer_lift {
+        if !state.app.outranks_or_peer(crate::state::PeerAction::VoiceModeration, my_user_id, target_user_id).await {
             let _ = socket.emit("voice-undeafen-error", &json!({ "channelId": channel_id, "error": "You can only undeafen members of lower rank" }));
+            return;
+        }
+        if let Some(error) = voice_peer_lift_refusal(
+            state.app.wdb.engine().projection_state()
+                .get(voice_restrictions::DEAFENS, &voice_restrictions::encode_key(&channel_id, target_user_id as u64))
+                .and_then(|bytes| voice_restrictions::decode_deafen(&bytes).ok())
+                .map(|record| record.deafened_by_user_id),
+            *state.app.owner_user_id.read().await,
+            "The server owner placed this deafen; only the owner can lift it",
+            "This deafen has no recorded placer; only the server owner can lift it",
+        ) {
+            let _ = socket.emit("voice-undeafen-error", &json!({ "channelId": channel_id, "error": error }));
             return;
         }
     }
@@ -351,7 +371,7 @@ async fn on_voice_undeafen(socket: SocketRef, data: Value, state: SioState, io: 
         match placed_by_other {
             Ok(false) => {}
             Ok(true) => {
-                let _ = socket.emit("voice-undeafen-error", &json!({ "channelId": channel_id, "error": "A deafen someone else placed on you is lifted by a higher rank" }));
+                let _ = socket.emit("voice-undeafen-error", &json!({ "channelId": channel_id, "error": "A deafen someone else placed on you is not yours to lift, whatever your rank; staff who may act on you can lift it" }));
                 return;
             }
             Err(_) => {

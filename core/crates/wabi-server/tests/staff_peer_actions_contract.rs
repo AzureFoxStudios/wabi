@@ -1014,9 +1014,11 @@ async fn switch_on_peer_lift_only_for_non_owner_placed() {
 
     let cases = [
         ("voice-mute", "voice-user-muted", "voice-unmute", "voice-unmute-error", "voice-user-unmuted",
-            "You can only unmute members of lower rank"),
+            "The server owner placed this mute; only the owner can lift it",
+            "This mute has no recorded placer; only the server owner can lift it"),
         ("voice-deafen", "voice-user-deafened", "voice-undeafen", "voice-undeafen-error", "voice-user-undeafened",
-            "You can only undeafen members of lower rank"),
+            "The server owner placed this deafen; only the owner can lift it",
+            "This deafen has no recorded placer; only the server owner can lift it"),
     ];
     let restricted = |state: Arc<AppState>, room: String, place: &'static str| async move {
         if place == "voice-mute" {
@@ -1025,7 +1027,7 @@ async fn switch_on_peer_lift_only_for_non_owner_placed() {
             state.wdb.is_user_deafened(&room, admin_b).await.unwrap()
         }
     };
-    for (place, placed, lift, error, lifted, refusal) in cases {
+    for (place, placed, lift, error, lifted, refusal, _) in cases {
         // The current owner's restriction stays the owner's to lift.
         owner_c.emit(place, json!({"channelId": room, "targetUserId": admin_b})).await;
         assert_eq!(owner_c.event(placed).await["dbUserId"], admin_b);
@@ -1053,6 +1055,25 @@ async fn switch_on_peer_lift_only_for_non_owner_placed() {
             assert_eq!(a_c.outcome(lifted, error, lifted).await["dbUserId"], admin_b);
             assert!(!restricted(state.clone(), room.clone(), place).await);
         }
+
+        // A restriction admin C placed on admin B: B's own lift is refused,
+        // and the refusal does not cite rank, since admin A of B's rank may lift it.
+        c_c.settle().await;
+        c_c.events.clear();
+        c_c.emit(place, json!({"channelId": room, "targetUserId": admin_b})).await;
+        assert_eq!(c_c.event(placed).await["dbUserId"], admin_b);
+        b_c.settle().await;
+        b_c.events.clear();
+        b_c.emit(lift, json!({"channelId": room, "targetUserId": admin_b})).await;
+        let text = b_c.event(error).await["error"].as_str().unwrap().to_string();
+        assert!(!text.contains("higher rank") && !text.contains("lower rank"),
+            "self-{lift} refusal must not cite rank while a peer may lift: {text}");
+        assert!(restricted(state.clone(), room.clone(), place).await);
+        a_c.settle().await;
+        a_c.events.clear();
+        a_c.emit(lift, json!({"channelId": room, "targetUserId": admin_b})).await;
+        assert_eq!(a_c.outcome(lifted, error, lifted).await["dbUserId"], admin_b);
+        assert!(!restricted(state.clone(), room.clone(), place).await);
     }
 
     // An unattributed restriction (written before actor metadata) is not
@@ -1065,9 +1086,9 @@ async fn switch_on_peer_lift_only_for_non_owner_placed() {
         "deafened_by_user_id": 0, "set_at_micros": 0})).unwrap(), seq);
     a_c.settle().await;
     a_c.events.clear();
-    for (_, _, lift, error, _, refusal) in cases {
+    for (_, _, lift, error, _, _, unattributed) in cases {
         a_c.emit(lift, json!({"channelId": room, "targetUserId": admin_b})).await;
-        assert_eq!(a_c.event(error).await["error"], refusal, "{lift} of an unattributed restriction");
+        assert_eq!(a_c.event(error).await["error"], unattributed, "{lift} of an unattributed restriction");
     }
     assert!(state.wdb.is_user_muted(&room, admin_b).await.unwrap() && state.wdb.is_user_deafened(&room, admin_b).await.unwrap());
     assert_eq!(applied(&state), seq);
