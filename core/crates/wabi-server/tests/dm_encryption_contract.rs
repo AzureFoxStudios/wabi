@@ -2017,32 +2017,47 @@ async fn bots_post_in_a_new_room_only_after_every_human_member_chose_server_read
         .await;
     let group = sio_a.event("group-created").await["channelId"].as_str().unwrap().to_string();
     state.wdb.add_channel_member(&group, bot, MemberRole::Member).await.unwrap();
-    // This test is about encryption consent, not triggers: let the bot post
-    // without one, so only the consent rule decides each answer below.
-    state.bot_policy.set_unprompted(bot, &group, true).await.unwrap();
-    let post = |text: &str| {
+    // This test is about encryption consent, not triggers. A DM or group never
+    // takes an unprompted exception, so the bot answers a person's call the
+    // ordinary way (replyTo), and each refusal below is checked by its text so
+    // a trigger refusal cannot pass for the consent rule.
+    let post = |text: &str, reply_to: Option<String>| {
         let (app, credential, ch, text) = (app.clone(), format!("Bot {bot_token}"), group.clone(), text.to_string());
-        async move { request(&app, Method::POST, "/bot/send-message", &credential, json!({"channel_id":ch,"content":text})).await }
+        async move {
+            request(&app, Method::POST, "/bot/send-message", &credential, json!({"channel_id":ch,"content":text,"replyTo":reply_to}))
+                .await
+        }
     };
     let consent = |uid: u64| {
         let (app, auth, ch) = (app.clone(), bearer(&state, uid), group.clone());
         async move { request(&app, Method::POST, &format!("/e2ee/channels/{ch}/allow-server-readable"), &auth, Value::Null).await.0 }
     };
 
-    let (status, body) = post("bot while pending").await;
+    // Nobody can post readable text yet, so there is no call to answer; the
+    // pending refusal comes before the trigger rule and is checked by its text.
+    let (status, body) = post("bot while pending", None).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "pending: {body}");
     // The pending refusal itself, not only the every-member rule that would
     // also refuse here (nobody has chosen server-readable yet).
     assert!(body.to_string().contains("pending or enabled"), "pending: {body}");
     assert_eq!(consent(a).await, StatusCode::OK);
-    let (status, body) = post("bot after one member chose").await;
+    // a, having chosen server-readable, calls the bot in the room.
+    let call_text = "@botrule-bot please answer";
+    let (status, call) =
+        request(&app, Method::POST, "/messages", &bearer(&state, a), json!({"channel_id":group,"content":call_text})).await;
+    assert_eq!(status, StatusCode::OK, "{call}");
+    let call = call["id"].as_str().unwrap().to_string();
+    let (status, body) = post("bot after one member chose", Some(call.clone())).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "b has not chosen server-readable: {body}");
     assert_policy_reason("bot before every member chose", &body);
+    assert!(body.to_string().contains("only after every member"), "not the every-member rule: {body}");
     assert_eq!(consent(b).await, StatusCode::OK);
-    let (status, body) = post("bot after everyone chose").await;
+    let (status, body) = post("bot after everyone chose", Some(call)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let contents = stored(&state, &group).await;
-    assert_eq!(contents, vec!["bot after everyone chose".to_string()]);
+    let mut contents_sorted = contents.clone();
+    contents_sorted.sort();
+    assert_eq!(contents_sorted, vec![call_text.to_string(), "bot after everyone chose".to_string()], "{contents:?}");
 }
 
 #[tokio::test]
