@@ -13,3 +13,17 @@ test('post actions follow ownership and staff roles', () => {
  expect(canManageForumPost(null,2)).toBe(false);
  expect(canManageForumPost({...member(2,'Guest','owner'),isRegistered:false},2)).toBe(false);
 });
+test('staff manage only posts by a strictly lower rank, as the server checks', () => {
+ const mod = member(3,'Mod','moderator'), admin = member(4,'Admin','admin'), owner = member(1,'Owner','owner');
+ expect(canManageForumPost(mod,2,'member')).toBe(true);
+ expect(canManageForumPost(mod,2,undefined)).toBe(true); // unknown author reads as a member
+ expect(canManageForumPost(mod,5,'moderator')).toBe(false); // peer
+ expect(canManageForumPost(mod,4,'admin')).toBe(false);
+ expect(canManageForumPost(mod,1,'owner')).toBe(false);
+ expect(canManageForumPost(admin,5,'moderator')).toBe(true);
+ expect(canManageForumPost(admin,6,'admin')).toBe(false); // peer admin
+ expect(canManageForumPost(admin,1,'owner')).toBe(false);
+ expect(canManageForumPost(owner,4,'admin')).toBe(true);
+ expect(canManageForumPost(mod,3,'moderator')).toBe(true); // own post
+ expect(canManageForumPost(member(7,'Member'),2,'member')).toBe(false);
+});

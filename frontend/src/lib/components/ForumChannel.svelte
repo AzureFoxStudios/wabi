@@ -3,7 +3,8 @@
 	import ProfileMedia from './ProfileMedia.svelte';
 	import { mediaUrl } from '$lib/mediaUrl';
 	import ForumBody from './ForumBody.svelte';
-	import { forumAuthors, canManageForumPost } from '$lib/forumIdentity';
+	import { forumAuthors, canManageForumPost as canManagePostByRank } from '$lib/forumIdentity';
+	import type { User } from '$lib/socket-types';
 	import { onDestroy, tick } from 'svelte';
 	import { get } from 'svelte/store';
 	import { currentChannel, channels, currentUser } from '$lib/socket';
@@ -108,6 +109,11 @@
 	function reveal(node: HTMLElement) {
 		node.scrollIntoView?.({ block: 'nearest' });
 	}
+
+	// Staff act on another member's post only above its author's rank, as the server checks, so
+	// each check reads the author's roster role. Reactive so controls follow role updates.
+	$: canManageForumPost = (user: User | null, authorId: number): boolean =>
+		canManagePostByRank(user, authorId, $forumAuthors.get(authorId)?.highestRole);
 
 	let deletingPostId: string | null = null;
 	async function handleDeletePost(post: ForumPost) {

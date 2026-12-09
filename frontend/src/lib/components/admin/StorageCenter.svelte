@@ -3,7 +3,8 @@
 	import { onMount } from 'svelte';
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { getAuthToken } from '$lib/authSession';
-	import { currentUser } from '$lib/socket';
+	import { currentUser, serverMembers } from '$lib/socket';
+	import { canOfferUploadRevoke } from '$lib/adminRankAffordances';
 
 	type StorageFile = { filename:string; originalName:string; channelId:string|null; uploaderId:number|null; kind:string; size:number; createdAt:string; revoked:boolean; onDisk:boolean };
 	type StorageSummary = { kind:string; count:number; bytes:number };
@@ -17,6 +18,8 @@
 	let query = $state('');
 	let kind = $state('all');
 	const isOwner = $derived(($currentUser?.highestRole ?? '').toLowerCase() === 'owner');
+	// Revoke only where the server would allow it: a non-owner needs the uploader's lower rank.
+	const offerRevoke = (file: StorageFile) => canOfferUploadRevoke($currentUser, file, $serverMembers.find(member => member.dbUserId === file.uploaderId)?.highestRole);
 	const visibleFiles = $derived(files.filter(file => (kind === 'all' || file.kind === kind) && (!query.trim() || `${file.originalName} ${file.filename} ${file.channelId ?? ''}`.toLowerCase().includes(query.trim().toLowerCase()))));
 
 	function formatBytes(bytes:number){ if(bytes < 1024) return `${bytes} ${$_('storage_center.unit_b')}`; const units=[$_('storage_center.unit_kb'),$_('storage_center.unit_mb'),$_('storage_center.unit_gb'),$_('storage_center.unit_tb')]; let n=bytes/1024,i=0; while(n>=1024&&i<units.length-1){n/=1024;i++;} return `${n >= 10 ? n.toFixed(1) : n.toFixed(2)} ${units[i]}`; }
@@ -40,7 +43,7 @@
 				<div class="file-main"><div class="icon">{file.kind.slice(0,1).toUpperCase()}</div><div><strong>{file.originalName}</strong><span>{file.filename}</span><small>{file.channelId ? $_('storage_center.channel_label', { values: { id: file.channelId } }) : $_('storage_center.no_channel')} · {new Date(file.createdAt).toLocaleString()}</small></div></div>
 				<div class="file-size"><strong>{formatBytes(file.size)}</strong><span>{file.kind}</span></div>
 				<div class="state"><span class:bad={!file.onDisk}>{file.onDisk?$_('storage_center.on_disk'):$_('storage_center.bytes_missing')}</span>{#if file.revoked}<span class="bad">{$_('storage_center.revoked')}</span>{/if}</div>
-				<div class="actions">{#if !file.revoked}<button onclick={()=>revoke(file)} disabled={busy===file.filename}>{$_('storage_center.revoke')}</button>{/if}{#if isOwner && file.onDisk}<button class="danger" onclick={()=>deleteBytes(file)} disabled={busy===file.filename}>{$_('storage_center.delete_bytes')}</button>{/if}</div>
+				<div class="actions">{#if !file.revoked && offerRevoke(file)}<button onclick={()=>revoke(file)} disabled={busy===file.filename}>{$_('storage_center.revoke')}</button>{/if}{#if isOwner && file.onDisk}<button class="danger" onclick={()=>deleteBytes(file)} disabled={busy===file.filename}>{$_('storage_center.delete_bytes')}</button>{/if}</div>
 			</article>{/each}</div>
 		{/if}
 	</section>

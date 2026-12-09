@@ -59,7 +59,7 @@
 			channelId,
 			subtitle: author?.username,
 		},
-		canManageForumPost($currentUser, reply.author_user_id)
+		canManageForumPost($currentUser, reply.author_user_id, author?.highestRole)
 			? [{ id: 'delete-reply', label: 'Delete reply', icon: 'trash', danger: true, disabled: deleting, onSelect: onDelete }]
 			: [],
 	);
