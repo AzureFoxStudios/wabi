@@ -861,3 +861,36 @@ async fn staff_rank_orders_owner_admin_moderator_and_ignores_bots_and_lore_tiers
     assert!(state.outranks_with_owner(Some(owner), owner, admin).await);
     assert_eq!(state.staff_rank_with_owner(None, owner).await, Some(0));
 }
+
+/// A role record that no longer decodes is an unknown rank, not a member: the
+/// helper fails closed (actor 0, target 3), so nobody acts on an account whose
+/// stored role is unreadable, and that account cannot act on anyone.
+#[tokio::test]
+async fn staff_rank_fails_closed_when_the_stored_role_does_not_decode() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = configured_server(dir.path(), vec![]).await;
+    let (owner, member, _) = seed(&state).await;
+    let moderator = state.wdb.create_user("rank corrupt moderator", None, "registered-test-hash").await.unwrap();
+    let unreadable = state.wdb.create_user("rank corrupt admin", None, "registered-test-hash").await.unwrap();
+    for (uid, role) in [(moderator, "Moderator"), (unreadable, "Admin")] {
+        state.wdb.ingest_event("rbac", "assign_role", &json!({
+            "userId": uid, "workspaceId": "default-workspace", "role": role, "assignedBy": owner,
+        })).await.unwrap();
+    }
+    // Overwrite the projection row with bytes the role record cannot decode
+    // (the rbac_roles key layout: workspace length, workspace, user id).
+    let workspace = "default-workspace";
+    let mut key = (workspace.len() as u64).to_le_bytes().to_vec();
+    key.extend_from_slice(workspace.as_bytes());
+    key.extend_from_slice(&unreadable.to_le_bytes());
+    let projection = state.wdb.engine().projection_state();
+    assert!(projection.get("rbac_roles", &key).is_some(), "the key layout matches the stored row");
+    projection.insert("rbac_roles", key, b"not a role record".to_vec(), 0);
+
+    let (moderator, unreadable) = (moderator as i64, unreadable as i64);
+    assert_eq!(state.staff_rank(unreadable).await, None, "an unreadable role is unknown, not member");
+    assert!(!state.outranks(moderator, unreadable).await, "a moderator cannot act on an unreadable role");
+    assert!(!state.outranks(unreadable, member as i64).await, "an unreadable role grants no staff power");
+    assert!(!state.outranks(owner as i64, unreadable).await, "an unreadable target ranks as owner");
+    assert_eq!(state.staff_rank(moderator).await, Some(1), "a readable row still ranks");
+}

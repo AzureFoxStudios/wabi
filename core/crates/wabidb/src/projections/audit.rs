@@ -161,12 +161,26 @@ impl AuditProjection {
 
     /// Lookup a user's current role within a workspace, if any.
     pub fn get_role(state: &ProjectionState, workspace_id: &str, user_id: u64) -> Option<String> {
+        Self::get_role_checked(state, workspace_id, user_id).ok().flatten()
+    }
+
+    /// `get_role`, except a stored role row that does not decode is an error
+    /// rather than no role, so a rank check can fail closed on it.
+    pub fn get_role_checked(
+        state: &ProjectionState,
+        workspace_id: &str,
+        user_id: u64,
+    ) -> Result<Option<String>> {
         let key = encode_rbac_key(workspace_id, user_id);
-        state.get("rbac_roles", &key).and_then(|bytes| {
-            serde_json::from_slice::<CurrentRole>(&bytes)
-                .ok()
-                .map(|r| r.role)
-        })
+        let Some(bytes) = state.get("rbac_roles", &key) else {
+            return Ok(None);
+        };
+        serde_json::from_slice::<CurrentRole>(&bytes)
+            .map(|r| Some(r.role))
+            .map_err(|error| crate::error::WabiError::Corrupt {
+                location: "rbac_roles".into(),
+                detail: format!("undecodable role record: {error}"),
+            })
     }
 }
 

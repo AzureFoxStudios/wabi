@@ -841,7 +841,8 @@ impl AppState {
     /// Staff rank of one account on the ladder owner 3 > admin 2 (configured
     /// admins included) > moderator 1 > everyone else 0. Bots, system authors
     /// (`user_id <= 0`) and the Lore tiers rank 0. `None` when the role read
-    /// fails, so callers can fail closed.
+    /// fails or the stored role record does not decode, so callers can fail
+    /// closed.
     ///
     /// Takes the owner from the caller and never reads `owner_user_id`, so a
     /// caller already holding that guard (payments admission) can use it.
@@ -857,8 +858,7 @@ impl AppState {
         }
         match self
             .wdb
-            .get_user_role("default-workspace", user_id as u64)
-            .await
+            .get_user_role_checked("default-workspace", user_id as u64)
         {
             Ok(Some(role)) => match role.as_str() {
                 "Owner" | "Admin" => Some(2),

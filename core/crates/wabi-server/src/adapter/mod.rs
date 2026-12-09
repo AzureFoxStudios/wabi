@@ -85,6 +85,24 @@ impl WdbAdapter {
         self.engine.is_healthy()
     }
 
+    /// `get_user_role`, except a stored role row that does not decode is an
+    /// error rather than no role, so a staff rank check can fail closed.
+    pub fn get_user_role_checked(&self, workspace_id: &str, user_id: u64) -> Result<Option<String>> {
+        let state = self.engine.projection_state();
+        let role = wabidb::projections::audit::AuditProjection::get_role_checked(
+            state,
+            workspace_id,
+            user_id,
+        )?;
+        // A legacy Owner role cannot create a second server owner or keep a
+        // former owner privileged after the durable singleton changes.
+        if workspace_id == "default-workspace" && role.as_deref() == Some("Owner")
+            && wabidb::projections::owner::OwnerProjection::get_owner(state) != Some(user_id) {
+            return Ok(Some("Member".into()));
+        }
+        Ok(role)
+    }
+
     /// Engine config with the bootstrap key resolved the server way:
     /// `WABIDB_ROOT_KEY` env > persisted `<data_dir>/root_key` >
     /// generated + persisted (see `crate::secrets::resolve_root_key`).
@@ -1101,19 +1119,8 @@ impl WabiStore for WdbAdapter {
     }
 
     async fn get_user_role(&self, workspace_id: &str, user_id: u64) -> Result<Option<String>> {
-        let state = self.engine.projection_state();
-        let role = wabidb::projections::audit::AuditProjection::get_role(
-            state,
-            workspace_id,
-            user_id,
-        );
-        // A legacy Owner role cannot create a second server owner or keep a
-        // former owner privileged after the durable singleton changes.
-        if workspace_id == "default-workspace" && role.as_deref() == Some("Owner")
-            && wabidb::projections::owner::OwnerProjection::get_owner(state) != Some(user_id) {
-            return Ok(Some("Member".into()));
-        }
-        Ok(role)
+        // An undecodable row reads as no role here, as it always has.
+        Ok(self.get_user_role_checked(workspace_id, user_id).unwrap_or(None))
     }
 
     async fn list_user_badges(
