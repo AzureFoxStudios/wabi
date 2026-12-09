@@ -1185,6 +1185,7 @@ export class SocketManager {
 
 		on('pin-error', (payload: { messageId?: string; error?: string }) => {
 			console.warn('[socket] pin-error', payload?.messageId, payload?.error);
+			surfaceSocketError('pin-error', payload);
 		});
 
 		// Backend rejection surfaces — avoid silent no-ops for channel/moderation ops.

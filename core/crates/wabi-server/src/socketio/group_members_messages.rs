@@ -93,6 +93,7 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
 
     let is_admin = my_user_id > 0 && !is_private_conversation && state.app.is_admin(my_user_id).await;
     let mut owns_message = false;
+    let mut author: Option<i64> = None;
 
     // Session cache identity check covers live messages. Authorship is the
     // account id only (`user-<id>` from socket sends, the bare id from REST
@@ -102,6 +103,7 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
         if let Some(msgs) = session.get(&channel_id) {
             if let Some(m) = msgs.iter().find(|m| m.get("id").and_then(|v| v.as_str()) == Some(message_id.as_str())) {
                 let author_uid = m.get("userId").and_then(|v| v.as_str()).unwrap_or("");
+                author = author_uid.strip_prefix("user-").unwrap_or(author_uid).parse::<i64>().ok();
                 if my_user_id > 0
                     && (author_uid == format!("user-{}", my_user_id) || author_uid == my_user_id.to_string())
                 {
@@ -112,7 +114,10 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
     }
     if !owns_message && my_user_id > 0 {
         match state.app.wdb.get_message_typed(&message_id).await {
-            Ok(Some(m)) => owns_message = m.author_user_id == my_user_id as u64,
+            Ok(Some(m)) => {
+                owns_message = m.author_user_id == my_user_id as u64;
+                author = Some(m.author_user_id as i64);
+            }
             Ok(None) => {}
             Err(e) => warn!("Failed to check message ownership: {}", e),
         }
@@ -127,6 +132,18 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
             &json!({ "messageId": message_id, "error": "Cannot edit others' messages" }),
         );
         return;
+    }
+    // A staff edit reaches only an author the editor strictly outranks. An
+    // author that cannot be resolved is left to the owner.
+    if !owns_message {
+        let allowed = match author {
+            Some(author) => state.app.outranks(my_user_id, author).await,
+            None => state.app.is_owner(my_user_id).await,
+        };
+        if !allowed {
+            let _ = socket.emit("edit-error", &json!({"messageId": message_id, "code": "rank", "error": "You can only edit messages of members of lower rank"}));
+            return;
+        }
     }
 
     // New server-readable text meets the same safety rules as a new send,
@@ -190,7 +207,8 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
 }
 
 /// Toggle the pinned state of a message. Only the server owner or an admin
-/// (mods+ per the RBAC TODO) may pin. Mirrors the edit/delete permission gate.
+/// may pin, and in a community channel only a message of their own or of an
+/// author they strictly outrank.
 async fn on_toggle_pin(socket: SocketRef, data: Value, state: SioState, io: SocketIo) {
     let channel_id = match data.get("channelId").and_then(|v| v.as_str()) {
         Some(id) => id.to_string(),
@@ -223,6 +241,31 @@ async fn on_toggle_pin(socket: SocketRef, data: Value, state: SioState, io: Sock
             }),
         );
         return;
+    }
+    // In a community channel staff pin another account's message only when
+    // they strictly outrank its author; an unresolved author is left to the
+    // owner. Pinning inside a DM or group is unchanged.
+    let is_private_conversation = matches!(state.app.wdb.get_channel(&channel_id).await, Ok(Some(channel)) if crate::channel_access::is_conversation(channel.channel_kind));
+    if !is_private_conversation {
+        let mut author: Option<i64> = None;
+        {
+            let session = state.app.session_messages.read().await;
+            if let Some(m) = session.get(&channel_id).and_then(|msgs| msgs.iter().find(|m| m.get("id").and_then(|v| v.as_str()) == Some(message_id.as_str()))) {
+                let author_uid = m.get("userId").and_then(|v| v.as_str()).unwrap_or("");
+                author = author_uid.strip_prefix("user-").unwrap_or(author_uid).parse::<i64>().ok();
+            }
+        }
+        if author.is_none() {
+            if let Ok(Some(m)) = state.app.wdb.get_message_typed(&message_id).await { author = Some(m.author_user_id as i64); }
+        }
+        let allowed = match author {
+            Some(author) => author == user_id || state.app.outranks(user_id, author).await,
+            None => is_owner,
+        };
+        if !allowed {
+            let _ = socket.emit("pin-error", &json!({"messageId": message_id, "code": "rank", "error": "You can only pin messages of members of lower rank"}));
+            return;
+        }
     }
 
     let mut new_pinned = false;

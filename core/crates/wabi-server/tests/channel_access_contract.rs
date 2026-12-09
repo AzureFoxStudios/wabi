@@ -4095,3 +4095,76 @@ async fn only_the_owner_clears_a_channel() {
     assert!(observer.events.iter().all(|e| e[0] != "channel-messages-cleared"));
     assert!(!state.wdb.get_message_typed(&first).await.unwrap().unwrap().is_deleted);
 }
+
+#[tokio::test]
+async fn pinning_needs_strictly_higher_rank_outside_conversations() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (room, [owner, admin_a, admin_b, _, _, member_u]) = ranked_text_room(&state).await;
+    let post = |room: String, author: u64, text: &'static str| {
+        let state = state.clone();
+        async move { state.wdb.send_message(&room, author, text, false, &[]).await.unwrap() }
+    };
+    let by_owner = post(room.clone(), owner, "owner").await;
+    let by_a = post(room.clone(), admin_a, "admin a").await;
+    let by_b = post(room.clone(), admin_b, "admin b").await;
+    let by_u = post(room.clone(), member_u, "member u").await;
+    let app = create_api_router(state.clone())
+        .with_state(state.clone())
+        .layer(wabi_server::socketio::create_socket_layer(state.clone()));
+    let mut observer = SocketClient::connect(&app, &jwt(&state, member_u)).await;
+    observer.emit("join-channel", json!(room)).await;
+    observer.event("channel-messages").await;
+    let mut admin = SocketClient::connect(&app, &jwt(&state, admin_a)).await;
+    let mut owner_client = SocketClient::connect(&app, &jwt(&state, owner)).await;
+    // In the room, so an accepted pin reaches the actor as the broadcast.
+    for client in [&mut admin, &mut owner_client] {
+        client.emit("join-channel", json!(room)).await;
+        client.event("channel-messages").await;
+    }
+
+    for message in [&by_owner, &by_b] {
+        admin.emit("toggle-pin-message", json!({"channelId": room, "messageId": message})).await;
+        let (name, error) = first_of(&mut admin, &["pin-error", "message-pinned"]).await;
+        assert_eq!(name, "pin-error", "a non-owner admin pinned {message}: {error}");
+        assert_eq!(error["messageId"], json!(message));
+        assert_eq!(error["code"], "rank", "{error}");
+    }
+
+    async fn pinned(client: &mut SocketClient, room: &str, message: &str) {
+        client.emit("toggle-pin-message", json!({"channelId": room, "messageId": message})).await;
+        loop {
+            let (name, event) = first_of(client, &["pin-error", "message-pinned"]).await;
+            assert_eq!(name, "message-pinned", "pin of {message} refused: {event}");
+            if event["messageId"] == json!(message) {
+                return;
+            }
+        }
+    }
+    pinned(&mut admin, &room, &by_u).await;
+    pinned(&mut owner_client, &room, &by_a).await;
+    pinned(&mut admin, &room, &by_a).await;
+    // The owner's pin of the owner's message is the last broadcast; no
+    // refused pin reached the room before it.
+    owner_client.emit("toggle-pin-message", json!({"channelId": room, "messageId": by_owner})).await;
+    let mut broadcast = Vec::new();
+    loop {
+        let (name, event) = first_of(&mut observer, &["pin-error", "message-pinned"]).await;
+        assert_eq!(name, "message-pinned", "{event}");
+        broadcast.push(event["messageId"].clone());
+        if event["messageId"] == json!(by_owner) {
+            break;
+        }
+    }
+    assert!(!broadcast.contains(&json!(by_b)), "a refused pin of {by_b} was broadcast");
+    assert_eq!(broadcast.iter().filter(|id| **id == json!(by_owner)).count(), 1, "a refused pin of {by_owner} was broadcast");
+
+    // Inside a group the rank comparison does not apply: pinning there is
+    // unchanged until the owner decides who may pin in a conversation.
+    let group = "group-ranked-pins";
+    state.wdb.create_group(group, "ranked pins", owner, &[owner, admin_a, member_u]).await.unwrap();
+    let in_group = post(group.to_string(), owner, "owner in group").await;
+    admin.emit("join-channel", json!(group)).await;
+    admin.event("channel-messages").await;
+    pinned(&mut admin, group, &in_group).await;
+}

@@ -4020,3 +4020,127 @@ async fn emoji_deletion_reaches_only_uploads_of_lower_rank() {
     assert!(!exists("by_peer").await);
     assert!(exists("by_owner").await);
 }
+
+/// A server whose config names `admins` as configured admins.
+async fn server_with_admins(path: &Path, admins: Vec<i64>) -> Arc<AppState> {
+    Arc::new(
+        AppState::new(ServerConfig {
+            host: "127.0.0.1".into(),
+            port: 0,
+            data_dir: path.to_string_lossy().into_owned(),
+            uploads_dir: path.join("uploads").to_string_lossy().into_owned(),
+            jwt_secret: "realtime-security-test-only".into(),
+            turn_enabled: false,
+            turn_uri: None,
+            turn_secret: None,
+            node_id: "test".into(),
+            is_primary: true,
+            server_role: ServerRole::Authority,
+            authority_url: None,
+            admin_user_ids: admins,
+            blacklist_file: path.join("blacklist").to_string_lossy().into_owned(),
+            max_body_size: None,
+            mesh_enabled: false,
+            mesh_peers: vec![],
+            lore: LoreAddonConfig::default(),
+        })
+        .await
+        .unwrap(),
+    )
+}
+
+/// A staff edit of another account's message in a community channel reaches
+/// only authors the editor strictly outranks: not the owner, not a peer admin,
+/// and a configured admin is a peer of a role admin.
+#[tokio::test]
+async fn staff_edit_reaches_only_authors_of_lower_rank() {
+    let dir = tempfile::tempdir().unwrap();
+    // Accounts are numbered in creation order from 3; the fourth (6) is
+    // the configured admin.
+    let state = server_with_admins(dir.path(), vec![6]).await;
+    let mut ids = Vec::new();
+    for name in ["owner", "admin-a", "admin-b", "admin-c", "member-u"] {
+        ids.push(state.wdb.create_user(name, None, "registered-test-hash").await.unwrap());
+    }
+    let [owner, admin_a, admin_b, admin_c, member_u] = [ids[0], ids[1], ids[2], ids[3], ids[4]];
+    assert_eq!(admin_c, 6, "fixture: the configured admin id");
+    state.wdb.claim_owner(owner).await.unwrap();
+    *state.owner_user_id.write().await = Some(owner as i64);
+    for id in [admin_a, admin_b] {
+        state.wdb.ingest_event("rbac", "assign_role", &json!({"userId": id,
+            "workspaceId": "default-workspace", "role": "Admin", "assignedBy": owner})).await.unwrap();
+    }
+    assert!(state.is_admin(admin_a as i64).await && !state.is_owner(admin_a as i64).await);
+    assert!(state.is_admin(admin_c as i64).await && !state.has_role(admin_c as i64, "Admin").await);
+    let room = state.wdb.create_channel("ranked edits", ChannelKind::Text, owner, false).await.unwrap();
+    for id in &ids[1..] {
+        state.wdb.add_channel_member(&room, *id, MemberRole::Member).await.unwrap();
+    }
+    let post = |author: u64, text: &'static str| {
+        let state = state.clone();
+        let room = room.clone();
+        async move { state.wdb.send_message(&room, author, text, false, &[]).await.unwrap() }
+    };
+    let by_owner = post(owner, "owner").await;
+    let by_a = post(admin_a, "admin a").await;
+    let by_b = post(admin_b, "admin b").await;
+    let by_u = post(member_u, "member u").await;
+    let by_u_own = post(member_u, "member u own").await;
+
+    let app = app(&state);
+    let mut observer = SocketClient::connect(&app, &jwt(&state, &claims(member_u, false))).await;
+    observer.emit("join-channel", json!(room)).await;
+    observer.event("channel-messages").await;
+    let mut clients = std::collections::HashMap::new();
+    for actor in [owner, admin_a, admin_c] {
+        let mut client = SocketClient::connect(&app, &jwt(&state, &claims(actor, false))).await;
+        client.emit("join-channel", json!(room)).await;
+        client.event("channel-messages").await;
+        clients.insert(actor, client);
+    }
+    let content = |id: String| {
+        let state = state.clone();
+        async move { state.wdb.get_message_typed(&id).await.unwrap().unwrap().content }
+    };
+
+    for (actor, message, text) in [(admin_a, &by_owner, "owner"), (admin_a, &by_b, "admin b"), (admin_c, &by_b, "admin b")] {
+        let client = clients.get_mut(&actor).unwrap();
+        client.emit("edit-message", json!({"channelId": room, "messageId": message, "newText": "rewritten"})).await;
+        let (name, error) = reply_of(client, &["edit-error", "message-edited"]).await;
+        assert_eq!(name, "edit-error", "{actor} rewrote {message}: {error}");
+        assert_eq!(error["messageId"], json!(message));
+        assert_eq!(error["code"], "rank", "{actor} editing {message}: {error}");
+        assert_eq!(content(message.clone()).await, text, "{actor} must not rewrite {message}");
+    }
+
+    async fn edited(client: &mut SocketClient, room: &str, message: &str) {
+        client.emit("edit-message", json!({"channelId": room, "messageId": message, "newText": "edited"})).await;
+        loop {
+            let (name, event) = reply_of(client, &["edit-error", "message-edited"]).await;
+            assert_eq!(name, "message-edited", "edit of {message} refused: {event}");
+            if event["messageId"] == json!(message) {
+                return;
+            }
+        }
+    }
+    edited(clients.get_mut(&admin_a).unwrap(), &room, &by_u).await;
+    edited(clients.get_mut(&owner).unwrap(), &room, &by_a).await;
+    for message in [&by_u, &by_a] {
+        assert_eq!(content(message.clone()).await, "edited");
+    }
+    // The author's own edit is the last broadcast on the room; no refused
+    // edit came through before it.
+    observer.emit("edit-message", json!({"channelId": room, "messageId": by_u_own, "newText": "edited"})).await;
+    let mut broadcast = Vec::new();
+    loop {
+        let (name, event) = reply_of(&mut observer, &["edit-error", "message-edited"]).await;
+        assert_eq!(name, "message-edited", "the author's own edit was refused: {event}");
+        broadcast.push(event["messageId"].clone());
+        if event["messageId"] == json!(by_u_own) {
+            break;
+        }
+    }
+    for message in [&by_owner, &by_b] {
+        assert!(!broadcast.contains(&json!(message)), "refused edit of {message} was broadcast");
+    }
+}
