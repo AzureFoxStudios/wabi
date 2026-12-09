@@ -2474,8 +2474,8 @@ async fn report_by_id(state: &AppState, app: &Router, owner: u64, id: &str) -> V
         .unwrap_or_else(|| panic!("report {id} is missing: {body}"))
 }
 
-/// The report queue is staff-only: a member and a guest are refused, a
-/// moderator reads it.
+/// The report queue is staff-only: a member, a guest and a guest session
+/// carrying a moderator's or the owner's id are refused, a moderator reads it.
 #[tokio::test]
 async fn report_queue_is_staff_only() {
     let dir = tempfile::tempdir().unwrap();
@@ -2485,7 +2485,14 @@ async fn report_queue_is_staff_only() {
     let moderator = staff_account(&state, "moderator", "Moderator", owner).await;
     let (_, report_id) = reported_member_message(&state, &app, owner, member).await;
 
-    for token in [jwt(&state, &claims(member, false)), jwt(&state, &claims(guest, true))] {
+    // A guest session carrying a staff id passes the role check, so only
+    // staff_auth's is_guest refusal stops it.
+    for token in [
+        jwt(&state, &claims(member, false)),
+        jwt(&state, &claims(guest, true)),
+        jwt(&state, &claims(moderator, true)),
+        jwt(&state, &claims(owner, true)),
+    ] {
         let (status, body) = call(&app, Method::GET, "/server-center/reports", &token, Value::Null).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
         assert_eq!(body["error"], "Staff access required");
