@@ -1166,6 +1166,157 @@ async fn closing_a_media_room_is_for_the_owner_only() {
     }
 }
 
+/// Rank rule 5 follow-up: repointing a media room that is already placed on a
+/// node moves a live call the owner may be in, so like close it is for the
+/// owner only. A non-owner admin may still place a Pending room, but only on a
+/// registered media-relay node; an unknown node id is refused for everyone.
+#[tokio::test]
+async fn repointing_a_placed_media_room_is_for_the_owner_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (owner, voice) = owner_voice_channel(&state).await;
+    let admin = state
+        .wdb
+        .create_user("admin", None, "registered-test-hash")
+        .await
+        .unwrap();
+    state
+        .wdb
+        .ingest_event(
+            "rbac",
+            "assign_role",
+            &json!({"userId":admin, "workspaceId":"default-workspace",
+                    "role":"Admin", "assignedBy":owner}),
+        )
+        .await
+        .unwrap();
+    assert!(state.is_admin(admin as i64).await);
+    assert!(!state.is_owner(admin as i64).await);
+    state
+        .wdb
+        .add_channel_member(&voice, admin, MemberRole::Member)
+        .await
+        .unwrap();
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let node = advertised_livekit_node(&state, &app).await;
+    let admin_token = token(&state, admin, "access", false);
+    let owner_token = token(&state, owner, "access", false);
+    let room = state
+        .media_registry
+        .create_room(voice.clone(), 10)
+        .await
+        .unwrap();
+    state
+        .media_registry
+        .assign_room(&room.room_id, &node, Some("wss://media.example".into()))
+        .await
+        .unwrap();
+    let assign_path = format!("/media/rooms/{}/assign", room.room_id);
+
+    for active in [false, true] {
+        if active {
+            state
+                .media_registry
+                .mark_active(&room.room_id, &node, "wss://media.example".into())
+                .await
+                .unwrap();
+        }
+        let before = media_snapshot(&state).await;
+        for node_id in ["bogus-node", node.as_str()] {
+            let (status, body) = request(
+                &app,
+                "POST",
+                &assign_path,
+                Some(&admin_token),
+                json!({"nodeId":node_id}),
+            )
+            .await;
+            assert_eq!(
+                status,
+                StatusCode::FORBIDDEN,
+                "admin repointed a placed room (active={active}) to {node_id}: {body}"
+            );
+        }
+        let after = state.media_registry.get_room(&room.room_id).await.unwrap();
+        assert_eq!(after.assigned_node_id.as_deref(), Some(node.as_str()));
+        assert_eq!(after.sfu_endpoint.as_deref(), Some("wss://media.example"));
+        assert_eq!(media_snapshot(&state).await, before, "refused assign side effects");
+    }
+
+    // The owner cannot repoint onto a node that is not a registered relay.
+    let before = media_snapshot(&state).await;
+    let (status, body) = request(
+        &app,
+        "POST",
+        &assign_path,
+        Some(&owner_token),
+        json!({"nodeId":"bogus-node"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "owner assigned a bogus node: {body}");
+    assert_eq!(media_snapshot(&state).await, before, "refused assign side effects");
+
+    let (status, body) = request(
+        &app,
+        "POST",
+        &assign_path,
+        Some(&owner_token),
+        json!({"nodeId":node, "sfuEndpoint":"wss://media.example"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "owner repoint: {body}");
+
+    // Placing a Pending room stays admin hosting work, on a real relay node.
+    let other = state
+        .wdb
+        .create_channel("voice two", ChannelKind::Voice, owner, false)
+        .await
+        .unwrap();
+    let pending = state
+        .media_registry
+        .create_room(other.clone(), 10)
+        .await
+        .unwrap();
+    let pending_path = format!("/media/rooms/{}/assign", pending.room_id);
+    let (status, body) = request(
+        &app,
+        "POST",
+        &pending_path,
+        Some(&admin_token),
+        json!({"nodeId":"bogus-node"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "admin placed on a bogus node: {body}");
+    assert_eq!(
+        state
+            .media_registry
+            .get_room(&pending.room_id)
+            .await
+            .unwrap()
+            .status,
+        wabi_server::media::MediaRoomStatus::Pending
+    );
+    let (status, body) = request(
+        &app,
+        "POST",
+        &pending_path,
+        Some(&admin_token),
+        json!({"nodeId":node, "sfuEndpoint":"wss://media.example"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "admin placing a pending room: {body}");
+    assert_eq!(
+        state
+            .media_registry
+            .get_room(&pending.room_id)
+            .await
+            .unwrap()
+            .assigned_node_id
+            .as_deref(),
+        Some(node.as_str())
+    );
+}
+
 #[tokio::test]
 async fn corrupt_durable_mute_queues_deny_all_for_an_active_livekit_participant() {
     use wabi_server::api::media_permissions::refresh_participant_permissions;

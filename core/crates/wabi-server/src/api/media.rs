@@ -308,9 +308,34 @@ async fn assign_room(
             if auth.is_guest || auth.is_bot || !state.is_admin(auth.user_id).await {
                 return Err(MediaApiError::Forbidden);
             }
+            // Placing a Pending room is hosting work; repointing a room that
+            // is already Assigned or Active moves a live call, which may hold
+            // accounts of equal or higher rank: owner only, like close.
+            let allow_reassign = state.is_owner(auth.user_id).await;
+            let current = state
+                .media_registry
+                .get_room(&room_id)
+                .await
+                .ok_or(MediaApiError::NotFound)?;
+            if !allow_reassign
+                && matches!(
+                    current.status,
+                    MediaRoomStatus::Assigned | MediaRoomStatus::Active
+                )
+            {
+                return Err(MediaRoomError::AlreadyPlaced.into());
+            }
+            let nodes = state.node_registry.list_nodes().await;
+            if !nodes.iter().any(|node| {
+                node.node_id == req.node_id
+                    && node.status != NodeStatus::Revoked
+                    && node.capabilities.contains(&NodeCapability::MediaRelay)
+            }) {
+                return Err(MediaRoomError::InvalidNode.into());
+            }
             let room = state
                 .media_registry
-                .assign_room(&room_id, &req.node_id, req.sfu_endpoint)
+                .place_room(&room_id, &req.node_id, req.sfu_endpoint, allow_reassign)
                 .await
                 .map_err(MediaApiError::from)?;
             submit_media_operation(&state, &room, "activate_room", serde_json::json!({})).await?;
@@ -877,6 +902,10 @@ impl IntoResponse for MediaApiError {
             MediaApiError::Registry(MediaRoomError::InvalidNode) => {
                 (StatusCode::BAD_REQUEST, "invalid node for room")
             }
+            MediaApiError::Registry(MediaRoomError::AlreadyPlaced) => (
+                StatusCode::FORBIDDEN,
+                "only the owner can repoint a placed media room",
+            ),
             MediaApiError::Registry(MediaRoomError::Io(msg)) => {
                 tracing::error!("media room io error: {}", msg);
                 (StatusCode::INTERNAL_SERVER_ERROR, "registry io error")

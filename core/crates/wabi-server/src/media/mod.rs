@@ -72,6 +72,8 @@ pub enum MediaRoomError {
     InvalidState,
     #[error("node is not suitable for media relay")]
     InvalidNode,
+    #[error("room is already placed on a node")]
+    AlreadyPlaced,
     #[error("io error: {0}")]
     Io(String),
 }
@@ -169,6 +171,20 @@ impl MediaRoomRegistry {
         node_id: &str,
         sfu_endpoint: Option<String>,
     ) -> Result<MediaRoom, MediaRoomError> {
+        self.place_room(room_id, node_id, sfu_endpoint, true).await
+    }
+
+    /// Assign a room to a node. With `allow_reassign` false, a room that is
+    /// already Assigned or Active is refused under the same write lock, so a
+    /// live call's room cannot be repointed by a caller limited to placing
+    /// Pending rooms.
+    pub async fn place_room(
+        &self,
+        room_id: &str,
+        node_id: &str,
+        sfu_endpoint: Option<String>,
+        allow_reassign: bool,
+    ) -> Result<MediaRoom, MediaRoomError> {
         let mut guard = self.inner.write().await;
         let room = guard
             .rooms
@@ -176,6 +192,14 @@ impl MediaRoomRegistry {
             .ok_or(MediaRoomError::NotFound)?;
         if matches!(room.status, MediaRoomStatus::Closed) {
             return Err(MediaRoomError::InvalidState);
+        }
+        if !allow_reassign
+            && matches!(
+                room.status,
+                MediaRoomStatus::Assigned | MediaRoomStatus::Active
+            )
+        {
+            return Err(MediaRoomError::AlreadyPlaced);
         }
         room.assigned_node_id = Some(node_id.to_string());
         room.assigned_at = Some(Utc::now());
