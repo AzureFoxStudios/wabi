@@ -1259,6 +1259,59 @@ async fn non_member_cannot_list_start_control_or_see_project_workers() {
     assert_eq!(listed["runs"][0]["runId"], r["runId"]);
 }
 
+/// A timed-out member passes the router's `require_channel` layer, which does
+/// not look at timeouts; only `admission()` in project_runs.rs (and the claim
+/// handler's check on the run's creator) refuses these.
+#[tokio::test]
+async fn member_timed_out_in_the_project_cannot_start_control_or_claim_runs() {
+    let (_dir, state, app, h, b, human, bot, channel) = fixture().await;
+    enroll(&app, &channel, &b, &uuid::Uuid::new_v4().to_string()).await;
+    let r = start(&app, &channel, &h, bot, "work").await;
+    let id = r["runId"].as_str().unwrap();
+    let until = chrono::Utc::now().timestamp() as u64 + 3600;
+    state
+        .get_blacklist()
+        .await
+        .unwrap()
+        .restrict_channel(&channel, human as i64, "contract timeout", Some(until))
+        .await
+        .unwrap();
+    let seq = state.wdb.engine().projection_state().applied_commit_seq();
+    for (path, credential, body) in [
+        (
+            format!("/projects/{channel}/runs"),
+            &h,
+            json!({"operationId":uuid::Uuid::new_v4(),"botUserId":bot,"mode":"work","prompt":"Timed out","providerConsent":true}),
+        ),
+        (
+            format!("/projects/{channel}/runs/{id}/control"),
+            &h,
+            json!({"expectedRevision":r["revision"],"action":"pause"}),
+        ),
+        (
+            format!("/projects/{channel}/runs/{id}/claim"),
+            &b,
+            json!({"expectedRevision":r["revision"],"provider":"p","model":"m"}),
+        ),
+    ] {
+        let (s, body) = request(&app, Method::POST, &path, credential, body).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{path}: {body}");
+        assert!(
+            body.to_string().contains("timed out"),
+            "{path} was refused for another reason: {body}"
+        );
+    }
+    assert_eq!(
+        state.wdb.engine().projection_state().applied_commit_seq(),
+        seq,
+        "a timed-out member's run request wrote something"
+    );
+    let runs = state.wdb.project_runs(&channel).unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].status, "queued");
+    assert_eq!(runs[0].revision, r["revision"].as_u64().unwrap());
+}
+
 async fn second_bot(state: &AppState, channel: &str) -> String {
     let other = state
         .wdb
