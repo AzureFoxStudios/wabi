@@ -4693,3 +4693,52 @@ async fn closing_breakouts_needs_to_outrank_every_occupant_and_creator() {
     assert_eq!(member_c.event("voice-self-moved").await["toChannelId"], parents[3]);
     assert_eq!(admin_a_c.event("voice-self-moved").await["toChannelId"], parents[3]);
 }
+
+/// The rules gate must not run before access: an unacknowledged outsider
+/// would otherwise learn which deterministic DM ids exist.
+#[tokio::test]
+async fn unacknowledged_outsider_cannot_tell_an_existing_dm_from_a_missing_one_by_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, guest) = accounts(&state).await;
+    let app = app(&state);
+    let existing = format!("dm-user-{owner}-user-{guest}");
+    state
+        .wdb
+        .create_dm_channel(
+            &existing,
+            "secret DM",
+            Some(&[format!("user-{owner}"), format!("user-{guest}")]),
+            owner as i64,
+        )
+        .await
+        .unwrap();
+    let missing = format!("dm-user-{owner}-user-{}", member + 1000);
+    let response = app
+        .clone()
+        .oneshot(
+            Request::put("/server-center/rules")
+                .header("authorization", format!("Bearer {}", jwt(&state, &claims(owner, false))))
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({"text": "Be kind.", "requireAckBeforePosting": true, "materialChange": true}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let mut outsider = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let mut codes = Vec::new();
+    for id in [&existing, &missing] {
+        outsider
+            .emit("message", json!({"channelId": id, "text": "probe", "clientMessageId": id}))
+            .await;
+        let refused = outsider.event("message-error").await;
+        assert_eq!(refused["channelId"], json!(id), "{refused}");
+        codes.push(refused["code"].clone());
+    }
+    assert_eq!(codes[0], codes[1], "existing vs missing DM answered differently: {codes:?}");
+    assert_eq!(codes[0], "access_denied");
+}

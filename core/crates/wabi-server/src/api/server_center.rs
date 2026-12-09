@@ -640,6 +640,9 @@ async fn set_channel_gate(
         Ok(Some(channel)) if !crate::channel_access::is_conversation(channel.channel_kind)
             && !matches!(channel.channel_kind, wabidb::domain::ChannelKind::Category | wabidb::domain::ChannelKind::Reception) => channel,
         Ok(Some(_)) => return json_error(StatusCode::BAD_REQUEST, "Choose an ordinary room; conversations, Welcome, and category folders use separate access rules"),
+        // A missing DM id answers like an existing conversation, so staff
+        // cannot learn who has a DM with whom.
+        Ok(None) if channel_id.starts_with("dm-") => return json_error(StatusCode::BAD_REQUEST, "Choose an ordinary room; conversations, Welcome, and category folders use separate access rules"),
         Ok(None) => return json_error(StatusCode::NOT_FOUND, "Channel not found"),
         Err(error) => { tracing::error!(%error, "channel gate lookup failed"); return json_error(StatusCode::SERVICE_UNAVAILABLE, "Channel access could not be checked"); }
     };

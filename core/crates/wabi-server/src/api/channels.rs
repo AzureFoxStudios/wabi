@@ -436,6 +436,14 @@ async fn delete_channel(
                 ));
             }
             let all_channels = state.wdb.list_channels(None).await?;
+            // A missing DM id answers like someone else's DM, so staff cannot
+            // learn who has a DM with whom.
+            if id.starts_with("dm-") && !all_channels.iter().any(|c| c.channel_id == id) {
+                crate::channel_access::require_access(&state, auth.user_id, &id).await?;
+                return Err(AppError::BadRequest(
+                    "Delete conversations through their dedicated flow".into(),
+                ));
+            }
             let mut deleted_ids = vec![id.clone()];
             let mut changed = true;
             while changed {

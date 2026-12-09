@@ -4376,3 +4376,68 @@ async fn timed_out_dm_participant_cannot_delete_the_dm() {
     assert_eq!(name, "dm-deleted", "{event}");
     assert!(state.wdb.get_channel(&dm).await.unwrap().is_none());
 }
+
+/// Server rank gives no power inside a DM, so the admin-only channel delete
+/// and channel-gate routes must not tell an existing DM from a missing one.
+#[tokio::test]
+async fn admins_cannot_tell_an_existing_dm_from_a_missing_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, admin, owner) = users(&state).await;
+    state
+        .wdb
+        .ingest_event(
+            "rbac",
+            "assign_role",
+            &json!({"userId": admin, "workspaceId": "default-workspace", "role": "Admin", "assignedBy": owner}),
+        )
+        .await
+        .unwrap();
+    assert!(state.is_admin(admin as i64).await);
+    let app = create_api_router(state.clone())
+        .with_state(state.clone())
+        .layer(wabi_server::socketio::create_socket_layer(state.clone()));
+    let existing = format!("dm-user-{member}-user-{owner}");
+    state
+        .wdb
+        .create_dm_channel(
+            &existing,
+            "secret DM",
+            Some(&[format!("user-{member}"), format!("user-{owner}")]),
+            member as i64,
+        )
+        .await
+        .unwrap();
+    let missing = format!("dm-user-{member}-user-{admin}");
+    let token = jwt(&state, admin);
+    for (method, template, body) in [
+        (Method::DELETE, "/channels/{}", json!(null)),
+        (Method::PUT, "/server-center/channel-gates/{}", json!({"minRole": null})),
+    ] {
+        let (existing_status, existing_body) =
+            request(&app, method.clone(), &template.replace("{}", &existing), &token, body.clone()).await;
+        let (missing_status, missing_body) =
+            request(&app, method.clone(), &template.replace("{}", &missing), &token, body).await;
+        assert_ne!(existing_status, StatusCode::OK, "{method} {template}: {existing_body}");
+        assert_eq!(
+            (missing_status, &missing_body["error"]),
+            (existing_status, &existing_body["error"]),
+            "{method} {template} tells an existing DM from a missing one"
+        );
+    }
+    assert!(state.wdb.get_channel(&existing).await.unwrap().is_some());
+    assert!(state.wdb.get_channel(&missing).await.unwrap().is_none());
+
+    // Ordinary missing channels keep their idempotent delete and not-found gate.
+    let (status, body) = request(&app, Method::DELETE, "/channels/no-such-channel", &token, json!(null)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = request(
+        &app,
+        Method::PUT,
+        "/server-center/channel-gates/no-such-channel",
+        &token,
+        json!({"minRole": null}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+}

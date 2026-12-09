@@ -130,6 +130,17 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
     }
 
     let channel_kind: Option<String> = state.app.wdb.get_channel_kind(&channel_id).await;
+    // Access before the rules gate: a missing DM id and someone else's DM
+    // must give an outsider the same refusal.
+    let allowed = match channel_kind.as_deref() {
+        Some("dm") => can_access_dm(&state, user_id_num, &channel_id).await,
+        _ => can_access_channel(&state, user_id_num, &channel_id).await,
+    };
+    if !allowed {
+        warn!("[sio] user {} denied message to channel {}", user_id_num, channel_id);
+        fail("access_denied", "rejected", "You do not have access to this channel.");
+        return;
+    }
     if !matches!(channel_kind.as_deref(), Some("dm" | "group")) && !state.app.is_owner(user_id_num).await {
         match crate::api::server_center::rules_required_for_post(&state.app.config.data_dir, user_id_num) {
             Ok(true) => { fail("rules_ack_required", "rejected", "Read and acknowledge this server's current rules before posting."); return; }
@@ -140,15 +151,6 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
                 return;
             }
         }
-    }
-    let allowed = match channel_kind.as_deref() {
-        Some("dm") => can_access_dm(&state, user_id_num, &channel_id).await,
-        _ => can_access_channel(&state, user_id_num, &channel_id).await,
-    };
-    if !allowed {
-        warn!("[sio] user {} denied message to channel {}", user_id_num, channel_id);
-        fail("access_denied", "rejected", "You do not have access to this channel.");
-        return;
     }
 
     let Some(blacklist) = state.app.get_blacklist().await else {
