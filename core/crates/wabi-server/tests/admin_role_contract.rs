@@ -866,8 +866,9 @@ async fn staff_rank_orders_owner_admin_moderator_and_ignores_bots_and_lore_tiers
 }
 
 /// A role record that no longer decodes is an unknown rank, not a member: the
-/// helper fails closed (actor 0, target 3), so nobody acts on an account whose
-/// stored role is unreadable, and that account cannot act on anyone.
+/// helper fails closed (actor 0, target 3), so nobody below the owner acts on
+/// an account whose stored role is unreadable (the owner may, to repair it),
+/// and that account cannot act on anyone.
 #[tokio::test]
 async fn staff_rank_fails_closed_when_the_stored_role_does_not_decode() {
     let dir = tempfile::tempdir().unwrap();
@@ -894,8 +895,45 @@ async fn staff_rank_fails_closed_when_the_stored_role_does_not_decode() {
     assert_eq!(state.staff_rank(unreadable).await, None, "an unreadable role is unknown, not member");
     assert!(!state.outranks(moderator, unreadable).await, "a moderator cannot act on an unreadable role");
     assert!(!state.outranks(unreadable, member as i64).await, "an unreadable role grants no staff power");
-    assert!(!state.outranks(owner as i64, unreadable).await, "an unreadable target ranks as owner");
+    assert!(state.outranks(owner as i64, unreadable).await, "the owner may repair an unreadable role");
     assert_eq!(state.staff_rank(moderator).await, Some(1), "a readable row still ranks");
+}
+
+/// The owner can still act on, and repair, an account whose stored role no
+/// longer decodes; lower ranks still fail closed against it.
+#[tokio::test]
+async fn the_owner_can_repair_an_account_whose_stored_role_does_not_decode() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = configured_server(dir.path(), vec![]).await;
+    let (owner, _member, _) = seed(&state).await;
+    let moderator = state.wdb.create_user("repair moderator", None, "registered-test-hash").await.unwrap();
+    let admin = state.wdb.create_user("repair admin", None, "registered-test-hash").await.unwrap();
+    let unreadable = state.wdb.create_user("repair corrupt admin", None, "registered-test-hash").await.unwrap();
+    for (uid, role) in [(moderator, "Moderator"), (admin, "Admin"), (unreadable, "Admin")] {
+        state.wdb.ingest_event("rbac", "assign_role", &json!({
+            "userId": uid, "workspaceId": "default-workspace", "role": role, "assignedBy": owner,
+        })).await.unwrap();
+    }
+    let workspace = "default-workspace";
+    let mut key = (workspace.len() as u64).to_le_bytes().to_vec();
+    key.extend_from_slice(workspace.as_bytes());
+    key.extend_from_slice(&unreadable.to_le_bytes());
+    let projection = state.wdb.engine().projection_state();
+    assert!(projection.get("rbac_roles", &key).is_some(), "the key layout matches the stored row");
+    projection.insert("rbac_roles", key, b"not a role record".to_vec(), 0);
+
+    let (owner, moderator, admin, unreadable) = (owner as i64, moderator as i64, admin as i64, unreadable as i64);
+    assert_eq!(state.staff_rank(unreadable).await, None);
+    assert!(!state.outranks(moderator, unreadable).await, "a moderator still fails closed");
+    assert!(!state.outranks(admin, unreadable).await, "an admin still fails closed");
+    assert!(!state.outranks(unreadable, owner).await, "nobody outranks the owner");
+    assert!(state.outranks(owner, unreadable).await, "the owner may act on an unknown rank");
+    assert!(!state.outranks(owner, owner).await, "the owner still has no self exemption");
+    // The owner's reassignment rewrites the row and repairs the rank.
+    state.wdb.ingest_event("rbac", "assign_role", &json!({
+        "userId": unreadable, "workspaceId": "default-workspace", "role": "Member", "assignedBy": owner,
+    })).await.unwrap();
+    assert_eq!(state.staff_rank(unreadable).await, Some(0), "the row decodes again");
 }
 
 /// Changing another account's server role is a staff power on that account:

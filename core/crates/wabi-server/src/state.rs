@@ -886,10 +886,16 @@ impl AppState {
     /// (owner 3 > admin 2 > moderator 1 > everyone else and bots 0). Equal
     /// rank is refused, nobody outranks the owner, and there is no self
     /// exemption: callers that allow self-actions check `actor == target`
-    /// themselves. A failed role read fails closed (actor 0, target 3).
+    /// themselves. A failed role read fails closed (actor 0, target 3),
+    /// except that the owner outranks an unknown target that is not itself:
+    /// rank 3 comes only from `owner`, never from a role row, so the owner may
+    /// still act on, and repair, an account whose stored role is unreadable.
     pub async fn outranks_with_owner(&self, owner: Option<i64>, actor: i64, target: i64) -> bool {
-        self.staff_rank_with_owner(owner, actor).await.unwrap_or(0)
-            > self.staff_rank_with_owner(owner, target).await.unwrap_or(3)
+        let actor_rank = self.staff_rank_with_owner(owner, actor).await.unwrap_or(0);
+        if actor_rank == 3 && owner != Some(target) {
+            return true;
+        }
+        actor_rank > self.staff_rank_with_owner(owner, target).await.unwrap_or(3)
     }
 
     /// `outranks_with_owner`, reading the server owner once.
