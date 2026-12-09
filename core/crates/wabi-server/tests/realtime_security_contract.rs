@@ -4634,6 +4634,66 @@ async fn raised_gate_drops_voice_roster_slot() {
     assert_voice_slot_gone(&room, owner, mallory, &mut bob, &mut carol, &mut mallory_client).await;
 }
 
+#[tokio::test]
+async fn channel_ban_withdraws_a_recording_announced_before_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_, owner, _) = accounts(&state).await;
+    let app = app(&state);
+    let (room, mallory, mut bob, mut carol, mallory_client) =
+        voice_trio(&state, &app, owner, "recorded banned room", "Member").await;
+    let mallory_stable = format!("user-{mallory}");
+    mallory_client.emit("call-recording-set-active", json!({"active": true, "scope": "channel"})).await;
+    for client in [&mut bob, &mut carol] {
+        let started = client.event("call-recording-presence-changed").await;
+        assert_eq!(started["active"], true, "{started}");
+        assert_eq!(started["recorder"]["userId"], mallory_stable.as_str());
+        assert_eq!(started["channelIds"], json!([room]));
+    }
+
+    state.get_blacklist().await.unwrap()
+        .restrict_channel(&room, mallory as i64, "ban", None).await.unwrap();
+    let io = state.socket_io().unwrap();
+    wabi_server::socketio::evict_channel_user(&io, &state, &room, mallory as i64).await;
+
+    for client in [&mut bob, &mut carol] {
+        let stopped = client.event("call-recording-presence-changed").await;
+        assert_eq!(stopped["active"], false, "{stopped}");
+        assert_eq!(stopped["recorder"]["userId"], mallory_stable.as_str());
+        assert_eq!(stopped["channelIds"], json!([room]));
+    }
+}
+
+#[tokio::test]
+async fn voice_offer_refused_to_peer_that_kept_its_slot_but_lost_access() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_, owner, _) = accounts(&state).await;
+    let app = app(&state);
+    let (room, mallory, mut bob, mut carol, mut mallory_client) =
+        voice_trio(&state, &app, owner, "stale slot voice room", "Member").await;
+    // Ban without eviction: Mallory's roster slot stays, her access does not.
+    state.get_blacklist().await.unwrap()
+        .restrict_channel(&room, mallory as i64, "ban", None).await.unwrap();
+    mallory_client.barrier().await;
+    mallory_client.events.clear();
+
+    bob.emit("webrtc-offer", json!({"channelId": room, "targetId": mallory_client.socket_id,
+        "offer": {"type": "offer", "sdp": "stale-slot-canary"}})).await;
+    bob.emit("webrtc-offer", json!({"channelId": room, "targetId": carol.socket_id,
+        "offer": {"type": "offer", "sdp": "retained-canary"}})).await;
+    // The retained peer still gets channel-scoped signaling.
+    assert_eq!(carol.event("webrtc-offer").await["offer"]["sdp"], "retained-canary");
+
+    for client in [&mut bob, &mut mallory_client] {
+        client.barrier().await;
+    }
+    assert!(
+        !mallory_client.events.iter().any(|event| event[0] == "webrtc-offer"),
+        "a roster slot without access still received an offer: {:?}", mallory_client.events
+    );
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn closing_breakouts_needs_to_outrank_every_occupant_and_creator() {
     let dir = tempfile::tempdir().unwrap();

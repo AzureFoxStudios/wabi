@@ -209,6 +209,24 @@ pub fn recording_presence_remove(socket_id: &str) -> Option<RecordingPresenceEnt
         .remove(socket_id)
 }
 
+/// Stop addressing `channel_id` in a socket's channel-scope recording (its
+/// roster slot there was evicted). Returns the entry narrowed to that channel
+/// so the caller can broadcast its deactivation; forgets the recording when
+/// no channel remains.
+pub fn recording_presence_drop_channel(socket_id: &str, channel_id: &str) -> Option<RecordingPresenceEntry> {
+    let mut map = recording_presence_map().write().expect("recording presence lock");
+    let entry = map.get_mut(socket_id)?;
+    if entry.scope != "channel" || !entry.channel_ids.iter().any(|id| id == channel_id) {
+        return None;
+    }
+    entry.channel_ids.retain(|id| id != channel_id);
+    let dropped = RecordingPresenceEntry { channel_ids: vec![channel_id.to_string()], ..entry.clone() };
+    if entry.channel_ids.is_empty() {
+        map.remove(socket_id);
+    }
+    Some(dropped)
+}
+
 /// Cheap recursive size estimate for a parsed JSON envelope — dominated by
 /// the base64 payload strings, so string lengths carry the signal.
 pub fn json_size_hint(value: &serde_json::Value) -> usize {
@@ -947,5 +965,27 @@ mod call_security_tests {
         assert_eq!(recording_presence_upsert(socket, next.clone()), Some(entry));
         assert_eq!(recording_presence_remove(socket), Some(next));
         assert!(recording_presence_remove(socket).is_none());
+    }
+
+    #[test]
+    fn recording_presence_drop_channel_narrows_then_forgets() {
+        let socket = "rec-pres-drop-test-socket";
+        let entry = RecordingPresenceEntry {
+            stable_id: "user-43".to_string(),
+            username: "recorder".to_string(),
+            scope: "channel".to_string(),
+            channel_ids: vec!["ch-a".to_string(), "ch-b".to_string()],
+        };
+        recording_presence_upsert(socket, entry.clone());
+        assert!(recording_presence_drop_channel(socket, "ch-c").is_none());
+        let dropped = recording_presence_drop_channel(socket, "ch-a").unwrap();
+        assert_eq!(dropped.channel_ids, vec!["ch-a".to_string()]);
+        assert!(recording_presence_drop_channel(socket, "ch-a").is_none());
+        assert_eq!(recording_presence_drop_channel(socket, "ch-b").unwrap().channel_ids, vec!["ch-b".to_string()]);
+        assert!(recording_presence_remove(socket).is_none());
+        // A group recording is not a voice roster slot's to withdraw.
+        recording_presence_upsert(socket, RecordingPresenceEntry { scope: "group".to_string(), ..entry });
+        assert!(recording_presence_drop_channel(socket, "ch-a").is_none());
+        assert!(recording_presence_remove(socket).is_some());
     }
 }
