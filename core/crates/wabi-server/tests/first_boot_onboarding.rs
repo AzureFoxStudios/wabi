@@ -1047,6 +1047,134 @@ async fn desktop_invites_are_owner_only_one_use_and_revoke_survives_restart() {
 }
 
 #[tokio::test]
+async fn non_owner_admin_cannot_list_create_or_revoke_invitations() {
+    use wabidb::engine::wabi_store::WabiStore;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (state, app) = managed_server(dir.path()).await;
+    let owner = managed_owner(&app).await;
+    let owner_token = owner["accessToken"].as_str().unwrap();
+    let owner_id = owner["user"]["id"].as_i64().unwrap();
+    let grant = json_response(
+        app.clone()
+            .oneshot(api_request(
+                "/invites",
+                serde_json::json!({"expiresInHours":24}),
+                Some(owner_token),
+            ))
+            .await
+            .unwrap(),
+    )
+    .await;
+    let response = app
+        .clone()
+        .oneshot(api_request(
+            "/auth/register",
+            serde_json::json!({"username":"alice","password":"password123","inviteToken":grant["token"]}),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let admin = json_response(response).await;
+    let admin_token = admin["accessToken"].as_str().unwrap();
+    let admin_id = admin["user"]["id"].as_i64().unwrap();
+    state
+        .wdb
+        .ingest_event(
+            "rbac",
+            "assign_role",
+            &serde_json::json!({
+                "userId":admin_id,"workspaceId":"default-workspace","role":"Admin","assignedBy":owner_id,
+            }),
+        )
+        .await
+        .unwrap();
+    assert!(state.is_admin(admin_id).await);
+
+    let new_grant = json_response(
+        app.clone()
+            .oneshot(api_request(
+                "/invites",
+                serde_json::json!({"expiresInHours":1}),
+                Some(owner_token),
+            ))
+            .await
+            .unwrap(),
+    )
+    .await;
+    let grant_id = new_grant["id"].as_str().unwrap();
+    let get = |bearer: &str| {
+        Request::get("/invites")
+            .header("authorization", format!("Bearer {bearer}"))
+            .body(Body::empty())
+            .unwrap()
+    };
+    let delete = |bearer: &str| {
+        Request::delete(format!("/invites/{grant_id}"))
+            .header("authorization", format!("Bearer {bearer}"))
+            .body(Body::empty())
+            .unwrap()
+    };
+    let owner_listing = || async {
+        let response = app.clone().oneshot(get(owner_token)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        json_response(response).await["invites"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    let before = owner_listing().await;
+
+    // An admin who is not the owner cannot list invitations.
+    let response = app.clone().oneshot(get(admin_token)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        json_response(response).await["error"],
+        "Owner access required to manage invitations"
+    );
+
+    // ...nor revoke the owner's grant: it stays listed and unrevoked.
+    assert_eq!(
+        app.clone().oneshot(delete(admin_token)).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+    let listed = owner_listing().await;
+    let entry = listed
+        .iter()
+        .find(|invite| invite["id"] == grant_id)
+        .expect("the owner's grant is still listed");
+    assert_eq!(entry["revoked"], false);
+
+    // ...nor create one: the owner's listing does not grow.
+    assert_eq!(
+        app.clone()
+            .oneshot(api_request(
+                "/invites",
+                serde_json::json!({"expiresInHours":24}),
+                Some(admin_token),
+            ))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(owner_listing().await.len(), before.len());
+
+    // The owner still revokes the same grant.
+    assert_eq!(
+        app.clone().oneshot(delete(owner_token)).await.unwrap().status(),
+        StatusCode::OK
+    );
+    let listed = owner_listing().await;
+    let entry = listed
+        .iter()
+        .find(|invite| invite["id"] == grant_id)
+        .unwrap();
+    assert_eq!(entry["revoked"], true);
+}
+
+#[tokio::test]
 async fn damaged_admission_policy_never_reopens_registration() {
     let dir = tempfile::tempdir().unwrap();
     let state = Arc::new(AppState::new(test_config(dir.path())).await.unwrap());
