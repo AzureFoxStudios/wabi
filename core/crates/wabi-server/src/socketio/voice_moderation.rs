@@ -69,6 +69,21 @@ async fn on_voice_mute(socket: SocketRef, data: Value, state: SioState, io: Sock
         let _ = socket.emit("voice-mute-error", &json!({ "error": "You can only mute members of lower rank" }));
         return;
     }
+    // Without a strictly higher rank (a peer admin, or the target itself),
+    // placing a new mute must not replace one the current owner placed:
+    // that would re-attribute it and let it be lifted without the owner.
+    if !state.app.is_owner(my_user_id).await && !state.app.outranks(my_user_id, target_user_id).await {
+        use wabidb::projections::voice_restrictions;
+        let existing = state.app.wdb.engine().projection_state()
+            .get(voice_restrictions::MUTES, &voice_restrictions::encode_key(&channel_id, target_user_id as u64));
+        if let Some(bytes) = existing {
+            let placed_by = voice_restrictions::decode_mute(&bytes).ok().map(|record| record.muted_by_user_id);
+            if !voice_restriction_placed_by_non_owner(placed_by, *state.app.owner_user_id.read().await) {
+                let _ = socket.emit("voice-mute-error", &json!({ "channelId": channel_id, "error": "A restriction the owner placed is changed only by the owner" }));
+                return;
+            }
+        }
+    }
 
     // Mute the user on this channel
     if let Err(e) = state.app.wdb.mute_user(&channel_id, my_user_id as u64, target_user_id as u64, i64::MAX).await {
@@ -215,6 +230,21 @@ async fn on_voice_deafen(socket: SocketRef, data: Value, state: SioState, io: So
     if !voice_moderator_outranks(&state, my_user_id, target_user_id, Some(crate::state::PeerAction::VoiceModeration)).await {
         let _ = socket.emit("voice-deafen-error", &json!({ "error": "You can only deafen members of lower rank" }));
         return;
+    }
+    // Without a strictly higher rank (a peer admin, or the target itself),
+    // placing a new deafen must not replace one the current owner placed:
+    // that would re-attribute it and let it be lifted without the owner.
+    if !state.app.is_owner(my_user_id).await && !state.app.outranks(my_user_id, target_user_id).await {
+        use wabidb::projections::voice_restrictions;
+        let existing = state.app.wdb.engine().projection_state()
+            .get(voice_restrictions::DEAFENS, &voice_restrictions::encode_key(&channel_id, target_user_id as u64));
+        if let Some(bytes) = existing {
+            let placed_by = voice_restrictions::decode_deafen(&bytes).ok().map(|record| record.deafened_by_user_id);
+            if !voice_restriction_placed_by_non_owner(placed_by, *state.app.owner_user_id.read().await) {
+                let _ = socket.emit("voice-deafen-error", &json!({ "channelId": channel_id, "error": "A restriction the owner placed is changed only by the owner" }));
+                return;
+            }
+        }
     }
 
     // Deafen the user on this channel

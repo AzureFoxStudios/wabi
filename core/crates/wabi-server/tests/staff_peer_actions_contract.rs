@@ -1073,6 +1073,65 @@ async fn switch_on_peer_lift_only_for_non_owner_placed() {
     assert_eq!(applied(&state), seq);
 }
 
+/// Switch on: placing a new voice mute or deafen over one the current owner
+/// placed on an admin is refused, both for a peer admin and for the admin
+/// itself, so the owner's restriction cannot be re-attributed and then lifted.
+#[tokio::test(flavor = "current_thread")]
+async fn switch_on_remute_cannot_launder_owner_placed_restriction() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let state = server(tmp.path()).await;
+    let (owner, admin_a, admin_b, _member) = seed(&state).await;
+    let room = unique_voice_channel(&state, "launder", owner).await;
+    for uid in [owner, admin_a, admin_b] {
+        state.wdb.add_channel_member(&room, uid, MemberRole::Member).await.unwrap();
+    }
+    let app = app(&state).layer(wabi_server::socketio::create_socket_layer(state.clone()));
+    set_switch(tmp.path(), Some(SWITCH_ON));
+    let mut owner_c = Client::connect(&app, &token(&state, owner, "o-socket", false)).await;
+    let mut a_c = Client::connect(&app, &token(&state, admin_a, "a-socket", false)).await;
+    let mut b_c = Client::connect(&app, &token(&state, admin_b, "b-socket", false)).await;
+    for client in [&mut owner_c, &mut a_c, &mut b_c] {
+        client.join_voice(&room).await;
+    }
+
+    for (place, placed, place_error, lift, lift_error, lifted) in [
+        ("voice-mute", "voice-user-muted", "voice-mute-error", "voice-unmute", "voice-unmute-error", "voice-user-unmuted"),
+        ("voice-deafen", "voice-user-deafened", "voice-deafen-error", "voice-undeafen", "voice-undeafen-error", "voice-user-undeafened"),
+    ] {
+        let restricted = || {
+            let (state, room) = (state.clone(), room.clone());
+            async move {
+                if place == "voice-mute" {
+                    state.wdb.is_user_muted(&room, admin_b).await.unwrap()
+                } else {
+                    state.wdb.is_user_deafened(&room, admin_b).await.unwrap()
+                }
+            }
+        };
+        owner_c.emit(place, json!({"channelId": room, "targetUserId": admin_b})).await;
+        assert_eq!(owner_c.event(placed).await["dbUserId"], admin_b);
+        // A peer admin re-placing, then the admin itself re-placing; each
+        // then tries to lift.
+        for actor in [&mut a_c, &mut b_c] {
+            actor.settle().await;
+            actor.events.clear();
+            let before = applied(&state);
+            actor.emit(place, json!({"channelId": room, "targetUserId": admin_b})).await;
+            assert_eq!(actor.outcome(placed, place_error, place_error).await["error"],
+                "A restriction the owner placed is changed only by the owner", "re-{place} over the owner's");
+            actor.emit(lift, json!({"channelId": room, "targetUserId": admin_b})).await;
+            actor.outcome(lifted, lift_error, lift_error).await;
+            assert_eq!(applied(&state), before, "a refused re-{place} or {lift} writes nothing");
+            assert!(restricted().await, "the owner's {place} must survive");
+        }
+        owner_c.settle().await;
+        assert!(!owner_c.saw(lifted), "a refused lift was broadcast");
+        owner_c.emit(lift, json!({"channelId": room, "targetUserId": admin_b})).await;
+        assert_eq!(owner_c.outcome(lifted, lift_error, lifted).await["dbUserId"], admin_b);
+        assert!(!restricted().await);
+    }
+}
+
 /// Switch on: an admin auto-assigns, moves into and closes breakout rooms
 /// holding a different admin; the owner inside a room still blocks closing.
 #[tokio::test(flavor = "current_thread")]
