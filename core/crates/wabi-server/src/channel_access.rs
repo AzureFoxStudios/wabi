@@ -157,11 +157,15 @@ async fn own_channel_role_allows(state: &AppState, user_id: i64, channel_id: &st
 /// Require a live channel and its current authorization. Never infer membership
 /// from dm-* IDs: doing so resurrects access after removal/deletion/replay.
 pub async fn require_access(state: &AppState, user_id: i64, channel_id: &str) -> Result<Channel> {
-    let channel = state
-        .wdb
-        .get_channel(channel_id)
-        .await?
-        .ok_or_else(|| AppError::NotFound("Channel not found".into()))?;
+    let channel = match state.wdb.get_channel(channel_id).await? {
+        Some(channel) => channel,
+        // DM ids are deterministic: a missing one answers like someone else's,
+        // so an outsider cannot learn who has a DM with whom.
+        None if channel_id.starts_with("dm-") => {
+            return Err(AppError::Forbidden("Channel access denied".into()))
+        }
+        None => return Err(AppError::NotFound("Channel not found".into())),
+    };
     let blacklist = state
         .get_blacklist()
         .await

@@ -4168,3 +4168,167 @@ async fn pinning_needs_strictly_higher_rank_outside_conversations() {
     admin.event("channel-messages").await;
     pinned(&mut admin, group, &in_group).await;
 }
+
+/// 1:1 DM ids are deterministic and account ids are listed, so an outsider
+/// must get the same answer for someone else's DM as for one that does not exist.
+#[tokio::test]
+async fn outsiders_cannot_tell_an_existing_dm_from_a_missing_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, outsider, invited) = users(&state).await;
+    let app = create_api_router(state.clone())
+        .with_state(state.clone())
+        .layer(wabi_server::socketio::create_socket_layer(state.clone()));
+    let existing = format!("dm-user-{member}-user-{invited}");
+    state
+        .wdb
+        .create_dm_channel(
+            &existing,
+            "secret DM",
+            Some(&[format!("user-{member}"), format!("user-{invited}")]),
+            member as i64,
+        )
+        .await
+        .unwrap();
+    let missing = format!("dm-user-{member}-user-{outsider}");
+    let token = jwt(&state, outsider);
+    for (method, template) in [
+        (Method::GET, "/channels/{}"),
+        (Method::GET, "/messages/{}"),
+        (Method::GET, "/channels/{}/retention"),
+        (Method::POST, "/channels/{}/join"),
+        (Method::PUT, "/channels/{}/retention"),
+    ] {
+        let (existing_status, existing_body) = request(
+            &app,
+            method.clone(),
+            &template.replace("{}", &existing),
+            &token,
+            json!({"retention":"forever"}),
+        )
+        .await;
+        let (missing_status, missing_body) = request(
+            &app,
+            method.clone(),
+            &template.replace("{}", &missing),
+            &token,
+            json!({"retention":"forever"}),
+        )
+        .await;
+        assert_eq!(existing_status, StatusCode::FORBIDDEN, "{method} {template}: {existing_body}");
+        assert_eq!(
+            (missing_status, &missing_body["error"]),
+            (existing_status, &existing_body["error"]),
+            "{method} {template} tells an existing DM from a missing one"
+        );
+    }
+    assert!(state.wdb.get_channel(&missing).await.unwrap().is_none());
+    assert_eq!(
+        state.channel_auto_delete_label.read().await.get(&existing),
+        None,
+        "a refused retention write changed the DM"
+    );
+
+    let mut socket = SocketClient::connect(&app, &token).await;
+    socket.emit("delete-dm", json!({"channelId": existing})).await;
+    let existing_error = socket.event("dm-error").await;
+    socket.emit("delete-dm", json!({"channelId": missing})).await;
+    let missing_error = socket.event("dm-error").await;
+    assert_eq!(existing_error["error"], "Channel access denied");
+    assert_eq!(missing_error["error"], existing_error["error"]);
+    assert!(state.wdb.get_channel(&existing).await.unwrap().is_some());
+
+    // Ordinary channels keep their not-found answer.
+    let (status, body) = request(&app, Method::GET, "/channels/no-such-channel", &token, json!({})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+}
+
+/// Retention changes every participant's storage, so it is a write a timeout
+/// stops, while the timed-out member can still read it.
+#[tokio::test]
+async fn timed_out_member_cannot_change_conversation_retention() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, _, owner) = users(&state).await;
+    let group = channel(&state, member, ChannelKind::GroupDm).await;
+    state
+        .wdb
+        .add_channel_member(&group, owner, MemberRole::Member)
+        .await
+        .unwrap();
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let endpoint = format!("/channels/{group}/retention");
+    let (status, body) = request(&app, Method::PUT, &endpoint, &jwt(&state, owner), json!({"retention":"live"})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let until = chrono::Utc::now().timestamp() as u64 + 600;
+    state
+        .get_blacklist()
+        .await
+        .unwrap()
+        .restrict_channel(&group, member as i64, "timeout", Some(until))
+        .await
+        .unwrap();
+    for label in ["forever", "1m"] {
+        let (status, body) = request(&app, Method::PUT, &endpoint, &jwt(&state, member), json!({"retention":label})).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "a timed-out member set retention {label}: {body}");
+        assert!(body["error"].as_str().unwrap_or_default().contains("timed out"), "{body}");
+    }
+    assert_eq!(
+        wabi_server::api::retention_policy::label(dir.path().to_str().unwrap(), &group)
+            .unwrap()
+            .as_deref(),
+        Some("live"),
+    );
+    assert_eq!(
+        state.channel_auto_delete_label.read().await.get(&group).map(String::as_str),
+        Some("live"),
+    );
+    let (status, body) = request(&app, Method::GET, &endpoint, &jwt(&state, member), json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = request(&app, Method::PUT, &endpoint, &jwt(&state, owner), json!({"retention":"forever"})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+/// Deleting a DM removes it and its shared notes for both people; a timeout
+/// stops it as it stops deleting a single note.
+#[tokio::test]
+async fn timed_out_dm_participant_cannot_delete_the_dm() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, _, invited) = users(&state).await;
+    let app = create_api_router(state.clone())
+        .with_state(state.clone())
+        .layer(wabi_server::socketio::create_socket_layer(state.clone()));
+    let dm = format!("dm-user-{member}-user-{invited}");
+    state
+        .wdb
+        .create_dm_channel(
+            &dm,
+            "secret DM",
+            Some(&[format!("user-{member}"), format!("user-{invited}")]),
+            member as i64,
+        )
+        .await
+        .unwrap();
+    let until = chrono::Utc::now().timestamp() as u64 + 600;
+    state
+        .get_blacklist()
+        .await
+        .unwrap()
+        .restrict_channel(&dm, member as i64, "timeout", Some(until))
+        .await
+        .unwrap();
+    let mut timed_out = SocketClient::connect(&app, &jwt(&state, member)).await;
+    let mut peer = SocketClient::connect(&app, &jwt(&state, invited)).await;
+    timed_out.emit("delete-dm", json!({"channelId": dm})).await;
+    let (name, event) = first_of(&mut timed_out, &["dm-error", "dm-deleted"]).await;
+    assert_eq!(name, "dm-error", "a timed-out participant deleted the DM: {event}");
+    assert!(event["error"].as_str().unwrap().contains("timed out"), "{event}");
+    assert!(state.wdb.get_channel(&dm).await.unwrap().is_some());
+    assert!(peer.events.iter().all(|e| e[0] != "dm-deleted"));
+
+    peer.emit("delete-dm", json!({"channelId": dm})).await;
+    let (name, event) = first_of(&mut peer, &["dm-error", "dm-deleted"]).await;
+    assert_eq!(name, "dm-deleted", "{event}");
+    assert!(state.wdb.get_channel(&dm).await.unwrap().is_none());
+}

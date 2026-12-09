@@ -165,16 +165,23 @@ async fn on_delete_dm(socket: SocketRef, data: Value, state: SioState, io: Socke
         None => return,
     };
 
+    // Auth check first: a missing DM id answers like someone else's DM.
+    let Some(identity) = require_socket_channel(&socket, &state, &channel_id, "dm-error").await else { return; };
+
     if state.app.wdb.get_channel_kind(&channel_id).await.as_deref() != Some("dm") {
         let _ = socket.emit("dm-error", &json!({ "error": "Not a DM channel", "channelId": channel_id }));
         return;
     }
 
-    // Auth check
-    let Some(identity) = require_socket_channel(&socket, &state, &channel_id, "dm-error").await else { return; };
     let my_user_id = identity.user_id;
     if my_user_id <= 0 || identity.is_guest {
         let _ = socket.emit("dm-error", &json!({ "error": "Guests cannot delete DMs", "channelId": channel_id }));
+        return;
+    }
+    // Deleting the DM removes it and its shared notes for both people: a
+    // timed-out participant cannot, as they cannot delete one note.
+    if let Err(error) = crate::channel_access::require_participation(&state.app, my_user_id, &channel_id).await {
+        let _ = socket.emit("dm-error", &json!({ "error": error.to_string(), "channelId": channel_id }));
         return;
     }
 

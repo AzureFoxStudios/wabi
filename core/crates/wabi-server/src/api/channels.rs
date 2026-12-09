@@ -93,9 +93,13 @@ async fn get_channel(
     auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<ChannelResponse>> {
-    let channel = state.wdb.get_channel(&id).await
-        .map_err(|e| AppError::Internal(format!("wdb get_channel: {e}")))?
-        .ok_or_else(|| AppError::NotFound(format!("Channel {id} not found")))?;
+    let channel = match state.wdb.get_channel(&id).await
+        .map_err(|e| AppError::Internal(format!("wdb get_channel: {e}")))? {
+        Some(channel) => channel,
+        // A missing DM answers like someone else's DM: DM ids are guessable.
+        None if id.starts_with("dm-") => return Err(AppError::Forbidden("Channel access denied".into())),
+        None => return Err(AppError::NotFound(format!("Channel {id} not found"))),
+    };
     if crate::channel_access::is_conversation(channel.channel_kind) {
         crate::channel_access::require_access(&state, auth.user_id, &id).await?;
     } else {
@@ -228,13 +232,16 @@ async fn set_channel_retention(
             "Bots cannot change a room's retention".into(),
         ));
     }
-    let channel = state.wdb.get_channel(&id).await?
-        .ok_or_else(|| AppError::NotFound(format!("Channel {id} not found")))?;
+    let channel = match state.wdb.get_channel(&id).await? {
+        Some(channel) => channel,
+        None if id.starts_with("dm-") => return Err(AppError::Forbidden("Channel access denied".into())),
+        None => return Err(AppError::NotFound(format!("Channel {id} not found"))),
+    };
     if crate::channel_access::is_conversation(channel.channel_kind) {
         // Private retention is a participant choice, not an admin-surveillance
-        // privilege. Keep the existing DM/group behavior while making the exact
-        // choice restart-safe.
-        crate::channel_access::require_access(&state, auth.user_id, &id).await?;
+        // privilege. It changes every participant's storage, so a timed-out
+        // member cannot make it.
+        crate::channel_access::require_participation(&state, auth.user_id, &id).await?;
     } else if !state.is_admin(auth.user_id).await {
         return Err(AppError::Unauthorized("only admins can change community-channel retention".into()));
     }
@@ -539,9 +546,12 @@ async fn join_channel(
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>> {
     let user_id = auth.user_id;
-    let channel = state.wdb.get_channel(&id).await
-        .map_err(|e| AppError::Internal(format!("wdb get_channel: {e}")))?
-        .ok_or_else(|| AppError::NotFound(format!("Channel {id} not found")))?;
+    let channel = match state.wdb.get_channel(&id).await
+        .map_err(|e| AppError::Internal(format!("wdb get_channel: {e}")))? {
+        Some(channel) => channel,
+        None if id.starts_with("dm-") => return Err(AppError::Forbidden("Conversation membership required".into())),
+        None => return Err(AppError::NotFound(format!("Channel {id} not found"))),
+    };
     let already_member = crate::channel_access::is_member(&state, user_id, &id).await?;
     let blacklist = state.get_blacklist().await.ok_or_else(|| AppError::Internal("Channel restriction enforcement unavailable".into()))?;
     if blacklist.is_channel_banned(&id, user_id).await.is_some() {
