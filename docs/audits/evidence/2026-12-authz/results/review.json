@@ -2737,6 +2737,54 @@
    "status": "fixed",
    "tests_run": "All commands were run with CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons.\nBefore the fix: --test first_boot_onboarding with the three new tests: 0 passed, 3 failed, each for the reason expected. A variant of the invite test with the clash assertion relaxed to any 4xx: 1 failed (403 on the retry).\nAfter the fix: --test first_boot_onboarding: 26 passed, 1 failed (the U+2028 case at the end of a name, explained in the notes). After moving that case into the middle of the name: 27 passed, 0 failed. Also before the full re-run, with only the user.rs hunk stashed, new_names_refuse_every_invisible_format_character failed (ronin\\u{206a} accepted).\nOther targets after the fix: --test auth_revocation_recovery_contract 6/6 passed, --test guest_tombstone 2/2 passed, --test authz_default_deny_contract 1/1 passed, --lib api:: 197 passed, 0 failed."
   },
+  "holes-new-account-names-are-checked-2": {
+   "client_impact": "none found. The only change clients can see is that a rename to hermes-bot (any letter case, with or without padding) now returns 400 \"Username already taken\", the same message registration and guest joins already gave.",
+   "commit": "8652a99",
+   "files_changed": [
+    "/home/user/wabi/core/crates/wabi-server/src/api/user.rs",
+    "/home/user/wabi/core/crates/wabi-server/src/api/auth.rs",
+    "/home/user/wabi/core/crates/wabi-server/tests/first_boot_onboarding.rs"
+   ],
+   "notes": "The socket update-profile path goes through the same profile_user_patch -> account_username, so it is covered by the shared check, but I did not run a separate socket test. No socket or channel code was touched, so I did not run realtime_security_contract, channel_access_contract or resource_ownership_contract. No persisted record or event payload changed. The commit was pushed to origin claude/bold-pasteur-gfch5s; the remote moved 36537ed..8652a99 as a fast-forward.",
+   "per_lead": [
+    {
+     "failed_before_fix": "panicked at first_boot_onboarding.rs:1708: assertion `left == right` failed: rename to \"hermes-bot\" was accepted (left: 200, right: 400)",
+     "id": "holes-new-account-names-are-checked#4",
+     "note": "The hermes-bot refusal (eq_ignore_ascii_case(HERMES_BOT_USERNAME) -> \"Username already taken\") moved into account_username in api/user.rs. All three callers use that function: register, guest join, and profile_user_patch (PUT /user/settings and the socket update-profile event). I removed the two separate copies in auth.rs (register and guest). The existing register_and_guest_apply_username_rules test still refuses hermes-bot on those paths and passes. ensure_hermes_bot calls wdb.create_user directly, so the bot itself is unaffected.",
+     "outcome": "fixed",
+     "test": "tests/first_boot_onboarding.rs::profile_rename_refuses_the_hermes_bot_name"
+    }
+   ],
+   "status": "fixed",
+   "tests_run": "Before the fix: cargo test --locked -p wabi-server --features addons --test first_boot_onboarding profile_rename_refuses_the_hermes_bot_name -> 0 passed, 1 failed (rename returned 200). After the fix: --test first_boot_onboarding (whole file) -> 28 passed, 0 failed; --lib api:: -> 197 passed, 0 failed. Every command was run with CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0."
+  },
+  "holes-recovery-transport-preauth-limits": {
+   "client_impact": "none found. ServerReport fields and the public serve, serve_with_material and serve_checkpoint signatures are unchanged. The only other users are wabi-consensus runtime.rs and wabi-server recovery_node.rs, which pass ServerReport along without asserting on budget_drops. No frontend or TUI code reads it.",
+   "commit": "add4812",
+   "files_changed": [
+    "core/crates/wabi-consensus/src/transport/server.rs",
+    "core/crates/wabi-consensus/src/transport/tests.rs"
+   ],
+   "notes": "Pushed to origin claude/bold-pasteur-gfch5s (8652a99..add4812); no force-push and no PR. Nothing under frontend/src was changed. No persisted record or event payload was changed. For the owner: eviction raises the cost of the attack but does not close it, and the server comment and commit message say so. A flood that opens 2*inbound_connections new connections within one enrolled peer's handshake round trip (a few ms on LAN, more over WAN) can still evict that peer. Fully closing it needs a decision, for example only accepting handshakes from the enrolled peers' rpc_address hosts, or a reserve pool keyed by source address. The docs were not edited, as the task required.",
+   "per_lead": [
+    {
+     "failed_before_fix": "panicked at tests.rs:711: enrolled peer dropped at accept by unauthenticated sockets: Io (5 of 5 runs against the pre-repair server.rs)",
+     "id": "holes-recovery-transport-preauth-limits#1",
+     "note": "Used option (b) from the plan. When the handshake pool is full, the server signals the oldest still-pending handshake through a per-task oneshot and gives its slot to the new connection. It waits at most 50 ms for the slot to free and otherwise drops the new stream as before. Only the handshake block listens for eviction, so an authenticated RPC is never cancelled. Evicted tasks return None and are counted once, as budget_drops, so the ServerReport meaning is unchanged and the existing stalled-connection test (aborted+refused == 4) still passes. The server.rs comment now says this raises the cost of starving peers but does not make it impossible: a flood that can open a whole pool (2*inbound) of newer connections inside a peer's handshake round trips can still evict that peer. Per-source-IP caps were not added. Every test connection comes from 127.0.0.1, and an attacker with many addresses gets around such caps anyway. A real guarantee would need something beyond L4 admission, for example source allowlisting of the enrolled peers' addresses. That is a product/deployment decision for the owner. The new test keeps 8 idle sockets open against a pool of 4, renews 2 every 100 ms, and requires the peer to finish its handshake and get a Vote answer (authenticated_rpcs == 1).",
+     "outcome": "fixed",
+     "test": "core/crates/wabi-consensus/src/transport/tests.rs::actual_handler_full_handshake_pool_of_idle_sockets_does_not_starve_enrolled_peer"
+    },
+    {
+     "failed_before_fix": "With the RPC permit try-acquired at accept again (the bug 3835e8d closed): tests.rs:417 unwrap on Err(Io). With a blocking permits.acquire_owned() before the handshake (the reviewer's regression a): tests.rs:670 assertion failed: started.elapsed() < Duration::from_millis(350)",
+     "id": "holes-recovery-transport-preauth-limits#2",
+     "note": "Strengthened in place, not weakened. While the 2 idle sockets are still held, the peer now sends a Vote and must get RemoteResponse::Vote. The whole connect-plus-response has to finish within 350 ms of starting to connect, which is before the idle sockets' 500 ms handshake deadline could free anything. The test then waits for the server to close the stream and asserts budget_drops == 0 and authenticated_rpcs == 1, where it used to assert 0. The 3835e8d server.rs itself could not be checked out for the experiment, because the current tests call accept_error_is_transient, which it lacks. Both regressions were therefore reintroduced by hand on the fixed file and then restored.",
+     "outcome": "fixed",
+     "test": "core/crates/wabi-consensus/src/transport/tests.rs::actual_handler_unauthenticated_idle_sockets_do_not_starve_enrolled_peer"
+    }
+   ],
+   "status": "fixed",
+   "tests_run": "The code is in the wabi-consensus crate, so I tested it with `-p wabi-consensus` instead of the wabi-server command in the brief, with the same CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 --locked settings.\n- Before the fix, `cargo test -p wabi-consensus --lib starve_enrolled`: 1 passed, 1 failed (the new flood test, Io).\n- After the fix, `--lib transport`: 38 passed, 0 failed.\n- `--lib transport::tests` 10 times in a row: 14 passed, 0 failed every run.\n- Full `--lib`: 100 passed, 0 failed, 4 ignored (already ignored before).\n- `--tests` (lib plus checkpoint_tcp_contract, encrypted_tcp_contract, runtime_contract, storage_contract, three_voter_contract): all ok (100, 1, 10, 2, 12 and 3 passed; 0 failed; the ignored tests were already ignored).\n- Revert experiments with `--lib starve_enrolled`:\n  - pre-repair server.rs: flood test fails 5 of 5 runs;\n  - RPC permit taken at accept: both tests fail;\n  - blocking permit acquire before the handshake: the strengthened test fails on the 350 ms assertion.\n- wabi-server channel_access_contract, resource_ownership_contract and realtime_security_contract were not run: no channel, ownership or socket.io code was touched."
+  },
   "holes-whiteboard-cursor-and-join-guards": {
    "client_impact": "None found. A non-member was already refused with the same error events. The refusal now comes before the gate is taken instead of after.",
    "commit": "8fd4db6",
@@ -2925,6 +2973,175 @@
    "status": "fixed",
    "tests_run": "All commands were run with CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons, after the fix and with the injection removed:\n- --test channel_access_contract: 55 passed, 1 failed. The failure is failed_retention_write_preserves_policy_and_rolls_back_new_channel, which the skill lists as a root-only environment failure.\n- --test realtime_security_contract: 36 passed, 0 failed.\n- --test resource_ownership_contract: 18 passed, 0 failed.\n- --test admin_role_contract: 17 passed, 1 ignored.\n- --test dm_encryption_contract: 20 passed, 1 failed, 1 ignored. The failure is bots_post_in_a_new_room_only_after_every_human_member_chose_server_readable. It fails the same way with my changes stashed, so it was already failing.\n- --test helper_resource_security_contract: 9 passed.\n- --test install_from_nothing_contract: 1 passed.\n- --test message_delivery_contract: 16 passed.\n- --test profile_appearance_contract: 5 passed, 1 ignored.\n- --test whiteboard_policy_security_contract: 10 passed.\n- --lib socketio: 102 passed, 0 failed."
   },
+  "rank-admin-bypass-authored-writes": {
+   "client_impact": "none found. Bot workers posting update_page now get a 403 before anything is saved when the run creator is a non-member admin who does not outrank the page author. Previously the edit succeeded. No frontend or TUI code was changed.",
+   "commit": "9de5c5e",
+   "files_changed": [
+    "core/crates/wabi-server/src/api/project_runs.rs",
+    "core/crates/wabi-server/src/api/wiki.rs",
+    "core/crates/wabi-server/tests/resource_ownership_contract.rs"
+   ],
+   "notes": "The fix reuses the existing wiki.rs require_bypass_rank helper; its only change is pub(crate) visibility. No persisted types changed. The test file gets a small bot_request helper because the existing request helper only sends Bearer JWTs, and bot tokens need the 'Bot <token>' scheme. Building regenerated ts-rs output, but git showed no change under packages/wabi-protocol. Pushed 48e1364..9de5c5e to origin claude/bold-pasteur-gfch5s. Left for the owner: whether work-mode run creation by a bypass-only admin should be refused outright. Also, update_card/claim_card tool paths may need the same creator-rank treatment if project cards get an author-rank rule; I did not change them.",
+   "per_lead": [
+    {
+     "failed_before_fix": "assertion `left == right` failed: a non-member admin's run had a bot rewrite the page of equal or higher rank 3: {...\"steps\":[{...\"result\":{\"pageId\":\"page_e\"},\"tool\":\"update_page\"}]...} left: 200 right: 403",
+     "id": "rank-admin-bypass-authored-writes#1",
+     "note": "step() in project_runs.rs now loads the project channel and, for tool 'update_page', calls the existing wiki rank check (wiki.rs require_bypass_rank, now pub(crate)) with run.created_by_user_id before the pending step is saved. The check runs at step time, so a creator who leaves the project after creating the run is still covered. The test has admin_a (not a member) create a work run that the bot claims. Edits to the owner's and an equal admin's pages now get 403 and the bodies stay unchanged. An edit to a member's page, whom admin_a outranks, still gets 200. Before the fix the owner's page was rewritten with 200. I did not add the optional refusal of work-mode runs in create(): it would block legitimate edits a higher-ranked admin may make, and that is a product decision.",
+     "outcome": "fixed",
+     "test": "tests/resource_ownership_contract.rs::a_non_member_admins_run_cannot_have_a_bot_rewrite_a_higher_ranks_page"
+    }
+   ],
+   "status": "fixed",
+   "tests_run": "All with CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons. Before the fix: --test resource_ownership_contract a_non_member_admins_run FAILED (200 instead of 403, owner's page rewritten). After the fix: --test resource_ownership_contract 30 passed, 0 failed. --test project_assistant_contract 14 passed, 1 ignored (already ignored), 0 failed. --test channel_access_contract 65 passed, 1 failed: failed_retention_write_preserves_policy_and_rolls_back_new_channel, a known failure when running as root, listed in the wabi-run-tests skill. --test realtime_security_contract 58 passed, 0 failed."
+  },
+  "rank-boosters-rank": {
+   "client_impact": "none found (test-only change)",
+   "commit": "eb0a4b9",
+   "files_changed": [
+    "/home/user/wabi/core/crates/wabi-server/tests/volunteer_boosters_contract.rs"
+   ],
+   "notes": "No source change was needed; the guard at boosters.rs:224-235 was already correct. I did not run the channel/ownership/socket suites because no channel, ownership or socket code was touched. The commit uses the trailer lines from my session instructions (Claude Opus 5.5), which differ from the task text, as the task allows. The commit was pushed to origin claude/bold-pasteur-gfch5s (1d9eccb..eb0a4b9).",
+   "per_lead": [
+    {
+     "failed_before_fix": "Mutation A (refuse only when the owner strictly outranks the actor) fails at volunteer_boosters_contract.rs:636 with left: 200, right: 403, the new peer-admin refusal. Mutation B (the `owner != actor` exemption removed) fails at :648 with left: 403, right: 200, the new own-session case. Before this repair the test passed under both mutations.",
+     "id": "rank-boosters-rank#1",
+     "note": "Test-only repair; boosters.rs is unchanged and was restored byte-for-byte from a scratch copy after each mutation. The test's final block now covers two more cases. First, admin_a is refused while only peer admin_b boosts, and b's session, the enabled status and the saved volunteer_boosters.json stay unchanged. Second, admin_a turns boosting off while only its own session is live, and the session list is then empty. The owner-over-peer case is kept.",
+     "outcome": "fixed",
+     "test": "tests/volunteer_boosters_contract.rs::turning_boosting_off_over_higher_ranks_is_for_the_owner"
+    }
+   ],
+   "status": "fixed",
+   "tests_run": "CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons --test volunteer_boosters_contract, four runs in total. With the strengthened test on unchanged source: 3 passed, 0 failed. With mutation A: 2 passed, 1 failed (the target test). With mutation B: 2 passed, 1 failed (the target test). After restoring the source: 3 passed, 0 failed."
+  },
+  "rank-forum-rank": {
+   "client_impact": "frontend/src/lib/forumStore.ts: updateForumPost, whose only caller is renameForumCategory, sent title and tags as null, so the server refused it for others' titled threads. It now re-sends the post's current title and tags. forumStore.delete.test.ts pinned the old refusal strings; they now match the new wording, and a rename payload test was added. canManageForumPost and forumIdentity.test.ts were not changed; staff are still offered actions against equal or higher ranks.",
+   "commit": "024383c",
+   "files_changed": [
+    "core/crates/wabi-server/src/api/forum.rs",
+    "core/crates/wabi-server/src/adapter/mod.rs",
+    "core/crates/wabi-server/tests/resource_ownership_contract.rs",
+    "frontend/src/lib/forumStore.ts",
+    "frontend/src/lib/forumStore.delete.test.ts"
+   ],
+   "notes": "Changed behaviour: in the WdbAdapter's update_forum_post, a None title or tags now means \"keep the stored value\" instead of \"write '' / []\". Category keeps its old meaning (None clears it), and so does the client's category: patch.category ?? null. The member branch still does not check tags, as before this change. No persisted record or event payload was changed. Pushed to origin claude/bold-pasteur-gfch5s (0505d2e..024383c). Commit trailers follow this session's own instructions (Claude Opus 5.5), not the task text's Fable line.",
+   "per_lead": [
+    {
+     "failed_before_fix": "assertion `left == right` failed: user 6 could not recategorise 3's thread: {\"error\":\"Only the author or a moderator can edit this post's text\",\"type\":\"Forbidden\"} left: 403 right: 200",
+     "id": "rank-forum-rank#1",
+     "note": "Server: in the member metadata branch, forum.rs now refuses only when a title is sent and differs from the stored one (payload.title.is_some_and(..)). The adapter's update_forum_post keeps the stored title and tags when they are None, where it used to write \"\" and []. A member still cannot retitle, and the test asserts 403 for that. Client: updateForumPost sends patch.title ?? current?.title and patch.tags ?? current?.tags. A new bun test checks the exact rename payload; it fails with title null when the client hunk is reverted. The rank fix from 7b8dcc0 stays in place, and forum_staff_reach_only_posts_by_lower_rank still passes.",
+     "outcome": "fixed",
+     "test": "core/crates/wabi-server/tests/resource_ownership_contract.rs::forum_recategorise_with_client_payload_reaches_higher_rank_threads"
+    },
+    {
+     "failed_before_fix": "refusal blames role: {\"error\":\"Only the author or a moderator can delete this post\",\"type\":\"Forbidden\"}",
+     "id": "rank-forum-rank#2",
+     "note": "The three refusals in forum.rs now name rank: \"Only the author, or staff who outrank the author, can edit this post's text\" / \"... can delete this post\" / \"Only the thread's author, or staff who outrank them, can choose its solution, and not on their own reply\". The test covers DELETE, PUT and POST solution. The pinned strings in forumStore.delete.test.ts were changed to the new text. Not done, left for the owner: the optional client gate. canManageForumPost (frontend/src/lib/forumIdentity.ts) still offers delete, edit and the solution picker to any staff member whatever the author's rank. A refused moderator now gets an accurate message, but the button is still shown. Hiding it needs the author's rank on the client and a decision on how the client should model rank.",
+     "outcome": "fixed",
+     "test": "core/crates/wabi-server/tests/resource_ownership_contract.rs::forum_rank_refusal_names_rank_not_role"
+    }
+   ],
+   "status": "fixed",
+   "tests_run": "All cargo runs used: CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons ...\nBefore the fix: --test resource_ownership_contract forum_re: 0 passed, 1 failed (403). --test resource_ownership_contract forum_rank: 0 passed, 1 failed (old wording).\nAfter the fix:\n- --test resource_ownership_contract: 28 passed, 0 failed.\n- --test workspace_room_admission_contract: 1 passed (this target calls update_forum_post with None title and tags).\n- --test channel_access_contract: 65 passed, 1 failed. The failure is failed_retention_write_preserves_policy_and_rolls_back_new_channel, which the skill lists as failing only because the sandbox runs as root.\n- --test realtime_security_contract: 58 passed.\n- --lib forum: 0 tests matched.\nFrontend:\n- bun test src/lib/forumStore.delete.test.ts: 5 pass. With the forumStore.ts change reverted: 4 pass, 1 fail (title null).\n- bun run check: 4 errors, all \"Cannot find module 'xlsx'\" in sheets/fileAdapter*.ts. The sandbox cannot install that dependency, and none of the errors is in a forum file.\nNothing was tried in a browser."
+  },
+  "rank-gallery-albums-incidents-rank": {
+   "client_impact": "None found. No frontend or TUI code matches the refusal text. MediaAlbumsTabImpl.svelte shows the server's error text, so the media-albums UI now shows the wording that includes rank. The remove button is still offered to staff, and the server now accepts it again for lower-rank items in albums owned by a higher rank. Nothing under frontend/src was changed.",
+   "commit": "604d9d9",
+   "files_changed": [
+    "/home/user/wabi/core/crates/wabi-server/src/api/albums.rs",
+    "/home/user/wabi/core/crates/wabi-server/src/api/gallery.rs",
+    "/home/user/wabi/core/crates/wabi-server/tests/resource_ownership_contract.rs"
+   ],
+   "notes": "Pushed 604d9d9 to claude/bold-pasteur-gfch5s; this is a normal push, with no force, amend or rebase. #2 needs an owner decision. Recording who added an album item (albums-incidents#1) is a persisted-record change. The alternative is to drop the uploader comparison, which would mean flipping the existing regression test's 403. Neither was done here. Since this repair, a staff member can also remove an item in the owner's album that points at a lower rank's upload. The same was true before cbf1b58, so this does not reopen anything that commit had closed.",
+   "per_lead": [
+    {
+     "failed_before_fix": "assertion `left == right` failed: moderator could not remove a member's item from user 3's album: {\"error\":\"Only the author or a moderator can change this content\",\"type\":\"Forbidden\"} left: 403 right: 204",
+     "id": "rank-gallery-albums-incidents-rank#1",
+     "note": "delete_item now runs one check when the caller is neither the uploader nor the album owner: require_author_or_moderator against the uploader, or against the album owner when the uploader is unknown. The album owner and the uploader can still always remove. Staff must still outrank a known uploader. album_item_staff_removal_needs_to_outrank_the_uploader still passes.",
+     "outcome": "fixed",
+     "test": "tests/resource_ownership_contract.rs::staff_remove_a_lower_ranks_item_from_a_higher_ranks_album"
+    },
+    {
+     "failed_before_fix": "No test added. The repair the plan suggests would make the existing regression test album_item_staff_removal_needs_to_outrank_the_uploader fail: that test asserts 403 for exactly this case (a moderator removing an item that points at the owner's upload in a member's album). This round's rules say that test must stay green.",
+     "id": "rank-gallery-albums-incidents-rank#2",
+     "note": "Confirmed by reading the code: add_item does not check who uploaded the attachment_url, so whoever adds an item picks its attribution. The real fix needs a new stored adder field on the album item, which is a versioned record change. The plan already defers it as albums-incidents#1. A comment at the check in delete_item now records this limit. The owner must decide whether to record the adder, or to let staff who can delete the whole album also remove any item in it (which means changing the existing test).",
+     "outcome": "left-for-owner",
+     "test": "none"
+    },
+    {
+     "failed_before_fix": "assertion `left == right` failed: a rank refusal must name the rank rule: left: Some(\"Only the author or a moderator can change this content\") right: Some(\"Only the author or a moderator of higher rank can change this content\"); and 'user 6 refused on rank without the rank wording'",
+     "id": "rank-gallery-albums-incidents-rank#3",
+     "note": "The require_author_or_moderator text in gallery.rs now matches the album refusal. Assertions were added to the two existing tests and nothing in them was weakened. No Rust, frontend or TUI code matches the old string.",
+     "outcome": "fixed",
+     "test": "tests/resource_ownership_contract.rs::gallery_staff_reach_only_works_and_feedback_by_lower_rank (+ album_staff_delete_reaches_only_albums_of_lower_rank)"
+    }
+   ],
+   "status": "partly-fixed",
+   "tests_run": "All commands used CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons:\n- Before the fix: --test resource_ownership_contract staff_ gave 5 passed, 3 failed (the new #1 test and the two #3 wording assertions).\n- After the fix, each target:\n  - --test resource_ownership_contract: 29 passed, 0 failed.\n  - --test channel_access_contract: 65 passed, 1 failed. The failure is failed_retention_write_preserves_policy_and_rolls_back_new_channel, a known root-user environment failure.\n  - --test realtime_security_contract: 58 passed.\n  - --test gallery_feedback_contract: 6 passed.\n  - --test write_visibility_contract: 3 passed.\n  - --test dm_encryption_contract: 21 passed, 1 ignored (it was already ignored)."
+  },
+  "rank-lore-rank": {
+   "client_impact": "none found",
+   "commit": "5d23e43",
+   "files_changed": [
+    "core/crates/wabi-server/src/api/lore.rs",
+    "core/crates/wabi-server/tests/lore_capability_enforcement_contract.rs"
+   ],
+   "notes": "Pushed 5d23e43 to claude/bold-pasteur-gfch5s (eb0a4b9..5d23e43). The commit holds only the two files listed. No persisted record or event changed. No frontend files changed. The compiler printed unused-import and unused-variable warnings; these come from code this change did not touch. The owner may still want channels.rs:354 to log the wdb.lore_create_repo failure instead of ignoring it.",
+   "per_lead": [
+    {
+     "failed_before_fix": "panicked at lore_capability_enforcement_contract.rs:1084:9: assertion `left == right` failed: an admin could delete the owner's unbound repo: {\"mode\":\"deleted\",\"status\":\"ok\"} left: 200 right: 403",
+     "id": "rank-lore-rank#1",
+     "note": "delete_repo now calls lore_service first. It takes created_by from the WabiDB record, or from lore.get_repo when there is no record, and runs lore_rank_refuses whenever either source has the repo. This covers both mode=delete and mode=detach. The existing outrank test still passes. I did not make the optional change to channels.rs:354 (logging the ignored wdb write error instead of `let _ =`).",
+     "outcome": "fixed",
+     "test": "tests/lore_capability_enforcement_contract.rs::deleting_a_repo_missing_its_binding_still_needs_to_outrank_its_creator"
+    }
+   ],
+   "status": "fixed",
+   "tests_run": "Before the fix: cargo test --locked -p wabi-server --features addons --test lore_capability_enforcement_contract deleting_a_repo_missing -> 0 passed, 1 failed (got 200 instead of 403). After the fix: cargo test --locked -p wabi-server --features addons --test lore_capability_enforcement_contract -> 19 passed, 0 failed. cargo test --locked -p wabi-server --features addons --lib api::lore -> 21 passed, 0 failed. Every run used CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0."
+  },
+  "rank-media-close-room-rank": {
+   "client_impact": "None found. A grep of frontend/src, core/crates/wabi-tui and src-tauri finds no caller of /media/rooms/{id}/assign. No frontend files changed, so no bun commands were run.",
+   "commit": "67079a9",
+   "files_changed": [
+    "core/crates/wabi-server/src/api/media.rs",
+    "core/crates/wabi-server/src/media/mod.rs",
+    "core/crates/wabi-server/tests/helper_resource_security_contract.rs"
+   ],
+   "notes": "The commit trailers use this session's own lines (Claude Opus 5.5), as the task said they win over the Fable lines. Pushed to origin claude/bold-pasteur-gfch5s (5d23e43..67079a9). There are two choices the owner may want to confirm. (1) Owners now also get 400 for an unregistered or revoked node id. An admin's explicit placement accepts Offline or Pending registered relay nodes, not only Online ones. (2) Refusing a non-owner repoint of a placed room returns 403, not 409. A Closed room still returns 409 as before. The second reader's correction is accurate: any admin could previously re-repair the room by assigning a valid node. After this change only the owner can repoint a placed room, whether to repair or to break it.",
+   "per_lead": [
+    {
+     "failed_before_fix": "helper_resource_security_contract.rs:1234: assertion `left == right` failed: admin repointed a placed room (active=false) to bogus-node: {... \"assignedNodeId\":\"bogus-node\" ... \"status\":\"assigned\"} left: 200 right: 403",
+     "id": "rank-media-close-room-rank#1",
+     "note": "Run with the src fix reverted (both src files checked out, test file kept): it failed as shown. Fix in assign_room handler (core/crates/wabi-server/src/api/media.rs): a non-owner admin gets 403 when the room is Assigned or Active. Every caller must name a registered, non-revoked node with NodeCapability::MediaRelay, or gets 400 InvalidNode. New MediaRegistry::place_room(.., allow_reassign) in core/crates/wabi-server/src/media/mod.rs repeats the placed-room check under the write lock, so there is no check-then-act race. It returns a new in-memory MediaRoomError::AlreadyPlaced, mapped to 403; this enum is not persisted. The existing assign_room(..) now delegates with allow_reassign=true, so ensure_media_room and the test call sites are unchanged. The owner can still repoint a live room, and an admin can still place a Pending room.",
+     "outcome": "fixed",
+     "test": "tests/helper_resource_security_contract.rs::repointing_a_placed_media_room_is_for_the_owner_only"
+    }
+   ],
+   "status": "fixed",
+   "tests_run": "With the fix reverted: cargo test --locked -p wabi-server --features addons --test helper_resource_security_contract repointing gave 0 passed, 1 failed (expected). After the fix: --test helper_resource_security_contract gave 11 passed, 0 failed, including closing_a_media_room_is_for_the_owner_only and media_create_and_assign_recheck_original_credential_after_body_wait. --test realtime_security_contract gave 58 passed, 0 failed. --lib media gave 22 passed, 0 failed. All runs used CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0. cargo fmt --check shows no diffs in the touched files."
+  },
+  "rank-payments-rank": {
+   "client_impact": "none found. The only new behaviour is a 403 on an admin re-blocking itself while someone else's block is on it, and no frontend or TUI flow relies on that.",
+   "commit": "9c60598",
+   "files_changed": [
+    "/home/user/wabi/core/crates/wabi-server/src/api/payments/access.rs",
+    "/home/user/wabi/core/crates/wabi-server/src/api/payments/mod.rs",
+    "/home/user/wabi/core/crates/wabi-server/src/api/payments/handlers.rs",
+    "/home/user/wabi/core/crates/wabi-server/src/api/admin.rs",
+    "/home/user/wabi/core/crates/wabi-server/tests/payments_projection_contract.rs"
+   ],
+   "notes": "No persisted record or event payload changed. The re-block is refused rather than merged, because keeping the original blocker while accepting the caller's expiresAt would still let a past expiry lift the block. The check is per workspace: a self-block in a different workspace than the owner's block is still allowed, matching how blocks are keyed by (workspace, user). The build printed unused-import and unused-variable warnings; none of them point at the lines this commit added. Commit 9c60598 was pushed to origin/claude/bold-pasteur-gfch5s; no pull request was opened.",
+   "per_lead": [
+    {
+     "failed_before_fix": "payments_projection_contract.rs:854: assertion `left == right` failed: a blocked admin cannot re-block itself through /payments/user-blocks; left: 200, right: 403",
+     "id": "rank-payments-rank#1",
+     "note": "Added may_place_block in payments/access.rs, next to may_lift_block. When target == actor and the actor is not the owner, it reads the existing blocks for the workspace. If a block on the actor placed by someone else exists, it refuses with 403, and an expired block counts too. Both create routes call it after taking payment_policy_lock: create_user_block passes the computed workspace_id and create_payment_block passes default-workspace. Fix 88c7fb1 is kept, and its test lifting_a_payment_block_needs_higher_rank_or_your_own_block still passes; that test's own self-block and self-lift is still allowed.",
+     "outcome": "fixed",
+     "test": "tests/payments_projection_contract.rs::an_admin_cannot_overwrite_a_block_the_owner_placed_on_it"
+    }
+   ],
+   "status": "fixed",
+   "tests_run": "Before the fix: cargo test --locked -p wabi-server --features addons --test payments_projection_contract an_admin_cannot_overwrite: 0 passed, 1 failed (200 instead of 403). After the fix: --test payments_projection_contract: 12 passed, 0 failed. --test payment_access_contract: 9 passed, 0 failed. --test payments_admission_contract: 3 passed, 0 failed. All runs used CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0."
+  },
   "rank-rank-helper-voice-lifts": {
    "client_impact": "none found. No web or TUI client sends voice-unmute. The web toggleDeafen sends voice-undeafen without targetUserId, which the server already refuses. Nothing under frontend/src was changed.",
    "commit": "30cb0f5",
@@ -2944,6 +3161,72 @@
    ],
    "status": "fixed",
    "tests_run": "Before the fix: cargo test --locked -p wabi-server --features addons --test realtime_security_contract owner_lifts_an_unattributed gave 0 passed, 1 failed. After the fix, with CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0:\n- --test realtime_security_contract: 54 passed, 0 failed.\n- --test resource_ownership_contract: 26 passed, 0 failed.\n- --test channel_access_contract: 62 passed, 2 failed.\n  - failed_retention_write_preserves_policy_and_rolls_back_new_channel is a known failure when tests run as root, listed in SKILL.md.\n  - racing_answer_and_cancel_never_leave_a_signalling_link failed once, at a socket connect parse (line 2164) in the test client. Run alone 4 times, it passed 4/4. It looks flaky under parallel load and does not touch voice moderation."
+  },
+  "rank-server-center-cases-and-roles": {
+   "client_impact": "None found. ModerationCenter.svelte already reads the status from the server, so a comment on a higher-rank case now just leaves the case in 'needs review'. The roles admin screen gets a 403 with a message when a save would drop another rank's role reactions, the same way the earlier holder check already refused such saves. No frontend files changed.",
+   "commit": "0505d2e",
+   "files_changed": [
+    "/home/user/wabi/core/crates/wabi-server/src/api/server_center.rs",
+    "/home/user/wabi/core/crates/wabi-server/tests/server_center_rank_contract.rs",
+    "/home/user/wabi/docs/architecture/ROLES.md"
+   ],
+   "notes": "Pushed 0505d2e to origin/claude/bold-pasteur-gfch5s (9c60598..0505d2e). No persisted record or event payload changed. The commit uses the trailer lines from my session instructions (Claude Opus 5.5), not the 'Claude Fable 5.2' line in the task text, as the task said to. Owner decision taken by default: the staff comment is kept and only the status move is skipped, as the repair plan preferred, instead of refusing the comment. The 403 for role reactions refuses the whole role-list save. It does not keep the other links and save the rest.",
+   "per_lead": [
+    {
+     "failed_before_fix": "assertion `left == right` failed: admin A cleared the owner's role reactions: {\"revision\":2}  left: 200 right: 403 (server_center_rank_contract.rs:427)",
+     "id": "rank-server-center-cases-and-roles#1",
+     "note": "put_community_roles: for a non-owner caller, before any write, each reaction_roles entry that prune_reaction_roles would change is checked. The author of the live message must be the caller or someone the caller strictly outranks (state.outranks), otherwise the save gets 403. A deleted or missing message is still pruned. A lookup error returns 503. The test covers the selfAssignable flip and the deletion of an unheld role on the owner's message: both get 403 and /role-holders, including the revision, is byte-identical afterwards. The owner can still delete the role. Admin A can still flip a role linked only on a member's message, and that link is cleared. ROLES.md endpoint line updated to match.",
+     "outcome": "fixed",
+     "test": "core/crates/wabi-server/tests/server_center_rank_contract.rs::role_list_changes_do_not_clear_role_reactions_on_higher_rank_messages"
+    },
+    {
+     "failed_before_fix": "assertion `left == right` failed: a peer moderator's comment moved the case: ... left: String(\"reviewing\") right: \"open\" (server_center_rank_contract.rs:464)",
+     "id": "rank-server-center-cases-and-roles#3",
+     "note": "add_staff_comment: the comment is still kept for any staff member. Open->Reviewing happens only when subject <= 0, the subject is the commenter, or the commenter outranks the subject. This is the same comparison update_report_status uses. It is computed before the write lock is taken. The test covers a peer moderator, and admin A on cases about the owner and about a peer admin: the status stays open. An admin commenting on a moderator's case, and a moderator on a member's case, still move it to reviewing.",
+     "outcome": "fixed",
+     "test": "core/crates/wabi-server/tests/server_center_rank_contract.rs::staff_comment_does_not_move_a_case_about_equal_or_higher_rank"
+    }
+   ],
+   "status": "fixed",
+   "tests_run": "All commands: CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons ... Before fix, --test server_center_rank_contract: 5 passed, 2 failed (both new tests, for the expected reasons). After fix: --test server_center_rank_contract 7 passed 0 failed; --test authz_default_deny_contract 1 passed 0 failed; --test channel_access_contract 65 passed 1 failed (failed_retention_write_preserves_policy_and_rolls_back_new_channel, listed in the skill as a root-user environment failure); --lib server_center 3 passed 0 failed."
+  },
+  "rank-server-center-community-role-list": {
+   "client_impact": "none found",
+   "commit": "none",
+   "files_changed": [],
+   "notes": "The repair this task asks for already exists in commit 0505d2e (server_center.rs, server_center_rank_contract.rs, ROLES.md), which is HEAD and already pushed. I checked that the test covers both variants (deleted role and staff-given role), the owner's path and a member's message, and that it fails when the check is switched off. I committed and pushed nothing, and the working tree is clean.",
+   "per_lead": [
+    {
+     "failed_before_fix": "server_center_rank_contract.rs:427: assertion `left == right` failed: admin A cleared the owner's role reactions: {\"revision\":2} left: 200 right: 403 (reproduced by temporarily disabling the check with `if false &&`, then restored)",
+     "id": "rank-server-center-community-role-list#1",
+     "note": "Already fixed and pushed in 0505d2e (HEAD, matches origin) before this task ran. put_community_roles now reads the author of every message whose role-reaction rules would be pruned, for both a deleted role and a role made staff-given, and returns 403 unless the caller is the owner, wrote the message, or strictly outranks its author. Missing or deleted messages are skipped; a failed lookup returns 503. ROLES.md was updated in the same commit. No new commit was needed.",
+     "outcome": "fixed",
+     "test": "tests/server_center_rank_contract.rs::role_list_changes_do_not_clear_role_reactions_on_higher_rank_messages"
+    }
+   ],
+   "status": "fixed",
+   "tests_run": "CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons --test server_center_rank_contract: 7 passed, 0 failed. Same command filtered to role_list_changes with the check temporarily disabled: 0 passed, 1 failed (as expected); the source was then restored with git checkout and the tree is clean."
+  },
+  "rank-service-access-rank": {
+   "client_impact": "None found. Nothing under frontend/src was changed. The admin UI will now get a 403 with the new message if a non-owner admin edits the services of a role that holds the owner or a peer admin.",
+   "commit": "48e1364",
+   "files_changed": [
+    "/home/user/wabi/core/crates/wabi-server/src/api/service_access.rs",
+    "/home/user/wabi/core/crates/wabi-server/tests/service_access_contract.rs",
+    "/home/user/wabi/docs/features/SERVICE_ACCESS.md"
+   ],
+   "notes": "The fix from commit 69800e7 is kept: its regression cases all still pass. The doc sentence in docs/features/SERVICE_ACCESS.md was updated to cover the new rule. Pushed to origin claude/bold-pasteur-gfch5s (67079a9..48e1364). The commit trailer uses this session's own Co-Authored-By line (Claude Opus 5.5), as the task text says session instructions win. Left for the owner: renaming a custom role that holds a peer admin is still allowed for a non-owner admin, because it changes no reach.",
+   "per_lead": [
+    {
+     "failed_before_fix": "service_access_contract.rs:707: assertion `left == right` failed: a non-owner admin empties the services of a role a peer admin holds: ... left: 200 right: 403",
+     "id": "rank-service-access-rank#1",
+     "note": "In admin_save's non-owner branch, inside the custom-role loop: if services_of(previous, id) != services_of(input, id), every uid in before.union(after) must be the actor or strictly outranked by it, otherwise 403 'Only the server owner can change what an administrator's service role reaches'. The check returns before anything is persisted. A deleted or new role reads as an empty set, so creating and deleting roles stay covered. Renames are still unchecked because a rename changes no reach. The test now also refuses swapping the services to ['minecraft'], checks that b still reaches the printer, and checks that a may still edit role 6's services once it holds only [a, member] (the services are restored to ['printer'] so the later assertions do not change).",
+     "outcome": "fixed",
+     "test": "tests/service_access_contract.rs::service_roles_of_the_owner_and_peer_admins_need_the_owner"
+    }
+   ],
+   "status": "fixed",
+   "tests_run": "Before the fix: cargo test --locked -p wabi-server --features addons --test service_access_contract service_roles_of_the_owner: 0 passed, 1 failed (the expected 200-vs-403 failure). After the fix: cargo test --locked -p wabi-server --features addons --test service_access_contract: 8 passed, 0 failed, 1 ignored (write_service_fixture_child, a fixture helper that was already ignored before this change). Both runs used CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0. service_access.rs has no unit-test module, so no --lib run applied."
   },
   "rank-socket-message-delete-clear": {
    "client_impact": "MessageList.svelte: deletion mode, the per-row deletion affordance and the context-menu Delete now hide another member's message unless the current user's highestRole strictly outranks the author's. This uses the voiceModerationRank helpers with $users and $serverMembers, as ChannelSidebar does. Your own messages are still always deletable. voiceMemberRole now also resolves a bare account id, which only adds matches to the voice sidebar lookup. The deletion-mode confirmation text was reworded in en, es and th. No TUI code was touched.",
@@ -2984,6 +3267,28 @@
    ],
    "status": "fixed",
    "tests_run": "cargo (CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons ...):\n- --test channel_access_contract moderation_delete: 2 passed. Each of the two temporary mutations of messages.rs made the new test fail as described; the file was restored from a backup and git diff on it is empty.\n- --test channel_access_contract (full): 63 passed, 2 failed. failed_retention_write_preserves_policy_and_rolls_back_new_channel is on the skill's root-user environment list. racing_answer_and_cancel_never_leave_a_signalling_link is flaky: run alone it passed 2 of 3 times and failed at line 2163/2164. It is unrelated, since no production Rust was changed.\n- --test realtime_security_contract: 54 passed, 0 failed.\n- --test resource_ownership_contract: 26 passed, 0 failed.\nFrontend (bun 1.x; node_modules already present, so no install ran):\n- bun test src/lib/channelStore.voicePolicy.test.ts: failed 1/9 before the fix, 9/9 after.\n- bun test messageListKeptWiring, messageContextMenuItems, dialogsPopoutsContracts: 34 passed.\n- bun test messageRetentionCache.test.ts: 1 passed.\n- bun test message/keptContent.render.test.ts: 32 passed.\n- bun run check: 4 errors, all \"Cannot find module 'xlsx'\" in sheets/fileAdapter(.test).ts. That is the known sandbox gap (xlsx tarball not installed). There are no errors in the files I changed. Nothing was tried in a browser."
+  },
+  "rank-tailcat-key-rank": {
+   "client_impact": "frontend/src/lib/components/admin/TailcatPanel.svelte doRevoke: when a non-owner admin forgets its own blocked key, the panel now shows the server's 403 message ('Ask the server owner to re-allow your own device') through the existing error path. No frontend change was made, so bun was not run. The en.json revoked_msg ('Its owner can register it again') still fits every revoke that succeeds.",
+   "commit": "967e6b4",
+   "files_changed": [
+    "core/crates/wabi-server/src/api/tailcat.rs",
+    "core/addons/tailcat/backend/src/lib.rs",
+    "core/crates/wabi-server/tests/tailcat_private_access_contract.rs",
+    "docs/features/PRIVATE_ACCESS_GUIDE.md"
+   ],
+   "notes": "The change is pushed to origin claude/bold-pasteur-gfch5s (604d9d9..967e6b4), with no force-push, amend or rebase. Only the 4 files listed were staged and committed. The commit trailers are the ones from my session instructions (Claude Opus 5.5), not the 'Claude Fable 5.2' line in the task text; the task says mine win when they differ. The 403 message for this case is the existing 'Ask the server owner to re-allow your own device' wording. Left for the owner: the revoke/forget wording in the UI could explain that a blocked device cannot be forgotten by its admin.",
+   "per_lead": [
+    {
+     "failed_before_fix": "panicked at tailcat_private_access_contract.rs:860:5: must be refused: [\"admin forgets its own blocked key: 200 OK\"]",
+     "id": "rank-tailcat-key-rank#1",
+     "note": "Option (a). In api/tailcat.rs revoke_key, the non-owner branch now checks whether the key is blocked and passes that to may_change_keys as re_allow. As a result an admin cannot forget its own blocked key; that needs the owner. Revoking a lower-rank member's blocked key still works, because re_allow is only read when the admin is acting on its own key. To close the race between that check and the revoke, lib.rs revoke_key_for now takes expected_allowed, and revoke_key_checked refuses with KEYS_CHANGED under the change lock if the key's allowed value has changed. The test now lists the admin's DELETE of its own blocked key among the refused actions. It then shows that re-registering the same key leaves it blocked, and that the admin can revoke its own key once the owner re-allows it. The doc comment on may_change_keys and the PRIVATE_ACCESS_GUIDE.md sentence were updated. No persisted record changed. The reviewer's general point still stands, and is not a regression: any member can register a different node key, and that key starts allowed.",
+     "outcome": "fixed",
+     "test": "tests/tailcat_private_access_contract.rs::device_key_admin_actions_reach_only_keys_of_lower_rank"
+    }
+   ],
+   "status": "fixed",
+   "tests_run": "Before the fix, with only the test changed: cargo test --locked -p wabi-server --features addons --test tailcat_private_access_contract device_key_admin_actions gave 0 passed, 1 failed (the expected 'admin forgets its own blocked key: 200 OK'). After the fix: the same command without a filter (the whole file) gave 7 passed, 0 failed. cargo test --locked -p wabi-tailcat gave 7 passed, 0 failed (unit tests) and 0/0 (doc tests). All runs used CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0. rustfmt is not installed for the pinned toolchain, so the one long line was formatted by hand in rustfmt style."
   },
   "recovery": {
    "client_impact": "None found. The frontend and TUI only call /admin/transfer-ownership and /admin/recovery-codes and do not rely on which codes outlive a transfer.",
@@ -3034,6 +3339,25 @@
    ],
    "status": "fixed",
    "tests_run": "All commands were run with CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons.\n- Before the fix: --test realtime_security_contract ban_broadcast: 0 passed, 1 failed. It failed on the unbannedByUserId assertion, which is the right reason.\n- After the fix: --test realtime_security_contract: 33 passed, 0 failed.\n- --test channel_access_contract: 53 passed, 1 failed. The failure is failed_retention_write_preserves_policy_and_rolls_back_new_channel, which the run-tests skill lists as failing when tests run as root, so it comes from this sandbox, not the change.\n- --test resource_ownership_contract: 17 passed, 0 failed.\n- --lib server_center: 3 passed, 0 failed."
+  },
+  "unstable-tests": {
+   "client_impact": "none found. Only a test helper changed; no frontend or TUI code is affected.",
+   "commit": "5b92f54",
+   "files_changed": [
+    "core/crates/wabi-server/tests/channel_access_contract.rs"
+   ],
+   "notes": "Only the test helper changed; the server is untouched, so the fix commit's hole stays closed. Every test in channel_access_contract uses this handshake, and all except the root-only one pass. I did not run resource_ownership_contract or realtime_security_contract: they are separate test files with their own code, and no production channel, ownership or socket code was touched. Pushed to origin claude/bold-pasteur-gfch5s (bc95055..5b92f54). The commit trailers follow this session's instructions (Claude Opus 5.5), not the Claude Fable 5.2 line in the task text.",
+   "per_lead": [
+    {
+     "failed_before_fix": "Ran alone 15 times on the unchanged helper: 3 failed at channel_access_contract.rs:2163:9, assert!(connected.starts_with(\"40\")).",
+     "id": "channel_access_contract::racing_answer_and_cancel_never_leave_a_signalling_link",
+     "note": "The race was in the test helper, not the server. SocketClient::handshake_auth expected exactly one 40 packet from the first poll, but engineioxide's first ping (2) can come before it or in the same batch. The handshake now splits each batch on \\x1e, answers 2 with 3, keeps any 42 events in client.events, and polls up to 20 times until a 40 packet arrives. It still panics on any other packet (for example a 44 connect error), so the check is no looser. There are no sleeps and no longer timeouts. Server code is unchanged.",
+     "outcome": "fixed",
+     "test": "tests/channel_access_contract.rs::racing_answer_and_cancel_never_leave_a_signalling_link"
+    }
+   ],
+   "status": "fixed",
+   "tests_run": "Before the fix: the channel_access_contract binary filtered to racing_answer, run 15 times: 12 passed, 3 failed (assert at 2163:9). After the fix: CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons --test channel_access_contract racing_answer built it, then the binary ran 20 times alone: 20 of 20 passed. The full target (cargo test --locked -p wabi-server --features addons --test channel_access_contract) ran 5 times, then the full binary 5 more times. Every one of the 10 runs had 65 passed and 1 failed. The failure was always failed_retention_write_preserves_policy_and_rolls_back_new_channel, which the wabi-run-tests skill lists as failing only when run as root. The racing test passed in every full run."
   },
   "voice-policy-1": {
    "client_impact": "None found that needed a change. No frontend or TUI code listens for breakout-user-moved (grep), so the new error replacing a false success only adds a move-user-to-voice-channel-error / breakout-rooms-error event, which the existing error paths already emit. The frontend reads listeningOnly from voice-channel-admitted (voiceAdmission.ts) and LiveKit token responses. Both are unchanged during a timeout (still true). After a timeout ends, the client's cached admission listeningOnly stays true until it rejoins or re-admits, but the server now accepts speech once set-voice-transmit-mode has been sent. No frontend files were changed, so bun was not run. Nothing was tried in a browser.",
@@ -3394,6 +3718,172 @@
    ],
    "status": "fixed",
    "tests_run": "All runs used CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons.\n- With the fixes: --test realtime_security_contract -- reorder_relink_rechecks queued_self_move: 2 passed. The first attempt failed because the skeleton's role name \"admin\" is never matched; renamed to \"Admin\". --test channel_access_contract -- racing_presence_switches: 1 passed.\n- Fixes reverted, with channel_ops.rs from 32b75fc^: the two realtime tests failed (0 passed, 2 failed). With the presence fix reverted: the channel_access test failed (0 passed, 1 failed).\n- Fixes restored, full files: --test realtime_security_contract: 41 passed, 0 failed. --test channel_access_contract: 57 passed, 1 failed. The failure is failed_retention_write_preserves_policy_and_rolls_back_new_channel, which the skill lists as a known failure when running as root. --test resource_ownership_contract: 18 passed, 0 failed. --lib socketio: 104 passed, 0 failed."
+  },
+  "y-frontend-1": {
+   "client_impact": "deleteDM, in frontend/src/lib/socket.ts, used to return Promise<void> and now returns Promise<DeleteDmResult>. Its only caller is DMTab.svelte, which I updated. Before, a missing socket meant a silent return; now DMTab shows a 'Not connected' toast. The web client and TUI already send POST /repos/import (frontend/src/lib/api/lore.ts, wabi-tui). They now get 403 when the caller does not outrank the creator of the existing repo. The client did not need to change, because it already handles errors.",
+   "commit": "908932a",
+   "files_changed": [
+    "core/crates/wabi-server/src/api/lore.rs",
+    "core/crates/wabi-server/tests/lore_capability_enforcement_contract.rs",
+    "docs/addons/lore.md",
+    "frontend/src/lib/dmEntry.ts",
+    "frontend/src/lib/dmEntry.test.ts",
+    "frontend/src/lib/socket.ts",
+    "frontend/src/lib/components/DMTab.svelte"
+   ],
+   "notes": "Two commits were pushed to claude/bold-pasteur-gfch5s, f98318a..908932a:\n- 533b8ca: Lore import rank check.\n- 908932a: the DM delete refusal is now shown to the user.\n\nThe commit trailers use my session's lines (Claude Opus 5.5), as the task allowed.\n\nLeft for the owner:\n1. Whether adopting an existing registration through import should also require lore.admin (CAP_ADMIN), as create_repo does. Without it, any lore.commit holder can still adopt an empty repo created by a member-rank account, because lore_rank_refuses only protects staff-rank creators.\n2. createDM's dm-error handler (socket.ts) resolves on any dm-error without matching the channelId. A delete refusal that arrives while a DM is being created could therefore end that create request too. This was already the case and I did not change it.\n\nI did not run channel_access_contract, resource_ownership_contract or realtime_security_contract: no Rust channel or socket code was touched; the socket change is client-side only.",
+   "per_lead": [
+    {
+     "failed_before_fix": "assertion `left == right` failed: an admin imported over the owner's repo: {\"error\":\"Internal server error\",\"type\":\"Internal\"} left: 500 right: 403",
+     "id": "y-frontend#2",
+     "note": "In import_repo, before import_from_git, the code now reads the existing registration's created_by (WabiDB record first, then the Lore service registration) and calls lore_rank_refuses. This is the same block link_repo uses. I did not add the optional CAP_ADMIN requirement because that is the owner's policy decision. The test also has a positive control: the owner imports over the admin's repo and does not get 403. I updated docs/addons/lore.md next to the fbc0cda wording.",
+     "outcome": "fixed",
+     "test": "tests/lore_capability_enforcement_contract.rs::deleting_or_taking_over_a_repo_needs_to_outrank_its_creator"
+    },
+    {
+     "failed_before_fix": "none: commit 48e1364 on this branch had already fixed it. That commit added the services_of check over before \u222a after members to the custom-role loop in admin_save, plus the 'emptied' and 'swapped' refusals in the test.",
+     "id": "y-frontend#3",
+     "note": "I changed nothing here. The current code in service_access.rs already refuses a services change on a custom role that has a member the caller does not outrank. 'swapped' already covers the reviewer's 'widened' case: a non-owner changes the service set of a role a peer admin holds. service_access_contract passes: 9 passed, 1 ignored. That ignore was already there.",
+     "outcome": "not-reproduced",
+     "test": "tests/service_access_contract.rs::service_roles_of_the_owner_and_peer_admins_need_the_owner"
+    },
+    {
+     "failed_before_fix": "SyntaxError: Export named 'awaitDmDeletion' not found in module 'frontend/src/lib/dmEntry.ts' (the helper did not exist; deleteDM was fire-and-forget)",
+     "id": "y-frontend#5",
+     "note": "New awaitDmDeletion(sock, channelId, timeoutMs=8000) in dmEntry.ts. It emits delete-dm and settles only on a dm-deleted or dm-error whose channelId matches, and removes its listeners when it settles. deleteDM in socket.ts now returns Promise<DeleteDmResult>: {ok:false,'Not connected'} when there is no socket, {ok:true,queued:true} when queued offline, otherwise the helper's result. DMTab awaits it, shows the error as a toast and returns. It closes the right panel only on success, and checks whether the DM was selected before the await. dm-error was not added to SURFACED_SOCKET_ERRORS. Nothing was tried in a browser.",
+     "outcome": "fixed",
+     "test": "frontend/src/lib/dmEntry.test.ts::delete DM refusal (3 tests)"
+    }
+   ],
+   "status": "fixed",
+   "tests_run": "All cargo runs used CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons.\nBefore the fix: --test lore_capability_enforcement_contract deleting_or_taking_over: 0 passed, 1 failed (500 instead of 403).\nAfter the fix:\n- --test lore_capability_enforcement_contract: 19 passed, 0 failed.\n- --test lore_credential_contract --test lore_dependency_errors_contract: 20 passed and 3 passed.\n- --test service_access_contract: 9 passed, 0 failed, 1 ignored (the ignore was already there).\n- --lib -- lore: 30 passed.\nFrontend:\n- bun test src/lib/dmEntry.test.ts: failed before the fix (export missing). After the fix, 6 pass, 0 fail.\n- bun run check: 4 errors, all the known 'Cannot find module xlsx' in sheets/fileAdapter(.test).ts; no new errors."
+  },
+  "y-frontend-2": {
+   "client_impact": "There are four frontend controls and they now follow the server's rules. Forum edit, delete and choose-solution now need a strictly higher rank than the post's author. In Storage Center, Revoke is hidden for non-owners where the server would refuse it. In Service roles, the service checkboxes on builtin:owner and builtin:admin are disabled for non-owners. The existing forumIdentity line-12 assertion (a moderator on a member's post) is unchanged and still passes, and so does the forumSurfaceCss source-text assertion. The MessageList delete control was already rank-aware from 1ed8d4b.",
+   "commit": "00d655a",
+   "files_changed": [
+    "frontend/src/lib/forumIdentity.ts",
+    "frontend/src/lib/forumIdentity.test.ts",
+    "frontend/src/lib/components/ForumChannel.svelte",
+    "frontend/src/lib/components/ForumReply.svelte",
+    "frontend/src/lib/components/admin/StorageCenter.svelte",
+    "frontend/src/lib/components/admin/ServiceRolesPanel.svelte",
+    "frontend/src/lib/adminRankAffordances.ts",
+    "frontend/src/lib/adminRankAffordances.test.ts"
+   ],
+   "notes": "Pushed 00d655a to origin claude/bold-pasteur-gfch5s, which went 908932a..00d655a. Nothing was tested in a browser, so the visual result has not been checked. Left for the owner: ServiceRolesPanel still offers member checkboxes on custom roles for peer admins and the owner, which the server also refuses for non-owners. The panel's member snapshot has no roles to compare against, so this was not in the repair plan and I did not touch it. On the client, the uploader's and forum author's ranks come from the roster stores, so anyone missing from the roster reads as a member. The server stays the authority in those cases.",
+   "per_lead": [
+    {
+     "failed_before_fix": "None. An earlier commit on this branch, 024383c, already fixed this. It changed all three refusals in forum.rs (edit, delete, solution) to 'Only the author, or staff who outrank the author, ...' and added forum_rank_refusal_names_rank_not_role. That test asserts the refusal text has no 'or a moderator' and does contain 'outrank' for DELETE, PUT and solution.",
+     "id": "y-frontend#6",
+     "note": "No source change was needed. The existing test and the other forum ownership tests pass: 4/4.",
+     "outcome": "not-reproduced",
+     "test": "tests/resource_ownership_contract.rs::forum_rank_refusal_names_rank_not_role"
+    },
+    {
+     "failed_before_fix": "forumIdentity.test.ts:20 expect(canManageForumPost(mod,5,'moderator')).toBe(false) -> Expected: false, Received: true",
+     "id": "y-frontend#7",
+     "note": "Part (1), MessageList delete, was already fixed in 1ed8d4b. canDeleteMessage uses voiceModeratorOutranks and voiceMemberRole, so it was not changed again. Part (2): canManageForumPost(user, authorId, authorRole?) is now 'own post, or voiceModeratorOutranks(user.highestRole, authorRole)'; an unknown author reads as a member. ForumReply passes author?.highestRole. ForumChannel wraps the imported helper in a reactive local closure with the same two-argument call shape. That closure looks up $forumAuthors, and keeping the call shape means the existing source-text assertion in forumSurfaceCss.test.ts still matches without being edited. Part (3): StorageCenter shows Revoke only when canOfferUploadRevoke allows it. The owner always gets it. Anyone else needs a recorded uploader that is either themselves or someone they strictly outrank, using the uploader's roster role from serverMembers, and the file must not be another account's file in a dm-/dm_/group- channel. Part (4): the ServiceRolesPanel service checkboxes are disabled for non-owners on builtin:owner and builtin:admin. I kept the voice rank helper in its current file rather than moving it to a shared one, because MessageList already uses it the same way.",
+     "outcome": "fixed",
+     "test": "frontend/src/lib/forumIdentity.test.ts::'staff manage only posts by a strictly lower rank, as the server checks' (plus frontend/src/lib/adminRankAffordances.test.ts)"
+    }
+   ],
+   "status": "fixed",
+   "tests_run": "Ran CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons --test resource_ownership_contract forum: 4 passed, 0 failed. No Rust source was changed. On the frontend, bun test src/lib/forumIdentity.test.ts failed 2 pass / 1 fail with forumIdentity.ts stashed and passed 3/0 after. bun test src/lib/adminRankAffordances.test.ts: 3 pass. bun test --isolate src/lib: 3618 pass, 1 fail; the only failure is the known sandbox one, fileAdapter.test.ts can't find the xlsx package. bun run check: 4 errors, all the known 'Cannot find module xlsx' in sheets/fileAdapter, and none in the files I touched. Nothing was tried in a browser."
+  },
+  "y-locks-tests-and-records": {
+   "client_impact": "none found. No frontend/TUI code changed. Two behaviours change: (1) staff now get a new 403 when deleting an album item whose adder cannot be resolved; (2) a member-roles PUT can now return 403 when the rank check fails under the writer. Both use the existing Forbidden error paths.",
+   "commit": "bc95055",
+   "files_changed": [
+    "/home/user/wabi/core/crates/wabi-server/src/api/albums.rs",
+    "/home/user/wabi/core/crates/wabi-server/tests/resource_ownership_contract.rs",
+    "/home/user/wabi/core/crates/wabi-server/src/api/server_center.rs",
+    "/home/user/wabi/core/crates/wabi-server/tests/server_center_rank_contract.rs"
+   ],
+   "notes": "Two commits: 8b45f73 (album item, #2) and bc95055 (member roles, #3). Both were pushed to origin claude/bold-pasteur-gfch5s (b06b81d..bc95055). Another agent's commit b06b81d landed between them. No persisted record or event payload changed. Each regression test was added and seen failing on the unfixed code before the fix was written. Existing tests were not edited.",
+   "per_lead": [
+    {
+     "failed_before_fix": "resource_ownership_contract.rs:2255 assertion `left == right` failed: user 6 removed an item whose adder is unknown: null; left: 204, right: 403",
+     "id": "y-locks-tests-and-records#2",
+     "note": "Since the review, commit 604d9d9 changed the code: an unknown uploader now falls back to the album owner as the rank target, so a moderator who outranks a member album owner could still delete an item the server owner added. Inside the existing not-uploader/not-album-owner branch, after require_author_or_moderator, delete_item now refuses with 403 when uploader is None and the caller is not the server owner. This is strictly tighter. In conversations the server owner is still refused by the existing check. The test covers an external URL and an unregistered /uploads path. Moderators and admins get 403 and nothing is committed. The server owner and the album owner still get 204. The real fix, an added_by field on AlbumItemRecord, is a versioned record change and is left to the owner.",
+     "outcome": "fixed",
+     "test": "tests/resource_ownership_contract.rs::album_item_with_unknown_adder_is_left_to_the_album_or_server_owner"
+    },
+    {
+     "failed_before_fix": "server_center_rank_contract.rs:304 assertion `left == right` failed: admin A changed a peer admin's roles: {\"roleIds\":[],\"userId\":6}; left: 200, right: 403",
+     "id": "y-locks-tests-and-records#3",
+     "note": "commit_member_roles gained an `outranked_by: Option<i64>` parameter. Right after membership_gate.write() it runs `actor != user_id && !outranks(actor, user_id)` and returns 403 if that fails. put_member_roles passes Some(actor). Welcome (my roles) and apply_reaction_role pass None. The early check stays as a fast path. The test also asserts the request is still pending while the writer is held. Not changed, left for the owner: the other REST rank checks the reviewer listed (boosters.rs:229/318, admin.rs revoke_upload, server_center put_reaction_roles and the report paths, tailcat.rs:283). They have the same check-then-act window, but each needs its own reproduction and its own repair, outside this problem's scope.",
+     "outcome": "fixed",
+     "test": "tests/server_center_rank_contract.rs::listed_roles_rank_is_read_under_the_membership_writer"
+    }
+   ],
+   "status": "fixed",
+   "tests_run": "All commands were CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons with the target below. After the #2 fix: --test resource_ownership_contract 31 passed / 0 failed; --test channel_access_contract 65 passed / 1 failed; --test gallery_feedback_contract 6/0; --test room_placement_admission 7/0. After the #3 fix: --test server_center_rank_contract 8/0; --test authz_default_deny_contract 1/0; --test channel_access_contract 65/1; --lib api::server_center 3/0. The one channel_access_contract failure, failed_retention_write_preserves_policy_and_rolls_back_new_channel, is on the skill's list of failures caused by running as root."
+  },
+  "y-rank-consistency-1": {
+   "client_impact": "frontend/src/lib/api/serviceAccess.ts throws the server's error text on a non-OK save, so the new 403 shows as an error message. No frontend change was needed, and bun was not run because nothing under frontend/src changed. No client relies on the presentation end path. Admins in the UI can no longer add themselves to a role that reaches a service builtin:admin lacks.",
+   "commit": "14b0865",
+   "files_changed": [
+    "core/crates/wabi-server/src/api/service_access.rs",
+    "core/crates/wabi-server/src/api/workspace_present.rs",
+    "core/crates/wabi-server/tests/service_access_contract.rs",
+    "core/crates/wabi-server/tests/workspace_contract.rs",
+    "docs/features/SERVICE_ACCESS.md"
+   ],
+   "notes": "Commit 14b0865 is pushed to claude/bold-pasteur-gfch5s; no PR was opened. The commit uses the trailers from my session instructions (Claude Opus 5.5), not the Claude Fable 5.2 line in the task text, as the task allowed. One existing test step was changed. In service_roles_of_the_owner_and_peer_admins_need_the_owner, the step where admin A, a member of the role, added a service missing from builtin:admin asserted exactly the hole this task closes. It now expects 403, and the same services edit is made once A has left the role. The guard checks only builtin:admin's services; it does not count services the actor reaches through other custom roles, which can only make it refuse more often. Problem #2 needs an owner decision: should a safety rule saved by an admin be able to time out or ban other admins? The options are a staff-rank exemption, a per-rule author field in server_center.json (a JSON file, not a WabiDB record), or making Ban/Timeout owner-only. Whichever is chosen, message_delivery_contract::an_admin_edit_of_another_members_message_meets_the_safety_rules has to change with it.",
+   "per_lead": [
+    {
+     "failed_before_fix": "service_access_contract.rs:866 assertion `left == right` failed: a non-owner admin grants itself a service withheld from admins (left: 200, right: 403)",
+     "id": "y-rank-consistency#1",
+     "note": "Case 2 (changing the services of a role a peer admin holds) was already closed by 48e1364; the new test checks it too. Case 1 (self-exempt) is now closed: in admin_save's non-owner block, if the actor ends up a member of a custom role, every service of the resulting role must be one the actor already held through that role (if it was a member before) or one listed on builtin:admin. Otherwise the save gets 403 'Only the server owner can widen what an administrator reaches'. Leaving or narrowing its own role still works. The existing test service_roles_of_the_owner_and_peer_admins_need_the_owner (around line 788) asserted exactly this hole as allowed: admin A, a member of the role, added 'minecraft' while builtin:admin was []. That step now expects the refusal, and the same services edit is made after A has left the role, so 'admin may change services of a role whose members it outranks' is still covered. docs/features/SERVICE_ACCESS.md is updated to match.",
+     "outcome": "fixed",
+     "test": "tests/service_access_contract.rs::a_non_owner_admin_cannot_widen_its_own_or_a_peers_service_role"
+    },
+    {
+     "failed_before_fix": "not attempted: the right repair is an open owner decision",
+     "id": "y-rank-consistency#2",
+     "note": "Confirmed in code: put_safety is admin_auth-only, and safety enforcement exempts only is_owner. The fixes on offer are a staff-rank exemption, recording a per-rule author (needs a SafetyRule field in server_center.json), or making Ban/Timeout owner-only. round5-plan lists this as an open owner question. message_delivery_contract::an_admin_edit_of_another_members_message_meets_the_safety_rules pins the current behaviour (an admin gets safety_timeout). Changing it needs that decision first, so no change was made.",
+     "outcome": "left-for-owner",
+     "test": "none"
+    },
+    {
+     "failed_before_fix": "workspace_contract.rs:905 assertion `left == right` failed: an admin ended a presentation 3 is giving (left: 200, right: 403) -- run with the src hunk reverted",
+     "id": "y-rank-consistency#3",
+     "note": "may_end now requires the admin to outrank both session.owner_user_id and session.controller. A comment notes that the presenter is the controller. The test hands a member's session off to the owner and then to a peer admin, and checks that admin A gets 403 and the session is not rewritten. The creator can still end it.",
+     "outcome": "fixed",
+     "test": "tests/workspace_contract.rs::admins_end_only_presentations_of_lower_rank"
+    }
+   ],
+   "status": "partly-fixed",
+   "tests_run": "All commands were CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons.\nBefore the fix:\n- `--test service_access_contract`: 8 passed, 1 failed (the new test, 200 instead of 403), 1 ignored.\n- `--test workspace_contract admins_end_only` with the workspace_present.rs hunk reverted: 0 passed, 1 failed (200 instead of 403 at :905).\nAfter the fix:\n- `--test service_access_contract`: 9 passed, 0 failed, 1 ignored. That ignored test was already ignored before this change.\n- `--test workspace_contract`: 10 passed, 0 failed.\n- `--lib workspace_present`: 6 passed, 0 failed."
+  },
+  "y-rank-consistency-2": {
+   "client_impact": "None found. The error events and HTTP 403 responses are the same ones these handlers already return, and nothing under frontend/src was changed.",
+   "commit": "f98318a",
+   "files_changed": [
+    "/home/user/wabi/core/crates/wabi-server/src/api/admin.rs",
+    "/home/user/wabi/core/crates/wabi-server/src/socketio/wiring_handlers.rs",
+    "/home/user/wabi/core/crates/wabi-server/tests/admin_role_contract.rs"
+   ],
+   "notes": "The commit trailers are the ones from my session (Claude Opus 5.5), as the task's rule says they should win over the ones in the task text. The push succeeded: f9136fe..f98318a on claude/bold-pasteur-gfch5s. Things left for the owner: is_admin and has_role still read an undecodable role row as no role in other places, such as channel access. The narrow per-site fix closes the four peer-protection holes only. Making is_admin fail closed everywhere would affect much more code and was not done.",
+   "per_lead": [
+    {
+     "failed_before_fix": "assertion `left == right` failed: an admin could delete the owner's unbound repo: {\"mode\":\"deleted\",\"status\":\"ok\"} (left: 200, right: 403). I got this by reverting only 5d23e43's lore.rs hunk for one run, then restored the file.",
+     "id": "y-rank-consistency#5",
+     "note": "This was already fixed on the branch in commit 5d23e43 (before this task). delete_repo now loads the Lore service first and falls back to lore.get_repo(channel_id).created_by when no WabiDB record exists, as the repair plan describes. I made no new change. With the fix in place the whole lore_capability_enforcement_contract suite passes (19/19).",
+     "outcome": "fixed",
+     "test": "tests/lore_capability_enforcement_contract.rs::deleting_a_repo_missing_its_binding_still_needs_to_outrank_its_creator"
+    },
+    {
+     "failed_before_fix": "admin_role_contract.rs:1093 assertion `left == right` failed (left: 200, right: 403): the non-owner admin's POST /admin/users/reset-password on the admin with the corrupt role row succeeded",
+     "id": "y-rank-consistency#6",
+     "note": "At the four sites (ban at wiring_handlers.rs:500, remove-role at :651, reset-password at admin.rs:1022, revoke-user at admin.rs:1965), `is_admin(target)` became `!outranks(actor, target)`. The owner bypass and the earlier self and owner checks are kept. I checked that every caller `is_admin` accepts ranks 2 in staff_rank, so admins can still act on members, and that bots still rank 0, the same as before. The test also checks that nothing is written and that the owner can still revoke the corrupt account. I updated the comment above the ban guard to match the new check.",
+     "outcome": "fixed",
+     "test": "tests/admin_role_contract.rs::non_owner_admin_cannot_act_on_an_admin_whose_role_does_not_decode"
+    }
+   ],
+   "status": "fixed",
+   "tests_run": "All commands were run with CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons.\nBefore the fix: --test admin_role_contract non_owner_admin_cannot_act_on_an_admin_whose_role: 0 passed, 1 failed (got 200, expected 403).\nAfter the fix:\n- --test admin_role_contract: 23 passed, 0 failed, 1 ignored (an existing subprocess fixture); also run again after the comment edit, same result\n- --test account_credential_contract: 5 passed\n- --test authz_default_deny_contract: 1 passed\n- --test payment_access_contract: 9 passed\n- --test realtime_security_contract: 58 passed\n- --test lore_capability_enforcement_contract: 19 passed\nCheck for #5, with 5d23e43's lore.rs hunk reverted for one run: --test lore_capability_enforcement_contract deleting_a_repo_missing_its_binding: 1 failed (200, expected 403). I then restored lore.rs; it has no changes in the tree."
   }
  }
 }
