@@ -1,0 +1,24 @@
+/**
+ * Server refusals that have no dedicated handler and are shown to the user as a toast
+ * (`wabi-socket-error`, see socketErrorToasts.ts) rather than failing silently.
+ */
+export const SURFACED_SOCKET_ERRORS = [
+	'create-thread-error',
+	'reorder-channels-error',
+	'pin-channel-error',
+	'reaction-error',
+	'unpin-channel-error',
+	'ban-error',
+	'kick-error',
+	'group-error',
+	'add-member-error',
+	'avatar-error',
+	'join-error',
+	'sync-error',
+	'wiki-error',
+	'forum-error',
+	'incident-error',
+	'voice-channel-kick-error',
+	'move-user-to-voice-channel-error',
+	'breakout-rooms-error'
+] as const;

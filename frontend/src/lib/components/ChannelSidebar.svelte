@@ -31,6 +31,8 @@
 		closeBreakoutRooms,
 		moveUserToVoiceChannel,
 		kickVoiceMember,
+		users,
+		serverMembers,
 		pinChannel,
 		unpinChannel,
 		reorderChannels
@@ -38,6 +40,7 @@
 	import { createChannel, deleteChannel as deleteChannelWithOptions } from '$lib/channelStore';
 	import { sharedChannelsOnly } from '$lib/channelReorder';
 	import { showToast } from '$lib/toast';
+	import { voiceMemberRole, voiceModeratorOutranks } from '$lib/voiceModerationRank';
 	import { mobileTabQueue } from '$lib/mobileTabQueue';
 	import {
 		activeVoiceChannel as callActiveVoiceChannel,
@@ -468,8 +471,10 @@
 		showBreakoutModal = false;
 	}
 	function handleCloseBreakoutRooms(ch: Channel) { closeBreakoutRooms(ch.id); }
-	function canDragVoiceMember(uid: string) { return !!$currentUser && (uid === $currentUser.id || ($currentUser.dbUserId && uid === `user-${$currentUser.dbUserId}`) || canModerateVoiceMembers); }
-	function canKickVoiceMember(uid: string) { return !!$currentUser && canModerateVoiceMembers && uid !== $currentUser.id && !($currentUser.dbUserId && uid === `user-${$currentUser.dbUserId}`); }
+	// Moving or kicking someone else needs a higher rank than theirs, as the server checks.
+	function outranksVoiceMember(uid: string) { return canModerateVoiceMembers && voiceModeratorOutranks($currentUser?.highestRole, voiceMemberRole(uid, $users, $serverMembers)); }
+	function canDragVoiceMember(uid: string) { return !!$currentUser && (uid === $currentUser.id || ($currentUser.dbUserId && uid === `user-${$currentUser.dbUserId}`) || outranksVoiceMember(uid)); }
+	function canKickVoiceMember(uid: string) { return !!$currentUser && uid !== $currentUser.id && !($currentUser.dbUserId && uid === `user-${$currentUser.dbUserId}`) && outranksVoiceMember(uid); }
 	function handleKickVoiceMember(chId: string, uid: string) { if (!canKickVoiceMember(uid)) return; kickVoiceMember(chId, uid); }
 	function handleVoiceMemberDragStart(e: DragEvent, chId: string, uid: string) { if (!canDragVoiceMember(uid)) { e.preventDefault(); return; } draggedVoiceMember = { userId: uid, channelId: chId }; voiceDropTargetChannelId = null; if (e.dataTransfer) { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', JSON.stringify(draggedVoiceMember)); } }
 	function handleVoiceMemberDragEnd() { draggedVoiceMember = null; voiceDropTargetChannelId = null; }

@@ -28,11 +28,12 @@ import { isCurrentUserProfile } from './profileIdentity';
 import { messageDeliveries, parseMessageAcceptance, parseMessageFailure, isOwnMessage, isSameMessageIdentity } from './messageDelivery';
 import type { Channel, Message, User } from './socket-types';
 import { keepE2eeRead } from './e2eeEnvelope';
-import { channels, currentChannel, joinChannel, descendantIds, _updatePinnedChannels, readLastChannel, persistLastChannel } from './channelStore';
+import { channels, currentChannel, joinChannel, descendantIds, _updatePinnedChannels, readLastChannel, persistLastChannel, settlePendingReorder, rejectPendingReorder, _resetPendingReorders } from './channelStore';
 import { channelAccessPolicyVersion } from './channelAccessPolicyVersion';
 import { refreshRoleHolders } from './serverRoles';
 import { upsertBreakoutRooms, removeBreakoutRooms } from './breakoutChannels';
-import { channelMessages, _incrementUnreadCount, _updateOptimisticMessage, _removeOptimisticMessage, rejectPendingEdit, settlePendingEdit } from './messageStore';
+import { SURFACED_SOCKET_ERRORS } from './surfacedSocketErrors';
+import { channelMessages, _incrementUnreadCount, _updateOptimisticMessage, _removeOptimisticMessage, rejectPendingEdit, settlePendingEdit, rejectPendingDelete, settlePendingDelete } from './messageStore';
 import {
 	loadDmPreview, _completeHistoryRequest, _failHistoryRequests, _resetHistoryRequests,
 	channelHasMoreHistory, channelOldestMessageId
@@ -693,6 +694,7 @@ export class SocketManager {
 			voiceState?: Record<string, unknown>;
 		}) => {
 			_resetHistoryRequests();
+			_resetPendingReorders();
 			void refreshRoleHolders();
 			const offered = dedupeByIdKey(normalizeChannelList(payload?.channels));
 			const nextChannels = offered.filter(channel => channel.type !== 'group' || (realm && groupMembership.apply(channel, realm)));
@@ -1066,6 +1068,7 @@ export class SocketManager {
 		});
 		on('message-deleted', (payload: { channelId?: string; messageId?: string }) => {
 			if (!payload?.channelId || !payload.messageId) return;
+			settlePendingDelete(payload.messageId);
 			_removeOptimisticMessage(payload.channelId, payload.messageId);
 		});
 
@@ -1134,6 +1137,7 @@ export class SocketManager {
 		on('channels-reordered', (payload: { channels?: { id: string; position?: number; parentId?: string | null }[] }) => {
 			const reorderList = payload?.channels;
 			if (!Array.isArray(reorderList) || reorderList.length === 0) return;
+			settlePendingReorder(reorderList);
 			channels.update((list) =>
 				list.map((ch) => {
 					const update = reorderList.find((r) => r.id === ch.id);
@@ -1149,13 +1153,18 @@ export class SocketManager {
 			);
 		});
 
+		// The toast comes from SURFACED_SOCKET_ERRORS; this undoes the refused batch on screen.
+		on('reorder-channels-error', () => rejectPendingReorder());
+
 		on('edit-error', (payload: { messageId?: string; code?: string; error?: string }) => {
 			console.warn('[socket] edit-error', payload?.messageId, payload?.code, payload?.error);
-			if (payload?.messageId) rejectPendingEdit(payload.messageId, payload.error);
+			// No pending edit (a queued edit sent on reconnect): still say it was refused.
+			if (!payload?.messageId || !rejectPendingEdit(payload.messageId, payload.error)) surfaceSocketError('edit-error', payload);
 		});
 
 		on('delete-error', (payload: { messageId?: string; error?: string }) => {
 			console.warn('[socket] delete-error', payload?.messageId, payload?.error);
+			if (!payload?.messageId || !rejectPendingDelete(payload.messageId, payload.error)) surfaceSocketError('delete-error', payload);
 		});
 
 		on('message-edited', (payload: { channelId?: string; messageId?: string; newText?: string }) => {
@@ -1189,23 +1198,7 @@ export class SocketManager {
 				);
 			}
 		};
-		for (const evt of [
-			'create-thread-error',
-			'reorder-channels-error',
-			'pin-channel-error',
-			'reaction-error',
-			'unpin-channel-error',
-			'ban-error',
-			'kick-error',
-			'group-error',
-			'add-member-error',
-			'avatar-error',
-			'join-error',
-			'sync-error',
-			'wiki-error',
-			'forum-error',
-			'incident-error'
-		] as const) {
+		for (const evt of SURFACED_SOCKET_ERRORS) {
 			sock.on(evt, (payload: { error?: string }) => surfaceSocketError(evt, payload));
 		}
 

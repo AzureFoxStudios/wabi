@@ -51,3 +51,63 @@ test('current session hydrates the Authority policy', async () => {
     expect(get(channels)[0].voiceSettings?.entryMode).toBe('muted');
   } finally { globalThis.fetch = originalFetch; }
 });
+
+test('voice kick and drag are offered only against a lower-ranked member', async () => {
+  const { voiceModeratorOutranks, voiceMemberRole } = await import('./voiceModerationRank');
+  expect(voiceModeratorOutranks('mod', 'member')).toBe(true);
+  expect(voiceModeratorOutranks('mod', undefined)).toBe(true);
+  expect(voiceModeratorOutranks('mod', 'mod')).toBe(false);
+  expect(voiceModeratorOutranks('mod', 'admin')).toBe(false);
+  expect(voiceModeratorOutranks('mod', 'owner')).toBe(false);
+  expect(voiceModeratorOutranks('admin', 'mod')).toBe(true);
+  expect(voiceModeratorOutranks('admin', 'admin')).toBe(false);
+  expect(voiceModeratorOutranks('admin', 'owner')).toBe(false);
+  expect(voiceModeratorOutranks('owner', 'admin')).toBe(true);
+  expect(voiceModeratorOutranks('member', 'member')).toBe(false);
+  expect(voiceMemberRole('user-7', [{ id: 'x', dbUserId: 7, highestRole: 'admin' }])).toBe('admin');
+  expect(voiceMemberRole('user-8', [{ id: 'x', dbUserId: 7, highestRole: 'admin' }])).toBeUndefined();
+});
+
+test('voice relocation and kick refusals are surfaced as toasts', async () => {
+  const { SURFACED_SOCKET_ERRORS } = await import('./surfacedSocketErrors');
+  for (const evt of ['voice-channel-kick-error', 'move-user-to-voice-channel-error', 'breakout-rooms-error'] as const) {
+    expect(SURFACED_SOCKET_ERRORS).toContain(evt);
+  }
+});
+
+test('a refused reorder restores the breakout under its voice parent', async () => {
+  const { reorderChannels, rejectPendingReorder } = await import('./channelStore');
+  channels.set([
+    { id: 'v', name: 'V', createdAt: 0, type: 'voice', position: 0 },
+    { id: 'b', name: 'B', createdAt: 0, type: 'voice', parentId: 'v', position: 0 },
+    { id: 'g', name: 'G', createdAt: 0, type: 'text', position: 1 }
+  ] as any);
+  reorderChannels([
+    { id: 'v', position: 0, parentId: null },
+    { id: 'b', position: 1, parentId: null },
+    { id: 'g', position: 2, parentId: null }
+  ]);
+  expect(get(channels).find(c => c.id === 'b')?.parentId).toBeUndefined(); // optimistic
+  // The server answered reorder-channels-error and wrote nothing.
+  rejectPendingReorder();
+  const b = get(channels).find(c => c.id === 'b');
+  expect(b?.parentId).toBe('v');
+  expect(b?.position).toBe(0);
+  expect(get(channels).find(c => c.id === 'g')?.position).toBe(1);
+});
+
+test('an accepted reorder is not rolled back by a later refusal', async () => {
+  const { reorderChannels, rejectPendingReorder, settlePendingReorder } = await import('./channelStore');
+  channels.set([
+    { id: 'a', name: 'A', createdAt: 0, type: 'text', position: 0 },
+    { id: 'c', name: 'C', createdAt: 0, type: 'text', position: 1 }
+  ] as any);
+  const orders = [{ id: 'c', position: 0, parentId: null }, { id: 'a', position: 1, parentId: null }];
+  reorderChannels(orders);
+  // An unrelated broadcast does not settle this batch; the echo of this batch does.
+  settlePendingReorder([{ id: 'z', position: 0, parentId: null }]);
+  settlePendingReorder(orders);
+  rejectPendingReorder();
+  expect(get(channels).find(c => c.id === 'c')?.position).toBe(0);
+  expect(get(channels).find(c => c.id === 'a')?.position).toBe(1);
+});

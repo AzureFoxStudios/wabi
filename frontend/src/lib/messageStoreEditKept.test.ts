@@ -105,3 +105,35 @@ describe('a refused edit', () => {
 		expect(toasts.length).toBe(before);
 	});
 });
+
+describe('a refused delete', () => {
+	test('puts the row back where it was and shows the server reason', async () => {
+		const { deleteMessage, rejectPendingDelete } = await import('./messageStore');
+		channelMessages.set({ general: [
+			{ ...base, id: 'd1', text: 'before' } as any,
+			{ ...base, id: 'd2', text: 'keep me' } as any,
+			{ ...base, id: 'd3', text: 'after' } as any
+		] });
+		await deleteMessage('general', 'd2');
+		expect(get(channelMessages).general.map((m: any) => m.id)).toEqual(['d1', 'd3']);
+		expect(emitted.at(-1)?.event).toBe('delete-message');
+
+		// The server answered delete-error { messageId, error }.
+		rejectPendingDelete('d2', "Cannot delete others' messages");
+
+		expect(get(channelMessages).general.map((m: any) => m.id)).toEqual(['d1', 'd2', 'd3']);
+		expect((get(channelMessages).general[1] as any).text).toBe('keep me');
+		expect(toasts.at(-1)).toContain('Cannot delete');
+	});
+
+	test('an accepted delete is not brought back by a later error', async () => {
+		const { deleteMessage, rejectPendingDelete, settlePendingDelete } = await import('./messageStore');
+		channelMessages.set({ general: [{ ...base, id: 'd4', text: 'gone' } as any] });
+		const before = toasts.length;
+		await deleteMessage('general', 'd4');
+		settlePendingDelete('d4');
+		rejectPendingDelete('d4', 'x');
+		expect(get(channelMessages).general.length).toBe(0);
+		expect(toasts.length).toBe(before);
+	});
+});

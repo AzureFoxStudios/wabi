@@ -365,13 +365,14 @@ export function settlePendingEdit(messageId: string): void {
 	pendingEdits.delete(messageId);
 }
 
-/** The server refused an edit (`edit-error`): put the previous text back and say why. */
-export function rejectPendingEdit(messageId: string, error?: string): void {
+/** The server refused an edit (`edit-error`): put the previous text back and say why. False when no edit of it was pending. */
+export function rejectPendingEdit(messageId: string, error?: string): boolean {
 	const pending = pendingEdits.get(messageId);
-	if (!pending) return;
+	if (!pending) return false;
 	pendingEdits.delete(messageId);
 	updateOptimisticMessage(pending.channelId, (m) => m.id === messageId, pending.previous);
 	showToast(error || 'Edit was not saved.', 'error');
+	return true;
 }
 
 export async function editMessage(channelId: string, messageId: string, newText: string): Promise<void> {
@@ -419,13 +420,46 @@ export async function editMessage(channelId: string, messageId: string, newText:
 	sock.emit('edit-message', { channelId, messageId, newText: wireText });
 }
 
+/** A row hidden by a delete the server has not yet answered, so a refusal can put it back. */
+const pendingDeletes = new Map<string, { channelId: string; row: Message; index: number; nextId?: string }>();
+
+function rememberPendingDelete(channelId: string, messageId: string): void {
+	const rows = get(channelMessages)[channelId] || [];
+	const index = rows.findIndex((m) => m.id === messageId);
+	if (index < 0) return;
+	pendingDeletes.set(messageId, { channelId, row: rows[index], index, nextId: rows[index + 1]?.id });
+}
+
+/** The server removed this message (`message-deleted`): nothing to restore. */
+export function settlePendingDelete(messageId: string): void {
+	pendingDeletes.delete(messageId);
+}
+
+/** The server refused a delete (`delete-error`): show the row again where it was and say why. False when no delete of it was pending. */
+export function rejectPendingDelete(messageId: string, error?: string): boolean {
+	const pending = pendingDeletes.get(messageId);
+	if (!pending) return false;
+	pendingDeletes.delete(messageId);
+	channelMessages.update((msgs) => {
+		const rows = msgs[pending.channelId] || [];
+		if (rows.some((m) => m.id === messageId)) return msgs;
+		const after = pending.nextId ? rows.findIndex((m) => m.id === pending.nextId) : -1;
+		const at = after >= 0 ? after : Math.min(pending.index, rows.length);
+		return { ...msgs, [pending.channelId]: [...rows.slice(0, at), pending.row, ...rows.slice(at)] };
+	});
+	showToast(error || 'Message was not deleted.', 'error');
+	return true;
+}
+
 export async function deleteMessage(channelId: string, messageId: string): Promise<void> {
 	const sock = getSocket();
 	if (!sock) return;
+	rememberPendingDelete(channelId, messageId);
 	removeOptimisticMessage(channelId, messageId);
 	const db = getWabiDB();
 	const online = get(connected);
 	if (db && !online) {
+		settlePendingDelete(messageId);
 		await db.enqueue({ scopeId: 'corechat', type: 'delete-message', payload: { channelId, messageId } });
 		return;
 	}
