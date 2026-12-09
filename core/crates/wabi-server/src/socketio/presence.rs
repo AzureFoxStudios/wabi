@@ -167,10 +167,6 @@ async fn on_join(socket: SocketRef, username: String, state: SioState, io: Socke
         "session": { "sessionId": socket.id.to_string() },
     });
 
-    if let Err(e) = socket.emit("init", &init) {
-        warn!("[sio] init emit failed: {}", e);
-    }
-
     // Broadcast arrival to all other connected sockets, unless the account is
     // Invisible: a new tab must not reveal it is online. The presence is read
     // again now, not taken from join time: another tab may have gone Invisible
@@ -189,6 +185,12 @@ async fn on_join(socket: SocketRef, username: String, state: SioState, io: Socke
         }
         let _ = socket.broadcast().emit("user-joined", &user_view).await;
         break;
+    }
+
+    // init goes out last, so once this socket has it any user-joined about it
+    // is already queued for every other socket.
+    if let Err(e) = socket.emit("init", &init) {
+        warn!("[sio] init emit failed: {}", e);
     }
     let _ = io; // keep io alive
 }
@@ -527,34 +529,36 @@ async fn on_set_presence(socket: SocketRef, data: Value, state: SioState, io: So
     if presence == UserPresence::Invisible {
         view["statusMessage"] = Value::Null;
     }
-    let _ = io.to(stable_id.clone()).emit("presence-changed", &view).await;
-
+    // Others are told first: once the account's own sockets see the change,
+    // every emit about it to others is already queued ahead of later events.
     // An account with no joined socket was never announced to others.
-    let Some(user) = joined else { return };
-    match (was_visible, presence != UserPresence::Invisible) {
-        (true, false) => {
-            let _ = io
-                .except(stable_id)
-                .emit(
-                    "user-left",
-                    &json!({
-                        "id":       user.stable_id,
-                        "dbUserId": user.db_user_id,
-                        "username": user.username,
-                    }),
-                )
-                .await;
+    if let Some(user) = joined {
+        match (was_visible, presence != UserPresence::Invisible) {
+            (true, false) => {
+                let _ = io
+                    .except(stable_id.clone())
+                    .emit(
+                        "user-left",
+                        &json!({
+                            "id":       user.stable_id,
+                            "dbUserId": user.db_user_id,
+                            "username": user.username,
+                        }),
+                    )
+                    .await;
+            }
+            (false, true) => {
+                let owner_id = *state.app.owner_user_id.read().await;
+                let user_view = connected_user_to_view(&user, owner_id, &state).await;
+                let _ = io.except(stable_id.clone()).emit("user-joined", &user_view).await;
+            }
+            (true, true) => {
+                let _ = io.except(stable_id.clone()).emit("presence-changed", &view).await;
+            }
+            (false, false) => {}
         }
-        (false, true) => {
-            let owner_id = *state.app.owner_user_id.read().await;
-            let user_view = connected_user_to_view(&user, owner_id, &state).await;
-            let _ = io.except(stable_id).emit("user-joined", &user_view).await;
-        }
-        (true, true) => {
-            let _ = io.except(stable_id).emit("presence-changed", &view).await;
-        }
-        (false, false) => {}
     }
+    let _ = io.to(stable_id).emit("presence-changed", &view).await;
 }
 
 #[allow(dead_code)]

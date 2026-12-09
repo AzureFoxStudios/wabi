@@ -1489,10 +1489,11 @@ async fn invisible_first_socket_and_presence_switches_look_like_absence_join_and
         "a first socket joining Invisible must not appear in another roster: {}",
         init["users"]
     );
-    // restorePresence re-asserts the stored choice after init.
+    // restorePresence re-asserts the stored choice after init. The server
+    // sends the account's own view last, so once it arrives anything the
+    // handler sent others is already queued ahead of the stranger's marker.
     hidden.emit("set-presence", json!({"presence":"invisible"})).await;
-    assert_eq!(hidden.event("presence-changed").await["status"], "offline");
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert_eq!(own_presence(&mut hidden, hidden_id).await["status"], "offline");
     stranger.emit("set-presence", json!({"presence":"away"})).await;
     let leaked = hidden_events_until_marker(&mut observer, hidden_id, stranger_id, "away").await;
     assert!(
@@ -1519,7 +1520,6 @@ async fn invisible_first_socket_and_presence_switches_look_like_absence_join_and
     let mine = own_presence(&mut hidden, hidden_id).await;
     assert_eq!(mine["status"], "offline");
     assert_eq!(mine["statusMessage"], Value::Null);
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     stranger.emit("set-presence", json!({"presence":"busy"})).await;
     let seen = hidden_events_until_marker(&mut observer, hidden_id, stranger_id, "busy").await;
     assert_eq!(
