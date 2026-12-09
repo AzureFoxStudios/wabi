@@ -493,11 +493,11 @@ pub async fn handle_admin_ban_user(socket: SocketRef, data: Value, state: &SioSt
         return;
     }
 
-    // `is_admin` covers the same authorities `handle_assign_role` checks
-    // separately (owner, `config.admin_user_ids`, live Admin role): a
-    // non-owner admin may not ban another admin, but the owner may ban
-    // anyone else including admins.
-    if !state.app.is_owner(caller_id).await && state.app.is_admin(target_user_id).await {
+    // Strict rank, as `handle_assign_role`: a non-owner admin may not ban
+    // another admin, or an account whose stored role does not decode (an
+    // unknown rank fails closed); the owner may ban anyone else including
+    // admins.
+    if !state.app.is_owner(caller_id).await && !state.app.outranks(caller_id, target_user_id).await {
         warn!("[sio] admin-ban-user: non-owner admin {} tried to ban admin {}", caller_id, target_user_id);
         drop(revocations);
         let _ = socket.emit("admin-ban-error", &json!({ "requestId": request_id, "targetUserId": target_user_id, "error": "Only the server owner can ban another administrator" }));
@@ -648,7 +648,7 @@ pub async fn handle_remove_role(socket: SocketRef, data: Value, state: &SioState
 
     // Same hierarchy as `handle_admin_ban_user`: a non-owner admin may not
     // strip another administrator's role.
-    if !state.app.is_owner(caller_id).await && state.app.is_admin(target_user_id).await {
+    if !state.app.is_owner(caller_id).await && !state.app.outranks(caller_id, target_user_id).await {
         warn!("[sio] remove-role: non-owner admin {} tried to change admin {}", caller_id, target_user_id);
         let _ = socket.emit("remove-role-error", &json!({ "targetUserId": target_user_id,
             "error": "Only the server owner can change another administrator's role" }));

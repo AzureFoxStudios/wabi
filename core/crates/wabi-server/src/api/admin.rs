@@ -1019,7 +1019,7 @@ async fn reset_user_password(
             "The server owner's password cannot be reset here",
         );
     }
-    if !state.is_owner(actor_id).await && state.is_admin(req.target_user_id).await {
+    if !state.is_owner(actor_id).await && !state.outranks(actor_id, req.target_user_id).await {
         return json_error(
             StatusCode::FORBIDDEN,
             "Only the server owner can reset another administrator's password",
@@ -1962,7 +1962,7 @@ async fn revoke_user(
     }
     if input.user_id != actor_id
         && !state.is_owner(actor_id).await
-        && state.is_admin(input.user_id).await
+        && !state.outranks(actor_id, input.user_id).await
     {
         return json_error(
             StatusCode::FORBIDDEN,

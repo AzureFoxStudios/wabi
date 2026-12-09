@@ -1060,3 +1060,52 @@ async fn badges_on_the_owner_or_a_peer_admin_need_the_owner() {
     assert_eq!(state.wdb.list_user_badges(admin).await.unwrap()[0].badge_id, "supporter");
     assert_eq!(state.wdb.list_user_badges(peer).await.unwrap()[0].badge_id, "supporter");
 }
+
+/// The hand-written peer-admin guards fail closed like the rank helper: an
+/// admin whose stored role no longer decodes is an unknown rank, so a non-owner
+/// admin cannot reset, revoke, strip or ban it.
+#[tokio::test]
+async fn non_owner_admin_cannot_act_on_an_admin_whose_role_does_not_decode() {
+    let dir = tempfile::tempdir().unwrap(); let state = server(dir.path()).await;
+    let (owner, first_admin, _) = seed(&state).await;
+    let victim = state.wdb.create_user("corrupt-admin", None, "registered-test-hash").await.unwrap();
+    for uid in [first_admin, victim] {
+        state.wdb.ingest_event("rbac", "assign_role", &json!({
+            "userId":uid,"workspaceId":"default-workspace","role":"Admin","assignedBy":owner,
+        })).await.unwrap();
+    }
+    let workspace = "default-workspace";
+    let mut key = (workspace.len() as u64).to_le_bytes().to_vec();
+    key.extend_from_slice(workspace.as_bytes());
+    key.extend_from_slice(&victim.to_le_bytes());
+    let projection = state.wdb.engine().projection_state();
+    assert!(projection.get("rbac_roles", &key).is_some(), "the key layout matches the stored row");
+    projection.insert("rbac_roles", key, b"not a role record".to_vec(), 0);
+    assert!(!state.is_admin(victim as i64).await, "the corrupt row reads as no role here");
+
+    let app = router(&state);
+    let (victim_session, _) = session(&state, victim, false);
+    let (_, stepup) = session(&state, first_admin, true);
+    let attacker = token(&state, first_admin);
+    let mut socket = Client::connect(&app, &attacker).await;
+    let before = state.wdb.engine().projection_state().applied_commit_seq();
+
+    assert_eq!(admin_post(&app, &attacker, Some(&stepup), "/admin/users/reset-password",
+        json!({"targetUserId":victim,"newPassword":"attacker-chosen-pass-1"})).await, StatusCode::FORBIDDEN);
+    assert_eq!(admin_post(&app, &attacker, Some(&stepup), "/admin/revoke/user",
+        json!({"userId":victim})).await, StatusCode::FORBIDDEN);
+    socket.emit("remove-role", json!({"targetUserId":victim,"roleName":"admin"})).await;
+    socket.event("remove-role-error").await;
+    socket.emit("admin-ban-user", json!({"targetUserId":victim,"reason":"x","requestId":"r1"})).await;
+    socket.event("admin-ban-error").await;
+
+    assert_eq!(state.wdb.get_user(victim).await.unwrap().unwrap().password_hash, "registered-test-hash");
+    assert!(!state.is_token_revoked(&victim_session.jti, victim as i64, victim_session.iat).await);
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), before);
+
+    // The owner may still act on, and so repair, such an account.
+    let (_, owner_stepup) = session(&state, owner, true);
+    assert_eq!(admin_post(&app, &token(&state, owner), Some(&owner_stepup), "/admin/revoke/user",
+        json!({"userId":victim})).await, StatusCode::OK);
+    assert!(state.is_token_revoked(&victim_session.jti, victim as i64, victim_session.iat).await);
+}
