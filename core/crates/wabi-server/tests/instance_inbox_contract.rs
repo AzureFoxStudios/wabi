@@ -143,6 +143,35 @@ fn encrypted_whole_instance_crosses_inbox_and_restores() {
         std::fs::read(&fetched).unwrap(),
         std::fs::read(&original).unwrap()
     );
+    let wrong_token = temp.path().join("wrong-token");
+    std::fs::write(&wrong_token, b"abcdef0123456789abcdef0123456789\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&wrong_token, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let stolen = temp.path().join("stolen.age");
+    let denied = Command::new(inbox)
+        .args([
+            "fetch",
+            "--id",
+            "site-b-copy",
+            "--endpoint",
+            &endpoint,
+            "--token-file",
+            as_str(&wrong_token),
+            "--output",
+            as_str(&stolen),
+        ])
+        .output()
+        .unwrap();
+    assert!(!denied.status.success());
+    assert!(
+        String::from_utf8_lossy(&denied.stderr).contains("HTTP 401"),
+        "wrong-token fetch was not refused by the inbox: {}",
+        String::from_utf8_lossy(&denied.stderr)
+    );
+    assert!(std::fs::metadata(&stolen).map_or(true, |meta| meta.len() == 0));
     let restored = temp.path().join("restored");
     command_ok(
         snapshot,
