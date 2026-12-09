@@ -3614,6 +3614,59 @@ async fn voice_lifts_refuse_equal_or_higher_rank_and_restrictions_placed_by_othe
     assert!(!state.wdb.is_user_deafened(&room, admin).await.unwrap());
 }
 
+#[tokio::test]
+async fn owner_lifts_an_unattributed_voice_restriction_on_itself_and_an_admin_does_not() {
+    use wabidb::projections::voice_restrictions::{encode_key, DEAFENS, MUTES};
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_, owner, _) = accounts(&state).await;
+    let admin = staff_account(&state, "admin", "Admin", owner).await;
+    let room = unique_relay_channel(&state, "legacy lift room", owner).await;
+    // Records as replayed from payloads written before actor metadata existed.
+    let ps = state.wdb.engine().projection_state();
+    for uid in [owner, admin] {
+        state.wdb.add_channel_member(&room, uid, MemberRole::Member).await.unwrap();
+        let seq = ps.applied_commit_seq();
+        ps.insert(MUTES, encode_key(&room, uid), serde_json::to_vec(&json!({"channel_id": room, "user_id": uid,
+            "muted_by_user_id": 0, "until_micros": i64::MAX, "set_at_micros": 0})).unwrap(), seq);
+        ps.insert(DEAFENS, encode_key(&room, uid), serde_json::to_vec(&json!({"channel_id": room, "user_id": uid,
+            "deafened_by_user_id": 0, "set_at_micros": 0})).unwrap(), seq);
+        assert!(state.wdb.is_user_muted(&room, uid).await.unwrap());
+        assert!(state.wdb.is_user_deafened(&room, uid).await.unwrap());
+    }
+    let app = app(&state);
+    let mut owner_c = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let mut admin_c = SocketClient::connect(&app, &jwt(&state, &claims(admin, false))).await;
+    for client in [&mut owner_c, &mut admin_c] {
+        client.emit("voice-channel-join", json!({"channelId": room})).await;
+        client.event("voice-channel-admitted").await;
+    }
+
+    // An admin does not lift an unattributed restriction on itself: the owner may have placed it.
+    for (command, error, lifted) in [
+        ("voice-unmute", "voice-unmute-error", "voice-user-unmuted"),
+        ("voice-undeafen", "voice-undeafen-error", "voice-user-undeafened"),
+    ] {
+        let seq = ps.applied_commit_seq();
+        admin_c.emit(command, json!({"channelId": room, "targetUserId": admin})).await;
+        let refusal = admin_c.event(error).await;
+        assert!(refusal["error"].as_str().unwrap().contains("rank"), "{command}: {refusal}");
+        assert_eq!(ps.applied_commit_seq(), seq);
+        owner_c.barrier().await;
+        assert!(!owner_c.events.iter().any(|e| e[0] == lifted), "a refused {command} was broadcast");
+    }
+    assert!(state.wdb.is_user_muted(&room, admin).await.unwrap());
+    assert!(state.wdb.is_user_deafened(&room, admin).await.unwrap());
+
+    // Nobody outranks the owner, so the owner lifts it on itself.
+    for (command, lifted) in [("voice-unmute", "voice-user-unmuted"), ("voice-undeafen", "voice-user-undeafened")] {
+        owner_c.emit(command, json!({"channelId": room, "targetUserId": owner})).await;
+        assert_eq!(owner_c.event(lifted).await["dbUserId"], owner, "owner could not lift {command} on itself");
+    }
+    assert!(!state.wdb.is_user_muted(&room, owner).await.unwrap());
+    assert!(!state.wdb.is_user_deafened(&room, owner).await.unwrap());
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn voice_relocation_refuses_targets_of_equal_or_higher_rank() {
     let dir = tempfile::tempdir().unwrap();

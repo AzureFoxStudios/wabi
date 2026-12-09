@@ -114,7 +114,9 @@ async fn on_voice_unmute(socket: SocketRef, data: Value, state: SioState, io: So
         let _ = socket.emit("voice-unmute-error", &json!({ "channelId": channel_id, "error": "You can only unmute members of lower rank" }));
         return;
     }
-    if target_user_id == my_user_id {
+    // Nobody outranks the owner, so a restriction on the owner, attributed or
+    // not, is lifted by the owner.
+    if target_user_id == my_user_id && !state.app.is_owner(my_user_id).await {
         use wabidb::projections::voice_restrictions;
         let placed_by_other = match state.app.wdb.is_user_muted(&channel_id, my_user_id as u64).await {
             Ok(false) => Ok(false),
@@ -248,7 +250,9 @@ async fn on_voice_undeafen(socket: SocketRef, data: Value, state: SioState, io: 
         let _ = socket.emit("voice-undeafen-error", &json!({ "channelId": channel_id, "error": "You can only undeafen members of lower rank" }));
         return;
     }
-    if target_user_id == my_user_id {
+    // Nobody outranks the owner, so a restriction on the owner, attributed or
+    // not, is lifted by the owner.
+    if target_user_id == my_user_id && !state.app.is_owner(my_user_id).await {
         use wabidb::projections::voice_restrictions;
         let placed_by_other = match state.app.wdb.is_user_deafened(&channel_id, my_user_id as u64).await {
             Ok(false) => Ok(false),
