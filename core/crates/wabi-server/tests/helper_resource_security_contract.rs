@@ -1317,6 +1317,201 @@ async fn repointing_a_placed_media_room_is_for_the_owner_only() {
     );
 }
 
+/// media#2: an ordinary member of the call's channel cannot place, close or
+/// enumerate media rooms; those are admin hosting work.
+#[tokio::test]
+async fn ordinary_member_cannot_assign_close_or_list_media_rooms() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (owner, channel) = owner_voice_channel(&state).await;
+    let member = state
+        .wdb
+        .create_user("member", None, "registered-test-hash")
+        .await
+        .unwrap();
+    state
+        .wdb
+        .add_channel_member(&channel, member, MemberRole::Member)
+        .await
+        .unwrap();
+    let room = state
+        .media_registry
+        .create_room(channel.clone(), 10)
+        .await
+        .unwrap();
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let member_token = token(&state, member, "access", false);
+    let owner_token = token(&state, owner, "access", false);
+
+    let before = media_snapshot(&state).await;
+    for (method, path, body) in [
+        (
+            "POST",
+            format!("/media/rooms/{}/assign", room.room_id),
+            json!({"nodeId":"attacker", "sfuEndpoint":"wss://evil.example"}),
+        ),
+        ("POST", format!("/media/rooms/{}/close", room.room_id), json!({})),
+        ("GET", "/media/rooms".into(), Value::Null),
+    ] {
+        let (status, response) = request(&app, method, &path, Some(&member_token), body).await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "member {method} {path}: {response}"
+        );
+    }
+    assert_eq!(media_snapshot(&state).await, before, "refused member side effects");
+
+    let (status, listed) = request(&app, "GET", "/media/rooms", Some(&owner_token), Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "owner list: {listed}");
+    assert!(listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|listed| listed["roomId"] == room.room_id.as_str()));
+    let (status, closed) = request(
+        &app,
+        "POST",
+        &format!("/media/rooms/{}/close", room.room_id),
+        Some(&owner_token),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "owner close: {closed}");
+    assert_eq!(
+        state
+            .media_registry
+            .get_room(&room.room_id)
+            .await
+            .unwrap()
+            .status,
+        wabi_server::media::MediaRoomStatus::Closed
+    );
+}
+
+/// nodes#2: only a paired, unrevoked media-relay node presenting its own
+/// secret can put itself in the media advertisement catalog.
+#[tokio::test]
+async fn media_advertisement_refuses_another_nodes_secret_a_revoked_node_and_a_node_without_media_relay(
+) {
+    use wabi_server::nodes::{JoinNodeRequest, NodeCapability, NodeReachability};
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (owner, _) = owner_voice_channel(&state).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let owner_token = token(&state, owner, "access", false);
+    let pair = |capability: NodeCapability| {
+        let state = state.clone();
+        async move {
+            let pairing = state
+                .node_registry
+                .create_pairing_token(
+                    "advertising node".into(),
+                    vec![capability],
+                    std::time::Duration::from_secs(60),
+                )
+                .await
+                .unwrap();
+            let joined = state
+                .node_registry
+                .join_with_token(JoinNodeRequest {
+                    token: pairing.token,
+                    display_name: "advertising node".into(),
+                    public_key: "fixture-key".into(),
+                    reachability: NodeReachability::OutboundOnly,
+                    endpoint: Some("https://media.example".into()),
+                })
+                .await
+                .unwrap();
+            (joined.node.node_id, joined.node_secret)
+        }
+    };
+    let advertise = |node_id: String, secret: String| {
+        let app = app.clone();
+        async move {
+            let response = app
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri(format!("/nodes/{node_id}/media-advertisement"))
+                        .header("x-wabi-node-secret", secret)
+                        .header("content-type", "application/json")
+                        .body(Body::from(
+                            json!({"provider":"livekit", "sfuEndpoint":"wss://media.example",
+                                "acceptingNewRooms":true})
+                            .to_string(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let status = response.status();
+            let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+            (status, String::from_utf8_lossy(&bytes).into_owned())
+        }
+    };
+    let advertised = |node_id: String| {
+        let app = app.clone();
+        let owner_token = owner_token.clone();
+        async move {
+            let (status, listed) = request(
+                &app,
+                "GET",
+                "/nodes/media-advertisements",
+                Some(&owner_token),
+                Value::Null,
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "owner advertisement listing: {listed}");
+            listed["mediaNodes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|record| record["nodeId"] == node_id.as_str())
+        }
+    };
+
+    let (node_a, secret_a) = pair(NodeCapability::MediaRelay).await;
+    let (node_b, secret_b) = pair(NodeCapability::MediaRelay).await;
+
+    // Node A cannot be advertised with node B's secret.
+    let (status, body) = advertise(node_a.clone(), secret_b.clone()).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "A with B's secret: {body}");
+    assert!(!advertised(node_a.clone()).await, "A advertised with B's secret");
+    let (status, body) = advertise(node_a.clone(), secret_a.clone()).await;
+    assert_eq!(status, StatusCode::OK, "A with its own secret: {body}");
+    assert!(advertised(node_a.clone()).await);
+
+    // A revoked node cannot put itself back in the catalog.
+    let (status, body) = advertise(node_b.clone(), secret_b.clone()).await;
+    assert_eq!(status, StatusCode::OK, "B before revocation: {body}");
+    assert!(advertised(node_b.clone()).await);
+    let (status, body) = request(
+        &app,
+        "POST",
+        &format!("/nodes/{node_b}/revoke"),
+        Some(&owner_token),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "owner revoke: {body}");
+    assert!(!advertised(node_b.clone()).await, "revocation left B advertised");
+    let (status, body) = advertise(node_b.clone(), secret_b.clone()).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "revoked B: {body}");
+    assert!(!advertised(node_b.clone()).await, "revoked B advertised itself");
+
+    // A paired node without the media-relay capability is not a media node.
+    let (node_t, secret_t) = pair(NodeCapability::CpuWorker).await;
+    let (status, body) = advertise(node_t.clone(), secret_t).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "non-relay node: {body}");
+    assert!(
+        body.contains("node does not advertise media_relay capability"),
+        "{body}"
+    );
+    assert!(!advertised(node_t).await, "non-relay node advertised itself");
+    assert!(advertised(node_a).await, "refusals disturbed A's advertisement");
+}
+
 #[tokio::test]
 async fn corrupt_durable_mute_queues_deny_all_for_an_active_livekit_participant() {
     use wabi_server::api::media_permissions::refresh_participant_permissions;
