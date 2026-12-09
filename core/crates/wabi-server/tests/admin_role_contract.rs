@@ -1109,3 +1109,191 @@ async fn non_owner_admin_cannot_act_on_an_admin_whose_role_does_not_decode() {
         json!({"userId":victim})).await, StatusCode::OK);
     assert!(state.is_token_revoked(&victim_session.jti, victim as i64, victim_session.iat).await);
 }
+
+fn guest_token(state: &AppState, uid: u64) -> String {
+    let now = chrono::Utc::now().timestamp();
+    jsonwebtoken::encode(&jsonwebtoken::Header::default(), &JwtClaims {
+        sub: uid.to_string(), username: "guest".into(), is_guest: true,
+        exp: now + 3600, iat: now, jti: uuid::Uuid::new_v4().to_string(), stepup: false, token_type: "access".into(),
+    }, &jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes())).unwrap()
+}
+
+async fn moderator(state: &AppState, owner: u64) -> u64 {
+    let uid = state.wdb.create_user("plain-moderator", None, "registered-test-hash").await.unwrap();
+    state.wdb.ingest_event("rbac", "assign_role", &json!({
+        "userId":uid,"workspaceId":"default-workspace","role":"Moderator","assignedBy":owner,
+    })).await.unwrap();
+    uid
+}
+
+async fn call(app: &Router, method: Method, token: &str, path: &str, body: Option<Value>) -> (StatusCode, Value) {
+    let request = Request::builder().method(method).uri(path)
+        .header("authorization", format!("Bearer {token}")).header("content-type", "application/json")
+        .body(body.map_or_else(Body::empty, |body| Body::from(body.to_string()))).unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+/// Saving an admin policy is an admin power: a member, a guest and a
+/// moderator are each refused before anything reaches the policy file.
+#[tokio::test]
+async fn non_admins_cannot_save_admin_policies_and_the_stored_policy_is_unchanged() {
+    let dir = tempfile::tempdir().unwrap(); let state = server(dir.path()).await;
+    let (owner, member, guest) = seed(&state).await;
+    let moderator = moderator(&state, owner).await;
+    let app = router(&state);
+    let owner_token = token(&state, owner);
+    let path = "/admin/policies/auth_policy";
+    let file = dir.path().join("admin_policies.json");
+    // The saved body is the policy itself (SavePolicyInput flattens it).
+    let body = json!({"mode":"invite","allowGuest":false,"allowRegister":false,"emailVerifyRequired":false});
+    let (status, original) = call(&app, Method::GET, &owner_token, path, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(original["config"]["mode"], "open");
+    let file_before = std::fs::read(&file).ok();
+
+    for (label, bearer) in [("member", token(&state, member)), ("guest", guest_token(&state, guest)),
+        ("moderator", token(&state, moderator))] {
+        let (status, reply) = call(&app, Method::POST, &bearer, path, Some(body.clone())).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{label}: {reply}");
+        assert_eq!(reply["error"], "Admin access required", "{label}");
+        assert_eq!(std::fs::read(&file).ok(), file_before, "{label} wrote the policy file");
+        assert_eq!(call(&app, Method::GET, &owner_token, path, None).await.1, original, "{label} changed the policy");
+    }
+
+    // The owner still saves the same body.
+    let (status, reply) = call(&app, Method::POST, &owner_token, path, Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(call(&app, Method::GET, &owner_token, path, None).await.1["config"]["mode"], "invite");
+}
+
+/// Switching a compiled-in add-on is an admin power: a member, a guest and a
+/// moderator are each refused and the stored switch stays as it was.
+#[tokio::test]
+async fn non_admins_cannot_switch_a_compiled_in_addon() {
+    let dir = tempfile::tempdir().unwrap(); let state = server(dir.path()).await;
+    let (owner, member, guest) = seed(&state).await;
+    let moderator = moderator(&state, owner).await;
+    let app = router(&state);
+    let file = dir.path().join("addons.json");
+    assert!(!state.addon_enabled("steam", None, false).await);
+    let file_before = std::fs::read(&file).ok();
+
+    for (label, bearer) in [("member", token(&state, member)), ("guest", guest_token(&state, guest)),
+        ("moderator", token(&state, moderator))] {
+        let (status, reply) = call(&app, Method::POST, &bearer, "/addons/steam/switch", Some(json!({"enabled":true}))).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{label}: {reply}");
+        assert!(!state.addon_enabled("steam", None, false).await, "{label} switched steam on");
+        assert_eq!(std::fs::read(&file).ok(), file_before, "{label} wrote the add-on switches");
+    }
+
+    // The owner still switches it.
+    let (status, reply) = call(&app, Method::POST, &token(&state, owner), "/addons/steam/switch",
+        Some(json!({"enabled":true}))).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(reply["id"], "steam");
+    assert_eq!(reply["enabled"], true);
+    assert!(state.addon_enabled("steam", None, false).await);
+}
+
+/// Lore roles are managed by admins only: a member or a guest cannot list,
+/// create, delete or set the default policy, and nothing is stored or sent.
+#[tokio::test]
+async fn non_admin_cannot_list_or_change_lore_roles_or_the_default_policy() {
+    let dir = tempfile::tempdir().unwrap(); let state = server(dir.path()).await;
+    let (owner, member, guest) = seed(&state).await; let app = router(&state);
+    let mut observer = Client::connect(&app, &token(&state, owner)).await;
+    let before = state.lore_roles.snapshot();
+    assert_ne!(before["defaultPolicy"], "open");
+
+    for (label, bearer) in [("member", token(&state, member)), ("guest", guest_token(&state, guest))] {
+        let mut actor = Client::connect(&app, &bearer).await;
+        for (event, payload) in [
+            ("lore-roles-set-default", json!({"requestId":"r1","policy":"open"})),
+            ("lore-roles-upsert", json!({"requestId":"r2","id":"forged","name":"Forged","capabilities":["lore.admin"]})),
+            ("lore-roles-delete", json!({"requestId":"r3","id":"forged"})),
+            ("lore-roles-list", json!({"requestId":"r4"})),
+        ] {
+            let request = payload["requestId"].clone();
+            actor.emit(event, payload).await;
+            let error = actor.event("lore-roles-error").await;
+            assert_eq!(error["error"], "Only admins can manage Lore roles", "{label} {event}");
+            assert_eq!(error["requestId"], request, "{label} {event}");
+        }
+        assert!(!actor.events.iter().any(|event| event[0] == "lore-roles-updated"), "{label} was sent the roles");
+        assert_eq!(state.lore_roles.snapshot(), before, "{label} changed the Lore roles");
+    }
+    observer.emit("get-role-definitions", json!(null)).await;
+    observer.event("role-definitions-updated").await;
+    assert!(!observer.events.iter().any(|event| event[0] == "lore-roles-updated"), "a refused change is not broadcast");
+
+    // The owner still sets the default policy.
+    observer.emit("lore-roles-set-default", json!({"requestId":"owner","policy":"open"})).await;
+    assert_eq!(observer.event("lore-roles-updated").await["defaultPolicy"], "open");
+    assert_eq!(state.lore_roles.snapshot()["defaultPolicy"], "open");
+}
+
+/// Removing a server role is an admin power: a member or a guest is refused
+/// and the moderator keeps the role.
+#[tokio::test]
+async fn non_admin_cannot_remove_a_server_role() {
+    let dir = tempfile::tempdir().unwrap(); let state = server(dir.path()).await;
+    let (owner, member, guest) = seed(&state).await;
+    let moderator = moderator(&state, owner).await;
+    let app = router(&state);
+    let before = state.wdb.engine().projection_state().applied_commit_seq();
+
+    for (label, bearer) in [("member", token(&state, member)), ("guest", guest_token(&state, guest))] {
+        let mut actor = Client::connect(&app, &bearer).await;
+        actor.emit("remove-role", json!({"targetUserId":moderator,"roleName":"moderator"})).await;
+        assert_eq!(actor.event("remove-role-error").await["error"], "Only admins can remove roles", "{label}");
+        assert_eq!(state.get_user_highest_role(moderator as i64).await, "Moderator", "{label}");
+        assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), before, "{label} wrote a role change");
+    }
+
+    // The owner still removes it.
+    let mut admin = Client::connect(&app, &token(&state, owner)).await;
+    admin.emit("remove-role", json!({"targetUserId":moderator,"roleName":"moderator"})).await;
+    assert_eq!(admin.event("remove-role-success").await["role"], "Member");
+    assert_eq!(state.get_user_highest_role(moderator as i64).await, "Member");
+}
+
+/// Badges are an admin power even on one's own profile: a plain member or a
+/// moderator (neither a guest) cannot give itself a badge or take one away.
+#[tokio::test]
+async fn ordinary_member_cannot_assign_or_remove_badges() {
+    let dir = tempfile::tempdir().unwrap(); let state = server(dir.path()).await;
+    let (owner, member, _) = seed(&state).await;
+    let moderator = moderator(&state, owner).await;
+    for uid in [member, moderator] {
+        state.wdb.ingest_event("badges", "assign_badge", &json!({
+            "userId":uid,"badgeId":"supporter","assignedBy":owner,
+        })).await.unwrap();
+    }
+    let app = router(&state);
+    let mut observer = Client::connect(&app, &token(&state, owner)).await;
+    let before = state.wdb.engine().projection_state().applied_commit_seq();
+
+    for (label, uid) in [("member", member), ("moderator", moderator)] {
+        let mut actor = Client::connect(&app, &token(&state, uid)).await;
+        let badges = state.wdb.list_user_badges(uid).await.unwrap();
+        for (event, badge, request) in [("assign-badge", "founder", "m1"), ("remove-badge", "supporter", "m2")] {
+            actor.emit(event, json!({"targetUserId":uid,"badgeId":badge,"requestId":request})).await;
+            let denied = actor.event(&format!("{event}-error")).await;
+            assert_eq!(denied["error"], "Not authorized", "{label} {event}");
+            assert_eq!(denied["requestId"], request, "{label} {event}");
+        }
+        assert_eq!(state.wdb.list_user_badges(uid).await.unwrap(), badges, "{label} changed its badges");
+        assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), before, "{label} wrote a badge change");
+    }
+    observer.emit("get-badge-catalog", Value::Null).await;
+    observer.event("badge-catalog").await;
+    assert!(!observer.events.iter().any(|event| event[0] == "user-badges-updated"), "a refused badge change is not broadcast");
+
+    // The owner still gives the member the same badge.
+    observer.emit("assign-badge", json!({"targetUserId":member,"badgeId":"founder","requestId":"owner"})).await;
+    assert_eq!(observer.event("user-badges-updated").await["dbUserId"], member);
+    assert_eq!(observer.event("assign-badge-success").await["requestId"], "owner");
+}
