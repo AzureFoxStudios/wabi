@@ -1046,3 +1046,46 @@ async fn deleting_or_taking_over_a_repo_needs_to_outrank_its_creator() {
     assert_eq!(status, StatusCode::FORBIDDEN, "an admin re-linked over the owner's repo: {body}");
     assert_eq!(sidecar.get_repo(f.repo).await.unwrap().created_by, owner as i64);
 }
+
+/// The rank check also holds when WabiDB lost the binding but the Lore
+/// service still holds the owner's repo (a failed `lore_create_repo` write).
+#[tokio::test]
+async fn deleting_a_repo_missing_its_binding_still_needs_to_outrank_its_creator() {
+    let mut f = fixture().await;
+    let owner = f.state.owner_user_id.read().await.unwrap() as u64;
+    let admin = f.state.wdb.create_user("admin", None, "test-registered-hash").await.unwrap();
+    f.state
+        .wdb
+        .ingest_event(
+            "rbac",
+            "assign_role",
+            &json!({
+                "userId": admin,
+                "workspaceId": "default-workspace",
+                "role": "Admin",
+                "assignedBy": owner,
+            }),
+        )
+        .await
+        .unwrap();
+    let repo_channel = format!("ch_{:x}", f.repo);
+    f.state.wdb.add_channel_member(&repo_channel, admin, MemberRole::Member).await.unwrap();
+    f.tokens.insert("admin", jwt(&f.state, admin, "admin"));
+
+    // Drop only the WabiDB binding; the Lore service still holds the owner's repo.
+    f.state.wdb.lore_delete_repo(f.repo, owner as i64).await.unwrap();
+    assert!(f.state.wdb.lore_get_repo(f.repo).await.unwrap().is_none());
+    let lore = f.state.lore_service.read().await.as_ref().unwrap().clone();
+    assert_eq!(lore.get_repo(f.repo).await.unwrap().created_by, owner as i64);
+
+    for mode in ["delete", "detach"] {
+        let uri = format!("/addons/lore/repos/{}?mode={mode}", f.repo);
+        let (status, body) = call(&f, "admin", Method::DELETE, &uri, None).await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "an admin could {mode} the owner's unbound repo: {body}"
+        );
+        assert!(lore.get_repo(f.repo).await.is_some(), "a refused {mode} removed the repo");
+    }
+}

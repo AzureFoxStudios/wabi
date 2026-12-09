@@ -753,14 +753,20 @@ async fn delete_repo(
                     "Deleting a Lore repo requires the lore.admin capability".into(),
                 ));
             }
-            if let Some(repo) = state.wdb.lore_get_repo(channel_id).await? {
-                if lore_rank_refuses(&state, auth.user_id, repo.created_by).await {
+            let lore = lore_service(&state).await?;
+            // The service can hold a repo whose WabiDB binding failed to
+            // persist; its creator still decides who may remove it.
+            let created_by = match state.wdb.lore_get_repo(channel_id).await? {
+                Some(record) => Some(record.created_by),
+                None => lore.get_repo(channel_id).await.map(|repo| repo.created_by),
+            };
+            if let Some(created_by) = created_by {
+                if lore_rank_refuses(&state, auth.user_id, created_by).await {
                     return Err(AppError::Forbidden(
                         "Only a higher rank can delete or detach a repo created by a member of your rank or above".into(),
                     ));
                 }
             }
-            let lore = lore_service(&state).await?;
 
             if query.mode.as_deref() == Some("detach") {
                 // Drop the channel binding only. The orphaned tree remains on disk;
