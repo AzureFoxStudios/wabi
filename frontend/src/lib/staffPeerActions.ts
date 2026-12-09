@@ -5,7 +5,7 @@
  * unreadable or refused all read as off, so the client keeps the strict rank gating.
  */
 import { derived, writable, type Readable } from 'svelte/store';
-import { currentUser } from '$lib/socket';
+import { currentUser, socket } from '$lib/socket';
 import { activeServerUrl } from '$lib/serverUrl';
 import { getAuthToken } from '$lib/authSession';
 import { getAdminPolicy } from '$lib/api/admin';
@@ -25,6 +25,8 @@ export type StaffPeerActionsDeps = {
 	scope: Readable<StaffPeerActionsScope>;
 	token: (server: string) => string | null;
 	load: (server: string, token: string) => Promise<{ config?: unknown } | null | undefined>;
+	/** Calls `onChange` when the server says the switch changed; returns the unsubscribe. */
+	changes?: (onChange: () => void) => () => void;
 };
 
 const OFF: StaffPeerActionsState = { adminsOnAdmins: false, changedBy: null, changedAt: null, state: 'ready' };
@@ -62,8 +64,13 @@ export function createStaffPeerActionsStore(deps: StaffPeerActionsDeps) {
 			store.set({ ...OFF, state: eligible(scope) ? 'loading' : 'ready' });
 			void load(scope);
 		});
+		// The owner may change the switch while this client is open: re-read it then.
+		const stopChanges = deps.changes?.(() => {
+			if (currentScope) void load(currentScope);
+		});
 		return () => {
 			stop();
+			stopChanges?.();
 			currentKey = '';
 			currentScope = null;
 			request += 1;
@@ -112,5 +119,20 @@ const scope = derived([activeServerUrl, currentUser], ([$server, $user]): StaffP
 export const staffPeerActions = createStaffPeerActionsStore({
 	scope,
 	token: (server) => getAuthToken(server),
-	load: (_server, token) => getAdminPolicy<unknown>(token, 'staff_peer_actions')
+	load: (_server, token) => getAdminPolicy<unknown>(token, 'staff_peer_actions'),
+	changes: (onChange) => {
+		type PolicySocket = { on: (event: string, fn: () => void) => void; off: (event: string, fn: () => void) => void };
+		let bound: PolicySocket | null = null;
+		const stop = socket.subscribe((next: PolicySocket | null) => {
+			if (next === bound) return;
+			bound?.off('staff-peer-actions-updated', onChange);
+			bound = next ?? null;
+			bound?.on('staff-peer-actions-updated', onChange);
+		});
+		return () => {
+			stop();
+			bound?.off('staff-peer-actions-updated', onChange);
+			bound = null;
+		};
+	}
 });

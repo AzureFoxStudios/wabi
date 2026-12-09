@@ -1305,7 +1305,13 @@ async fn save_policy(
         if let Err(error) = guard.set(key.clone(), value.clone()) {
             return policy_unavailable(&error);
         }
+        drop(guard);
         tracing::info!(actor, admins_on_admins = requested, "staff_peer_actions switch saved");
+        // Other admins' clients re-read the switch (GET stays admin-only), so
+        // the signal carries no value.
+        if let Some(io) = state.socket_io() {
+            let _ = io.broadcast().emit("staff-peer-actions-updated", &json!({})).await;
+        }
         return Json(json!({ "key": key, "config": value })).into_response();
     }
     if key == "payments_access" {

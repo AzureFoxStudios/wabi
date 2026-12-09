@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 // The wired default instance imports the app shell; the tests drive the factory directly.
-mock.module('$lib/socket', () => ({ currentUser: writable(null) }));
+mock.module('$lib/socket', () => ({ currentUser: writable(null), socket: writable(null) }));
 mock.module('$lib/serverUrl', () => ({ activeServerUrl: writable('') }));
 mock.module('$lib/authSession', () => ({ getAuthToken: () => null }));
 mock.module('$lib/api/admin', () => ({ getAdminPolicy: async () => ({ config: {} }) }));
@@ -165,5 +165,48 @@ describe('the switch is wired where the plan puts it', () => {
 		}
 		const row = read('components/admin/StaffPeerActionsRow.svelte');
 		for (const used of row.matchAll(/'rnp\.(peer_[a-z_]+)'/g)) expect(keys).toContain(used[1]);
+	});
+});
+
+describe('other admins learn about a change without a reload', () => {
+	test('a staff-peer-actions-updated signal re-reads the switch', async () => {
+		const scope = writable({ server: 'https://one.example', accountId: 2 as number | null, role: 'admin' as string | null });
+		let value = false;
+		let fire: () => void = () => {};
+		let listening = false;
+		const store = createStaffPeerActionsStore({
+			scope,
+			token: (server) => `token-${server}`,
+			load: async () => ({ config: { adminsOnAdmins: value } }),
+			changes: (onChange) => {
+				fire = onChange;
+				listening = true;
+				return () => {
+					fire = () => {};
+					listening = false;
+				};
+			}
+		});
+		const unsubscribe = store.subscribe(() => {});
+		await tick();
+		expect(listening).toBe(true);
+		expect(get(store).adminsOnAdmins).toBe(false);
+		value = true; // the owner turned it on elsewhere
+		fire();
+		await tick();
+		expect(get(store).adminsOnAdmins).toBe(true);
+		value = false; // and off again
+		fire();
+		await tick();
+		expect(get(store).adminsOnAdmins).toBe(false);
+		unsubscribe();
+		expect(listening).toBe(false);
+	});
+
+	test('the server emits the signal after saving the switch, and the app listens for it', () => {
+		const src = readFileSync(join(import.meta.dir, '../../../core/crates/wabi-server/src/api/admin.rs'), 'utf8');
+		expect(src).toContain('"staff-peer-actions-updated"');
+		const client = readFileSync(join(import.meta.dir, 'staffPeerActions.ts'), 'utf8');
+		expect(client).toContain("'staff-peer-actions-updated'");
 	});
 });
