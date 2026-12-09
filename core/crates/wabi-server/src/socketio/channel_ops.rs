@@ -20,7 +20,7 @@ async fn on_create_thread(socket: SocketRef, data: Value, state: SioState, io: S
 
     let Some(identity) = require_socket_channel(&socket, &state, &channel_id, "create-thread-error").await else { return; };
     let user_id = identity.user_id;
-    let channel = match crate::channel_access::require_participation(&state.app, user_id, &channel_id).await {
+    let channel = match crate::channel_access::require_chat_participation(&state.app, user_id, &channel_id).await {
         Ok(channel) => channel,
         Err(error) => {
             let _ = socket.emit("create-thread-error", &json!({"error": error.to_string()}));

@@ -335,6 +335,11 @@ async fn on_add_emoji_reaction_inner(socket: SocketRef, data: Value, state: SioS
         let _ = socket.emit("reaction-error", &json!({ "messageId": message_id, "error": "You are timed out in this channel" }));
         return None;
     }
+    match state.app.wdb.is_user_muted(&channel_id, user_id_num as u64).await {
+        Ok(false) => {}
+        Ok(true) => { let _ = socket.emit("reaction-error", &json!({ "messageId": message_id, "code": "muted", "error": "You are muted in this channel" })); return None; }
+        Err(_) => { let _ = socket.emit("reaction-error", &json!({ "messageId": message_id, "error": "Channel restrictions could not be checked" })); return None; }
+    }
 
     // A reaction is stored and broadcast as-is, in every room: keep it an
     // emoji identifier, never a place for free text.

@@ -265,6 +265,17 @@ pub async fn require_participation(state: &AppState, user_id: i64, channel_id: &
     Ok(channel)
 }
 
+/// Chat-like writes (forum threads and posts) also stop under a channel mute,
+/// as a chat send does. Fails closed when the mute cannot be read.
+pub async fn require_chat_participation(state: &AppState, user_id: i64, channel_id: &str) -> Result<Channel> {
+    let channel = require_participation(state, user_id, channel_id).await?;
+    match state.wdb.is_user_muted(channel_id, user_id as u64).await {
+        Ok(false) => Ok(channel),
+        Ok(true) => Err(AppError::Forbidden("You are muted in this channel".into())),
+        Err(_) => Err(AppError::Internal("Channel restriction enforcement unavailable".into())),
+    }
+}
+
 /// Keep membership and the original credential valid until the admitted work
 /// completes, including when the HTTP request disappears during a durable write.
 pub(crate) struct ChannelMutationGuard {

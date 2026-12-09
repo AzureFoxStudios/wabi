@@ -1621,3 +1621,148 @@ async fn friend_requests_reach_both_signed_in_sockets_and_remain_visible_to_each
     assert_eq!(alice_list["friends"][0]["user_id"], bob);
     assert_eq!(bob_list["friends"][0]["user_id"], alice);
 }
+
+#[tokio::test]
+async fn a_channel_muted_member_cannot_create_threads_or_react() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (sender_id, recipient_id, channel) = seed(&state).await;
+    let app = router(&state);
+    let mut sender = Client::connect(&app, &token(&state, sender_id)).await;
+    let mut recipient = Client::connect(&app, &token(&state, recipient_id)).await;
+    sender.join_channel(&channel).await;
+    recipient.join_channel(&channel).await;
+    sender
+        .emit("message", json!({"channelId":channel,"clientMessageId":"s","text":"hello"}))
+        .await;
+    let message = sender.event("message-accepted").await["messageId"].as_str().unwrap().to_string();
+    recipient.event("message").await;
+    state
+        .wdb
+        .mute_user(&channel, sender_id, recipient_id, i64::MAX)
+        .await
+        .unwrap();
+    let watermark = state.wdb.engine().projection_state().applied_commit_seq();
+
+    recipient
+        .emit("create-thread", json!({"parentChannelId":channel,"name":"still talking"}))
+        .await;
+    let (outcome, error) = recipient.event_one_of(&["create-thread-error", "thread-created"]).await;
+    assert_eq!(outcome, "create-thread-error", "{error}");
+    assert!(error["error"].as_str().unwrap().contains("muted"), "{error}");
+
+    recipient
+        .emit("add-emoji-reaction", json!({"channelId":channel,"messageId":message,"emojiId":"1F44D"}))
+        .await;
+    let (outcome, error) = recipient.event_one_of(&["reaction-error", "emoji-reaction-added"]).await;
+    assert_eq!(outcome, "reaction-error", "{error}");
+    assert_eq!(error["code"], "muted", "{error}");
+    assert_eq!(error["messageId"], message.as_str());
+
+    // Nothing was written and nothing reached the room.
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), watermark);
+    assert!(state.wdb.list_forum_threads(&channel).await.unwrap().is_empty());
+    sender.emit("get-role-definitions", json!(null)).await;
+    sender.event("role-definitions-updated").await;
+    assert!(
+        !sender.events.iter().any(|event| matches!(
+            event[0].as_str(),
+            Some("thread-created" | "emoji-reaction-added")
+        )),
+        "{:?}",
+        sender.events
+    );
+
+    // The unmuted member of the same channel still creates threads and reacts.
+    sender
+        .emit("create-thread", json!({"parentChannelId":channel,"name":"allowed"}))
+        .await;
+    let (outcome, created) = sender.event_one_of(&["create-thread-error", "thread-created"]).await;
+    assert_eq!(outcome, "thread-created", "{created}");
+    sender
+        .emit("add-emoji-reaction", json!({"channelId":channel,"messageId":message,"emojiId":"1F44D"}))
+        .await;
+    let (outcome, added) = sender.event_one_of(&["reaction-error", "emoji-reaction-added"]).await;
+    assert_eq!(outcome, "emoji-reaction-added", "{added}");
+    assert_eq!(added["userId"], sender_id);
+    assert_eq!(state.wdb.list_forum_threads(&channel).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_channel_muted_member_cannot_post_forum_threads_over_rest() {
+    async fn call(app: &Router, method: Method, token: &str, uri: String, body: Value) -> (StatusCode, Value) {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(uri)
+                    .header("authorization", format!("Bearer {token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (sender_id, recipient_id, channel) = seed(&state).await;
+    let app = router(&state);
+    let muted = token(&state, recipient_id);
+    let unmuted = token(&state, sender_id);
+
+    // Before the mute the member starts a thread of their own.
+    let (status, own) = call(&app, Method::POST, &muted, format!("/forum/{channel}/threads"), json!({"body":"before"})).await;
+    assert_eq!(status, StatusCode::OK, "{own}");
+    let own_thread = own["post_id"].as_str().unwrap().to_string();
+
+    state
+        .wdb
+        .mute_user(&channel, sender_id, recipient_id, i64::MAX)
+        .await
+        .unwrap();
+    let watermark = state.wdb.engine().projection_state().applied_commit_seq();
+
+    let (status, error) = call(&app, Method::POST, &muted, format!("/forum/{channel}/threads"), json!({"body":"x"})).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{error}");
+    assert!(error.to_string().contains("muted"), "{error}");
+    let (status, error) = call(
+        &app,
+        Method::POST,
+        &muted,
+        format!("/forum/{channel}/threads/{own_thread}/posts"),
+        json!({"body":"reply"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{error}");
+    let (status, error) = call(
+        &app,
+        Method::PUT,
+        &muted,
+        format!("/forum/{channel}/threads/{own_thread}/posts/{own_thread}"),
+        json!({"body":"edited while muted"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{error}");
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), watermark);
+    let threads = state.wdb.list_forum_threads(&channel).await.unwrap();
+    assert_eq!(threads.len(), 1);
+    assert_eq!(threads[0].body, "before");
+
+    // An unmuted member's identical requests still succeed.
+    let (status, created) = call(&app, Method::POST, &unmuted, format!("/forum/{channel}/threads"), json!({"body":"x"})).await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let (status, reply) = call(
+        &app,
+        Method::POST,
+        &unmuted,
+        format!("/forum/{channel}/threads/{own_thread}/posts"),
+        json!({"body":"reply"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+}
