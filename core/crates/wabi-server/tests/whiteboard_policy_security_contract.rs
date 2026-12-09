@@ -1324,8 +1324,12 @@ async fn non_participant_cannot_upload_whiteboard_images_or_fonts_even_as_owner(
     }
 }
 
+// These pin the /api/whiteboard/.../files route only. The canonical
+// /uploads/{id} URL stays a capability URL without a per-member ACL
+// (docs/PROJECT_STATUS.md, "Upload URLs remain capability URLs"), so these
+// tests are not a file ACL.
 #[tokio::test]
-async fn non_participant_cannot_fetch_a_boards_file() {
+async fn whiteboard_file_route_refuses_a_non_participant() {
     let directory = tempfile::tempdir().unwrap();
     let state = server(directory.path()).await;
     let (member, owner, _) = accounts(&state).await;
@@ -1339,14 +1343,41 @@ async fn non_participant_cannot_fetch_a_boards_file() {
 
         let (status, bytes) = fetch_whiteboard_file(&app, &state, owner, &group, &file_id).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{route}");
-        assert_eq!(bytes, b"Access denied", "{route}: the owner got no file bytes");
+        assert_eq!(
+            bytes, b"Access denied",
+            "{route}: the whiteboard file route gave the owner no bytes"
+        );
 
         let (status, bytes) = fetch_whiteboard_file(&app, &state, member, &group, &file_id).await;
         assert_eq!(status, StatusCode::OK, "{route}");
         assert_eq!(bytes, b"upload-canary", "{route}");
+
+        // By design, anyone holding the id reads it at the canonical URL,
+        // signed in or not: a capability URL, not a file ACL.
+        let response = wabi_server::app_router::build_app_router(state.clone())
+            .oneshot(
+                Request::get(format!("/uploads/{file_id}"))
+                    .extension(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+                        [127, 0, 0, 1],
+                        3001,
+                    ))))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::OK,
+            "{route}: /uploads/{{id}} is a capability URL, not a file ACL"
+        );
+        let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+        assert_eq!(&bytes[..], b"upload-canary", "{route}");
     }
 }
 
+// Pins the /api/whiteboard/.../files route only; see the note above
+// whiteboard_file_route_refuses_a_non_participant.
 #[tokio::test]
 async fn a_board_file_cannot_be_fetched_through_another_boards_path() {
     let directory = tempfile::tempdir().unwrap();
