@@ -1,0 +1,3754 @@
+{
+ "check:questions": {
+  "changes": [
+   "Removed old question 13 (deleting a whole community channel). Rank rule 5 already settles it: 'An action that reaches everyone at once ... and would hit accounts of equal or higher rank is for the owner only.' Clearing history was made owner-only under that same rule. The code still lets any admin delete (`if !state.is_admin(auth.user_id).await` in delete_channel), so it goes to the fix list. When it is built, the owner should hear about the planner's warning: on most servers the owner created every channel, so admins would almost never be able to delete one.",
+   "Old question 36, now 34 (breaking a Lore lock): changed the cost from stored-data-change to small-code-change and took the stored-data sentence out of the question. The Lore backend already records who holds a lock (`locked_by: Some(user_id.to_string())` in core/addons/lore/backend/src/lib.rs), and the planner's fix asks the Lore server for the holder. Wabi stores nothing new. The 'today' line now says Wabi never checks who holds the lock.",
+   "Old question 39, now 37 (bots approving Lore reviews): the 'today' line was wrong. The default Lore setting is 'view', not 'open' (lore_roles.rs defaults to \"view\", and can_lore's view fallback returns false). The line now says a bot can approve only when Lore is set to 'open' or the bot holds a Lore role that can approve.",
+   "Old question 25, now 24 (deleting a DM): changed the cost from stored-data-change to small-code-change and took 'Erasing needs a change to stored data' out of the question. A clear-messages command already exists (wdb.clear_channel_messages, used by on_clear_channel_messages), so erasing a deleted DM can reuse it without a new stored field.",
+   "Old question 14, now 13 (mute breadth): said who places the mute ('a moderator') and added votes to 'today'. forum vote_post checks only require_participation, so a muted member can still vote.",
+   "Added three folded entries the list had lost. Upload with no channel (L14) and the LAN candidate filter (L20), both from the plan's 'Not asked' list, were reported for a decision but never became candidates. L14 is still open in api/upload.rs. The cautious choice for L14 is obvious and no shipped app is affected; L20 is engineering. The third is peer-switch owner question 0 (revoking another admin's files and deleting their emoji under the switch): its editing half is settled and the rest takes the plan's cautious default.",
+   "Checked and left alone: peer-switch question 1 (lifting what the owner placed on an admin) is settled by 'a restriction the owner placed on an admin ... is lifted only by the owner'. The 'later' item about recording who placed server bans and remove-role events is not a lost decision, because unbanning an admin already needs the owner (outranks check in handle_admin_unban_user). Old 13a's sibling, the restore item #1 (a foreign archive passes the receipt check), is engineering and docs work; only #2 (sign everyone out) is an owner choice, and question 42 covers it.",
+   "Checked the 'today' line against the current code for every question; all the rest still hold. Commit 8b45f73 (unknown album adder) and commit 533b8ca (import needs to outrank only staff creators) leave questions 31 and 35 open as worded. Renumbered 1 to 45 and updated the question numbers in 'hands' (tunnel is 45, console door is 44)."
+  ],
+  "folded": [
+   {
+    "into": "dropped",
+    "reason": "Settled by rank rule 5: 'An action that reaches everyone at once ... and would hit accounts of equal or higher rank is for the owner only.' Deleting a community channel wipes every author's posts at once, the same as clearing its history, which is already owner-only under that rule. Today api/channels.rs delete_channel still admits any admin (`if !state.is_admin(auth.user_id).await`), so this goes to the fix list, not to the owner.",
+    "source": "planner-questions / rank:critic-missing#1"
+   },
+   {
+    "into": "4",
+    "reason": "Same guest-and-assistant decision as guest-reach#5; one answer covers starting and controlling runs.",
+    "source": "notes-c / guest-reach#7"
+   },
+   {
+    "into": "9",
+    "reason": "Same look-alike names question.",
+    "source": "leftovers / fix5:holes-new-account-names-are-checked"
+   },
+   {
+    "into": "11",
+    "reason": "Same password-again decision; option (b) lets the owner answer bots separately.",
+    "source": "notes-c / role-ladder#8"
+   },
+   {
+    "into": "11",
+    "reason": "Password re-check for bot management is part of the same password-again question.",
+    "source": "planner-questions / rank:accounts#17, rank:server-wide#30"
+   },
+   {
+    "into": "16",
+    "reason": "Same question: may filter rules time out or ban admins.",
+    "source": "leftovers / y-rank-consistency#2"
+   },
+   {
+    "into": "17",
+    "reason": "Admin-only-room reports are one half of the same report-visibility decision.",
+    "source": "notes-a / server-center-1#4"
+   },
+   {
+    "into": "17",
+    "reason": "Private-chat report text is the other half of the same report-visibility decision.",
+    "source": "leftovers / channel-moderation#4"
+   },
+   {
+    "into": "19",
+    "reason": "Same breakout carry-over question (timeout part).",
+    "source": "notes-c / revocation-lifecycle#8"
+   },
+   {
+    "into": "23",
+    "reason": "Same DM/group pinning question.",
+    "source": "leftovers / plan:narrowed:dm-group-pinning"
+   },
+   {
+    "into": "23",
+    "reason": "Same DM/group pinning question.",
+    "source": "leftovers / fix5:rank-socket-message-edit-pin"
+   },
+   {
+    "into": "27",
+    "reason": "Same owner-removes-private-files question.",
+    "source": "leftovers / fix5:rank-admin-revoke-routes"
+   },
+   {
+    "into": "28",
+    "reason": "Owner ending private calls is option (b)/(c) of the private-calls question.",
+    "source": "leftovers / plan:narrowed:owner-close-private-media-rooms"
+   },
+   {
+    "into": "28",
+    "reason": "Same owner-ends-private-calls question.",
+    "source": "leftovers / fix5:rank-media-close-room-rank"
+   },
+   {
+    "into": "31",
+    "reason": "Same album take-back question.",
+    "source": "leftovers / review:albums-incidents"
+   },
+   {
+    "into": "31",
+    "reason": "Same album take-back question.",
+    "source": "leftovers / rank-gallery-albums-incidents-rank#2"
+   },
+   {
+    "into": "34",
+    "reason": "Same Lore lock-break question.",
+    "source": "notes-a / lore-3#2"
+   },
+   {
+    "into": "34",
+    "reason": "Duplicate of the Lore lock-break question.",
+    "source": "leftovers / content#17"
+   },
+   {
+    "into": "34",
+    "reason": "Duplicate of the Lore lock-break question.",
+    "source": "leftovers / rank:server-wide#18"
+   },
+   {
+    "into": "35",
+    "reason": "Importing over an empty repo and relinking an unlinked one are both 'taking over an existing project'; one answer settles both. 533b8ca only protects staff-created repos, so the plain-member case is still open.",
+    "source": "leftovers / repair:y-frontend-1#1"
+   },
+   {
+    "into": "36",
+    "reason": "Same question: may non-staff Lore managers act on other plain members' Lore projects.",
+    "source": "leftovers / fix5:rank-lore-rank"
+   },
+   {
+    "into": "44",
+    "reason": "Duplicate of operator#1.",
+    "source": "leftovers / review:operator"
+   },
+   {
+    "into": "dropped",
+    "reason": "cautious default taken: everyone but the owner, admins included, re-accepts changed rules (today's behaviour); a shared one-click duty, not an order aimed at a person.",
+    "source": "planner-questions / rank:channel-moderation#8"
+   },
+   {
+    "into": "dropped",
+    "reason": "cautious default taken: a full room's limit applies to the owner too, who can raise it at any time (today's behaviour).",
+    "source": "planner-questions / rank:rank:voice#11 (userLimit)"
+   },
+   {
+    "into": "dropped",
+    "reason": "Already closed as not-a-question (fix5:holes-game-moves-need-participation): resigning acts only on the player's own game and harms nobody; left as it is.",
+    "source": "planner-questions / holes:sio-game#2 (game:resign)"
+   },
+   {
+    "into": "dropped",
+    "reason": "Not an owner decision: rate limiting changes no one's permissions and the plan lists it as not covered; it goes to the engineering backlog.",
+    "source": "planner-questions / holes:gap-socketio-outside-rate-limit#1 and #2"
+   },
+   {
+    "into": "dropped",
+    "reason": "cautious default taken: a leader who loses admin loses the live location view and their running sessions end.",
+    "source": "notes-a / field#1"
+   },
+   {
+    "into": "dropped",
+    "reason": "cautious default taken: the old, unused remove-role command is left as it is (already the plan's recorded default).",
+    "source": "leftovers / plan:final#owner_questions[3]"
+   },
+   {
+    "into": "dropped",
+    "reason": "The editing half is settled ('admins never edit each other's content, switch or not'). cautious default taken for the rest: with the switch on, revoking another admin's uploaded files and deleting emoji they uploaded stay yours, since neither can be undone.",
+    "source": "peer-switch-plan.json plan:final owner_questions[0] (upload revocation and emoji deletion between admins)"
+   },
+   {
+    "into": "dropped",
+    "reason": "cautious default taken: every upload must name a channel the uploader may post in. Today api/upload.rs still skips the channel checks when the channel is empty (`if !req.channel_id.is_empty() {`), so a bot or a member timed out everywhere can upload; no shipped app uploads without a channel, so nobody loses anything.",
+    "source": "plan 'Not asked' list: upload init without a channel (L14)"
+   },
+   {
+    "into": "dropped",
+    "reason": "Not an owner decision: matching a helper's advertised abilities to the request is engineering hardening; it changes no person's permissions.",
+    "source": "plan 'Not asked' list: the LAN candidate filter (L20)"
+   },
+   {
+    "into": "dropped",
+    "reason": "Settled by rank rule 6, 'Server rank gives no new power inside a DM or group' (already closed as planner rank:channel-moderation#7): inside private chats a filter match only blocks the message.",
+    "source": "leftovers / channel-moderation#7"
+   },
+   {
+    "into": "dropped",
+    "reason": "Not a question: hands-on checks are listed under 'hands'.",
+    "source": "leftovers / plan:left-for-owner:real-device-checks"
+   }
+  ],
+  "hands": [
+   "Before deploying, make a real call between two devices and check the ring-only-until-accepted change.",
+   "Try the admin password reset screen in a real browser.",
+   "Drag channels that have breakout rooms in a real browser.",
+   "Run the workspace browser smoke test against a release build.",
+   "If you choose to stop notifications after bans (question 12), check it on a real phone.",
+   "If you choose to lock the desktop tunnel (question 45), test the desktop app on your own computer.",
+   "If you choose the separate console door (question 44), change how you run emergency console commands on the server machine."
+  ],
+  "questions": [
+   {
+    "a": "Off until you switch it on",
+    "a_changes_today": true,
+    "b": "On, with a clear setup warning",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 1,
+    "question": "Should guest access start switched off until you turn it on? Servers that never saved this setting would switch to off too.",
+    "sources": [
+     "notes-c / unauthenticated#6"
+    ],
+    "today": "With no saved setting, guests are allowed: any visitor can get a guest login, see the member list and read ordinary channels.",
+    "topic": "guests",
+    "why_a": "A new community expects channels to be members-only; you can still open them to guests knowingly."
+   },
+   {
+    "a": "Sign them out within about 15 minutes",
+    "a_changes_today": true,
+    "b": "Let them stay until they leave",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 2,
+    "question": "When you switch guest access off, or turn on invite-only, closed or raid mode, should guests already inside be signed out?",
+    "sources": [
+     "notes-c / guest-reach#6"
+    ],
+    "today": "Switching guests off only stops new guests; guests already in keep their login and powers indefinitely.",
+    "topic": "guests",
+    "why_a": "Off should mean off, and during a raid it is your quick way to clear guests out."
+   },
+   {
+    "a": "No, guests cannot start calls",
+    "a_changes_today": true,
+    "b": "Only people who already share a DM or group",
+    "c": "Yes, anyone can ring anyone, as today",
+    "cost_if_not_today": "small-code-change",
+    "n": 3,
+    "question": "Should guests be able to ring any member with a call and a phone alert, even someone they have never talked to?",
+    "sources": [
+     "notes-b / sio-calls#2"
+    ],
+    "today": "Any account, guests included, can ring any existing account and trigger a push alert.",
+    "topic": "guests",
+    "why_a": "Protects members from unwanted calls by visitors; members still ring each other freely."
+   },
+   {
+    "a": "No, registered members only",
+    "a_changes_today": true,
+    "b": "Yes, guests may use the assistant",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 4,
+    "question": "Should guests be able to start, pause, cancel or take over work by a project's assistant bot?",
+    "sources": [
+     "notes-c / guest-reach#5",
+     "notes-c / guest-reach#7"
+    ],
+    "today": "A guest in a project channel can request assistant work on your paid AI provider and pause, cancel or take over members' runs.",
+    "topic": "guests",
+    "why_a": "Assistant work costs you money and edits project content; other members-only tools already refuse guests."
+   },
+   {
+    "a": "No, block guests from Lore file changes",
+    "a_changes_today": true,
+    "b": "Yes, allow it",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 5,
+    "question": "When Lore is set to 'open', should guests be able to add, change or delete files in a channel's Lore project?",
+    "sources": [
+     "notes-a / lore-2#3"
+    ],
+    "today": "Under open Lore a guest can upload, change and delete project files, though guests are blocked from every other upload.",
+    "topic": "guests",
+    "why_a": "Matches the existing rule that guests cannot upload files anywhere else."
+   },
+   {
+    "a": "Yes, block guest votes too",
+    "a_changes_today": true,
+    "b": "No, let guests vote",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 6,
+    "question": "You blocked guests from adding reactions. Should guests also be blocked from voting forum posts up or down?",
+    "sources": [
+     "notes-b / guest-reach#3"
+    ],
+    "today": "A guest who joins a forum can vote any post up or down.",
+    "topic": "guests",
+    "why_a": "Votes are the forum's reactions, and visitors should not push rankings."
+   },
+   {
+    "a": "No, guests keep the default picture",
+    "a_changes_today": true,
+    "b": "Yes, guests may link a picture",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 7,
+    "question": "Guests cannot upload a profile picture but can link one from the web. Should guests be allowed a custom picture or banner at all?",
+    "sources": [
+     "notes-c / guest-reach#4"
+    ],
+    "today": "A guest can set any web image as picture, banner or overlay, and every member's app loads it.",
+    "topic": "guests",
+    "why_a": "Matches the no-upload rule and stops visitors showing outside images to everyone."
+   },
+   {
+    "a": "No, registered members only",
+    "a_changes_today": true,
+    "b": "Yes, everyone signed in",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 8,
+    "question": "Should guests and bots be able to see your helper machines and their home-network addresses?",
+    "sources": [
+     "notes-a / friends-privacy-community-lan#2"
+    ],
+    "today": "Any signed-in account, guests and bots included, can fetch helper machines' names, abilities and local network addresses.",
+    "topic": "guests",
+    "why_a": "Guests and bots do not use local speed-ups, and the list reveals internal addresses."
+   },
+   {
+    "a": "Yes, refuse look-alikes and list existing clashes for you",
+    "a_changes_today": true,
+    "b": "No, refuse exact copies only",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 9,
+    "question": "Should Wabi refuse a new name that only looks like an existing one, such as the same letters from another alphabet?",
+    "sources": [
+     "planner-questions / holes:gap-name-canonicalisation#2 and #1",
+     "leftovers / fix5:holes-new-account-names-are-checked"
+    ],
+    "today": "Exact copies and invisible characters are refused; look-alike letters pass, and existing clashing accounts stay as they are.",
+    "topic": "accounts-and-sign-in",
+    "why_a": "Stops someone posing as you or an admin with an identical-looking name."
+   },
+   {
+    "a": "Yes, tell the member and keep a record",
+    "a_changes_today": true,
+    "b": "Let only you reset members' passwords",
+    "c": "No, keep as today",
+    "cost_if_not_today": "stored-data-change",
+    "n": 10,
+    "question": "When an admin resets a member's password, should the member be told staff did it, with a record kept?",
+    "sources": [
+     "notes-b / dm-privacy#9"
+    ],
+    "today": "An admin re-enters their own password, resets the member's, and the member is only signed out, never told why.",
+    "topic": "accounts-and-sign-in",
+    "why_a": "Keeps the admin reset you approved while making misuse visible to the person affected."
+   },
+   {
+    "a": "Yes, ask for my password again",
+    "a_changes_today": true,
+    "b": "Only for bots",
+    "c": "No, the signed-in session is enough",
+    "cost_if_not_today": "small-code-change",
+    "n": 11,
+    "question": "Should making someone an admin, and creating, renewing or giving channels to a bot, ask for your password again first?",
+    "sources": [
+     "notes-c / role-ladder#6",
+     "notes-c / role-ladder#8",
+     "planner-questions / rank:accounts#17, rank:server-wide#30"
+    ],
+    "today": "Only you can do these, but a signed-in session is enough, so a stolen session could leave a lasting admin or bot key.",
+    "topic": "accounts-and-sign-in",
+    "why_a": "These powers outlive signing everyone out, so a stolen session alone should not create them."
+   },
+   {
+    "a": "Yes, stop them; I will test on a real phone",
+    "a_changes_today": true,
+    "b": "No, leave as today",
+    "c": "",
+    "cost_if_not_today": "needs-owner-hands",
+    "n": 12,
+    "question": "When someone is banned, has their password reset or is signed out everywhere, should phone notifications to their devices stop? You would test it on a phone.",
+    "sources": [
+     "leftovers / push-messages#2"
+    ],
+    "today": "Their devices keep getting notifications, with sender and room names, after a ban or sign-out.",
+    "topic": "accounts-and-sign-in",
+    "why_a": "A banned or signed-out person should not keep seeing who writes where."
+   },
+   {
+    "a": "Yes, same as a timeout",
+    "a_changes_today": true,
+    "b": "No, a mute stops only chat-style posts",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 13,
+    "question": "When a moderator mutes someone in a channel, should that stop every kind of posting there (files, whiteboards, wiki pages, gallery, votes), as a timeout does?",
+    "sources": [
+     "planner-questions / holes:policy-bypass#2"
+    ],
+    "today": "A mute stops chat, forum posts and reactions, but a muted member can still upload, draw on whiteboards, edit wiki pages and vote.",
+    "topic": "admins-and-moderators",
+    "why_a": "A muted person should not keep posting through a side door."
+   },
+   {
+    "a": "Only moderators and above post",
+    "a_changes_today": true,
+    "b": "Anyone who joins may post",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 14,
+    "question": "Should only moderators and above be able to post in Announcement channels?",
+    "sources": [
+     "notes-c / policy-bypass#4"
+    ],
+    "today": "Announcement is only a label: any member or guest who joins can post there.",
+    "topic": "admins-and-moderators",
+    "why_a": "Announcements are normally staff-only, and ordinary channels remain for everyone else."
+   },
+   {
+    "a": "No, those stay yours alone",
+    "a_changes_today": false,
+    "b": "Yes, they follow the switch too",
+    "c": "",
+    "cost_if_not_today": "nothing-to-build",
+    "n": 15,
+    "question": "With 'Admins can act on other admins' switched on, should admins also be able to time out or channel-ban each other?",
+    "sources": [
+     "leftovers / plan:final#owner_questions[2]"
+    ],
+    "today": "The switch is not built yet; under the plan, timeouts and channel bans on an admin stay yours alone.",
+    "topic": "admins-and-moderators",
+    "why_a": "Keeps the switch small; it can be widened later without changing stored data."
+   },
+   {
+    "a": "No; an admin's message is just blocked",
+    "a_changes_today": true,
+    "b": "Only you may write time-out or ban rules",
+    "c": "Yes, as today",
+    "cost_if_not_today": "small-code-change",
+    "n": 16,
+    "question": "Should the automatic word filters be able to time out or ban an admin? They never touch you.",
+    "sources": [
+     "planner-questions / rank:channel-moderation#6, rank:server-wide#15, role-plumbing#13",
+     "leftovers / y-rank-consistency#2"
+    ],
+    "today": "Any admin can write filter rules, and a match times out or bans anyone but you, other admins included.",
+    "topic": "safety-and-reports",
+    "why_a": "An admin must not restrict another admin by writing a rule; the bad message is still stopped."
+   },
+   {
+    "a": "Only rooms they can open; no private-chat quotes",
+    "a_changes_today": true,
+    "b": "Every report, as today",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 17,
+    "question": "Should moderators see only reports from rooms they can open, with private-chat quotes kept to you and admins?",
+    "sources": [
+     "planner-questions / rank:channel-moderation#4",
+     "notes-a / server-center-1#4",
+     "leftovers / channel-moderation#4"
+    ],
+    "today": "Every moderator sees every report: reporter names, quoted private-chat text and messages from admin-only rooms.",
+    "topic": "safety-and-reports",
+    "why_a": "Keeps private-chat text and restricted rooms away from people who otherwise could not see them."
+   },
+   {
+    "a": "No; hide the reporter and let someone else handle it",
+    "a_changes_today": true,
+    "b": "Yes, as today",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 18,
+    "question": "When a member reports a moderator's or admin's message, may that staff member see who reported them and close the report themselves?",
+    "sources": [
+     "notes-a / server-center-1#3"
+    ],
+    "today": "The reported staff member sees the reporter's name and can change or close a report about their own message.",
+    "topic": "safety-and-reports",
+    "why_a": "Nobody should judge a complaint about themselves or learn who complained."
+   },
+   {
+    "a": "Yes, it carries into breakouts",
+    "a_changes_today": true,
+    "b": "No, each breakout is separate",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 19,
+    "question": "When someone is muted, deafened or timed out in a voice room, should that also apply in its breakout rooms?",
+    "sources": [
+     "notes-c / policy-bypass#5",
+     "notes-c / revocation-lifecycle#8"
+    ],
+    "today": "A ban carries into breakout rooms, but a mute, deafen or timeout does not.",
+    "topic": "voice-and-calls",
+    "why_a": "Bans already carry over, and a moderator silencing someone expects it to hold in breakouts."
+   },
+   {
+    "a": "Block everything they send, on both",
+    "a_changes_today": true,
+    "b": "Block voice and screen sound; picture allowed",
+    "c": "Block only the microphone",
+    "cost_if_not_today": "small-code-change",
+    "n": 20,
+    "question": "When someone is server-muted in a voice room, should they still be able to share their screen (with sound) and camera?",
+    "sources": [
+     "notes-c / rest-socket-parity#9"
+    ],
+    "today": "On the built-in relay only the microphone is blocked; on LiveKit everything they send is blocked.",
+    "topic": "voice-and-calls",
+    "why_a": "One rule for both kinds of call, matching LiveKit, so no talking through a shared window."
+   },
+   {
+    "a": "Yes, you and admins can still speak",
+    "a_changes_today": true,
+    "b": "Only you may make a room listen-only",
+    "c": "No, it silences everyone, as today",
+    "cost_if_not_today": "small-code-change",
+    "n": 21,
+    "question": "When an admin makes a voice room listen-only, should you and admins still be able to speak there?",
+    "sources": [
+     "leftovers / plan:held-back:voice-listen-only"
+    ],
+    "today": "Any admin can make a room listen-only, and then nobody can speak, you included.",
+    "topic": "voice-and-calls",
+    "why_a": "Admins keep the ordinary room setting, but it cannot silence the owner."
+   },
+   {
+    "a": "Refuse bots and shorten it to about 2 hours",
+    "a_changes_today": true,
+    "b": "Only shorten it",
+    "c": "Leave as is",
+    "cost_if_not_today": "small-code-change",
+    "n": 22,
+    "question": "Call relay passwords go to bots too and last 24 hours, even after a ban. What should change?",
+    "sources": [
+     "notes-a / media#3"
+    ],
+    "today": "Any signed-in account, bots included, gets a relay password valid 24 hours that cannot be cancelled.",
+    "topic": "voice-and-calls",
+    "why_a": "Bots do not join calls, and a shorter life makes a ban bite sooner."
+   },
+   {
+    "a": "Every person in the chat",
+    "a_changes_today": true,
+    "b": "Nobody",
+    "c": "Only server admins in the chat, as today",
+    "cost_if_not_today": "small-code-change",
+    "n": 23,
+    "question": "Inside private chats and group chats, who should be able to pin messages?",
+    "sources": [
+     "planner-questions / tests:rank rule 6, pin inside DMs and groups",
+     "leftovers / plan:narrowed:dm-group-pinning",
+     "leftovers / fix5:rank-socket-message-edit-pin"
+    ],
+    "today": "Only a participant who is also you or a server admin can pin there.",
+    "topic": "dms-and-groups",
+    "why_a": "Server rank gives no extra power inside private chats, and pinning is an ordinary chat feature."
+   },
+   {
+    "a": "Erase for both, permanently",
+    "a_changes_today": true,
+    "b": "Hide only; history returns on reopen",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 24,
+    "question": "When someone deletes a private chat, should its messages be erased for both people?",
+    "sources": [
+     "notes-c / policy-bypass#7"
+    ],
+    "today": "Deleting a DM keeps its messages; reopening a DM with that person brings the history back, even expired messages.",
+    "topic": "dms-and-groups",
+    "why_a": "People expect delete to delete, and expired messages should never come back."
+   },
+   {
+    "a": "Only between people who share a DM or group",
+    "a_changes_today": true,
+    "b": "Members to anyone, but not guests",
+    "c": "Anyone to anyone, as today",
+    "cost_if_not_today": "small-code-change",
+    "n": 25,
+    "question": "Should anyone, guests included, be able to send a direct file offer to any person on the server, even a stranger?",
+    "sources": [
+     "notes-b / sio-media-reactions-signaling-2#3"
+    ],
+    "today": "Any account can pop up a direct file offer, with a name and size it chooses, on any active account.",
+    "topic": "dms-and-groups",
+    "why_a": "Strangers cannot push file prompts such as 'invoice.exe' at members."
+   },
+   {
+    "a": "No, bots only send messages there",
+    "a_changes_today": true,
+    "b": "Yes, as today",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 26,
+    "question": "When people add a bot to their DM or group, may the bot post shared notes, whiteboard drawings and album items there on its own?",
+    "sources": [
+     "notes-b / bot-reach#4"
+    ],
+    "today": "A bot in a DM or group can post these at any time, unmentioned, and they are not logged as bot activity.",
+    "topic": "dms-and-groups",
+    "why_a": "Private chats stay in members' hands; bot messages already follow trigger rules and the log."
+   },
+   {
+    "a": "Yes, after a confirm naming the chat, and logged",
+    "a_changes_today": true,
+    "b": "Yes, as today, no confirm",
+    "c": "No, never inside private chats",
+    "cost_if_not_today": "small-code-change",
+    "n": 27,
+    "question": "Should you, as owner, be able to permanently remove a file shared inside a private chat you are not in?",
+    "sources": [
+     "planner-questions / rank:content#15, rank:server-wide#24, role-plumbing#24",
+     "leftovers / fix5:rank-admin-revoke-routes"
+    ],
+    "today": "You can remove any file, private-chat files included; admins are refused there.",
+    "topic": "owner-reach-into-private-chats",
+    "why_a": "As host you may need to take down an illegal file; a confirm and log keep it deliberate."
+   },
+   {
+    "a": "Hide private calls; only their members end them",
+    "a_changes_today": true,
+    "b": "Only you see them and can end them",
+    "c": "Keep as today",
+    "cost_if_not_today": "small-code-change",
+    "n": 28,
+    "question": "Should staff outside a private group call see that it is happening, and should you be able to force-end it?",
+    "sources": [
+     "notes-b / dm-privacy#4",
+     "leftovers / plan:narrowed:owner-close-private-media-rooms",
+     "leftovers / fix5:rank-media-close-room-rank"
+    ],
+    "today": "Every admin sees all live calls, private ones included, and you can end any of them.",
+    "topic": "owner-reach-into-private-chats",
+    "why_a": "Server rank gives no new power inside a DM or group, and a call stores nothing to remove."
+   },
+   {
+    "a": "Show only how many private chats it is in",
+    "a_changes_today": true,
+    "b": "Keep showing their names",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 29,
+    "question": "When members add your bot to their private chat, should your bot settings page show that chat's name?",
+    "sources": [
+     "notes-b / dm-privacy#6"
+    ],
+    "today": "Your bot settings list every channel the bot is in, private chats included, by name.",
+    "topic": "owner-reach-into-private-chats",
+    "why_a": "Private chats stay private from server rank; you still see the bot is in use."
+   },
+   {
+    "a": "The page's author, or a moderator or above",
+    "a_changes_today": true,
+    "b": "Anyone in the channel, as today",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 30,
+    "question": "In a channel wiki, who should be able to delete a page?",
+    "sources": [
+     "notes-b / wiki-gallery#1"
+    ],
+    "today": "Anyone taking part in the channel, guests included, can delete any page, with no undo.",
+    "topic": "content-and-uploads",
+    "why_a": "Matches gallery and forum deletion; editing stays open, but one person cannot wipe the wiki."
+   },
+   {
+    "a": "Yes, record who added each item",
+    "a_changes_today": true,
+    "b": "No, leave it as today",
+    "c": "",
+    "cost_if_not_today": "stored-data-change",
+    "n": 31,
+    "question": "If a member adds someone else's chat picture to an album, should they be able to take it out again? This needs a change to stored data.",
+    "sources": [
+     "leftovers / albums-incidents#1",
+     "leftovers / review:albums-incidents",
+     "leftovers / rank-gallery-albums-incidents-rank#2"
+    ],
+    "today": "They cannot; only the picture's uploader, the album's owner, you, or staff outranking the uploader can remove it.",
+    "topic": "content-and-uploads",
+    "why_a": "People expect to undo their own additions; it is one small, planned storage change."
+   },
+   {
+    "a": "No, only the requester or an admin; others may pause or cancel",
+    "a_changes_today": true,
+    "b": "Yes, any project member",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 32,
+    "question": "When a member asks a project's assistant for work and picks the bot and AI company, may other members switch it to another bot?",
+    "sources": [
+     "notes-a / project-runs#1"
+    ],
+    "today": "Any project member can pause someone's request and restart it on another bot, sometimes another AI company.",
+    "topic": "lore-and-projects",
+    "why_a": "The requester chose which AI company sees their request; others should not change that."
+   },
+   {
+    "a": "No, they must join the project first",
+    "a_changes_today": true,
+    "b": "Yes, as today",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 33,
+    "question": "Should an admin be able to start assistant work in a private project they can only see because they are an admin?",
+    "sources": [
+     "leftovers / repair:rank-admin-bypass-authored-writes"
+    ],
+    "today": "Yes; admin access lets them start runs there without joining.",
+    "topic": "lore-and-projects",
+    "why_a": "Joining is visible to the project's members; a silent admin bypass is not."
+   },
+   {
+    "a": "Only the holder, someone ranked above, or Lore admins",
+    "a_changes_today": true,
+    "b": "Anyone with the lock right, as today",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 34,
+    "question": "In Lore, who may break a file lock someone else holds?",
+    "sources": [
+     "planner-questions / rank:content#17, rank:server-wide#18",
+     "notes-a / lore-3#2",
+     "leftovers / content#17",
+     "leftovers / rank:server-wide#18"
+    ],
+    "today": "Anyone with the Lore lock right can release anyone's lock; Wabi never checks who holds it.",
+    "topic": "lore-and-projects",
+    "why_a": "A lock protects someone's unfinished work on a file that cannot be merged."
+   },
+   {
+    "a": "Yes, need Lore admin rights",
+    "a_changes_today": true,
+    "b": "No, commit rights are enough",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 35,
+    "question": "Should bringing back an unlinked Lore project, or importing over an existing empty one, need Lore admin rights, as changing an existing project does?",
+    "sources": [
+     "notes-a / lore-1#3",
+     "leftovers / repair:y-frontend-1#1"
+    ],
+    "today": "Any member who can commit can relink an unlinked project with its history, or import over a plain member's empty project.",
+    "topic": "lore-and-projects",
+    "why_a": "Unlinking already needs Lore admin, so undoing it or taking a project over should too."
+   },
+   {
+    "a": "Yes, leave it as it is",
+    "a_changes_today": false,
+    "b": "No, only the creator or server staff",
+    "c": "",
+    "cost_if_not_today": "nothing-to-build",
+    "n": 36,
+    "question": "A plain member you made a Lore manager can delete other plain members' Lore projects and access. Should they keep that?",
+    "sources": [
+     "planner-questions / rank:server-wide#16, role-plumbing#27",
+     "leftovers / fix5:rank-lore-rank"
+    ],
+    "today": "Lore managers can act on any plain member's projects and access; staff are protected from them.",
+    "topic": "lore-and-projects",
+    "why_a": "You hand out Lore manager rights on purpose, and Lore teams rely on them."
+   },
+   {
+    "a": "No, only people handle reviews",
+    "a_changes_today": true,
+    "b": "Yes, as today",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 37,
+    "question": "In a Lore project, may a bot approve, reject or merge uploads waiting for review, its own included?",
+    "sources": [
+     "notes-b / bot-reach#9"
+    ],
+    "today": "If Lore is set to 'open', or a bot holds a Lore role that can approve, it can approve, reject or merge with no person looking.",
+    "topic": "lore-and-projects",
+    "why_a": "Promoting already refuses bots, so a person stays in charge of what reaches the main line."
+   },
+   {
+    "a": "Signed-in people and your helper machines only",
+    "a_changes_today": true,
+    "b": "Leave it open",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 38,
+    "question": "Should anyone on the internet who knows a file's fingerprint be able to download it, and see its name and uploader, without signing in?",
+    "sources": [
+     "fence: anonymous file download by fingerprint (plan 'Not asked' list)"
+    ],
+    "today": "Yes; stored files and their details are served to anyone with the fingerprint, because helper machines fetch them that way.",
+    "topic": "invites-and-public-pages",
+    "why_a": "Private-chat files and uploader details should not depend only on a hard-to-guess link."
+   },
+   {
+    "a": "No, signed-in people only",
+    "a_changes_today": true,
+    "b": "Yes, keep it public",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 39,
+    "question": "Should people who are not signed in be able to see which optional features (Lore, payments, Steam and others) your server has on?",
+    "sources": [
+     "notes-a / public-invites-addons#3"
+    ],
+    "today": "Anyone on the internet can fetch the list of enabled optional features without signing in.",
+    "topic": "invites-and-public-pages",
+    "why_a": "It tells strangers what extra software runs, and the app reads it only after sign-in."
+   },
+   {
+    "a": "Keep it public, labelled 'visible to anyone'",
+    "a_changes_today": true,
+    "b": "Members only",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 40,
+    "question": "The Reference Desk's welcome text, help text, posters and starting room can be read before signing in. Is that fine?",
+    "sources": [
+     "notes-c / unauthenticated#7"
+    ],
+    "today": "Everything saved for the Reference Desk goes to anyone who asks, signed in or not.",
+    "topic": "invites-and-public-pages",
+    "why_a": "It is the front page people see on arrival, and you write its text yourself."
+   },
+   {
+    "a": "List only rooms whose role members can pick themselves",
+    "a_changes_today": true,
+    "b": "Hide role-locked rooms from people without the role",
+    "c": "Keep listing every one to everyone",
+    "cost_if_not_today": "small-code-change",
+    "n": 41,
+    "question": "The Welcome board lists rooms that need a role. Should it show their names and descriptions to everyone, even people without the role?",
+    "sources": [
+     "notes-b / server-center-2#2"
+    ],
+    "today": "Every signed-in account, guests and bots included, sees every role-locked room's name and description, except staff-only rooms.",
+    "topic": "invites-and-public-pages",
+    "why_a": "Keeps the board useful for picking roles while staff-given rooms stay hidden."
+   },
+   {
+    "a": "Yes, sign everyone out after a restore",
+    "a_changes_today": true,
+    "b": "No, keep logins as in the backup",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 42,
+    "question": "After you restore an older backup, should everyone be signed out, so bans and sign-outs made since then stay in effect?",
+    "sources": [
+     "planner-questions / holes:gap-archive-export-restore-content#1 and #2"
+    ],
+    "today": "A restore brings back the old login key, so logins revoked after the backup work again.",
+    "topic": "hosting-nodes-and-backups",
+    "why_a": "Otherwise restoring a backup quietly undoes bans and sign-outs."
+   },
+   {
+    "a": "Keep it out; set it by hand if you switch over",
+    "a_changes_today": true,
+    "b": "Copy it, trusting the copy like the main server",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 43,
+    "question": "Should the experimental backup copy server receive the key that lets it sign in as anyone?",
+    "sources": [
+     "planner-questions / holes:gap-archive-export-restore-content#4"
+    ],
+    "today": "The copy receives the login key and other secrets, unencrypted, so whoever holds it can sign in as anyone.",
+    "topic": "hosting-nodes-and-backups",
+    "why_a": "Switching to the copy is not built yet, so the key gains nothing there today."
+   },
+   {
+    "a": "Yes, give them their own door",
+    "a_changes_today": true,
+    "b": "No, keep today's setup and the proxy warning",
+    "c": "",
+    "cost_if_not_today": "needs-owner-hands",
+    "n": 44,
+    "question": "The emergency console commands trust any request from the server machine itself. Should they get their own local-only door a web proxy can never reach?",
+    "sources": [
+     "leftovers / operator#1",
+     "leftovers / review:operator"
+    ],
+    "today": "A web proxy on the same machine looks like the console, so only the operator secret protects these commands.",
+    "topic": "hosting-nodes-and-backups",
+    "why_a": "Closes the hole for good; you change how you run console commands once."
+   },
+   {
+    "a": "Yes, lock it to the app; I will test it",
+    "a_changes_today": true,
+    "b": "Leave it as is",
+    "c": "",
+    "cost_if_not_today": "needs-owner-hands",
+    "n": 45,
+    "question": "Should the desktop app's private-access tunnel accept connections only from the Wabi app itself? You would test it on your own computer.",
+    "sources": [
+     "planner-questions / holes:gap-tauri-ipc-boundary#1, #2, #4"
+    ],
+    "today": "The tunnel passes along any program on that computer, even a web page using a trick, to the private server.",
+    "topic": "other",
+    "why_a": "The private-access key should decide who reaches the server; a web page should not borrow it."
+   }
+  ]
+ },
+ "gather:leftovers": {
+  "candidates": [
+   {
+    "cost": "small-code-change",
+    "evidence": "core/crates/wabi-server/src/api/server_center.rs list_reports: `if let Err(resp) = staff_auth(&headers, &state).await { return resp; } ... let mut reports = guard.data.reports.clone(); ... Json(json!({ \"reports\": reports }))` (no filtering)",
+    "options": [
+     "Only the owner and admins",
+     "All staff, moderators included (as today)"
+    ],
+    "question": "When someone reports a message from a private chat, who should be able to read that report?",
+    "settled_or_moot_by": "",
+    "source_id": "channel-moderation#4",
+    "status": "open",
+    "today": "Every staff member, moderators included, sees every report, including private-chat text the reporter shared and the reporter's name.",
+    "topic": "safety-and-reports",
+    "why": "Private-chat text should reach as few people as possible, and admins can still act on the report."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "server_center.rs evaluate_safety_rules: `if private_conversation && !data.privacy.private_content_automation { return Ok(None); }`; socketio/messages.rs apply_safety_rules: `SafetyAction::Timeout => { ... blacklist.restrict_channel(channel_id, user_id_num, &reason, Some(expires_at))` with no DM or group exception",
+    "options": [
+     "No, it only blocks the message",
+     "Yes, as today"
+    ],
+    "question": "If automatic safety rules are allowed to check private chats, should a match be able to time out or ban someone inside their own DM or group?",
+    "settled_or_moot_by": "",
+    "source_id": "channel-moderation#7",
+    "status": "open",
+    "today": "When private-chat checking is on, a timeout or ban rule that matches restricts the sender inside their own DM or group.",
+    "topic": "owner-reach-into-private-chats",
+    "why": "Server rank gives no power inside private chats, so automation should not lock people out of their own conversations."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "api/lore.rs unlock_file: `if !can_lore(&state, auth.user_id, crate::lore_roles::CAP_LOCK).await { ... } ... lore.unlock_file(channel_id, &path).await?;` (the holder is never checked)",
+    "options": [
+     "No, only the lock holder, Lore admins and server admins",
+     "Yes, as today"
+    ],
+    "question": "In Lore, should anyone with the lock permission be able to break a file lock that someone else holds?",
+    "settled_or_moot_by": "",
+    "source_id": "content#17",
+    "status": "open",
+    "today": "Anyone in the channel with the Lore lock permission can release any lock, whoever holds it.",
+    "topic": "lore-and-projects",
+    "why": "Breaking someone else's lock can lose their work, so it should need a higher permission than taking a lock."
+   },
+   {
+    "cost": "n/a",
+    "evidence": "core/crates/wabi-server/src/api/bots.rs require_owner: `auth.is_bot || !state.is_owner(auth.user_id)` is refused",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "Plan task summary of owner decisions: \"bot tokens stay owner-only\". The code already matches: bots.rs require_owner refuses `auth.is_bot || !state.is_owner(auth.user_id)`.",
+    "source_id": "rank:accounts#17",
+    "status": "settled",
+    "today": "",
+    "topic": "bots",
+    "why": ""
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "api/lore.rs unlock_file: `if !can_lore(&state, auth.user_id, crate::lore_roles::CAP_LOCK).await { ... } lore.unlock_file(channel_id, &path).await?;`",
+    "options": [
+     "No, only the lock holder, Lore admins and server admins",
+     "Yes, as today"
+    ],
+    "question": "In Lore, should anyone with the lock permission be able to break a file lock that someone else holds?",
+    "settled_or_moot_by": "",
+    "source_id": "rank:server-wide#18",
+    "status": "open",
+    "today": "Anyone in the channel with the Lore lock permission can release any lock, whoever holds it.",
+    "topic": "lore-and-projects",
+    "why": "Breaking someone else's lock can lose their work, so it should need a higher permission than taking a lock."
+   },
+   {
+    "cost": "n/a",
+    "evidence": "socketio/wiring_handlers.rs require_lore_roles_admin: `if !identity.is_guest && state.app.is_admin(identity.user_id).await`; lore_roles.rs default `\"view\".to_string()`",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "Rank rule 5: \"An action that reaches everyone at once ... and would hit accounts of equal or higher rank is for the owner only.\" The Lore default policy reaches only accounts with no Lore role; owner and admins are exempt in can_lore (`if state.is_owner(user_id).await || state.is_admin(user_id).await { return ALL_CAPABILITIES.contains(&capability); }`), so it hits no equal or higher rank and stays an admin setting. The default is the strict \"view\".",
+    "source_id": "rank:server-wide#20",
+    "status": "settled",
+    "today": "",
+    "topic": "lore-and-projects",
+    "why": ""
+   },
+   {
+    "cost": "n/a",
+    "evidence": "api/nodes.rs create_pairing_token / revoke_node gated by require_admin",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "Plan, 'Hosting powers': \"Issuing helper-node credentials and similar set-up work stays with the owner and admins, so a group can share it. No change.\"",
+    "source_id": "rank:server-wide#29",
+    "status": "settled",
+    "today": "",
+    "topic": "hosting-nodes-and-backups",
+    "why": ""
+   },
+   {
+    "cost": "n/a",
+    "evidence": "api/bots.rs require_owner: `auth.is_bot || !state.is_owner(auth.user_id)` refused",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "Plan task summary of owner decisions: \"bot tokens stay owner-only\".",
+    "source_id": "rank:server-wide#30",
+    "status": "settled",
+    "today": "",
+    "topic": "bots",
+    "why": ""
+   },
+   {
+    "cost": "n/a",
+    "evidence": "api/jobs.rs submit_job / cancel_job (require_admin); admin.rs requeue_job (admin_auth)",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "Plan, 'Hosting powers': \"Issuing helper-node credentials and similar set-up work stays with the owner and admins ... No change.\" Helper job queue administration is helper set-up work of the same kind.",
+    "source_id": "rank:server-wide#31",
+    "status": "settled",
+    "today": "",
+    "topic": "hosting-nodes-and-backups",
+    "why": ""
+   },
+   {
+    "cost": "n/a",
+    "evidence": "core/crates/wabi-server/src/api/standby.rs export_snapshot: `Ok((StatusCode::NOT_IMPLEMENTED, Json(json!({ \"error\": \"standby snapshot export is not ready for WabiDB\"`",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "The worry was that an admin could export the whole store, private chats included. Today the export returns no data: api/standby.rs export_snapshot returns `StatusCode::NOT_IMPLEMENTED, Json(json!({ \"error\": \"standby snapshot export is not ready for WabiDB\", ...` after the comment \"Fail closed until a live-state exporter can snapshot current retained projections\". Status and mesh config are hosting powers, which the 'Hosting powers' answer settles.",
+    "source_id": "rank:server-wide#32",
+    "status": "moot",
+    "today": "",
+    "topic": "hosting-nodes-and-backups",
+    "why": ""
+   },
+   {
+    "cost": "n/a",
+    "evidence": "api/operator.rs operator_auth: `if !is_loopback(connect_info) || is_forwarded(headers) { ... }` then `if !operator_secret_ok(headers)`",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "The console break-glass is not a server-rank power: only someone on the machine who holds WABI_OPERATOR_SECRET can use it, and that person already controls the server. The owner's own ideas about moving or stopping hosting are recorded and are not to be asked again. The real gap here, a same-machine proxy, is its own item (operator#1).",
+    "source_id": "rank:server-wide#33",
+    "status": "not-a-question",
+    "today": "",
+    "topic": "hosting-nodes-and-backups",
+    "why": ""
+   },
+   {
+    "cost": "n/a",
+    "evidence": "nodes::require_admin, standby::require_admin (`if !state.is_admin(auth.user_id).await`), bots::require_owner",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "Plan, 'Hosting powers': \"Issuing helper-node credentials and similar set-up work stays with the owner and admins\" (nodes, standby, mesh), and \"bot tokens stay owner-only\" (bots). The Lore-admin part is asked separately under the Lore-admin question.",
+    "source_id": "role-plumbing#31",
+    "status": "settled",
+    "today": "",
+    "topic": "hosting-nodes-and-backups",
+    "why": ""
+   },
+   {
+    "cost": "needs-owner-hands",
+    "evidence": "api/push.rs send_push_to_user: `let subs = state.push_store.list_for_user(user_id).await;` then sends to every sub; notify_user checks only preferences, channel switch and gap, with no ban or revocation check",
+    "options": [
+     "Yes, stop them",
+     "No, leave as today"
+    ],
+    "question": "When someone is banned, has their password reset or is signed out everywhere, should phone notifications to their devices stop too?",
+    "settled_or_moot_by": "",
+    "source_id": "push-messages#2",
+    "status": "open",
+    "today": "Their registered devices keep receiving notifications, with sender and room names, because sending never checks for bans or sign-outs.",
+    "topic": "accounts-and-sign-in",
+    "why": "A banned or signed-out person should not keep seeing who is writing where; you test it on a real phone before deploying."
+   },
+   {
+    "cost": "stored-data-change",
+    "evidence": "api/albums.rs delete_item: `// The item records no submitter, so the uploader of its file stands in for one.` and `// Known limit (albums-incidents#1): add_item does not check who uploaded the file it points at`",
+    "options": [
+     "Yes, record who added each item",
+     "No, leave it as today"
+    ],
+    "question": "If a member adds someone else's chat picture to an album, should they be able to take it back out again?",
+    "settled_or_moot_by": "",
+    "source_id": "albums-incidents#1",
+    "status": "open",
+    "today": "They cannot; only the picture's uploader, the album's owner or staff who outrank the uploader can remove it.",
+    "topic": "needs-stored-data-change",
+    "why": "People expect to undo their own additions; it needs one small, versioned change to how album items are saved."
+   },
+   {
+    "cost": "needs-owner-hands",
+    "evidence": "api/operator.rs operator_auth: `if !is_loopback(connect_info) || is_forwarded(headers) { return Err(...) }`; the review notes this \"nginx hole is documented but still open in code\"",
+    "options": [
+     "Yes, give them their own local-only door",
+     "No, keep today's setup and the documented proxy warning"
+    ],
+    "question": "The emergency console commands trust any request from the server machine itself. Should they get their own local-only door that a web proxy can never reach?",
+    "settled_or_moot_by": "",
+    "source_id": "operator#1",
+    "status": "open",
+    "today": "A web proxy on the same machine that adds no forwarding header looks like the console, so only the operator secret protects these commands.",
+    "topic": "hosting-nodes-and-backups",
+    "why": "It closes the hole for good instead of relying on every proxy being configured correctly; you would change how you run console commands once."
+   },
+   {
+    "cost": "n/a",
+    "evidence": "docs/plans/2026-12-08-authorization-adjudication.md: \"Smaller follow-ups each fix and repair agent reported are kept in the workflow journals and go into the report.\"",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "This bullet only points at the journal follow-ups; each one is its own candidate in this list (the fix5:/repair: entries).",
+    "source_id": "plan:left-for-owner:smaller-follow-ups",
+    "status": "not-a-question",
+    "today": "",
+    "topic": "other",
+    "why": ""
+   },
+   {
+    "cost": "needs-owner-hands",
+    "evidence": "Plan: \"Before any deploy, on real devices and a real browser: a two-device call, the admin password reset screen, dragging channels that have breakouts, and `workspace-browser-smoke.mjs` against a release binary.\"; journal repair:y-frontend-2 \"Nothing was tested in a browser\"; review admin-hierarchy-stepup-1 \"No browser or real terminal session was used\"",
+    "options": [
+     "Yes, I will run them before deploying",
+     "Deploy without them"
+    ],
+    "question": "Before you deploy, will you do these hands-on checks yourself: a two-device call, the admin password reset screen, dragging channels that have breakouts, phone notifications, and the browser smoke test?",
+    "settled_or_moot_by": "",
+    "source_id": "plan:left-for-owner:real-device-checks",
+    "status": "open",
+    "today": "None of these has been tried on a real device or browser; only automated tests ran here.",
+    "topic": "other",
+    "why": "Calls, screens and notifications changed in this round, and only a real device and browser show whether they still work."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "socketio/voice_channels.rs: `let policy_listen_only = matches!(policy.entry_mode, crate::api::voice_policy::VoiceEntryMode::ListenOnly); let forced_listen_only = timed_out || policy_listen_only;` (no owner exception); voice_policy.rs put_policy_route: `if auth.is_guest || auth.is_bot || !state.is_admin(auth.user_id).await`",
+    "options": [
+     "Yes, the owner and admins can still speak",
+     "No, it silences everyone, as today",
+     "Only the owner may make a room listen-only"
+    ],
+    "question": "When an admin makes a voice room listen-only, should the owner and admins still be able to speak there?",
+    "settled_or_moot_by": "",
+    "source_id": "plan:held-back:voice-listen-only",
+    "status": "open",
+    "today": "Any admin can make a room listen-only, and then nobody can speak in it, the owner included.",
+    "topic": "voice-and-calls",
+    "why": "An admin keeps the ordinary room setting, but it cannot silence the owner."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "socketio/group_members_messages.rs on_toggle_pin: `if user_id <= 0 || !(is_owner || is_admin) { ... \"Only the server owner or an admin can pin messages\"` and `Pinning inside a DM or group is unchanged.`",
+    "options": [
+     "Everyone in the chat",
+     "Nobody",
+     "Only server admins in the chat, as today"
+    ],
+    "question": "Inside private DMs and group chats, who should be able to pin messages?",
+    "settled_or_moot_by": "",
+    "source_id": "plan:narrowed:dm-group-pinning",
+    "status": "open",
+    "today": "Only people in the chat who are also server owner or admin can pin; ordinary members cannot.",
+    "topic": "dms-and-groups",
+    "why": "Server rank gives no extra power inside private chats, and pinning is an ordinary chat feature."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "api/media.rs close_room: `// A media room carries no participant list, so a close by server rank may reach accounts of equal or higher rank: owner only. if !state.is_owner(auth.user_id).await { return Err(MediaApiError::Forbidden); }` (no DM or group check)",
+    "options": [
+     "No, private calls are left alone",
+     "Yes, the owner keeps it, as today"
+    ],
+    "question": "Should the server owner be able to force-end a voice or video call inside someone's private DM or group?",
+    "settled_or_moot_by": "",
+    "source_id": "plan:narrowed:owner-close-private-media-rooms",
+    "status": "open",
+    "today": "The owner can close any call room, private ones included; nobody else can.",
+    "topic": "owner-reach-into-private-chats",
+    "why": "Server rank gives no extra power inside private chats, and a call stores nothing the owner needs to remove."
+   },
+   {
+    "cost": "n/a",
+    "evidence": "core/crates/wabi-server/src/socketio/wiring_handlers.rs handle_assign_role: `if !state.app.outranks(caller_id, target_user_id).await { warn!(\"[sio] assign-role: user {} does not outrank {}\", ...`",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "The left item (#1, an admin demoting another admin through assign-role) is closed in code: wiring_handlers.rs handle_assign_role \"caller must strictly outrank it, and may grant only roles below its own rank, so only the owner makes or unmakes an administrator\" with `if !state.app.outranks(caller_id, target_user_id).await {`.",
+    "source_id": "review:admin-hierarchy-stepup-1",
+    "status": "moot",
+    "today": "",
+    "topic": "admins-and-moderators",
+    "why": ""
+   },
+   {
+    "cost": "stored-data-change",
+    "evidence": "api/albums.rs delete_item: `// The item records no submitter, so the uploader of its file stands in for one.`",
+    "options": [
+     "Yes, record who added each item",
+     "No, leave it as today"
+    ],
+    "question": "If a member adds someone else's chat picture to an album, should they be able to take it back out again?",
+    "settled_or_moot_by": "",
+    "source_id": "review:albums-incidents",
+    "status": "open",
+    "today": "They cannot; only the picture's uploader, the album's owner or staff who outrank the uploader can remove it.",
+    "topic": "needs-stored-data-change",
+    "why": "People expect to undo their own additions; it needs one small, versioned change to how album items are saved."
+   },
+   {
+    "cost": "needs-owner-hands",
+    "evidence": "api/operator.rs operator_auth unchanged; app_router.rs `.merge(crate::checkpoint_jobs::routes())` after the rate limiter (the repair's other two leftovers, the unlimited secret guesses on checkpoint routes and a second local proxy port, are engineering follow-ups)",
+    "options": [
+     "Yes, give them their own local-only door",
+     "No, keep today's setup and the documented proxy warning"
+    ],
+    "question": "The emergency console commands trust any request from the server machine itself. Should they get their own local-only door that a web proxy can never reach?",
+    "settled_or_moot_by": "",
+    "source_id": "review:operator",
+    "status": "open",
+    "today": "A web proxy on the same machine that adds no forwarding header looks like the console, so only the operator secret protects these commands.",
+    "topic": "hosting-nodes-and-backups",
+    "why": "It closes the hole for good instead of relying on every proxy being configured correctly; you would change how you run console commands once."
+   },
+   {
+    "cost": "n/a",
+    "evidence": "core/crates/wabi-server/src/socketio/voice_moderation.rs on_voice_unmute: `record.muted_by_user_id != my_user_id as u64`",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "The blocked lift question is now built per the rank rule and the owner's lift answers: voice_moderation.rs on_voice_unmute: `if target_user_id != my_user_id && !state.app.outranks(my_user_id, target_user_id).await { ... \"You can only unmute members of lower rank\" }` and `if target_user_id == my_user_id && !state.app.is_owner(my_user_id).await {` (a self-lift is refused when someone else placed the mute).",
+    "source_id": "review:voice-rank-roster",
+    "status": "moot",
+    "today": "",
+    "topic": "voice-and-calls",
+    "why": ""
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "Plan: \"Still on their cautious defaults until the owner says otherwise: admins do not time out or channel-ban each other directly\"; peer-switch-plan.json plan:final owner_questions[2] default_taken \"No: timeouts, channel bans and every report action on an admin stay yours\"",
+    "options": [
+     "No, those stay yours",
+     "Yes, they follow the switch too"
+    ],
+    "question": "With 'Admins can act on other admins' switched on, should admins also be able to time out or channel-ban each other?",
+    "settled_or_moot_by": "",
+    "source_id": "plan:final#owner_questions[2]",
+    "status": "open",
+    "today": "The switch is not built yet; under the plan, timeouts and channel bans on an admin stay yours alone.",
+    "topic": "admins-and-moderators",
+    "why": "Keeps the switch small, and it can be added later without any change to stored data."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "Plan: \"the old remove-role command is left as it is\"; peer-switch-plan.json owner_questions[3] default_taken \"Leave it: the old command stays strict for admin targets and unchanged otherwise.\"",
+    "options": [
+     "Leave it as it is",
+     "Yes, record who did it"
+    ],
+    "question": "Should the old 'remove role' command, which the apps no longer use, start recording who removed a role?",
+    "settled_or_moot_by": "",
+    "source_id": "plan:final#owner_questions[3]",
+    "status": "open",
+    "today": "It removes the role without saying who did it, and stays strict when the target is an admin.",
+    "topic": "admins-and-moderators",
+    "why": "Demotion through the new switch already records who did it, and changing the old command changes how past removals look."
+   },
+   {
+    "cost": "n/a",
+    "evidence": "src-tauri/src/hosting/mod.rs: `.env(\"WABI_CORS_ORIGINS\", \"tauri://localhost,http://tauri.localhost,https://tauri.localhost,http://localhost:5173\");` (still unconditional)",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "No product choice: the fix (allow the dev origin only in development builds) is already planned. It is blocked only because this sandbox lacks the GTK and WebKitGTK libraries, so it can be finished in Tauri CI or on any machine that has them.",
+    "source_id": "gap-tauri-ipc-boundary#3",
+    "status": "not-a-question",
+    "today": "",
+    "topic": "other",
+    "why": ""
+   },
+   {
+    "cost": "stored-data-change",
+    "evidence": "api/albums.rs delete_item: `let target = uploader.map(|u| u as u64).unwrap_or(album.owner_user_id);` with the comment `the adder chooses this attribution until items record their adder`",
+    "options": [
+     "Yes, record who added each item",
+     "No, leave it as today"
+    ],
+    "question": "If a member adds someone else's chat picture to an album, should they be able to take it back out again?",
+    "settled_or_moot_by": "",
+    "source_id": "rank-gallery-albums-incidents-rank#2",
+    "status": "open",
+    "today": "They cannot; only the picture's uploader, the album's owner or staff who outrank the uploader can remove it.",
+    "topic": "needs-stored-data-change",
+    "why": "People expect to undo their own additions; it needs one small, versioned change to how album items are saved."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "api/messages.rs: `if !e2ee && !state.is_owner(auth.user_id).await { if let Some(rule) = crate::api::server_center::evaluate_safety_rules(` (only the owner is exempt); safety rules are saved by put_safety under admin_auth",
+    "options": [
+     "No, admins are exempt too",
+     "Only the owner may make timeout or ban rules",
+     "Yes, as today"
+    ],
+    "question": "Should automatic safety rules be able to time out or ban admins? (They never touch the owner.)",
+    "settled_or_moot_by": "",
+    "source_id": "y-rank-consistency#2",
+    "status": "open",
+    "today": "Any admin can write a safety rule, and a match times out or bans anyone but the owner, other admins included.",
+    "topic": "admins-and-moderators",
+    "why": "An admin must not be able to restrict another admin by writing a rule; exempting admins is the simplest fix."
+   },
+   {
+    "cost": "n/a",
+    "evidence": "Note: \"Left open on purpose ... An admin lifting the owner's mute on a moderator is still allowed.\" This matches the Undoing answer.",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "Plan, 'Undoing': \"A lower rank may lift a restriction a higher rank placed on an account below both of them ... There is no comparison with whoever placed it; the actor only has to outrank the restricted account.\"",
+    "source_id": "fix5:rank-rank-helper-voice-lifts",
+    "status": "settled",
+    "today": "",
+    "topic": "admins-and-moderators",
+    "why": ""
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "group_members_messages.rs on_toggle_pin: `\"Only the server owner or an admin can pin messages\"`; `let is_private_conversation = ...; if !is_private_conversation { ...rank check... }`",
+    "options": [
+     "Everyone in the chat",
+     "Nobody",
+     "Only server admins in the chat, as today"
+    ],
+    "question": "Inside private DMs and group chats, who should be able to pin messages?",
+    "settled_or_moot_by": "",
+    "source_id": "fix5:rank-socket-message-edit-pin",
+    "status": "open",
+    "today": "Only people in the chat who are also server owner or admin can pin; ordinary members cannot.",
+    "topic": "dms-and-groups",
+    "why": "Server rank gives no extra power inside private chats, and pinning is an ordinary chat feature."
+   },
+   {
+    "cost": "n/a",
+    "evidence": "Journal note: \"forumStore.ts shows res.statusText (\\\"Forbidden\\\") instead of the server's error body\"",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "A wording follow-up only: forumStore.ts shows \"Forbidden\" instead of the server's \"You are muted in this channel\". The refusal itself is correct; nobody gains or loses a power.",
+    "source_id": "fix5:holes-mute-stops-chat-writes",
+    "status": "not-a-question",
+    "today": "",
+    "topic": "other",
+    "why": ""
+   },
+   {
+    "cost": "n/a",
+    "evidence": "socketio/game_ops.rs on_game_resign: checks only `require_socket_channel` and the seat, then `sess.status = GameStatus::Finished; sess.winner = Some(1 - seat);` (no timeout check)",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "A timed-out player can still resign their own game. That acts only on themselves and hands the win to the opponent, so it harms nobody and needs no owner rule (rank rule 6: what an account does to itself is unchanged). An engineer may align it with moves if wanted.",
+    "source_id": "fix5:holes-game-moves-need-participation",
+    "status": "not-a-question",
+    "today": "",
+    "topic": "other",
+    "why": ""
+   },
+   {
+    "cost": "n/a",
+    "evidence": "git log: 5b92f54 \"The socket test client's handshake waits for the namespace connect past early pings\"",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "Information only: a banned presenter can no longer end their own session (an admin still can), which follows the ban. The flaky test it mentions was fixed by 5b92f54 (\"The socket test client's handshake waits for the namespace connect past early pings\").",
+    "source_id": "fix5:holes-presentation-owner-needs-channel-access",
+    "status": "not-a-question",
+    "today": "",
+    "topic": "other",
+    "why": ""
+   },
+   {
+    "cost": "n/a",
+    "evidence": "Journal note: \"livekit_refresh_keeps_a_timed_out_participant_unable_to_publish failed ... tests running in parallel may be interfering through shared global state ... Left for the owner.\"",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "An engineering follow-up: a flaky test that shares global node-catalog state between parallel tests. No product behaviour is involved.",
+    "source_id": "fix5:holes-livekit-name-from-server",
+    "status": "not-a-question",
+    "today": "",
+    "topic": "other",
+    "why": ""
+   },
+   {
+    "cost": "n/a",
+    "evidence": "Journal note: \"the up-front admin check at upload.rs ... returns anyhow::anyhow!(...).into(), which maps to a 500 ... left for the owner\"",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "An engineering tidy-up: the early admin check in upload.rs answers 500 instead of 403. It still refuses; who may act does not change.",
+    "source_id": "fix5:holes-emoji-and-branding-recheck-credential",
+    "status": "not-a-question",
+    "today": "",
+    "topic": "other",
+    "why": ""
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "api/user.rs account_username refuses a fixed list of invisible characters (`'\\u{200B}'..='\\u{200F}'`, `'\\u{2060}'..='\\u{206F}'`, ...); grep finds no NFKC or confusable handling in wabi-server",
+    "options": [
+     "Yes, refuse lookalike names",
+     "No, only exact duplicates, as today"
+    ],
+    "question": "Should new names that only look like an existing name, using lookalike letters from other alphabets, be refused?",
+    "settled_or_moot_by": "",
+    "source_id": "fix5:holes-new-account-names-are-checked",
+    "status": "open",
+    "today": "Exact duplicates and invisible characters are refused, but a lookalike such as a Cyrillic 'а' in place of a Latin 'a' is accepted.",
+    "topic": "accounts-and-sign-in",
+    "why": "Lookalike names let someone pose as the owner or an admin; refusing them needs one well-known library."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "api/admin.rs revoke_upload: `if !state.is_owner(caller).await { ... \"Files in private conversations are not revoked by server rank\" ... }` (the owner path skips all of it)",
+    "options": [
+     "Yes, the owner keeps it",
+     "No, private-chat files are left alone"
+    ],
+    "question": "Should the server owner keep the power to permanently remove a file someone shared inside a private DM or group?",
+    "settled_or_moot_by": "",
+    "source_id": "fix5:rank-admin-revoke-routes",
+    "status": "open",
+    "today": "The owner can revoke any uploaded file, private-chat files included; admins cannot revoke other people's private-chat files.",
+    "topic": "owner-reach-into-private-chats",
+    "why": "The owner is responsible for what the server stores and must be able to remove an illegal file; nobody else gets this."
+   },
+   {
+    "cost": "n/a",
+    "evidence": "Journal note: \"Left for the owner: (1) whether an admin may lift a block the owner placed on a plain member (unchanged)\"",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "Plan, 'Undoing': \"A lower rank may lift a restriction a higher rank placed on an account below both of them ... the actor only has to outrank the restricted account.\" An admin lifting the owner's payment block on a plain member is that case.",
+    "source_id": "fix5:rank-payments-rank#1",
+    "status": "settled",
+    "today": "",
+    "topic": "payments",
+    "why": ""
+   },
+   {
+    "cost": "n/a",
+    "evidence": "Journal note: \"an expired block someone else placed on an admin still stops that admin lifting it from itself. That block no longer restricts anything\"",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "Tidiness only: an expired block someone else placed on an admin no longer restricts anything; the note itself says \"this only matters for tidiness\".",
+    "source_id": "fix5:rank-payments-rank#2",
+    "status": "not-a-question",
+    "today": "",
+    "topic": "payments",
+    "why": ""
+   },
+   {
+    "cost": "n/a",
+    "evidence": "git log 967e6b4 \"A non-owner admin cannot forget its own blocked Tailcat device key\"; note: \"the store does not record who placed a block\"",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "Plan: \"a restriction the owner placed on an admin, such as a voice mute, is lifted only by the owner\". The store does not record who placed a key block, so refusing every self-lift by a non-owner admin is the cautious reading of that answer, the same as for legacy voice restrictions.",
+    "source_id": "fix5:rank-tailcat-key-rank",
+    "status": "settled",
+    "today": "",
+    "topic": "admins-and-moderators",
+    "why": ""
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "api/lore.rs lore_rank_refuses: `target != actor && state.staff_rank(target).unwrap_or(3) > 0 && !state.outranks(actor, target)` (a member-rank creator is never protected)",
+    "options": [
+     "No, only the creator or server staff",
+     "Yes, as today"
+    ],
+    "question": "In Lore, should someone with the Lore-admin permission but no server staff rank be able to delete repos or cancel access tokens that another such person created?",
+    "settled_or_moot_by": "",
+    "source_id": "fix5:rank-lore-rank",
+    "status": "open",
+    "today": "Yes; only creators who hold server staff rank are protected.",
+    "topic": "lore-and-projects",
+    "why": "Strict by default, and Lore admins can still ask server staff when something must go."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "api/media.rs close_room: `if !state.is_owner(auth.user_id).await { return Err(MediaApiError::Forbidden); }` with no DM or group check",
+    "options": [
+     "No, private calls are left alone",
+     "Yes, the owner keeps it, as today"
+    ],
+    "question": "Should the server owner be able to force-end a voice or video call inside someone's private DM or group?",
+    "settled_or_moot_by": "",
+    "source_id": "fix5:rank-media-close-room-rank",
+    "status": "open",
+    "today": "The owner can close any call room, private ones included; nobody else can.",
+    "topic": "owner-reach-into-private-chats",
+    "why": "Server rank gives no extra power inside private chats, and a call stores nothing the owner needs to remove."
+   },
+   {
+    "cost": "n/a",
+    "evidence": "voice_moderation.rs on_voice_unmute: `// Nobody outranks the owner, so a restriction on the owner, attributed or not, is lifted by the owner.`",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "Plan: \"a restriction the owner placed on an admin, such as a voice mute, is lifted only by the owner\". A legacy restriction with no recorded placer might be the owner's, so only the owner lifts it; the note calls this \"deliberate\".",
+    "source_id": "repair:rank-rank-helper-voice-lifts",
+    "status": "settled",
+    "today": "",
+    "topic": "voice-and-calls",
+    "why": ""
+   },
+   {
+    "cost": "n/a",
+    "evidence": "git log 5b92f54; repair:unstable-tests note \"Only the test helper changed\"",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "A flaky test (racing_answer_and_cancel_never_leave_a_signalling_link), fixed since by 5b92f54 \"The socket test client's handshake waits for the namespace connect past early pings\".",
+    "source_id": "repair:helper-repair",
+    "status": "not-a-question",
+    "today": "",
+    "topic": "other",
+    "why": ""
+   },
+   {
+    "cost": "n/a",
+    "evidence": "git log 5b92f54 \"The socket test client's handshake waits for the namespace connect past early pings\"",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "The same flaky test, fixed by 5b92f54; the other note (ownIdentityIds not reactive) is a small client detail with no power change.",
+    "source_id": "repair:rank-socket-message-delete-clear",
+    "status": "not-a-question",
+    "today": "",
+    "topic": "other",
+    "why": ""
+   },
+   {
+    "cost": "n/a",
+    "evidence": "git log 5b92f54",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "The same flaky test, fixed by 5b92f54.",
+    "source_id": "repair:holes-whiteboard-cursor-and-join-guards",
+    "status": "not-a-question",
+    "today": "",
+    "topic": "other",
+    "why": ""
+   },
+   {
+    "cost": "n/a",
+    "evidence": "Journal note: \"The explicit-stop and rescope deactivations still go only to the recorder's own room\"",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "(1) A pre-existing event-audience detail for recording stops; it is an engineering follow-up and nobody gains a power. (2) The flaky test, fixed by 5b92f54.",
+    "source_id": "repair:holes-channel-ban-clears-voice-roster",
+    "status": "not-a-question",
+    "today": "",
+    "topic": "other",
+    "why": ""
+   },
+   {
+    "cost": "n/a",
+    "evidence": "Journal note: \"(a) The invisible-character refusal is still a fixed list ... (b) ... 409 ... 400 ... (c) Two registrations racing ... can still burn an invite\"",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "(a) The invisible-character list is now broad, and a full Unicode-property check is an engineering choice (lookalikes are asked separately). (b) 409 versus 400 is an error-code detail. (c) An invite race that can burn an invite is an engineering fix.",
+    "source_id": "repair:holes-new-account-names-are-checked-1",
+    "status": "not-a-question",
+    "today": "",
+    "topic": "accounts-and-sign-in",
+    "why": ""
+   },
+   {
+    "cost": "n/a",
+    "evidence": "git log add4812 \"A full recovery handshake pool evicts its oldest pending handshake instead of dropping the newly arriving peer\"",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "This affects only the experimental peer-replication transport (AGENTS.md: not production HA). Accepting handshakes only from enrolled peers is engineering hardening that changes nothing users can do.",
+    "source_id": "repair:holes-recovery-transport-preauth-limits",
+    "status": "not-a-question",
+    "today": "",
+    "topic": "hosting-nodes-and-backups",
+    "why": ""
+   },
+   {
+    "cost": "n/a",
+    "evidence": "server_center.rs add_staff_comment: `let may_move = subject <= 0 || subject == user_id || state.outranks(user_id, subject).await;`",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "The default taken (a staff comment is kept, and the case moves to reviewing only when the commenter outranks the subject) follows rank rule 2 directly; nothing is left to choose.",
+    "source_id": "repair:rank-server-center-cases-and-roles",
+    "status": "not-a-question",
+    "today": "",
+    "topic": "safety-and-reports",
+    "why": ""
+   },
+   {
+    "cost": "n/a",
+    "evidence": "Journal note: \"the revoke/forget wording in the UI could explain that a blocked device cannot be forgotten by its admin\"",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "A UI wording follow-up (explain that a blocked device cannot be forgotten by its admin); no power changes.",
+    "source_id": "repair:rank-tailcat-key-rank",
+    "status": "not-a-question",
+    "today": "",
+    "topic": "other",
+    "why": ""
+   },
+   {
+    "cost": "n/a",
+    "evidence": "Journal note: \"The owner may still want channels.rs:354 to log the wdb.lore_create_repo failure instead of ignoring it.\"",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "An engineering follow-up: log a failed Lore repo creation instead of ignoring it.",
+    "source_id": "repair:rank-lore-rank",
+    "status": "not-a-question",
+    "today": "",
+    "topic": "lore-and-projects",
+    "why": ""
+   },
+   {
+    "cost": "n/a",
+    "evidence": "git log 67079a9 \"Only the owner can repoint a media room that is already placed on a node\"",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "Both points follow the owner-only media-room rule already built: a bad node id is refused even for the owner, and a non-owner repoint gets 403. Nothing new for the owner to choose.",
+    "source_id": "repair:rank-media-close-room-rank",
+    "status": "not-a-question",
+    "today": "",
+    "topic": "voice-and-calls",
+    "why": ""
+   },
+   {
+    "cost": "n/a",
+    "evidence": "Journal note: \"renaming a custom role that holds a peer admin is still allowed for a non-owner admin, because it changes no reach\"",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "Renaming a custom role that holds a peer admin changes nobody's reach, so no rank rule applies.",
+    "source_id": "repair:rank-service-access-rank",
+    "status": "not-a-question",
+    "today": "",
+    "topic": "admins-and-moderators",
+    "why": ""
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "api/project_runs.rs create: only `admission(&state, &auth, &channel).await?;` (require_participation, which lets the admin bypass through); control has `if crate::channel_access::reached_only_by_staff_bypass(...) && creator != auth.user_id && !state.outranks(...)` but create has no such check",
+    "options": [
+     "No, they must join the project first",
+     "Yes, as today"
+    ],
+    "question": "Should an admin be able to start a project run in a private project they can only see because they are an admin, not a member?",
+    "settled_or_moot_by": "",
+    "source_id": "repair:rank-admin-bypass-authored-writes",
+    "status": "open",
+    "today": "Yes; admin access lets them start runs there, though they cannot control runs started by an equal or higher rank.",
+    "topic": "lore-and-projects",
+    "why": "Strict by default: joining is visible to the project's members, while a silent admin bypass is not. (The project-card follow-up in the same note is engineering.)"
+   },
+   {
+    "cost": "n/a",
+    "evidence": "git log f98318a \"A non-owner admin cannot ban, strip, reset or revoke an admin whose stored role does not decode\"",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "Engineering hardening: making every admin check refuse when a stored role cannot be read. The four peer-protection holes are already closed (f98318a).",
+    "source_id": "repair:y-rank-consistency-2",
+    "status": "not-a-question",
+    "today": "",
+    "topic": "admins-and-moderators",
+    "why": ""
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "Journal note: \"any lore.commit holder can still adopt an empty repo created by a member-rank account, because lore_rank_refuses only protects staff-rank creators\"; api/lore.rs lore_rank_refuses `state.staff_rank(target).unwrap_or(3) > 0`",
+    "options": [
+     "Yes, need Lore-admin",
+     "No, as today"
+    ],
+    "question": "Should taking over an existing empty Lore repo by importing into it need the Lore-admin permission, the same as creating a repo does?",
+    "settled_or_moot_by": "",
+    "source_id": "repair:y-frontend-1#1",
+    "status": "open",
+    "today": "No; anyone with the Lore commit permission can take over an empty repo that a member-rank account created.",
+    "topic": "lore-and-projects",
+    "why": "Taking over a repo is as big a step as creating one, so it should need the same permission."
+   },
+   {
+    "cost": "n/a",
+    "evidence": "Journal note: \"createDM's dm-error handler (socket.ts) resolves on any dm-error without matching the channelId\"",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "A pre-existing client bug: the createDM error handler does not match the channel id. Engineering fix only.",
+    "source_id": "repair:y-frontend-1#2",
+    "status": "not-a-question",
+    "today": "",
+    "topic": "dms-and-groups",
+    "why": ""
+   },
+   {
+    "cost": "n/a",
+    "evidence": "Journal note: \"ServiceRolesPanel still offers member checkboxes on custom roles for peer admins and the owner, which the server also refuses for non-owners\"",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "A client clean-up: ServiceRolesPanel offers checkboxes that the server refuses. The server is the authority, so nobody gains a power. The missing browser check is part of the real-device item.",
+    "source_id": "repair:y-frontend-2",
+    "status": "not-a-question",
+    "today": "",
+    "topic": "other",
+    "why": ""
+   },
+   {
+    "cost": "n/a",
+    "evidence": "git log 8fd4db6 \"A non-member's whiteboard snapshot, patch or cursor is refused before it waits on the channel's gate\"",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "The gap it left (a non-member queuing on the gate with cursor, snapshot or patch) was closed by 8fd4db6 \"A non-member's whiteboard snapshot, patch or cursor is refused before it waits on the channel's gate\".",
+    "source_id": "fix5:holes-whiteboard-cursor-and-join-guards",
+    "status": "moot",
+    "today": "",
+    "topic": "other",
+    "why": ""
+   },
+   {
+    "cost": "n/a",
+    "evidence": "core/crates/wabi-server/src/api/server_center.rs add_staff_comment: `if may_move && matches!(report.status, ReportStatus::Open) { report.status = ReportStatus::Reviewing; }`",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "add_staff_comment no longer moves a case for a subject the commenter does not outrank: `let may_move = subject <= 0 || subject == user_id || state.outranks(user_id, subject).await;`. The i64 cast note is an engineering detail no real account id reaches.",
+    "source_id": "fix5:rank-server-center-cases-and-roles",
+    "status": "moot",
+    "today": "",
+    "topic": "safety-and-reports",
+    "why": ""
+   }
+  ],
+  "counted": "Source held 62 raw items: 12 rank-map \"question\" entries, 8 plan items (5 \"Left for the owner\" bullets, the held-back listen-only task, and the 2 narrowed tasks), 4 partly-fixed or blocked repairs in review.json, 2 open peer-switch owner questions, 3 left-for-owner or blocked per_lead entries in the fix5/repair journals, and 33 journal notes that leave something for the owner. Returned 62 candidates: 24 open (18 distinct questions; duplicates share identical wording), 11 settled, 5 moot, 22 not-a-question."
+ },
+ "gather:notes-a": {
+  "candidates": [
+   {
+    "cost": "n/a",
+    "evidence": "admin.rs revoke_all: admin_auth_stepup then `if !state.is_owner(actor).await { ... \"Only the server owner can sign out every account\" }`",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "core/crates/wabi-server/src/api/admin.rs revoke_all: `if !state.is_owner(actor).await { return json_error(StatusCode::FORBIDDEN, \"Only the server owner can sign out every account\"); }` (also settled by rank rule 5: \"An action that reaches everyone at once (for example revoking every session) and would hit accounts of equal or higher rank is for the owner only.\")",
+    "source_id": "admin-2#2",
+    "status": "moot",
+    "today": "",
+    "topic": "admins-and-moderators",
+    "why": ""
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "core/crates/wabi-server/src/api/field.rs create_session: `if !state.is_admin(leader as i64).await {`; later checks only compare the leader, e.g. can_view: `session.leader_user_id == user_id`, acknowledge: `if session.leader_user_id != viewer {`; `const MAX_DURATION_MINUTES: u32 = 120;`",
+    "options": [
+     "No, end their sessions when they lose admin",
+     "Yes, let it run to its end"
+    ],
+    "question": "If an admin running a live location-sharing session loses admin during it, should they keep seeing participants' positions until it ends?",
+    "settled_or_moot_by": "",
+    "source_id": "field#1",
+    "status": "open",
+    "today": "Only admins can start a session, but after being demoted the leader keeps seeing positions and controlling it until it ends (at most 2 hours).",
+    "topic": "admins-and-moderators",
+    "why": "Only admins may start these sessions, so the right to watch live positions should go when the admin role goes."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "core/crates/wabi-server/src/api/lan.rs get_lan_discover: `_auth: AuthUser,` (unused) then returns `endpoint: n.lan_reachable_at.clone()...` for every Online node plus an mDNS sweep.",
+    "options": [
+     "No, registered members only",
+     "Yes, leave it open to everyone signed in"
+    ],
+    "question": "Should guests and bots be able to see the list of your helper machines and their home-network addresses?",
+    "settled_or_moot_by": "",
+    "source_id": "friends-privacy-community-lan#2",
+    "status": "open",
+    "today": "Any signed-in account, guests and bots included, can fetch the helper machines' names, capabilities and local network addresses.",
+    "topic": "guests",
+    "why": "Guests and bots do not use local-network speed-ups, and the list reveals internal addresses, so the cautious choice is members only."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "core/crates/wabi-server/src/api/lore.rs create_repo: the lore.admin check runs only `if let Some(existing) = lore.get_repo(channel_id).await {`; otherwise only `can_edit_lore` (commit). delete_repo detach comment: \"create_repo adopts an existing working tree, so re-linking the same channel picks it back up with history intact.\"",
+    "options": [
+     "Only Lore admins",
+     "Any member who can commit"
+    ],
+    "question": "After a Lore admin unlinks a channel's project but keeps its files, who may link it back?",
+    "settled_or_moot_by": "",
+    "source_id": "lore-1#3",
+    "status": "open",
+    "today": "Any channel member allowed to commit can bring the unlinked project and its full history back just by creating a project in that channel again.",
+    "topic": "lore-and-projects",
+    "why": "Unlinking needs Lore admin rights, so undoing it should need the same rights."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "core/crates/wabi-server/src/api/lore.rs can_lore default_fallback: `capability != crate::lore_roles::CAP_ADMIN && ALL_CAPABILITIES.contains(&capability)`; admit_file_upload and delete_file check only `can_asset_write_lore` with no `is_guest` test (the only guest refusal is in mint_connect_token: `if auth.is_guest || auth.is_bot {`).",
+    "options": [
+     "No, block guests from Lore writes",
+     "Yes, allow it"
+    ],
+    "question": "Should guests be able to add, change or delete files in a channel's Lore project when Lore is set to 'open'?",
+    "settled_or_moot_by": "",
+    "source_id": "lore-2#3",
+    "status": "open",
+    "today": "Under the open Lore setting a guest in the channel can upload, change and delete project files, though guests are blocked from every other kind of upload.",
+    "topic": "guests",
+    "why": "It matches the existing rule that guests cannot upload files anywhere else or get Lore connect tokens."
+   },
+   {
+    "cost": "stored-data-change",
+    "evidence": "core/crates/wabi-server/src/api/lore.rs unlock_file: checks `can_lore(&state, auth.user_id, crate::lore_roles::CAP_LOCK)` then `lore.unlock_file(channel_id, &path).await?;` with no caller or holder passed.",
+    "options": [
+     "Only the person who locked it, or an admin",
+     "Anyone with the lock right"
+    ],
+    "question": "When someone locks a Lore file to work on it, who may release that lock?",
+    "settled_or_moot_by": "",
+    "source_id": "lore-3#2",
+    "status": "open",
+    "today": "Any channel member with the lock right can release anyone's lock; the server does not record who took it.",
+    "topic": "lore-and-projects",
+    "why": "A lock exists to protect someone's unfinished work on a file that cannot be merged; this needs a planned change to stored data."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "core/crates/wabi-server/src/api/auth.rs handle_turn_credentials: takes `auth: AuthUser,` with no is_bot check; `let ttl: u64 = 86400;`",
+    "options": [
+     "Refuse bots and shorten it to about 2 hours",
+     "Only shorten it",
+     "Leave as is"
+    ],
+    "question": "Call relay passwords are given to bots too and keep working 24 hours, even after a ban. What should change?",
+    "settled_or_moot_by": "",
+    "source_id": "media#3",
+    "status": "open",
+    "today": "Any signed-in account, bots included, gets a call relay password that stays valid for 24 hours and cannot be cancelled.",
+    "topic": "bots",
+    "why": "Bots do not join calls, and a shorter life makes a ban take effect sooner while calls renew passwords on their own."
+   },
+   {
+    "cost": "n/a",
+    "evidence": "core/crates/wabi-server/src/api/nodes.rs create_pairing_token: `require_admin(&state, &headers).await?;`",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "Rank rule, later answers: \"Hosting powers. Issuing helper-node credentials and similar set-up work stays with the owner and admins, so a group can share it. No change.\"",
+    "source_id": "nodes#3",
+    "status": "settled",
+    "today": "",
+    "topic": "hosting-nodes-and-backups",
+    "why": ""
+   },
+   {
+    "cost": "n/a",
+    "evidence": "handlers.rs create_user_block calls `super::may_act_on(...)` before storing the block, refusing non-owner admins acting on the owner or a peer admin.",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "core/crates/wabi-server/src/api/payments/handlers.rs create_user_block: `if !super::may_act_on(&state, owner, admin_id, input.user_id).await { return json_error(StatusCode::FORBIDDEN, \"Only the server owner can restrict another administrator\"); }`",
+    "source_id": "payments-1#1",
+    "status": "moot",
+    "today": "",
+    "topic": "payments",
+    "why": ""
+   },
+   {
+    "cost": "n/a",
+    "evidence": "handlers.rs clear_user_block: `super::may_lift_block(&state, owner, actor, blocked_user_id).await`",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "core/crates/wabi-server/src/api/payments/access.rs may_lift_block: `if !may_act_on(state, owner, actor, blocked_user_id).await { ... \"Only the server owner can lift a block on an administrator\" }` and for a self-lift `Some(block) if block.blocked_by_user_id != Some(actor) => Err(... \"A block someone else placed on you is lifted by a higher rank\")`",
+    "source_id": "payments-2#2",
+    "status": "moot",
+    "today": "",
+    "topic": "payments",
+    "why": ""
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "core/crates/wabi-server/src/api/project_runs.rs control: the creator check applies only when `reached_only_by_staff_bypass(...)`; on resume `if !run.provider.is_empty() && (target.provider != run.provider ...)` then `run.bot_user_id = target.bot_user_id;`",
+    "options": [
+     "No, only the requester or an admin; others may still pause or cancel",
+     "Yes, any project member"
+    ],
+    "question": "When a member asks the project assistant for work and picks the bot (and AI company), may other project members switch it to a different bot?",
+    "settled_or_moot_by": "",
+    "source_id": "project-runs#1",
+    "status": "open",
+    "today": "Any project member can pause someone else's request and restart it on a different bot, and before it first starts even a different AI company.",
+    "topic": "lore-and-projects",
+    "why": "The requester agreed to send their request to one AI company, and others should not change that choice for them."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "core/crates/wabi-server/src/api/addons.rs: `async fn list_addons(State(state): State<Arc<AppState>>) -> Result<Json<AddonsListResponse>>` and `async fn get_addon(State(state): ..., Path(id) ...)` take no sign-in.",
+    "options": [
+     "No, signed-in people only",
+     "Yes, keep it public"
+    ],
+    "question": "Should people who are not signed in be able to see which optional features (Lore, payments, Steam and others) your server has turned on?",
+    "settled_or_moot_by": "",
+    "source_id": "public-invites-addons#3",
+    "status": "open",
+    "today": "Anyone on the internet, without signing in, can fetch the list of optional features the server has enabled.",
+    "topic": "invites-and-public-pages",
+    "why": "It shows strangers what extra software runs on the server, and the app reads the list after sign-in, so the cautious choice is signed-in only."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "core/crates/wabi-server/src/api/server_center.rs list_reports returns `guard.data.reports.clone()` to any staff; update_report_status: `if subject > 0 && subject != user_id && !state.outranks(user_id, subject).await {` lets the subject through.",
+    "options": [
+     "No, hide the reporter's name from them and let someone else handle it",
+     "Yes, leave it as is"
+    ],
+    "question": "When a member reports a moderator's or admin's message, may that staff member see who reported them and close the report themselves?",
+    "settled_or_moot_by": "",
+    "source_id": "server-center-1#3",
+    "status": "open",
+    "today": "The reported staff member sees every report, including who filed it, and can change or close a report about their own message.",
+    "topic": "safety-and-reports",
+    "why": "Nobody should judge a complaint about themselves or learn who complained."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "core/crates/wabi-server/src/api/server_center.rs list_reports: `if let Err(resp) = staff_auth(&headers, &state).await { return resp; }` then `let mut reports = guard.data.reports.clone();` with no per-room check.",
+    "options": [
+     "Only admins and the owner",
+     "All staff, as now"
+    ],
+    "question": "When someone reports a message from an admins-only room, should moderators see that report and the message, or only admins and the owner?",
+    "settled_or_moot_by": "",
+    "source_id": "server-center-1#4",
+    "status": "open",
+    "today": "Every staff member, moderators included, sees every report, including the reported message from rooms moderators cannot enter.",
+    "topic": "safety-and-reports",
+    "why": "Moderators are kept out of admins-only rooms on purpose, so reports should not let them read those rooms."
+   }
+  ],
+  "counted": "14 raw items in source; 14 candidates returned (3 moot, 1 settled, 10 open)"
+ },
+ "gather:notes-b": {
+  "candidates": [
+   {
+    "cost": "small-code-change",
+    "evidence": "core/crates/wabi-server/src/api/server_center.rs get_reception: `if matches!(staff_gates.get(&channel_id).map(String::as_str), Some(\"moderator\" | \"admin\")) || blacklist.is_channel_banned(...).await.is_some() { continue; }` then `rooms.push(json!({ \"id\": channel_id, \"name\": channel.name, \"description\": channel.description, \"roleId\": role_id, ... }))` with no holder or self_assignable filter.",
+    "options": [
+     "Only list rooms whose role members can pick for themselves",
+     "Keep listing every role-locked room to everyone",
+     "Hide role-locked rooms from people without the role"
+    ],
+    "question": "The Welcome board lists rooms that need a role. Should it show those rooms' names and descriptions to everyone, guests and bots included, even people without the role?",
+    "settled_or_moot_by": "",
+    "source_id": "server-center-2#2",
+    "status": "open",
+    "today": "Every signed-in account, guests and bots included, sees the name and description of every role-locked room except staff-only rooms and rooms they are banned from.",
+    "topic": "other",
+    "why": "It keeps the board useful for picking roles while staff-given rooms stay hidden, as the roles guide says ('Only holders see and use it')."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "core/crates/wabi-server/src/socketio/direct_calls.rs on_call_initiate, direct branch: `let target_exists = ... state.app.wdb.get_user(user_id).await.ok().flatten().is_some()` then `dm_ring_remember(&my_stable_id, &target_id);` and `crate::api::push::spawn_notify(... PushKind::IncomingCall ...)`, with no is_guest, relationship or block check.",
+    "options": [
+     "No, guests cannot start calls",
+     "Yes, anyone can ring anyone, as today",
+     "Only people who already share a DM or group"
+    ],
+    "question": "Should guests be able to ring any member with a call and a phone alert, even someone they have never talked to?",
+    "settled_or_moot_by": "",
+    "source_id": "sio-calls#2",
+    "status": "open",
+    "today": "Any account, guests included, can ring any existing account and trigger a push alert. The server only checks that the person exists. It answers 'invalid_target' only when that account does not exist.",
+    "topic": "guests",
+    "why": "Being strict by default protects members from unwanted calls by people who are not members. Members can still ring each other freely."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "core/crates/wabi-server/src/socketio/media_reactions_signaling.rs on_p2p_offer: `if !p2p_account_target(&state, &target_id).await { return; }`; p2p_account_target is only `crate::auth_extractor::ensure_active_principal(&state.app, uid).await.is_ok()`.",
+    "options": [
+     "Only between people who share a DM or group",
+     "Members to anyone, but not guests",
+     "Anyone to anyone, as today"
+    ],
+    "question": "Should anyone, guests included, be able to send a direct file offer to any person on the server, even someone they have never talked to?",
+    "settled_or_moot_by": "",
+    "source_id": "sio-media-reactions-signaling-2#3",
+    "status": "open",
+    "today": "Any account can pop up a direct file offer, with a file name and size it chooses, on any active account. The only check is that the account exists and is active.",
+    "topic": "content-and-uploads",
+    "why": "This is the cautious choice. Strangers cannot push file prompts (for example 'invoice.exe') at members."
+   },
+   {
+    "cost": "nothing-to-build",
+    "evidence": "core/crates/wabi-server/src/socketio/messages.rs on_delete_message: `Some(author) => author == user_id || state.app.outranks(user_id, author).await,` ... `\"error\": \"You can only delete messages of members of lower rank\"`",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "Rank rule 2: \"A staff power used on another account, or on something that account wrote or owns, works only when the actor strictly outranks that account.\" The code now applies it.",
+    "source_id": "sio-messages#2",
+    "status": "settled",
+    "today": "",
+    "topic": "admins-and-moderators",
+    "why": ""
+   },
+   {
+    "cost": "n/a",
+    "evidence": "core/crates/wabi-server/src/socketio/whiteboard_ops.rs: `let client_class = data.get(\"clientClass\").and_then(|v| v.as_str()).unwrap_or(\"web\");` ... `whiteboard_board_error(&socket, &board_id, \"DESKTOP_REQUIRED\", \"This board is desktop-only\");`",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "The 'desktop only' board setting is a hint for the app, not a lock. A browser that claims to be the desktop app gains nothing beyond the rights it already has in the channel. The server cannot check which app is connecting without trusted device credentials. The remaining work is to document it as a hint, which is an engineering task, not an owner decision.",
+    "source_id": "sio-whiteboard#2",
+    "status": "not-a-question",
+    "today": "",
+    "topic": "other",
+    "why": ""
+   },
+   {
+    "cost": "nothing-to-build",
+    "evidence": "wiring_handlers.rs handle_admin_unban_user now refuses a caller who does not strictly outrank the banned account. A non-owner admin can no longer lift a ban on another admin. This also matches the owner's rule that 'a restriction the owner placed on an admin ... is lifted only by the owner'.",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "core/crates/wabi-server/src/socketio/wiring_handlers.rs handle_admin_unban_user: `if !state.app.outranks(caller_id, target_user_id).await { ... \"error\": \"Only the server owner can lift a ban on an administrator\" ... return; }`",
+    "source_id": "sio-wiring-handlers-1#2",
+    "status": "moot",
+    "today": "",
+    "topic": "admins-and-moderators",
+    "why": ""
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "core/crates/wabi-server/src/api/wiki.rs delete_page: `admit_mutation` + `require_participation` + `require_bypass_rank(...)`. require_bypass_rank returns Ok early unless `reached_only_by_staff_bypass`. delete_wiki_page_checked (adapter/wiki_checks.rs) checks only `page.updated_at_micros != expected_updated_at_micros`.",
+    "options": [
+     "The page's author, or a moderator or above",
+     "Anyone in the channel, as today"
+    ],
+    "question": "In a channel wiki, who should be able to delete a page?",
+    "settled_or_moot_by": "",
+    "source_id": "wiki-gallery#1",
+    "status": "open",
+    "today": "Anyone taking part in the channel, including a guest who joined it, can delete any page. There is no undo, and pages must be recreated by hand from their history.",
+    "topic": "content-and-uploads",
+    "why": "This matches how gallery and forum deletion already work, and one person cannot wipe the whole wiki. Editing stays open to everyone in the channel."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "core/crates/wabi-server/src/api/conversation_notes.rs require_conversation_write: `let channel = crate::channel_access::require_participation(state, user_id, channel_id).await?; if !crate::channel_access::is_conversation(channel.channel_kind) { ... }` and no is_bot branch.",
+    "options": [
+     "No, bots only send messages there",
+     "Yes, as today"
+    ],
+    "question": "When people add a bot to their DM or group, may the bot add shared notes, whiteboard drawings and album items there on its own?",
+    "settled_or_moot_by": "",
+    "source_id": "bot-reach#4",
+    "status": "open",
+    "today": "A bot added to a DM or group can post shared notes, whiteboards and album items at any time without being mentioned. These posts are not written to the bot activity log.",
+    "topic": "bots",
+    "why": "Private conversations stay in the members' hands, and bot messages already go through the trigger rules and the activity log."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "core/crates/wabi-server/src/api/lore.rs approve_review_branch / merge_branch / reject_review_branch: `if !can_lore(&state, auth.user_id, crate::lore_roles::CAP_APPROVE).await {`; can_lore open default: `capability != crate::lore_roles::CAP_ADMIN && ALL_CAPABILITIES.contains(&capability)`, with no is_bot check.",
+    "options": [
+     "No, only people approve reviews",
+     "Yes, as today"
+    ],
+    "question": "In a Lore project, may a bot approve or merge uploads that are waiting for review, including its own?",
+    "settled_or_moot_by": "",
+    "source_id": "bot-reach#9",
+    "status": "open",
+    "today": "Under the default open Lore setting, a bot with access can approve, reject or merge review uploads, its own included. No person has to look at them.",
+    "topic": "lore-and-projects",
+    "why": "Lore promote already refuses bots, so this keeps a person in charge of what reaches the main line."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "core/crates/wabi-server/src/api/media.rs list_rooms: `if auth.is_guest || auth.is_bot || !state.is_admin(auth.user_id).await { return Err(...) } Ok(Json(state.media_registry.list_rooms().await))`; close_room: `if !state.is_owner(auth.user_id).await { return Err(MediaApiError::Forbidden); }` with no channel-kind or membership check.",
+    "options": [
+     "No, hide private calls and let only their members end them",
+     "Show them to the owner only, who can end them",
+     "Keep as today"
+    ],
+    "question": "Should staff who are not in a private group call be able to see that the call is happening, and should the owner be able to end it?",
+    "settled_or_moot_by": "",
+    "source_id": "dm-privacy#4",
+    "status": "open",
+    "today": "Every admin can see all live media calls, private group calls included, without being in the group. The owner can end any of those calls.",
+    "topic": "owner-reach-into-private-chats",
+    "why": "It follows the owner's principle that server rank gives no new power inside a DM or group."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "core/crates/wabi-server/src/api/bots.rs handle_list_channel_access: `require_owner(&state, &auth).await?;` ... `.list_channels(Some(query.bot_user_id))` ... `\"channelId\": channel.channel_id, \"name\": channel.name, \"kind\": channel.channel_kind`, with no conversation filter.",
+    "options": [
+     "Show only how many private chats it is in",
+     "Keep showing their names"
+    ],
+    "question": "When members add your bot to a private DM or group, should your bot settings page show that conversation's name?",
+    "settled_or_moot_by": "",
+    "source_id": "dm-privacy#6",
+    "status": "open",
+    "today": "The owner's bot settings list every channel the bot is in, private DMs and groups included, by name.",
+    "topic": "owner-reach-into-private-chats",
+    "why": "Private conversations stay private from server rank. The owner still sees that the bot is in use."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "core/crates/wabi-server/src/api/whiteboard_policy.rs can_draw: `if state.is_owner(user_id).await { return true; }` and a rank ladder by is_admin/Moderator. require_write: `if !state.is_owner(user_id).await && effective_policy(&current)? != policy { ... \"Only the server owner can change board permissions\" }`. Neither has a DM or group branch.",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "Rank rule 6: \"Server rank gives no new power inside a DM or group.\" The server owner should get no special power over a private conversation's whiteboard, so its participants are treated equally there. The code does not do this yet and needs a fix.",
+    "source_id": "dm-privacy#8",
+    "status": "settled",
+    "today": "",
+    "topic": "dms-and-groups",
+    "why": ""
+   },
+   {
+    "cost": "stored-data-change",
+    "evidence": "core/crates/wabi-server/src/api/admin.rs reset_user_password: `if !state.is_owner(actor_id).await && !state.outranks(actor_id, req.target_user_id).await { ... }` then `state.replace_password(actor, req.target_user_id, proof, password_hash, true).await` and `Json(json!({ \"success\": true }))`. No notice or audit entry is written.",
+    "options": [
+     "Yes, tell the member and keep a record",
+     "No, keep as today",
+     "Let only the owner reset members' passwords"
+    ],
+    "question": "When an admin resets a member's password, should the member be told that staff did it, with a record kept?",
+    "settled_or_moot_by": "",
+    "source_id": "dm-privacy#9",
+    "status": "open",
+    "today": "Any admin can reset an ordinary member's password after re-entering their own, then sign in as that member and read their DMs. The member is only signed out and is never told why.",
+    "topic": "accounts-and-sign-in",
+    "why": "It keeps the admin reset you approved and makes any misuse visible to the member it affects."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "core/crates/wabi-server/src/api/forum.rs vote_post: `admit_mutation(&state, &auth)` + `require_participation(&state, auth.user_id, &channel_id)` + `live_post(...)` then `vote_forum_post(...)`, with no auth.is_guest check.",
+    "options": [
+     "Yes, block guest votes too",
+     "No, let guests vote"
+    ],
+    "question": "You blocked guests from adding emoji reactions. Should guests also be blocked from voting forum posts up or down?",
+    "settled_or_moot_by": "",
+    "source_id": "guest-reach#3",
+    "status": "open",
+    "today": "A guest who joins a forum can vote any post up or down.",
+    "topic": "guests",
+    "why": "Votes are the forum's version of reactions, so this matches your earlier decision and stops visitors from pushing rankings."
+   }
+  ],
+  "counted": "14 raw items in source; 14 candidates returned"
+ },
+ "gather:notes-c": {
+  "candidates": [
+   {
+    "cost": "small-code-change",
+    "evidence": "socketio/presence.rs on_update_profile only checks `if db_user_id <= 0 { fail(\"authentication required\"); return; }`; api/user.rs update_settings inserts `data.insert(\"profilePicture\".into(), value.into());` with only a bot rename check; save_profile_media has no guest check.",
+    "options": [
+     "No, guests keep the default picture",
+     "Yes, guests may link a picture like members"
+    ],
+    "question": "Guests can't upload a profile picture, but can still set one, or a banner, by pasting a web link. Should guests be allowed a custom picture or banner at all?",
+    "settled_or_moot_by": "",
+    "source_id": "guest-reach#4",
+    "status": "open",
+    "today": "A guest can set any web image as their profile picture, banner or overlay through the settings or the live profile update, and every member's app loads it; only uploading a picture is refused to guests.",
+    "topic": "guests",
+    "why": "It matches the existing no-upload rule for guests and stops anonymous visitors showing outside images to everyone (which also tells the image's host who is looking)."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "api/project_runs.rs create: after `admission(&state, &auth, &channel).await?;` the only actor check is `if auth.is_bot { return Err(AppError::Forbidden(\"Only a human can request assistant work\".into())); }`; no is_guest check in the file.",
+    "options": [
+     "No, registered members only",
+     "Yes, guests may use the assistant"
+    ],
+    "question": "Should guests (visitors who never registered) be able to start, pause, cancel or take over work by a project's assistant bot?",
+    "settled_or_moot_by": "",
+    "source_id": "guest-reach#5",
+    "status": "open",
+    "today": "A guest who joins a project channel can ask the assistant bot to do work (using your paid model provider) and can pause, cancel or take over members' runs; only bots are refused.",
+    "topic": "guests",
+    "why": "Assistant work costs you money and can edit project content, and other members-only tools already refuse guests."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "api/auth.rs: the policy is read only in handle_register and handle_guest (`let auth_policy = load_auth_policy(&state)?; if crate::api::server_center::raid_mode_active(...)` near `\"Guest joins are temporarily paused while raid mode is active\"`); handle_refresh never calls load_auth_policy or raid_mode_active.",
+    "options": [
+     "Sign them out within about 15 minutes",
+     "Let them stay until they leave"
+    ],
+    "question": "When you switch guest access off (or invite-only, closed, or raid mode), should guests already inside be signed out, or may they stay?",
+    "settled_or_moot_by": "",
+    "source_id": "guest-reach#6",
+    "status": "open",
+    "today": "Turning guest access off only stops new guests joining; guests already in keep refreshing their sign-in and keep all guest powers indefinitely.",
+    "topic": "guests",
+    "why": "Off should mean off, and during a raid it is your only quick way to clear out guests short of banning each one."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "api/project_runs.rs control: `admission(&state, &auth, &channel).await?; if auth.is_bot { return Err(AppError::Forbidden(\"Worker controls belong to humans\".into())); }` then only a staff-bypass rank check; no is_guest check.",
+    "options": [
+     "No, registered members only",
+     "Yes, guests may use the assistant"
+    ],
+    "question": "Should guests (visitors who never registered) be able to start, pause, cancel or take over work by a project's assistant bot?",
+    "settled_or_moot_by": "",
+    "source_id": "guest-reach#7",
+    "status": "open",
+    "today": "A guest who joins a project channel can pause, cancel, take over or restart any member's assistant run; the run controls refuse only bots.",
+    "topic": "guests",
+    "why": "An anonymous visitor should not be able to stop or hijack a member's paid assistant work; one guest rule should cover starting and controlling runs."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "ChannelKind::Announcement appears only in kind-to-name maps (api/channels.rs `Announcement => \"announcement\"`, api/following.rs, adapter/mod.rs); no message send path branches on it.",
+    "options": [
+     "Only moderators and above post",
+     "Anyone who joins may post"
+    ],
+    "question": "Should ordinary members be able to post in Announcement channels, or should only moderators and above post there?",
+    "settled_or_moot_by": "",
+    "source_id": "policy-bypass#4",
+    "status": "open",
+    "today": "An Announcement channel is only a label: any member (or guest) who joins it can post there like any other channel.",
+    "topic": "admins-and-moderators",
+    "why": "Announcements are normally staff-only, and strict-by-default fits your rules; an open discussion channel already exists for everyone else."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "socketio/voice_channels.rs on_voice_channel_join: `state.app.wdb.is_user_muted(&channel_id, user_id_num as u64)` and `is_user_deafened(&channel_id, ...)` read the destination channel only; no parent lookup.",
+    "options": [
+     "Yes, it carries into breakouts",
+     "No, each breakout is separate"
+    ],
+    "question": "When someone is muted, deafened or timed out in a voice room, should that also apply in the room's breakout rooms?",
+    "settled_or_moot_by": "",
+    "source_id": "policy-bypass#5",
+    "status": "open",
+    "today": "A ban on a voice room carries into its breakout rooms, but a mute, deafen or timeout does not, so the person can speak and post freely in any breakout.",
+    "topic": "voice-and-calls",
+    "why": "Bans already carry over, and a moderator silencing a disruptive member during a breakout session expects it to work."
+   },
+   {
+    "cost": "stored-data-change",
+    "evidence": "socketio/dm_moderation.rs on_delete_dm calls `state.app.wdb.delete_channel(&channel_id, my_user_id as u64)` and `crate::api::conversation_notes::remove_channel_notes(...)` but no message clear or retention cleanup.",
+    "options": [
+     "Erase for both, permanently",
+     "Hide only; history returns on reopen"
+    ],
+    "question": "When someone deletes a direct-message conversation, should its messages be erased for both people, or come back if either reopens a DM with the other?",
+    "settled_or_moot_by": "",
+    "source_id": "policy-bypass#7",
+    "status": "open",
+    "today": "Deleting a DM removes the conversation and its shared notes but keeps the messages; reopening a DM with the same person brings the old history back, even messages past their expiry time.",
+    "topic": "dms-and-groups",
+    "why": "People expect delete to delete, and expired messages should never come back."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "socketio/voice_media_policy.rs voice_media_publish_allowed: `VoiceMediaSource::Microphone => !participant.is_muted, VoiceMediaSource::Camera | VoiceMediaSource::ScreenAudio | VoiceMediaSource::ScreenVideo => true,`; api/media.rs: `let can_publish = !server_muted && !timed_out && !voice_admission.listening_only;`",
+    "options": [
+     "Block everything they send",
+     "Block voice and screen sound; picture allowed",
+     "Block only the microphone"
+    ],
+    "question": "When someone is server-muted in a voice room, should they still be able to share their screen (with its sound) and camera?",
+    "settled_or_moot_by": "",
+    "source_id": "rest-socket-parity#9",
+    "status": "open",
+    "today": "It depends on how the call is carried: the built-in relay blocks only their microphone, so screen sound and camera still go through, while LiveKit blocks everything.",
+    "topic": "voice-and-calls",
+    "why": "One simple rule for both kinds of call, matching what LiveKit already does, and a muted person cannot keep talking through a shared window."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "socketio/voice_channels.rs: `async fn voice_timed_out(state, channel_id, user_id) { ... blacklist.is_channel_timed_out(channel_id, user_id) }` checks only the destination; blacklist.rs is_channel_timed_out is `self.active_restriction(\"channel_timeout\", channel_id, user_id)` with no parent lookup.",
+    "options": [
+     "Yes, it carries into breakouts",
+     "No, each breakout is separate"
+    ],
+    "question": "When someone is muted, deafened or timed out in a voice room, should that also apply in the room's breakout rooms?",
+    "settled_or_moot_by": "",
+    "source_id": "revocation-lifecycle#8",
+    "status": "open",
+    "today": "A timeout on a voice room stops speaking there but not in its breakout rooms, where the person can join and speak freely; a ban does carry over.",
+    "topic": "voice-and-calls",
+    "why": "Bans already carry over, and a moderator silencing a disruptive member during a breakout session expects it to work."
+   },
+   {
+    "cost": "n/a",
+    "evidence": "group_members_messages.rs on_edit_message: `if !owns_message { ... Some(author) => state.app.outranks(my_user_id, author).await`",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "socketio/group_members_messages.rs on_edit_message (commit 4407951): \"// A staff edit reaches only an author the editor strictly outranks.\" then `if !owns_message { ... Some(author) => state.app.outranks(my_user_id, author).await, ...`; also settled by the owner's 2026-12-09 answer that admins never edit each other's content.",
+    "source_id": "role-ladder#2",
+    "status": "moot",
+    "today": "",
+    "topic": "admins-and-moderators",
+    "why": ""
+   },
+   {
+    "cost": "n/a",
+    "evidence": "voice_moderation.rs on_voice_unmute rank check and `record.muted_by_user_id != my_user_id as u64` self-lift refusal",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "socketio/voice_moderation.rs on_voice_unmute: `if target_user_id != my_user_id && !state.app.outranks(my_user_id, target_user_id).await { ... \"You can only unmute members of lower rank\" }` and for self-lift `\"A mute someone else placed on you is lifted by a higher rank\"`; matches rank rule 3 (\"A muted admin cannot lift a mute the owner placed, and neither can another admin.\")",
+    "source_id": "role-ladder#4",
+    "status": "moot",
+    "today": "",
+    "topic": "admins-and-moderators",
+    "why": ""
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "socketio/wiring_handlers.rs handle_assign_role checks `if identity.is_guest || !state.app.is_admin(caller_id).await` and rank, with no step-up token check.",
+    "options": [
+     "Yes, ask for the password again",
+     "No, the signed-in session is enough"
+    ],
+    "question": "Should making someone an admin, or creating a bot key or giving a bot channel access, ask for your password again, like signing everyone out already does?",
+    "settled_or_moot_by": "",
+    "source_id": "role-ladder#6",
+    "status": "open",
+    "today": "Only you can make an admin now, but doing it from the live app needs just your signed-in session, so someone who stole that session could create a lasting admin.",
+    "topic": "accounts-and-sign-in",
+    "why": "These leave behind lasting power that survives signing everyone out, so a stolen session alone should not be able to create it."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "api/bots.rs: `async fn require_owner(...) { if auth.is_bot || !state.is_owner(auth.user_id).await { return Err(... \"Only the server owner can manage bots\" ...) } Ok(()) }` with no step-up token.",
+    "options": [
+     "Yes, ask for the password again",
+     "No, the signed-in session is enough"
+    ],
+    "question": "Should making someone an admin, or creating a bot key or giving a bot channel access, ask for your password again, like signing everyone out already does?",
+    "settled_or_moot_by": "",
+    "source_id": "role-ladder#8",
+    "status": "open",
+    "today": "Creating or re-keying a bot and granting it channels needs only your signed-in session, and a bot key keeps working after you sign everyone out or change your password.",
+    "topic": "bots",
+    "why": "A stolen session should not be able to leave behind a bot key that outlives your clean-up."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "api/public.rs get_auth_policy default: `serde_json::json!({ \"mode\": \"open\", \"allowGuest\": true, \"allowRegister\": true, ... })`; api/admin.rs default `allow_guest: true`.",
+    "options": [
+     "Off until you switch it on",
+     "On, with a clear setup warning"
+    ],
+    "question": "Unless you change it, anyone on the internet can join as a guest and read your member list and ordinary channels. Should guest access start switched off?",
+    "settled_or_moot_by": "",
+    "source_id": "unauthenticated#6",
+    "status": "open",
+    "today": "With no saved sign-in setting, guest access is on, so any visitor can get a guest login, see the member list, join ordinary channels and read them.",
+    "topic": "guests",
+    "why": "A new community expects its channels to be members-only; you can turn guests on knowingly (note: servers that never saved this setting would also switch to off)."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "api/public.rs get_frontend_metadata: `for (key, value) in src { dst.insert(key.clone(), value.clone()); }` copies every stored key into the anonymous response.",
+    "options": [
+     "Keep public, label it 'visible to anyone'",
+     "Members only"
+    ],
+    "question": "The Reference Desk's welcome text, help text, posters and starting room can be read by anyone before signing in. Is that fine?",
+    "settled_or_moot_by": "",
+    "source_id": "unauthenticated#7",
+    "status": "open",
+    "today": "Everything saved for the Reference Desk is sent to anyone who asks, signed in or not, along with the server's branding.",
+    "topic": "invites-and-public-pages",
+    "why": "The desk is the front page people see on arrival and you write its text yourself, so a clear label is enough and nothing breaks."
+   }
+  ],
+  "counted": "15 raw items in source; 15 candidates returned (11 open, 4 merging into shared wording across pairs; 2 moot; 0 settled; 0 not-a-question)"
+ },
+ "gather:planner-questions": {
+  "candidates": [
+   {
+    "cost": "stored-data-change",
+    "evidence": "socketio/messages.rs on_message: `if !e2ee && !state.app.is_owner(user_id_num).await {` then apply_safety_rules Timeout: `blacklist.restrict_channel(channel_id, user_id_num, &reason, Some(expires_at))`; api/server_center.rs put_safety: `if let Err(resp) = crate::api::admin::admin_auth(&headers, &state).await { return resp; }` (no record of who saved a rule, so it needs a new field in the settings file)",
+    "options": [
+     "Only people below the filter's writer; others just get the message blocked",
+     "Only you may write filters that time out or ban",
+     "Leave it: filters hit everyone but you"
+    ],
+    "question": "Should an admin's automatic word filter be able to time out or ban another admin, or only people ranked below the admin who wrote it?",
+    "settled_or_moot_by": "",
+    "source_id": "rank:channel-moderation#6, rank:server-wide#15, role-plumbing#13",
+    "status": "open",
+    "today": "Any admin can save filter rules, and a matching rule times out or bans whoever posted, other admins included; only you are exempt.",
+    "topic": "safety-and-reports",
+    "why": "It follows your rule that nobody is punished by an equal, and the bad message is still stopped."
+   },
+   {
+    "cost": "nothing-to-build",
+    "evidence": "channel_access.rs require_rules_for_mutation: `if is_conversation(kind) || state.is_owner(user_id).await { return Ok(()); }` then `\"Read and acknowledge this server's current rules before posting\"`",
+    "options": [
+     "Yes, everyone but you clicks accept",
+     "Only you may require everyone to accept again"
+    ],
+    "question": "When an admin changes the community rules and requires everyone to accept them again, should other admins also be blocked from posting until they click accept?",
+    "settled_or_moot_by": "",
+    "source_id": "rank:channel-moderation#8",
+    "status": "open",
+    "today": "Everyone except you, admins included, cannot post in community rooms until they accept the new rules.",
+    "topic": "admins-and-moderators",
+    "why": "Accepting the rules is a one-click duty every member shares, not an order aimed at a person."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "api/channels.rs delete_channel: `if !state.is_admin(auth.user_id).await { return Err(AppError::Unauthorized(\"only admins can delete channels\".into()));` versus socketio/messages.rs on_clear_channel_messages: `if !state.app.is_owner(user_id).await { ... \"Only the server owner can clear a channel's history\"`",
+    "options": [
+     "Only you, same as clearing history",
+     "Admins may, if nobody of equal or higher rank created it or posted in it",
+     "Leave it: any admin may"
+    ],
+    "question": "Should any admin be able to delete a whole community channel, including your posts and other admins' posts, or should that be yours alone, like clearing its history?",
+    "settled_or_moot_by": "",
+    "source_id": "rank:critic-missing#1",
+    "status": "open",
+    "today": "Any admin can delete any community channel with all its messages, while clearing a channel's history is already yours alone.",
+    "topic": "admins-and-moderators",
+    "why": "Deleting a channel wipes everyone's posts at once, which your rule keeps for the owner, and it is the simplest to explain."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "api/admin.rs revoke_upload: the checks sit inside `if !state.is_owner(caller).await {` including `\"Files in private conversations are not revoked by server rank\"`; the owner skips them and reaches `revoke_canonical`",
+    "options": [
+     "Yes, after a confirm that names the chat, and logged",
+     "No, never inside private chats"
+    ],
+    "question": "Should you, as owner, be able to permanently remove a file someone shared inside a private chat you are not part of?",
+    "settled_or_moot_by": "",
+    "source_id": "rank:content#15, rank:server-wide#24, role-plumbing#24 (owner part)",
+    "status": "open",
+    "today": "You can remove any file, including ones inside private chats; admins are already refused there.",
+    "topic": "owner-reach-into-private-chats",
+    "why": "As the host you may have to take down an illegal file, and a confirm plus a log keeps it deliberate and visible."
+   },
+   {
+    "cost": "nothing-to-build",
+    "evidence": "socketio/voice_channels.rs join: `if !already_present && unique_count >= limit as usize { ... \"code\": \"voice_full\"` with no owner exception",
+    "options": [
+     "The limit applies to you too; you can raise it yourself",
+     "Always let you in over the limit"
+    ],
+    "question": "When a voice room is full, should you still be let in, or does the room's limit apply to you too?",
+    "settled_or_moot_by": "",
+    "source_id": "rank:rank:voice#11 (userLimit)",
+    "status": "open",
+    "today": "A full room turns everyone away, you included; you and admins can change the limit.",
+    "topic": "voice-and-calls",
+    "why": "You can already raise the limit whenever you need to, so no special case is needed."
+   },
+   {
+    "cost": "nothing-to-build",
+    "evidence": "api/lore.rs lore_rank_refuses: `target != actor && state.staff_rank(target).await.unwrap_or(3) > 0 && !state.outranks(actor, target).await` (\"Member-rank targets keep the plain capability gate\")",
+    "options": [
+     "Yes, you gave them that Lore role on purpose",
+     "No, only staff may act on other members' Lore projects"
+    ],
+    "question": "A plain member you gave Lore manager rights can delete other plain members' Lore projects and access. Should they keep that power?",
+    "settled_or_moot_by": "",
+    "source_id": "rank:rank:server-wide#16, role-plumbing#27 (member-rank lore.admin)",
+    "status": "open",
+    "today": "Lore managers can act on any plain member's Lore projects and access; staff are already protected from them.",
+    "topic": "lore-and-projects",
+    "why": "Lore manager rights are a role you hand out deliberately, and Lore teams rely on managing each other's projects."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "api/bots.rs handle_create / handle_rotate / handle_disable: each only calls `require_owner(&state, &auth).await?;` (`if auth.is_bot || !state.is_owner(auth.user_id).await`), no password re-check",
+    "options": [
+     "Yes, ask for my password again",
+     "No, keep it as is"
+    ],
+    "question": "When you create, renew or turn off a bot, should Wabi ask for your password again first?",
+    "settled_or_moot_by": "",
+    "source_id": "rank:rank:accounts#17, rank:server-wide#30",
+    "status": "open",
+    "today": "Only you can manage bots, but Wabi does not ask for your password again.",
+    "topic": "bots",
+    "why": "It costs one password prompt and stops someone with a stolen login from making or renewing bots."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "api/lore.rs unlock_file: `if !can_lore(&state, auth.user_id, crate::lore_roles::CAP_LOCK).await { ... }` then `lore.unlock_file(channel_id, &path).await?;` with no holder check",
+    "options": [
+     "Only the holder or someone ranked above them",
+     "Anyone with lock rights"
+    ],
+    "question": "Should anyone with Lore lock rights be able to break a file lock someone else holds, or only the holder and people ranked above them?",
+    "settled_or_moot_by": "",
+    "source_id": "rank:content#17, rank:server-wide#18",
+    "status": "open",
+    "today": "Anyone with Lore lock rights can break anyone's lock, and Wabi does not check who held it.",
+    "topic": "lore-and-projects",
+    "why": "It follows your rank rule: you should not be able to undo a higher rank's work claim."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "api/server_center.rs list_reports: `if let Err(resp) = staff_auth(&headers, &state).await { return resp; }` then `let mut reports = guard.data.reports.clone();` returned whole",
+    "options": [
+     "Only rooms they can open, no private-chat quotes",
+     "Every report, as today"
+    ],
+    "question": "Should moderators see every report, or only reports from rooms they can open, with quotes from private chats kept to you and admins?",
+    "settled_or_moot_by": "",
+    "source_id": "rank:channel-moderation#4",
+    "status": "open",
+    "today": "Every moderator sees every report, including who reported, quoted private-chat messages and reports from admin-only rooms.",
+    "topic": "safety-and-reports",
+    "why": "It keeps private-chat text and restricted rooms away from people who otherwise could not see them."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "socketio/messages.rs apply_safety_rules is called with `is_private_conversation` but still runs `blacklist.restrict_channel(channel_id, user_id_num, &reason, Some(expires_at))` / `restrict_channel(..., None)` when server_center.rs evaluate_safety_rules lets it through: `if private_conversation && !data.privacy.private_content_automation { return Ok(None); }`",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "Rank rule 6: \"Server rank gives no new power inside a DM or group.\" An admin-set filter rule timing out or banning a participant inside their own conversation is server staff power inside a DM or group, so inside conversations a Timeout or Ban match should only block or flag the message. Whether automation may read private messages at all stays under the open question of what admins may see of private conversations.",
+    "source_id": "rank:channel-moderation#7",
+    "status": "settled",
+    "today": "",
+    "topic": "safety-and-reports",
+    "why": ""
+   },
+   {
+    "cost": "nothing-to-build",
+    "evidence": "api/lore.rs can_lore: `Some(r) if r == \"owner\" || r == \"admin\" => ALL_CAPABILITIES.contains(&capability),` and only role-less accounts fall to `default_fallback()`",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "Rank rule 5: \"An action that reaches everyone at once ... and would hit accounts of equal or higher rank is for the owner only\", and rule 6: \"Unchanged: ... ordinary member features\". The default Lore access never reaches you or admins (they always hold every Lore capability), so it stays an admin setting.",
+    "source_id": "rank:rank:server-wide#20",
+    "status": "settled",
+    "today": "",
+    "topic": "lore-and-projects",
+    "why": ""
+   },
+   {
+    "cost": "nothing-to-build",
+    "evidence": "api/standby.rs export_snapshot: after `require_admin` it returns `StatusCode::NOT_IMPLEMENTED` with `\"standby snapshot export is not ready for WabiDB\"`",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "Hosting powers (owner, 2026-12-09): \"Issuing helper-node credentials and similar set-up work stays with the owner and admins, so a group can share it. No change.\" The snapshot-export half is moot: the export route exports nothing.",
+    "source_id": "rank:rank:server-wide#29, role-plumbing#31 (nodes, standby, mesh)",
+    "status": "settled",
+    "today": "",
+    "topic": "hosting-nodes-and-backups",
+    "why": ""
+   },
+   {
+    "cost": "nothing-to-build",
+    "evidence": "Helper job routes are admin-gated infrastructure (round5-plan rank question 12); no change requested.",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "Hosting powers (owner, 2026-12-09): \"Issuing helper-node credentials and similar set-up work stays with the owner and admins, so a group can share it. No change.\" Helper jobs and compression metrics are that kind of infrastructure work with no person attached.",
+    "source_id": "rank:rank:server-wide#31",
+    "status": "settled",
+    "today": "",
+    "topic": "hosting-nodes-and-backups",
+    "why": ""
+   },
+   {
+    "cost": "n/a",
+    "evidence": "api/standby.rs export_snapshot: `Ok((StatusCode::NOT_IMPLEMENTED, Json(json!({ \"error\": \"standby snapshot export is not ready for WabiDB\", ...` ; manual_import_stub and manual_promote_stub likewise NOT_IMPLEMENTED",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "api/standby.rs export_snapshot returns NOT_IMPLEMENTED and copies no data: `\"error\": \"standby snapshot export is not ready for WabiDB\"`. Status and config reads are hosting set-up, which the owner left with owner and admins (\"Hosting powers ... No change.\").",
+    "source_id": "rank:rank:server-wide#32",
+    "status": "moot",
+    "today": "",
+    "topic": "hosting-nodes-and-backups",
+    "why": ""
+   },
+   {
+    "cost": "n/a",
+    "evidence": "Operator routes are loopback-only with the operator secret (commit d99f319 \"Operator routes refuse a loopback request that came through the Tailcat pipe\").",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "The console reset needs the operator secret on the machine itself; whoever controls the machine controls all its data anyway, so nothing on the server changes and no in-app account gains power. The owner's hosting ideas (move or stop hosting) are recorded and not to be asked again; the related loopback-behind-proxy gap (operator#1) is already listed for the owner separately.",
+    "source_id": "rank:rank:server-wide#33",
+    "status": "not-a-question",
+    "today": "",
+    "topic": "hosting-nodes-and-backups",
+    "why": ""
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "api/lore.rs update_repo checks only `if !can_lore(&state, auth.user_id, crate::lore_roles::CAP_ADMIN).await` then `lore.set_auto_branch_on_upload(channel_id, enabled)`; re-link/delete paths call `lore_rank_refuses(&state, auth.user_id, created_by)`",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "Rank rule 2: \"A staff power used on another account, or on something that account wrote or owns, works only when the actor strictly outranks that account.\" Re-link already follows it (fbc0cda); changing a staff-created repo's settings should get the same check.",
+    "source_id": "rank:role-plumbing#31 (Lore repo settings and orphan re-link)",
+    "status": "settled",
+    "today": "",
+    "topic": "lore-and-projects",
+    "why": ""
+   },
+   {
+    "cost": "nothing-to-build",
+    "evidence": "Decision text in docs/plans/2026-12-08-authorization-adjudication.md, Rank rule section, 'Undoing'.",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "Undoing (owner, 2026-12-09): \"A lower rank may lift a restriction a higher rank placed on an account below both of them ... There is no comparison with whoever placed it; the actor only has to outrank the restricted account. A server that wants more can add approvals later (an idea, not built)\"; exception: \"a restriction the owner placed on an admin ... is lifted only by the owner\".",
+    "source_id": "rank:undecided 'undo' rule (cross-cutting)",
+    "status": "settled",
+    "today": "",
+    "topic": "admins-and-moderators",
+    "why": ""
+   },
+   {
+    "cost": "nothing-to-build",
+    "evidence": "docs/plans/2026-12-08-authorization-adjudication.md, Rank rule section, last paragraph.",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "\"Ideas the owner raised, recorded and not built: an optional mode, off by default, in which admins can vote to replace an owner\" — recorded, not to be asked again.",
+    "source_id": "rank:admin mulligan mode (from the owner's message)",
+    "status": "settled",
+    "today": "",
+    "topic": "admins-and-moderators",
+    "why": ""
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "channel_access.rs require_participation checks only `if blacklist.is_channel_timed_out(channel_id, user_id).await.is_some()`; the mute check is a separate helper documented as \"Chat-like writes (forum threads and posts) also stop under a channel mute\"",
+    "options": [
+     "Yes, same as a timeout",
+     "No, a mute only stops chat-style posts"
+    ],
+    "question": "Should a channel mute stop every kind of posting in that channel (files, whiteboards, wiki pages, gallery, votes), the same as a timeout does?",
+    "settled_or_moot_by": "",
+    "source_id": "holes:policy-bypass#2 (breadth of a voice mute)",
+    "status": "open",
+    "today": "A mute stops chat messages, forum posts, reactions and Lore announcements, but a muted member can still upload, draw on whiteboards and edit wiki pages there.",
+    "topic": "admins-and-moderators",
+    "why": "A muted person should not be able to keep posting through a side door; strict by default."
+   },
+   {
+    "cost": "nothing-to-build",
+    "evidence": "socketio/game_ops.rs on_game_resign: `let Some(ident) = require_socket_channel(&socket, &state, &channel_id, \"game:error\").await else { return; };` then `sess.reason = \"resign\".into();` with no timeout check (commit 659a456 covers create, claim, move, pass)",
+    "options": [
+     "Yes, giving up harms no one",
+     "No, block it too"
+    ],
+    "question": "While someone is timed out in a room, may they still give up (resign) a game they are playing there?",
+    "settled_or_moot_by": "",
+    "source_id": "holes:sio-game#2 (game:resign)",
+    "status": "open",
+    "today": "Yes: resigning only checks room access, while starting, joining, moving and passing are refused during a timeout.",
+    "topic": "other",
+    "why": "Resigning only ends the player's own game and lets the opponent win; it posts nothing."
+   },
+   {
+    "cost": "n/a",
+    "evidence": "commit b5639fb \"A member timed out in a Lore channel cannot write to its repo or promote into it\"",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "A ban or timeout is already meant to stop Lore writes (commit b5639fb); re-checking right before the commit only closes a timing gap in that existing rule. Nothing anyone may do or see changes and no stored data changes, so it is an engineering fix.",
+    "source_id": "holes:gap-guard-to-commit-atomicity#2 (Lore repo writes in flight)",
+    "status": "not-a-question",
+    "today": "",
+    "topic": "lore-and-projects",
+    "why": ""
+   },
+   {
+    "cost": "n/a",
+    "evidence": "Experimental replication (AGENTS.md: \"WabiDB network replication/warm standby is experimental, not production HA\").",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "Keeping checkpoint publishing off after a failure is a safety default of the experimental replication engine; whether specific failures are safe to retry is a journal-correctness review, not a choice about what people can do or see.",
+    "source_id": "holes:gap-consensus-recovery-transport#1 (publication closes for good)",
+    "status": "not-a-question",
+    "today": "",
+    "topic": "hosting-nodes-and-backups",
+    "why": ""
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "commits 4ae8e4e and 00ecb9d add exact-clash and invisible-character checks; no Unicode folding exists in wabi-server (no nfkc/confusable code). Renaming an existing handle would also need a stored-record change.",
+    "options": [
+     "Yes, refuse look-alikes and show you existing clashes to rename",
+     "No, refuse exact copies only"
+    ],
+    "question": "Should Wabi refuse a new name that only looks like an existing one, such as the same letters written in another alphabet?",
+    "settled_or_moot_by": "",
+    "source_id": "holes:gap-name-canonicalisation#2 (look-alike names) and #1 (existing accounts)",
+    "status": "open",
+    "today": "Exact copies and invisible characters are refused, but look-alike letters from other alphabets get through, and existing clashing accounts stay as they are.",
+    "topic": "accounts-and-sign-in",
+    "why": "It stops someone posing as you or an admin with a name that looks identical."
+   },
+   {
+    "cost": "n/a",
+    "evidence": "bot_delivery.rs MessageCreatedPayload { channel_id, message_id, content, author: String, timestamp } sent from `tokio::spawn` in spawn_message_created_delivery (not persisted)",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "Adding the author's id and bot flag to outgoing webhook payloads is an additive format improvement for integrations. Deliveries are built and sent in memory, not stored, and nobody's permissions change.",
+    "source_id": "holes:gap-name-canonicalisation#3 (webhook author)",
+    "status": "not-a-question",
+    "today": "",
+    "topic": "bots",
+    "why": ""
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "instance_archive/mod.rs lists `\"jwt_secret\"` as required persisted state copied and restored as-is",
+    "options": [
+     "Yes, sign everyone out after a restore",
+     "No, keep logins as they were in the backup"
+    ],
+    "question": "After restoring an older backup, should everyone be signed out, so bans and sign-outs made since that backup stay in effect?",
+    "settled_or_moot_by": "",
+    "source_id": "holes:gap-archive-export-restore-content#1 and #2 (restore trust)",
+    "status": "open",
+    "today": "A restore brings back the old login key unchanged, so logins revoked after the backup was taken work again.",
+    "topic": "hosting-nodes-and-backups",
+    "why": "Otherwise restoring a backup quietly undoes bans and sign-outs."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "replication_transport.rs sidecar copy pushes each named sidecar (`self.client.put(endpoint)...body(bytes)`) and only skips deleting `\"jwt_secret\"`: `} else if *name != \"jwt_secret\" && remote.contains_key(*name) {`",
+    "options": [
+     "Keep it out; set it up by hand only if you ever switch to the copy",
+     "Copy it, and trust the copy exactly like the main server"
+    ],
+    "question": "Should the experimental backup copy server receive the key that lets it sign in as anyone, or be kept without it?",
+    "settled_or_moot_by": "",
+    "source_id": "holes:gap-archive-export-restore-content#4 (replica secrets)",
+    "status": "open",
+    "today": "The copy receives the login key and other secrets, stored unencrypted, so whoever holds the copy can sign in as anyone.",
+    "topic": "hosting-nodes-and-backups",
+    "why": "The safer choice; switching to the copy is not built yet, so the key gains nothing there today."
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "No rate-limit code under core/crates/wabi-server/src/socketio (grep for rate_limit/RateLimit finds nothing there)",
+    "options": [
+     "Yes, as separate work, with limits you choose",
+     "Not now"
+    ],
+    "question": "Should Wabi limit how fast one account can send live events like messages and room joins, so one person cannot flood the server?",
+    "settled_or_moot_by": "",
+    "source_id": "holes:gap-socketio-outside-rate-limit#1 and #2 (realtime flooding)",
+    "status": "open",
+    "today": "Live events have no speed limit; only ordinary web requests are limited.",
+    "topic": "other",
+    "why": "One guest login can otherwise slow the server for everyone."
+   },
+   {
+    "cost": "n/a",
+    "evidence": "round5-plan holes question 9: described as \"a refactor, not a small fix\"",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "Moving slow Lore import, archive and Office conversion work outside the server-wide lock is a performance refactor; it changes no permission, nothing anyone sees and no stored data.",
+    "source_id": "holes:gap-guard-to-commit-atomicity#1 (long work while holding the admission lock)",
+    "status": "not-a-question",
+    "today": "",
+    "topic": "other",
+    "why": ""
+   },
+   {
+    "cost": "needs-owner-hands",
+    "evidence": "src-tauri/src/tailcat_proxy.rs: the forwarder listens on `127.0.0.1:<proxy_port>` with no Host header or per-tunnel secret check",
+    "options": [
+     "Yes, lock it to the app and I will test it",
+     "Leave it as is"
+    ],
+    "question": "Should the desktop app's private-access tunnel accept connections only from the Wabi app itself? You would need to test it on your own computer.",
+    "settled_or_moot_by": "",
+    "source_id": "holes:gap-tauri-ipc-boundary#1, #2, #4 (desktop native boundary)",
+    "status": "open",
+    "today": "The desktop tunnel passes along any program on that computer, including a web page using a trick, to the private server.",
+    "topic": "other",
+    "why": "The private-access key should limit who reaches the server, and a web page should not borrow it."
+   },
+   {
+    "cost": "n/a",
+    "evidence": "socketio/wiring_handlers.rs handle_admin_unban_user: `if !state.app.outranks(caller_id, target_user_id).await {`",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "socketio/wiring_handlers.rs handle_admin_unban_user now refuses: `if !state.app.outranks(caller_id, target_user_id).await { ... \"Only the server owner can lift a ban on an administrator\"`",
+    "source_id": "tests:sio-wiring-handlers-1#4 (unban), rank rule 3",
+    "status": "moot",
+    "today": "",
+    "topic": "admins-and-moderators",
+    "why": ""
+   },
+   {
+    "cost": "n/a",
+    "evidence": "socketio/voice_moderation.rs unmute/undeafen: \"A mute someone else placed on you is lifted by a higher rank\"",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "socketio/voice_moderation.rs: `if target_user_id != my_user_id && !state.app.outranks(my_user_id, target_user_id).await {` for both unmute and undeafen (commit 9a238d8)",
+    "source_id": "tests:rank rule 3, voice undeafen/unmute",
+    "status": "moot",
+    "today": "",
+    "topic": "voice-and-calls",
+    "why": ""
+   },
+   {
+    "cost": "n/a",
+    "evidence": "socketio/wiring_handlers.rs handle_assign_role: `if !state.app.outranks(caller_id, target_user_id).await {`",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "socketio/wiring_handlers.rs handle_assign_role: \"caller must strictly outrank it, and may grant only roles below its own rank, so only the owner makes or unmakes an administrator\" followed by `if !state.app.outranks(caller_id, target_user_id).await {`",
+    "source_id": "tests:rank rule 4, assign-role",
+    "status": "moot",
+    "today": "",
+    "topic": "admins-and-moderators",
+    "why": ""
+   },
+   {
+    "cost": "n/a",
+    "evidence": "api/server_center.rs: `if !state.outranks(actor_user_id, target_user_id).await {`; also `if subject > 0 && subject != user_id && !state.outranks(user_id, subject).await {`",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "api/server_center.rs report action path now uses a strict comparison: `if !state.outranks(actor_user_id, target_user_id).await {` (commit 7c0f13a)",
+    "source_id": "tests:rank rule 2, report case actions between moderators",
+    "status": "moot",
+    "today": "",
+    "topic": "admins-and-moderators",
+    "why": ""
+   },
+   {
+    "cost": "n/a",
+    "evidence": "socketio/messages.rs on_delete_message: `Some(author) => author == user_id || state.app.outranks(user_id, author).await,`",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "socketio/messages.rs delete: `Some(author) => author == user_id || state.app.outranks(user_id, author).await,`; edits likewise rank-checked (commit 4407951, \"An admin rewrites or pins another account's message in a community channel only when it strictly outranks the author\")",
+    "source_id": "tests:rank rule 2, message delete and edit by staff",
+    "status": "moot",
+    "today": "",
+    "topic": "admins-and-moderators",
+    "why": ""
+   },
+   {
+    "cost": "n/a",
+    "evidence": "socketio/messages.rs: `\"Only the server owner can clear a channel's history\"`",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "socketio/messages.rs on_clear_channel_messages: \"Clearing reaches every author at once, the owner included, so it is the owner's alone.\" `if !state.app.is_owner(user_id).await {`",
+    "source_id": "tests:rank rule 5, clear-channel-messages",
+    "status": "moot",
+    "today": "",
+    "topic": "admins-and-moderators",
+    "why": ""
+   },
+   {
+    "cost": "n/a",
+    "evidence": "socketio/badges_ops.rs lines after the is_admin check: `if target_user_id != caller_id && !state.app.outranks(caller_id, target_user_id).await {`",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "socketio/badges_ops.rs assign and remove: `if target_user_id != caller_id && !state.app.outranks(caller_id, target_user_id).await {`",
+    "source_id": "tests:rank rule 2, badges",
+    "status": "moot",
+    "today": "",
+    "topic": "admins-and-moderators",
+    "why": ""
+   },
+   {
+    "cost": "small-code-change",
+    "evidence": "socketio/group_members_messages.rs on_toggle_pin: `if user_id <= 0 || !(is_owner || is_admin) { ... \"Only the server owner or an admin can pin messages\"` and \"Pinning inside a DM or group is unchanged.\"",
+    "options": [
+     "Every person in the chat",
+     "Nobody"
+    ],
+    "question": "Inside private chats and group chats, who should be able to pin messages?",
+    "settled_or_moot_by": "",
+    "source_id": "tests:rank rule 6, pin inside DMs and groups",
+    "status": "open",
+    "today": "Only a participant who is a server admin, or you, can pin there.",
+    "topic": "dms-and-groups",
+    "why": "Your rule says server rank gives no extra power inside private chats, and pinning is an ordinary chat feature."
+   },
+   {
+    "cost": "n/a",
+    "evidence": "api/workspace_present.rs: `|| (state.app.is_admin(auth.user_id).await && ... .outranks(auth.user_id, session.owner_user_id as i64)`",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "api/workspace_present.rs control now needs `state.app.is_admin(auth.user_id)` together with `.outranks(auth.user_id, session.owner_user_id as i64)` (commits 362bc75, 14b0865)",
+    "source_id": "tests:rank rule 2, ending another presenter's presentation",
+    "status": "moot",
+    "today": "",
+    "topic": "admins-and-moderators",
+    "why": ""
+   },
+   {
+    "cost": "n/a",
+    "evidence": "round5-plan tests question 9: upload.rs returns anyhow errors mapped to 500 for already-refused cases",
+    "options": [],
+    "question": "",
+    "settled_or_moot_by": "The refusals already hold; answering 403/404 instead of 500 only changes the error code clients see, with no change to who may do what and no stored data. Engineering cleanup.",
+    "source_id": "tests:refusal status codes (uploads)",
+    "status": "not-a-question",
+    "today": "",
+    "topic": "content-and-uploads",
+    "why": ""
+   }
+  ],
+  "counted": "39 raw items (rank 18, holes 11, tests 10); 39 candidates returned: 18 open, 8 settled, 7 moot, 6 not-a-question"
+ },
+ "merge:questions": {
+  "changes": [
+   "Added question 39 (anonymous file download by fingerprint). No reader listed it, but the plan's 'Not asked' list and the route fence's owner-pending list (GET /blobs/{hash} and /blobs/{hash}/meta) still hold it open.",
+   "leftovers/channel-moderation#7 was marked open but is the same item already closed as settled (planner rank:channel-moderation#7, rank rule 6), so it is folded as settled.",
+   "Question 36: checked in code. Creating over an existing repo needs lore.admin, but import_repo needs only commit rights, and lore_rank_refuses protects only staff-rank creators. So relinking (lore-1#3) and importing over a plain member's empty repo (y-frontend-1#1) are both still open after 533b8ca.",
+   "Question 35: the Lore backend's unlock_file takes no user, and Wabi keeps no record of who holds a lock (only the external Lore server's name, or the id in the lock response). Limiting who breaks a lock therefore probably needs a stored record, so it is marked stored-data-change.",
+   "Question 24's 'today' was checked against on_toggle_pin: is_owner || is_admin is required before the community-only rank check, so in DMs only admin or owner participants can pin."
+  ],
+  "folded": [
+   {
+    "into": "4",
+    "reason": "Same guest-and-assistant decision as guest-reach#5; one answer covers starting and controlling runs.",
+    "source": "notes-c / guest-reach#7"
+   },
+   {
+    "into": "9",
+    "reason": "Same look-alike names question.",
+    "source": "leftovers / fix5:holes-new-account-names-are-checked"
+   },
+   {
+    "into": "11",
+    "reason": "Same password-again decision; option (b) lets the owner answer bots separately.",
+    "source": "notes-c / role-ladder#8"
+   },
+   {
+    "into": "11",
+    "reason": "Password re-check for bot management is part of the same password-again question.",
+    "source": "planner-questions / rank:rank:accounts#17, rank:server-wide#30"
+   },
+   {
+    "into": "17",
+    "reason": "Same question: may filter rules time out or ban admins.",
+    "source": "leftovers / y-rank-consistency#2"
+   },
+   {
+    "into": "18",
+    "reason": "Admin-only-room reports are one half of the same report-visibility decision.",
+    "source": "notes-a / server-center-1#4"
+   },
+   {
+    "into": "18",
+    "reason": "Private-chat report text is the other half of the same report-visibility decision.",
+    "source": "leftovers / channel-moderation#4"
+   },
+   {
+    "into": "20",
+    "reason": "Same breakout carry-over question (timeout part).",
+    "source": "notes-c / revocation-lifecycle#8"
+   },
+   {
+    "into": "24",
+    "reason": "Same DM/group pinning question.",
+    "source": "leftovers / plan:narrowed:dm-group-pinning"
+   },
+   {
+    "into": "24",
+    "reason": "Same DM/group pinning question.",
+    "source": "leftovers / fix5:rank-socket-message-edit-pin"
+   },
+   {
+    "into": "28",
+    "reason": "Same owner-removes-private-files question.",
+    "source": "leftovers / fix5:rank-admin-revoke-routes"
+   },
+   {
+    "into": "29",
+    "reason": "Owner ending private calls is option (b)/(c) of the private-calls question.",
+    "source": "leftovers / plan:narrowed:owner-close-private-media-rooms"
+   },
+   {
+    "into": "29",
+    "reason": "Same owner-ends-private-calls question.",
+    "source": "leftovers / fix5:rank-media-close-room-rank"
+   },
+   {
+    "into": "32",
+    "reason": "Same album take-back question.",
+    "source": "leftovers / review:albums-incidents"
+   },
+   {
+    "into": "32",
+    "reason": "Same album take-back question.",
+    "source": "leftovers / rank-gallery-albums-incidents-rank#2"
+   },
+   {
+    "into": "35",
+    "reason": "Same Lore lock-break question; its stored-data note is in the question.",
+    "source": "notes-a / lore-3#2"
+   },
+   {
+    "into": "35",
+    "reason": "Duplicate of the Lore lock-break question.",
+    "source": "leftovers / content#17"
+   },
+   {
+    "into": "35",
+    "reason": "Duplicate of the Lore lock-break question.",
+    "source": "leftovers / rank:server-wide#18"
+   },
+   {
+    "into": "36",
+    "reason": "Importing over an empty repo and relinking an unlinked one are both 'taking over an existing project'; one answer (need Lore admin or not) settles both.",
+    "source": "leftovers / repair:y-frontend-1#1"
+   },
+   {
+    "into": "37",
+    "reason": "Same question: may non-staff Lore managers act on other plain members' Lore projects.",
+    "source": "leftovers / fix5:rank-lore-rank"
+   },
+   {
+    "into": "45",
+    "reason": "Duplicate of operator#1.",
+    "source": "leftovers / review:operator"
+   },
+   {
+    "into": "dropped",
+    "reason": "cautious default taken: everyone but the owner, admins included, re-accepts changed rules (today's behaviour); a shared one-click duty, not an order aimed at a person.",
+    "source": "planner-questions / rank:channel-moderation#8"
+   },
+   {
+    "into": "dropped",
+    "reason": "cautious default taken: a full room's limit applies to the owner too, who can raise it at any time (today's behaviour).",
+    "source": "planner-questions / rank:rank:voice#11 (userLimit)"
+   },
+   {
+    "into": "dropped",
+    "reason": "Already closed as not-a-question (fix5:holes-game-moves-need-participation): resigning acts only on the player's own game and harms nobody; left as it is.",
+    "source": "planner-questions / holes:sio-game#2 (game:resign)"
+   },
+   {
+    "into": "dropped",
+    "reason": "Not an owner decision: rate limiting changes no one's permissions and the plan lists it as not covered; it goes to the engineering backlog.",
+    "source": "planner-questions / holes:gap-socketio-outside-rate-limit#1 and #2"
+   },
+   {
+    "into": "dropped",
+    "reason": "cautious default taken: a leader who loses admin loses the live location view and their running sessions end.",
+    "source": "notes-a / field#1"
+   },
+   {
+    "into": "dropped",
+    "reason": "cautious default taken: the old, unused remove-role command is left as it is (already the plan's recorded default).",
+    "source": "leftovers / plan:final#owner_questions[3]"
+   },
+   {
+    "into": "dropped",
+    "reason": "Settled by rank rule 6, 'Server rank gives no new power inside a DM or group' (already closed as planner rank:channel-moderation#7): inside private chats a filter match only blocks the message.",
+    "source": "leftovers / channel-moderation#7"
+   },
+   {
+    "into": "dropped",
+    "reason": "Not a question: hands-on checks are listed under 'hands'.",
+    "source": "leftovers / plan:left-for-owner:real-device-checks"
+   }
+  ],
+  "hands": [
+   "Before deploying, make a real call between two devices and check the ring-only-until-accepted change.",
+   "Try the admin password reset screen in a real browser.",
+   "Drag channels that have breakout rooms in a real browser.",
+   "Run the workspace browser smoke test against a release build.",
+   "If you choose to stop notifications after bans (question 12), check it on a real phone.",
+   "If you choose to lock the desktop tunnel (question 46), test the desktop app on your own computer.",
+   "If you choose the separate console door (question 45), change how you run emergency console commands on the server machine."
+  ],
+  "questions": [
+   {
+    "a": "Off until you switch it on",
+    "a_changes_today": true,
+    "b": "On, with a clear setup warning",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 1,
+    "question": "Should guest access start switched off until you turn it on? Servers that never saved this setting would switch to off too.",
+    "sources": [
+     "notes-c / unauthenticated#6"
+    ],
+    "today": "With no saved setting, guests are allowed: any visitor can get a guest login, see the member list and read ordinary channels.",
+    "topic": "guests",
+    "why_a": "A new community expects channels to be members-only; you can still open them to guests knowingly."
+   },
+   {
+    "a": "Sign them out within about 15 minutes",
+    "a_changes_today": true,
+    "b": "Let them stay until they leave",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 2,
+    "question": "When you switch guest access off, or turn on invite-only, closed or raid mode, should guests already inside be signed out?",
+    "sources": [
+     "notes-c / guest-reach#6"
+    ],
+    "today": "Switching guests off only stops new guests; guests already in keep their login and powers indefinitely.",
+    "topic": "guests",
+    "why_a": "Off should mean off, and during a raid it is your quick way to clear guests out."
+   },
+   {
+    "a": "No, guests cannot start calls",
+    "a_changes_today": true,
+    "b": "Only people who already share a DM or group",
+    "c": "Yes, anyone can ring anyone, as today",
+    "cost_if_not_today": "small-code-change",
+    "n": 3,
+    "question": "Should guests be able to ring any member with a call and a phone alert, even someone they have never talked to?",
+    "sources": [
+     "notes-b / sio-calls#2"
+    ],
+    "today": "Any account, guests included, can ring any existing account and trigger a push alert.",
+    "topic": "guests",
+    "why_a": "Protects members from unwanted calls by visitors; members still ring each other freely."
+   },
+   {
+    "a": "No, registered members only",
+    "a_changes_today": true,
+    "b": "Yes, guests may use the assistant",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 4,
+    "question": "Should guests be able to start, pause, cancel or take over work by a project's assistant bot?",
+    "sources": [
+     "notes-c / guest-reach#5",
+     "notes-c / guest-reach#7"
+    ],
+    "today": "A guest in a project channel can request assistant work on your paid AI provider and pause, cancel or take over members' runs.",
+    "topic": "guests",
+    "why_a": "Assistant work costs you money and edits project content; other members-only tools already refuse guests."
+   },
+   {
+    "a": "No, block guests from Lore file changes",
+    "a_changes_today": true,
+    "b": "Yes, allow it",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 5,
+    "question": "When Lore is set to 'open', should guests be able to add, change or delete files in a channel's Lore project?",
+    "sources": [
+     "notes-a / lore-2#3"
+    ],
+    "today": "Under open Lore a guest can upload, change and delete project files, though guests are blocked from every other upload.",
+    "topic": "guests",
+    "why_a": "Matches the existing rule that guests cannot upload files anywhere else."
+   },
+   {
+    "a": "Yes, block guest votes too",
+    "a_changes_today": true,
+    "b": "No, let guests vote",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 6,
+    "question": "You blocked guests from adding reactions. Should guests also be blocked from voting forum posts up or down?",
+    "sources": [
+     "notes-b / guest-reach#3"
+    ],
+    "today": "A guest who joins a forum can vote any post up or down.",
+    "topic": "guests",
+    "why_a": "Votes are the forum's reactions, and visitors should not push rankings."
+   },
+   {
+    "a": "No, guests keep the default picture",
+    "a_changes_today": true,
+    "b": "Yes, guests may link a picture",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 7,
+    "question": "Guests cannot upload a profile picture but can link one from the web. Should guests be allowed a custom picture or banner at all?",
+    "sources": [
+     "notes-c / guest-reach#4"
+    ],
+    "today": "A guest can set any web image as picture, banner or overlay, and every member's app loads it.",
+    "topic": "guests",
+    "why_a": "Matches the no-upload rule and stops visitors showing outside images to everyone."
+   },
+   {
+    "a": "No, registered members only",
+    "a_changes_today": true,
+    "b": "Yes, everyone signed in",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 8,
+    "question": "Should guests and bots be able to see your helper machines and their home-network addresses?",
+    "sources": [
+     "notes-a / friends-privacy-community-lan#2"
+    ],
+    "today": "Any signed-in account, guests and bots included, can fetch helper machines' names, abilities and local network addresses.",
+    "topic": "guests",
+    "why_a": "Guests and bots do not use local speed-ups, and the list reveals internal addresses."
+   },
+   {
+    "a": "Yes, refuse look-alikes and list existing clashes for you",
+    "a_changes_today": true,
+    "b": "No, refuse exact copies only",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 9,
+    "question": "Should Wabi refuse a new name that only looks like an existing one, such as the same letters from another alphabet?",
+    "sources": [
+     "planner-questions / holes:gap-name-canonicalisation#2 and #1",
+     "leftovers / fix5:holes-new-account-names-are-checked"
+    ],
+    "today": "Exact copies and invisible characters are refused; look-alike letters pass, and existing clashing accounts stay as they are.",
+    "topic": "accounts-and-sign-in",
+    "why_a": "Stops someone posing as you or an admin with an identical-looking name."
+   },
+   {
+    "a": "Yes, tell the member and keep a record",
+    "a_changes_today": true,
+    "b": "Let only you reset members' passwords",
+    "c": "No, keep as today",
+    "cost_if_not_today": "stored-data-change",
+    "n": 10,
+    "question": "When an admin resets a member's password, should the member be told staff did it, with a record kept?",
+    "sources": [
+     "notes-b / dm-privacy#9"
+    ],
+    "today": "An admin re-enters their own password, resets the member's, and the member is only signed out, never told why.",
+    "topic": "accounts-and-sign-in",
+    "why_a": "Keeps the admin reset you approved while making misuse visible to the person affected."
+   },
+   {
+    "a": "Yes, ask for my password again",
+    "a_changes_today": true,
+    "b": "Only for bots",
+    "c": "No, the signed-in session is enough",
+    "cost_if_not_today": "small-code-change",
+    "n": 11,
+    "question": "Should making someone an admin, and creating, renewing or giving channels to a bot, ask for your password again first?",
+    "sources": [
+     "notes-c / role-ladder#6",
+     "notes-c / role-ladder#8",
+     "planner-questions / rank:accounts#17, rank:server-wide#30"
+    ],
+    "today": "Only you can do these, but a signed-in session is enough, so a stolen session could leave a lasting admin or bot key.",
+    "topic": "accounts-and-sign-in",
+    "why_a": "These powers outlive signing everyone out, so a stolen session alone should not create them."
+   },
+   {
+    "a": "Yes, stop them; I will test on a real phone",
+    "a_changes_today": true,
+    "b": "No, leave as today",
+    "c": "",
+    "cost_if_not_today": "needs-owner-hands",
+    "n": 12,
+    "question": "When someone is banned, has their password reset or is signed out everywhere, should phone notifications to their devices stop? You would test it on a phone.",
+    "sources": [
+     "leftovers / push-messages#2"
+    ],
+    "today": "Their devices keep getting notifications, with sender and room names, after a ban or sign-out.",
+    "topic": "accounts-and-sign-in",
+    "why_a": "A banned or signed-out person should not keep seeing who writes where."
+   },
+   {
+    "a": "Only you",
+    "a_changes_today": true,
+    "b": "Admins too, as today",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 13,
+    "question": "Should deleting a whole community channel, with everyone's posts, be yours alone, like clearing its history already is?",
+    "sources": [
+     "planner-questions / rank:critic-missing#1"
+    ],
+    "today": "Any admin can delete any community channel and all its messages, yours included.",
+    "topic": "admins-and-moderators",
+    "why_a": "It wipes everyone's posts at once, which your rank rule keeps for the owner."
+   },
+   {
+    "a": "Yes, same as a timeout",
+    "a_changes_today": true,
+    "b": "No, a mute stops only chat-style posts",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 14,
+    "question": "Should a channel mute stop every kind of posting there (files, whiteboards, wiki pages, gallery, votes), as a timeout does?",
+    "sources": [
+     "planner-questions / holes:policy-bypass#2"
+    ],
+    "today": "A mute stops chat, forum posts and reactions, but a muted member can still upload, draw on whiteboards and edit wiki pages.",
+    "topic": "admins-and-moderators",
+    "why_a": "A muted person should not keep posting through a side door."
+   },
+   {
+    "a": "Only moderators and above post",
+    "a_changes_today": true,
+    "b": "Anyone who joins may post",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 15,
+    "question": "Should only moderators and above be able to post in Announcement channels?",
+    "sources": [
+     "notes-c / policy-bypass#4"
+    ],
+    "today": "Announcement is only a label: any member or guest who joins can post there.",
+    "topic": "admins-and-moderators",
+    "why_a": "Announcements are normally staff-only, and ordinary channels remain for everyone else."
+   },
+   {
+    "a": "No, those stay yours alone",
+    "a_changes_today": false,
+    "b": "Yes, they follow the switch too",
+    "c": "",
+    "cost_if_not_today": "nothing-to-build",
+    "n": 16,
+    "question": "With 'Admins can act on other admins' switched on, should admins also be able to time out or channel-ban each other?",
+    "sources": [
+     "leftovers / plan:final#owner_questions[2]"
+    ],
+    "today": "The switch is not built yet; under the plan, timeouts and channel bans on an admin stay yours alone.",
+    "topic": "admins-and-moderators",
+    "why_a": "Keeps the switch small; it can be widened later without changing stored data."
+   },
+   {
+    "a": "No; an admin's message is just blocked",
+    "a_changes_today": true,
+    "b": "Only you may write time-out or ban rules",
+    "c": "Yes, as today",
+    "cost_if_not_today": "small-code-change",
+    "n": 17,
+    "question": "Should the automatic word filters be able to time out or ban an admin? They never touch you.",
+    "sources": [
+     "planner-questions / rank:channel-moderation#6, rank:server-wide#15, role-plumbing#13",
+     "leftovers / y-rank-consistency#2"
+    ],
+    "today": "Any admin can write filter rules, and a match times out or bans anyone but you, other admins included.",
+    "topic": "safety-and-reports",
+    "why_a": "An admin must not restrict another admin by writing a rule; the bad message is still stopped."
+   },
+   {
+    "a": "Only rooms they can open; no private-chat quotes",
+    "a_changes_today": true,
+    "b": "Every report, as today",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 18,
+    "question": "Should moderators see only reports from rooms they can open, with private-chat quotes kept to you and admins?",
+    "sources": [
+     "planner-questions / rank:channel-moderation#4",
+     "notes-a / server-center-1#4",
+     "leftovers / channel-moderation#4"
+    ],
+    "today": "Every moderator sees every report: reporter names, quoted private-chat text and messages from admin-only rooms.",
+    "topic": "safety-and-reports",
+    "why_a": "Keeps private-chat text and restricted rooms away from people who otherwise could not see them."
+   },
+   {
+    "a": "No; hide the reporter and let someone else handle it",
+    "a_changes_today": true,
+    "b": "Yes, as today",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 19,
+    "question": "When a member reports a moderator's or admin's message, may that staff member see who reported them and close the report themselves?",
+    "sources": [
+     "notes-a / server-center-1#3"
+    ],
+    "today": "The reported staff member sees the reporter's name and can change or close a report about their own message.",
+    "topic": "safety-and-reports",
+    "why_a": "Nobody should judge a complaint about themselves or learn who complained."
+   },
+   {
+    "a": "Yes, it carries into breakouts",
+    "a_changes_today": true,
+    "b": "No, each breakout is separate",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 20,
+    "question": "When someone is muted, deafened or timed out in a voice room, should that also apply in its breakout rooms?",
+    "sources": [
+     "notes-c / policy-bypass#5",
+     "notes-c / revocation-lifecycle#8"
+    ],
+    "today": "A ban carries into breakout rooms, but a mute, deafen or timeout does not.",
+    "topic": "voice-and-calls",
+    "why_a": "Bans already carry over, and a moderator silencing someone expects it to hold in breakouts."
+   },
+   {
+    "a": "Block everything they send, on both",
+    "a_changes_today": true,
+    "b": "Block voice and screen sound; picture allowed",
+    "c": "Block only the microphone",
+    "cost_if_not_today": "small-code-change",
+    "n": 21,
+    "question": "When someone is server-muted in a voice room, should they still be able to share their screen (with sound) and camera?",
+    "sources": [
+     "notes-c / rest-socket-parity#9"
+    ],
+    "today": "On the built-in relay only the microphone is blocked; on LiveKit everything they send is blocked.",
+    "topic": "voice-and-calls",
+    "why_a": "One rule for both kinds of call, matching LiveKit, so no talking through a shared window."
+   },
+   {
+    "a": "Yes, you and admins can still speak",
+    "a_changes_today": true,
+    "b": "Only you may make a room listen-only",
+    "c": "No, it silences everyone, as today",
+    "cost_if_not_today": "small-code-change",
+    "n": 22,
+    "question": "When an admin makes a voice room listen-only, should you and admins still be able to speak there?",
+    "sources": [
+     "leftovers / plan:held-back:voice-listen-only"
+    ],
+    "today": "Any admin can make a room listen-only, and then nobody can speak, you included.",
+    "topic": "voice-and-calls",
+    "why_a": "Admins keep the ordinary room setting, but it cannot silence the owner."
+   },
+   {
+    "a": "Refuse bots and shorten it to about 2 hours",
+    "a_changes_today": true,
+    "b": "Only shorten it",
+    "c": "Leave as is",
+    "cost_if_not_today": "small-code-change",
+    "n": 23,
+    "question": "Call relay passwords go to bots too and last 24 hours, even after a ban. What should change?",
+    "sources": [
+     "notes-a / media#3"
+    ],
+    "today": "Any signed-in account, bots included, gets a relay password valid 24 hours that cannot be cancelled.",
+    "topic": "voice-and-calls",
+    "why_a": "Bots do not join calls, and a shorter life makes a ban bite sooner."
+   },
+   {
+    "a": "Every person in the chat",
+    "a_changes_today": true,
+    "b": "Nobody",
+    "c": "Only server admins in the chat, as today",
+    "cost_if_not_today": "small-code-change",
+    "n": 24,
+    "question": "Inside private chats and group chats, who should be able to pin messages?",
+    "sources": [
+     "planner-questions / tests:rank rule 6, pin inside DMs and groups",
+     "leftovers / plan:narrowed:dm-group-pinning",
+     "leftovers / fix5:rank-socket-message-edit-pin"
+    ],
+    "today": "Only a participant who is also you or a server admin can pin there.",
+    "topic": "dms-and-groups",
+    "why_a": "Server rank gives no extra power inside private chats, and pinning is an ordinary chat feature."
+   },
+   {
+    "a": "Erase for both, permanently",
+    "a_changes_today": true,
+    "b": "Hide only; history returns on reopen",
+    "c": "",
+    "cost_if_not_today": "stored-data-change",
+    "n": 25,
+    "question": "When someone deletes a private chat, should its messages be erased for both people? Erasing needs a change to stored data.",
+    "sources": [
+     "notes-c / policy-bypass#7"
+    ],
+    "today": "Deleting a DM keeps its messages; reopening a DM with that person brings the history back, even expired messages.",
+    "topic": "dms-and-groups",
+    "why_a": "People expect delete to delete, and expired messages should never come back."
+   },
+   {
+    "a": "Only between people who share a DM or group",
+    "a_changes_today": true,
+    "b": "Members to anyone, but not guests",
+    "c": "Anyone to anyone, as today",
+    "cost_if_not_today": "small-code-change",
+    "n": 26,
+    "question": "Should anyone, guests included, be able to send a direct file offer to any person on the server, even a stranger?",
+    "sources": [
+     "notes-b / sio-media-reactions-signaling-2#3"
+    ],
+    "today": "Any account can pop up a direct file offer, with a name and size it chooses, on any active account.",
+    "topic": "dms-and-groups",
+    "why_a": "Strangers cannot push file prompts such as 'invoice.exe' at members."
+   },
+   {
+    "a": "No, bots only send messages there",
+    "a_changes_today": true,
+    "b": "Yes, as today",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 27,
+    "question": "When people add a bot to their DM or group, may the bot post shared notes, whiteboard drawings and album items there on its own?",
+    "sources": [
+     "notes-b / bot-reach#4"
+    ],
+    "today": "A bot in a DM or group can post these at any time, unmentioned, and they are not logged as bot activity.",
+    "topic": "dms-and-groups",
+    "why_a": "Private chats stay in members' hands; bot messages already follow trigger rules and the log."
+   },
+   {
+    "a": "Yes, after a confirm naming the chat, and logged",
+    "a_changes_today": true,
+    "b": "Yes, as today, no confirm",
+    "c": "No, never inside private chats",
+    "cost_if_not_today": "small-code-change",
+    "n": 28,
+    "question": "Should you, as owner, be able to permanently remove a file shared inside a private chat you are not in?",
+    "sources": [
+     "planner-questions / rank:content#15, rank:server-wide#24, role-plumbing#24",
+     "leftovers / fix5:rank-admin-revoke-routes"
+    ],
+    "today": "You can remove any file, private-chat files included; admins are refused there.",
+    "topic": "owner-reach-into-private-chats",
+    "why_a": "As host you may need to take down an illegal file; a confirm and log keep it deliberate."
+   },
+   {
+    "a": "Hide private calls; only their members end them",
+    "a_changes_today": true,
+    "b": "Only you see them and can end them",
+    "c": "Keep as today",
+    "cost_if_not_today": "small-code-change",
+    "n": 29,
+    "question": "Should staff outside a private group call see that it is happening, and should you be able to force-end it?",
+    "sources": [
+     "notes-b / dm-privacy#4",
+     "leftovers / plan:narrowed:owner-close-private-media-rooms",
+     "leftovers / fix5:rank-media-close-room-rank"
+    ],
+    "today": "Every admin sees all live calls, private ones included, and you can end any of them.",
+    "topic": "owner-reach-into-private-chats",
+    "why_a": "Server rank gives no new power inside a DM or group, and a call stores nothing to remove."
+   },
+   {
+    "a": "Show only how many private chats it is in",
+    "a_changes_today": true,
+    "b": "Keep showing their names",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 30,
+    "question": "When members add your bot to their private chat, should your bot settings page show that chat's name?",
+    "sources": [
+     "notes-b / dm-privacy#6"
+    ],
+    "today": "Your bot settings list every channel the bot is in, private chats included, by name.",
+    "topic": "owner-reach-into-private-chats",
+    "why_a": "Private chats stay private from server rank; you still see the bot is in use."
+   },
+   {
+    "a": "The page's author, or a moderator or above",
+    "a_changes_today": true,
+    "b": "Anyone in the channel, as today",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 31,
+    "question": "In a channel wiki, who should be able to delete a page?",
+    "sources": [
+     "notes-b / wiki-gallery#1"
+    ],
+    "today": "Anyone taking part in the channel, guests included, can delete any page, with no undo.",
+    "topic": "content-and-uploads",
+    "why_a": "Matches gallery and forum deletion; editing stays open, but one person cannot wipe the wiki."
+   },
+   {
+    "a": "Yes, record who added each item",
+    "a_changes_today": true,
+    "b": "No, leave it as today",
+    "c": "",
+    "cost_if_not_today": "stored-data-change",
+    "n": 32,
+    "question": "If a member adds someone else's chat picture to an album, should they be able to take it out again? This needs a change to stored data.",
+    "sources": [
+     "leftovers / albums-incidents#1",
+     "leftovers / review:albums-incidents",
+     "leftovers / rank-gallery-albums-incidents-rank#2"
+    ],
+    "today": "They cannot; only the picture's uploader, the album's owner, you, or staff outranking the uploader can remove it.",
+    "topic": "content-and-uploads",
+    "why_a": "People expect to undo their own additions; it is one small, planned storage change."
+   },
+   {
+    "a": "No, only the requester or an admin; others may pause or cancel",
+    "a_changes_today": true,
+    "b": "Yes, any project member",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 33,
+    "question": "When a member asks a project's assistant for work and picks the bot and AI company, may other members switch it to another bot?",
+    "sources": [
+     "notes-a / project-runs#1"
+    ],
+    "today": "Any project member can pause someone's request and restart it on another bot, sometimes another AI company.",
+    "topic": "lore-and-projects",
+    "why_a": "The requester chose which AI company sees their request; others should not change that."
+   },
+   {
+    "a": "No, they must join the project first",
+    "a_changes_today": true,
+    "b": "Yes, as today",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 34,
+    "question": "Should an admin be able to start assistant work in a private project they can only see because they are an admin?",
+    "sources": [
+     "leftovers / repair:rank-admin-bypass-authored-writes"
+    ],
+    "today": "Yes; admin access lets them start runs there without joining.",
+    "topic": "lore-and-projects",
+    "why_a": "Joining is visible to the project's members; a silent admin bypass is not."
+   },
+   {
+    "a": "Only the holder, someone ranked above, or Lore admins",
+    "a_changes_today": true,
+    "b": "Anyone with the lock right, as today",
+    "c": "",
+    "cost_if_not_today": "stored-data-change",
+    "n": 35,
+    "question": "In Lore, who may break a file lock someone else holds? Limiting it means Wabi must remember who locked it, likely a stored-data change.",
+    "sources": [
+     "planner-questions / rank:content#17, rank:server-wide#18",
+     "notes-a / lore-3#2",
+     "leftovers / content#17",
+     "leftovers / rank:server-wide#18"
+    ],
+    "today": "Anyone with the Lore lock right can release anyone's lock; Wabi does not record who locked it.",
+    "topic": "lore-and-projects",
+    "why_a": "A lock protects someone's unfinished work on a file that cannot be merged."
+   },
+   {
+    "a": "Yes, need Lore admin rights",
+    "a_changes_today": true,
+    "b": "No, commit rights are enough",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 36,
+    "question": "Should bringing back an unlinked Lore project, or importing over an existing empty one, need Lore admin rights, as changing an existing project does?",
+    "sources": [
+     "notes-a / lore-1#3",
+     "leftovers / repair:y-frontend-1#1"
+    ],
+    "today": "Any member who can commit can relink an unlinked project with its history, or import over a plain member's empty project.",
+    "topic": "lore-and-projects",
+    "why_a": "Unlinking already needs Lore admin, so undoing it or taking a project over should too."
+   },
+   {
+    "a": "Yes, leave it as it is",
+    "a_changes_today": false,
+    "b": "No, only the creator or server staff",
+    "c": "",
+    "cost_if_not_today": "nothing-to-build",
+    "n": 37,
+    "question": "A plain member you made a Lore manager can delete other plain members' Lore projects and access. Should they keep that?",
+    "sources": [
+     "planner-questions / rank:server-wide#16, role-plumbing#27",
+     "leftovers / fix5:rank-lore-rank"
+    ],
+    "today": "Lore managers can act on any plain member's projects and access; staff are protected from them.",
+    "topic": "lore-and-projects",
+    "why_a": "You hand out Lore manager rights on purpose, and Lore teams rely on them."
+   },
+   {
+    "a": "No, only people handle reviews",
+    "a_changes_today": true,
+    "b": "Yes, as today",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 38,
+    "question": "In a Lore project, may a bot approve, reject or merge uploads waiting for review, its own included?",
+    "sources": [
+     "notes-b / bot-reach#9"
+    ],
+    "today": "Under the default open Lore setting, a bot with access can approve, reject or merge reviews with no person looking.",
+    "topic": "lore-and-projects",
+    "why_a": "Promoting already refuses bots, so a person stays in charge of what reaches the main line."
+   },
+   {
+    "a": "Signed-in people and your helper machines only",
+    "a_changes_today": true,
+    "b": "Leave it open",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 39,
+    "question": "Should anyone on the internet who knows a file's fingerprint be able to download it, and see its name and uploader, without signing in?",
+    "sources": [
+     "fence: anonymous file download by fingerprint (plan 'Not asked' list)"
+    ],
+    "today": "Yes; stored files and their details are served to anyone with the fingerprint, because helper machines fetch them that way.",
+    "topic": "invites-and-public-pages",
+    "why_a": "Private-chat files and uploader details should not depend only on a hard-to-guess link."
+   },
+   {
+    "a": "No, signed-in people only",
+    "a_changes_today": true,
+    "b": "Yes, keep it public",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 40,
+    "question": "Should people who are not signed in be able to see which optional features (Lore, payments, Steam and others) your server has on?",
+    "sources": [
+     "notes-a / public-invites-addons#3"
+    ],
+    "today": "Anyone on the internet can fetch the list of enabled optional features without signing in.",
+    "topic": "invites-and-public-pages",
+    "why_a": "It tells strangers what extra software runs, and the app reads it only after sign-in."
+   },
+   {
+    "a": "Keep it public, labelled 'visible to anyone'",
+    "a_changes_today": true,
+    "b": "Members only",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 41,
+    "question": "The Reference Desk's welcome text, help text, posters and starting room can be read before signing in. Is that fine?",
+    "sources": [
+     "notes-c / unauthenticated#7"
+    ],
+    "today": "Everything saved for the Reference Desk goes to anyone who asks, signed in or not.",
+    "topic": "invites-and-public-pages",
+    "why_a": "It is the front page people see on arrival, and you write its text yourself."
+   },
+   {
+    "a": "List only rooms whose role members can pick themselves",
+    "a_changes_today": true,
+    "b": "Hide role-locked rooms from people without the role",
+    "c": "Keep listing every one to everyone",
+    "cost_if_not_today": "small-code-change",
+    "n": 42,
+    "question": "The Welcome board lists rooms that need a role. Should it show their names and descriptions to everyone, even people without the role?",
+    "sources": [
+     "notes-b / server-center-2#2"
+    ],
+    "today": "Every signed-in account, guests and bots included, sees every role-locked room's name and description, except staff-only rooms.",
+    "topic": "invites-and-public-pages",
+    "why_a": "Keeps the board useful for picking roles while staff-given rooms stay hidden."
+   },
+   {
+    "a": "Yes, sign everyone out after a restore",
+    "a_changes_today": true,
+    "b": "No, keep logins as in the backup",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 43,
+    "question": "After you restore an older backup, should everyone be signed out, so bans and sign-outs made since then stay in effect?",
+    "sources": [
+     "planner-questions / holes:gap-archive-export-restore-content#1 and #2"
+    ],
+    "today": "A restore brings back the old login key, so logins revoked after the backup work again.",
+    "topic": "hosting-nodes-and-backups",
+    "why_a": "Otherwise restoring a backup quietly undoes bans and sign-outs."
+   },
+   {
+    "a": "Keep it out; set it by hand if you switch over",
+    "a_changes_today": true,
+    "b": "Copy it, trusting the copy like the main server",
+    "c": "",
+    "cost_if_not_today": "small-code-change",
+    "n": 44,
+    "question": "Should the experimental backup copy server receive the key that lets it sign in as anyone?",
+    "sources": [
+     "planner-questions / holes:gap-archive-export-restore-content#4"
+    ],
+    "today": "The copy receives the login key and other secrets, unencrypted, so whoever holds it can sign in as anyone.",
+    "topic": "hosting-nodes-and-backups",
+    "why_a": "Switching to the copy is not built yet, so the key gains nothing there today."
+   },
+   {
+    "a": "Yes, give them their own door",
+    "a_changes_today": true,
+    "b": "No, keep today's setup and the proxy warning",
+    "c": "",
+    "cost_if_not_today": "needs-owner-hands",
+    "n": 45,
+    "question": "The emergency console commands trust any request from the server machine itself. Should they get their own local-only door a web proxy can never reach?",
+    "sources": [
+     "leftovers / operator#1",
+     "leftovers / review:operator"
+    ],
+    "today": "A web proxy on the same machine looks like the console, so only the operator secret protects these commands.",
+    "topic": "hosting-nodes-and-backups",
+    "why_a": "Closes the hole for good; you change how you run console commands once."
+   },
+   {
+    "a": "Yes, lock it to the app; I will test it",
+    "a_changes_today": true,
+    "b": "Leave it as is",
+    "c": "",
+    "cost_if_not_today": "needs-owner-hands",
+    "n": 46,
+    "question": "Should the desktop app's private-access tunnel accept connections only from the Wabi app itself? You would test it on your own computer.",
+    "sources": [
+     "planner-questions / holes:gap-tauri-ipc-boundary#1, #2, #4"
+    ],
+    "today": "The tunnel passes along any program on that computer, even a web page using a trick, to the private server.",
+    "topic": "other",
+    "why_a": "The private-access key should decide who reaches the server; a web page should not borrow it."
+   }
+  ]
+ }
+}
