@@ -469,20 +469,41 @@ async fn control(
                 ),
                 None => false,
             };
+            // With the owner's staff_peer_actions switch on, an admin also
+            // ends a different admin's presentation, only in a community
+            // channel; a presentation with no channel keeps the strict rule.
+            let known_community = session.channel_id.is_some() && !session_in_conversation;
             let may_end = input.action == "end"
                 && (auth.user_id as u64 == session.owner_user_id
                     || (state.app.is_admin(auth.user_id).await
                         && !session_in_conversation
-                        && state
+                        && ((state
                             .app
                             .outranks(auth.user_id, session.owner_user_id as i64)
                             .await
-                        // The presenter is the controller, who may differ
-                        // from the creator after a handoff.
-                        && state
-                            .app
-                            .outranks(auth.user_id, session.controller as i64)
-                            .await));
+                            // The presenter is the controller, who may differ
+                            // from the creator after a handoff.
+                            && state
+                                .app
+                                .outranks(auth.user_id, session.controller as i64)
+                                .await)
+                            || (known_community
+                                && state
+                                    .app
+                                    .outranks_or_peer(
+                                        crate::state::PeerAction::CommunityContent,
+                                        auth.user_id,
+                                        session.owner_user_id as i64,
+                                    )
+                                    .await
+                                && state
+                                    .app
+                                    .outranks_or_peer(
+                                        crate::state::PeerAction::CommunityContent,
+                                        auth.user_id,
+                                        session.controller as i64,
+                                    )
+                                    .await))));
             let owner_recovery = input.action == "handoff"
                 && session.controller_lost
                 && auth.user_id as u64 == session.owner_user_id;

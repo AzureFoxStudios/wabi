@@ -522,7 +522,9 @@ async fn on_delete_message(socket: SocketRef, cmd: Value, state: SioState, io: S
     } else {
         // Staff delete another account's message only when they strictly
         // outrank its author. An author that cannot be resolved is left to
-        // the owner.
+        // the owner. With the owner's staff_peer_actions switch on, an admin
+        // also deletes a different admin's message, only in a channel whose
+        // kind is known to be a community channel (a failed lookup is not).
         let mut author: Option<i64> = None;
         {
             let session = state.app.session_messages.read().await;
@@ -534,8 +536,9 @@ async fn on_delete_message(socket: SocketRef, cmd: Value, state: SioState, io: S
         if author.is_none() {
             if let Ok(Some(m)) = state.app.wdb.get_message_typed(&message_id).await { author = Some(m.author_user_id as i64); }
         }
+        let known_community = matches!(state.app.wdb.get_channel_kind(&channel_id).await.as_deref(), Some(kind) if kind != "dm" && kind != "group");
         let allowed = match author {
-            Some(author) => author == user_id || state.app.outranks(user_id, author).await,
+            Some(author) => author == user_id || state.app.outranks(user_id, author).await || (known_community && state.app.outranks_or_peer(crate::state::PeerAction::CommunityContent, user_id, author).await),
             None => state.app.is_owner(user_id).await,
         };
         if !allowed {

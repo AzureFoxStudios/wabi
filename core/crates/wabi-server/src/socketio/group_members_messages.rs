@@ -244,8 +244,13 @@ async fn on_toggle_pin(socket: SocketRef, data: Value, state: SioState, io: Sock
     }
     // In a community channel staff pin another account's message only when
     // they strictly outrank its author; an unresolved author is left to the
-    // owner. Pinning inside a DM or group is unchanged.
-    let is_private_conversation = matches!(state.app.wdb.get_channel(&channel_id).await, Ok(Some(channel)) if crate::channel_access::is_conversation(channel.channel_kind));
+    // owner. Pinning inside a DM or group is unchanged. With the owner's
+    // staff_peer_actions switch on, an admin also pins a different admin's
+    // message, only in a channel known to be a community channel (a failed
+    // lookup is not).
+    let channel_lookup = state.app.wdb.get_channel(&channel_id).await;
+    let is_private_conversation = matches!(&channel_lookup, Ok(Some(channel)) if crate::channel_access::is_conversation(channel.channel_kind));
+    let known_community = matches!(&channel_lookup, Ok(Some(channel)) if !crate::channel_access::is_conversation(channel.channel_kind));
     if !is_private_conversation {
         let mut author: Option<i64> = None;
         {
@@ -259,7 +264,7 @@ async fn on_toggle_pin(socket: SocketRef, data: Value, state: SioState, io: Sock
             if let Ok(Some(m)) = state.app.wdb.get_message_typed(&message_id).await { author = Some(m.author_user_id as i64); }
         }
         let allowed = match author {
-            Some(author) => author == user_id || state.app.outranks(user_id, author).await,
+            Some(author) => author == user_id || state.app.outranks(user_id, author).await || (known_community && state.app.outranks_or_peer(crate::state::PeerAction::CommunityContent, user_id, author).await),
             None => is_owner,
         };
         if !allowed {

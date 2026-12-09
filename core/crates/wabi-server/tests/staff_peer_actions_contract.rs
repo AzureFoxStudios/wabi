@@ -1152,3 +1152,327 @@ async fn switch_on_close_breakouts_with_peer_admin_inside() {
         assert!(state.wdb.get_channel(room).await.unwrap().is_some(), "a refused close deleted {room}");
     }
 }
+
+// ─── Community content (switch ON) ──────────────────────────────────────────
+
+/// A one-slide deck update, as in workspace_contract.rs.
+fn deck_update() -> String {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use yrs::{Map, ReadTxn, Transact};
+    let mut options = yrs::Options::default();
+    options.offset_kind = yrs::OffsetKind::Utf16;
+    let doc = yrs::Doc::with_options(options);
+    let title = doc.get_or_insert_text("title");
+    doc.get_or_insert_text("body");
+    let data = doc.get_or_insert_map("data");
+    {
+        use yrs::Text;
+        let mut tx = doc.transact_mut();
+        title.insert(&mut tx, 0, "Admin deck");
+        data.insert(&mut tx, "schema", yrs::Any::from_json("1").unwrap());
+        let slides = json!({uuid::Uuid::new_v4().to_string(): {"title": "Agenda", "body": "Visible slide", "position": 0}});
+        data.insert(&mut tx, "slides", yrs::Any::from_json(&slides.to_string()).unwrap());
+    }
+    let update = doc.transact().encode_state_as_update_v1(&yrs::StateVector::default());
+    STANDARD.encode(update)
+}
+
+/// The owner enables presentations; `presenter` creates a deck and shares it
+/// with `viewer` directly, so a presentation of it with no channel is
+/// readable by `viewer`. Returns the deck id and its sequence.
+async fn present_deck(state: &AppState, app: &Router, owner: u64, presenter: u64, viewer: u64) -> (String, Value) {
+    let (status, body) = call(app, http("PUT", "/workspace/capabilities", &token(state, owner, "o-caps", false), None,
+        json!({"sheets": false, "present": true}))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let deck = uuid::Uuid::new_v4().to_string();
+    let bearer = token(state, presenter, "deck", false);
+    let (status, created) = call(app, http("POST", "/workspace/artifacts", &bearer, None,
+        json!({"id": deck, "kind": "present", "format": "native", "mode": "live", "update": deck_update()}))).await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let (status, shared) = call(app, http("POST", &format!("/workspace/artifacts/{deck}/access"), &bearer, None, json!({
+        "expectedRevision": created["meta"]["accessRevision"], "grants": {viewer.to_string(): "viewer"},
+        "channelId": null, "channelRole": "viewer", "mode": "live",
+    }))).await;
+    assert_eq!(status, StatusCode::OK, "{shared}");
+    (deck, shared["meta"]["sequence"].clone())
+}
+
+async fn start_presentation(app: &Router, bearer: &str, deck: &str, sequence: &Value, channel: Option<&str>) -> String {
+    let id = uuid::Uuid::new_v4().to_string();
+    let (status, body) = call(app, http("POST", "/workspace/presentations", bearer, None,
+        json!({"id": id, "artifactId": deck, "channelId": channel, "sourceSequence": sequence}))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    id
+}
+
+/// The presentation as `bearer` reads it (generation and sequence for a control).
+async fn presentation(app: &Router, bearer: &str, id: &str) -> Value {
+    let (status, body) = call(app, http("GET", &format!("/workspace/presentations/{id}"), bearer, None, Value::Null)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body
+}
+
+async fn present_action(app: &Router, bearer: &str, id: &str, current: &Value, mut action: Value) -> (StatusCode, Value) {
+    action["generation"] = current["generation"].clone();
+    action["sequence"] = current["sequence"].clone();
+    call(app, http("POST", &format!("/workspace/presentations/{id}"), bearer, None, action)).await
+}
+
+fn presentation_ended(state: &AppState, id: &str) -> bool {
+    state.wdb.workspace_get(&format!("session:{id}")).unwrap().unwrap().value["ended"] == json!(true)
+}
+
+impl Client {
+    async fn join_channel(&mut self, channel: &str) {
+        self.emit("join-channel", json!(channel)).await;
+        assert_eq!(self.event("channel-messages").await["channelId"], channel);
+    }
+}
+
+const CONTENT_BROADCASTS: &[&str] = &["message-deleted", "message-pinned", "message-edited", "message-updated"];
+
+/// Switch on: an admin deletes and pins a different admin's community
+/// message and ends their channel presentation. The owner's content, DMs and
+/// groups, editing, album items and channel-less presentations stay out of
+/// reach, and a refusal writes and broadcasts nothing.
+#[tokio::test(flavor = "current_thread")]
+async fn switch_on_peer_content_actions() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let state = server(tmp.path()).await;
+    let (owner, admin_a, admin_b, member) = seed(&state).await;
+    let app = app(&state).layer(wabi_server::socketio::create_socket_layer(state.clone()));
+    let room = state.wdb.create_channel("peer content", ChannelKind::Text, owner, false).await.unwrap();
+    let board = state.wdb.create_channel("peer board", ChannelKind::Forum, owner, false).await.unwrap();
+    for channel in [&room, &board] {
+        for id in [owner, admin_a, admin_b, member] {
+            state.wdb.add_channel_member(channel, id, MemberRole::Member).await.unwrap();
+        }
+    }
+    let group = format!("group-{}", uuid::Uuid::new_v4());
+    state.wdb.create_group(&group, "peer group", admin_b, &[admin_a, admin_b]).await.unwrap();
+    let b_message = state.wdb.send_message(&room, admin_b, "admin b wrote this", false, &[]).await.unwrap();
+    let b_pinned = state.wdb.send_message(&room, admin_b, "admin b pin me", false, &[]).await.unwrap();
+    let owner_message = state.wdb.send_message(&room, owner, "the owner wrote this", false, &[]).await.unwrap();
+    let b_group_message = state.wdb.send_message(&group, admin_b, "admin b in the group", false, &[]).await.unwrap();
+    let thread = state.wdb.create_forum_thread(&board, "admin b post", admin_b, Some("admin b title"), None, Some("General")).await.unwrap();
+    let work = state.wdb.upload_gallery_work(&board, "admin b work", "caption", "/uploads/b-work.png", "image/png", "General", false, admin_b)
+        .await.unwrap();
+    let owner_album = state.wdb.create_album("channel", &board, "owner album", owner).await.unwrap();
+    state.upload_registry
+        .record("peer-b.png", "peer-b.png", Some(board.clone()), Some(admin_b as i64), UploadKind::Attachment, 4)
+        .await
+        .unwrap();
+    let item = state.wdb.add_item(&owner_album, "/uploads/peer-b.png", "peer-b.png", None, None, None, admin_b).await.unwrap();
+    let (deck, sequence) = present_deck(&state, &app, owner, admin_b, admin_a).await;
+    let b_bearer = token(&state, admin_b, "b-access", false);
+    let a_bearer = token(&state, admin_a, "a-access", false);
+    let in_channel = start_presentation(&app, &b_bearer, &deck, &sequence, Some(&room)).await;
+    let no_channel = start_presentation(&app, &b_bearer, &deck, &sequence, None).await;
+    let handed_off = start_presentation(&app, &b_bearer, &deck, &sequence, Some(&room)).await;
+    let current = presentation(&app, &b_bearer, &handed_off).await;
+    let (status, body) = present_action(&app, &b_bearer, &handed_off, &current, json!({"action": "handoff", "targetUserId": owner})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["controller"], owner);
+
+    let mut observer = Client::connect(&app, &token(&state, member, "m-socket", false)).await;
+    observer.join_channel(&room).await;
+    let mut socket = Client::connect(&app, &token(&state, admin_a, "a-socket", false)).await;
+    socket.join_channel(&room).await;
+    socket.join_channel(&group).await;
+
+    // Pinning in a group is unchanged: allowed for an admin participant, off and on.
+    for switch in [None, Some(SWITCH_ON)] {
+        set_switch(tmp.path(), switch);
+        socket.emit("toggle-pin-message", json!({"channelId": group, "messageId": b_group_message})).await;
+        let pinned = socket.outcome("message-pinned", "pin-error", "message-pinned").await;
+        assert_eq!(pinned["messageId"], b_group_message.as_str(), "{switch:?}");
+    }
+    assert!(state.admin_peer_actions_granted().await);
+
+    // Still refused with the switch on.
+    let no_channel_now = presentation(&app, &a_bearer, &no_channel).await;
+    let handed_off_now = presentation(&app, &a_bearer, &handed_off).await;
+    observer.settle().await;
+    observer.events.clear();
+    let before = applied(&state);
+    socket.emit("delete-message", json!({"channelId": room, "messageId": owner_message})).await;
+    let refused = socket.outcome("message-deleted", "delete-error", "delete-error").await;
+    assert_eq!(refused["error"], "You can only delete messages of members of lower rank");
+    socket.emit("toggle-pin-message", json!({"channelId": room, "messageId": owner_message})).await;
+    let refused = socket.outcome("message-pinned", "pin-error", "pin-error").await;
+    assert_eq!(refused["error"], "You can only pin messages of members of lower rank");
+    socket.emit("delete-message", json!({"channelId": group, "messageId": b_group_message})).await;
+    let refused = socket.outcome("message-deleted", "delete-error", "delete-error").await;
+    assert_eq!(refused["error"], "Cannot delete others' messages");
+    socket.emit("edit-message", json!({"channelId": room, "messageId": b_message, "newText": "admin a rewrote it"})).await;
+    assert_eq!(socket.outcome("message-edited", "edit-error", "edit-error").await["code"], "rank");
+    let (status, body) = call(&app, http("PUT", &format!("/forum/{board}/threads/{thread}/posts/{thread}"), &a_bearer, None,
+        json!({"body": "admin a rewrote it", "title": "admin b title", "tags": [], "category": "General"}))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = call(&app, http("PUT", &format!("/gallery/{board}/works/{work}"), &a_bearer, None,
+        json!({"title": "admin a work", "caption": "caption", "category": "General", "isWip": false}))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = call(&app, http("DELETE", &format!("/albums/{owner_album}/items/{item}"), &a_bearer, None, Value::Null)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    for (id, current) in [(&no_channel, &no_channel_now), (&handed_off, &handed_off_now)] {
+        let (status, body) = present_action(&app, &a_bearer, id, current, json!({"action": "end"})).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert!(!presentation_ended(&state, id));
+    }
+    assert_eq!(applied(&state), before, "a refused action writes nothing");
+    assert!(!state.wdb.get_message_typed(&owner_message).await.unwrap().unwrap().is_deleted);
+    assert!(!state.wdb.get_message_typed(&b_group_message).await.unwrap().unwrap().is_deleted);
+    assert_eq!(state.wdb.get_message_typed(&b_message).await.unwrap().unwrap().content, "admin b wrote this");
+    assert_eq!(state.wdb.get_forum_post(&board, &thread, &thread).await.unwrap().unwrap().body, "admin b post");
+    assert_eq!(state.wdb.get_gallery_work(&board, &work).await.unwrap().unwrap().title, "admin b work");
+    assert_eq!(state.wdb.list_items(&owner_album).await.unwrap().len(), 1);
+    observer.settle().await;
+    assert!(
+        !observer.events.iter().any(|event| CONTENT_BROADCASTS.iter().any(|name| event[0] == *name)),
+        "a refused action is not broadcast: {:?}",
+        observer.events
+    );
+
+    // Allowed with the switch on: admin A on admin B's community content.
+    socket.emit("delete-message", json!({"channelId": room, "messageId": b_message})).await;
+    let deleted = socket.outcome("message-deleted", "delete-error", "message-deleted").await;
+    assert_eq!(deleted["messageId"], b_message.as_str());
+    assert!(state.wdb.get_message_typed(&b_message).await.unwrap().unwrap().is_deleted);
+    socket.emit("toggle-pin-message", json!({"channelId": room, "messageId": b_pinned})).await;
+    let pinned = socket.outcome("message-pinned", "pin-error", "message-pinned").await;
+    assert_eq!(pinned["messageId"], b_pinned.as_str());
+    let current = presentation(&app, &a_bearer, &in_channel).await;
+    let (status, body) = present_action(&app, &a_bearer, &in_channel, &current, json!({"action": "end"})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(presentation_ended(&state, &in_channel));
+}
+
+const PEER_SITE_BROADCASTS: &[&str] = &[
+    "message-deleted", "message-pinned", "role-updated", "user-role-updated", "voice-user-muted",
+    "voice-user-unmuted", "breakout-rooms-closed", "voice-self-kicked", "voice-self-moved",
+];
+
+/// With the switch off, missing, unreadable or holding a non-bool, every peer
+/// site refuses admin A on admin B with the refusal it gave before the switch
+/// existed, and writes and broadcasts nothing; admin A's strict powers over
+/// a member are unchanged.
+#[tokio::test(flavor = "current_thread")]
+async fn peer_sites_unchanged_when_off_missing_or_corrupt() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let state = server(tmp.path()).await;
+    let (owner, admin_a, admin_b, member) = seed(&state).await;
+    let app = app(&state).layer(wabi_server::socketio::create_socket_layer(state.clone()));
+    let room = state.wdb.create_channel("peer off", ChannelKind::Text, owner, false).await.unwrap();
+    let board = state.wdb.create_channel("peer off board", ChannelKind::Forum, owner, false).await.unwrap();
+    let voice = unique_voice_channel(&state, "peer off voice", owner).await;
+    for channel in [&room, &board, &voice] {
+        for id in [owner, admin_a, admin_b, member] {
+            state.wdb.add_channel_member(channel, id, MemberRole::Member).await.unwrap();
+        }
+    }
+    let b_message = state.wdb.send_message(&room, admin_b, "admin b wrote this", false, &[]).await.unwrap();
+    let thread = state.wdb.create_forum_thread(&board, "admin b post", admin_b, Some("admin b title"), None, Some("General")).await.unwrap();
+    let work = state.wdb.upload_gallery_work(&board, "admin b work", "caption", "/uploads/b-work.png", "image/png", "General", false, admin_b)
+        .await.unwrap();
+    let b_album = state.wdb.create_album("channel", &board, "admin b album", admin_b).await.unwrap();
+    let (deck, sequence) = present_deck(&state, &app, owner, admin_b, admin_a).await;
+    let a_bearer = token(&state, admin_a, "a-access", false);
+    let session = start_presentation(&app, &token(&state, admin_b, "b-access", false), &deck, &sequence, Some(&room)).await;
+
+    let mut a_c = Client::connect(&app, &token(&state, admin_a, "a-socket", false)).await;
+    let mut b_c = Client::connect(&app, &token(&state, admin_b, "b-socket", false)).await;
+    let mut observer = Client::connect(&app, &token(&state, member, "m-socket", false)).await;
+    a_c.join_channel(&room).await;
+    observer.join_channel(&room).await;
+    for client in [&mut a_c, &mut b_c, &mut observer] {
+        client.join_voice(&voice).await;
+    }
+    // Admin B mutes itself (an admin-placed mute) and opens breakout rooms.
+    b_c.emit("voice-mute", json!({"channelId": voice, "targetUserId": admin_b})).await;
+    assert_eq!(b_c.outcome("voice-user-muted", "voice-mute-error", "voice-user-muted").await["dbUserId"], admin_b);
+    b_c.emit("create-breakout-rooms", json!({"parentChannelId": voice, "roomCount": 2, "autoAssign": false})).await;
+    b_c.event("breakout-rooms-created").await;
+
+    let forbidden = |body: &Value| body["error"].as_str().map(str::to_string).unwrap_or_else(|| body.to_string());
+    for (round, switch) in [
+        None,
+        Some(r#"{"staff_peer_actions":{"adminsOnAdmins":false}}"#),
+        Some("not-json"),
+        Some(r#"{"staff_peer_actions":{"adminsOnAdmins":"yes"}}"#),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        set_switch(tmp.path(), switch);
+        assert!(!state.admin_peer_actions_granted().await, "{switch:?}");
+        let current = presentation(&app, &a_bearer, &session).await;
+        for client in [&mut a_c, &mut b_c, &mut observer] {
+            client.settle().await;
+            client.events.clear();
+        }
+        let before = applied(&state);
+
+        let refused = a_c.assign(admin_b, "member", "assign-role-error").await;
+        assert_eq!(refused["error"], "Only the server owner can change another administrator's role", "{switch:?}");
+        a_c.emit("voice-mute", json!({"channelId": voice, "targetUserId": admin_b})).await;
+        assert_eq!(a_c.outcome("voice-user-muted", "voice-mute-error", "voice-mute-error").await["error"],
+            "You can only mute members of lower rank", "{switch:?}");
+        a_c.emit("voice-channel-kick", json!({"channelId": voice, "targetUserId": format!("user-{admin_b}")})).await;
+        assert_eq!(a_c.event("voice-channel-kick-error").await["error"], "You can only kick members of lower rank", "{switch:?}");
+        a_c.emit("close-breakout-rooms", json!({"parentChannelId": voice})).await;
+        let error = a_c.outcome("breakout-rooms-closed", "breakout-rooms-error", "breakout-rooms-error").await;
+        assert!(error["error"].as_str().unwrap().contains("outranks"), "{switch:?}: {error}");
+        a_c.emit("voice-unmute", json!({"channelId": voice, "targetUserId": admin_b})).await;
+        assert_eq!(a_c.outcome("voice-user-unmuted", "voice-unmute-error", "voice-unmute-error").await["error"],
+            "You can only unmute members of lower rank", "{switch:?}");
+        a_c.emit("delete-message", json!({"channelId": room, "messageId": b_message})).await;
+        assert_eq!(a_c.outcome("message-deleted", "delete-error", "delete-error").await["error"],
+            "You can only delete messages of members of lower rank", "{switch:?}");
+        a_c.emit("toggle-pin-message", json!({"channelId": room, "messageId": b_message})).await;
+        assert_eq!(a_c.outcome("message-pinned", "pin-error", "pin-error").await["error"],
+            "You can only pin messages of members of lower rank", "{switch:?}");
+        let (status, body) = call(&app, http("DELETE", &format!("/forum/{board}/threads/{thread}/posts/{thread}"), &a_bearer, None, Value::Null)).await;
+        assert_eq!((status, forbidden(&body).as_str()),
+            (StatusCode::FORBIDDEN, "Only the author, or staff who outrank the author, can delete this post"), "{switch:?}");
+        for path in [format!("/gallery/{board}/works/{work}"), format!("/albums/{b_album}")] {
+            let (status, body) = call(&app, http("DELETE", &path, &a_bearer, None, Value::Null)).await;
+            assert_eq!((status, forbidden(&body).as_str()),
+                (StatusCode::FORBIDDEN, "Only the author or a moderator of higher rank can change this content"), "{switch:?} {path}");
+        }
+        let (status, body) = present_action(&app, &a_bearer, &session, &current, json!({"action": "end"})).await;
+        assert_eq!((status, forbidden(&body).as_str()), (StatusCode::FORBIDDEN, "Only the current presenter can control slides"), "{switch:?}");
+
+        assert_eq!(applied(&state), before, "{switch:?}: a refused action writes nothing");
+        assert!(state.is_admin(admin_b as i64).await);
+        assert!(state.wdb.is_user_muted(&voice, admin_b).await.unwrap());
+        assert!(!state.wdb.get_message_typed(&b_message).await.unwrap().unwrap().is_deleted);
+        assert!(!state.wdb.get_forum_post(&board, &thread, &thread).await.unwrap().unwrap().is_deleted);
+        assert!(!state.wdb.get_gallery_work(&board, &work).await.unwrap().unwrap().is_deleted);
+        assert!(state.wdb.list_albums("channel", &board).await.unwrap().iter().any(|album| album.album_id == b_album));
+        assert!(!presentation_ended(&state, &session));
+        for client in [&mut b_c, &mut observer] {
+            client.settle().await;
+            assert!(
+                !client.events.iter().any(|event| PEER_SITE_BROADCASTS.iter().any(|name| event[0] == *name)),
+                "{switch:?}: a refused action is broadcast: {:?}",
+                client.events
+            );
+        }
+
+        // Admin A's strict powers over a member are unchanged.
+        let fresh = state.wdb.create_user(&format!("member-{round}"), None, "registered-test-hash").await.unwrap();
+        for channel in [&room, &voice] {
+            state.wdb.add_channel_member(channel, fresh, MemberRole::Member).await.unwrap();
+        }
+        let fresh_message = state.wdb.send_message(&room, fresh, "a member wrote this", false, &[]).await.unwrap();
+        a_c.emit("delete-message", json!({"channelId": room, "messageId": fresh_message})).await;
+        a_c.outcome("message-deleted", "delete-error", "message-deleted").await;
+        assert!(state.wdb.get_message_typed(&fresh_message).await.unwrap().unwrap().is_deleted);
+        let mut fresh_c = Client::connect(&app, &token(&state, fresh, "f-socket", false)).await;
+        fresh_c.join_voice(&voice).await;
+        a_c.emit("voice-channel-kick", json!({"channelId": voice, "targetUserId": format!("user-{fresh}")})).await;
+        assert_eq!(fresh_c.event("voice-self-kicked").await["channelId"], voice.as_str(), "{switch:?}");
+        a_c.settle().await;
+        assert!(!a_c.saw("voice-channel-kick-error"), "{switch:?}: {:?}", a_c.events);
+    }
+}
