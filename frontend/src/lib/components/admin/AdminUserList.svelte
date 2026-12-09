@@ -105,6 +105,7 @@
 							>
 								{#if user.highestRole === 'owner'}<option value="owner">{getRoleLabel('owner')}</option>{/if}
 								{#if user.isRegistered === false}<option value="guest">{getRoleLabel('guest')}</option>{/if}
+								{#if user.highestRole !== 'owner' && user.isRegistered !== false && getManagedUserRole(user) === 'admin' && !manageableUserRoleOptions.includes('admin')}<option value="admin">{getRoleLabel('admin')}</option>{/if}
 								{#each manageableUserRoleOptions as roleName (roleName)}
 									<option value={roleName}>{getRoleLabel(roleName)}</option>
 								{/each}

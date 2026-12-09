@@ -3915,3 +3915,108 @@ async fn queued_self_move_is_refused_after_a_destination_channel_ban() {
         mover.events
     );
 }
+
+/// The first of `names` this client receives, removed from its queue.
+async fn reply_of(client: &mut SocketClient, names: &[&str]) -> (String, Value) {
+    for _ in 0..20 {
+        if let Some(index) = client.events.iter().position(|event| names.iter().any(|name| event[0] == *name)) {
+            let event = client.events.remove(index);
+            return (event[0].as_str().unwrap().to_string(), event[1].clone());
+        }
+        let result = SocketClient::transport(&client.app, Method::GET, &client.path(), String::new()).await;
+        for packet in result.split('\u{1e}') {
+            if let Some(event) = packet.strip_prefix("42") {
+                client.events.push(serde_json::from_str(event).unwrap());
+            } else if packet == "2" {
+                SocketClient::transport(&client.app, Method::POST, &client.path(), "3".into()).await;
+            }
+        }
+    }
+    panic!("no {names:?} event");
+}
+
+/// Lifting a server ban is a staff power on the banned account: a non-owner
+/// admin cannot unban a peer admin the owner banned, but still unbans a member.
+#[tokio::test]
+async fn unbanning_an_administrator_is_for_the_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let banned_admin = staff_account(&state, "banned admin", "Admin", owner).await;
+    let admin = staff_account(&state, "acting admin", "Admin", owner).await;
+    let app = app(&state);
+    let mut owner_client = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let mut actor = SocketClient::connect(&app, &jwt(&state, &claims(admin, false))).await;
+    let blacklist = state.get_blacklist().await.unwrap();
+
+    for target in [banned_admin, member] {
+        owner_client.emit("admin-ban-user", json!({"requestId": format!("ban-{target}"), "targetUserId": target})).await;
+        owner_client.event("admin-ban-success").await;
+        assert!(blacklist.is_user_banned(target as i64).await.is_some());
+    }
+    actor.barrier().await;
+    actor.events.clear();
+
+    actor.emit("admin-unban-user", json!({"requestId": "peer", "targetUserId": banned_admin})).await;
+    let (kind, reply) = reply_of(&mut actor, &["admin-unban-success", "admin-unban-error"]).await;
+    assert_eq!(kind, "admin-unban-error", "a non-owner admin must not lift a ban on an administrator: {reply}");
+    assert_eq!(reply["targetUserId"], banned_admin);
+    assert!(blacklist.is_user_banned(banned_admin as i64).await.is_some(), "the ban still holds");
+    actor.barrier().await;
+    assert!(!actor.events.iter().any(|event| event[0] == "user-unbanned"), "a refused unban broadcasts nothing");
+
+    // A lower-ranked account's ban is still the admin's to lift, and the owner
+    // lifts the admin's.
+    actor.emit("admin-unban-user", json!({"requestId": "member", "targetUserId": member})).await;
+    let (kind, _) = reply_of(&mut actor, &["admin-unban-success", "admin-unban-error"]).await;
+    assert_eq!(kind, "admin-unban-success");
+    assert!(blacklist.is_user_banned(member as i64).await.is_none());
+    owner_client.emit("admin-unban-user", json!({"requestId": "owner", "targetUserId": banned_admin})).await;
+    owner_client.event("admin-unban-success").await;
+    assert!(blacklist.is_user_banned(banned_admin as i64).await.is_none());
+}
+
+/// Emoji are content their uploader owns: an admin deletes only its own and
+/// those uploaded by a lower rank; the owner deletes anyone's.
+#[tokio::test]
+async fn emoji_deletion_reaches_only_uploads_of_lower_rank() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let admin = staff_account(&state, "emoji admin", "Admin", owner).await;
+    let peer_admin = staff_account(&state, "emoji peer admin", "Admin", owner).await;
+    for (name, uploader) in [("by_owner", owner), ("by_peer", peer_admin), ("by_member", member), ("by_self", admin)] {
+        state
+            .wdb
+            .upsert_emote(name, "/uploads/canary", name, "", "custom", "emoji", uploader)
+            .await
+            .unwrap();
+    }
+    let app = app(&state);
+    let mut actor = SocketClient::connect(&app, &jwt(&state, &claims(admin, false))).await;
+    let mut owner_client = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let exists = |name: &'static str| {
+        let state = state.clone();
+        async move { state.wdb.get_emotes().await.unwrap().iter().any(|emote| emote.name == name) }
+    };
+
+    for name in ["by_owner", "by_peer"] {
+        actor.emit("delete-emoji", json!({"name": name})).await;
+        let (kind, reply) = reply_of(&mut actor, &["delete-emoji-success", "delete-emoji-error"]).await;
+        assert_eq!(kind, "delete-emoji-error", "a non-owner admin must not delete {name}: {reply}");
+        assert!(exists(name).await, "{name} must survive a refused delete");
+    }
+    actor.barrier().await;
+    assert!(!actor.events.iter().any(|event| event[0] == "emojis-list"), "a refused delete broadcasts nothing");
+
+    for name in ["by_member", "by_self"] {
+        actor.emit("delete-emoji", json!({"name": name})).await;
+        let (kind, reply) = reply_of(&mut actor, &["delete-emoji-success", "delete-emoji-error"]).await;
+        assert_eq!(kind, "delete-emoji-success", "{name}: {reply}");
+        assert!(!exists(name).await);
+    }
+    owner_client.emit("delete-emoji", json!({"name": "by_peer"})).await;
+    owner_client.event("delete-emoji-success").await;
+    assert!(!exists("by_peer").await);
+    assert!(exists("by_owner").await);
+}

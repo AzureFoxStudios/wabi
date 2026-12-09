@@ -205,8 +205,11 @@ export function buildUserMenuItems(ctx: BuildMenuContext): ContextMenuItem[] {
 	const myRole = currentUser?.highestRole;
 	const canManageRoles = myRole === 'owner' || myRole === 'admin';
 
+	// Staff powers need a strictly higher rank: only the owner acts on an admin.
+	const targetIsAdmin = getTargetRoleNames(contextMenuUser).has('admin');
 	const canManageContextUserRoles = (): boolean => {
 		if (!contextMenuUser.dbUserId || contextMenuUser.isRegistered === false || isSelf || !canManageRoles) return false;
+		if (myRole !== 'owner' && targetIsAdmin) return false;
 		return contextMenuUser.highestRole !== 'owner';
 	};
 
@@ -267,7 +270,9 @@ export function buildUserMenuItems(ctx: BuildMenuContext): ContextMenuItem[] {
 		// Live role list: lore roles from the catalog plus mod for moderation.
 		// `make-role:<id>` grants, `remove-role:<id>` reverts to member — the
 		// host component maps those ids to the assign-role flow.
-		const offerable = selectAssignableRoles(ctx.roleDefinitions, ctx.rolePriority);
+		// Only the owner makes an administrator.
+		const offerable = selectAssignableRoles(ctx.roleDefinitions, ctx.rolePriority)
+			.filter((role) => myRole === 'owner' || role.roleName !== 'admin');
 
 		items.push({ id: 'role-divider', type: 'separator' });
 
@@ -289,7 +294,9 @@ export function buildUserMenuItems(ctx: BuildMenuContext): ContextMenuItem[] {
 		const isBanned = typeof contextMenuUser.dbUserId === 'number'
 			? ctx.bannedUserIds?.has(contextMenuUser.dbUserId) ?? false
 			: false;
-		if (isBanned) items.push({ id: 'unban-user', label: 'Unban', icon: 'settings', onSelect: () => {} });
+		if (isBanned) {
+			if (myRole === 'owner' || !targetIsAdmin) items.push({ id: 'unban-user', label: 'Unban', icon: 'settings', onSelect: () => {} });
+		}
 		else items.push({ id: 'ban-user', label: 'Ban from server', icon: 'settings', danger: true, onSelect: () => {} });
 	}
 

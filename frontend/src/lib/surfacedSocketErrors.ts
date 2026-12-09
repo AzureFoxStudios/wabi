@@ -20,5 +20,6 @@ export const SURFACED_SOCKET_ERRORS = [
 	'incident-error',
 	'voice-channel-kick-error',
 	'move-user-to-voice-channel-error',
-	'breakout-rooms-error'
+	'breakout-rooms-error',
+	'delete-emoji-error'
 ] as const;

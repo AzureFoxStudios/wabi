@@ -496,12 +496,16 @@
 		if (isOwnProfile) return false;
 		if ((self.highestRole !== 'owner' && self.highestRole !== 'admin')) return false;
 		if (user.highestRole === 'owner') return false;
+		// Staff powers need a strictly higher rank: only the owner acts on an admin.
+		if (self.highestRole !== 'owner' && (user.highestRole === 'admin' || (user.roles || []).includes('admin'))) return false;
 		return true;
 	})();
 
 	// Live role list for the moderation buttons: lore roles from the catalog
 	// plus mod. Kept compact — the member list shows the full set.
-	$: popoutAssignableRoles = canManageRoles ? selectAssignableRoles($roleDefinitions) : [];
+	$: popoutAssignableRoles = canManageRoles
+		? selectAssignableRoles($roleDefinitions).filter((role) => $currentUser?.highestRole === 'owner' || role.roleName !== 'admin')
+		: [];
 	$: popoutRoles = popoutAssignableRoles.slice(0, 6);
 	$: hiddenRoleCount = Math.max(0, popoutAssignableRoles.length - popoutRoles.length);
 

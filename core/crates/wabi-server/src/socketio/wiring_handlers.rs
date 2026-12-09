@@ -52,6 +52,31 @@ pub async fn handle_delete_emoji(
         return;
     }
 
+    // An emote belongs to its uploader: an admin deletes its own and those
+    // uploaded by a lower rank. An unknown uploader is the owner's alone.
+    let emotes = match state.app.wdb.get_emotes().await {
+        Ok(emotes) => emotes,
+        Err(e) => {
+            warn!("[sio] delete-emoji: could not read emotes: {}", e);
+            let _ = socket.emit("delete-emoji-error", &json!({ "error": "Emoji could not be checked" }));
+            return;
+        }
+    };
+    if let Some(emote) = emotes.iter().find(|emote| emote.name == name) {
+        let creator = emote.created_by_user_id as i64;
+        let allowed = creator == caller_id
+            || if creator == 0 {
+                state.app.is_owner(caller_id).await
+            } else {
+                state.app.outranks(caller_id, creator).await
+            };
+        if !allowed {
+            warn!("[sio] delete-emoji: user {} may not delete emoji uploaded by {}", caller_id, creator);
+            let _ = socket.emit("delete-emoji-error", &json!({ "error": "You can only delete emoji uploaded by members of lower rank" }));
+            return;
+        }
+    }
+
     if let Err(e) = state.app.wdb.delete_emote(&name).await {
         warn!("[sio] delete-emoji failed: {}", e);
         let _ = socket.emit("delete-emoji-error", &json!({ "error": "Failed to delete emoji" }));
@@ -372,6 +397,30 @@ pub async fn handle_assign_role(socket: SocketRef, data: Value, state: &SioState
         return;
     }
 
+    // Changing another account's role is a staff power on that account: the
+    // caller must strictly outrank it, and may grant only roles below its own
+    // rank, so only the owner makes or unmakes an administrator.
+    if target_user_id != caller_id {
+        if !state.app.outranks(caller_id, target_user_id).await {
+            warn!("[sio] assign-role: user {} does not outrank {}", caller_id, target_user_id);
+            let _ = socket.emit("assign-role-error", &json!({ "requestId": request_id, "targetUserId": target_user_id,
+                "error": "Only the server owner can change another administrator's role" }));
+            return;
+        }
+        let role_rank = match role {
+            MemberRole::Owner => 3,
+            MemberRole::Admin => 2,
+            MemberRole::Moderator => 1,
+            _ => 0,
+        };
+        if role_rank >= state.app.staff_rank(caller_id).await.unwrap_or(0) {
+            warn!("[sio] assign-role: user {} may not grant {}", caller_id, role_name);
+            let _ = socket.emit("assign-role-error", &json!({ "requestId": request_id, "targetUserId": target_user_id,
+                "error": "Only the server owner can make an administrator" }));
+            return;
+        }
+    }
+
     // One authoritative RBAC event. A second write to an empty channel's
     // membership is unrelated to server roles and can fail independently.
     if let Err(e) = state.app.wdb.ingest_event("rbac", "assign_role", &json!({
@@ -506,8 +555,9 @@ pub async fn handle_admin_ban_user(socket: SocketRef, data: Value, state: &SioSt
 }
 
 /// Admin unban surface: removes the target from the durable blacklist.
-/// Same gate and target validation as the ban path; lifting a ban is never
-/// a privilege escalation so the self/owner/admin protections don't apply.
+/// Same gate and target validation as the ban path. Lifting a ban is a staff
+/// power on the banned account and needs strictly higher rank: an admin may
+/// lift a ban on a lower rank, and only the owner lifts one on an admin.
 #[allow(dead_code)]
 pub async fn handle_admin_unban_user(socket: SocketRef, data: Value, state: &SioState, io: &SocketIo) {
     let request_id = data.get("requestId").cloned().unwrap_or(Value::Null);
@@ -529,6 +579,12 @@ pub async fn handle_admin_unban_user(socket: SocketRef, data: Value, state: &Sio
     if !matches!(state.app.wdb.get_user(target_user_id as u64).await,
         Ok(Some(user)) if !user.password_hash.is_empty() && user.is_active) {
         let _ = socket.emit("admin-unban-error", &json!({ "requestId": request_id, "targetUserId": target_user_id, "error": "Unbans can only be applied to active registered members" }));
+        return;
+    }
+
+    if !state.app.outranks(caller_id, target_user_id).await {
+        warn!("[sio] admin-unban-user: user {} does not outrank {}", caller_id, target_user_id);
+        let _ = socket.emit("admin-unban-error", &json!({ "requestId": request_id, "targetUserId": target_user_id, "error": "Only the server owner can lift a ban on an administrator" }));
         return;
     }
 

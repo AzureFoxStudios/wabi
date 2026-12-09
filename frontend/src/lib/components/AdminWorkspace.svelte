@@ -194,7 +194,9 @@
 	const canModerate = $derived(canManageRoles || $currentUser?.highestRole === 'mod');
 	const manageableUserRoleOptions = $derived.by((): ManagedUserRole[] => {
 		const roles = roleDefinitions.filter((role) => ['member', 'mod', 'admin'].includes(role.roleName)).map((role) => role.roleName as ManagedUserRole);
-		return roles.length > 0 ? roles : ['member', 'mod', 'admin'];
+		const offered: ManagedUserRole[] = roles.length > 0 ? roles : ['member', 'mod', 'admin'];
+		// Only the owner makes an administrator; the server refuses anyone else.
+		return $currentUser?.highestRole === 'owner' ? offered : offered.filter((role) => role !== 'admin');
 	});
 	const customChannels = $derived(adminChannelDirectory($channels));
 	const openAdminChannel = createAdminChannelOpener({
@@ -269,6 +271,8 @@
 		if (!user.dbUserId || user.isRegistered === false) return false;
 		const latest = rosterUsers.find((entry) => entry.dbUserId === user.dbUserId) ?? user;
 		if (latest.highestRole === 'owner' || latest.isRegistered === false) return false;
+		// Staff powers need a strictly higher rank: only the owner acts on an admin.
+		if ($currentUser.highestRole !== 'owner' && userHasRole(latest, 'admin')) return false;
 		return true;
 	}
 

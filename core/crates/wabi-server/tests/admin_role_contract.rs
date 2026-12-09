@@ -346,9 +346,11 @@ async fn concurrent_admin_replacements_publish_each_committed_role_in_order() {
         })).await.unwrap();
     }
     let app = router(&state);
-    let mut first = Client::connect(&app, &token(&state, first_admin)).await;
-    let mut second = Client::connect(&app, &token(&state, second_admin)).await;
+    // Only the owner may make an admin, so two owner sockets race here.
+    let mut first = Client::connect(&app, &token(&state, owner)).await;
+    let mut second = Client::connect(&app, &token(&state, owner)).await;
     let mut observer = Client::connect(&app, &token(&state, owner)).await;
+    let mut first_admin_client = Client::connect(&app, &token(&state, first_admin)).await;
     let before = state.wdb.engine().projection_state().applied_commit_seq();
     tokio::join!(
         first.emit("assign-role", json!({"targetUserId":target,"roleName":"admin","requestId":"first"})),
@@ -367,17 +369,18 @@ async fn concurrent_admin_replacements_publish_each_committed_role_in_order() {
     // Demotion and another command by that same administrator have two valid
     // serial orders. Once demotion wins, stale socket identity cannot authorize
     // a new write. If the other command wins first, it must be acknowledged.
+    let racing_target = state.wdb.create_user("racing-target", None, "registered-test-hash").await.unwrap();
     let before_demotion = state.wdb.engine().projection_state().applied_commit_seq();
     tokio::join!(
         observer.emit("assign-role", json!({"targetUserId":first_admin,"roleName":"member","requestId":"demote"})),
-        first.emit("assign-role", json!({"targetUserId":target,"roleName":"admin","requestId":"racing"})),
+        first_admin_client.emit("assign-role", json!({"targetUserId":racing_target,"roleName":"mod","requestId":"racing"})),
     );
     assert_eq!(observer.event("assign-role-success").await["requestId"], "demote");
-    let (kind, result) = first.event_one_of(&["assign-role-success", "assign-role-error"]).await;
+    let (kind, result) = first_admin_client.event_one_of(&["assign-role-success", "assign-role-error"]).await;
     assert_eq!(result["requestId"], "racing");
     let accepted = kind == "assign-role-success";
     assert_eq!(state.get_user_highest_role(first_admin as i64).await, "Member");
-    assert_eq!(state.get_user_highest_role(target as i64).await, if accepted { "Admin" } else { final_role });
+    assert_eq!(state.get_user_highest_role(racing_target as i64).await, if accepted { "Moderator" } else { "Member" });
     assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), before_demotion + if accepted { 2 } else { 1 });
 }
 
@@ -893,4 +896,44 @@ async fn staff_rank_fails_closed_when_the_stored_role_does_not_decode() {
     assert!(!state.outranks(unreadable, member as i64).await, "an unreadable role grants no staff power");
     assert!(!state.outranks(owner as i64, unreadable).await, "an unreadable target ranks as owner");
     assert_eq!(state.staff_rank(moderator).await, Some(1), "a readable row still ranks");
+}
+
+/// Changing another account's server role is a staff power on that account:
+/// a non-owner admin may not demote a peer admin, and may grant only roles
+/// below its own rank, so only the owner makes an admin.
+#[tokio::test]
+async fn a_non_owner_admin_cannot_change_a_peer_admins_role_or_make_an_admin() {
+    let dir = tempfile::tempdir().unwrap(); let state = server(dir.path()).await;
+    let (owner, member, _) = seed(&state).await;
+    let admin = state.wdb.create_user("rank admin", None, "registered-test-hash").await.unwrap();
+    let peer = state.wdb.create_user("rank peer admin", None, "registered-test-hash").await.unwrap();
+    for uid in [admin, peer] {
+        state.wdb.ingest_event("rbac", "assign_role", &json!({
+            "userId":uid,"workspaceId":"default-workspace","role":"Admin","assignedBy":owner,
+        })).await.unwrap();
+    }
+    let app = router(&state);
+    let mut actor = Client::connect(&app, &token(&state, admin)).await;
+    let mut owner_client = Client::connect(&app, &token(&state, owner)).await;
+
+    let before = state.wdb.engine().projection_state().applied_commit_seq();
+    for (target, role) in [(peer, "member"), (peer, "mod"), (member, "admin")] {
+        let request = format!("refused-{role}-{target}");
+        actor.emit("assign-role", json!({"targetUserId":target,"roleName":role,"requestId":request})).await;
+        let (kind, result) = actor.event_one_of(&["assign-role-success", "assign-role-error"]).await;
+        assert_eq!(result["requestId"], request);
+        assert_eq!(kind, "assign-role-error", "a non-owner admin assigning {role} to {target} must be refused");
+    }
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), before, "a refused change writes nothing");
+    assert_eq!(state.get_user_highest_role(peer as i64).await, "Admin");
+    assert_eq!(state.get_user_highest_role(member as i64).await, "Member");
+
+    // A role below the actor's rank on a lower-ranked account still works,
+    // and the owner may make or unmake an admin.
+    actor.assign(member, "mod", "assign-role-success").await;
+    assert_eq!(state.get_user_highest_role(member as i64).await, "Moderator");
+    owner_client.assign(member, "admin", "assign-role-success").await;
+    assert_eq!(state.get_user_highest_role(member as i64).await, "Admin");
+    owner_client.assign(peer, "member", "assign-role-success").await;
+    assert_eq!(state.get_user_highest_role(peer as i64).await, "Member");
 }
