@@ -211,3 +211,228 @@ async fn resumable_upload_rejects_gaps_and_overrun_then_publishes_complete_bytes
     );
     assert!(state.upload_state.sessions.read().await.is_empty());
 }
+
+fn guest_token(id: u64, secret: &str) -> String {
+    let now = chrono::Utc::now().timestamp();
+    let claims = JwtClaims {
+        sub: id.to_string(),
+        username: format!("guest-{id}"),
+        is_guest: true,
+        exp: now + 3600,
+        iat: now,
+        jti: uuid::Uuid::new_v4().to_string(),
+        stepup: false,
+        token_type: "access".into(),
+    };
+    jsonwebtoken::encode(
+        &jsonwebtoken::Header::default(),
+        &claims,
+        &jsonwebtoken::EncodingKey::from_secret(secret.as_bytes()),
+    )
+    .unwrap()
+}
+
+/// Every file under `uploads/`, staging area included.
+fn uploads_tree(root: &Path) -> Vec<std::path::PathBuf> {
+    fn walk(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else {
+                out.push(path);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(&root.join("uploads"), &mut out);
+    out.sort();
+    out
+}
+
+async fn branding_call(app: &Router, bearer: &str) -> StatusCode {
+    let boundary = "wabi-branding-test-boundary";
+    let mut body = Vec::new();
+    body.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"logo.png\"\r\nContent-Type: image/png\r\n\r\n").as_bytes());
+    body.extend_from_slice(b"branding-bytes");
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    app.clone()
+        .oneshot(
+            Request::post("/upload")
+                .header("authorization", format!("Bearer {bearer}"))
+                .header(
+                    "content-type",
+                    format!("multipart/form-data; boundary={boundary}"),
+                )
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+        .status()
+}
+
+#[tokio::test]
+async fn outsider_cannot_start_an_upload_into_a_private_conversation() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = Arc::new(AppState::new(config(temp.path())).await.unwrap());
+    let a = state.wdb.create_user("a", None, "registered-hash").await.unwrap();
+    let b = state.wdb.create_user("b", None, "registered-hash").await.unwrap();
+    let outsider = state.wdb.create_user("c", None, "registered-hash").await.unwrap();
+    let group = state
+        .wdb
+        .create_channel("group", wabidb::domain::ChannelKind::GroupDm, a, false)
+        .await
+        .unwrap();
+    for member in [a, b] {
+        state
+            .wdb
+            .add_channel_member(&group, member, wabidb::domain::MemberRole::Member)
+            .await
+            .unwrap();
+    }
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let init = json!({
+        "fileName": "note.txt",
+        "fileSize": 4,
+        "mimeType": "application/octet-stream",
+        "channelId": group
+    });
+
+    let before = uploads_tree(temp.path());
+    let (status, body) = json_call(
+        &app,
+        "/upload/resumable/init",
+        &token(outsider, &state.config.jwt_secret),
+        init.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(body.get("uploadId").is_none(), "{body}");
+    assert!(state.upload_state.sessions.read().await.is_empty());
+    assert_eq!(uploads_tree(temp.path()), before, "no staging file was created");
+
+    // A participant of the same room starts the same upload.
+    let (status, body) = json_call(
+        &app,
+        "/upload/resumable/init",
+        &token(a, &state.config.jwt_secret),
+        init,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["uploadId"].as_str().is_some_and(|id| !id.is_empty()));
+    assert_eq!(state.upload_state.sessions.read().await.len(), 1);
+}
+
+#[tokio::test]
+async fn another_account_cannot_continue_or_complete_my_upload_session() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = Arc::new(AppState::new(config(temp.path())).await.unwrap());
+    let a = state.wdb.create_user("a", None, "registered-hash").await.unwrap();
+    let b = state.wdb.create_user("b", None, "registered-hash").await.unwrap();
+    let a_bearer = token(a, &state.config.jwt_secret);
+    let b_bearer = token(b, &state.config.jwt_secret);
+    let app = create_api_router(state.clone()).with_state(state.clone());
+
+    let (status, init) = json_call(
+        &app,
+        "/upload/resumable/init",
+        &a_bearer,
+        json!({
+            "fileName": "note.txt",
+            "fileSize": 4,
+            "mimeType": "application/octet-stream",
+            "channelId": ""
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let upload_id = init["uploadId"].as_str().unwrap();
+    let upload_token = init["uploadToken"].as_str().unwrap();
+    let before = uploads_tree(temp.path());
+
+    // B cannot resume A's session to learn its token.
+    let (status, body) = json_call(
+        &app,
+        "/upload/resumable/init",
+        &b_bearer,
+        json!({
+            "uploadId": upload_id,
+            "fileName": "note.txt",
+            "fileSize": 4,
+            "mimeType": "application/octet-stream",
+            "channelId": ""
+        }),
+    )
+    .await;
+    assert!(!status.is_success(), "{status} {body}");
+    assert_ne!(body["uploadToken"].as_str(), Some(upload_token), "{body}");
+
+    // A sends every byte, so only the uploader check stands between B and
+    // publication.
+    assert_eq!(
+        chunk_call(&app, upload_id, upload_token, 0, b"abcd").await,
+        StatusCode::OK
+    );
+    let staged = uploads_tree(temp.path());
+
+    // B cannot complete A's session even holding its id and token.
+    let complete = json!({"uploadId": upload_id, "uploadToken": upload_token});
+    let (status, body) =
+        json_call(&app, "/upload/resumable/complete", &b_bearer, complete.clone()).await;
+    assert!(!status.is_success(), "{status} {body}");
+    assert!(body.get("fileUrl").is_none(), "{body}");
+    assert_eq!(uploads_tree(temp.path()), staged, "nothing was published");
+    assert_eq!(staged.len(), before.len(), "only the staging file exists");
+    {
+        let sessions = state.upload_state.sessions.read().await;
+        let session = sessions.get(upload_id).expect("A's session survives");
+        assert_eq!(session.uploaded_bytes, 4);
+        assert_eq!(session.uploader_id, Some(a as i64));
+    }
+
+    // A completes; the file is published.
+    let (status, done) = json_call(&app, "/upload/resumable/complete", &a_bearer, complete).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    let filename = done["fileUrl"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("/uploads/")
+        .unwrap();
+    assert_eq!(
+        std::fs::read(temp.path().join("uploads").join(filename)).unwrap(),
+        b"abcd"
+    );
+}
+
+#[tokio::test]
+async fn branding_upload_is_admin_only() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = Arc::new(AppState::new(config(temp.path())).await.unwrap());
+    let owner = state.wdb.create_user("owner", None, "registered-hash").await.unwrap();
+    state.wdb.claim_owner(owner).await.unwrap();
+    *state.owner_user_id.write().await = Some(owner as i64);
+    let member = state.wdb.create_user("member", None, "registered-hash").await.unwrap();
+    let secret = state.config.jwt_secret.clone();
+    let app = create_api_router(state.clone()).with_state(state.clone());
+
+    let before = uploads_tree(temp.path());
+    for (who, bearer) in [
+        ("member", token(member, &secret)),
+        ("guest member", guest_token(member, &secret)),
+        // A guest session is refused even on an admin account.
+        ("guest owner", guest_token(owner, &secret)),
+    ] {
+        let status = branding_call(&app, &bearer).await;
+        assert!(!status.is_success(), "{who}: {status}");
+        assert_eq!(uploads_tree(temp.path()), before, "{who} published nothing");
+    }
+
+    // The owner publishes a branding asset.
+    assert_eq!(branding_call(&app, &token(owner, &secret)).await, StatusCode::OK);
+    assert_eq!(uploads_tree(temp.path()).len(), before.len() + 1);
+}
