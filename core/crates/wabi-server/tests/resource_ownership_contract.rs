@@ -1891,3 +1891,344 @@ async fn forum_solution_on_a_higher_ranks_thread_needs_its_author() {
     );
     assert!(is_solution(owners, reply_to_owner).await);
 }
+
+#[tokio::test]
+async fn gallery_staff_reach_only_works_and_feedback_by_lower_rank() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (ids, _) = ranked_forum(&state).await;
+    let [owner, admin_a, _, mod_m, mod_n, member] = ids;
+    let ch = channel(&state, &ids, ChannelKind::Gallery).await;
+    let mut works = std::collections::HashMap::new();
+    for author in [owner, admin_a, member] {
+        let work = state
+            .wdb
+            .upload_gallery_work(
+                &ch,
+                "original work",
+                "caption",
+                "/uploads/example.png",
+                "image/png",
+                "General",
+                false,
+                author,
+            )
+            .await
+            .unwrap();
+        works.insert(author, work);
+    }
+    let feedback = state
+        .wdb
+        .add_gallery_feedback(&ch, &works[&owner], "moderator feedback", 10.0, 20.0, mod_n)
+        .await
+        .unwrap();
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let path = |author: u64| format!("/gallery/{ch}/works/{}", works[&author]);
+    let work = |author: u64| {
+        let state = state.clone();
+        let ch = ch.clone();
+        let id = works[&author].clone();
+        async move { state.wdb.get_gallery_work(&ch, &id).await.unwrap().unwrap() }
+    };
+    let feedback_count = || {
+        let state = state.clone();
+        let ch = ch.clone();
+        let id = works[&owner].clone();
+        async move { state.wdb.list_gallery_feedback(&ch, &id).await.unwrap().len() }
+    };
+
+    let seq = state.wdb.engine().projection_state().applied_commit_seq();
+    let (status, body) =
+        request(&app, Method::DELETE, &path(admin_a), &jwt(&state, mod_m), Value::Null).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "moderator deleted an admin's work: {body}");
+    let (status, body) = request(
+        &app,
+        Method::PUT,
+        &path(owner),
+        &jwt(&state, admin_a),
+        work_edit("admin rewrite of the owner's work"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "admin rewrote the owner's work: {body}");
+    let (status, body) = request(
+        &app,
+        Method::DELETE,
+        &format!("{}/feedback/{feedback}", path(owner)),
+        &jwt(&state, mod_m),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "moderator deleted a peer's feedback: {body}");
+    assert_eq!(
+        state.wdb.engine().projection_state().applied_commit_seq(),
+        seq,
+        "a refused gallery moderation wrote something"
+    );
+    assert!(!work(admin_a).await.is_deleted);
+    assert_eq!(work(owner).await.title, "original work");
+    assert_eq!(feedback_count().await, 1);
+
+    // A higher rank still reaches a lower one, and an author its own feedback.
+    assert_eq!(
+        request(&app, Method::DELETE, &path(member), &jwt(&state, mod_m), Value::Null)
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert!(work(member).await.is_deleted);
+    assert_eq!(
+        request(&app, Method::PUT, &path(admin_a), &jwt(&state, owner), work_edit("owner edit"))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(work(admin_a).await.title, "owner edit");
+    assert_eq!(
+        request(
+            &app,
+            Method::DELETE,
+            &format!("{}/feedback/{feedback}", path(owner)),
+            &jwt(&state, mod_n),
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn album_staff_delete_reaches_only_albums_of_lower_rank() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (ids, _) = ranked_forum(&state).await;
+    let [owner, admin_a, admin_b, mod_m, _, member] = ids;
+    let room = channel(&state, &ids, ChannelKind::Text).await;
+    let mut albums = std::collections::HashMap::new();
+    for author in [owner, admin_b, member] {
+        albums.insert(
+            author,
+            state.wdb.create_album("channel", &room, "album", author).await.unwrap(),
+        );
+    }
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let path = |author: u64| format!("/albums/{}", albums[&author]);
+
+    let seq = state.wdb.engine().projection_state().applied_commit_seq();
+    for (actor, author) in [(mod_m, owner), (admin_a, admin_b), (admin_a, owner)] {
+        let (status, body) =
+            request(&app, Method::DELETE, &path(author), &jwt(&state, actor), Value::Null).await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "user {actor} deleted the album of equal or higher rank {author}: {body}"
+        );
+    }
+    assert_eq!(
+        state.wdb.engine().projection_state().applied_commit_seq(),
+        seq,
+        "a refused album delete wrote something"
+    );
+    assert_eq!(state.wdb.list_albums("channel", &room).await.unwrap().len(), 3);
+
+    for (actor, author) in [(admin_a, member), (owner, admin_b)] {
+        assert_eq!(
+            request(&app, Method::DELETE, &path(author), &jwt(&state, actor), Value::Null)
+                .await
+                .0,
+            StatusCode::NO_CONTENT,
+            "user {actor} could not delete the album of lower rank {author}"
+        );
+    }
+    assert_eq!(
+        request(&app, Method::DELETE, &path(owner), &jwt(&state, owner), Value::Null)
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    assert!(state.wdb.list_albums("channel", &room).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn album_item_staff_removal_needs_to_outrank_the_uploader() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (ids, _) = ranked_forum(&state).await;
+    let [owner, _, _, mod_m, _, member] = ids;
+    let ch = channel(&state, &ids, ChannelKind::Gallery).await;
+    let album = state.wdb.create_album("channel", &ch, "member album", member).await.unwrap();
+    let mut items = std::collections::HashMap::new();
+    for (file, uploader) in [("owner.png", owner), ("member.png", member), ("member-2.png", member)] {
+        items.insert(
+            file,
+            state
+                .wdb
+                .add_item(&album, &format!("/uploads/{file}"), file, None, None, Some("image/png"), uploader)
+                .await
+                .unwrap(),
+        );
+        state
+            .upload_registry
+            .record(file, file, Some(ch.clone()), Some(uploader as i64),
+                wabi_server::upload_registry::UploadKind::Attachment, 10)
+            .await
+            .unwrap();
+    }
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let path = |file: &str| format!("/albums/{album}/items/{}", items[file]);
+    let listed = |file: &'static str| {
+        let state = state.clone();
+        let album = album.clone();
+        let id = items[file].clone();
+        async move {
+            state.wdb.list_items(&album).await.unwrap().iter().any(|i| i.item_id == id)
+        }
+    };
+
+    let seq = state.wdb.engine().projection_state().applied_commit_seq();
+    let (status, body) =
+        request(&app, Method::DELETE, &path("owner.png"), &jwt(&state, mod_m), Value::Null).await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "moderator removed an item the owner added: {body}"
+    );
+    assert_eq!(
+        state.wdb.engine().projection_state().applied_commit_seq(),
+        seq,
+        "a refused album item removal wrote something"
+    );
+    assert!(listed("owner.png").await);
+
+    // The album's owner still removes anything in it, and staff an item a lower rank added.
+    assert_eq!(
+        request(&app, Method::DELETE, &path("owner.png"), &jwt(&state, member), Value::Null)
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    assert!(!listed("owner.png").await);
+    assert_eq!(
+        request(&app, Method::DELETE, &path("member.png"), &jwt(&state, mod_m), Value::Null)
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    assert!(!listed("member.png").await);
+    assert_eq!(
+        request(&app, Method::DELETE, &path("member-2.png"), &jwt(&state, owner), Value::Null)
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    assert!(state.wdb.list_items(&album).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn incident_staff_edits_reach_only_reports_by_lower_rank() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (ids, _) = ranked_forum(&state).await;
+    let [owner, admin_a, admin_b, mod_m, mod_n, member] = ids;
+    let ch = channel(&state, &ids, ChannelKind::Incident).await;
+    let mut incidents = std::collections::HashMap::new();
+    for reporter in [owner, admin_b, member] {
+        incidents.insert(
+            reporter,
+            state
+                .wdb
+                .create_incident(&ch, "original", "original body", "low", reporter)
+                .await
+                .unwrap(),
+        );
+    }
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let path = |reporter: u64| format!("/incidents/{ch}/{}", incidents[&reporter]);
+    let stored = |reporter: u64| {
+        let state = state.clone();
+        let ch = ch.clone();
+        let id = incidents[&reporter].clone();
+        async move { state.wdb.get_incident(&ch, &id).await.unwrap().unwrap() }
+    };
+
+    let seq = state.wdb.engine().projection_state().applied_commit_seq();
+    for (actor, reporter) in [(mod_m, owner), (admin_a, admin_b), (admin_a, owner)] {
+        let (status, body) = request(
+            &app,
+            Method::PUT,
+            &path(reporter),
+            &jwt(&state, actor),
+            json!({"description": "staff rewrite"}),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "user {actor} rewrote the incident of equal or higher rank {reporter}: {body}"
+        );
+        let (status, body) = request(
+            &app,
+            Method::POST,
+            &format!("{}/resolve", path(reporter)),
+            &jwt(&state, actor),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "user {actor} resolved the incident of equal or higher rank {reporter}: {body}"
+        );
+    }
+    assert_eq!(
+        state.wdb.engine().projection_state().applied_commit_seq(),
+        seq,
+        "a refused incident edit wrote something"
+    );
+    for reporter in [owner, admin_b] {
+        let incident = stored(reporter).await;
+        assert_eq!(incident.description, "original body");
+        assert_ne!(incident.status, "resolved");
+    }
+
+    // A higher rank reaches a lower one's report, and an assignee moves the status.
+    let (status, body) = request(
+        &app,
+        Method::PUT,
+        &path(member),
+        &jwt(&state, mod_m),
+        json!({"description": "moderator note"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(stored(member).await.description, "moderator note");
+    let (status, body) = request(
+        &app,
+        Method::PUT,
+        &path(owner),
+        &jwt(&state, owner),
+        json!({"assignedUserId": mod_n}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = request(
+        &app,
+        Method::PUT,
+        &path(owner),
+        &jwt(&state, mod_n),
+        json!({"status": "investigating"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(stored(owner).await.status, "investigating");
+    let (status, body) = request(
+        &app,
+        Method::POST,
+        &format!("{}/resolve", path(admin_b)),
+        &jwt(&state, owner),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(stored(admin_b).await.status, "resolved");
+}

@@ -349,6 +349,17 @@ async fn delete_item(
                     &state, &auth, &album.scope_id, album.owner_user_id,
                 )
                 .await?;
+                // Staff (not the album's owner) must also outrank whoever added the item.
+                if auth.user_id as u64 != album.owner_user_id {
+                    if let Some(uploader) = uploader {
+                        if !state.outranks(auth.user_id, uploader).await {
+                            return Err(AppError::Forbidden(
+                                "Only the author or a moderator of higher rank can change this content"
+                                    .into(),
+                            ));
+                        }
+                    }
+                }
             }
             state
                 .wdb

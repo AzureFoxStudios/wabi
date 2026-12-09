@@ -23,6 +23,7 @@ pub(crate) async fn require_author_or_moderator(
         && auth.user_id > 0
         && !crate::channel_access::is_conversation(channel.channel_kind)
         && (state.is_admin(auth.user_id).await || state.has_role(auth.user_id, "Moderator").await)
+        && state.outranks(auth.user_id, author_user_id as i64).await
     {
         return Ok(());
     }
