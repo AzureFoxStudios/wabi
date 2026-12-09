@@ -114,7 +114,20 @@ Upload implementation belongs to its separate owner. This does not
 establish complete API audit coverage, independent crypto verification,
 deployment acceptance or production HA.
 
-Branch `claude/bold-pasteur-gfch5s` (not merged or deployed) adds an owner-only switch under Admin › Roles, "Admins can act on other admins", off by default; with it on, an admin can demote another admin to Moderator or Member, moderate them in community voice, delete or pin their community messages, delete their forum posts, gallery works, feedback and albums in community channels, and end their community presentations. Turning it on needs a fresh owner password step-up. Server contract tests and frontend unit tests cover it; it has not been tried in a real browser. See [Roles](architecture/ROLES.md#admins-can-act-on-other-admins).
+Branch `claude/bold-pasteur-gfch5s` (not merged or deployed) adds an owner-only switch under Admin › Roles, "Admins can act on other admins", off by default; with it on, an admin can demote another admin to Moderator or Member, moderate them in community voice, delete or pin their community messages, delete their forum posts, gallery works, feedback and albums in community channels, and end their community presentations. Turning it on needs a fresh owner password step-up. Server contract tests and frontend unit tests cover it; it has not been tried in a real browser. Its warning text was changed after the owner approved the wording, and the Spanish and Thai text has had no native-speaker check. See [Roles](architecture/ROLES.md#admins-can-act-on-other-admins) and the authorization audit entry below.
+
+## Authorization audit (December 2026) — branch candidate, not merged or deployed
+
+On branch `claude/bold-pasteur-gfch5s` (8–9 December 2026), AI agents asked of every way into `wabi-server` (HTTP route, Socket.IO event, `/ws`): can someone reach it who should not? Suspected holes, fixes and repairs were checked by independent AI second readers. **This is not a human security review**; no human security reviewer has checked it. Nothing is merged or deployed. Tests ran in a sandbox, and nobody has looked at any changed screen in a real browser or on a real device.
+
+- **Verdicts:** 528 entry points: 426 sufficient, 43 public by design, 25 insufficient, 25 not in a production build, 9 uncertain. Of the 25 insufficient, 24 are fixed on the branch and 1 is partly fixed.
+- **Holes:** of the 65 rows in the first-pass tables, 55 are fixed on the branch, 4 partly fixed and 6 open (including the bundled TURN relay reaching private addresses, which is not fixed). Of 13 confirmed holes from later rounds, 5 are not fully fixed. Each fix came with a regression test meant to fail on the old code first.
+- **Reviews:** independent AI reviewers reported 145 problems in the fix commits; 129 were confirmed, 13 judged not a problem, 3 never second-read. 74 repair tasks: 68 fixed, 4 partly fixed, 2 changed nothing.
+- **Rank rule:** the owner's rule (owner > admin > moderator > member > guest; staff powers only over a strictly lower rank) was applied on the branch: 84 of 136 mapped staff-power entries broke it, and 78 of those were changed. Any admin can still delete a whole community channel.
+- **Fence:** a contract test probes the 377 production API routes with no credential; four routes that answer anonymous callers wait for the owner. It does not try signed-in callers or cover Socket.IO.
+- **Last full server test run (sandbox):** 1410 passed, 13 failed; 12 are known sandbox-only failures and 1 timed out once. GitHub CI has never run on the branch.
+
+Before this could be called done: the owner answers 45 open questions plus one found at the end (nothing was built for them); the real-browser and real-device checks in the report are done; CI runs and the branch's own private-details check passes; a human security review; then a decision about merging. Backlog item B-13 (human adjudication of the November `REVIEW` rows) is not met. See [the audit report](audits/2026-12-authorization-adjudication.md) and backlog items B-20 to B-26 in [the hardening backlog](audits/2026-11-hardening-backlog.md).
 
 ## Shared Project Plan and bot wiki access — current worktree candidate, not deployed
 
