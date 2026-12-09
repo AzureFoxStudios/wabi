@@ -748,6 +748,122 @@ async fn stopped_encrypted_baseline_then_verified_upload_catch_up() {
 }
 
 #[tokio::test]
+async fn replica_missing_assets_and_sidecar_writes_refuse_a_missing_or_wrong_token() {
+    std::env::set_var("WABI_SYNC_TOKEN", TOKEN);
+    std::env::set_var("WABIDB_EXPERIMENTAL_REPLICATION", "true");
+    let temp = tempfile::tempdir().unwrap();
+    let passive = temp.path().join("passive");
+    let passive_data = passive.join("data");
+    let passive_db = passive_data.join("wabidb");
+    let passive_uploads = passive.join("uploads");
+    std::fs::create_dir_all(&passive_db).unwrap();
+    std::fs::create_dir(&passive_uploads).unwrap();
+    private_file(
+        &passive_db.join("root_key"),
+        format!("{}\n", hex::encode(KEY)).as_bytes(),
+    );
+    private_file(&passive_db.join("writer-fenced-v1"), b"fenced\n");
+    let notes = passive_data.join("conversation_notes.json");
+    std::fs::write(&notes, b"known notes").unwrap();
+    let token_file = temp.path().join("sync-token");
+    private_file(&token_file, format!("{TOKEN}\n").as_bytes());
+    let (_receiver, endpoint) = start_receiver_with_instance(
+        &passive_db,
+        &token_file,
+        "127.0.0.1:0",
+        Some(&passive_uploads),
+        Some(&passive_data),
+    );
+    let client = reqwest::Client::new();
+    let missing_url = format!("{endpoint}/api/v1/sync/assets/missing");
+    let sidecar_url = format!("{endpoint}/api/v1/sync/sidecars/conversation_notes.json");
+    let forged_digest = hex::encode(sha2::Sha256::digest(b"forged"));
+    // Same length as the real token, so only the byte comparison can refuse it.
+    let wrong = format!("{:x<width$}", "wrong", width = TOKEN.len());
+    assert_ne!(wrong, TOKEN);
+
+    for token in [None, Some(wrong.as_str())] {
+        let mut request = client.get(&missing_url);
+        if let Some(token) = token {
+            request = request.header("x-wabi-sync-token", token);
+        }
+        let response = request.send().await.unwrap();
+        assert_eq!(
+            response.status(),
+            reqwest::StatusCode::UNAUTHORIZED,
+            "missing-asset list with token {token:?}"
+        );
+        let body = response.text().await.unwrap();
+        assert!(
+            !body.contains("entries"),
+            "a refused caller must not see the asset list: {body}"
+        );
+
+        let mut request = client
+            .put(&sidecar_url)
+            .header("x-wabi-sha256", &forged_digest)
+            .body("forged");
+        if let Some(token) = token {
+            request = request.header("x-wabi-sync-token", token);
+        }
+        assert_eq!(
+            request.send().await.unwrap().status(),
+            reqwest::StatusCode::UNAUTHORIZED,
+            "sidecar write with token {token:?}"
+        );
+        assert_eq!(std::fs::read(&notes).unwrap(), b"known notes");
+
+        let mut request = client.delete(&sidecar_url);
+        if let Some(token) = token {
+            request = request.header("x-wabi-sync-token", token);
+        }
+        assert_eq!(
+            request.send().await.unwrap().status(),
+            reqwest::StatusCode::UNAUTHORIZED,
+            "sidecar delete with token {token:?}"
+        );
+        assert_eq!(std::fs::read(&notes).unwrap(), b"known notes");
+    }
+
+    // The same requests with the real token go through, so the refusals above
+    // come from the token check and not from a broken route.
+    let inventory: serde_json::Value = client
+        .get(&missing_url)
+        .header("x-wabi-sync-token", TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(inventory["entries"].is_array(), "{inventory}");
+    assert_eq!(
+        client
+            .put(&sidecar_url)
+            .header("x-wabi-sync-token", TOKEN)
+            .header("x-wabi-sha256", &forged_digest)
+            .body("forged")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        reqwest::StatusCode::NO_CONTENT
+    );
+    assert_eq!(std::fs::read(&notes).unwrap(), b"forged");
+    assert_eq!(
+        client
+            .delete(&sidecar_url)
+            .header("x-wabi-sync-token", TOKEN)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        reqwest::StatusCode::NO_CONTENT
+    );
+    assert!(!notes.exists());
+}
+
+#[tokio::test]
 async fn fenced_upload_endpoint_resumes_and_rejects_wrong_bytes() {
     std::env::set_var("WABI_SYNC_TOKEN", TOKEN);
     std::env::set_var("WABIDB_EXPERIMENTAL_REPLICATION", "true");
