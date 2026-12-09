@@ -344,22 +344,15 @@ async fn delete_item(
                 Some(name) => state.upload_registry.get(name).await.and_then(|meta| meta.uploader_id),
                 None => None,
             };
-            if uploader != Some(auth.user_id) {
+            if uploader != Some(auth.user_id) && auth.user_id as u64 != album.owner_user_id {
+                // Staff act on whoever added the item; the album's owner only when that is unknown.
+                // Known limit (albums-incidents#1): add_item does not check who uploaded the file it
+                // points at, so the adder chooses this attribution until items record their adder.
+                let target = uploader.map(|u| u as u64).unwrap_or(album.owner_user_id);
                 crate::api::gallery::require_author_or_moderator(
-                    &state, &auth, &album.scope_id, album.owner_user_id,
+                    &state, &auth, &album.scope_id, target,
                 )
                 .await?;
-                // Staff (not the album's owner) must also outrank whoever added the item.
-                if auth.user_id as u64 != album.owner_user_id {
-                    if let Some(uploader) = uploader {
-                        if !state.outranks(auth.user_id, uploader).await {
-                            return Err(AppError::Forbidden(
-                                "Only the author or a moderator of higher rank can change this content"
-                                    .into(),
-                            ));
-                        }
-                    }
-                }
             }
             state
                 .wdb

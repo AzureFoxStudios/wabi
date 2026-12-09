@@ -28,7 +28,7 @@ pub(crate) async fn require_author_or_moderator(
         return Ok(());
     }
     Err(AppError::Forbidden(
-        "Only the author or a moderator can change this content".into(),
+        "Only the author or a moderator of higher rank can change this content".into(),
     ))
 }
 

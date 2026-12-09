@@ -2028,6 +2028,11 @@ async fn gallery_staff_reach_only_works_and_feedback_by_lower_rank() {
     let (status, body) =
         request(&app, Method::DELETE, &path(admin_a), &jwt(&state, mod_m), Value::Null).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "moderator deleted an admin's work: {body}");
+    assert_eq!(
+        body["error"].as_str(),
+        Some("Only the author or a moderator of higher rank can change this content"),
+        "a rank refusal must name the rank rule: {body}"
+    );
     let (status, body) = request(
         &app,
         Method::PUT,
@@ -2109,6 +2114,10 @@ async fn album_staff_delete_reaches_only_albums_of_lower_rank() {
             status,
             StatusCode::FORBIDDEN,
             "user {actor} deleted the album of equal or higher rank {author}: {body}"
+        );
+        assert!(
+            body["error"].as_str().unwrap_or_default().contains("higher rank"),
+            "user {actor} refused on rank without the rank wording: {body}"
         );
     }
     assert_eq!(
@@ -2209,6 +2218,48 @@ async fn album_item_staff_removal_needs_to_outrank_the_uploader() {
         StatusCode::NO_CONTENT
     );
     assert!(state.wdb.list_items(&album).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn staff_remove_a_lower_ranks_item_from_a_higher_ranks_album() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (ids, _) = ranked_forum(&state).await;
+    let [owner, admin_a, _, mod_m, _, member] = ids;
+    let ch = channel(&state, &ids, ChannelKind::Gallery).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    for (album_owner, file) in [(owner, "a.png"), (admin_a, "b.png")] {
+        let album = state
+            .wdb
+            .create_album("channel", &ch, "staff album", album_owner)
+            .await
+            .unwrap();
+        let item = state
+            .wdb
+            .add_item(&album, &format!("/uploads/{file}"), file, None, None, Some("image/png"), member)
+            .await
+            .unwrap();
+        state
+            .upload_registry
+            .record(file, file, Some(ch.clone()), Some(member as i64),
+                wabi_server::upload_registry::UploadKind::Attachment, 10)
+            .await
+            .unwrap();
+        let (status, body) = request(
+            &app,
+            Method::DELETE,
+            &format!("/albums/{album}/items/{item}"),
+            &jwt(&state, mod_m),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::NO_CONTENT,
+            "moderator could not remove a member's item from user {album_owner}'s album: {body}"
+        );
+        assert!(state.wdb.list_items(&album).await.unwrap().is_empty());
+    }
 }
 
 #[tokio::test]
