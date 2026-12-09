@@ -4310,3 +4310,122 @@ async fn staff_edit_reaches_only_authors_of_lower_rank() {
         assert!(!broadcast.contains(&json!(message)), "refused edit of {message} was broadcast");
     }
 }
+
+/// A text channel with owner and member, both sockets joined to its board.
+async fn board_channel(state: &Arc<AppState>, app: &Router, owner: u64, member: u64) -> (String, SocketClient, SocketClient) {
+    let channel = state
+        .wdb
+        .create_channel("cursor board", ChannelKind::Text, owner, false)
+        .await
+        .unwrap();
+    for uid in [owner, member] {
+        state.wdb.add_channel_member(&channel, uid, MemberRole::Member).await.unwrap();
+    }
+    let board = format!("channel:{channel}");
+    let mut drawer = SocketClient::connect(app, &jwt(state, &claims(owner, false))).await;
+    let mut viewer = SocketClient::connect(app, &jwt(state, &claims(member, false))).await;
+    for client in [&mut drawer, &mut viewer] {
+        client.emit("whiteboard:join", json!({"boardId": board})).await;
+        assert_eq!(client.event("whiteboard:joined").await["boardId"], board.as_str());
+    }
+    (board, drawer, viewer)
+}
+
+/// The member's cursor is refused, the owner's still reaches the member.
+async fn assert_member_cursor_not_relayed(board: &str, owner: u64, member: u64, owner_socket: &mut SocketClient, member_socket: &mut SocketClient) {
+    owner_socket.barrier().await;
+    owner_socket.events.clear();
+    member_socket.emit("whiteboard:cursor", json!({"boardId": board, "cursor": {"x": 1, "y": 2}})).await;
+    member_socket.barrier().await;
+    owner_socket.emit("whiteboard:cursor", json!({"boardId": board, "cursor": {"x": 3, "y": 4}})).await;
+    let allowed = member_socket.event("whiteboard:cursor").await;
+    assert_eq!(allowed["userId"], format!("user-{owner}"), "{allowed}");
+    assert_eq!(allowed["cursor"]["x"], 3);
+    owner_socket.barrier().await;
+    assert!(
+        !owner_socket
+            .events
+            .iter()
+            .any(|event| event[0] == "whiteboard:cursor" && event[1]["userId"] == format!("user-{member}")),
+        "a refused member's cursor was relayed: {:?}",
+        owner_socket.events
+    );
+}
+
+#[tokio::test]
+async fn timed_out_member_cursor_is_not_relayed() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let app = app(&state);
+    let (board, mut owner_socket, mut member_socket) = board_channel(&state, &app, owner, member).await;
+    time_out_in_channel(&state, board.strip_prefix("channel:").unwrap(), member).await;
+    assert_member_cursor_not_relayed(&board, owner, member, &mut owner_socket, &mut member_socket).await;
+}
+
+#[tokio::test]
+async fn unacknowledged_rules_member_cursor_is_not_relayed() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let app = app(&state);
+    let (board, mut owner_socket, mut member_socket) = board_channel(&state, &app, owner, member).await;
+    let response = app
+        .clone()
+        .oneshot(
+            Request::put("/server-center/rules")
+                .header("authorization", format!("Bearer {}", jwt(&state, &claims(owner, false))))
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({"text": "Be kind.", "requireAckBeforePosting": true, "materialChange": true}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_member_cursor_not_relayed(&board, owner, member, &mut owner_socket, &mut member_socket).await;
+}
+
+#[tokio::test]
+async fn non_member_whiteboard_join_does_not_wait_on_the_channel_gate() {
+    use wabi_server::channel_access::publication_gate;
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let outsider = state
+        .wdb
+        .create_user("outsider", None, "registered-test-hash")
+        .await
+        .unwrap();
+    let channel = state
+        .wdb
+        .create_channel("gated board", ChannelKind::Text, owner, false)
+        .await
+        .unwrap();
+    for uid in [owner, member] {
+        state.wdb.add_channel_member(&channel, uid, MemberRole::Member).await.unwrap();
+    }
+    let board = format!("channel:{channel}");
+    let app = app(&state);
+    let mut stranger = SocketClient::connect(&app, &jwt(&state, &claims(outsider, false))).await;
+    let mut insider = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+
+    let gate = publication_gate(&state, &channel).lock().await;
+    stranger.emit("whiteboard:join", json!({"boardId": board})).await;
+    let refused = tokio::time::timeout(Duration::from_secs(1), stranger.event("whiteboard:error"))
+        .await
+        .expect("a non-member's whiteboard:join waited on the channel's publication gate");
+    assert_eq!(refused["code"], "UNAUTHORIZED", "{refused}");
+    assert_eq!(refused["boardId"], board.as_str(), "{refused}");
+    drop(gate);
+
+    stranger.barrier().await;
+    assert!(
+        !stranger.events.iter().any(|event| event[0] == "whiteboard:joined"),
+        "a non-member joined the board: {:?}",
+        stranger.events
+    );
+    insider.emit("whiteboard:join", json!({"boardId": board})).await;
+    assert_eq!(insider.event("whiteboard:joined").await["boardId"], board.as_str());
+}
