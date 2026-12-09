@@ -8,6 +8,7 @@ export async function runAdminActionsChecks(page, scratch, { backend, account, m
   assert.equal(account.user.username, 'workspace_fixture', 'Only the isolated owner fixture may administer this server');
   assert.equal(member.user.username, 'admin_member_fixture');
   assert.ok(typeof member.password === 'string' && typeof member.accessToken === 'string', 'Member fixture includes its local credentials');
+  assert.ok(typeof account.password === 'string', 'Owner fixture includes its local password for the step-up proof');
   const ownerToken = account.accessToken;
   const oldMemberToken = member.accessToken;
   const originalPassword = member.password;
@@ -15,6 +16,8 @@ export async function runAdminActionsChecks(page, scratch, { backend, account, m
   const paymentPath = '/api/admin/policies/payments_access';
   const brandingPath = '/api/admin/policies/frontend_app_metadata';
   const resetPath = '/api/admin/users/reset-password';
+  const stepupPath = '/api/auth/stepup';
+  const ownPasswordLabel = 'Your own password (confirms this action)';
   const originalViewport = page.viewportSize();
   const originalTheme = await page.evaluate(async () => {
     const get = store => { let value; const unsubscribe = store.subscribe(next => { value = next; }); unsubscribe(); return value; };
@@ -56,9 +59,10 @@ export async function runAdminActionsChecks(page, scratch, { backend, account, m
     }
     await navigate(name);
   }
-  async function fillReset(password, confirmation = password) {
+  async function fillReset(password, confirmation = password, own = account.password) {
     await resetDialog.getByLabel('New password', { exact: true }).fill(password);
     await resetDialog.getByLabel('Confirm password', { exact: true }).fill(confirmation);
+    await resetDialog.getByLabel(ownPasswordLabel, { exact: true }).fill(own);
   }
   async function assertDialogLayout() {
     await resetDialog.evaluate(async node => {
@@ -105,7 +109,13 @@ export async function runAdminActionsChecks(page, scratch, { backend, account, m
   }
 
   let resetRequests = 0;
-  const countReset = request => { if (request.method() === 'POST' && new URL(request.url()).pathname === resetPath) resetRequests++; };
+  let stepupRequests = 0;
+  const countReset = request => {
+    if (request.method() !== 'POST') return;
+    const path = new URL(request.url()).pathname;
+    if (path === resetPath) resetRequests++;
+    if (path === stepupPath) stepupRequests++;
+  };
   page.on('request', countReset);
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -129,6 +139,20 @@ export async function runAdminActionsChecks(page, scratch, { backend, account, m
     await resetDialog.getByRole('button', { name: 'Reset password', exact: true }).click();
     await resetDialog.getByRole('alert').filter({ hasText: 'The passwords do not match.' }).waitFor();
     assert.equal(resetRequests, 0, 'Invalid inputs never reach password mutation');
+    // The acting admin's own password is required before any request, step-up included.
+    await fillReset(replacementPassword, replacementPassword, '');
+    await resetDialog.getByRole('button', { name: 'Reset password', exact: true }).click();
+    assert.ok(await resetDialog.getByLabel(ownPasswordLabel, { exact: true }).evaluate(node => !node.checkValidity()), 'Own password is required before any request');
+    assert.equal(stepupRequests, 0, 'A missing own password never asks for a step-up proof');
+    assert.equal(resetRequests, 0, 'A missing own password never reaches password mutation');
+    // A wrong own password is refused by the real step-up endpoint and the reset is never sent.
+    await fillReset(replacementPassword, replacementPassword, 'Wrong-owner-password-1!');
+    const [refusedStepup] = await Promise.all([page.waitForResponse(responseFor(stepupPath)), page.keyboard.press('Enter')]);
+    assert.equal(refusedStepup.status(), 401);
+    await resetDialog.getByRole('alert').filter({ hasText: 'Your own password was not accepted.' }).waitFor();
+    assert.equal(await resetDialog.locator('.password-reset-success').count(), 0, 'A refused step-up is not a password reset success');
+    assert.equal(await resetDialog.getByLabel(ownPasswordLabel, { exact: true }).inputValue(), '', 'The spent own password is cleared');
+    assert.equal(resetRequests, 0, 'A failed step-up never reaches password mutation');
     await page.keyboard.press('Escape');
     await resetDialog.waitFor({ state: 'hidden' });
     assert.ok(await resetOpener().evaluate(node => node === document.activeElement), 'Escape restores the People action focus');
@@ -151,7 +175,9 @@ export async function runAdminActionsChecks(page, scratch, { backend, account, m
       assert.equal(failed.status(), 503);
       await resetDialog.getByRole('alert').filter({ hasText: 'could not be confirmed' }).waitFor();
       assert.equal(await resetDialog.locator('.password-reset-success').count(), 0, 'HTTP failure is not a password reset success');
-      assert.equal(await resetDialog.getByLabel('New password', { exact: true }).inputValue(), '', 'Submitted secrets are cleared even on failure');
+      assert.equal(await resetDialog.getByLabel(ownPasswordLabel, { exact: true }).inputValue(), '', 'The spent own password is cleared even on failure');
+      // Since 76a0cea the new password stays until a reset succeeds, so a refused attempt need not be retyped.
+      assert.equal(await resetDialog.getByLabel('New password', { exact: true }).inputValue(), replacementPassword, 'A failed reset keeps the new password for a retry');
       await page.screenshot({ path: `${scratch}/admin-reset-failure-mobile-light.png` });
     } finally {
       await page.unroute(resetRoute, failReset);
@@ -161,6 +187,7 @@ export async function runAdminActionsChecks(page, scratch, { backend, account, m
     await fillReset(replacementPassword);
     const [resetResponse] = await Promise.all([page.waitForResponse(responseFor(resetPath)), page.keyboard.press('Enter')]);
     assert.equal(resetResponse.status(), 200);
+    assert.ok(resetResponse.request().headers()['x-stepup-token'], 'The reset carries the acting admin\'s step-up proof');
     const resetBody = resetResponse.request().postDataJSON();
     assert.equal(resetBody.targetUserId, member.user.id);
     assert.equal(resetBody.temporary, false, 'UI requests a real permanent reset, not unsupported forced rotation');

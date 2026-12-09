@@ -45,6 +45,7 @@ try {
 	});
 	assert.equal(registered.status, 200);
 	const account = await registered.json();
+	account.password = 'Local-fixture-only-9825!';
 	const memberResponse = await fetch(backend + '/api/auth/register', {
 		method: 'POST', headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify({ username: 'admin_member_fixture', password: 'Local-member-only-9825!' }),
