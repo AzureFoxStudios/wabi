@@ -42,7 +42,7 @@ audit list shows every change with who/when. Nothing here ever requires restarti
 - **Keys are per-device.** An admin revokes a member's device in the same panel; only that
   device loses access. An admin revokes or blocks only its own devices and those of accounts
   it outranks (the owner's and another admin's need the owner), and only the owner lifts a
-  block on an admin's own device.
+  block on an admin's own device: the admin can neither re-allow nor forget it while blocked.
 - **Same-box extras (future):** the data model already supports exposing other services on the
   same machine (a Minecraft server on localhost:25565) through the same UI — deliberately not
   exposed yet, and reaching *into the LAN beyond the box* is a documented rejected direction.

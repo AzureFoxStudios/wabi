@@ -548,29 +548,38 @@ impl TailcatManager {
     }
 
     /// `revoke_key`, refused when the key's account is no longer the one in
-    /// `expected_owners` (the set the caller checked).
+    /// `expected_owners` or its access is no longer `expected_allowed` (what
+    /// the caller checked).
     pub async fn revoke_key_for(
         self: &Arc<Self>,
         key_id: &str,
         expected_owners: &BTreeSet<i64>,
+        expected_allowed: bool,
         actor: i64,
     ) -> anyhow::Result<()> {
-        self.revoke_key_checked(key_id, Some(expected_owners), actor)
-            .await
+        self.revoke_key_checked(
+            key_id,
+            Some((expected_owners, expected_allowed)),
+            actor,
+        )
+        .await
     }
 
     async fn revoke_key_checked(
         self: &Arc<Self>,
         key_id: &str,
-        expected_owners: Option<&BTreeSet<i64>>,
+        expected: Option<(&BTreeSet<i64>, bool)>,
         actor: i64,
     ) -> anyhow::Result<()> {
         let _change = self.changes.lock().await;
         let mut keys = self.store.load_keys();
-        if let Some(expected) = expected_owners {
+        if let Some((owners, allowed)) = expected {
             // A missing key falls through to the "no such key" refusal below.
-            if let Some(owner) = keys.iter().find(|k| k.id == key_id).map(|k| k.user_id) {
-                anyhow::ensure!(*expected == BTreeSet::from([owner]), KEYS_CHANGED);
+            if let Some(key) = keys.iter().find(|k| k.id == key_id) {
+                anyhow::ensure!(
+                    *owners == BTreeSet::from([key.user_id]) && key.allowed == allowed,
+                    KEYS_CHANGED
+                );
             }
         }
         let before = keys.len();

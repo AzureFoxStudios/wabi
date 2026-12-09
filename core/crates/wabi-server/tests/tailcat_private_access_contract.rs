@@ -848,6 +848,7 @@ async fn device_key_admin_actions_reach_only_keys_of_lower_rank() {
         ("PUT", format!("/keys/{}/access", ids[&peer]), Some(false), "admin blocks a peer admin's key"),
         ("PUT", format!("/keys/{}/access", ids[&peer]), Some(true), "admin re-allows a peer admin's key the owner blocked"),
         ("PUT", format!("/keys/{}/access", ids[&admin]), Some(true), "admin re-allows its own blocked key"),
+        ("DELETE", format!("/keys/{}", ids[&admin]), None, "admin forgets its own blocked key"),
         ("DELETE", format!("/keys/{}", ids[&owner]), None, "admin revokes the owner's key"),
         ("DELETE", format!("/keys/{}", ids[&peer]), None, "admin revokes a peer admin's key"),
     ] {
@@ -885,10 +886,20 @@ async fn device_key_admin_actions_reach_only_keys_of_lower_rank() {
         "admin revokes a member's key"
     );
     assert_eq!(allowed(member), None);
+    // Forgetting its own blocked key and registering it again would lift
+    // the block, so the admin's block stays until the owner lifts it.
+    let again = state.tailcat.register_key(admin, "4".repeat(64), None).await.unwrap();
+    assert!(!again.allowed, "re-registering a blocked device stays blocked");
+    assert_eq!(allowed(admin), Some(false));
+    assert_eq!(
+        send("PUT", format!("/keys/{}/access", ids[&admin]), owner, Some(true)).await,
+        StatusCode::OK,
+        "the owner re-allows the admin's key"
+    );
     assert_eq!(
         send("DELETE", format!("/keys/{}", ids[&admin]), admin, None).await,
         StatusCode::OK,
-        "admin revokes its own key"
+        "admin revokes its own allowed key"
     );
     assert_eq!(allowed(admin), None);
     assert_eq!(

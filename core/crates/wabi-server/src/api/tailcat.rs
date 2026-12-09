@@ -187,8 +187,18 @@ async fn revoke_key(
             .key_owner(&key_id)
             .map(|owner| std::collections::BTreeSet::from([owner]))
             .ok_or_else(|| AppError::BadRequest(format!("no such key: {key_id}")))?;
-        may_change_keys(&state, actor, &owners, false).await?;
-        state.tailcat.revoke_key_for(&key_id, &owners, actor).await
+        // Forgetting a blocked key lets it be registered again unblocked, so
+        // it counts as lifting the block.
+        let blocked = state
+            .tailcat
+            .keys()
+            .iter()
+            .any(|k| k.id == key_id && !k.allowed);
+        may_change_keys(&state, actor, &owners, blocked).await?;
+        state
+            .tailcat
+            .revoke_key_for(&key_id, &owners, !blocked, actor)
+            .await
     };
     result.map_err(key_change_error)?;
     Ok(Json(json!({ "revoked": key_id })))
@@ -265,8 +275,9 @@ async fn set_key_access(
 }
 
 /// A non-owner admin changes a device key only when every account it touches
-/// is itself or strictly outranked, and never lifts a block on its own key:
-/// who placed a block is not recorded, so that fails closed.
+/// is itself or strictly outranked, and never lifts a block on its own key,
+/// nor forgets its own blocked key (registering it again would lift the
+/// block): who placed a block is not recorded, so that fails closed.
 async fn may_change_keys(
     state: &AppState,
     actor: i64,
