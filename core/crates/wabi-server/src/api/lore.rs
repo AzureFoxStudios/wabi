@@ -611,6 +611,11 @@ async fn link_repo(
             // A name bound to another channel clones that channel's repo, so
             // the caller must be able to access that channel too. Names are
             // compared case-insensitively in case the Lore server folds case.
+            let unbound_refusal = || {
+                AppError::Forbidden(
+                    "linking an unbound Lore repo requires the lore.admin capability".into(),
+                )
+            };
             let mut bound = false;
             for other in lore.list_repos().await {
                 if !other.repo_name.eq_ignore_ascii_case(repo_name) {
@@ -635,21 +640,30 @@ async fn link_repo(
                     }
                     continue;
                 }
-                ensure_channel_member(&state, other.channel_id, auth.user_id)
-                    .await
-                    .map_err(|_| {
-                        AppError::Forbidden(
-                            "repo is bound to a channel you cannot access".into(),
-                        )
-                    })?;
+                if ensure_channel_member(&state, other.channel_id, auth.user_id).await.is_err() {
+                    warn!(
+                        channel_id,
+                        bound_channel_id = other.channel_id,
+                        user_id = auth.user_id,
+                        "refused to link a Lore repo bound to a channel the caller cannot access"
+                    );
+                    // Answer as this caller would be answered for a name
+                    // nobody holds, so the refusal does not confirm that a
+                    // channel they cannot see has a repo under this name.
+                    if can_lore(&state, auth.user_id, crate::lore_roles::CAP_ADMIN).await {
+                        // A missing repo fails the clone: an internal error.
+                        return Err(AppError::Anyhow(anyhow::anyhow!(
+                            "lore clone refused: repo is bound to an inaccessible channel"
+                        )));
+                    }
+                    return Err(unbound_refusal());
+                }
             }
             // A detached or never-bound name may still hold another
             // channel's history on the Lore server, and nothing records whose
             // it was. Linking it is repo administration.
             if !bound && !can_lore(&state, auth.user_id, crate::lore_roles::CAP_ADMIN).await {
-                return Err(AppError::Forbidden(
-                    "linking an unbound Lore repo requires the lore.admin capability".into(),
-                ));
+                return Err(unbound_refusal());
             }
             let repo = lore.link_repo(channel_id, auth.user_id, repo_name).await?;
 

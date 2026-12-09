@@ -2077,6 +2077,12 @@ async fn a_bot_member_cannot_choose_server_readable_for_a_new_room() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "a bot chose server-readable: {body}");
+    let message = body["error"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("server-readable"),
+        "the refusal must name the server-readable choice, not private-room mode: {body}"
+    );
+    assert!(!message.contains("private-room"), "{body}");
     assert_eq!(policy(), before, "the refused choice changed the room's policy");
     let (_, room) = room_status(&app, &state, a, &group).await;
     assert_eq!(room["pendingDefault"], true, "{room}");

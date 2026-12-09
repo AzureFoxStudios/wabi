@@ -482,6 +482,88 @@ async fn linking_another_channels_repo_requires_membership_of_that_channel() {
     assert_eq!(lore.get_repo(chat_id).await.unwrap().repo_name, "repo");
 }
 
+/// Refusing a name bound to a channel the caller cannot access must not
+/// confirm that such a channel holds a repo under that name. The answer has
+/// to match what the same caller gets for a name nobody has bound: the
+/// lore.admin refusal for a committer, the failed clone for a lore.admin.
+#[tokio::test]
+async fn linking_another_channels_repo_answers_like_a_missing_repo() {
+    let f = fixture().await;
+    let owner = f.state.owner_user_id.read().await.unwrap() as u64;
+    let secret =
+        f.state.wdb.create_channel("secret", ChannelKind::Lore, owner, false).await.unwrap();
+    f.state.wdb.add_channel_member(&secret, owner, MemberRole::Member).await.unwrap();
+
+    // As `sidecar_lore`, except that cloning a name the Lore server does not
+    // hold fails.
+    let dir = f.commit_log.parent().unwrap().to_path_buf();
+    let binary = dir.join("lore-sidecar-fixture");
+    std::fs::write(
+        &binary,
+        format!(
+            "#!/bin/sh\n\
+             echo \"$*\" >> '{log}'\n\
+             case \"$1\" in\n\
+               clone) case \"$2\" in */nope) exit 1 ;; *) mkdir -p \"$3\" ;; esac ;;\n\
+               branch) [ \"$2\" = list ] && echo '* main' ; exit 0 ;;\n\
+               *) exit 0 ;;\n\
+             esac\n",
+            log = f.commit_log.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let lore = Arc::new(wabi_lore::LoreService::new(wabi_lore::LoreConfig {
+        enabled: true,
+        mode: wabi_lore::LoreMode::Sidecar,
+        lore_binary_path: binary,
+        lore_data_dir: dir.join("lore-sidecar"),
+        ..Default::default()
+    }));
+    lore.create_repo(numeric(&secret), owner as i64, "secret").await.unwrap();
+    f.state.set_lore_service(lore.clone()).await;
+    // repo-admin may also edit Lore here, so an unbound name reaches the
+    // clone. Neither it nor committer is a member of `secret`.
+    f.state
+        .lore_roles
+        .upsert(LoreRoleDef {
+            id: "repo-admin".into(),
+            name: "repo-admin".into(),
+            description: String::new(),
+            capabilities: vec!["lore.commit".into(), "lore.admin".into()],
+        })
+        .unwrap();
+    let _ = std::fs::remove_file(&f.commit_log);
+
+    let chat_id = chat_id(&f).await;
+    let uri = format!("/addons/lore/repos/{chat_id}/link");
+    for who in ["committer", "repo-admin"] {
+        let (bound_status, bound_body) =
+            call(&f, who, Method::POST, &uri, Some(json!({ "repoName": "secret" }))).await;
+        let (missing_status, missing_body) =
+            call(&f, who, Method::POST, &uri, Some(json!({ "repoName": "nope" }))).await;
+        assert!(lore.get_repo(chat_id).await.is_none(), "{who}: a refused link bound a repo");
+        assert!(
+            !std::fs::read_to_string(&f.commit_log).unwrap_or_default().contains("/secret"),
+            "{who}: a refused link still cloned the foreign repo"
+        );
+        assert!(
+            bound_status.is_client_error() || bound_status.is_server_error(),
+            "{who} linked a foreign channel's repo: {bound_status} {bound_body}"
+        );
+        assert_eq!(
+            bound_status, missing_status,
+            "{who}: a name bound to an inaccessible channel must answer like a missing repo: \
+             {bound_body} vs {missing_body}"
+        );
+        assert_eq!(bound_body, missing_body, "{who}: the body must not reveal the binding");
+        assert!(
+            !bound_body.to_string().contains("channel"),
+            "{who}: the refusal mentions another channel: {bound_body}"
+        );
+    }
+}
+
 /// A Sidecar LoreService whose CLI logs argv to `f.commit_log` and makes the
 /// clone target exist, as in
 /// `linking_another_channels_repo_requires_membership_of_that_channel`.

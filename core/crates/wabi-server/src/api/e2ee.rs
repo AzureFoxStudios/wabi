@@ -465,14 +465,14 @@ async fn allow_server_readable(
         .run(&operation_state, async move {
             if auth.is_guest {
                 return Err(AppError::Forbidden(
-                    "Guests cannot choose private-room mode".into(),
+                    "Guests cannot choose server-readable mode for this conversation".into(),
                 ));
             }
             // A bot has no device of its own to confirm the choice on; its
             // posts follow the human members' choices instead.
             if auth.is_bot {
                 return Err(AppError::Forbidden(
-                    "Bots cannot choose private-room mode".into(),
+                    "Bots cannot choose server-readable mode for this conversation".into(),
                 ));
             }
             private_room_members(&state, auth.user_id, &channel_id).await?;
