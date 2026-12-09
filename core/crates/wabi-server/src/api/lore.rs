@@ -1483,6 +1483,19 @@ async fn import_repo(
         ));
     }
     let lore = lore_service(&state).await?;
+    // Importing adopts this channel's empty repo and resets created_by to the
+    // caller, the same takeover as re-creating it. Refused before any clone.
+    if let Some(existing) = lore.get_repo(payload.channel_id).await {
+        let created_by = match state.wdb.lore_get_repo(payload.channel_id).await? {
+            Some(record) => record.created_by,
+            None => existing.created_by,
+        };
+        if lore_rank_refuses(&state, auth.user_id, created_by).await {
+            return Err(AppError::Forbidden(
+                "Only a higher rank can take over a repo created by a member of your rank or above".into(),
+            ));
+        }
+    }
     match lore
         .import_from_git(
             payload.channel_id,

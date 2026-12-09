@@ -1006,6 +1006,18 @@ async fn deleting_or_taking_over_a_repo_needs_to_outrank_its_creator() {
         call(&f, "admin", Method::POST, "/addons/lore/repos", Some(takeover)).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "an admin took over the owner's repo: {body}");
     unchanged(&f, owner, "re-create").await;
+    // Importing over the owner's empty repo adopts it and resets created_by:
+    // the same takeover. The refusal comes before any clone, so an
+    // unreachable URL is fine (without the rank check this is not a 403).
+    let import = json!({
+        "channel_id": f.repo,
+        "upstream_url": "https://example.invalid/owner/project.git",
+        "name": "imported",
+    });
+    let (status, body) =
+        call(&f, "admin", Method::POST, "/addons/lore/repos/import", Some(import)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "an admin imported over the owner's repo: {body}");
+    unchanged(&f, owner, "import").await;
 
     // The admin's own repo: the owner may delete it, the admin may detach its own.
     let theirs =
@@ -1025,6 +1037,16 @@ async fn deleting_or_taking_over_a_repo_needs_to_outrank_its_creator() {
     assert!(lore(&f).await.get_repo(theirs).await.is_none());
     let (status, body) = call(&f, "admin", Method::POST, "/addons/lore/repos", Some(create)).await;
     assert_eq!(status, StatusCode::OK, "an admin creates a repo again: {body}");
+    // The owner outranks the admin, so the rank check lets it import over
+    // the admin's repo (the clone itself may fail offline).
+    let import = json!({
+        "channel_id": theirs,
+        "upstream_url": "https://example.invalid/x.git",
+        "name": "t",
+    });
+    let (status, body) =
+        call(&f, "owner", Method::POST, "/addons/lore/repos/import", Some(import)).await;
+    assert_ne!(status, StatusCode::FORBIDDEN, "the owner may import over an admin's repo: {body}");
     let (status, body) =
         call(&f, "admin", Method::DELETE, &format!("/addons/lore/repos/{theirs}?mode=detach"), None)
             .await;
