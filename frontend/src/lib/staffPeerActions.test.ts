@@ -166,6 +166,32 @@ describe('the switch is wired where the plan puts it', () => {
 		const row = read('components/admin/StaffPeerActionsRow.svelte');
 		for (const used of row.matchAll(/'rnp\.(peer_[a-z_]+)'/g)) expect(keys).toContain(used[1]);
 	});
+
+	test('the warning does not promise that encrypted messages stay away from an admin who signs in as them', () => {
+		// A sign-in as the demoted admin enrolls a new device, and other people's apps add it to
+		// the conversation key without asking (docs/ENCRYPTION_STATUS.md, known gaps).
+		const en = JSON.parse(read('i18n/locales/en.json')) as { rnp: Record<string, string> };
+		const text = en.rnp.peer_warning;
+		expect(text).not.toContain('(experimental encrypted messages stay on their devices)');
+		expect(text).toContain('server-readable private messages');
+		expect(text).toContain('without asking');
+		expect(text).toMatch(/encrypted messages sent to them after that/);
+		expect(text).toContain('also removes what others, you included, added to it');
+	});
+
+	test('non-English locales translate the switch hint, warning and error', () => {
+		const load = (name: string) => JSON.parse(read(`i18n/locales/${name}.json`)) as { rnp: Record<string, string> };
+		const en = load('en');
+		for (const name of ['es', 'th']) {
+			const locale = load(name);
+			for (const key of ['peer_label', 'peer_hint', 'peer_warning', 'peer_error', 'peer_owner_only']) {
+				expect(locale.rnp[key].length).toBeGreaterThan(0);
+				expect(locale.rnp[key], `${name}.rnp.${key} is an untranslated English copy`).not.toBe(en.rnp[key]);
+			}
+			// The old encryption overclaim must not survive in a translation either.
+			expect(locale.rnp.peer_warning).not.toContain('stay on their devices');
+		}
+	});
 });
 
 describe('other admins learn about a change without a reload', () => {
