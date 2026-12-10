@@ -6596,5 +6596,352 @@
   "frontend": "frontend/ changed since 0fa8063: 6 files (adminRankAffordances.ts and its test, StorageCenter.svelte, and the en/es/th locale files). (1) bun test --isolate src/lib: 3663 pass, 3 skip, 1 fail, 1 error. The fail and the error are both the known xlsx environment problem in src/lib/workspaces/sheets/fileAdapter.test.ts; the result was the same in all 3 runs. (2) bun run check: exactly 4 errors, all \"Cannot find module 'xlsx'\" in sheets/fileAdapter.ts (lines 1, 38, 92) and fileAdapter.test.ts (line 2), which is the known environment problem; also 115 warnings, none of them errors. (3) node scripts/check-i18n.mjs: exit 0, es.json OK, th.json OK, all locale files match the base keys.",
   "tree_clean": true,
   "notes": "I changed no files. HEAD is 99d2eb1. The full suite was run once with --no-fail-fast; the log is <scratch>/after-8a-tests.log. I counted 81 'test result' lines: 1458 passed, 12 failed, 12 ignored. The last full run had 1446 passed with the same 12 failures and 12 ignored, so there are 12 more passing tests and nothing new failing. All 12 failures are on the sandbox-only list in the skill file: 9 need a real frontend build (frontend/build is empty here), 1 needs IPv6, and 2 need a non-root user. In this run the unit-test failures appeared only once (under --lib), not twice as the skill file describes. The failing targets were --lib, boot_brand_injection, channel_access_contract and recovery_peer_operator_contract. No failure was off the list, so there were no 5x reruns. The logs of the three repeat runs are <scratch>/rep8a-1.log, rep8a-2.log and rep8a-3.log in the same folder, and the frontend logs are fe8a-1.log through fe8a-3.log, fe8a-check.log and fe8a-i18n.log there too. git status --short was empty at the end."
+ },
+ "wf_8da57bc7-bdc/fix8:bc-dm-message-empty-recipients-guard": {
+  "status": "fixed",
+  "what_changed": "Added a public helper, emit_to_rooms_nonempty(io, rooms, event, payload), in socketio/shared.rs. If the room list is empty it returns without emitting. Otherwise it calls io.to(rooms).emit as before. The DM \"message\" fan-out in messages.rs and the \"dm-deleted\" fan-out in dm_moderation.rs now go through it.\n\nI checked the vendored socketioxide-core 0.16.1 adapter.rs, apply_opts: when the room list is empty and the broadcast flag is set, it sends to every socket. So the problem the task describes is real.\n\nI also checked every other emit that builds its room list from data. The group call departure and cancellation lists (group_membership.rs:464/475), conversation retention (api/channels.rs:262) and the media relay (media_reactions_signaling.rs:253) already check for an empty list. The screen-share and recording-presence lists always include the sender, so they can never be empty. media_reactions_signaling_legacy.rs is not compiled. Nothing changed in payloads or stored data. Commit c60fe40 is pushed to claude/bold-pasteur-gfch5s.",
+  "files": [
+   "core/crates/wabi-server/src/socketio/shared.rs",
+   "core/crates/wabi-server/src/socketio/messages.rs",
+   "core/crates/wabi-server/src/socketio/dm_moderation.rs",
+   "core/crates/wabi-server/tests/realtime_security_contract.rs"
+  ],
+  "targets_touched": [
+   "realtime_security_contract"
+  ],
+  "test": "realtime_security_contract::an_empty_recipient_room_list_reaches_no_socket. It connects two signed-in sockets on the real router and emits \"message\" through the helper with an empty room list, then checks that neither socket received it. In a second step it emits to user-<owner> and checks that only that account's socket gets the message. The whole realtime_security_contract target passed (76 tests), and so did the 120 lib tests matching \"socketio\".",
+  "failed_before_fix": "Written first against plain io.to(Vec::<String>::new()).emit(...), it failed: panicked at realtime_security_contract.rs:5892:9: an empty recipient list reached a socket: [Array [String(\"message\"), Object {\"channelId\": String(\"dm-probe\"), \"message\": Object {\"text\": String(\"nobody\")}}]]",
+  "left_visible": "With the guard in place, a DM whose recipients have all been filtered out reaches no socket at all. Before, it reached every connected socket. The ban race itself is still there: a channel ban can land after the sender has passed require_socket_channel, and it is not taken under the publication gate. Now its only effect is that nobody receives that message live; the message is still saved and the sender still gets message-accepted. Taking the publication gate before restrict_channel was out of scope and was not done.",
+  "not_done": "I did not add the integration case (a DM where both members are banned and A sends over the socket). require_access refuses a channel-banned sender before the fan-out, even an owner or admin in a DM, so A can never reach the empty-list path without the gate race, and that race cannot be reproduced reliably in a test. As the task's risk note allows, only the helper-level test is there.",
+  "commit": "c60fe40"
+ },
+ "wf_8da57bc7-bdc/fix8:q38-blob-download-needs-account-or-helper": {
+  "status": "fixed",
+  "commit": "bf11fda",
+  "what_changed": "In blobs.rs, a new private `admit_blob_reader` admits two kinds of caller. The first is any account the OptionalAuthUser extractor accepts, including guests and bot tokens. The second is a helper node that passes authenticate_node (revoked nodes are refused), sends x-wabi-node-id and x-wabi-node-secret, and has NodeCapability::BlobCache. download_blob and blob_meta (and HEAD, which uses the same handler) call it as their first statement, before get_meta, and return 401 'unauthorized' to anyone else. The module doc now describes this rule. The helper's blob_mirror job now sends the node id and secret headers on both its byte request and its details request. The two blob entries were removed from OPEN_PENDING_OWNER_DECISION. Backlog items B-16 and B-17 now say what was built and what is still possible. The existing sandbox test now sends a valid bearer on its GET, HEAD and absent-hash requests and keeps every assertion. The record row for question 38 (\"signed-in people and helper machines only\") matches the task; nothing was built beyond it.",
+  "files": [
+   "core/crates/wabi-server/src/api/blobs.rs",
+   "core/crates/wabi-server/src/helper_client.rs",
+   "core/crates/wabi-server/tests/authz_default_deny_contract.rs",
+   "docs/audits/2026-11-hardening-backlog.md"
+  ],
+  "targets_touched": [
+   "wabi-server lib (unit tests in api::blobs and helper_client)",
+   "authz_default_deny_contract"
+  ],
+  "test": "New tests:\n- `api::blobs::tests::blob_bytes_and_meta_refuse_a_caller_with_no_credential` checks that the bytes, the details, an absent hash and an absent hash's details all answer 401 'unauthorized' with no credential, and that a forged bearer also gets 401.\n- `api::blobs::tests::blob_bytes_and_meta_serve_an_account_and_a_blob_cache_helper` checks these callers:\n  - an account bearer gets 200 with the bytes, and the details include `originalName`;\n  - a BlobCache helper gets 200 on both routes;\n  - a MediaRelay-only helper, a wrong secret, and a BlobCache helper after revoke_node each get 401.\n- `helper_client::security_tests::blob_mirror_job_sends_the_node_credential_and_mirrors_the_blob` runs execute_job against the real blob routes on a local listener and checks that the name and MIME type are preserved.\n\nResults after the change:\n- The 8 blob and helper tests pass, and authz_default_deny_contract passes.\n- The full lib run had 631 passed and 4 failed: 3 that need a real frontend build and the IPv6 test. All 4 are on the skill's list of sandbox-only failures.",
+  "failed_before_fix": "Before the server change, the first new test panicked with `assertion left == right failed: /1d4fec...  left: 200 right: 401`. The second panicked at the MediaRelay-only check with `assertion left == right failed: relay-only /1bdcac...  left: 200 right: 401`. With the server rule in place but the helper headers taken out for a moment (put back from a scratchpad copy, never committed), the helper test panicked with `mirror failed: Some(\"download failed: 401 Unauthorized\")`.",
+  "left_visible": "- Any signed-in account, including a guest or a bot token, can still get the bytes and full details of any blob whose hash it knows. There is no per-room check, as the record says.\n- The details still show the uploader id, channel id, message id and storage nodes to those callers.\n- A paired BlobCache helper can read every blob.\n- Whoever runs the server can still read the blob files and blob_registry.json on disk.\n- An older helper fails its mirror jobs with 'download failed: 401' until it is updated. Its pairing stays valid.\n- authenticate_node still compares secrets with != rather than in constant time, and this change adds a caller.\n- /uploads/ was not touched.",
+  "not_done": "- No real deploy was checked: updating a server and its blob-cache helper together and looking for 'Mirrored blob' in the helper log was not done.\n- rustfmt is not installed for the pinned toolchain, so the new code was formatted by hand and not checked with cargo fmt.\n- No frontend change was needed (no client calls /api/blobs), so no frontend commands were run."
+ },
+ "wf_8da57bc7-bdc/fix8:q18-own-report-closed-to-its-subject": {
+  "status": "fixed",
+  "commit": "b11b269",
+  "what_changed": "Only core/crates/wabi-server/src/api/server_center.rs changed. A new helper, report_view_for, is used by list_reports. It reads is_owner before taking the store guard. When a staff member who is not the owner lists reports, any report or safety flag about their own message comes back with \"aboutYou\": true and its contents blanked, with the same fields so older clients still work: messageSnapshot \"\", comment null, reporterUserId 0, reporterUsername \"\", staffComments [], actions [], and null resolution, assignment and evidence dates. The id, source, channel and message ids, author, reason, createdAt and the real status are kept.\n\nupdate_report_status and add_staff_comment now refuse the subject of a report with 403 \"A report about your own message is handled by someone else\" and write nothing. This check comes right after the 404 lookup. The existing rank check is unchanged. In add_staff_comment, `subject == user_id` in may_move now counts only when the commenter is the owner. apply_report_action is unchanged, because it already refused the subject. The owner is exempt everywhere. ModerationReport and server_center.json are not changed, and no WabiDB record is touched.\n\nOne planned expectation was wrong and the test does not follow it. The task says the subject's view keeps status \"open\". But admin_a outranks mod_n, so admin_a's comment correctly moves that case to \"reviewing\" (the same for the owner's comment on admin_b's case). The test therefore checks that the subject sees the real status.",
+  "files": [
+   "core/crates/wabi-server/src/api/server_center.rs",
+   "core/crates/wabi-server/tests/server_center_rank_contract.rs"
+  ],
+  "targets_touched": [
+   "server_center_rank_contract"
+  ],
+  "test": "There are two new tests in tests/server_center_rank_contract.rs, and all 10 tests in that file pass.\n\n- a_reported_staff_member_cannot_open_the_report_about_them: covers a member's report with a note plus an admin comment about mod_n, a safety flag about mod_n, and a report about admin_b with the owner's comment. The subjects see only the closed view, and the serialized list contains none of the reporter name, id, note, quote or staff comment. mod_m and admin_a see the full cases with no aboutYou key, and the owner sees a report about their own message in full.\n- a_staff_member_cannot_handle_or_comment_on_a_report_about_them: mod_n and admin_a get 403 with the new text on status and comment, and nothing is written. admin_a, and the owner, can still dismiss those cases. The owner can dismiss and comment on their own case, and the comment moves it to reviewing.\n\nOther targets also pass: realtime_security_contract (76), staff_peer_actions_contract (22), authz_default_deny_contract (1), staff_peer_classification_contract (7), helper_resource_security_contract (18) and the --lib server_center unit tests (3). No existing test was changed.",
+  "failed_before_fix": "a_reported_staff_member_cannot_open_the_report_about_them panicked at server_center_rank_contract.rs:534: assertion `left == right` failed: {...\"comment\":\"from member-u\",...\"messageSnapshot\":\"secret moderator words\",...\"reporterUserId\":8,\"reporterUsername\":\"account-8\",...\"staffComments\":[{...\"body\":\"member_u says this\"...}],\"status\":\"reviewing\"} left: Null right: true (no aboutYou key). a_staff_member_cannot_handle_or_comment_on_a_report_about_them panicked at :644: \"the subject handled their own case: {\"report\":{...\"assignedToUserId\":7,...\"resolution\":\"mine\",...\"status\":\"dismissed\"}}\" left: 200 right: 403.",
+  "left_visible": "The reported staff member can still see that the report exists, plus its id, source, channel and message id, the author (themself), the reason category, createdAt and its current status. They also see their own case's id, so they can still try the action endpoint, which already refuses them with 400.\n\nThe owner sees everything, including reports about their own messages, and can handle them. All other staff still see every report in full, as today.\n\nIf owner_user_id is unset, is_owner is false for everyone, so nobody could close a report about an admin. The task's risks list already names this; the rank check was not loosened for it.\n\nThe older web client will show the subject an empty quote, \"Reported by @\" and the 403 text on its buttons. Nobody has seen this in a real browser.",
+  "not_done": "There is no frontend change. The task lists only the server and test files, and hiding the buttons and comment box is left to a separate q18-ui task.\n\nA possible conflict for the orchestrator to check: the adjudication record's agent-choice line for question 18 says \"A staff member sees nothing of a report about their own message\". I followed the task, which keeps the case's existence, reason and status visible to its subject. The task text names hiding it entirely as the owner's option (b). If \"sees nothing\" is meant to drop the case from the subject's list as well, that is a follow-up change to report_view_for and list_reports."
+ },
+ "wf_8da57bc7-bdc/fix8:q20-server-mute-refuses-peer-screen-share": {
+  "status": "fixed",
+  "what_changed": "Added voice_share_refused_by_server_mute(state, user_id, data) in media_reactions_signaling.rs. If data[\"channelId\"] names a Voice channel, it returns true when is_user_muted is not Ok(false), so a mute or an unreadable mute state refuses. With no channelId, or when the channel is not a Voice room, it returns false. on_start_screen_share now resolves the caller's identity after the audience consent check; if it cannot, it sends the existing \"Screen share call access denied\" error. If the caller is server-muted in the voice room, it emits screen-share-error {requestId, channelId, error:\"You are muted in this voice room, so you cannot share your screen here\"} and sends neither screen-share-targets nor screen-share-started. on_webrtc_offer checks the same thing after consent: it logs a warning and drops the offer if the identity is missing or the sender is muted. on_webrtc_answer, ICE, stop-screen-share and on_wabidb_media are unchanged. In voice_media_policy.rs only the doc comment changed: participant.is_muted is self-mute or start-muted and stops only the microphone; a server mute is refused earlier, for every source, in on_wabidb_media. CALLING_TRANSPORT_ARCHITECTURE.md now records the Q20 refusal. Its open item now says that deafen, timeout and listen-only on the browser-to-browser path are still open, and that a mute does not yet end a share that was already connected.",
+  "files": [
+   "core/crates/wabi-server/src/socketio/media_reactions_signaling.rs",
+   "core/crates/wabi-server/src/socketio/voice_media_policy.rs",
+   "core/crates/wabi-server/tests/realtime_security_contract.rs",
+   "docs/architecture/CALLING_TRANSPORT_ARCHITECTURE.md"
+  ],
+  "targets_touched": [
+   "realtime_security_contract",
+   "wabi-server --lib"
+  ],
+  "commit": "0b8f9bc",
+  "test": "realtime_security_contract::server_muted_member_cannot_start_a_peer_screen_share_in_a_voice_room. It uses the real moderation path: bob sends voice-mute, mallory rejoins and the join reports serverMuted true. While muted, her start-screen-share gets a screen-share-error with the exact text and no targets, and neither bob nor carol sees her share start. Her webrtc-offer (sdp \"muted-canary\") does not reach carol, and her relay wabidb-media for video/screen, audio/screen and video/camera (seq 2 to 4) does not reach carol. Control cases: bob's share and offer still arrive; mallory's webrtc-answer to bob still arrives; after voice-unmute her start-screen-share gets screen-share-targets. With the fix, the whole realtime_security_contract target passed, 77 of 77. In wabi-server --lib, 631 passed and 4 failed; all 4 are on the skill's list of sandbox-only failures (no real frontend build, no IPv6).",
+  "failed_before_fix": "panicked at core/crates/wabi-server/tests/realtime_security_contract.rs:5736:5: a server-muted member got screen-share targets: [Array [String(\"screen-share-targets\"), Object {\"channelId\": String(\"ch_a\"), \"requestId\": String(\"muted-share\"), \"targets\": [user-4 owner, user-7 carol]}], Array [String(\"screen-share-started\"), Object {\"requestId\": \"muted-share\", \"senderId\": String(\"user-9\"), ...}]]",
+  "left_visible": "A server-muted member still keeps her roster slot after rejoining. She can still receive and answer other people's shares (webrtc-answer, ICE) and stop her own share. Channel-less (direct call) signalling is not affected by channel mutes. Not covered here: a share connected before the mute (task q20-mute-ends-running-peer-share), and deafen, timeout and listen-only on the browser-to-browser share path, which stay open in the docs. Whoever runs the server can see the warn log line for a refused offer.",
+  "not_done": "No frontend change: none was needed, because older clients already reject on screen-share-error and show the server's text. Nobody has seen the refusal toast in a real browser."
+ },
+ "wf_8da57bc7-bdc/fix8:q11-admin-grant-needs-stepup": {
+  "status": "fixed",
+  "what_changed": "Making an administrator over the socket now asks for the password again. In `handle_assign_role`, after every existing refusal, a grant of the Admin role needs `data.stepupToken`. That token must:\n- decode,\n- pass `validate_stepup_claims` for the caller,\n- not be revoked,\n- have been minted at most 120 seconds ago.\n\nOtherwise the reply is `assign-role-error` with `{requestId, targetUserId, error: 'Re-enter your password to make an administrator', stepupRequired: true}` and nothing is written. The token is never logged. Moderator and member grants are unchanged.\n\n**One departure from the task text.** The task said to take a new `state.app.revocations.read()` guard. The code doesn't need one: the event's identity already holds a revocation read guard (`SocketIdentity.credential`, kept through the event's scope until the handler returns), so it already covers the write. Taking a second read lock while that one is held would hang the event if a sign-out were waiting for the write lock, because tokio's RwLock is fair. So I added a crate-private accessor, `SocketIdentity::revocations()` in `src/socketio/shared.rs`, and the check calls `is_revoked` on the reader the event already holds. A sign-out therefore either lands first and refuses the grant, or waits for the one write.\n\n**Existing tests.** In `tests/admin_role_contract.rs`, the owner's existing Admin grants now pass a valid owner step-up and are otherwise unchanged:\n- the `admin` row of the lowercase loop,\n- `authorization_rechecks...`,\n- the replay fixture child,\n- the concurrent race's `first` request,\n- `a_non_owner_admin_cannot...`.\n\nThe `assign()` helper now waits for either success or error and asserts which one arrived, so a wrong outcome fails fast instead of timing out. All refusal tests are unchanged, including those in `staff_peer_actions_contract.rs`.\n\n**Docs.** `docs/SECURITY-MODEL.md` now describes this in its step-up section.",
+  "files": [
+   "core/crates/wabi-server/src/socketio/wiring_handlers.rs",
+   "core/crates/wabi-server/src/socketio/shared.rs",
+   "core/crates/wabi-server/tests/admin_role_contract.rs",
+   "docs/SECURITY-MODEL.md"
+  ],
+  "targets_touched": [
+   "admin_role_contract"
+  ],
+  "commit": "f85e8ff",
+  "test": "`tests/admin_role_contract.rs::making_an_admin_needs_a_recent_owner_step_up`.\n\nThe owner grants admin six ways, and each is refused with `stepupRequired: true`, `applied_commit_seq` unchanged and the role still Member:\n- no step-up,\n- the owner's plain access token,\n- the member's step-up,\n- a revoked owner step-up,\n- an owner step-up minted 121 seconds ago,\n- garbage.\n\nThen:\n- `mod` and `member` grants succeed without a step-up;\n- a fresh owner step-up makes the member an Admin;\n- the new admin, with its own fresh step-up, granting admin to someone else gets 'Only the server owner can make an administrator', with no `stepupRequired` and nothing written.\n\nRuns after the change:\n- `admin_role_contract`: 29 passed, 1 ignored (the subprocess fixture, which ran through its parent test);\n- `staff_peer_actions_contract`: 10 passed;\n- `server_center_rank_contract`: 22 passed;\n- `admin_rank_contract`: 5 passed;\n- `--lib socketio`: 120 passed.",
+  "failed_before_fix": "panicked at core/crates/wabi-server/tests/admin_role_contract.rs:156:9: assertion `left == right` failed: admin for 4: {\"requestId\":\"eb8d0a26-...\",\"role\":\"Admin\",\"targetUserId\":4}  left: \"assign-role-success\"  right: \"assign-role-error\". This is the first emit, with no step-up: the owner's Admin grant went through.",
+  "left_visible": "- **The owner can no longer make an admin from the web screen.** The admin screen (`frontend/src/lib/components/userListHelpers.ts`) still emits `assign-role` without a `stepupToken`, so the owner's Admin grant from it is now refused with `stepupRequired: true` until a client sends a step-up. The task said no screen change was needed, so I built none; `SECURITY-MODEL.md` records that the screen does not send the token yet.\n- **A configured admin re-granting Admin to itself** now needs its own fresh step-up, but is still not limited to the owner. The task records this as an idea, not built.\n- **Other role changes** (moderator, member, remove-role) need no step-up, as before.\n- **Sign-out timing:** a sign-out that revokes tokens waits for an in-flight Admin grant to finish its one write, which was already true for every socket event's reader.\n- **Who can read what:** whoever runs the machine can read the database and the server log, which records the caller id on a refused grant but never the token.",
+  "not_done": "- No frontend change: no step-up prompt and no `stepupToken` sent from the admin screen. The task said no screen change was needed, and nobody has tried the screen in a real browser.\n- I did not run the whole wabi-server test suite; only the targets listed in the test summary.\n- The record's row 11 also covers bot create, renew and channel grants; those belong to other tasks."
+ },
+ "wf_8da57bc7-bdc/fix8:q11-bot-credentials-need-stepup": {
+  "status": "fixed",
+  "what_changed": "Four owner bot actions now need the owner's own password step-up: creating a bot, rotating its key, and granting it a channel or Project (POST /api/bot/create, /api/bot/rotate, and /api/bot/channel-access or /api/bot/project-access with allow:true). The step-up goes in X-Stepup-Token and must be no more than 120 s old and not revoked.\n\n- **auth_credentials.rs:** new `owner_bot_operation_stepped_up`. It shares a private body with `owner_bot_operation`, whose signature and other callers are unchanged. After the existing owner, revocation, human and ban checks, it runs, under the same revocation read guard, `decode_token`, then `validate_stepup_claims`, then refuses a revoked step-up, then refuses one older than 120 s.\n- **bots.rs:** `handle_create` and `handle_rotate` run `require_owner` first, so non-owners still get 403. They then read the header: a missing header gets 401 \"Step-up authentication required: present an X-Stepup-Token from POST /api/auth/stepup\". In `handle_create` this happens before GRANTS is taken. `set_bot_channel_access` asks for the header only when allow is true, and before the membership gate. With allow:false it calls the plain operation as before.\n- **Unchanged:** /disable, /unprompted, GET /channel-access, /audit, /send-message. The token is never logged.\n- **Existing tests:** owner create, rotate and allow:true calls now send a valid owner step-up; no expected status or assertion changed.\n  - The 14 lines the task named in project_wiki_bot_contract.rs needed it except 267 and 507, which are allow:false and stay as they were.\n  - Three more calls in that file needed it and were not in the task's list: the grant in `bot_channel_list_counts_private_chats_without_naming_them` and the loop in `bot_settings_answer_a_missing_dm_like_an_existing_one`. The DM-probe test still gets the same answer for a DM that exists and one that does not.\n  - account_credential_contract.rs: owner rotate (line 325), plus the owner rotate in `failed_bot_persistence_is_an_http_error_for_disable_and_rotation`, which the task did not list. Lines 276 and 294 are non-owner calls and still get 403 without the header.\n  - The unit test `guest_joins_and_bot_creation_wait_for_an_invited_registration_to_claim_its_name` in src/api/auth.rs also needed the owner step-up; it was not in the task's file list.\n- **Smoke script:** scripts/authority-retention-smoke.mjs: `api()` takes extra headers; the script steps up with the fixture password and sends X-Stepup-Token on bot create and grant. I ran it against a fresh debug binary and it passed.\n- **Docs:** updated SECURITY-MODEL.md (step-up section and endpoint table) and PROJECT_WORKSPACE.md.\n- **Test results:** project_wiki_bot_contract passed 19/19 and account_credential_contract passed 6/6. In --lib, 631 tests passed; the 4 failures are on the skill's list of tests that fail only in this sandbox (anchor embedded assets, app_router immutable paths, rate_limit cold boot, listener IPv6).",
+  "files": [
+   "core/crates/wabi-server/src/api/bots.rs",
+   "core/crates/wabi-server/src/auth_credentials.rs",
+   "core/crates/wabi-server/src/api/auth.rs",
+   "core/crates/wabi-server/tests/project_wiki_bot_contract.rs",
+   "core/crates/wabi-server/tests/account_credential_contract.rs",
+   "scripts/authority-retention-smoke.mjs",
+   "docs/SECURITY-MODEL.md",
+   "docs/features/PROJECT_WORKSPACE.md"
+  ],
+  "targets_touched": [
+   "project_wiki_bot_contract",
+   "account_credential_contract",
+   "wabi-server (lib)"
+  ],
+  "commit": "3b6b648",
+  "test": "project_wiki_bot_contract::bot_keys_and_grants_need_the_owner_password_step_up. Create, rotate, and channel-access/project-access with allow:true are each sent with no step-up, another user's step-up, the owner's plain access token, a revoked owner step-up, and one 121 s old. Each gets 401 with no change: no account is created, the old bot token still works, the bot is not added. A member and the bot sending their own step-up get 403 \"Only the server owner can manage bots\". With a fresh owner step-up all four get 200. With no step-up, unprompted, allow:false removal and disable all get 200.",
+  "failed_before_fix": "panicked at core/crates/wabi-server/tests/project_wiki_bot_contract.rs:1952:9: assertion `left == right` failed: create with no step-up: {\"botToken\":\"wbt_2c6a…\",\"botUserId\":12,\"username\":\"stepup-made-bot\"} left: 200 right: 401",
+  "left_visible": "- **Step-up not needed:** the owner can still remove grants, disable bots, change unprompted posting and read the bot channel list and audit log.\n- **Group DMs:** a bot can still be added to a group DM by its members through group membership, by design.\n- **Web client:** the AI connection screen (frontend/src/lib/components/ProjectAIConnection.svelte) does not send X-Stepup-Token yet, so its create and project-access calls now get 401 until q11-clients-ask-password is built. Nobody has tried this in a real browser.\n- **Owner scripts:** any owner script that creates, rotates or grants bots gets 401 until it fetches a step-up from POST /api/auth/stepup.",
+  "not_done": "Did not change the frontend (that is the separate task q11-clients-ask-password). The full multi-target crate test run was not done: I ran the two touched integration targets and --lib. A grep found no other tests that call bot create, rotate or grant."
+ },
+ "wf_8da57bc7-bdc/fix8:q11-clients-ask-password": {
+  "status": "fixed",
+  "what_changed": "The web client now asks for the owner's password before it makes someone an admin, in Admin > Users, the member list and a member's popout. The existing confirm dialog gained an optional password field, opened through a new promptPassword in confirm.ts. The client mints a step-up token from that password with requestStepupToken and sends it as stepupToken on that single assign-role call. A wrong password (401) shows \"That password is not correct\" and sends nothing; cancelling also sends nothing. If the server refuses an assign-role with stepupRequired, the client shows \"Re-enter your password to make an administrator\". Moderator and member changes send no token, and nothing is queued offline.\n\nHow it is wired: requestServerRoleChange, requestLiveRoleChange and presenceStore.assignRole each take an optional stepupToken. A shared assignRolePayload/roleCommandError helper builds the payload and carries the stepupRequired flag on refusals. adminRoleStepup holds the rule itself and is tested on its own; askAdminRoleStepup in adminRoleStepupPrompt.ts connects it to the screens.\n\nProjectAIConnection has a password field beside the consent box, and Create stays disabled until it is filled. The password is spent and cleared before the step-up request is sent, and the step-up is minted just before create. X-Stepup-Token goes on create and project-access only, through projectBotHeaders; disable never gets it. Any 401 shows pai.err_password. New strings are in en, es and th.\n\nThe browser smoke fills the password, answers /api/auth/stepup, and expects these POSTs in order: /api/auth/stepup, /api/bot/create, /api/bot/project-access. It checks the header is on create and project-access and absent on disable, and that the password field is empty after revoke. It now finds the grant request by path instead of by index. One assertion was added beyond the brief: the password field is gone once the connection shows.\n\nTwo fixes outside the listed files were needed because the smoke could not render the component even at the base commit. Its route caught source modules under src/lib/api, so it now catches only /api/ paths; and the harness now starts i18n. In docs/SECURITY-MODEL.md, the two \"does not yet send a step-up\" sentences now describe the new client behaviour.",
+  "files": [
+   "frontend/src/lib/serverRoleCommands.ts",
+   "frontend/src/lib/serverRoleCommands.test.ts",
+   "frontend/src/lib/components/userListHelpers.ts",
+   "frontend/src/lib/presenceStore.ts",
+   "frontend/src/lib/adminRoleStepupPrompt.ts",
+   "frontend/src/lib/projectAIConnectionHeaders.ts",
+   "frontend/src/lib/confirm.ts",
+   "frontend/src/lib/confirm.test.ts",
+   "frontend/src/lib/components/ConfirmDialog.svelte",
+   "frontend/src/lib/components/AdminWorkspace.svelte",
+   "frontend/src/lib/components/UserPopoutImpl.svelte",
+   "frontend/src/lib/components/UserListTabImpl.svelte",
+   "frontend/src/lib/components/ProjectAIConnection.svelte",
+   "frontend/scripts/project-ai-connection-browser-smoke.mjs",
+   "frontend/test/project-ai-connection-browser-harness.ts",
+   "frontend/src/lib/i18n/locales/en.json",
+   "frontend/src/lib/i18n/locales/es.json",
+   "frontend/src/lib/i18n/locales/th.json",
+   "docs/SECURITY-MODEL.md"
+  ],
+  "targets_touched": [
+   "frontend"
+  ],
+  "test": "frontend/src/lib/serverRoleCommands.test.ts has 9 tests:\n- the payload carries stepupToken when given and omits it otherwise;\n- a stepupRequired refusal rejects with the server's text;\n- requestLiveRoleChange and presenceStore.assignRole pass the token through, and 'mod' sends none;\n- admin prompts for the password while mod does not; cancel sends nothing; a 401 becomes \"That password is not correct\";\n- projectBotHeaders puts the header on create and project-access but not on disable.\n\nconfirm.test.ts gained a promptPassword test. The browser smoke project-ai-connection-browser-smoke.mjs passes in /usr/bin/google-chrome under xvfb with fixture HTTP. With only the component change reverted, the smoke fails waiting for getByLabel(/Your password/).\n\nResults: bun test --isolate src/lib gave 3673 pass, with one failure that is the xlsx package the sandbox's proxy refuses to download (an environment-only failure). check-i18n passes. bun run check reports only the 4 xlsx errors, all from the same missing package.",
+  "failed_before_fix": "TypeError: adminRoleStepup is not a function ... (fail) asking for the password before making an administrator > cancelling the prompt sends nothing; TypeError: projectBotHeaders is not a function; \"the assign-role payload carries stepupToken when given\": expect(received).toEqual(expected) - Expected - 1 + Received + 0; \"assign-role-error with stepupRequired\": Expected: true Received: undefined; live role change: Expected: \"proof-2\" Received: undefined; presenceStore.assignRole: Expected: \"proof-3\" Received: undefined (0 pass, 9 fail)",
+  "commit": "ae62535",
+  "left_visible": "Only the browser that sends the step-up sees the token, and it lives for about two minutes; the password is never kept or logged on the client. Moderator and member changes still need no password. Revoking an AI connection (disable) needs no password. The terminal client has no role or bot screens, so it is unchanged.",
+  "not_done": "Nobody has seen the admin password prompt in a real browser: Admin > Users, the member list and a member's popout are untested there. The owner's in-browser checks from the task are still needed. The AI connection screen was checked only by the headful smoke in this sandbox, against fixture HTTP, not against a real server. No Rust code was changed, so no cargo target was run."
+ },
+ "wf_8da57bc7-bdc/fix8:q8-lan-registered-only": {
+  "status": "fixed",
+  "what_changed": "In core/crates/wabi-server/src/api/lan.rs: added LanRouteError::Forbidden(&'static str), which returns 403 {\"error\": msg}. get_lan_discover now returns Result<Json<DiscoverResponse>, LanRouteError>. In both get_lan_route and get_lan_discover, the first statement refuses `auth.is_guest || auth.is_bot` with \"Helper machines are visible to registered members only\", before list_nodes and the mDNS browse run. The route token's user_id now comes from `auth` (it was `_auth`). The task's file:line claims matched the code: both handlers took `_auth` and never checked it. An account JWT for a bot user is already refused by the extractor (ensure_human_principal), so the check above covers the `Bot <token>` path.",
+  "files": [
+   "core/crates/wabi-server/src/api/lan.rs",
+   "core/crates/wabi-server/tests/lan_access_contract.rs"
+  ],
+  "targets_touched": [
+   "lan_access_contract",
+   "wabi-server --lib (lan filter)",
+   "authz_default_deny_contract"
+  ],
+  "test": "tests/lan_access_contract.rs::lan_helper_list_and_route_are_for_registered_members_only. It pairs a helper and sends a heartbeat with lan_reachable_at http://192.0.2.5:8080. Then it checks that a guest JWT and a `Bot <opaque>` credential each get 403 on /lan/discover and on /lan/route?capability=blob_download&resource_id=blob-1, and that neither body contains the address or the helper id. The twin check is a registered member, who gets 200 on both with the address in the reply. It passes after the change. The lib tests filtered on `lan` (7 passed) and authz_default_deny_contract (1 passed) also pass. The full wabi-server suite was not run.",
+  "failed_before_fix": "assertion `left == right` failed: guest discover: {\"count\":1,\"helpers\":[{\"nodeId\":\"node-d2a4553b-...\",\"displayName\":\"lan helper\",\"endpoint\":\"http://192.0.2.5:8080\",\"capabilities\":[\"media_relay\"],\"lastSeenSecsAgo\":0}]}  left: 200  right: 403",
+  "left_visible": "Registered members still get the helper list (ids, names, capabilities, LAN endpoints) and signed route tokens. Guests still receive the SFU/TURN relay addresses they need for voice, through /api/media/runtime and call room assignment; that path was deliberately not changed, as the record states. /api/nodes stays admin-only. Whoever runs the server can still see node registry data on disk.",
+  "not_done": "The full wabi-server test suite was not run; only the new test target, the lan lib tests and authz_default_deny_contract were. No frontend change was needed because no client calls /api/lan.",
+  "commit": "c977ad1"
+ },
+ "wf_8da57bc7-bdc/fix8:q22-turn-credentials-refuse-bots": {
+  "status": "fixed",
+  "commit": "8c51bb5",
+  "what_changed": "The first statement of handle_turn_credentials (core/crates/wabi-server/src/api/auth.rs) now returns 403 Forbidden (\"Bot accounts do not receive call relay credentials\") when auth.is_bot is set or state.is_bot_user(user_id) is true. All three routes (POST /api/auth/turn-credentials, GET /api/media-turn/turn-credentials, GET /api/media/turn-credentials) share that handler, so all three refuse bots now. Added the regression test bot_accounts_receive_no_turn_credentials_on_any_route. It checks that on each route a Bot key gets 403 with no turn field and no secret, a Bearer JWT for the bot id gets 401, and a member's bearer still gets 200 with a valid coturn HMAC. TURN_SETUP.md now says bots get no relay credentials. The ~2h lifetime is left to the separate q22 tasks, as the record says.",
+  "files": [
+   "core/crates/wabi-server/src/api/auth.rs",
+   "core/crates/wabi-server/tests/turn_configuration_contract.rs",
+   "docs/deployment/TURN_SETUP.md"
+  ],
+  "targets_touched": [
+   "turn_configuration_contract"
+  ],
+  "test": "core/crates/wabi-server/tests/turn_configuration_contract.rs::bot_accounts_receive_no_turn_credentials_on_any_route (whole target: 6 passed)",
+  "failed_before_fix": "assertion `left == right` failed: POST /api/auth/turn-credentials: {\"turn\":{\"server\":\"turn.example\",\"port\":3478,\"useTurns\":false,\"username\":\"1796989672:3\",\"credential\":\"xNLMHETa2F6b8UISSCfOiEAX7bE=\",\"expiresAt\":1796989672,\"relayId\":null,\"source\":\"origin\"}}  left: 200 right: 403",
+  "left_visible": "Registered members and guests still receive 24-hour coturn credentials on all three routes. GET /api/media/runtime still shows everyone, bots included, the relay host, port and TLS flag, but not the secret. A credential already handed out stays valid until it expires.",
+  "not_done": "Cutting the credential lifetime to about two hours, and proving that a long call outlives the credential, are separate tasks (q22-turn-credentials-last-two-hours, q22-turn-relay-outlives-credential-proof). The record says they wait for a real relay server. cargo fmt is not installed in this sandbox, so I wrapped the new code by hand."
+ },
+ "wf_8da57bc7-bdc/fix8:q6-forum-guest-votes-server": {
+  "status": "fixed",
+  "what_changed": "The first statement of vote_post in core/crates/wabi-server/src/api/forum.rs now refuses guest sessions with 403 \"Guests cannot vote on forum posts\". It runs before admit_mutation, so a refused vote writes nothing. I confirmed vote_post is the only caller of wdb.vote_forum_post; no socket, bot or TUI path calls it. Members and bots behave as before. No stored record changed.",
+  "files": [
+   "core/crates/wabi-server/src/api/forum.rs",
+   "core/crates/wabi-server/tests/forum_guest_vote_contract.rs"
+  ],
+  "targets_touched": [
+   "forum_guest_vote_contract"
+  ],
+  "test": "guest_forum_vote_is_refused_and_not_counted in core/crates/wabi-server/tests/forum_guest_vote_contract.rs. It sets up a Forum channel with a member and a guest (a JWT with is_guest set) and a thread. The guest's up-vote gets 403 with that exact error text, no commit is applied and votes_up stays 0. The member's up-vote then gets 200 and votes_up becomes 1. After the fix this test passes, and resource_ownership_contract also passes (31 tests).",
+  "failed_before_fix": "assertion `left == right` failed: a guest voted: {...,\"votes_down\":0,\"votes_up\":1}  left: 200  right: 403  (forum_guest_vote_contract.rs:140)",
+  "left_visible": "Guests still see forum posts and their vote counts. Votes guests cast before this change stay in the score. Members and bots can vote as before. Older clients show the 403 text in the per-post failure line.",
+  "not_done": "The client-side change is the separate task q6-forum-guest-votes-ui and is not part of this commit. rustfmt is not installed for the pinned toolchain here, so I formatted the code by hand. I ran only the new test target and resource_ownership_contract, not the whole wabi-server suite.",
+  "commit": "e99b284"
+ },
+ "wf_8da57bc7-bdc/fix8:q4-guests-cannot-request-or-control-assistant-work": {
+  "status": "fixed",
+  "commit": "b5a01bb",
+  "what_changed": "Guests can no longer start, pause, cancel, take over or resume project assistant work; they can still see the list of runs. Server: in core/crates/wabi-server/src/api/project_runs.rs, `create` and `control` now return 403 when `auth.is_guest || auth.user_id <= 0`. The check sits right after the existing bot refusal and before anything is written. The 403 messages are \"Guests cannot request assistant work; register an account first\" and \"Guests cannot control assistant work; register an account first\". Web: frontend/src/lib/components/ProjectAssistant.svelte shows guests (`$currentUser?.isRegistered === false`) one line instead of the request form, and hides the per-run controls and the \"continue conversation\" button. That line uses a new key, project_assistant.guests_read_only, added in en, es and th. Nobody has seen this screen change in a real browser.",
+  "files": [
+   "core/crates/wabi-server/src/api/project_runs.rs",
+   "core/crates/wabi-server/tests/project_assistant_contract.rs",
+   "frontend/src/lib/components/ProjectAssistant.svelte",
+   "frontend/src/lib/i18n/locales/en.json",
+   "frontend/src/lib/i18n/locales/es.json",
+   "frontend/src/lib/i18n/locales/th.json"
+  ],
+  "targets_touched": [
+   "project_assistant_contract",
+   "frontend"
+  ],
+  "test": "New test project_assistant_contract::guests_cannot_request_or_control_assistant_runs. The guest is a channel member with an is_guest token. It checks: (1) the guest's create returns 403 with the create message, nothing is committed and there are no runs; (2) on a member's run, the guest's pause, cancel, takeover and resume each return 403 with the control message, nothing is committed and the run's status and revision are unchanged; (3) the guest's GET /runs returns 200 and lists the run; (4) the member's own cancel still returns 200 with status cancelled. After the change, the whole project_assistant_contract target passes: 19 passed, 1 ignored (an existing test that needs an external harness). Frontend: node scripts/check-i18n.mjs passes. bun test --isolate src/lib and bun run check fail only because the 'xlsx' package is missing in this sandbox (its tarball download is blocked here, as the wabi-run-tests skill notes); ProjectAssistant.svelte has no check warnings.",
+  "failed_before_fix": "panicked at core/crates/wabi-server/tests/project_assistant_contract.rs:1286:5: assertion `left == right` failed: {\"attempt\":0,...,\"prompt\":\"Guest run\",...,\"status\":\"queued\",...} left: 200 right: 403",
+  "left_visible": "Guests who are members of a project channel can still list runs and read the prompts, replies, checkpoints and steps (as the owner decided), and they still see the computer list. Members, admins and bots are unchanged. Like everything else, run prompts and replies stay readable by the server operator.",
+  "not_done": "No frontend unit test was added: the task names none and its file list has no frontend test file. Nobody has checked the screen in a real browser."
+ },
+ "wf_8da57bc7-bdc/repair8:q38-blob-download-needs-account-or-helper": {
+  "status": "fixed",
+  "what_changed": "The reported problem holds. Commit bf11fda makes GET /api/blobs/{hash} and /meta answer 401 unless the caller has an account credential or a paired BlobCache helper's node credential. It also removed both routes from OPEN_PENDING_OWNER_DECISION in tests/authz_default_deny_contract.rs:112-119. But the status docs still said four routes were open and that the blob routes were waiting for question 38.\n\nI changed the docs only:\n- PROJECT_STATUS.md fence bullet\n- plan record :78 and :103\n- audit report :40, :93, :264-265, :335-336 and :1166 (count changed from 4 to 2)\n- audit report :580, where I added a note that the file routes have since been closed\n\nThe docs now say two routes are still open: GET /addons and /addons/{id} (question 39, answered but not built). The blob routes are described as built on the branch in bf11fda, not merged or deployed, with still no per-room check, and helper machines now send x-wabi-node-id and x-wabi-node-secret.\n\nNo code or tests changed.",
+  "files": [
+   "docs/PROJECT_STATUS.md",
+   "docs/plans/2026-12-08-authorization-adjudication.md",
+   "docs/audits/2026-12-authorization-adjudication.md"
+  ],
+  "targets_touched": [],
+  "commit": "8aab05b",
+  "test": "None. This is a docs-only fix with no executable behaviour to test. I checked it with grep: no \"Four routes\" or \"wait(s) for question 38\" text is left for the blob routes in the three docs.",
+  "failed_before_fix": "Not applicable (docs-only). The stale text before the fix included PROJECT_STATUS.md:127: \"Four routes still answer anonymous callers ... for file download and file details the owner answered question 38 on 10 December (signed-in accounts and helper machines only; not built).\"",
+  "left_visible": "GET /addons and /addons/{id} still answer anonymous callers (question 39, not built). Any signed-in account, including guests and bots, and any paired BlobCache helper can still fetch any blob by hash, because there is no per-room check. Whoever runs the server can read stored blobs.",
+  "not_done": "Nothing in scope. I pushed to claude/bold-pasteur-gfch5s, and git status is clean."
+ },
+ "wf_8da57bc7-bdc/repair8:q18-own-report-closed-to-its-subject": {
+  "status": "fixed",
+  "what_changed": "I checked all three findings against the code and the record, and all three hold. The record says: \"18: a fixed rule, not a setting. A staff member sees nothing of a report about their own message.\" The task has no orchestrator_note, so the record wins.\n\nThe fix is in `list_reports` (core/crates/wabi-server/src/api/server_center.rs). Before sorting, it now removes every case whose author is the caller, unless the caller is the owner (`reports.retain(|r| !is_own_case(r, user_id, is_owner))`). I deleted `report_view_for`, the `aboutYou` partial view, and the `serde_json::Value` import that was no longer used.\n\nThat one change fixes all three findings:\n- #1: the DM channel id and message id are no longer sent to the staff member the report is about.\n- #2: the case no longer appears in their list at all, as the record says.\n- #3: the reporter's free-text reason and the staff-only safety-rule reason are no longer sent.\n\nThe status and comment routes still refuse these cases by id with 403, because a case id can be guessed or remembered. No frontend code reads `aboutYou`, so the client needed no change.\n\nTest changes, as the record requires:\n- In `a_reported_staff_member_cannot_open_the_report_about_them`, `assert_closed_view` is replaced by `assert_absent`. It checks that moderator N's list is empty and leaks nothing: no case id, room, `msg-x`, `safety_flag`, \"flagged words\", snapshot, note, reporter name or staff comment. It checks that admin B's list does not contain the case about admin B. The twin checks stay: mod_m, admin_a and the owner still see the full cases, and admin B still sees the full case about moderator N.\n- A new test, `a_report_from_a_dm_does_not_reach_the_staff_member_it_is_about`, covers a DM report.",
+  "files": [
+   "core/crates/wabi-server/src/api/server_center.rs",
+   "core/crates/wabi-server/tests/server_center_rank_contract.rs"
+  ],
+  "targets_touched": [
+   "server_center_rank_contract"
+  ],
+  "test": "New: `a_report_from_a_dm_does_not_reach_the_staff_member_it_is_about`. member_u reports mod_n's message in a DM between the two of them, with the reason \"from member-u in our dm\". The test asserts that mod_n's GET /server-center/reports body contains none of these: the case id, the DM channel id, the message id, the reason, the message text, member-u's name. It also asserts that mod_m, admin_a and the owner each see the case whole, including channelId, messageId, reason and reporterUserId.\n\nAlso changed: `a_reported_staff_member_cannot_open_the_report_about_them`, which now expects the case to be absent instead of the old partial view.\n\nResults after the fix:\n- server_center_rank_contract: 11/11 passed.\n- realtime_security_contract, staff_peer_actions_contract, helper_resource_security_contract, authz_default_deny_contract: all passed (1, 18, 77 and 22 tests).\n- The lib tests filtered to `server_center`: 3/3 passed.",
+  "failed_before_fix": "a_report_from_a_dm_does_not_reach_the_staff_member_it_is_about panicked at server_center_rank_contract.rs:538:5: the subject's list shows case 002bfdad-dad8-4adb-85e9-ec773e8fe000: {\"reports\":[{\"aboutYou\":true,...,\"authorUserId\":7,\"authorUsername\":\"mod-n\",\"channelId\":\"ch_17\",...,\"messageId\":\"msg_bd22e9509dd049519402cdedb95d64fb\",...,\"reason\":\"from member-u in our dm\",\"reporterUserId\":0,\"reporterUsername\":\"\",\"source\":\"user_report\",...,\"status\":\"open\"}]}. a_reported_staff_member_cannot_open_the_report_about_them also failed, at :580, the assertion that moderator N's list is empty.",
+  "commit": "861a172 (pushed to claude/bold-pasteur-gfch5s)",
+  "left_visible": "- The owner still sees every case, including cases about the owner's own messages; the owner is exempt.\n- Higher-ranked staff and peer staff (for example mod_m, admin_a) still see a case about another staff member whole.\n- The staff member the case is about sees nothing of it in GET /server-center/reports.\n- That staff member can still try a case id they guessed or remembered, but PUT .../status and POST .../comment answer 403 (\"A report about your own message is handled by someone else\").\n- POST .../action still answers 400 for a case about the caller.\n- The reporter still sees their own report in /reports/mine.\n- Whoever runs the server can still read every report in the Server Center store file.",
+  "not_done": "- I made no frontend change: no client code read `aboutYou`, and the case list keeps its shape.\n- I did not run the full wabi-server suite; I ran only the targets that test the reports routes."
+ },
+ "wf_8da57bc7-bdc/repair8:q11-admin-grant-needs-stepup": {
+  "status": "fixed",
+  "what_changed": "I checked the reported problem against the code and it holds. In handle_assign_role (core/crates/wabi-server/src/socketio/wiring_handlers.rs), the outrank check and the grant-ceiling check only run inside `if target_user_id != caller_id`. That means a configured admin or an RBAC admin who re-affirms its own Admin role gets past every earlier refusal and reaches the step-up check. The doc said only the server owner reaches that check, which is wrong. I fixed the wording in docs/SECURITY-MODEL.md only: for another account, only the server owner reaches the check; an admin re-affirming its own Admin role also reaches it and needs its own step-up. The code is unchanged and correct; the admin gains no new access this way.",
+  "files": [
+   "docs/SECURITY-MODEL.md"
+  ],
+  "targets_touched": [],
+  "commit": "b196e9c",
+  "test": "None. This is a wording fix in a doc and no code changed, so no test could fail first. Instead, I checked the claim by reading the order of the checks in handle_assign_role.",
+  "failed_before_fix": "Not applicable (doc-only). The old text read: \"It is checked after every other refusal, so only the server owner reaches it\".",
+  "left_visible": "Behaviour is the same as before. To grant Admin to another account, the caller must be the server owner with a fresh step-up. An admin can re-affirm its own Admin role with its own fresh step-up; it gains nothing new. The doc now states both cases.",
+  "not_done": "I ran no cargo or frontend tests, because no code changed. Commit b196e9c is pushed to claude/bold-pasteur-gfch5s, and git status is clean."
+ },
+ "wf_8da57bc7-bdc/repair8:q11-clients-ask-password": {
+  "status": "fixed",
+  "commit": "146706a",
+  "what_changed": "I confirmed the problem in the code. connect() in ProjectAIConnection.svelte used getAuthToken() as it was and never refreshed it, unlike adminRoleStepupPrompt.ts. It also turned every 401 into pai.err_password: from the step-up, from create, and from project-access. The server sends 401 for an expired sign-in token at /api/auth/stepup through the AuthUser extractor. Create and project-access send 401 through denied() in auth_credentials.rs, meaning \"authenticate again\".\n\nI moved the create sequence into frontend/src/lib/projectAIConnectionSetup.ts (createProjectAIConnection) so it can be tested. It runs in this order:\n1. Await ensureFreshAccessToken(origin).\n2. Read the token after that, so isCurrent() compares against the renewed token and does not throw err_changed2.\n3. Spend the password once on the step-up.\n4. Call create and project-access.\n5. If anything fails after create, disable the new bot again, as before.\n\npai.err_password (\"Your password was not accepted\") now appears only for a 401 from /api/auth/stepup sent with a fresh token. A 401 from create or project-access, a step-up 401 after a failed renewal, or a missing token gets the new pai.err_signin: \"Your sign-in has expired or changed. Sign in again; no AI was connected.\" That string is in en, es and th. The 403 owner-only message and the other errors are unchanged. The component now calls this helper. Its error display no longer requires the token to be unchanged, so err_changed2 can actually be shown. No server code or permission check changed.",
+  "files": [
+   "frontend/src/lib/projectAIConnectionSetup.ts",
+   "frontend/src/lib/projectAIConnectionSetup.test.ts",
+   "frontend/src/lib/components/ProjectAIConnection.svelte",
+   "frontend/src/lib/i18n/locales/en.json",
+   "frontend/src/lib/i18n/locales/es.json",
+   "frontend/src/lib/i18n/locales/th.json"
+  ],
+  "targets_touched": [
+   "frontend"
+  ],
+  "test": "frontend/src/lib/projectAIConnectionSetup.test.ts has 6 tests, all passing:\n- An expired token is renewed before the step-up, and the renewed bearer is used for the step-up and create.\n- A 401 on create shows the sign-in message.\n- A 401 on project-access shows the sign-in message and disables the new bot.\n- A step-up 401 with a fresh token shows the wrong-password message and nothing is created.\n- A step-up 401 after a failed renewal shows the sign-in message.\n- A 403 still shows owner-only.\n\nOther checks:\n- bun test --isolate src/lib: the only failure is the fileAdapter.test.ts load error for the missing 'xlsx' package, which has nothing to do with this change.\n- bun run check: 4 errors, all the same missing 'xlsx' module in src/lib/workspaces/sheets/fileAdapter.ts and its test; none from this change.\n- node scripts/check-i18n.mjs: OK.",
+  "failed_before_fix": "I first moved the old behaviour into the new module unchanged, then ran the test:\n`expect(r.calls).toEqual(['refresh', 'stepup', 'create', 'project-access'])` -> `- \"refresh\"` (no refresh happened).\nFor the 401-on-create test: \"Expected substring: \\\"SIGN_IN_AGAIN\\\" Received message: \\\"WRONG_PASSWORD\\\"\".\nThe 401-on-project-access test failed the same way.",
+  "left_visible": "If renewal fails (offline, no refresh token, or the 4-second timeout) the password is still sent once. A 401 then asks the owner to sign in again rather than calling the password wrong. If project-access fails, the bot was briefly created and is disabled straight away, as before. The new text says \"no AI was connected\" rather than \"nothing was created\" because of this.",
+  "not_done": "The push loop ended without an error, but its output showed no confirmation, so I have not confirmed that 146706a is on the remote. The record of decisions and the round8 task JSON were not re-read; the fix stays inside the reviewer's described client-side correction."
+ },
+ "wf_8da57bc7-bdc/repair8:sweep": {
+  "status": "fixed",
+  "what_changed": "I checked both problems in the code and both were real. Both are fixed in commit 8787575, which is pushed to claude/bold-pasteur-gfch5s.\n\nsweep#1: the handler for GET /api/media/runtime (media_runtime_snapshot in core/crates/wabi-server/src/api/media.rs) now reads OptionalAuthUser. It fills media.livekit.url only when the caller is signed in, is not a bot, and still passes admit_current. Guests keep the URL (choice 8). Anonymous callers and bots still get 200 with livekit.configured, but url is null. sfu.provider/enabled is still worked out from the URL before it is withheld, so the capability fields do not change. TURN host/port is unchanged, waiting on the owner's TURN answer. The route stays in PUBLIC_ROUTES with a new reason.\n\nThe web client sent no Authorization header on this probe, so members and guests would have lost LiveKit. syncMediaRuntimeFromServer in frontend/src/lib/mediaRuntime.ts now sends `Authorization: Bearer <token>` from getAuthToken(serverUrl) when the user is signed in. Every call-transport resolution probes again, so the token is used from the first call after sign-in.\n\nsweep#2: admit_media now refuses `auth.is_bot` with 403 before anything else. That covers create_room, get_room, find_by_channel and get_endpoint. It also covers assign, mark-active, close and list, which already refused bots. Guests and members are unchanged.",
+  "files": [
+   "core/crates/wabi-server/src/api/media.rs",
+   "core/crates/wabi-server/tests/media_helper_address_contract.rs",
+   "core/crates/wabi-server/tests/authz_default_deny_contract.rs",
+   "frontend/src/lib/mediaRuntime.ts",
+   "frontend/src/lib/mediaRuntime.auth.test.ts"
+  ],
+  "targets_touched": [
+   "media_helper_address_contract",
+   "authz_default_deny_contract",
+   "frontend"
+  ],
+  "test": "tests/media_helper_address_contract.rs has two tests.\n\nmedia_runtime_names_the_livekit_helper_only_to_signed_in_people: a helper advertises a LiveKit sfuEndpoint. Anonymous and Bot callers get 200 with url null and nothing about the helper in the body. A member and a guest get the URL.\n\nmedia_room_routes_refuse_bots_and_keep_members_and_guests: the bot is a member of a voice channel, standing in for the owner's grant, and is in a group. The bot gets 403 on all four routes, with no helper id or LAN address in the body. A member gets 200 on all four routes in both rooms, and a guest gets 200 on all four in the voice room.\n\nfrontend/src/lib/mediaRuntime.auth.test.ts checks that the probe sends Bearer when the user is signed in and sends no credential when they are not.\n\nResults: those targets pass, along with turn_configuration_contract, helper_resource_security_contract and lan_access_contract. In the full `cargo test -p wabi-server --features addons --no-fail-fast` run, the only failures are the environment-only tests from the skill list, plus channel_access_contract::community_voice_never_relays_p2p_call_signaling. That test times out on the socket transport, and it also fails with my media.rs change stashed, so it was failing before this change and is not caused by it. bun test --isolate src/lib: everything passes except the xlsx package the proxy blocks. bun run check: only the 4 xlsx errors. check-i18n: OK, and no new strings were added.",
+  "failed_before_fix": "Runtime: `anonymous: {\"media\":{...,\"livekit\":{\"configured\":true,\"url\":\"wss://sfu-helper-contract.example\"},...}}` (the assertion that url is null failed at media_helper_address_contract.rs:177).\n\nRooms: `assertion left == right failed: bot POST /media/rooms: {\"room\":{...,\"assignedNodeId\":\"node-f5a85635-...\",\"status\":\"assigned\",\"sfuEndpoint\":\"http://192.0.2.77:7880\",...}} left: 200 right: 403`.\n\nFrontend: `expect(seen[0].get('Authorization')).toBe('Bearer member-token') Expected: \"Bearer member-token\" Received: null`.",
+  "left_visible": "Still the same as before:\n- Anonymous callers and bots still see that LiveKit is configured (livekit.configured, sfu flags) and the TURN host/port in /api/media/runtime. TURN is held until the owner answers the TURN question.\n- Signed-in guests and registered members still get the helper URL and, on the room routes, the assigned helper id and sfuEndpoint (choice 8 for guests).\n- Whoever runs the server can read all of this.",
+  "not_done": "- No docs were changed; there was no maturity change.\n- The frontend's cached lastRuntimeSnapshot is not cleared on sign-out. The next call's probe replaces it.\n- channel_access_contract::community_voice_never_relays_p2p_call_signaling fails in this sandbox on a socket transport timeout. It fails the same way without this change, but it is not on the skill's list of environment-only failures, so I can't say whether it is the environment or a real bug. Someone should look at it.",
+  "commit": "8787575"
+ },
+ "wf_8da57bc7-bdc/prove8:8b1": {
+  "repeat_runs": [
+   "wabi-server --lib (covers 'wabi-server lib (unit tests in api::blobs and helper_client)', 'wabi-server (lib)' and 'wabi-server --lib (lan filter)'), run in full 3 times: 631 passed, 4 failed, 3 ignored each time; all 638 per-test results identical; the 4 failures are the same sandbox-list tests every run",
+   "realtime_security_contract x3: 77 passed, 0 failed each time; identical",
+   "authz_default_deny_contract x3: 1 passed each time; identical",
+   "server_center_rank_contract x3: 11 passed each time; identical",
+   "admin_role_contract x3: 29 passed, 1 ignored each time; identical",
+   "project_wiki_bot_contract x3: 19 passed each time; identical",
+   "account_credential_contract x3: 6 passed each time; identical",
+   "lan_access_contract x3: 1 passed each time; identical",
+   "turn_configuration_contract x3: 6 passed each time; identical",
+   "forum_guest_vote_contract x3: 1 passed each time; identical",
+   "project_assistant_contract x3: 19 passed, 1 ignored each time; identical",
+   "media_helper_address_contract x3: 2 passed each time; identical",
+   "frontend (bun test --isolate src/lib) x3: 3681 pass, 3 skip, 1 fail, 1 error, 3685 tests in 369 files each time; the fail/error is the missing 'xlsx' package in fileAdapter.test.ts every run",
+   "frontend, the four test files changed this round (confirm, mediaRuntime.auth, projectAIConnectionSetup, serverRoleCommands) x3: 30 pass, 0 fail each time"
+  ],
+  "unstable": [],
+  "passed": 1473,
+  "failed": 13,
+  "ignored": 12,
+  "failing_tests": [
+   "channel_access_contract::community_voice_never_relays_p2p_call_signaling",
+   "lib anchor::tests::anchor_serves_embedded_immutable_assets_locally_and_forwards_missing_versions",
+   "lib app_router::embedded_immutable_tests::only_exact_public_immutable_paths_are_local",
+   "lib rate_limit::tests::cold_boot_assets_do_not_exhaust_the_unmatched_allowance_but_missing_versions_do",
+   "lib listener::tests::explicit_ipv6_loopback_is_preserved",
+   "boot_brand_injection::brand_json_cannot_break_out_of_script",
+   "boot_brand_injection::injects_brand_into_index_and_deep_links",
+   "boot_brand_injection::publication_with_unchanged_mtime_cannot_pin_stale_branding",
+   "boot_brand_injection::recomposes_when_policy_changes",
+   "boot_brand_injection::rejects_non_hex_accent",
+   "boot_brand_injection::stock_server_serves_untouched_shell",
+   "channel_access_contract::failed_retention_write_preserves_policy_and_rolls_back_new_channel",
+   "recovery_peer_operator_contract::allocated_cleanup_failure_closes_admission_and_restart_refuses_remnants"
+  ],
+  "not_on_sandbox_list": [
+   "channel_access_contract::community_voice_never_relays_p2p_call_signaling"
+  ],
+  "frontend": "Frontend files changed (23 files). bun test --isolate src/lib: 3681 pass, 3 skip, 1 fail, 1 error (3685 tests, 369 files), same in all three runs; the only failure is \"Cannot find package 'xlsx'\" in src/lib/workspaces/sheets/fileAdapter.test.ts, the documented proxy/sandbox case. The four test files changed this round pass (30 tests). bun run check: exit 1 with exactly 4 errors, all \"Cannot find module 'xlsx'\" in sheets/fileAdapter.ts and fileAdapter.test.ts (the documented sandbox result); 115 warnings, none in a file changed this round. node scripts/check-i18n.mjs: exit 0, es.json OK, th.json OK, all locale files match base keys. No browser run was done, so nothing here is visual proof. src-tauri: no file changed since fb22b12, so its tests were not built or run.",
+  "tree_clean": true,
+  "notes": "One real regression: `channel_access_contract::community_voice_never_relays_p2p_call_signaling` now fails every time. It passed in the last full run at 99d2eb1 and failed in this full run plus 5 of 5 runs alone. The other 12 failures are all on the sandbox-only list, with the expected frontend-build, IPv6 and root-user panics.\n\nPanic text, the same in all six failures:\n`thread 'community_voice_never_relays_p2p_call_signaling' panicked at core/crates/wabi-server/tests/channel_access_contract.rs:2115:10: socket transport timed out: Elapsed(())`\n\nCause, from reading the code (not bisected): commit 0b8f9bc (Q20) makes `on_webrtc_offer` drop a `webrtc-offer` from a sender who is server-muted in the named voice room. This test was not edited this round and still sends exactly that offer as a \"same-socket barrier\" for its \"server-muted\" sender, expecting the recipient to receive it (tests/channel_access_contract.rs, around lines 2500-2515). The offer never arrives, so the 3-second poll times out. The fix belongs in the test: it needs a barrier for the muted sender that Q20 still allows. I changed nothing.\n\nFull run: HEAD 8787575, `--features addons --no-fail-fast`, log at <scratch>/after-8b1-tests.log. It has 84 \"test result\" lines (80 ok, 4 FAILED) summing to 1473 passed, 13 failed, 12 ignored; the per-test line counts agree. Against the 99d2eb1 run (1458/12/12) there are 16 new tests, all passing, and the one flip above; no other test changed result. The four failed targets are lib, boot_brand_injection, channel_access_contract and recovery_peer_operator_contract.\n\nNo test changed result between the three repeat runs of any touched target. Not run: other workspace crates, `--features full`, power-loss, any browser or device check. `git status --short` is empty; per-run logs are in <scratch>/r8b1/."
  }
 }

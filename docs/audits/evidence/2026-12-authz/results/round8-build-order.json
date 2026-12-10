@@ -5,19 +5,10 @@
    "name": "8b",
    "title": "Plain refusals",
    "ids": [
-    "q38-blob-download-needs-account-or-helper",
-    "q18-own-report-closed-to-its-subject",
-    "q20-server-mute-refuses-peer-screen-share",
-    "q11-admin-grant-needs-stepup",
-    "q11-bot-credentials-need-stepup",
-    "q11-clients-ask-password",
-    "q8-lan-registered-only",
-    "q22-turn-credentials-refuse-bots",
+    "test-q20-voice-call-signal-barrier",
     "q39-lore-health-needs-account",
     "q39-payment-access-needs-account",
     "q39-addon-inventory-needs-account",
-    "q6-forum-guest-votes-server",
-    "q4-guests-cannot-request-or-control-assistant-work",
     "q14-announcement-staff-posting",
     "q30-wiki-delete-author-or-higher-staff",
     "q35-relinking-a-detached-lore-repo-needs-lore-admin",
@@ -25,8 +16,7 @@
     "q35-linking-over-an-existing-lore-repo-needs-lore-admin",
     "q46-pin-upload-token-as-capability",
     "test-helper-shared-rs-reads-connect-answer-by-packet",
-    "q45-forwarder-admits-only-its-own-host-and-app-origins",
-    "bc-dm-message-empty-recipients-guard"
+    "q45-forwarder-admits-only-its-own-host-and-app-origins"
    ]
   },
   {
@@ -148,7 +138,18 @@
   "q27-storage-center-private-chat-confirm-ui": "built in round 8a (1e714e2)",
   "q27-pin-direct-transfers-invisible-to-staff": "built in round 8a (85110c6)",
   "q29-bot-channel-list-counts-private-chats": "built in round 8a (3f0a147)",
-  "q28-private-media-room-reads-and-placement-answer-not-found": "built by round 8a repairs 0c53eb4 and f7ca5ca: the reviewers reported the same gap and the repairs built it, with three old expectations changed from 403 to 404"
+  "q28-private-media-room-reads-and-placement-answer-not-found": "built by round 8a repairs 0c53eb4 and f7ca5ca: the reviewers reported the same gap and the repairs built it, with three old expectations changed from 403 to 404",
+  "bc-dm-message-empty-recipients-guard": "built in round 8b1 (c60fe40)",
+  "q38-blob-download-needs-account-or-helper": "built in round 8b1 (bf11fda, repaired in 8aab05b)",
+  "q18-own-report-closed-to-its-subject": "built in round 8b1 (b11b269, repaired in 861a172)",
+  "q20-server-mute-refuses-peer-screen-share": "built in round 8b1 (0b8f9bc); an older test broke on it, see test-q20-voice-call-signal-barrier",
+  "q11-admin-grant-needs-stepup": "built in round 8b1 (f85e8ff, repaired in b196e9c)",
+  "q11-bot-credentials-need-stepup": "built in round 8b1 (3b6b648)",
+  "q11-clients-ask-password": "built in round 8b1 (ae62535, repaired in 146706a)",
+  "q8-lan-registered-only": "built in round 8b1 (c977ad1); the round sweep also closed helper addresses on the media routes for bots and anonymous callers (8787575)",
+  "q22-turn-credentials-refuse-bots": "built in round 8b1 (8c51bb5); the round sweep also closed helper addresses on the media routes for bots and anonymous callers (8787575)",
+  "q6-forum-guest-votes-server": "built in round 8b1 (e99b284)",
+  "q4-guests-cannot-request-or-control-assistant-work": "built in round 8b1 (b5a01bb)"
  },
  "tasks": {
   "q28-media-room-assign-refuses-staff-outside-private-chats": {
@@ -3416,6 +3417,33 @@
    "depends_on": [],
    "group": "broadcast-check",
    "orchestrator_note": "From the outbound-push check (broadcast-check.json, bc#2, confirmed by a second reader). Follows the owner's answer to question 41: rooms a person may not open are not shown to them, staff-only rooms included."
+  },
+  "test-q20-voice-call-signal-barrier": {
+   "id": "test-q20-voice-call-signal-barrier",
+   "question": "20",
+   "group": "round-8b1-follow-up",
+   "kind": "test",
+   "title": "The community-voice call-signal test uses a marker a server-muted member may still send, and also pins that her screen-share offer is dropped",
+   "today": "channel_access_contract::community_voice_never_relays_p2p_call_signaling fails every time since 0b8f9bc (answer 20). The test was not edited: for each sender it emits the three call-* signals and then a webrtc-offer as a same-socket marker, and waits for the recipient to receive that offer (core/crates/wabi-server/tests/channel_access_contract.rs, about lines 2499-2518). Answer 20 now drops a webrtc-offer from a server-muted sender in the named voice room, so the marker of the 'server-muted' sender never arrives and the wait times out (panic at line 2115, 'socket transport timed out'). The cause was found by reading the code and by 5 of 5 failing runs, not by bisecting.",
+   "change": "Test only; no production code changes. First confirm the cause: run the test, and check that it passes with 0b8f9bc's drop in on_webrtc_offer switched off in a scratch edit (restore with git checkout, never commit). Then, for the server-muted sender, replace the marker with an event that answer 20 still lets her send from the same socket to the recipient in that voice room (0b8f9bc says answering another share and stopping her own stay allowed; pick from socketio/media_reactions_signaling.rs and show it is relayed in order), and add an assertion that her webrtc-offer canary never reaches the recipient. Keep every existing assertion and every sender (member, server-muted, listen-only) and the non-member control. If the listen-only sender also fails, or the cause turns out to be anything other than the dropped marker, stop and report it as blocked instead of changing more.",
+   "files": [
+    "core/crates/wabi-server/tests/channel_access_contract.rs"
+   ],
+   "failing_test": "The existing test is the failing test: it fails now with the timeout and must pass after. Show that it still catches what it is for: in a scratch edit make the server relay call-offer in a community voice channel (or remove the refusal the test pins), see the test fail with 'community voice relayed P2P call signalling', then restore the file with git checkout and never commit that edit. Run the whole channel_access_contract target; its only failure may be the documented sandbox one (failed_retention_write_preserves_policy_and_rolls_back_new_channel needs a non-root user).",
+   "stored_data_change": false,
+   "stored_data_path": "",
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "Weakening the test: the marker must be sent on the same socket after the call-* emits and must arrive at the same recipient, so that its arrival proves the earlier emits were handled.",
+    "Hiding a real over-block: if answer 20's drop also stops something a muted member must still do (answering a share, stopping her own), that is a production bug to report, not to paper over in the test."
+   ],
+   "owner_hands": "",
+   "depends_on": [
+    "q20-server-mute-refuses-peer-screen-share"
+   ],
+   "orchestrator_note": "Added after build round 8b1's full run at 8787575 (1473 passed, 13 failed: 12 on the sandbox-only list and this one). Changing the marker follows the owner's answer 20; it is not weakening a test."
   }
  },
  "covered_elsewhere": [
