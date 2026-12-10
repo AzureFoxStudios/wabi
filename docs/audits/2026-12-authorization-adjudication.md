@@ -654,6 +654,8 @@ How to read the tables:
 |---|---|---|---|---|---|
 | Emoji and branding published after a ban (gap-guard-to-commit-atomicity#3) | The server checked the uploader before the file arrived and did not check again. An account banned during a slow upload could still add a server-wide custom emoji. An admin demoted during a slow upload could still change the server's branding. | Low | `c20c75e` | `ban_during_body_wait_refuses_emote_publication` and `demoted_admin_branding_upload_is_refused` (`emoji_upload_contract.rs`) | Fixed on the branch |
 
+Also fixed on the branch, outside the 13 holes above: refused uploads that answered "server error" (500) instead of "forbidden" (403). A guest starting a resumable upload, a guest's branding upload and a non-admin's or bot's branding upload were already refused; since `5b65d09` they answer 403 before the body is read. Proving tests: `branding_upload_is_admin_only` and `guest_resumable_init_is_forbidden` (`resumable_upload_contract.rs`), `branding_upload_refuses_a_non_admin_before_reading_the_body` (`emoji_upload_contract.rs`).
+
 ### Account names
 
 A **handle** is the short @name. Several screens show it in place of the person's name, for example when you pick people for a DM.
@@ -1720,7 +1722,6 @@ These are gaps the agents found and left. They are grouped by area. "Recorded in
 | When a report's status changes, the subject's account number is converted with a plain cast (`as i64`). A number above the largest signed 64-bit value would turn negative and skip the rank check. No real account number is that large. | The fix instructions specified the cast. | `fix-results.json`; `core/crates/wabi-server/src/api/server_center.rs` |
 | A non-owner admin can still rename a custom service role that you or another admin belong to. The admin screen still offers member checkboxes the server refuses. The "widen" guard may refuse more than needed. | Rename judged harmless; the screen lacks members' ranks. | `fix-results.json` (repairs after the rank-rule changes) |
 | An admin who is not the owner can never lift a block on their own Tailcat device key, even one they placed. The server does not store who placed a key block. Any member can still register a new key, which starts allowed. | Storing "who placed it" is a change to saved data. | `fix-results.json`; `core/crates/wabi-server/src/api/tailcat.rs` |
-| Some refused uploads answer "server error" (500) instead of "forbidden" (403): a guest's general upload, a guest's branding upload and a non-admin's branding upload. The upload is still refused. | Outside the fixes that touched upload errors (`c0d9bfe`). | `core/crates/wabi-server/src/api/upload.rs` |
 
 **Bots**
 
@@ -1798,6 +1799,7 @@ These are gaps the agents found and left. They are grouped by area. "Recorded in
 | The project-run check has a second timeout check that can never be reached. | Harmless. | `core/crates/wabi-server/src/api/project_runs.rs` |
 | A backup snapshot from a helper machine is written to disk before the storage layer's own check. The early handler check is the only guard; a test now pins it. Standby is experimental, not a production backup path. | Observation only. | `core/crates/wabi-server/src/api/standby.rs` |
 | File conversion by a guest has no test of its own. Only presentations do. | Not in the task. | `round6-tests.json` |
+| Five member screens post to the branding upload (`POST /api/upload`), which only admins may use, so they fail for every member who is not an admin: the gallery (`frontend/src/lib/galleryStore.ts`), adding an album item (`frontend/src/lib/components/media-albums/mediaAlbumUpload.ts`), the album announcement (`frontend/src/lib/components/MessageList.svelte`), game screenshots (`frontend/src/lib/gameScreenshotPipe.ts`) and map images (`frontend/src/lib/addons/server-map/MapWorkspace.svelte`). The refusal is older than the audit; since `5b65d09` it answers 403 instead of 500, and the refusal text no longer names branding (`member_refusal_on_simple_upload_does_not_name_branding` in `emoji_upload_contract.rs`). The fix record's note that "the branding upload is reached only from admin UI" is wrong. | Owner decision: move these screens to the attachment (resumable) upload or the profile-media upload, or give `/api/upload` a member upload kind. | `core/crates/wabi-server/src/api/upload.rs`; `fix-results.json` (client impact of `5b65d09`) |
 
 **Tests and test reliability**
 

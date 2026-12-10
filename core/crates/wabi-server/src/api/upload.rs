@@ -588,13 +588,13 @@ async fn upload_simple(
     mut multipart: axum::extract::Multipart,
 ) -> Result<Json<SimpleUploadResponse>> {
     if auth.is_guest {
-        return Err(crate::error::AppError::Forbidden("Guests cannot upload branding assets".into()));
+        return Err(crate::error::AppError::Forbidden("Guests cannot use this upload".into()));
     }
 
     // WS-3e: require admin for branding uploads.
     if !state.is_admin(auth.user_id).await {
         return Err(crate::error::AppError::Forbidden(
-            "Only admins can upload branding assets".into(),
+            "Only admins can use this upload; use the attachment upload for other files".into(),
         ));
     }
 
@@ -628,7 +628,7 @@ async fn upload_simple(
     let _credential = auth.admit_current(&state).await?;
     if !state.is_admin(auth.user_id).await {
         return Err(crate::error::AppError::Forbidden(
-            "Only admins can upload branding assets".into(),
+            "Only admins can use this upload; use the attachment upload for other files".into(),
         ));
     }
 

@@ -509,3 +509,36 @@ async fn branding_upload_refuses_a_non_admin_before_reading_the_body() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(uploaded_files(directory.path()), 1);
 }
+
+#[tokio::test]
+async fn member_refusal_on_simple_upload_does_not_name_branding() {
+    // Member clients (gallery, albums, screenshots, map) POST /api/upload and
+    // show the server's `error` text, so it must not name a feature they never used.
+    let directory = tempfile::tempdir().unwrap();
+    let state = server(directory.path()).await;
+    let owner = state
+        .wdb
+        .create_user("owner", None, "registered-hash")
+        .await
+        .unwrap();
+    state.wdb.claim_owner(owner).await.unwrap();
+    *state.owner_user_id.write().await = Some(owner as i64);
+    let member = state
+        .wdb
+        .create_user("member", None, "registered-hash")
+        .await
+        .unwrap();
+    let app = create_api_router(state.clone()).with_state(state.clone());
+
+    for (who, token) in [
+        ("member", jwt(&state, member, false)),
+        ("guest", jwt(&state, member, true)),
+    ] {
+        let (status, body) = never_ending_branding_upload(&app, &token).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{who}: {body}");
+        let error = body["error"].as_str().unwrap_or_default();
+        assert!(!error.is_empty(), "{who}: refusal must carry a readable error");
+        assert!(!error.to_lowercase().contains("branding"), "{who}: {error}");
+        assert_eq!(uploaded_files(directory.path()), 0, "{who}");
+    }
+}
