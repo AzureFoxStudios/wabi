@@ -895,9 +895,9 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                     crate::instance_operations::scoped(s.app.instance_operations.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_disconnect(socket, s, io).await })
                 }
             });
-            // Middleware held this through namespace insertion, so a denial
-            // committed concurrently can now find and disconnect this socket.
-            socket.extensions.remove::<SioAdmissionGuard>();
+            // A denial committed before this point may have swept before
+            // insertion; re-check now that later sweeps can find the socket.
+            state.app.instance_operations.spawn(recheck_admitted_socket(socket.clone(), state.clone()));
         }).with(authorize_socket_connect),
     );
 

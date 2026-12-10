@@ -318,14 +318,6 @@ pub(crate) struct AuthToken(pub String);
 #[derive(Clone, Copy)]
 pub(crate) struct HandshakePresence(pub UserPresence);
 
-/// Keep denial publication serialized with namespace insertion. Otherwise a
-/// revocation between middleware authorization and insertion can miss an idle
-/// newly connected socket. Released after connection handlers are installed.
-#[derive(Clone)]
-struct SioAdmissionGuard {
-    _revocations: Arc<tokio::sync::OwnedRwLockReadGuard<crate::state::RevocationStore>>,
-}
-
 async fn authorize_socket_connect(
     socket: SocketRef,
     Data(auth): Data<Value>,
@@ -357,7 +349,6 @@ async fn authorize_socket_identity(
     if let Some(presence) = auth.get("presence").and_then(Value::as_str) {
         socket.extensions.insert(HandshakePresence(UserPresence::parse(presence)));
     }
-    socket.extensions.insert(SioAdmissionGuard { _revocations: Arc::new(revocations) });
     Ok(())
 }
 
@@ -1070,6 +1061,17 @@ pub async fn resolve_identity(socket: &SocketRef, state: &SioState) -> Option<So
     Some(identity)
 }
 
+/// Run once a connected socket is in the namespace. The handshake read guard
+/// is released when authorisation returns, because a connect that fails after
+/// it (engine closed mid-handshake) never reaches a handler that could release
+/// it. This read is taken after insertion, so a denial published before it is
+/// seen here, and a denial whose writer runs after it finds the socket in its
+/// own sweep (`disconnect_revoked_sockets` or the admin ban loop).
+pub(crate) async fn recheck_admitted_socket(socket: SocketRef, state: SioState) {
+    let revocations = state.app.revocations.read().await;
+    let _ = resolve_identity_under(&socket, &state, &revocations).await;
+}
+
 /// Account-denial callbacks supply their already-held writer here. They must
 /// not enter the ordinary callback reader scope or call resolve_identity.
 async fn resolve_identity_under(
@@ -1454,11 +1456,11 @@ mod socket_event_admission_tests {
         .unwrap()
     }
 
-    async fn fixture() -> (
+    async fn fixture_app() -> (
         tempfile::TempDir,
-        SioState,
-        SocketRef,
-        SocketIo,
+        Arc<AppState>,
+        Router,
+        String,
         String,
         JwtClaims,
     ) {
@@ -1525,6 +1527,18 @@ mod socket_event_admission_tests {
         let app = create_api_router(app_state.clone())
             .with_state(app_state.clone())
             .layer(create_socket_layer(app_state.clone()));
+        (directory, app_state, app, token, channel, claims)
+    }
+
+    async fn fixture() -> (
+        tempfile::TempDir,
+        SioState,
+        SocketRef,
+        SocketIo,
+        String,
+        JwtClaims,
+    ) {
+        let (directory, app_state, app, token, channel, claims) = fixture_app().await;
         let open = transport(
             &app,
             Method::GET,
@@ -1548,7 +1562,6 @@ mod socket_event_admission_tests {
         assert!(connected.starts_with("40"), "{connected}");
         let io = app_state.socket_io().unwrap();
         let socket = io.sockets().into_iter().next().unwrap();
-        assert!(socket.extensions.get::<SioAdmissionGuard>().is_none());
         let state = SioState {
             app: app_state,
             connected_users: Arc::new(RwLock::new(HashMap::new())),
@@ -1558,6 +1571,67 @@ mod socket_event_admission_tests {
             roster_cache: Arc::new(TokioMutex::new(None)),
         };
         (directory, state, socket, io, channel, claims)
+    }
+
+    #[tokio::test]
+    async fn failed_connect_after_authorisation_does_not_hold_the_revocations_lock() {
+        let (_directory, app_state, app, token, _, _) = fixture_app().await;
+        let open = transport(
+            &app,
+            Method::GET,
+            "/socket.io/?EIO=4&transport=polling",
+            String::new(),
+        )
+        .await;
+        let handshake: Value = serde_json::from_str(open.strip_prefix('0').unwrap()).unwrap();
+        let sid = handshake["sid"].as_str().unwrap().to_string();
+        // Park the connect middleware at its revocations read, so the engine
+        // close in the same body is processed before authorisation finishes.
+        let held = app_state.revocations.clone().write_owned().await;
+        transport(
+            &app,
+            Method::POST,
+            &format!("/socket.io/?EIO=4&transport=polling&sid={sid}"),
+            format!("40{}\u{1e}1", json!({"token": token})),
+        )
+        .await;
+        drop(held);
+        let io = app_state.socket_io().unwrap();
+        // The library inserts the authorised socket, then fails to send the
+        // connect packet on the closed session; no connect handler runs.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !io.sockets().iter().any(|socket| socket.id.to_string() == sid) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(
+            app_state.revocations.try_write().is_ok(),
+            "a failed connect kept the revocations read guard"
+        );
+    }
+
+    #[tokio::test]
+    async fn recheck_disconnects_an_admitted_socket_whose_token_was_revoked_before_insertion() {
+        let (_directory, state, socket, io, _, claims) = fixture().await;
+        assert!(io.sockets().iter().any(|admitted| admitted.id == socket.id));
+        {
+            // A denial whose own sweep ran before this socket was inserted.
+            let mut revocations = state.app.revocations.write().await;
+            crate::auth_credentials::publish_operation(
+                &mut revocations,
+                wabidb::projections::auth_revocations::Operation::Token {
+                    jti: claims.jti.clone(),
+                    expires_at: claims.exp as u64,
+                },
+            );
+        }
+        recheck_admitted_socket(socket.clone(), state.clone()).await;
+        assert!(
+            !io.sockets().iter().any(|admitted| admitted.id == socket.id),
+            "the re-check left a revoked socket in the namespace"
+        );
     }
 
     #[tokio::test]
