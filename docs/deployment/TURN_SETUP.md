@@ -93,6 +93,11 @@ prevents new issuance but does not invalidate an already-issued coturn
 credential. The existing 24-hour lifetime remains because active peers do not
 yet rotate their ICE credentials in place.
 
+Bot accounts receive no relay credentials: all three credential routes
+(`POST /api/auth/turn-credentials`, `GET /api/media/turn-credentials`,
+`GET /api/media-turn/turn-credentials`) answer `403` to a bot key. Registered
+members and guests still receive them.
+
 ## Prove traffic, not merely startup
 
 1. Verify Wabi readiness and authenticated credential issuance. Invalid

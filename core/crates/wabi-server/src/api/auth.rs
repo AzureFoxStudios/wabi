@@ -966,6 +966,15 @@ pub async fn handle_turn_credentials(
     auth: AuthUser,
     axum::extract::Query(query): axum::extract::Query<TurnCredentialsQuery>,
 ) -> Result<Json<TurnCredentialsResponse>> {
+    // Owner decision (question 22): bot accounts never receive a call relay
+    // password, on any of the three routes that share this handler. The
+    // registry check is defence in depth; a bearer token for a bot id is
+    // already refused by the extractor.
+    if auth.is_bot || state.is_bot_user(auth.user_id as u64).await {
+        return Err(AppError::Forbidden(
+            "Bot accounts do not receive call relay credentials".into(),
+        ));
+    }
     let user_id = auth.user_id;
 
     if !state.config.turn_enabled {

@@ -338,3 +338,80 @@ fn coturn_renderer_requires_an_explicit_ip_and_rejects_config_injection_before_o
         }
     }
 }
+
+const TURN_ROUTES: [(&str, &str); 3] = [
+    ("POST", "/api/auth/turn-credentials"),
+    ("GET", "/api/media-turn/turn-credentials"),
+    ("GET", "/api/media/turn-credentials"),
+];
+
+async fn call(
+    app: &Router,
+    method: &str,
+    path: &str,
+    authorization: &str,
+) -> (StatusCode, String) {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header("authorization", authorization)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    (status, String::from_utf8_lossy(&body).into_owned())
+}
+
+/// Owner decision on question 22: bot accounts receive no call relay
+/// password on any of the three routes; people still do.
+#[tokio::test]
+async fn bot_accounts_receive_no_turn_credentials_on_any_route() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path(), true, Some("turn.example"), Some(TURN_SECRET)).await;
+    let bot = state
+        .wdb
+        .create_user("turn_bot", Some("turn_bot"), "dummy-bot-hash")
+        .await
+        .unwrap();
+    let (bot_token, _) = state.bot_registry.create(bot).await.unwrap();
+    let member = state
+        .wdb
+        .create_user("turn-member", None, "test-hash")
+        .await
+        .unwrap();
+    let app = router(&state);
+    let bot_bearer = token(&state, bot, false, "access", false, false);
+    let member_bearer = token(&state, member, false, "access", false, false);
+    for (method, path) in TURN_ROUTES {
+        let (status, body) = call(&app, method, path, &format!("Bot {bot_token}")).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path}: {body}");
+        let json: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+        assert!(json.get("turn").is_none(), "{method} {path}: {body}");
+        assert!(!body.contains(TURN_SECRET));
+        assert!(!body.contains("credential\""), "{method} {path}: {body}");
+
+        // A bearer account token for the bot id is already refused.
+        let (status, body) = call(&app, method, path, &format!("Bearer {bot_bearer}")).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {path}: {body}");
+        assert!(!body.contains("\"turn\""));
+
+        // A person still receives a valid coturn HMAC credential.
+        let (status, body) = call(&app, method, path, &format!("Bearer {member_bearer}")).await;
+        assert_eq!(status, StatusCode::OK, "{method} {path}: {body}");
+        let json: Value = serde_json::from_str(&body).unwrap();
+        let username = json["turn"]["username"].as_str().unwrap();
+        assert!(username.ends_with(&format!(":{member}")));
+        let mut mac = Hmac::<Sha1>::new_from_slice(TURN_SECRET.as_bytes()).unwrap();
+        mac.update(username.as_bytes());
+        let password = STANDARD
+            .decode(json["turn"]["credential"].as_str().unwrap())
+            .unwrap();
+        mac.verify_slice(&password).unwrap();
+    }
+}
