@@ -823,7 +823,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn existing_world_readable_job_queue_is_tightened() {
-        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("job_queue.json");
@@ -846,14 +846,25 @@ mod tests {
         assert_eq!(jobs.len(), 1);
         assert_eq!(jobs[0].job_id, job.job_id);
 
+        // Loosen the file again after open (a restore or an operator copy):
+        // only the write path can make it private now, whatever the umask.
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let inode_before = std::fs::metadata(&path).unwrap().ino();
+
         q.submit(SubmitJobRequest {
             kind: JobKind::Thumbnail,
             payload: serde_json::json!({"fileId": "img2"}),
             max_retries: 1,
         })
         .await;
-        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        let meta = std::fs::metadata(&path).unwrap();
+        let mode = meta.permissions().mode();
         assert_eq!(mode & 0o077, 0, "job queue mode after submit {mode:o}");
+        assert_ne!(
+            meta.ino(),
+            inode_before,
+            "job queue must be replaced by a fresh file, not truncated in place"
+        );
         assert_eq!(
             JobQueue::new_persistent(path).list_jobs(None).await.len(),
             2
