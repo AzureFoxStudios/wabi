@@ -148,7 +148,7 @@ Next to `results/`, the folder `docs/audits/evidence/2026-12-authz/` also holds 
 
 - **Branch only.** Every fix is on the audit's working branch. "Fixed" in this report means fixed on the branch. It is not merged and not deployed.
 - **AI-run.** AI agents did the reading, the fixing and the reviewing. The second readers were AI agents too. No human security reviewer has checked any of it.
-- **Sandbox tests.** All tests ran in a sandbox, not on a real server. The last full run (after the round of 10 December) had 1443 passed and 13 failed. Twelve fail only in this sandbox, for known reasons: nine need a real frontend build, one needs IPv6 and two need a non-root user (`.agents/skills/wabi-run-tests/SKILL.md`). The thirteenth, a test added on 10 December, failed by chance inside the test's connection helper; the helper was at fault, not the server, and it was fixed (`36435a1`, `1ca43db`). The next full run, at `7fe6412`, had 1446 passed and 12 failed, all 12 on the sandbox-only list. In the run before, a different test timed out once; the connect-time bug suggested as its cause was confirmed by a second AI reader and fixed on 10 December (see [After the report: the round of 10 December](#after-the-report-the-round-of-10-december)).
+- **Sandbox tests.** All tests ran in a sandbox, not on a real server. The last full run (after the round of 10 December) had 1443 passed and 13 failed. Twelve fail only in this sandbox, for known reasons: nine need a real frontend build, one needs IPv6 and two need a non-root user (`.agents/skills/wabi-run-tests/SKILL.md`). The thirteenth, a test added on 10 December, failed by chance inside the test's connection helper; the helper was at fault, not the server, and it was fixed (`36435a1`, `1ca43db`). The next full run, at `7fe6412`, had 1446 passed and 12 failed, all 12 on the sandbox-only list. The run after your answers to questions 28, 27 and 29 were built, at `99d2eb1`, had 1458 passed and 12 failed, all 12 on that list. In the run before, a different test timed out once; the connect-time bug suggested as its cause was confirmed by a second AI reader and fixed on 10 December (see [After the report: the round of 10 December](#after-the-report-the-round-of-10-december)).
 - **No screens.** Nobody has looked at any screen in a real browser or on a real device. That includes the new admin controls and a real two-device call.
 - **The fence has a narrow reach.** It checks only the 377 production API routes, and only with no credential. It does not try a signed-in account that should be refused, and it does not cover Socket.IO events or `/ws`.
 - **Not every note is settled.** 18 notes from the extra hunts and 3 review problems had no second reading until 10 December. Then 11 of the notes were found real, and 10 of those are still open (see [After the report: the round of 10 December](#after-the-report-the-round-of-10-december)).
@@ -743,11 +743,11 @@ You decided the rule on 9 December 2026. Your own words were that the owner is t
 
 The rule only adds refusals. It never gives anyone a power they did not already have, except through your switch.
 
-At least three places still give staff some reach inside DMs and groups. All are waiting for your answer:
+At least three places gave staff some reach inside DMs and groups when this part was written. The second and third are now answered and built:
 
 - Inside a DM or group, a participant who is an admin can still pin messages. You have not yet decided who may pin there (question 23 in the open owner questions).
-- The owner can still close a media room that belongs to a DM or group call. This waits on the question of how far the owner reaches into private conversations. A media room is the server-side relay that carries a call's audio and video (question 28).
-- The owner can still permanently revoke a file shared inside a DM or group, even one the owner is not in (question 27).
+- The owner could close a media room that belongs to a DM or group call. A media room is the server-side relay that carries a call's audio and video (question 28). Answered on 10 December and built on the branch: only people in the chat close it ([details](#after-the-report-the-owners-answers-to-questions-28-27-and-29-10-december)).
+- The owner could permanently revoke a file shared inside a DM or group, even one the owner is not in (question 27). Answered on 10 December and built on the branch: the owner still can, but only after a confirm that names the chat, and each removal is logged first ([details](#after-the-report-the-owners-answers-to-questions-28-27-and-29-10-december)).
 
 ### Part 2: the map, and what was changed
 
@@ -1238,6 +1238,7 @@ A full run here means every test in the `wabi-server` package, with the add-ons 
 | The missing-refusal tests | 1410 | 13 | 12 | `racing_answer_and_cancel_never_leave_a_signalling_link` timed out once (see below). |
 | The round of 10 December, after its repairs | 1443 | 13 | 12 | `concurrent_opposing_parent_changes_cannot_store_a_parent_loop`, added in `9d6f712`, failed while connecting, inside the shared test connection helper. Alone, it failed 1 of 9 runs. The cause was found later in the helper, not the server (see the next row). `racing_answer_and_cancel_never_leave_a_signalling_link` passed. |
 | The fix of the test connection helper (`36435a1`, `1ca43db`), at `7fe6412` | 1446 | 12 | 12 | None. `concurrent_opposing_parent_changes_cannot_store_a_parent_loop` passed. |
+| Your answers to questions 28, 27 and 29, after their repairs, at `99d2eb1` | 1458 | 12 | 12 | None. |
 
 The passed count rose because tests were added. Nobody matched the rise to individual tests. These runs cover the `wabi-server` package only. They did not include the whole workspace, the desktop shell's own tests in `src-tauri`, the crash-injection ("power-loss") tests, or the frontend.
 
@@ -1300,7 +1301,7 @@ GitHub's API shows no check runs for the branch head when this report was first 
 
 ## Decisions waiting for the owner
 
-These are choices about how your community should work, and the audit could not make them for you. Each one has a recommended answer, marked (a). On 10 December you answered most of them. Your answers, and the agent's reading of each, are written down in the plan (`docs/plans/2026-12-08-authorization-adjudication.md`, commit `014efec`). Questions 4, 10, 19, 24, 38, 45 and 46 still wait for you. Nothing has been built for any answer yet. The questions below are kept as they were asked.
+These are choices about how your community should work, and the audit could not make them for you. Each one has a recommended answer, marked (a). On 10 December you answered most of them. Your answers, and the agent's reading of each, are written down in the plan (`docs/plans/2026-12-08-authorization-adjudication.md`, commit `014efec`). Questions 4, 10, 19, 24, 38, 45 and 46 still wait for you. Your answers to questions 28, 27 and 29 are built on the branch (not merged, not deployed); see [The owner's answers to questions 28, 27 and 29](#after-the-report-the-owners-answers-to-questions-28-27-and-29-10-december). Nothing has been built for any other answer yet. The questions below are kept as they were asked.
 
 To answer, reply with one line, for example: "all a except 7b, 23c". That example means (b) for question 7, (c) for question 23 and (a) for every other question.
 
@@ -1509,6 +1510,7 @@ A guest is a visitor who joins without registering an account.
 - (b) Yes, as today, with no confirmation.
 - (c) No, never inside private chats.
 - If you choose (a): removal takes two steps in Admin > Storage: the server names the chat, then you confirm. Each confirmed removal is written to a new log file in the data folder. There is no screen for reading it in the app. If the log cannot be written, the removal is refused. Size: medium, 1 build task.
+- **Answered 10 December: (a), and a direct person-to-person transfer must not be visible to staff.** Built on the branch in `655da31`, `1e714e2` and `85110c6`, repaired in `cc6161b`. No longer waiting. See [what was built](#after-the-report-the-owners-answers-to-questions-28-27-and-29-10-december).
 
 **28. Should staff outside a private group call see that it is happening, and should you be able to force-end it?**
 - Today: every admin sees all live calls, private ones included, and you can end any of them.
@@ -1516,12 +1518,14 @@ A guest is a visitor who joins without registering an account.
 - (b) Only you see them and can end them.
 - (c) Keep it as today.
 - If you choose (a): no screen uses these two routes today, so nobody sees a visible change. The helper-machine status page still counts every call on each machine for admins, without names. Size: small, 1 build task.
+- **Answered 10 December: (a), with no "stop all calls" button.** Built on the branch in `ba29587`, `5978a50`, `c07043d` and `5fe9989`, repaired in `0c53eb4`, `f7ca5ca` and `476ae6d`. No longer waiting. See [what was built](#after-the-report-the-owners-answers-to-questions-28-27-and-29-10-december).
 
 **29. When members add your bot to their private chat, should your bot settings page show that chat's name?**
 - Today: your bot settings list every channel the bot is in by name, private chats included.
 - (a) Show only how many private chats it is in. *Recommended:* private chats stay private from server rank, and you can still see that the bot is in use.
 - (b) Keep showing their names.
 - If you choose (a): no screen uses this list today. Whoever holds the bot's key can still see those chats by acting as the bot. The bot's activity log still lists the id of each DM where it posted, and a DM's id reveals the two people's account numbers. Size: small, 1 build task.
+- **Answered 10 December: (a).** Built on the branch in `3f0a147`; the other bot settings routes were repaired in `99d2eb1` so they no longer tell you whether two people have a DM. No longer waiting. Whether the activity log should keep showing chat ids is a new question. See [what was built](#after-the-report-the-owners-answers-to-questions-28-27-and-29-10-december).
 
 ### Content and uploads
 
@@ -1788,6 +1792,79 @@ All 12 repair tasks were recorded as fixed. Like most repairs in earlier rounds,
 - **Seven more items over the round's limit of 12 tasks**, left in the backlog: tests for a wrong upload token, guest file conversion and the other staff pages behind the guest check; a Lore promote that checks a revoked upload before a name clash; recording which admin lifted a payment block (it changes a storage method; the stored record layout stays the same); a Lore test for a bot whose stored role is Moderator; a test of renaming to the reserved bot name over the live connection; tests for refused storage deletes; and making the fence test's labels match the real checks.
 
 Things the fixers noted and left: the new orphan-connection test waits about 5 seconds in real time, and no test covers the guest online count on its own (`b1ad0ef`). The frontend type check still fails only on the missing `xlsx` library, and some frontend resumable-upload tests fail in the sandbox with or without the forum change (`1b873b7`).
+
+## After the report: the owner's answers to questions 28, 27 and 29 (10 December)
+
+On 10 December you answered the numbered questions (written down in the plan, `docs/plans/2026-12-08-authorization-adjudication.md`). Questions 28, 27 and 29 were built first, in commits `ba29587` to `99d2eb1`. Everything is on the branch: not merged and not deployed. AI agents did the work and AI second readers checked it; no human security reviewer has read it. The tests ran in the sandbox. **Nobody has tried any of this in a real browser or on a second device.**
+
+### What you decided
+
+- **28.** "Absolutely hide private calls they are PRIVATE." Read as: private calls are hidden from staff outside them, and only their members end them. You raised a "stop all calls" button and doubted it; it was not built.
+- **29.** Read as: your bot settings do not show the names of the private chats a bot is in, only how many.
+- **27.** "If it's on the server it's fair game. But if it's a p2p hell no they shouldn't be able to see it." Read as: you may remove a file stored on the server inside a private chat you are not in, after a confirm that names the chat, with a log entry; staff in the app must not be able to see a direct person-to-person transfer.
+
+### What was built
+
+| What changed | Commits | Test that holds it |
+|---|---|---|
+| The media room list no longer shows the room of a DM or group to anyone outside that chat, you included. If membership cannot be checked, the list answers 503, never a partial list. | `ba29587` | `private_chat_media_rooms_are_left_out_of_the_room_list`, `private_chat_media_room_list_fails_closed` (`helper_resource_security_contract.rs`) |
+| Reading a private chat's media room or its connection address, and placing or moving it on a helper node, answers 404 "room not found" to anyone outside the chat, the same as an unknown room id. | `0c53eb4`, `f7ca5ca` (both repairs, see below) | `private_chat_media_rooms_cannot_be_placed_or_moved_by_staff_outside_them`; `media_room_and_endpoint_reads_require_current_channel_membership`, changed from 403 to 404 for the same three refused callers |
+| A private chat's media room is closed only from inside the chat: by either person in a DM, or by the group's owner in a group. Server rank gives nothing there; anyone outside gets 404. | `5978a50` | `private_chat_media_rooms_are_closed_from_inside_the_chat_only` |
+| Staff outside a DM or group no longer see, cancel or requeue the helper jobs of its media room, and the failed-jobs list no longer shows them its chat id. | `c07043d` | `media_jobs_of_private_chats_are_hidden_from_staff_outside_them` |
+| Tests pin that you and an admin outside a DM or group get nothing from its saved-call routes, the call WebSocket or the live call events. No server change was needed for that. After repair, staff outside a private call get the same 404 "Call session not found" as for a call key never used, so they cannot learn whether two people ever called each other. | `5fe9989`; repaired in `476ae6d` | `private_call_routes_refuse_the_owner_and_admins_outside_the_chat` (`call_state_contract.rs`), `group_call_events_never_reach_staff_outside_the_group` (`channel_access_contract.rs`) |
+| To remove another person's file from a DM or group you are not in, the server first answers 409 with the chat's name; the removal goes ahead only when the request is sent again with that chat's id. A line naming you, the file and the chat id is written to `private_file_removals.jsonl` in the data folder first; if it cannot be written, nothing is removed. | `655da31` | `owner_removes_a_private_chat_file_only_after_confirming_that_chat`, `owner_private_chat_removal_is_refused_when_it_cannot_be_logged` (`admin_rank_contract.rs`) |
+| Admin > Storage asks you to confirm, by the chat's name, before a private-chat file is revoked or deleted. Cancelling removes nothing. New text in English, Spanish and Thai. | `1e714e2` | `frontend/src/lib/adminRankAffordances.test.ts` (unit tests; the screen was not drawn) |
+| A test pins that a direct transfer offer reaches only its recipient and is not stored. The docs no longer say a transfer never reaches the server. | `85110c6`; repaired in `cc6161b` | `direct_transfer_offers_reach_only_the_recipient_not_staff` (`realtime_security_contract.rs`) |
+| Your bot channel list names only ordinary channels and gives the bot's DMs and groups as one number. | `3f0a147` | `bot_channel_list_counts_private_chats_without_naming_them` (`project_wiki_bot_contract.rs`) |
+| The other bot settings routes (granting a channel, granting a project, allowing unprompted posts) answer a DM id that does not exist exactly like one that does, so they no longer tell you whether two people have a DM. | `99d2eb1` | `bot_settings_answer_a_missing_dm_like_an_existing_one` |
+
+Each production change has a test that was seen failing on the old code. The tests that only pin current behaviour were checked by a temporary change to the server that let the data leak; the test then failed, and the change was undone and never committed.
+
+One build task was blocked at first: answering 404 instead of 403 on the room read routes meant changing an existing test's expectations, and the agent stopped rather than do that on its own. The repair round made that change (`f7ca5ca`), citing your answer 28. In `476ae6d`, two more existing tests (`private_call_rest_rejects_nonmembers_and_preserves_authoritative_state`, and the removed member joining a group call in the `group_revocation` fixture) changed from 403 to 404 the same way. In all three the same callers are still refused; only the answer now matches "does not exist". No stored record, event or projection changed.
+
+### What review found, and what was repaired
+
+Independent AI reviewers read the commits. Nine problems reached the repair step, each confirmed by a second AI reader:
+
+- **Placing or moving a private chat's media room** still worked by rank alone: an admin outside the chat could place it, you could move a live one, and the answer showed the chat id. A plan record wrongly listed this as built. Repaired in `0c53eb4`, which also removed that false entry from `round8-build-order.json`.
+- **Reading a private room** answered 403 to an outsider but 404 for an unknown id, so the two could be told apart, and a sentence in the plan claimed more than was true. Repaired in `f7ca5ca`; the sentence is now true.
+- **Saved calls** answered 404 for a call key never used and 403 for one that exists. Direct-call keys are built from the two account numbers, so you or an admin could learn whether any two people had ever called each other (reported twice, once by the sweep). Repaired in `476ae6d`. The reviewers also suspected the live call event "call-initiate" told a real group from an unknown one; the repair found both already get the same refusal, and the test now pins that.
+- **The call tests** did not cover a direct call between two people. Extended in `476ae6d`.
+- **The transfer test** could not see the event log, which is encrypted at rest, so a later change that stored the offer there would have passed. Repaired in `cc6161b`: the test now decodes every stored event. A temporary change that stored the file name as an event passed the old test and failed the new one.
+- **The transfer docs** said "encrypted" without saying that the keys are agreed through the server's own signaling. Repaired in `cc6161b`: the docs now say this protects against onlookers on the network, not against a server operator who deliberately alters the offer, and that it is not independently verified operator-blind encryption.
+- **The bot settings routes** answered 404 for a missing DM and 400 for an existing one, which told you who has a DM with whom. Repaired in `99d2eb1`.
+
+All 5 repair tasks were recorded as fixed. As in earlier rounds, the repairs were not reviewed again.
+
+### Test results
+
+- New and changed tests, 3 runs each, no change of result: `helper_resource_security_contract` 18 passed; `authz_default_deny_contract` 1; `call_state_contract` 11; `admin_rank_contract` 5; `realtime_security_contract` 75; `project_wiki_bot_contract` 18; `channel_access_contract` 76 passed and 1 failed each time (`failed_retention_write_preserves_policy_and_rolls_back_new_channel`, on the sandbox-only list).
+- Full `wabi-server` run at `99d2eb1`: **1458 passed, 12 failed, 12 skipped on purpose**. All 12 failures are on the sandbox-only list. The run before had 1446 passed and the same 12 failures.
+- Frontend: `bun test --isolate src/lib` 3663 passed, 3 skipped, 1 failed and 1 error, both from the missing `xlsx` library in the sandbox, the same in 3 runs. `bun run check`: only the 4 known `xlsx` errors. The locale check passes.
+- `python3 -m unittest discover -s scripts/tests`: OK.
+
+Not tested: a guest or bot inside a private chat closing its media room; closing the room of a deleted chat; the 503 answers when a membership lookup fails during close and in the jobs list. Formatting of some new server code was checked by hand only (`rustfmt` is not installed for the pinned toolchain).
+
+### What is still visible or possible, and to whom
+
+- **Members of a DM or group** see and act on its calls and media room as before. In a group you joined but did not create, you can no longer close its media room.
+- **You and admins, in the app:** the node page still shows how many media rooms each helper node carries, private ones included, as numbers only. A server-wide ban still removes that person from a private call. Admins still see the names and chat ids of files uploaded to DMs and groups in Admin > Storage, and the uploads list can be filtered by a DM's id to check whether files exist there; they cannot remove those files. You can remove them after the confirm. The 409 shows you the chat's name, for a DM both people's names, even if you then cancel, and the cancel is not logged. The confirm covers files uploaded to that chat; a file uploaded elsewhere and then linked in a DM is not caught.
+- **Bots:** you receive a bot's key when you create it and each time you rotate it; with it you can act as the bot and see the names and messages of every DM and group it is in. That cannot be hidden from the key holder. The bot's audit log (owner-only, no screen) still lists the chat id of each post, and a DM's id shows both people's account numbers. No screen calls the bot channel list.
+- **Direct transfers:** the file goes person to person, or through a TURN relay if one is set up, encrypted, with the caveat above about keys agreed through the server. The offer (file name, size, the sender's account and name, and connection details with both people's network addresses) passes through the server, goes only to the recipient's connection and is not stored. No screen or route shows it to you or staff. Nothing about a transfer is logged at the default level; with `RUST_LOG=trace` the WebSocket library writes every message, offers included, to the daily log file.
+- **Whoever runs the machine** can still see private-call traces outside the app: `media_rooms.json` and `job_queue.json` hold chat ids, saved call records are in the database, and the server log names call rooms by both account numbers at the normal level. Helper machines receive the chat id in the jobs they run. `private_file_removals.jsonl` sits outside the database and can be read or edited there; a line records an attempt, not proof the removal finished.
+- **Small leftovers:** creating a call with an arbitrary session id that matches an existing private call answers 404 instead of creating it, so the sender learns that id is taken. Ordinary voice-channel call sessions still answer 404 when missing and 403 to outsiders when they exist; those are not private chats.
+
+### Not built, and new questions
+
+Not built: a "stop all calls" button; dropping private rooms from the node page's counts (they name nothing, and staff need them to see load); closing a private media room automatically when its call ends (no app creates these rooms today); a bot settings page; a screen for reading `private_file_removals.jsonl`; a relationship check on direct file offers (question 25).
+
+New questions for you, also listed in the plan:
+
+- Should Admin > Storage show admins only "a file in a private chat" for files in DMs and groups they are not in, or keep names and chat ids as now?
+- Should the bot's audit log mask the ids of DMs and groups, or keep them?
+- In a group, who may close the group's media room: only the group's owner (as built), or any member?
+
+The Spanish and Thai text of the new confirm needs a native speaker's check. Before deploying, try in a real browser: revoke a group file and cancel (it stays), accept (it shows Revoked), then delete a DM file (both dialogs show), and check that the log file gains one line per accepted removal.
 
 ## What is still open, and what this audit does not show
 
