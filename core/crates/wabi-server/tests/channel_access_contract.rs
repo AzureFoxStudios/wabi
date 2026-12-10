@@ -2489,6 +2489,7 @@ async fn community_voice_never_relays_p2p_call_signaling() {
         ("call-answer-sdp", "answer"),
         ("call-ice-candidate", "candidate"),
     ];
+    const MUTED_SHARE_OFFER: &str = "server-muted-share-offer";
     // A non-member is refused by channel access alone (control case).
     for (event, field) in CALL_SIGNALS {
         stranger
@@ -2508,12 +2509,34 @@ async fn community_voice_never_relays_p2p_call_signaling() {
         // Same-socket barrier: screen-share signalling in this channel is
         // still relayed (its media path is separate), so once it arrives
         // every call-* emit above from this sender has been handled.
+        let (barrier, field) = if label == "server-muted" {
+            // Owner answer 20: a server-muted member sends nothing in a voice
+            // room, so her own share offer is dropped and cannot be her
+            // barrier. She may still answer someone else's share; the answer
+            // passes the same consent check and is relayed.
+            sender
+                .emit("webrtc-offer", json!({"targetId":recipient.socket_id,"channelId":voice,"offer":{"canary":MUTED_SHARE_OFFER}}))
+                .await;
+            ("webrtc-answer", "answer")
+        } else {
+            ("webrtc-offer", "offer")
+        };
         sender
-            .emit("webrtc-offer", json!({"targetId":recipient.socket_id,"channelId":voice,"offer":{"canary":format!("{label}-barrier")}}))
+            .emit(barrier, json!({"targetId":recipient.socket_id,"channelId":voice,field:{"canary":format!("{label}-barrier")}}))
             .await;
         assert_eq!(
-            recipient.event("webrtc-offer").await["offer"]["canary"],
+            recipient.event(barrier).await[field]["canary"],
             format!("{label}-barrier")
+        );
+        // Her offer is emitted before her barrier on the same socket, so a
+        // relayed one is in the recipient's buffer once that barrier arrives;
+        // the listen-only pass looks again for a late one.
+        let muted_offer = recipient.events.iter().find(|event| {
+            event[0] == "webrtc-offer" && event[1]["offer"]["canary"] == MUTED_SHARE_OFFER
+        });
+        assert!(
+            muted_offer.is_none(),
+            "a server-muted member's share offer was relayed in community voice: {muted_offer:?}"
         );
     }
     let leaked: Vec<&Value> = recipient
