@@ -27,8 +27,13 @@ fn classify_voice_media_envelope(data: &Value) -> Option<VoiceMediaSource> {
 /// - A policy/listener admission publishes nothing by default.
 /// - TeamSpeak-style `all-listening` is a deliberate user action and may send
 ///   microphone audio to secondary listening channels, but never camera/screen.
-/// - Mute applies to microphone only; sharing system audio while mic-muted is
-///   valid and matches LiveKit's source-specific grant model.
+/// - `participant.is_muted` here is the self-mute or start-muted state, which
+///   stops only the microphone; sharing system audio while mic-muted is valid
+///   and matches LiveKit's source-specific grant model.
+/// - A server (moderator) mute is refused earlier, for every source, in
+///   `on_wabidb_media`, matching LiveKit's empty grant for a server-muted
+///   member; the peer screen-share path refuses it in `start-screen-share`
+///   and `webrtc-offer`.
 fn voice_media_publish_allowed(participant: &VoiceParticipant, data: &Value) -> bool {
     let Some(source) = classify_voice_media_envelope(data) else { return false; };
     if participant.is_listening_only {

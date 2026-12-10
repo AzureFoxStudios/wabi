@@ -5706,6 +5706,96 @@ async fn voice_offer_refused_to_peer_that_kept_its_slot_but_lost_access() {
     );
 }
 
+/// Q20: a server-muted member sends nothing in a voice room, the
+/// browser-to-browser screen-share fallback included. She may still answer
+/// someone else's share, and sharing works again after the unmute.
+#[tokio::test]
+async fn server_muted_member_cannot_start_a_peer_screen_share_in_a_voice_room() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_, owner, _) = accounts(&state).await;
+    let app = app(&state);
+    let (room, mallory, mut bob, mut carol, mut mallory_client) =
+        voice_trio(&state, &app, owner, "muted share room", "Member").await;
+    let mallory_stable = format!("user-{mallory}");
+    let session = format!("channel:{room}");
+    const REFUSAL: &str = "You are muted in this voice room, so you cannot share your screen here";
+
+    // The real moderation path: the mute drops her slot, a rejoin restores it muted.
+    bob.emit("voice-mute", json!({"channelId": room, "targetUserId": mallory})).await;
+    assert_eq!(bob.event("voice-user-muted").await["dbUserId"], mallory);
+    mallory_client.emit("voice-channel-join", json!({"channelId": room})).await;
+    assert_eq!(mallory_client.event("voice-channel-admitted").await["serverMuted"], true);
+    for client in [&mut bob, &mut carol, &mut mallory_client] {
+        client.barrier().await;
+        client.events.clear();
+    }
+
+    mallory_client.emit("start-screen-share", json!({"channelId": room, "requestId": "muted-share"})).await;
+    mallory_client.barrier().await;
+    assert!(
+        !mallory_client.events.iter().any(|event| event[0] == "screen-share-targets"),
+        "a server-muted member got screen-share targets: {:?}", mallory_client.events
+    );
+    let refused = mallory_client.event("screen-share-error").await;
+    assert_eq!(refused["requestId"], "muted-share", "{refused}");
+    assert_eq!(refused["channelId"], room.as_str(), "{refused}");
+    assert_eq!(refused["error"], REFUSAL, "{refused}");
+    mallory_client.emit("webrtc-offer", json!({"channelId": room, "targetId": carol.socket_id,
+        "offer": {"type": "offer", "sdp": "muted-canary"}})).await;
+
+    // Twins: Bob still shares and offers; Mallory may still answer him.
+    bob.emit("start-screen-share", json!({"channelId": room, "requestId": "staff-share"})).await;
+    bob.event("screen-share-targets").await;
+    assert_eq!(carol.event("screen-share-started").await["senderId"], format!("user-{owner}"));
+    bob.emit("webrtc-offer", json!({"channelId": room, "targetId": carol.socket_id,
+        "offer": {"type": "offer", "sdp": "staff-canary"}})).await;
+    assert_eq!(carol.event("webrtc-offer").await["offer"]["sdp"], "staff-canary");
+    mallory_client.emit("webrtc-answer", json!({"channelId": room, "targetId": bob.socket_id,
+        "answer": {"type": "answer", "sdp": "muted-answer"}})).await;
+    assert_eq!(bob.event("webrtc-answer").await["answer"]["sdp"], "muted-answer");
+
+    // The relay already refuses every source from a muted sender.
+    for client in [&mut carol, &mut mallory_client] {
+        client.emit("join-wabidb-call", json!({"channelId": room, "sessionId": session, "requestId": "muted-relay"})).await;
+        client.event("wabidb-call-joined").await;
+    }
+    for (seq, (kind, source)) in [("video", "screen"), ("audio", "screen"), ("video", "camera")].into_iter().enumerate() {
+        mallory_client.emit("wabidb-media", json!({"sessionId": session, "kind": kind, "source": source,
+            "seq": seq + 2, "data": format!("muted-{kind}-{source}")})).await;
+    }
+
+    for client in [&mut mallory_client, &mut bob, &mut carol] {
+        client.barrier().await;
+    }
+    assert!(
+        !mallory_client.events.iter().any(|event| event[0] == "screen-share-targets"),
+        "a server-muted member got screen-share targets: {:?}", mallory_client.events
+    );
+    for client in [&bob, &carol] {
+        assert!(
+            !client.events.iter().any(|event| event[0] == "screen-share-started"
+                && event[1]["senderId"] == mallory_stable.as_str()),
+            "a server-muted member's share was announced: {:?}", client.events
+        );
+    }
+    assert!(
+        !carol.events.iter().any(|event| event[0] == "webrtc-offer" && event[1]["offer"]["sdp"] == "muted-canary"),
+        "a server-muted member's offer was forwarded: {:?}", carol.events
+    );
+    assert!(
+        !carol.events.iter().any(|event| event[0] == "wabidb-media"
+            && event[1]["data"].as_str().is_some_and(|data| data.starts_with("muted-"))),
+        "a server-muted member's relay media was forwarded: {:?}", carol.events
+    );
+
+    // After the unmute her share is accepted again.
+    bob.emit("voice-unmute", json!({"channelId": room, "targetUserId": mallory})).await;
+    assert_eq!(bob.event("voice-user-unmuted").await["dbUserId"], mallory);
+    mallory_client.emit("start-screen-share", json!({"channelId": room, "requestId": "unmuted-share"})).await;
+    assert_eq!(mallory_client.event("screen-share-targets").await["requestId"], "unmuted-share");
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn closing_breakouts_needs_to_outrank_every_occupant_and_creator() {
     let dir = tempfile::tempdir().unwrap();

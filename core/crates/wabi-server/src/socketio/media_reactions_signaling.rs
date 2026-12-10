@@ -550,6 +550,16 @@ async fn on_start_screen_share(socket: SocketRef, data: Value, state: SioState, 
         let _ = socket.emit("screen-share-error", &json!({"requestId": data["requestId"], "channelId": data["channelId"], "error": "Screen share call access denied"}));
         return;
     };
+    let Some(identity) = resolve_identity(&socket, &state).await else {
+        let _ = socket.emit("screen-share-error", &json!({"requestId": data["requestId"], "channelId": data["channelId"], "error": "Screen share call access denied"}));
+        return;
+    };
+    // Q20: a server-muted member sends nothing in a voice room, including a
+    // browser-to-browser share. Stopping an earlier share stays allowed.
+    if voice_share_refused_by_server_mute(&state, identity.user_id, &data).await {
+        let _ = socket.emit("screen-share-error", &json!({"requestId": data["requestId"], "channelId": data["channelId"], "error": "You are muted in this voice room, so you cannot share your screen here"}));
+        return;
+    }
 
     let targets: Vec<Value> = audience
         .iter()
@@ -599,6 +609,20 @@ async fn on_stop_screen_share(socket: SocketRef, data: Value, state: SioState, i
             }),
         )
         .await;
+}
+
+/// True when `data` names a Voice room in which `user_id` is server-muted, or
+/// whose mute state cannot be read. Channel-less (direct-call) signaling is
+/// not channel moderation; a failed channel lookup is already refused by
+/// signaling consent.
+async fn voice_share_refused_by_server_mute(state: &SioState, user_id: i64, data: &Value) -> bool {
+    let Some(channel_id) = data.get("channelId").and_then(Value::as_str).filter(|id| !id.is_empty()) else { return false; };
+    match state.app.wdb.get_channel(channel_id).await {
+        Ok(Some(channel)) if channel.channel_kind == wabidb::domain::ChannelKind::Voice => {
+            !matches!(state.app.wdb.is_user_muted(channel_id, user_id as u64).await, Ok(false))
+        }
+        _ => false,
+    }
 }
 
 async fn scoped_screen_share_audience(socket: &SocketRef, state: &SioState, data: &Value) -> Option<(String, Vec<(String, String)>)> {
@@ -870,6 +894,18 @@ async fn on_webrtc_offer(socket: SocketRef, data: Value, state: SioState, io: So
         warn!(
             "[sio] webrtc-offer consent denied: socket {} ({}) -> {}",
             socket.id, sender_id, target_id
+        );
+        return;
+    }
+    let Some(identity) = resolve_identity(&socket, &state).await else {
+        warn!("[sio] webrtc-offer from unauthenticated socket {}: dropped", socket.id);
+        return;
+    };
+    // Q20: a server-muted member may not open a peer share in a voice room.
+    if voice_share_refused_by_server_mute(&state, identity.user_id, &data).await {
+        warn!(
+            "[sio] webrtc-offer refused: socket {} ({}) is server-muted in the voice room",
+            socket.id, sender_id
         );
         return;
     }

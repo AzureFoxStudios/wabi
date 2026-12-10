@@ -153,7 +153,13 @@ scoped to a voice channel (`scoped_call_p2p_consent`, contract test
 `community_voice_never_relays_p2p_call_signaling`). Direct calls and group DMs
 keep P2P where their chain allows it; neither has moderator-enforced
 mute/deafen/listen-only. Screen-share signalling (`webrtc-*`) in voice channels
-is still relayed for webviews without WebCodecs; see the open item below.
+is still relayed for webviews without WebCodecs; see the open item below. A
+server-muted member sends nothing in a voice room (owner decision Q20,
+2026-12-10): the relay drops every source from her, LiveKit grants her no
+source, and `start-screen-share` (`screen-share-error`) and `webrtc-offer` are
+refused for her in a voice room (contract test
+`server_muted_member_cannot_start_a_peer_screen_share_in_a_voice_room`). She
+may still answer someone else's share and stop her own.
 
 The relay name does **not** mean that microphone samples are persisted as
 WabiDB events. Call control uses the server's session/API/WebSocket machinery;
@@ -294,8 +300,10 @@ contract.
 
 Open item: P2P screen share in a voice channel (webviews without WebCodecs) can
 carry screen audio directly between browsers, where relay deafen and
-listen-only publish rules do not apply. It needs an owner decision (refuse it,
-or send screen audio over the relay only) before it can be closed.
+listen-only publish rules do not apply. A server-muted sender's
+`start-screen-share` and `webrtc-offer` are refused in voice rooms (Q20);
+deafen, timeout and listen-only on that path remain open, and a share
+connected before the mute is not yet ended by it.
 
 ## Group media ownership and signaling scope (2026-09-08)
 
