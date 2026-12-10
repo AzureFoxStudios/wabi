@@ -718,7 +718,7 @@ pub async fn reap_disconnected_guests_at(state: &SioState, now_micros: i64) -> u
     // Presence snapshots can lag socket admission/cleanup. The namespace is
     // the transport liveness authority, including idle signed guest sessions.
     if let Some(io) = state.app.socket_io() {
-        connected.extend(io.sockets().iter().filter_map(|socket|
+        connected.extend(io.sockets().iter().filter(|socket| socket.connected()).filter_map(|socket|
             socket.extensions.get::<SioIdentity>().map(|identity| identity.user_id)));
     }
 
@@ -1064,6 +1064,32 @@ fn open_connect_gate(socket: &SocketRef) {
 /// connect step are discarded.
 fn close_connect_gate(socket: &SocketRef) {
     settle_connect_gate(socket, GateState::Closed);
+}
+
+/// How long an authorised socket may stay in its connect step before
+/// [`drop_unsettled_socket`] checks it.
+const CONNECT_SETTLE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The library inserts an authorised socket before it sends "40". When that
+/// send fails (the engine closed mid-handshake) it returns without closing the
+/// socket, and the engine's own disconnect ran before insertion, so the socket
+/// would stay in the namespace for good. Spawned from the installer
+/// middleware, after the disconnect handler is registered: a socket whose gate
+/// is still pending after the timeout and that never became connected is
+/// closed here, which runs that handler and removes it from the namespace.
+/// No operation lease is held while waiting; the handler takes its own.
+async fn drop_unsettled_socket(socket: SocketRef) {
+    let Some(ConnectGate(mut rx)) = socket.extensions.get::<ConnectGate>() else {
+        return;
+    };
+    let settled = tokio::time::timeout(
+        CONNECT_SETTLE_TIMEOUT,
+        rx.wait_for(|state| *state != GateState::Pending),
+    )
+    .await;
+    if settled.is_err() && !socket.connected() {
+        let _ = socket.disconnect();
+    }
 }
 
 /// Wait until the socket's connect step has finished. True when it opened;
@@ -1728,6 +1754,47 @@ mod socket_event_admission_tests {
             app_state.revocations.try_write().is_ok(),
             "a failed connect kept the revocations read guard"
         );
+    }
+
+    #[tokio::test]
+    async fn failed_connect_after_authorisation_does_not_leave_an_orphan_socket() {
+        let (_directory, app_state, app, token, _, _) = fixture_app().await;
+        let open = transport(
+            &app,
+            Method::GET,
+            "/socket.io/?EIO=4&transport=polling",
+            String::new(),
+        )
+        .await;
+        let handshake: Value = serde_json::from_str(open.strip_prefix('0').unwrap()).unwrap();
+        let sid = handshake["sid"].as_str().unwrap().to_string();
+        let held = app_state.revocations.clone().write_owned().await;
+        transport(
+            &app,
+            Method::POST,
+            &format!("/socket.io/?EIO=4&transport=polling&sid={sid}"),
+            format!("40{}\u{1e}1", json!({"token": token})),
+        )
+        .await;
+        drop(held);
+        let io = app_state.socket_io().unwrap();
+        // The library inserts the authorised socket and then fails to send
+        // the connect packet on the closed session...
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !io.sockets().iter().any(|socket| socket.id.to_string() == sid) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        // ...so the settle check must close it and take it out of the namespace.
+        tokio::time::timeout(CONNECT_SETTLE_TIMEOUT + Duration::from_secs(5), async {
+            while io.sockets().iter().any(|socket| socket.id.to_string() == sid) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("an aborted authorised connect left its socket in the namespace");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -919,6 +919,9 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                     crate::instance_operations::scoped(s.app.instance_operations.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_disconnect(socket, s, io).await })
                 }
             });
+            // A connect that fails after this point leaves the socket in the
+            // namespace; close it once it is plainly never going to connect.
+            tokio::spawn(drop_unsettled_socket(socket.clone()));
             Ok::<(), std::convert::Infallible>(())
         })
         .with(authorize_socket_connect),
