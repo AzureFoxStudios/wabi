@@ -1624,6 +1624,30 @@ mod socket_event_admission_tests {
         (directory, app_state, app, token, channel, claims)
     }
 
+    /// The hook has one slot shared by every test; wait until the previous
+    /// test's connect handler has taken it rather than overwrite it.
+    async fn arm_connect_handler_hook(
+        sid: String,
+        entered: tokio::sync::oneshot::Sender<()>,
+        release: std::sync::mpsc::Receiver<()>,
+    ) {
+        let mut armed = Some((sid, entered, release));
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                {
+                    let mut slot = CONNECT_HANDLER_TEST_HOOK.lock().unwrap();
+                    if slot.is_none() {
+                        *slot = armed.take();
+                        return;
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("another test never released the connect handler hook");
+    }
+
     async fn fixture() -> (
         tempfile::TempDir,
         SioState,
@@ -1721,7 +1745,7 @@ mod socket_event_admission_tests {
         let path = format!("/socket.io/?EIO=4&transport=polling&sid={sid}");
         let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
-        *CONNECT_HANDLER_TEST_HOOK.lock().unwrap() = Some((sid, entered_tx, release_rx));
+        arm_connect_handler_hook(sid, entered_tx, release_rx).await;
         transport(
             &app,
             Method::POST,
@@ -1856,6 +1880,62 @@ mod socket_event_admission_tests {
             !io.sockets().iter().any(|admitted| admitted.id == socket.id),
             "the re-check left a revoked socket in the namespace"
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn connect_handler_rechecks_a_socket_revoked_between_authorisation_and_insertion() {
+        let (_directory, app_state, app, token, _, claims) = fixture_app().await;
+        let open = transport(
+            &app,
+            Method::GET,
+            "/socket.io/?EIO=4&transport=polling",
+            String::new(),
+        )
+        .await;
+        let handshake: Value = serde_json::from_str(open.strip_prefix('0').unwrap()).unwrap();
+        let sid = handshake["sid"].as_str().unwrap().to_string();
+        let path = format!("/socket.io/?EIO=4&transport=polling&sid={sid}");
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        arm_connect_handler_hook(sid.clone(), entered_tx, release_rx).await;
+        transport(
+            &app,
+            Method::POST,
+            &path,
+            format!("40{}", json!({"token": token})),
+        )
+        .await;
+        tokio::time::timeout(Duration::from_secs(5), entered_rx)
+            .await
+            .expect("connect handler never reached")
+            .unwrap();
+        let io = app_state.socket_io().unwrap();
+        assert!(
+            io.sockets().iter().any(|socket| socket.id.to_string() == sid),
+            "the connect handler ran before the socket was inserted"
+        );
+        {
+            // Authorisation has passed. This denial's own sweep is taken to
+            // have run before insertion and missed the socket, so none runs
+            // here: only the connect handler's re-check can remove it.
+            let mut revocations = app_state.revocations.write().await;
+            crate::auth_credentials::publish_operation(
+                &mut revocations,
+                wabidb::projections::auth_revocations::Operation::Token {
+                    jti: claims.jti.clone(),
+                    expires_at: claims.exp as u64,
+                },
+            );
+        }
+        release_tx.send(()).unwrap();
+        // No further client event: an idle revoked socket must still leave.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while io.sockets().iter().any(|socket| socket.id.to_string() == sid) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("connect handler did not re-check: revoked socket stayed in the namespace");
     }
 
     #[tokio::test]
