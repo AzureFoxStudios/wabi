@@ -37,9 +37,9 @@ Tests ran in a sandbox. Several files are over 1 MB: read them with a script, no
 | `results/rows-open.json`, `results/uncertain.json` | the 25 insufficient and 9 uncertain rows, and how each was settled (later commits supersede some of it; the code at the branch head wins) |
 | `results/examined.json` | what each of the 14 whole-server sweeps and 6 extra hunts examined (20 entries) |
 | `results/leads.json` | the 27 early leads and their verdicts |
-| `results/findings.json` | all 259 findings with kind and status (56 confirmed, 18 unverified) |
+| `results/findings.json` | all 259 findings with kind and status (56 confirmed, 18 unverified). The 18 had a second reading on 10 December; this file was not updated, and the results are in the audit report's section on that round |
 | `results/notes.json` | how the 186 smaller notes were sorted |
-| `results/fix-results.json` | what every fix, repair, build task, repeat-run check and full test run reported, with commit, test and how the test failed before the fix. It quotes private-range example addresses, so `scripts/security/private_details_check.py` currently fails on it |
+| `results/fix-results.json` | what every fix, repair, build task, repeat-run check and full test run reported, with commit, test and how the test failed before the fix. Since `f198aae` its private-range example addresses are scrubbed, and the three kept example addresses are allowlisted, so `scripts/security/private_details_check.py` passes |
 | `results/review.json` | the 145 problems the independent reviews reported, their second-reader verdicts, and the 74 repair tasks |
 | `results/rank-map.json`, `results/round5-plan.json` | the 136 staff-power entries checked against the owner's rank rule, and the plan that applied it |
 | `results/peer-power-design.json`, `results/peer-switch-plan.json` | the design and build plan of the "Admins can act on other admins" switch |
