@@ -34,8 +34,9 @@ const requests=[];
 try{
  await server.listen();await mkdir(out,{recursive:true});browser=await chromium.launch({headless:false,...(process.env.WABI_BROWSER_EXECUTABLE?{executablePath:process.env.WABI_BROWSER_EXECUTABLE}:{})});
  const page=await browser.newPage({viewport:{width:1100,height:950},acceptDownloads:true});const errors=[];page.on('pageerror',e=>errors.push(e.message));
- await page.route('**/api/**',async route=>{const req=route.request(),path=new URL(req.url()).pathname;requests.push({path,method:req.method(),body:req.method()==='POST'?req.postDataJSON():null});
-  await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(path.endsWith('/create')?{botUserId:3190,botToken:'fixture-private-bot-token'}:{})});
+ // Only the server's /api/ paths: source modules such as src/lib/api/stepup.ts also contain /api/.
+ await page.route(url=>url.pathname.startsWith('/api/'),async route=>{const req=route.request(),path=new URL(req.url()).pathname;requests.push({path,method:req.method(),body:req.method()==='POST'?req.postDataJSON():null,stepup:req.headers()['x-stepup-token']??null});
+  await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(path.endsWith('/create')?{botUserId:3190,botToken:'fixture-private-bot-token'}:path==='/api/auth/stepup'?{stepupToken:'fixture-stepup'}:{})});
  });
  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/__project_ai_connect`);
  await page.getByRole('button',{name:/Connect Codex/}).click();
@@ -43,10 +44,12 @@ try{
  await page.getByText('Computer and workspace (optional)',{exact:true}).click();
  await page.getByLabel('Computer',{exact:true}).fill('dotRonin');await page.getByLabel('Local workspace',{exact:true}).fill('/home/operator/wabi');
  const create=page.getByRole('button',{name:'Create Project connection'});assert.equal(await create.isDisabled(),true);
- await page.getByRole('checkbox').check();await create.click();
+ await page.getByRole('checkbox').check();await page.getByLabel(/Your password/).fill('fixture-owner-password');await create.click();
  await page.getByRole('status').filter({hasText:'Project access granted'}).waitFor();
- assert.deepEqual(requests.filter(r=>r.method==='POST').map(r=>r.path),['/api/bot/create','/api/bot/project-access']);
- assert.equal(requests[1].body.channelId,'ch_test');assert.equal(requests[1].body.allow,true);
+ assert.deepEqual(requests.filter(r=>r.method==='POST').map(r=>r.path),['/api/auth/stepup','/api/bot/create','/api/bot/project-access']);
+ const grant=requests.find(r=>r.path==='/api/bot/project-access');assert.equal(grant.body.channelId,'ch_test');assert.equal(grant.body.allow,true);
+ assert.equal(requests.find(r=>r.path==='/api/bot/create').stepup,'fixture-stepup');assert.equal(grant.stepup,'fixture-stepup');
+ assert.equal(await page.getByLabel(/Your password/).count(),0);
  assert.equal(await page.getByText('Existing chat using Project tools',{exact:true}).count(),1);
  assert.equal(await page.getByText('dotRonin',{exact:true}).count(),1);
  const pending=page.waitForEvent('download');await page.getByRole('button',{name:'Download connection file'}).click();const download=await pending;const file=scratch+'/connection.json';await download.saveAs(file);const connection=JSON.parse(await readFile(file,'utf8'));
@@ -57,8 +60,9 @@ try{
  await page.screenshot({path:out+'connection-desktop.png',fullPage:true});
  await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  await page.screenshot({path:out+'connection-mobile.png',fullPage:true});
- await page.getByRole('button',{name:'Revoke this connection'}).click();await create.waitFor();assert.equal(requests.at(-1).path,'/api/bot/disable');
- await page.getByRole('checkbox').check();await create.click();await page.getByRole('status').waitFor();
+ await page.getByRole('button',{name:'Revoke this connection'}).click();await create.waitFor();assert.equal(requests.at(-1).path,'/api/bot/disable');assert.equal(requests.at(-1).stepup,null);
+ assert.equal(await page.getByLabel(/Your password/).inputValue(),'');
+ await page.getByRole('checkbox').check();await page.getByLabel(/Your password/).fill('fixture-owner-password');await create.click();await page.getByRole('status').waitFor();
  await page.evaluate(()=>window.__resetAuth());await create.waitFor();assert.equal(await page.getByRole('button',{name:'Download connection file'}).count(),0);
  assert.deepEqual(errors,[]);
  console.log(JSON.stringify({passed:true,checks:['explicit harness and existing-chat mode','consent and scoped grant','downloaded runtime labels and private credential','read access distinguished from online chat','revoke','account-change clears connection','desktop/mobile rendering without horizontal overflow'],limits:['fixture HTTP/account boundaries','not deployed','no command forwarding or worker launch']}));

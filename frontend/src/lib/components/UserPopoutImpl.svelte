@@ -40,6 +40,7 @@
 	import { memberSince, noteProblemCopy, presenceLabelKey, presenceOf, stampInitial, type NoteProblemKind } from './userPopoutModel';
 	import RoleBadge from '$lib/components/RoleBadge.svelte';
 	import { requestLiveRoleChange, selectAssignableRoles } from './userListHelpers';
+	import { askAdminRoleStepup, roleChangeErrorText } from '$lib/adminRoleStepupPrompt';
 	import { staffPeerActions, peerAdminsAllowed } from '$lib/staffPeerActions';
 	import { attachUserBanListeners, bannedUserIds } from '$lib/presenceStore';
 	import { mediaUrl } from '$lib/mediaUrl';
@@ -526,14 +527,18 @@
 	}
 	async function setUserRole(role: string) {
 		if (!user?.dbUserId || !canManageRoles) return;
+		const targetUserId = user.dbUserId;
 		roleActionStatus = $_('payment_access_panel.saving');
 		try {
-			await requestLiveRoleChange($socket, user.dbUserId, role);
+			// Making an administrator asks for the owner's password first (question 11).
+			const stepup = await askAdminRoleStepup(role, user.handle || user.username);
+			if (!stepup) { roleActionStatus = ''; return; }
+			await requestLiveRoleChange($socket, targetUserId, role, { stepupToken: stepup.stepupToken });
 			roleActionStatus = $_('upop.role_saved');
 			setTimeout(() => (roleActionStatus = ''), 2200);
 		} catch (error) {
 			console.warn('[profile] role change failed', error);
-			roleActionStatus = $_('upop.role_failed');
+			roleActionStatus = role === 'admin' ? roleChangeErrorText(error, $_('upop.role_failed')) : $_('upop.role_failed');
 		}
 	}
 

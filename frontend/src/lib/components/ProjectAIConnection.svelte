@@ -4,15 +4,19 @@
  import { getServerUrl } from '$lib/serverUrl';
  import { currentUser } from '$lib/presenceIdentity';
  import { onMount } from 'svelte';
+ import { requestStepupToken } from '$lib/api/stepup';
+ import { projectBotHeaders } from '$lib/projectAIConnectionHeaders';
  let { channelId, onConnected = () => {} }: { channelId: string; onConnected?: () => void } = $props();
  type Connection = { version: number; serverUrl: string; channelId: string; botUserId: number; botToken: string; runtime: { harness: 'codex'; mode: 'existing_harness'; name: string; computer: string; workspace: string } };
  let expanded = $state(false), busy = $state(false), consent = $state(false), name = $state('codex-project');
  let connection: Connection | null = $state(null), error = $state(''), checked = $state(false);
  let computer = $state(''), workspace = $state('');
+ // The owner's password, spent on one step-up just before create (question 11) and never kept.
+ let password = $state('');
  let epoch = 0;
  let setupProject = '', setupToken: string | null = null;
  const setupCommand = 'codex mcp add wabi-project -- wabi-project-helper mcp --connection /path/to/wabi-project-connection.json';
- function retire() { epoch++; connection = null; setupToken = null; consent = false; checked = false; busy = false; error = ''; }
+ function retire() { epoch++; connection = null; setupToken = null; consent = false; password = ''; checked = false; busy = false; error = ''; }
  $effect(() => { if (channelId !== setupProject) { setupProject = channelId; retire(); } });
  onMount(() => onAuthSessionCleared(retire));
  function currentConnection() {
@@ -22,22 +26,28 @@
   return connection;
  }
  async function connect() {
-  if (busy || !consent) return;
+  if (busy || !consent || !password) return;
+  const spent = password; password = '';
   busy = true; error = ''; const ticket = ++epoch, origin = getServerUrl(), token = getAuthToken(), project = channelId;
   const current = () => ticket === epoch && origin === getServerUrl() && token === getAuthToken() && project === channelId;
-  async function post(path: string, body: unknown) {
+  async function post(path: string, body: unknown, stepupToken?: string) {
    if (!current()) throw new Error($_('pai.err_changed2'));
-   const response = await fetch(`${origin}/api/bot/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
+   const response = await fetch(`${origin}/api/bot/${path}`, { method: 'POST', headers: projectBotHeaders(path, token, stepupToken), body: JSON.stringify(body) });
    const data = await response.json().catch(() => null);
-   if (!response.ok) throw new Error(response.status === 403 ? $_('pai.err_owner') : data?.error ?? $_('pai.err_setup'));
+   if (!response.ok) throw new Error(response.status === 403 ? $_('pai.err_owner') : response.status === 401 ? $_('pai.err_password') : data?.error ?? $_('pai.err_setup'));
    return data;
   }
   let created: { botUserId: number; botToken: string } | undefined;
   try {
    const url = new URL(origin);
    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) throw new Error($_('pai.err_https'));
-   created = await post('create', { username: name.trim() });
-   await post('project-access', { botUserId: created!.botUserId, channelId: project, allow: true });
+   if (!current()) throw new Error($_('pai.err_changed2'));
+   // A refused password stops here: nothing was created.
+   const stepupToken = await requestStepupToken(origin, token ?? '', spent).catch((cause) => {
+    throw (cause as { status?: unknown })?.status === 401 ? new Error($_('pai.err_password')) : cause;
+   });
+   created = await post('create', { username: name.trim() }, stepupToken);
+   await post('project-access', { botUserId: created!.botUserId, channelId: project, allow: true }, stepupToken);
    if (!current()) return;
    connection = { version: 1, serverUrl: origin, channelId: project, botUserId: created!.botUserId, botToken: created!.botToken,
     runtime: { harness: 'codex', mode: 'existing_harness', name: name.trim(), computer: computer.trim(), workspace: workspace.trim() } };
@@ -73,7 +83,7 @@
   const captured = currentConnection(); if (!captured) return;
   busy = true; error = ''; const ticket = epoch, token = getAuthToken();
   try {
-   const response = await fetch(`${captured.serverUrl}/api/bot/disable`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ botUserId: captured.botUserId }) });
+   const response = await fetch(`${captured.serverUrl}/api/bot/disable`, { method: 'POST', headers: projectBotHeaders('disable', token), body: JSON.stringify({ botUserId: captured.botUserId }) });
    if (!response.ok) throw new Error($_('pai.err_revoke'));
    if (ticket === epoch) { connection = null; checked = false; consent = false; onConnected(); }
   } catch (cause) { if (ticket === epoch) error = cause instanceof Error ? cause.message : $_('pai.err_disconnect'); }
@@ -103,7 +113,8 @@
    <label>{$_('pai.conn_name')}<input bind:value={name} maxlength="80" placeholder="ronin-codex-design" /></label>
    <details><summary>{$_('pai.computer_opt')}</summary><label>{$_('project_assistant.computer')}<input bind:value={computer} maxlength="120" placeholder="Ronin" /></label><label>{$_('pai.local_ws')}<input bind:value={workspace} maxlength="500" placeholder="/home/operator/wabi" /></label></details>
    <label class="grant"><input type="checkbox" bind:checked={consent} />{$_('pai.consent')}</label>
-   <button type="button" disabled={busy || !consent || !name.trim()} onclick={() => void connect()}>{busy ? $_('tail.connecting') : $_('pai.create')}</button>
+   <label>{$_('pai.password')}<input type="password" bind:value={password} autocomplete="current-password" disabled={busy} /></label>
+   <button type="button" disabled={busy || !consent || !password || !name.trim()} onclick={() => void connect()}>{busy ? $_('tail.connecting') : $_('pai.create')}</button>
   {:else}<p>{$_('pai.owner_only')}</p>{/if}
  </div>
  {/if}

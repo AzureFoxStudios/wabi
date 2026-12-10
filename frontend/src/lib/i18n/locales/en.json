@@ -6676,7 +6676,9 @@
     "err_refused": "Project access was refused. Ask the owner to check or reconnect this service.",
     "err_check": "Could not check access.",
     "err_revoke": "Could not revoke the connection. Keep its ID and ask the owner to disable it.",
-    "err_disconnect": "Could not disconnect."
+    "err_disconnect": "Could not disconnect.",
+    "password": "Your password (asked again to create a connection)",
+    "err_password": "Your password was not accepted; nothing was created"
   },
   "pw": {
     "channel_bar": "Channel title and views",
@@ -8787,5 +8789,13 @@
     "files_unrecorded": "Wabi didn't record a file list for this commit (a snapshot, an import, or a commit made outside Wabi).",
     "action_changed": "Changed",
     "action_deleted": "Deleted"
+  },
+  "role_stepup": {
+    "prompt": "Enter your password to make {name} an administrator",
+    "password": "Your password",
+    "confirm": "Make administrator",
+    "wrong_password": "That password is not correct",
+    "required": "Re-enter your password to make an administrator",
+    "signed_out": "Sign in again before making an administrator"
   }
 }

@@ -71,6 +71,7 @@
 		startDMCall,
 		type BuildMenuContext
 	} from './userListHelpers';
+	import { askAdminRoleStepup, roleChangeErrorText } from '$lib/adminRoleStepupPrompt';
 	import { mediaUrl } from '$lib/mediaUrl';
 	import { getWorkspacePanelManifest, setPanelFrameCount } from '$lib/workspacePanels';
 
@@ -499,10 +500,13 @@
 		if (!target?.dbUserId) return;
 		closeContextMenu();
 		try {
-			await requestLiveRoleChange($socket, target.dbUserId, roleName);
+			// Making an administrator asks for the owner's password first (question 11).
+			const stepup = await askAdminRoleStepup(roleName, target.username);
+			if (!stepup) return;
+			await requestLiveRoleChange($socket, target.dbUserId, roleName, { stepupToken: stepup.stepupToken });
 			showToast($_('ulist.toast_role', { values: { name: target.username } }), 'info');
 		} catch (error) {
-			showToast(error instanceof Error ? error.message : $_('ulist.err_role'), 'error');
+			showToast(roleChangeErrorText(error, $_('ulist.err_role')), 'error');
 		}
 	}
 

@@ -6676,7 +6676,9 @@
     "err_refused": "Se denegó el acceso al proyecto. Pide al propietario que revise o vuelva a conectar este servicio.",
     "err_check": "No se pudo comprobar el acceso.",
     "err_revoke": "No se pudo revocar la conexión. Guarda su ID y pide al propietario que la desactive.",
-    "err_disconnect": "No se pudo desconectar."
+    "err_disconnect": "No se pudo desconectar.",
+    "password": "Tu contraseña (se pide de nuevo para crear una conexión)",
+    "err_password": "No se aceptó tu contraseña; no se creó nada"
   },
   "pw": {
     "channel_bar": "Título del canal y vistas",
@@ -8787,5 +8789,13 @@
     "files_unrecorded": "Wabi no registró una lista de archivos para esta revisión (una instantánea, una importación o una revisión hecha fuera de Wabi).",
     "action_changed": "Cambiado",
     "action_deleted": "Eliminado"
+  },
+  "role_stepup": {
+    "prompt": "Escribe tu contraseña para hacer administrador a {name}",
+    "password": "Tu contraseña",
+    "confirm": "Hacer administrador",
+    "wrong_password": "Esa contraseña no es correcta",
+    "required": "Vuelve a escribir tu contraseña para hacer a alguien administrador",
+    "signed_out": "Vuelve a iniciar sesión antes de hacer a alguien administrador"
   }
 }

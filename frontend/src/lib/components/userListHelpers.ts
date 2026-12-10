@@ -6,6 +6,7 @@ import { getUserIdentityKey } from '$lib/localNicknames';
 import { startCall } from '$lib/calling';
 import { canFriendUser, type FriendshipRelation } from '$lib/friendshipRelation';
 import { peerAdminsAllowed } from '$lib/voiceModerationRank';
+import { assignRolePayload, roleCommandError } from '$lib/serverRoleCommands';
 
 const fallbackRolePriority: Record<string, number> = {
 	owner: 100, admin: 90, mod: 70, member: 10, guest: 0
@@ -160,7 +161,7 @@ export function requestLiveRoleChange(
 	socket: LiveRoleSocket | null | undefined,
 	userId: string | number | null | undefined,
 	roleName: string,
-	options?: { timeoutMs?: number }
+	options?: { timeoutMs?: number; stepupToken?: string }
 ): Promise<void> {
 	const sock: LiveRoleSocket | null | undefined = socket;
 	if (!sock?.connected) return Promise.reject(new Error('Reconnect before changing roles.'));
@@ -188,7 +189,7 @@ export function requestLiveRoleChange(
 		};
 		const onError = (payload: any) => {
 			if (payload?.requestId !== requestId) return;
-			finish(new Error(typeof payload?.error === 'string' ? payload.error : 'The server could not change this role.'));
+			finish(roleCommandError(payload));
 		};
 		const onDisconnect = () => finish(new Error('Connection changed before the role change was confirmed. Check the member’s role after reconnecting.'));
 		sock.on('assign-role-success', onSuccess);
@@ -196,7 +197,7 @@ export function requestLiveRoleChange(
 		sock.on('disconnect', onDisconnect);
 		timer = setTimeout(() => finish(new Error('The server did not confirm the role change. Reload the member list before trying again.')), options?.timeoutMs ?? 10_000);
 		try {
-			sock.emit('assign-role', { targetUserId, roleName, requestId });
+			sock.emit('assign-role', assignRolePayload(targetUserId, roleName, requestId, options?.stepupToken));
 		} catch {
 			onDisconnect();
 		}

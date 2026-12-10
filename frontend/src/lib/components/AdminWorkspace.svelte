@@ -2,6 +2,7 @@
 	import { onMount, untrack } from 'svelte';
 	import { channels, currentUser, badgeCatalog, type User, connected } from '$lib/socket';
 	import { assignRole } from '$lib/presenceStore';
+	import { askAdminRoleStepup, roleChangeErrorText } from '$lib/adminRoleStepupPrompt';
 	import { socket as socketState } from '$lib/socketConnectionState';
 	import { createAdminBadgeMutation, type AdminBadgeMutationState } from '$lib/adminBadgeMutation';
 	import { createAdminRoleCatalog, type AdminRoleDefinition } from '$lib/adminRoleCatalog';
@@ -329,12 +330,15 @@
 		roleBusyUserIds = [...roleBusyUserIds, userId];
 		roleActionError = ''; roleActionStatus = '';
 		try {
-			await assignRole(userId, nextRole);
+			// Making an administrator asks for the owner's password first (question 11).
+			const stepup = await askAdminRoleStepup(nextRole, user.username);
+			if (!stepup || !isCurrent()) return;
+			await assignRole(userId, nextRole, stepup.stepupToken);
 			if (!isCurrent()) return;
 			roleActionStatus = `${user.username} is now ${getRoleLabel(nextRole)}.`;
 		} catch (error) {
 			if (!isCurrent()) return;
-			roleActionError = error instanceof Error ? error.message : 'Could not change this member’s role.';
+			roleActionError = roleChangeErrorText(error, 'Could not change this member’s role.');
 		} finally {
 			if (!isCurrent()) return;
 			roleBusyUserIds = roleBusyUserIds.filter((id) => id !== userId);

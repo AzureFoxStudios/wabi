@@ -335,7 +335,10 @@ already holds, so a sign-out either lands first and refuses the grant or
 waits for that one write. A refusal answers `assign-role-error` with
 `stepupRequired: true` and writes nothing. Granting moderator or member needs
 no step-up. REST, the bot API and the terminal client cannot assign roles.
-The web admin screen does not yet send a step-up token with this request.
+The web client (Admin > Users, the member list and a member's popout) asks
+the owner for their password before choosing Admin, mints a step-up from it
+and sends it with that one request; a wrong password sends nothing. Nobody
+has tried this prompt in a real browser yet.
 
 Minting a bot key and granting a bot a channel also need the owner's own
 step-up token in `X-Stepup-Token`, minted at most 120 seconds earlier and not
@@ -348,8 +351,10 @@ The step-up is checked under the same revocation reader as the owner, so a
 sign-out either lands first and refuses or waits for that one operation.
 Removing a grant (`allow: false`), `/api/bot/disable`, `/api/bot/unprompted`
 and the read routes need no step-up. The web client's AI connection screen
-does not yet send a step-up token with these requests, so they answer 401
-there until it asks for the password.
+asks for the owner's password beside the consent box, mints a step-up just
+before create and sends it on create and project-access only (not on revoke);
+a refused password creates nothing. Checked against fixture HTTP in a
+headful browser smoke, not against a real server.
 
 > Note: other live socketio destructive actions (channel delete / ban via
 > realtime events) remain `is_admin`-gated only; extending step-up there would
