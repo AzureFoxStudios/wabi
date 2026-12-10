@@ -1834,3 +1834,173 @@ async fn livekit_token_broker_is_off_by_default_even_for_a_valid_owner_and_media
         StatusCode::OK
     );
 }
+
+/// Question 28: a DM or group call is private. The media room list shows it
+/// only to members of that chat; server rank, the owner's included, adds none.
+async fn private_media_room_fixture() -> (
+    tempfile::TempDir,
+    Arc<AppState>,
+    u64,
+    u64,
+    Vec<(&'static str, String)>,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (owner, voice) = owner_voice_channel(&state).await;
+    let admin = state
+        .wdb
+        .create_user("admin", None, "registered-test-hash")
+        .await
+        .unwrap();
+    state
+        .wdb
+        .ingest_event(
+            "rbac",
+            "assign_role",
+            &json!({"userId":admin, "workspaceId":"default-workspace",
+                    "role":"Admin", "assignedBy":owner}),
+        )
+        .await
+        .unwrap();
+    assert!(state.is_admin(admin as i64).await);
+    state
+        .wdb
+        .add_channel_member(&voice, admin, MemberRole::Member)
+        .await
+        .unwrap();
+    let x = state
+        .wdb
+        .create_user("x", None, "registered-test-hash")
+        .await
+        .unwrap();
+    let y = state
+        .wdb
+        .create_user("y", None, "registered-test-hash")
+        .await
+        .unwrap();
+    let mut chats = Vec::new();
+    for (label, kind, members) in [
+        ("G", ChannelKind::GroupDm, [x, y]),
+        ("D", ChannelKind::Dm, [x, y]),
+        ("H", ChannelKind::GroupDm, [owner, x]),
+    ] {
+        let channel = state
+            .wdb
+            .create_channel(label, kind, members[0], false)
+            .await
+            .unwrap();
+        for uid in members {
+            state
+                .wdb
+                .add_channel_member(&channel, uid, MemberRole::Member)
+                .await
+                .unwrap();
+        }
+        chats.push((label, channel));
+    }
+    let mut rooms = vec![("voice", voice)];
+    rooms.extend(chats);
+    rooms.push(("group-gone", "group-gone".to_string()));
+    let mut room_ids = Vec::new();
+    for (label, channel) in rooms {
+        let room = state
+            .media_registry
+            .create_room(channel.clone(), 10)
+            .await
+            .unwrap();
+        room_ids.push((label, room.room_id));
+    }
+    (dir, state, owner, admin, room_ids)
+}
+
+fn listed_labels(listed: &Value, rooms: &[(&'static str, String)]) -> Vec<&'static str> {
+    let mut labels: Vec<&'static str> = listed
+        .as_array()
+        .expect("room list is an array")
+        .iter()
+        .map(|row| {
+            rooms
+                .iter()
+                .find(|(_, id)| row["roomId"] == id.as_str())
+                .map(|(label, _)| *label)
+                .expect("every listed room is one the test created")
+        })
+        .collect();
+    labels.sort();
+    labels
+}
+
+#[tokio::test]
+async fn private_chat_media_rooms_are_left_out_of_the_room_list() {
+    let (_dir, state, owner, admin, rooms) = private_media_room_fixture().await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+
+    let (status, listed) = request(
+        &app,
+        "GET",
+        "/media/rooms",
+        Some(&token(&state, admin, "access", false)),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "admin list: {listed}");
+    assert_eq!(listed_labels(&listed, &rooms), vec!["voice"], "admin list: {listed}");
+
+    let (status, listed) = request(
+        &app,
+        "GET",
+        "/media/rooms",
+        Some(&token(&state, owner, "access", false)),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "owner list: {listed}");
+    assert_eq!(listed_labels(&listed, &rooms), vec!["H", "voice"], "owner list: {listed}");
+}
+
+#[tokio::test]
+async fn private_chat_media_room_list_fails_closed() {
+    let (dir, state, _owner, admin, rooms) = private_media_room_fixture().await;
+    let group_room = &rooms.iter().find(|(label, _)| *label == "G").unwrap().1;
+    let group = state
+        .media_registry
+        .get_room(group_room)
+        .await
+        .unwrap()
+        .channel_id;
+    // Channel rows live in the SQLite read model, not the key-value
+    // projection. Test-only corruption of G's row in place.
+    let read_model = wabidb::engine::locks::ProjectionState::read_model_path(
+        &dir.path().join("wabidb"),
+    );
+    let changed = rusqlite::Connection::open(read_model)
+        .unwrap()
+        .execute(
+            "UPDATE channels SET record = ?1 WHERE key = ?2",
+            rusqlite::params![b"corrupt".to_vec(), group.as_bytes()],
+        )
+        .unwrap();
+    assert_eq!(changed, 1, "group G has a channels row");
+    assert!(state.wdb.get_channel(&group).await.is_err(), "row now unreadable");
+
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/media/rooms")
+                .header(
+                    "authorization",
+                    format!("Bearer {}", token(&state, admin, "access", false)),
+                )
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(&body[..], b"media rooms could not be checked");
+}

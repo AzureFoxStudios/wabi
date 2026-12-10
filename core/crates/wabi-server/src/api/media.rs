@@ -406,7 +406,22 @@ async fn list_rooms(
     if auth.is_guest || auth.is_bot || !state.is_admin(auth.user_id).await {
         return Err(MediaApiError::Forbidden);
     }
-    Ok(Json(state.media_registry.list_rooms().await))
+    // A DM or group call is private: only its members see its room, whatever
+    // their server rank. An unreadable check refuses the whole list.
+    let mut visible = Vec::new();
+    for room in state.media_registry.list_rooms().await {
+        match crate::channel_access::private_chat_hidden_from(&state, auth.user_id, &room.channel_id)
+            .await
+        {
+            Ok(false) => visible.push(room),
+            Ok(true) => {}
+            Err(error) => {
+                tracing::error!("media room list check failed: {error}");
+                return Err(MediaApiError::RoomCheckUnavailable);
+            }
+        }
+    }
+    Ok(Json(visible))
 }
 
 async fn get_endpoint(
@@ -877,6 +892,7 @@ pub enum MediaApiError {
     NotFound,
     Forbidden,
     Unavailable,
+    RoomCheckUnavailable,
     Internal,
 }
 
@@ -914,6 +930,10 @@ impl IntoResponse for MediaApiError {
             MediaApiError::Unavailable => {
                 (StatusCode::SERVICE_UNAVAILABLE, "media node unavailable")
             }
+            MediaApiError::RoomCheckUnavailable => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "media rooms could not be checked",
+            ),
             MediaApiError::Internal => (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "invalid media-node response",

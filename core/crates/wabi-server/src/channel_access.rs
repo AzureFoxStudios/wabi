@@ -69,6 +69,20 @@ pub async fn is_member(state: &AppState, user_id: i64, channel_id: &str) -> Resu
     )
 }
 
+/// True when a DM or group's private content (such as its call) must be left
+/// out of what `user_id` is shown: they are not a member. Server rank gives no
+/// extra reach. An id shaped like a private chat with no live channel is
+/// hidden from everyone. Read errors propagate, never reveal.
+pub async fn private_chat_hidden_from(state: &AppState, user_id: i64, channel_id: &str) -> Result<bool> {
+    match state.wdb.get_channel(channel_id).await? {
+        Some(channel) if is_conversation(channel.channel_kind) => {
+            Ok(!is_member(state, user_id, channel_id).await?)
+        }
+        Some(_) => Ok(false),
+        None => Ok(channel_id.starts_with("dm-") || channel_id.starts_with("group-")),
+    }
+}
+
 /// Persisted Server Center role gate for ordinary channels. Existing channel
 /// membership never overrides a stricter current role requirement.
 pub async fn channel_role_allows(state: &AppState, user_id: i64, channel_id: &str) -> Result<bool> {
