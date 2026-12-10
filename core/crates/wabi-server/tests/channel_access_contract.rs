@@ -4819,3 +4819,108 @@ async fn guest_cannot_open_a_dm() {
     members.sort();
     assert_eq!(members, vec![member.min(outsider), member.max(outsider)]);
 }
+
+/// Question 28: a group call is private. Its Socket.IO ring, start, join,
+/// leave and cancel events reach the group's own members only; server rank,
+/// the owner's included, adds no reach.
+#[tokio::test]
+async fn group_call_events_never_reach_staff_outside_the_group() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (x, y, owner) = users(&state).await;
+    let admin = state
+        .wdb
+        .create_user("admin", None, "registered-test-hash")
+        .await
+        .unwrap();
+    state
+        .wdb
+        .ingest_event(
+            "rbac",
+            "assign_role",
+            &json!({"userId":admin, "workspaceId":"default-workspace",
+                    "role":"Admin", "assignedBy":owner}),
+        )
+        .await
+        .unwrap();
+    assert!(state.is_owner(owner as i64).await);
+    assert!(state.is_admin(admin as i64).await);
+    let group = channel(&state, x, ChannelKind::GroupDm).await;
+    state
+        .wdb
+        .add_channel_member(&group, y, MemberRole::Member)
+        .await
+        .unwrap();
+    let app = create_api_router(state.clone())
+        .with_state(state.clone())
+        .layer(wabi_server::socketio::create_socket_layer(state.clone()));
+    let mut staff = vec![
+        SocketClient::connect(&app, &jwt(&state, owner)).await,
+        SocketClient::connect(&app, &jwt(&state, admin)).await,
+    ];
+    let mut caller = SocketClient::connect(&app, &jwt(&state, x)).await;
+    let mut invited = SocketClient::connect(&app, &jwt(&state, y)).await;
+
+    // Ring, answer, leave, then a second ring the caller cancels.
+    caller
+        .emit("call-initiate", json!({"channelId":group,"requestId":"ring"}))
+        .await;
+    assert_eq!(caller.event("group-call-started").await["requestId"], "ring");
+    assert_eq!(invited.event("call-incoming").await["channelId"], group);
+    invited
+        .emit("call-answer", json!({"channelId":group,"requestId":"answer"}))
+        .await;
+    invited.event("group-call-admitted").await;
+    caller
+        .emit("call-initiate", json!({"channelId":group,"requestId":"in-call"}))
+        .await;
+    assert_eq!(caller.event("group-call-started").await["established"], true);
+    assert_eq!(
+        invited.event("group-call-participant-joined").await["userId"],
+        format!("user-{x}")
+    );
+    invited
+        .emit("group-call-leave", json!({"channelId":group}))
+        .await;
+    assert_eq!(
+        caller.event("group-call-participant-left").await["userId"],
+        format!("user-{y}")
+    );
+    caller
+        .emit("group-call-leave", json!({"channelId":group}))
+        .await;
+    caller
+        .emit("call-initiate", json!({"channelId":group,"requestId":"again"}))
+        .await;
+    let again = caller.event("group-call-started").await;
+    assert_eq!(again["requestId"], "again");
+    assert_eq!(again["established"], false, "the first call ended: {again}");
+    assert_eq!(invited.event("call-incoming").await["channelId"], group);
+    caller.emit("call-cancel", json!({"channelId":group})).await;
+    assert_eq!(invited.event("call-cancelled").await["channelId"], group);
+
+    // Barrier: each staff socket's own init answer comes after every event
+    // already sent to it, so a leaked call event would be in `events` now.
+    for (client, name) in staff.iter_mut().zip(["owner", "admin"]) {
+        client.emit("join", json!(name)).await;
+        client.event("init").await;
+        for leaked in [
+            "call-incoming",
+            "group-call-started",
+            "group-call-participant-joined",
+            "group-call-participant-left",
+            "call-cancelled",
+        ] {
+            assert!(
+                client.events.iter().all(|e| e[0] != leaked),
+                "{name} received {leaked}: {:?}",
+                client.events
+            );
+        }
+        assert!(
+            !client.events.iter().any(|e| e.to_string().contains(&group)),
+            "{name} saw the group id: {:?}",
+            client.events
+        );
+    }
+}

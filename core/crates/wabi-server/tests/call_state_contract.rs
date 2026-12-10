@@ -780,3 +780,135 @@ async fn socket_unicast_does_not_leak_to_another_authorized_call_participant() {
     assert_eq!(replay["signals"].as_array().unwrap().len(), 1);
     assert_eq!(replay["signals"][0]["payload"], "broadcast-barrier");
 }
+
+/// Question 28: a DM or group call is private. Server rank, the owner's
+/// included, gives no reach into the saved call, its WebSocket feed or a
+/// direct call between two other accounts.
+#[tokio::test]
+async fn private_call_routes_refuse_the_owner_and_admins_outside_the_chat() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (host, peer, _, channel) = seed(&state).await;
+    let owner = state
+        .wdb
+        .create_user("owner", None, "registered")
+        .await
+        .unwrap();
+    state.wdb.claim_owner(owner).await.unwrap();
+    *state.owner_user_id.write().await = Some(owner as i64);
+    let admin = state
+        .wdb
+        .create_user("admin", None, "registered")
+        .await
+        .unwrap();
+    state
+        .wdb
+        .ingest_event(
+            "rbac",
+            "assign_role",
+            &json!({"userId":admin, "workspaceId":"default-workspace",
+                    "role":"Admin", "assignedBy":owner}),
+        )
+        .await
+        .unwrap();
+    assert!(state.is_owner(owner as i64).await);
+    assert!(state.is_admin(admin as i64).await);
+    let app = build_app_router(state.clone());
+    let id = format!("channel:{channel}");
+    let host_token = token(&state, host, 3600, "access");
+    post_ok(&app, "/api/calls/sessions", &host_token, create(&id, &channel)).await;
+    joined(&app, &state, &id, host).await;
+    post_ok(
+        &app,
+        &format!("/api/calls/sessions/{id}/signals"),
+        &host_token,
+        json!({"signal_type":"mute","payload":"members-only"}),
+    )
+    .await;
+    let session = state.wdb.get_call_session(&id).await.unwrap().unwrap();
+    let participants = state.wdb.get_call_participants(&id).await.unwrap();
+    let signals = state.wdb.get_call_signals(&id, 0).await.unwrap();
+    assert!(session.active);
+    assert_eq!(participants.len(), 1);
+    assert_eq!(signals.len(), 1);
+
+    for staff in [owner, admin] {
+        let staff_token = token(&state, staff, 3600, "access");
+        for (method, suffix, body) in [
+            (Method::GET, "", json!(null)),
+            (Method::GET, "/participants", json!(null)),
+            (Method::GET, "/signals", json!(null)),
+            (
+                Method::POST,
+                "/join",
+                json!({"stable_user_id":format!("user-{staff}")}),
+            ),
+            (Method::POST, "/leave", json!({})),
+            (Method::POST, "/end", json!({})),
+            (
+                Method::POST,
+                "/signals",
+                json!({"signal_type":"offer","payload":"staff"}),
+            ),
+        ] {
+            let (status, body) = http(
+                &app,
+                method,
+                &format!("/api/calls/sessions/{id}{suffix}"),
+                &staff_token,
+                body,
+            )
+            .await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "user {staff} {suffix}: {body}");
+            assert!(
+                !body.to_string().contains("members-only"),
+                "user {staff} {suffix}: {body}"
+            );
+        }
+        let (status, body) = http(
+            &app,
+            Method::POST,
+            "/api/calls/sessions",
+            &staff_token,
+            create(&id, &channel),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "user {staff} create: {body}");
+    }
+    assert_eq!(state.wdb.get_call_session(&id).await.unwrap().unwrap(), session);
+    assert_eq!(state.wdb.get_call_participants(&id).await.unwrap(), participants);
+    assert_eq!(state.wdb.get_call_signals(&id, 0).await.unwrap(), signals);
+
+    // A direct call between host and peer: the owner gets nothing from its key.
+    let mut pair = [format!("user-{host}"), format!("user-{peer}")];
+    pair.sort();
+    let direct = format!("dm:{}:{}", pair[0], pair[1]);
+    post_ok(&app, "/api/calls/sessions", &host_token, create(&direct, "hint")).await;
+    let direct_row = state.wdb.get_call_session(&direct).await.unwrap().unwrap();
+    for staff in [owner, admin] {
+        let (status, body) = http(
+            &app,
+            Method::GET,
+            &format!("/api/calls/sessions/{direct}"),
+            &token(&state, staff, 3600, "access"),
+            json!(null),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "user {staff} direct: {body}");
+    }
+    assert_eq!(state.wdb.get_call_session(&direct).await.unwrap().unwrap(), direct_row);
+
+    // The call WebSocket: a subscribe answers an error with no session body.
+    let (_running, url) = listen(state.clone()).await;
+    for staff in [owner, admin] {
+        let (mut ws, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+        authenticated(&mut ws, &state, staff).await;
+        send(&mut ws, json!({"type":"subscribe_call","session_id":id})).await;
+        let refused = event(&mut ws).await;
+        assert_eq!(refused["type"], "subscription_error", "user {staff}: {refused}");
+        for key in ["session", "participants", "signals"] {
+            assert!(refused.get(key).is_none(), "user {staff}: {refused}");
+        }
+        assert!(!refused.to_string().contains("members-only"));
+    }
+}
