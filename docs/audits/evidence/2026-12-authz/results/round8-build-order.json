@@ -26,7 +26,8 @@
     "q35-linking-over-an-existing-lore-repo-needs-lore-admin",
     "q46-pin-upload-token-as-capability",
     "test-helper-shared-rs-reads-connect-answer-by-packet",
-    "q45-forwarder-admits-only-its-own-host-and-app-origins"
+    "q45-forwarder-admits-only-its-own-host-and-app-origins",
+    "bc-dm-message-empty-recipients-guard"
    ]
   },
   {
@@ -68,7 +69,8 @@
     "q23-pin-any-participant-in-conversations",
     "q24-hide-dm-for-deleter-store-and-listing",
     "q24-hide-dm-for-deleter-read-filter",
-    "q24-erase-dm-when-both-deleted"
+    "q24-erase-dm-when-both-deleted",
+    "bc-channels-reordered-per-viewer"
    ]
   },
   {
@@ -3353,6 +3355,79 @@
    ],
    "failing_test": "A parser test in the same test module fed the captured poll bodies.",
    "risks": "None to production; it is test code."
+  },
+  "bc-dm-message-empty-recipients-guard": {
+   "id": "bc-dm-message-empty-recipients-guard",
+   "title": "A DM message with no remaining recipient rooms is not broadcast to the whole namespace",
+   "covers": [
+    "bc#5"
+   ],
+   "kind": "behaviour",
+   "today": "core/crates/wabi-server/src/socketio/messages.rs:333-359 filters DM members by channel ban (:339) and calls io.to(rooms).emit(\"message\", &payload) at :358-359 with no empty check. In socketioxide an io-level emit with an empty room list and the broadcast flag goes to every socket (per the second reader's reading of socketioxide-core adapter.rs:584-589; I did not open the vendored file). Reachable by a safety-ban race: the sender passes require_socket_channel under publication_gate (:212-213) while a ban for the sender lands outside that gate, leaving every member filtered out. The same unguarded pattern is at dm_moderation.rs:202 (dm-deleted), where the second reader found the list cannot currently be empty. The existing precedent for a guard is media_reactions_signaling.rs:253-254 (if !recipients.is_empty()).",
+   "change": "Add one small helper in socketio/shared.rs, e.g. emit_to_rooms_nonempty(io, rooms: Vec<String>, event, payload), that returns without emitting when rooms is empty, and use it at messages.rs:358-359 and dm_moderation.rs:201-202 (defence in depth). No payload or persistence change.",
+   "files": [
+    "core/crates/wabi-server/src/socketio/shared.rs",
+    "core/crates/wabi-server/src/socketio/messages.rs",
+    "core/crates/wabi-server/src/socketio/dm_moderation.rs",
+    "core/crates/wabi-server/tests/realtime_security_contract.rs"
+   ],
+   "failing_test": "Racing a live ban is not deterministic, so test the helper through the real socket layer: in realtime_security_contract.rs build app(state), connect an outsider member socket, then call the (pub) helper on state.socket_io() with an empty Vec and event \"message\"; barrier(); assert the outsider received no \"message\" (today a plain io.to(vec![]).emit reaches it, so first write the test against io.to directly to see it fail, then switch to the helper). Twin: call the helper with vec![\"user-<A>\"] and assert A's socket receives it while the outsider does not. Add an integration case too: DM between A and B with both channel-banned in the DM via the blacklist, a guest/outsider socket connected, A sends a message over the socket path; assert the outsider gets no \"message\" (this exercises the filter but not the gate race).",
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "S",
+   "risks": "If the integration case cannot get A past require_socket_channel while banned, keep only the helper-level test and say so. The second reader also suggested taking publication_gate before restrict_channel in safety-ban paths (api/messages.rs:220 vs :231); that removes the race at the source but is a larger ordering change and is not planned here.",
+   "question": null,
+   "stored_data_change": false,
+   "stored_data_path": "",
+   "blocked_on_owner": false,
+   "default_when_unset": "",
+   "who_may_change": "",
+   "owner_hands": "",
+   "depends_on": [],
+   "group": "broadcast-check",
+   "orchestrator_note": "From the outbound-push check (broadcast-check.json, bc#5, confirmed by a second reader). Not an owner question: a private message must never fall back to everyone. Build the guard at every emit that builds its recipient room list from data, not only the two named, if you find more with the same shape."
+  },
+  "bc-channels-reordered-per-viewer": {
+   "id": "bc-channels-reordered-per-viewer",
+   "title": "channels-reordered sends each socket only the rooms it may see",
+   "covers": [
+    "bc#2"
+   ],
+   "kind": "behaviour",
+   "today": "core/crates/wabi-server/src/socketio/channel_ops.rs:305-314 builds {id, position, parentId} for every entry of the moderator's batch, then :316 emits to the caller and :317 calls io.broadcast().emit(\"channels-reordered\", ...) to every socket in the namespace, with no per-recipient check. The batch filter only refuses conversation ids (channel_ops.rs:111-121), so staff-only and role-locked room ids reach guests and members without the role. Other paths already filter per viewer: emit_to_channel_viewers (shared.rs:241-273) using voice_roster_visible (shared.rs:212-220: not channel-banned and channel_role_allows).",
+   "change": "Replace the io.broadcast() at channel_ops.rs:317 with a loop over io.sockets() (skipping the caller's socket, which already got its copy at :316): for each socket with SioIdentity, keep only entries whose id passes the same check as voice_roster_visible, and set parentId to null when the parent fails it; cache the filtered list per user_id like emit_to_channel_viewers does; skip the socket when no entries remain. Fail closed (send nothing) when the blacklist or role check errors. Reuse/expose voice_roster_visible as pub(crate) rather than writing a new rule.",
+   "files": [
+    "core/crates/wabi-server/src/socketio/channel_ops.rs",
+    "core/crates/wabi-server/src/socketio/shared.rs",
+    "core/crates/wabi-server/tests/realtime_security_contract.rs"
+   ],
+   "failing_test": "Following moderator_reorder_cannot_change_voice_parent_links_but_still_organizes_categories (:811) and reorder_outcome/reordered helpers (:778-808): create an open room and a room with a min role of moderator (staff-only); connect the owner (reorders), a plain member socket and a signed guest socket; owner emits reorder-channels with both ids; assert the member's and guest's channels-reordered contain the open room and not the staff-only id (fails today). Twin: a moderator socket receives both ids.",
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "S",
+   "risks": "Per-socket role checks cost one lookup per user per reorder (cached per user). The caller-reflection at :316 stays unfiltered because the caller could already see every entry it sent. Clients relying on the broadcast to reflect another staff member's changes still get them if they can see the rooms.",
+   "question": 41,
+   "stored_data_change": false,
+   "stored_data_path": "",
+   "blocked_on_owner": false,
+   "default_when_unset": "",
+   "who_may_change": "",
+   "owner_hands": "",
+   "depends_on": [],
+   "group": "broadcast-check",
+   "orchestrator_note": "From the outbound-push check (broadcast-check.json, bc#2, confirmed by a second reader). Follows the owner's answer to question 41: rooms a person may not open are not shown to them, staff-only rooms included."
   }
- }
+ },
+ "covered_elsewhere": [
+  {
+   "id": "bc-guest-close-evicts-and-refuses-guest-sockets",
+   "covered_by": "q2-server-guests-signed-out-when-guest-access-closes",
+   "why": "the outbound-push check confirmed the same gap (bc#1) the owner already decided in question 2; that task signs guests out, cuts their sockets and refuses their refresh, raid mode included"
+  },
+  {
+   "id": "bc-guest-refresh-respects-admission",
+   "covered_by": "q2-server-guests-signed-out-when-guest-access-closes",
+   "why": "same task refuses guest refresh while guest access is closed"
+  }
+ ]
 }

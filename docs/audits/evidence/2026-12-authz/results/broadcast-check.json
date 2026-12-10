@@ -1,0 +1,803 @@
+{
+ "wf_febbce85-6a6/bc-map:emits": {
+  "summary": "I checked every outbound live push in wabi-server: Socket.IO plus the raw /ws WebSocket. core/addons has no emits.\n\nEvery socket on the \"/\" namespace carries an authenticated identity from the handshake (shared.rs:340-354). There are no anonymous sockets, and banned accounts are refused at connect (shared.rs:349-351). Neither the namespace-wide broadcasts nor the viewer-filtered helper look at whether a socket sent \"join\". The per-account room `user-N` is joined only inside on_join (presence.rs:39). Everything addressed to `user-N` therefore misses sockets that never joined, but `io.emit`, `io.broadcast()`, `socket.broadcast()` and `io.except()` reach them.\n\nThere are 19 distinct namespace-wide events. The test capture listed 15 of them. Four more are not in the capture: user-left (presence.rs:548, 626), user-deleted (presence.rs:659), presence-changed (presence.rs:563) and the second user-joined site (presence.rs:560).\n\nThe main problems under the owner's rules:\n1. user-banned and user-unbanned send the banned person's id to every socket, guests included. The code comment at wiring_handlers.rs:555 says this is on purpose.\n2. Every socket receives the id and parent of each reordered channel, role-locked and staff-only rooms included (channels-reordered, channel_ops.rs:317). So does channel-access-policy-updated with channelId (server_center.rs:674). Only ids are sent, not names.\n3. channel-access-policy-updated with roleChangedUserId (wiring_handlers.rs:447 and 693, server_center.rs:942) and user-role-updated (wiring_handlers.rs:338) send one person's role change to guests. The REST role-holder list refuses guests (\"Guests see none\", server_center.rs:1084-1091).\n4. voice-user-muted and voice-user-deafened announce a moderator's action on a named person to everyone who may see the voice room, guests and non-joined sockets included.\n5. The viewer filter used by emit_to_channel_viewers and emit_voice_roster, channel_role_allows (channel_access.rs:88-169), never checks DM or group membership. Private chats are safe today only because every caller passes a Voice or community channel.\n6. With socketioxide 0.16, an empty room list in `io.to(list)` becomes a broadcast to every socket (socketioxide-core adapter.rs:584-589, with the Broadcast flag set by io.rs:564-568). The DM message fan-out builds its list from data (messages.rs:358-359) and would broadcast the DM to every socket if every member were channel-banned. I did not show that this can happen.\n\nlore:file-changed goes to a room named `ch_<hex>` that no code ever joins, so it reaches nobody.\n\nThe raw /ws call push is checked again on every push (websocket.rs:198-210).\n\nmedia_reactions_signaling_legacy.rs is not compiled (socketio_impl.rs includes everything else). socket.rs is a 501 placeholder that sends nothing.",
+  "items": [
+   {
+    "name": "emojis-list",
+    "where": "core/crates/wabi-server/src/socketio/wiring_handlers.rs:87; core/crates/wabi-server/src/api/emoji.rs:188",
+    "scope": "Every socket on the namespace: io.emit at :87, io.broadcast() at emoji.rs:188. Joined or not, guests included.",
+    "detail": "Payload: the full Emote rows (emote_id, name, image_url, created_at_micros, created_by_user_id, display_name, artist, category, kind; wabidb domain/mod.rs:250). Trigger: an admin deletes an emoji over the socket, or someone uploads one over REST.",
+    "concern": "Only the uploader's user id. Allowed by the owner's rules (emoji)."
+   },
+   {
+    "name": "lore-roles-updated",
+    "where": "core/crates/wabi-server/src/socketio/wiring_handlers.rs:212-213",
+    "scope": "The requester's socket, then socket.broadcast() to every other socket on the namespace, guests included.",
+    "detail": "Payload: lore_roles.snapshot(), which is {roles:[{id,name,description,capabilities}], defaultPolicy} (lore_roles.rs:222-227). Trigger: an admin upserts, deletes or sets the default Lore role (publish_lore_roles, called at :274, :313 and others).",
+    "concern": "Not person data. Inconsistent, though: the same snapshot is admin-only on request (handle_lore_roles_list :220-225 requires admin), yet every change pushes it to everyone, guests included."
+   },
+   {
+    "name": "role-definitions-updated",
+    "where": "core/crates/wabi-server/src/socketio/wiring_handlers.rs:215-216 (also :94, to the requester only)",
+    "scope": "The requester, then socket.broadcast() to every other socket, guests included.",
+    "detail": "Payload: server_role_catalog(): {roles:[{roleName,displayName,priority,description,color,isHoisted,capabilities?}], canRename, defaultPolicy}. Trigger: the same Lore-role changes as above.",
+    "concern": "Role catalogue only. Allowed under the owner's rules."
+   },
+   {
+    "name": "user-role-updated",
+    "where": "core/crates/wabi-server/src/socketio/wiring_handlers.rs:338",
+    "scope": "Every socket on the namespace (io.emit), guests and non-joined sockets included.",
+    "detail": "Payload: {dbUserId, highestRole, roles:[role]}. Trigger: publish_server_role after an admin assign-role (:440) or remove-role (:686).",
+    "concern": "Says that a named person was promoted or demoted. Fine for members, but guests receive it too, while the REST role-holder list refuses guests (server_center.rs:1084-1091)."
+   },
+   {
+    "name": "channel-access-policy-updated",
+    "where": "core/crates/wabi-server/src/socketio/wiring_handlers.rs:447, :693; core/crates/wabi-server/src/api/server_center.rs:674, :793, :942, :1080",
+    "scope": "Every socket on the namespace (io.emit / io.broadcast()), guests and non-joined sockets included.",
+    "detail": "Four payload shapes: {roleChangedUserId} after an admin assign or remove of a role (wiring_handlers :447 and :693) or a member community-role change (server_center :942); {channelId} after an admin saves a channel's minimum role or role gate (:674); {communityRolesRevision} after community roles are saved (:793); {reactionRolesMessageId} after role-reaction rules are saved (:1080).",
+    "concern": "{channelId} hands the id of a role-locked or staff-only room to people who may not see it (question 41, staff-only hidden); the id only, no name or description. {roleChangedUserId} tells guests that a named person's role changed. {reactionRolesMessageId} may be a message id inside a role-locked room."
+   },
+   {
+    "name": "user-banned / user-unbanned",
+    "where": "core/crates/wabi-server/src/socketio/wiring_handlers.rs:557, :615; core/crates/wabi-server/src/api/server_center.rs:1490, :1495",
+    "scope": "Every socket on the namespace (io.broadcast()). The banned person's own sockets are disconnected first (wiring_handlers.rs:547-552; evict_server_user, shared.rs:276-283).",
+    "detail": "Payload: {targetUserId}. Triggers: admin-ban-user and admin-unban-user over the socket, or a report case action (ServerBan / LiftServerBan) in server_center. The staff reason and the acting account stay in the requester's own ack (:554).",
+    "concern": "A person's ban reaches guests, bots (if they hold a socket) and any signed-in stranger. The comment at :555 says \"Every socket (guests included)\" on purpose."
+   },
+   {
+    "name": "toggle-reception-success",
+    "where": "core/crates/wabi-server/src/socketio/wiring_handlers.rs:628",
+    "scope": "Every socket on the namespace (io.emit).",
+    "detail": "Payload: {enabled}, echoed from the request. Trigger: the owner sends toggle-reception. The handler saves nothing; it only echoes the flag to everyone.",
+    "concern": "No private data. Any client can see that the owner flipped Reception, and the flag is not actually saved."
+   },
+   {
+    "name": "channels-reordered",
+    "where": "core/crates/wabi-server/src/socketio/channel_ops.rs:316-317",
+    "scope": "The requester (:316), then socket.broadcast() to every other socket, guests and non-joined included. No per-channel viewer filter.",
+    "detail": "Payload: {channels:[{id, position, parentId}]} for each channel in the request batch (:304-314). Trigger: a staff member reorders or moves shared channels.",
+    "concern": "Ids and parent ids of role-locked or staff-only rooms in the batch reach people who may not see those rooms (question 41, staff-only hidden). Ids only, not names. channel-updated, by contrast, uses the viewer filter."
+   },
+   {
+    "name": "user-badges-updated",
+    "where": "core/crates/wabi-server/src/socketio/badges_ops.rs:139, :203",
+    "scope": "Every socket on the namespace (io.emit).",
+    "detail": "Payload: {userId:\"user-N\", dbUserId, badges}. Trigger: staff assign or remove a badge.",
+    "concern": "Badge display data. Allowed under the owner's rules."
+   },
+   {
+    "name": "privacy-policy-updated",
+    "where": "core/crates/wabi-server/src/api/server_center.rs:474",
+    "scope": "Every socket on the namespace (io.broadcast()).",
+    "detail": "Payload: {privateContentAutomation, analyticsMode, externalProcessing}. Trigger: an admin saves the privacy policy.",
+    "concern": ""
+   },
+   {
+    "name": "community-rules-updated",
+    "where": "core/crates/wabi-server/src/api/server_center.rs:567",
+    "scope": "Every socket on the namespace (io.broadcast()).",
+    "detail": "Payload: {revision}. Trigger: an admin saves the community rules.",
+    "concern": ""
+   },
+   {
+    "name": "staff-peer-actions-updated",
+    "where": "core/crates/wabi-server/src/api/admin.rs:1335",
+    "scope": "Every socket on the namespace (io.broadcast()).",
+    "detail": "Payload: {} (deliberately empty; the GET stays admin-only). Trigger: the owner saves the staff_peer_actions switch.",
+    "concern": "Only says that a staff setting changed. Guests and members learn the timing but not the value."
+   },
+   {
+    "name": "user-joined",
+    "where": "core/crates/wabi-server/src/socketio/presence.rs:186, :560",
+    "scope": ":186 is socket.broadcast() to every other socket when a socket sends join; :560 is io.except(\"user-N\") to everyone but the account's own room, when the account leaves Invisible. Non-joined sockets receive both.",
+    "detail": "Payload: connected_user_to_view (shared.rs:2242+): id, username, color, status, profilePicture, banner/overlay, bio, statusMessage, roles, highestRole, badges, usernameFont, isRegistered, isBot. No email or token. Skipped while the account is Invisible.",
+    "concern": "Member-list data. Allowed for members; guests and non-joined sockets receive it too."
+   },
+   {
+    "name": "user-updated",
+    "where": "core/crates/wabi-server/src/socketio/presence.rs:477, :479",
+    "scope": ":477 goes to room user-N (the account's own joined sockets); :479 is socket.broadcast() to every other socket, skipped if the account is Invisible.",
+    "detail": "Payload: build_user_view (presence.rs:303-345), the same profile fields as user-joined, with the status masked. Trigger: update-profile or \"n\".",
+    "concern": "Profile data only. Allowed for members."
+   },
+   {
+    "name": "presence-changed",
+    "where": "core/crates/wabi-server/src/socketio/presence.rs:563, :568",
+    "scope": ":563 is io.except(own room), i.e. everyone else; :568 goes to the account's own room.",
+    "detail": "Payload: {id, username, status, dbUserId, statusMessage:null when invisible}. Trigger: set-presence between visible states.",
+    "concern": "Not in the test capture, but it is namespace-wide."
+   },
+   {
+    "name": "user-left",
+    "where": "core/crates/wabi-server/src/socketio/presence.rs:546-552 (set-presence to Invisible, io.except), :624-630 (last socket disconnect, io.emit)",
+    "scope": "Every socket on the namespace (except the account's own room at :546).",
+    "detail": "Payload: {id, dbUserId, username}. Triggers: the account's last socket disconnects, or the account goes Invisible.",
+    "concern": "Not in the test capture. It also fires when a banned person's sockets are disconnected, so everyone learns that person went offline at ban time."
+   },
+   {
+    "name": "user-deleted",
+    "where": "core/crates/wabi-server/src/socketio/presence.rs:657-661",
+    "scope": "Every socket on the namespace (io.emit).",
+    "detail": "Payload: {dbUserId}. Trigger: a guest account is reaped when its last socket disconnects.",
+    "concern": "Not in the test capture. Guest id only."
+   },
+   {
+    "name": "channel-updated (community channels)",
+    "where": "core/crates/wabi-server/src/socketio/wiring_handlers.rs:864; core/crates/wabi-server/src/api/channels.rs:270; core/crates/wabi-server/src/api/voice_policy.rs:355",
+    "scope": "emit_to_channel_viewers (shared.rs:241-273): every socket with an identity whose account passes channel_role_allows and is not channel-banned (shared.rs:212-220). This does not depend on join.",
+    "detail": "Payloads: {channelId,id,name?,description?,forceSpoiler?,autoDeleteAfter?} for admin channel settings; {channelId,autoDeleteAfter} for retention; {channelId, voiceSettings}. Triggers: update-channel-settings (admin), REST retention change, REST voice-policy change.",
+    "concern": "Correct today: conversations are routed elsewhere (channels.rs:255-267) or refused (wiring_handlers.rs:727-729). Latent risk: channel_role_allows checks no DM or group membership (channel_access.rs:88-169; own_channel_role_allows returns true when no min role is set and community_allowed holds). A future caller passing a conversation id would leak it to every socket."
+   },
+   {
+    "name": "channel-updated (private conversation retention)",
+    "where": "core/crates/wabi-server/src/api/channels.rs:258-264",
+    "scope": "Rooms user-{member} for each current DM or group member. The code skips the emit when the list is empty.",
+    "detail": "Payload: {channelId, autoDeleteAfter}. Trigger: a participant changes a DM or group retention over REST.",
+    "concern": ""
+   },
+   {
+    "name": "voice roster events: voice-channel-state, voice-channel-joined, voice-channel-user-joined, voice-channel-left, voice-channel-user-left, voice-transmit-mode-updated",
+    "where": "core/crates/wabi-server/src/socketio/voice_channels.rs:159, :164, :308, :360, :409, :414, :501, :504, :586, :690, :694, :708; core/crates/wabi-server/src/socketio/presence.rs:700, :704; core/crates/wabi-server/src/socketio/shared.rs:188; core/crates/wabi-server/src/socketio/voice_moderation.rs:16; core/crates/wabi-server/src/socketio/breakout_ops.rs:136, :469, :679, :741",
+    "scope": "emit_voice_roster, which is emit_to_channel_viewers (shared.rs:225-234): every socket whose account may see the Voice room. Joined or not, guests included if the room is open.",
+    "detail": "Payloads: {channelId, members:[voice_participant_to_view]} with userId, socketId, username, isMuted, isDeafened, transmitMode, isListeningOnly, profilePicture (shared.rs:2326-2336); join and leave variants carry {channelId,userId,socketId,username?}. Triggers: voice join, leave, subscribe, kick, transmit-mode change, disconnect, breakout moves, eviction on a ban or role change. Voice join requires ChannelKind::Voice (call_security.rs:405-413; voice_channels.rs:19-23), so group and DM calls never enter this roster.",
+    "concern": "isMuted folds in server mutes, and isListeningOnly or transmitMode=\"listening\" is also set by a channel timeout (voice_channels.rs:33-34, :78-79). Anyone who can list the room, guests included, can infer a person's mute or timeout, though a room's listen-only mode looks the same. Socket ids of every participant are exposed."
+   },
+   {
+    "name": "voice-user-muted / voice-user-unmuted / voice-user-deafened / voice-user-undeafened",
+    "where": "core/crates/wabi-server/src/socketio/voice_moderation.rs:139, :232, :307, :411",
+    "scope": "emit_voice_roster: everyone who may see the Voice room, whether or not they are in it, guests and non-joined sockets included.",
+    "detail": "Payload: {channelId, userId:\"user-N\", dbUserId}. Trigger: a moderator server-mutes or deafens a person, or lifts it.",
+    "concern": "A moderation action on a named person (server mute or deafen) is announced to guests and to people outside the voice room."
+   },
+   {
+    "name": "breakout-rooms-created / breakout-rooms-closed",
+    "where": "core/crates/wabi-server/src/socketio/breakout_ops.rs:444, :593",
+    "scope": "emit_voice_roster on the parent Voice channel, excluding the requester's socket (the requester gets it directly at :443).",
+    "detail": "Payload: {parentChannelId, rooms:[breakout_room_view]} (created) or the matching close payload. Trigger: a moderator creates or closes breakouts.",
+    "concern": "Breakout names go to all parent-room viewers. Same audience rule as the parent."
+   },
+   {
+    "name": "voice-self-kicked",
+    "where": "core/crates/wabi-server/src/socketio/voice_channels.rs:675-684 (also breakout_ops.rs:570)",
+    "scope": "The kicked person's socket(s) only (device.emit).",
+    "detail": "Payload: {channelId, userId}. Trigger: voice-channel-kick.",
+    "concern": ""
+   },
+   {
+    "name": "channel-access-revoked / auth-revoked / ban",
+    "where": "core/crates/wabi-server/src/socketio/shared.rs:60, :102, :152, :279, :302, :1228-1249",
+    "scope": "The affected person's own sockets only (device.emit or socket.emit), followed by disconnect for auth-revoked and ban.",
+    "detail": "Payloads: {channelId} or {reason}. Triggers: channel ban or role change (evict_channel_user / evict_channel_disallowed), server ban, revoked credential sweep (disconnect_revoked_sockets, called from auth_credentials.rs:232, :304, :464; state.rs:1056; recovery_codes.rs:298).",
+    "concern": "This is how a person is walled out: after these, no further broadcasts reach the disconnected sockets."
+   },
+   {
+    "name": "message (community and group channels)",
+    "where": "core/crates/wabi-server/src/socketio/messages.rs:380; core/crates/wabi-server/src/api/bots.rs:480",
+    "scope": "Socket room named <channel_id>. Joined via join-channel after an access check (presence.rs:793-814), or, for conversations, automatically on join from discoverable_channels (presence.rs:105-111).",
+    "detail": "Payload: {channelId, message: message_view}. Triggers: socket \"message\", or a bot posting over REST.",
+    "concern": ""
+   },
+   {
+    "name": "message (DM)",
+    "where": "core/crates/wabi-server/src/socketio/messages.rs:333-359",
+    "scope": "Rooms user-{member} for each DM member who is not channel-banned.",
+    "detail": "Payload: {channelId, message}. Trigger: socket \"message\" in a dm channel.",
+    "concern": "If the filtered member list is empty, rooms is empty and socketioxide sends to every socket on the namespace (socketioxide-core-0.16.1 adapter.rs:584-589; SocketIo ops carry the Broadcast flag, io.rs:564-568). That would expose the private chat id and the message to everyone. It needs every DM member to be channel-banned while the sender passed require_socket_channel (:213). I did not show this can happen; the code has no guard."
+   },
+   {
+    "name": "dm-deleted",
+    "where": "core/crates/wabi-server/src/socketio/dm_moderation.rs:200-202",
+    "scope": "The requester's socket, then rooms user-{member} for members read before the delete.",
+    "detail": "Payload: {channelId}. Trigger: delete-dm.",
+    "concern": "Same empty-list hazard as the DM message: an empty member list would broadcast the DM id to every socket. Probably unreachable, because the caller passed require_participation at :183."
+   },
+   {
+    "name": "dm-created / dm-channel-added",
+    "where": "core/crates/wabi-server/src/socketio/dm_moderation.rs:137, :141-143, :154-156",
+    "scope": "The requester's socket, the requester's user-N room and the target's stable room only.",
+    "detail": "Payload: {channelId, channel, otherUser:{id,username,color,status}}. Trigger: create or open a DM.",
+    "concern": ""
+   },
+   {
+    "name": "group-membership-updated / group-channel-added / group-removed",
+    "where": "core/crates/wabi-server/src/socketio/group_membership.rs:99-109, :280-283, :373-375, :526-529",
+    "scope": "group_emit_accounts: sockets whose identity is a current group member, or the added account. group-removed goes to the removed account's sockets only.",
+    "detail": "Payloads: {channelId, channel:group_snapshot} or {channelId, membershipRevision, reason}. Triggers: group add, kick or leave, account deletion (delete_user_announcing_groups :389-423).",
+    "concern": ""
+   },
+   {
+    "name": "group call events: group-call-participant-joined, group-call-participant-left, call-incoming (group), call-cancelled, group-call-invite-cleared",
+    "where": "core/crates/wabi-server/src/socketio/direct_calls.rs:273, :288, :436, :534, :604; core/crates/wabi-server/src/socketio/group_calls.rs:58, :75, :134, :155; core/crates/wabi-server/src/socketio/group_membership.rs:467-480; core/crates/wabi-server/src/socketio/presence.rs:741-750",
+    "scope": "Stable rooms user-N of the session's connected or invited participants, who are chosen from channel_members (direct_calls.rs:222-231). Lists are checked for empty before emitting (group_membership.rs:466, :475).",
+    "detail": "Payloads carry channelId, userId/stableUserId, username, socketIds and, for call-incoming, channelName. Triggers: starting or joining a group call, leaving, disconnecting, removal from the group.",
+    "concern": "Only members hear about a private group call. Matches \"hide private calls\"."
+   },
+   {
+    "name": "direct call events: call-incoming, call-accepted, call-rejected, call-cancelled, call-ended, call-route-change",
+    "where": "core/crates/wabi-server/src/socketio/direct_calls.rs:78, :362, :484, :557, :626, :679; core/crates/wabi-server/src/socketio/presence.rs:760",
+    "scope": "The single peer's stable room. call-route-change requires an existing dm link (:75).",
+    "detail": "Payloads: {userId, username, isVideoCall, routes?} (routes are limited to \"p2p\" and \"wabidb\" by direct_call_route, :23-29), and {userId} for end and cancel.",
+    "concern": ""
+   },
+   {
+    "name": "P2P/WebRTC signalling: call-offer, call-answer-sdp, call-ice-candidate, webrtc-offer, webrtc-answer, webrtc-ice-candidate, p2p-offer, p2p-answer, p2p-ice-candidate",
+    "where": "core/crates/wabi-server/src/socketio/media_reactions_signaling.rs:531, :878, :914, :949, :998, :1032, :1063; core/crates/wabi-server/src/socketio/wiring.rs:425, :449",
+    "scope": "One target room (a stable id or socket id), only after scoped_call_p2p_consent or signaling consent passes (e.g. wiring.rs:421, :445).",
+    "detail": "Payloads: SDP offers and answers, ICE candidates, senderId, channelId.",
+    "concern": "ICE candidates and SDP carry the sender's network addresses, home network included, to the consenting call peer. This is by design and does not reach third parties."
+   },
+   {
+    "name": "screen-share-started / screen-share-stopped",
+    "where": "core/crates/wabi-server/src/socketio/media_reactions_signaling.rs:567-581, :589-600",
+    "scope": "Stable rooms of accounts that share a call relationship with the sender and pass consent, plus the sender's own room, so the list is never empty.",
+    "detail": "Payload: {senderId, userId, username?, channelId, requestId}. The sender also gets screen-share-targets (:564).",
+    "concern": ""
+   },
+   {
+    "name": "call-recording-presence-changed",
+    "where": "core/crates/wabi-server/src/socketio/media_reactions_signaling.rs:799-818",
+    "scope": "The consent-scoped audience (or remaining roster or group participants on disconnect, :821-845), plus the recorder's own room, so the list is never empty.",
+    "detail": "Payload: {active, scope, channelIds, recorder:{userId, username}}. Triggers: call-recording-set-active, recorder disconnect or eviction (shared.rs:193-204).",
+    "concern": ""
+   },
+   {
+    "name": "wabidb-media",
+    "where": "core/crates/wabi-server/src/socketio/media_reactions_signaling.rs:254, :260-263",
+    "scope": "Room wabidb-call-channel:<id> except the sender, or a filtered recipient list built from io.within(room) (:237-254).",
+    "detail": "Payload: relayed media envelope. Trigger: wabidb-media from an admitted call member.",
+    "concern": ""
+   },
+   {
+    "name": "emoji-reaction-added / emoji-reaction-removed",
+    "where": "core/crates/wabi-server/src/socketio/media_reactions_signaling.rs:359-372, :407-419",
+    "scope": "Socket room <channel_id>.",
+    "detail": "Payload: the reaction details (channelId, messageId, emoji, user).",
+    "concern": ""
+   },
+   {
+    "name": "message-deleted / channel-messages-cleared / typing / thread-created / message-edited / message-pinned / e2ee-room-updated / conversation-note-updated / steam_join",
+    "where": "core/crates/wabi-server/src/socketio/messages.rs:571, :605, :613; core/crates/wabi-server/src/startup.rs:623-626, :737; core/crates/wabi-server/src/socketio/channel_ops.rs:49; core/crates/wabi-server/src/socketio/group_members_messages.rs:203-205, :291-292; core/crates/wabi-server/src/api/e2ee.rs:556-558, :643; core/crates/wabi-server/src/api/conversation_notes.rs:144; core/crates/wabi-server/src/api/messages.rs:46",
+    "scope": "Socket room <channel_id> (typing excludes the sender via socket.broadcast().to).",
+    "detail": "Payloads: {channelId, messageId}; {channelId}; {channelId, usernames}; {channelId, threadId, name}; {channelId, messageId, newText, encrypted}; pinned info; {channelId, albumsAgreed}; {channelId, noteId, change}; {appid, messageId, channelId, username, userId}. Triggers: delete or clear, the live-retention reaper (startup), typing, forum thread, edit, pin, e2ee album agreement, shared-note change, Steam join link in a message.",
+    "concern": "Only sockets admitted to that room receive these. Room membership is removed on channel ban or eviction (shared.rs:93-103) and on group removal (group_membership.rs:518-526)."
+   },
+   {
+    "name": "channel-pinned / channel-unpinned / friends-updated / reaction-role-changed",
+    "where": "core/crates/wabi-server/src/socketio/channel_ops.rs:82, :105; core/crates/wabi-server/src/api/friends.rs:159-162; core/crates/wabi-server/src/api/server_center.rs:964, :991, :993",
+    "scope": "The person's own room user-N only.",
+    "detail": "Payloads: {channelId}; {userId}; {roleId, roleName, granted} or {error}.",
+    "concern": ""
+   },
+   {
+    "name": "game:state",
+    "where": "core/crates/wabi-server/src/socketio/game_ops.rs:286-291",
+    "scope": "Room game:<channelId>, joined after require_socket_channel (:306-307).",
+    "detail": "Payload: session_json(sess). Trigger: game state changes.",
+    "concern": ""
+   },
+   {
+    "name": "whiteboard:snapshot / whiteboard:patch / whiteboard:cursor",
+    "where": "core/crates/wabi-server/src/socketio/whiteboard_ops.rs:345-348, :443-446, :503-506",
+    "scope": "Room wb:<boardId> except the sender. The room is joined after can_access_board_channel (whiteboard_ops.rs ~:179-185, :229-230).",
+    "detail": "Payloads: board snapshot, patches, cursors. Triggers: whiteboard edits and pointer moves.",
+    "concern": ""
+   },
+   {
+    "name": "lore:file-changed",
+    "where": "core/crates/wabi-server/src/api/lore.rs:268-276 (callers :1616, :2172, :2223, :2419, :2790)",
+    "scope": "Room ch_<hex channel id>. No socket.join for a ch_ room exists anywhere in socketio/ or api/ (grep of .join( calls).",
+    "detail": "Payload: the Lore file change. Trigger: Lore file writes over REST.",
+    "concern": "Not a leak: the push reaches no one, so the live update looks dead."
+   },
+   {
+    "name": "raw /ws call push (authenticated, call_snapshot, subscription_error, CallSignalEmitted, CallSessionChanged, CallParticipantChanged, resync_required)",
+    "where": "core/crates/wabi-server/src/websocket.rs:144, :157, :173, :184, :194, :204, :207-224",
+    "scope": "One WebSocket connection, per subscribed call session. Every push re-runs authenticate and require_session (call_access.rs:77-85, which uses require_access for the channel) before sending. Signals are limited to participants and to signal_visible (:209-210; call_access.rs:103-107).",
+    "detail": "Payloads: the session row, the participant list, signals, membership_revision. Triggers: REST call commits (api/calls.rs:104-125) and group revocation (group_membership.rs:536+).",
+    "concern": "Anyone who can access a community Voice channel gets the session and participant list without participating (:161-165). Group sessions go only to people who pass require_access for GroupDm, which per the code comment (shared.rs:1263-1264) has no staff override."
+   },
+   {
+    "name": "non-event socket writes",
+    "where": "core/crates/wabi-server/src/anchor.rs:572-611; core/crates/wabi-server/src/api/service_access.rs:502; core/crates/wabi-server/src/socket.rs:24-39",
+    "scope": "Anchor: a byte-for-byte relay between one client and the Authority. service_access: raw TCP bytes for one tunnel. socket.rs: placeholder, returns 501.",
+    "detail": "None of these produce server-originated application events.",
+    "concern": ""
+   }
+  ],
+  "could_not_determine": [
+   "Whether turning guest access off disconnects guest sockets that are already connected. The socket handshake (shared.rs:340-354) does not check the allowGuest policy; that policy is checked only where tokens are issued.",
+   "Whether a bot can hold a Socket.IO connection at all. The handshake takes a JWT (validate_token_sync); bot credentials are opaque Bot tokens (auth_extractor.rs:273+). If a bot can connect, every namespace-wide event above reaches it.",
+   "Whether ordinary sign-out (logout) triggers disconnect_revoked_sockets. Revocation paths in auth_credentials.rs:232/304/464 and state.rs:1056 do call it, but I did not trace the logout route itself. Tests at shared.rs:1480-1517 show sockets with expired credentials keep their connection (continuity).",
+   "Whether channel ids are opaque or derived from names: I could not find the id generation inside create_channel_with_parent. This decides how much channels-reordered and channel-access-policy-updated {channelId} reveal about rooms people cannot see.",
+   "Whether every DM member can be channel-banned at once while a message is still being sent, which would make the empty-room fallback at messages.rs:358-359 reachable.",
+   "The exact recipients and payload of group-created (group_membership.rs:221 to the requester; I did not confirm how other members are told).",
+   "The frontend's need for any of these events, and whether the 15-event test capture was taken on this branch's current code."
+  ]
+ },
+ "wf_febbce85-6a6/bc-map:principals": {
+  "summary": "I read the code only. Nothing was edited and nothing was run. There are four live-connection surfaces: Socket.IO \"/\" (core/crates/wabi-server/src/socketio/wiring.rs:40-927), the raw call-state WebSocket at /ws (websocket.rs), the service-access TCP bridge (api/service_access.rs:413-520), and the Anchor WebSocket pass-through (anchor.rs:497-545).\n\nThe two raw WebSockets re-authenticate on every tick or event, using authenticate_access_token plus the account/role check. Expiry, bans, revocation and the active-account flag all close them within about a second.\n\nSocket.IO is different. The token is checked once at the handshake (shared.rs:326-354). After that the only things that close the socket are explicit disconnect sweeps or the client's next event. Expiry is deliberately ignored once connected (shared.rs:1293-1298).\n\nAt connect, before \"join\", a socket is put in exactly one room: its own socket id (wiring.rs:57-59). Even so it receives every namespace-wide broadcast. There are 24 io.emit / io.broadcast() / socket.broadcast() call sites (for example wiring_handlers.rs:87, 338, 447, 557, 615, 628; channel_ops.rs:317; presence.rs:186, 479; server_center.rs:474, 567, 674, 793, 942, 1080, 1490, 1495; emoji.rs:188; admin.rs:1335; badges_ops.rs:139, 203). It also receives every emit_to_channel_viewers / emit_voice_roster send (shared.rs:240-271), because those loop over io.sockets() and filter only on SioIdentity plus role/channel-ban visibility. That explains the test capture.\n\n\"join\" (presence.rs:39, 107-111) adds the room \"user-<id>\" and every DM and group the account belongs to. \"join-channel\" (presence.rs:814) adds a channel room after can_access_channel. Other events add wb:<board>, game:<ch>, wabidb-call-<session> and dm-<pair>, each after an access check.\n\nWhere people are cut off:\n- Server ban: the socket ban path and the report-case ban both disconnect every device of that account.\n- Signed out everywhere, admin password reset, refresh-token reuse, owner transfer, revoke-all: all go through update_revocations or the credential paths, which call disconnect_revoked_sockets.\n- Role change and channel ban: these remove the account from that channel's rooms (evict_channel_user / evict_channel_disallowed).\n- Group removal: this removes the account from the group's rooms.\n\nGaps:\n- Closing guest access, invite-only/closed mode and raid mode disconnect nobody and do not block guest token refresh. This conflicts with owner answer 2.\n- A single /logout revokes only the presented access token. It does not revoke the refresh token, and it reaches the socket only if the socket was opened with that same token.\n- Deactivating an account and expiring a token close nothing until the client sends its next event.\n- No \"remove person from server\" action exists apart from ban.\n- Guests cannot be banned through the socket ban path.",
+  "items": [
+   {
+    "name": "Socket.IO handshake admission (all principals)",
+    "where": "core/crates/wabi-server/src/socketio/shared.rs:326-354",
+    "scope": "Any client presenting auth.token in the Socket.IO handshake",
+    "detail": "authorize_socket_connect -> authorize_socket_identity checks five things: a JWT signed with jwt_secret that has not expired (validate_token_sync, shared.rs:384-431, leeway 60 s); token_type \"\" or \"access\" and not step-up (shared.rs:416-418); the revocation store (socket_token_revoked_by, :340); ensure_active_principal, meaning a user row with is_active (auth_extractor.rs:246-257); and the account not being server-banned (:344-347). It then stores SioIdentity {user_id, username, is_guest from the claim} and AuthToken. It reads no guest/admission policy, no raid mode and no role. recheck_admitted_socket (shared.rs:1190-1193) re-runs the same checks once, right after insertion (wiring.rs:47).",
+    "concern": ""
+   },
+   {
+    "name": "Rooms at connect (before any join)",
+    "where": "core/crates/wabi-server/src/socketio/wiring.rs:55-59",
+    "scope": "Every admitted socket",
+    "detail": "The only room joined at connect is socket.id. Namespace broadcasts reach it without any room: io.emit / io.broadcast().emit / socket.broadcast().emit at the 24 call sites (wiring_handlers.rs:87,213,216,338,447,557,615,628,693; channel_ops.rs:317; badges_ops.rs:139,203; presence.rs:186,479; api/server_center.rs:474,567,674,793,942,1080,1490,1495; api/emoji.rs:188; api/admin.rs:1335). Per-device loops also reach it: emit_to_channel_viewers / emit_voice_roster (shared.rs:225-271) iterate io.sockets(), keep any socket with a SioIdentity, and filter only on channel_role_allows and channel ban.",
+    "concern": "A socket that never sends \"join\" still receives every namespace-wide event listed in the task (user-joined, user-updated, user-banned/unbanned, user-role-updated, channel-access-policy-updated, channels-reordered, emojis-list, role-definitions-updated, lore-roles-updated, user-badges-updated, privacy/community-rules-updated, staff-peer-actions-updated, toggle-reception-success). It also receives voice-roster events for every non-gated voice room. Nothing about \"join\" gates these."
+   },
+   {
+    "name": "Rooms added by join and later events",
+    "where": "core/crates/wabi-server/src/socketio/presence.rs:39,107-111,814; dm_moderation.rs:135; whiteboard_ops.rs:230; game_ops.rs:307,372,395; media_reactions_signaling.rs:58",
+    "scope": "Admitted sockets after they send events",
+    "detail": "on_join adds the room user-<id> (presence.rs:39) and every DM or GroupDm returned by discoverable_channels (presence.rs:107-111). on_join_channel adds channel_id after can_access_channel under the publication gate (presence.rs:764-814). Starting a DM adds dm-<pair> (dm_moderation.rs:135). Whiteboard join adds wb:<board> after can_access_board_channel (whiteboard_ops.rs:178-230). Game join adds game:<ch> after require_socket_channel (game_ops.rs:303-307). Call join adds wabidb-call-<session> after require_access to a Voice or GroupDm channel plus session authorization (media_reactions_signaling.rs:33-58; the legacy copy is at media_reactions_signaling_legacy.rs:56). on_join also broadcasts user-joined to all other sockets (presence.rs:186).",
+    "concern": ""
+   },
+   {
+    "name": "Registered member",
+    "where": "core/crates/wabi-server/src/socketio/shared.rs:332-354",
+    "scope": "Active registered account with a valid 15-minute access JWT (api/auth.rs:818)",
+    "detail": "Can connect. Rooms are as above. The connection outlives token expiry indefinitely (shared.rs:1293-1298; resolve_identity doc at shared.rs:1170-1172). Every event re-checks revocation, the active flag and the ban through resolve_identity_under (shared.rs:1197-1262), which disconnects on failure.",
+    "concern": ""
+   },
+   {
+    "name": "Guest",
+    "where": "core/crates/wabi-server/src/socketio/shared.rs:332-354; api/auth.rs:693-706,818-825",
+    "scope": "Password-less guest account with is_guest claim",
+    "detail": "Can connect under the same rules as a member. The handshake treats is_guest only as a label: there is no admission-policy check. Guest creation is refused when allowGuest=false, mode is invite/closed, or raid mode is on (api/auth.rs:693-706). handle_refresh (api/auth.rs:575-625) checks only the ban and the refresh burn, not allowGuest, mode or raid, and mints a fresh 24 h guest refresh token each time (api/auth.rs:819-825). Guest rows are deleted on disconnect or by the reap pass, but only when no live socket exists (shared.rs:705-745; presence.rs:651).",
+    "concern": "A guest connected before guest access is switched off keeps its socket, and every namespace broadcast, indefinitely. It can also keep refreshing tokens, so it can reconnect. This conflicts with owner answer 1/2 (sign guests out or give a notice with a grace time)."
+   },
+   {
+    "name": "Bot token",
+    "where": "core/crates/wabi-server/src/socketio/shared.rs:384-431; auth_extractor.rs:274-304",
+    "scope": "Bot accounts using their opaque Bot credential",
+    "detail": "Cannot connect to Socket.IO. The opaque bot token is not a JWT, so validate_token_sync returns \"invalid token\". Bots are created fresh with a random password hash and no JWT is minted for them (api/bots.rs:110-121). The /ws and service-access sockets use authenticate_access_token -> ensure_human_principal (auth_extractor.rs:231,261-269), which refuses bots. One caveat: the Socket.IO handshake uses ensure_active_principal, not ensure_human_principal (shared.rs:342). An account-access JWT minted for a user id that later became a bot would therefore still be admitted. I found no production path that does this, but I did not prove that none exists.",
+    "concern": ""
+   },
+   {
+    "name": "Helper / node credential",
+    "where": "core/crates/wabi-server/src/socketio/shared.rs:416-418",
+    "scope": "Helper machines, nodes, scoped-tool or Lore tokens",
+    "detail": "Cannot connect to Socket.IO. Only token_type \"\" or \"access\", non-step-up, JWTs signed with jwt_secret are accepted. A grep of the whole crate for WebSocketUpgrade finds no helper- or node-specific socket. The upgrade routes are anchor.rs, websocket.rs and api/service_access.rs only. Anchor (anchor.rs:497-545) forwards the Authorization, Cookie and Origin headers to the Authority and adds no identity of its own.",
+    "concern": ""
+   },
+   {
+    "name": "Person banned after connecting",
+    "where": "core/crates/wabi-server/src/socketio/wiring_handlers.rs:516-557; api/server_center.rs:1476-1491; socketio/shared.rs:274-281",
+    "scope": "Account server-banned while sockets are open",
+    "detail": "There are two ban paths. Socket admin-ban-user writes a durable UserFloor, then runs disconnect_revoked_sockets (wiring_handlers.rs:541) and an explicit loop that emits auth-revoked and calls disconnect() on every socket of that user (:546-552). If the floor fails to commit, it falls back to evict_server_user (:534). The report-case ServerBan calls revoke_user, then evict_server_user, then broadcasts user-banned (server_center.rs:1484-1491). A disconnect drops all rooms. admin-ban-user refuses targets without a password hash, so guests cannot be banned on that path (wiring_handlers.rs:479-484). The blacklist is not re-checked for idle sockets except by these sweeps.",
+    "concern": "I found no ban path that leaves the socket connected. A guest, however, cannot be banned through admin-ban-user; I did not trace what the report-case ban does with a guest target."
+   },
+   {
+    "name": "Signed out (single logout)",
+    "where": "core/crates/wabi-server/src/api/auth.rs:556-564; state.rs:1064-1071,1030-1058",
+    "scope": "Member who presses sign out on one device",
+    "detail": "handle_logout revokes only the jti of the access token presented in that request. update_revocations then calls disconnect_revoked_sockets (state.rs:1056), which disconnects only sockets whose stored AuthToken is now revoked (shared.rs:286-304). The refresh token is not revoked by logout.",
+    "concern": "A socket opened with an earlier access token (access tokens last 15 minutes, so the client probably refreshes; I could not determine client behaviour) is not revoked by this logout. It stays connected and keeps receiving every room and broadcast. The un-revoked refresh token can still mint new access tokens if the client keeps it."
+   },
+   {
+    "name": "Signed out everywhere / password reset / revoke-all",
+    "where": "core/crates/wabi-server/src/state.rs:1073-1101,1030-1058; auth_credentials.rs:347-470; api/admin.rs:2070,2092",
+    "scope": "Accounts whose sessions are revoked by user floor or global floor",
+    "detail": "revoke_user, revoke_user_other_sessions and revoke_all_tokens go through update_revocations, which commits durably and then calls disconnect_revoked_sockets (state.rs:1056). Admin password reset (replace_password with admin_reset) writes a UserFloor with no exemptions, then calls disconnect_revoked_sockets (auth_credentials.rs:421-465). A self password change exempts only the caller's current jti. Refresh-token reuse sets a floor and disconnects (auth_credentials.rs:264-305). Owner transfer also disconnects (auth_credentials.rs:231-233). The only 'sign out everywhere' I found is the admin endpoint revoke_user (api/admin.rs:2070), which a member may also aim at themselves; I found no self-service member route in api/auth.rs routes (:89-106).",
+    "concern": ""
+   },
+   {
+    "name": "Expired token",
+    "where": "core/crates/wabi-server/src/socketio/shared.rs:1293-1325,1170-1172; websocket.rs:89-97",
+    "scope": "Socket whose access JWT expires while connected",
+    "detail": "New Socket.IO handshakes refuse expired tokens. An established Socket.IO connection is deliberately kept past exp: socket_token_revoked_by disables validate_exp, and events do not re-check expiry. By contrast, /ws closes when the token expires (websocket.rs:92, checked every 1 s at :115), and service_access re-runs authenticate_access_token each tick (service_access.rs:488).",
+    "concern": "A Socket.IO connection has no time limit. Only revocation, ban, inactivity on the next event, or a server-side disconnect sweep ends it."
+   },
+   {
+    "name": "Person removed from server / account deactivated",
+    "where": "core/crates/wabi-server/src/socketio/shared.rs:1240-1244; auth_extractor.rs:246-257",
+    "scope": "Account set inactive or deleted while connected",
+    "detail": "I found no 'remove/kick member from server' action other than ban. The only kick handlers are group-scoped and voice-scoped (wiring.rs:340 kick-group-member). I found no production writer of is_active=false; the only occurrence is a test at auth_credentials.rs:929. Account deletion happens only for guests (group_membership.rs:402 via presence.rs:651 and shared.rs:739). When the active check fails, resolve_identity_under disconnects, but only when the socket sends its next event. The periodic sweep (shared.rs:793-829) does not re-check principals.",
+    "concern": "If an account becomes inactive by any route other than the revocation helpers, an idle socket keeps receiving broadcasts and private-room traffic until it next sends an event."
+   },
+   {
+    "name": "Guest access switched off / invite-only / closed / raid mode",
+    "where": "core/crates/wabi-server/src/api/admin.rs:1414-1440; api/server_center.rs:1146-1163",
+    "scope": "Existing guest (and other) sockets when admission is closed",
+    "detail": "Saving auth_policy only validates and stores the policy (admin.rs:1414-1440). put_raid_mode only persists 'until' (server_center.rs:1146-1163). Neither touches sockets or revocations. The handshake (shared.rs:332-354) and refresh (api/auth.rs:575-625) never read allowGuest, mode or raid mode.",
+    "concern": "Connected guests stay connected with every room and broadcast, can reconnect, and can refresh for as long as their rolling 24 h refresh token lasts. Neither the immediate sign-out nor the noticed grace period from owner answer 2 is implemented."
+   },
+   {
+    "name": "Demoted / loses a role",
+    "where": "core/crates/wabi-server/src/socketio/wiring_handlers.rs:441-447,687-693; api/server_center.rs:930-942,788; socketio/shared.rs:48-148",
+    "scope": "Account whose server role or community role is lowered",
+    "detail": "After assign-role and remove-role, the server calls evict_channel_user for each gated channel the account can no longer open. That leaves channel_id, wabidb-call-channel:<id>, game:<id> and wb boards, removes voice admission and roster slots, and emits channel-access-revoked (shared.rs:48-127). Community-role removal does the same (server_center.rs:935), and policy changes call evict_channel_disallowed (server_center.rs:666,788; channel_ops.rs:299; wiring_handlers.rs:850). No staff-only Socket.IO room exists: every socket.join site is listed in the 'join' item above, so a demotion has no staff room to leave. The socket is not disconnected.",
+    "concern": "Only rooms derived from role-gated channels are revoked. Anything a demoted person received through namespace broadcasts they still receive, as does every socket (for example staff-peer-actions-updated, api/admin.rs:1335)."
+   },
+   {
+    "name": "Removed from a channel / group",
+    "where": "core/crates/wabi-server/src/socketio/group_membership.rs:503-530; socketio/shared.rs:48-127; api/messages.rs:222; socketio/messages.rs:58",
+    "scope": "Account removed from a GroupDm or channel-banned",
+    "detail": "Group removal makes every device of the account leave {id, wb:{id}, wb:channel:{id}, wabidb-call-channel:{id}, game:{id}}, evicts whiteboards, emits group-removed, announces departure from the group call and pushes CallAccessRevoked to /ws (group_membership.rs:503-545). A channel ban (moderation or automatic filter) calls evict_channel_user, including child breakouts (shared.rs:48-80). Removing a non-group private-channel member: the only remove_channel_member caller is for bots (api/bots.rs:291), and bots hold no socket.",
+    "concern": "The per-session call room wabidb-call-<session> (media_reactions_signaling.rs:57) is not in the list of rooms that group removal or channel ban leave. I did not verify whether that room's later traffic is re-filtered by participant membership."
+   },
+   {
+    "name": "Raw call-state WebSocket /ws",
+    "where": "core/crates/wabi-server/src/websocket.rs:63-200; app_router.rs:1035",
+    "scope": "Account access JWT holders (humans only)",
+    "detail": "Must authenticate within 5 s (websocket.rs:115-117). Every 1 s tick and every push re-runs authenticate_access_token (revocation, human principal, ban) plus exp with no leeway and require_principal; on failure it sends authentication_error and closes with 4401 (websocket.rs:89-97,118,190). Subscriptions are per call session via require_session. CallAccessRevoked removes the subscription. Pushes re-run require_session under the membership gate.",
+    "concern": ""
+   },
+   {
+    "name": "Service-access TCP bridge WebSocket",
+    "where": "core/crates/wabi-server/src/api/service_access.rs:413-520",
+    "scope": "Members granted a registered service by role",
+    "detail": "The upgrade requires AuthUser plus allowed(): an exposed service and a builtin role or role membership granting it (service_access.rs:150-169). Each socket event and each 1 s tick re-runs authenticate_access_token and allowed() under the membership gate, and closes on failure or after 300 s idle (service_access.rs:483-494).",
+    "concern": ""
+   }
+  ],
+  "could_not_determine": [
+   "Whether the frontend opens its Socket.IO connection with the same access token it later sends to /api/auth/logout. If it reconnects after each 15-minute refresh, a single logout may revoke the socket's token; if not, the socket survives logout.",
+   "Whether any production path mints an account-access JWT for a user id that is later registered as a bot. The Socket.IO handshake would admit such a token because it uses ensure_active_principal, not ensure_human_principal (shared.rs:342).",
+   "What the report-case ServerBan (api/server_center.rs:1476) does when the target is a guest. The socket admin-ban path refuses guests outright.",
+   "Whether traffic sent later to the per-session room wabidb-call-<session> is re-filtered by current membership after a group removal or channel ban; that room is not in the eviction lists.",
+   "Whether anything outside the files read here sets is_active=false on a live account (only a test write was found)."
+  ]
+ },
+ "wf_febbce85-6a6/bc-map:rooms": {
+  "summary": "Read-only audit of how Socket.IO room membership changes over time in core/crates/wabi-server/src (the code included through socketio_impl.rs:3-23; socketio/media_reactions_signaling_legacy.rs is not included and is ignored here). The code uses seven room patterns: `<socket.id>`, `user-<id>`, the bare channel id (`ch_*`, `dm-*`, `group-*`), `wabidb-call-channel:<id>`, `wabidb-call-dm:<a>:<b>`, `wb:<boardId>` and `game:<channelId>`. Lore emits to `ch_<hex>`, which is the same as the channel room. There is NO staff room, NO voice-roster room and NO presence room. Voice rosters, presence and staff signals go either to the whole namespace or through per-socket loops. No handler lets a client join a room by name without a check. Every client-driven join (join-channel, whiteboard:join, game:join/create/claim, join-wabidb-call) runs require_access or a roster check. The one weak spot is the DM media room: the only test is that the caller's user id appears in the session key the client sends. Removal works for the main revocation events. A channel ban, a lost role, a channel made staff-only or role-gated, and a voice parent moved all go through evict_channel_user / evict_channel_disallowed (shared.rs:49-157), which takes the socket out of the channel, media, game and whiteboard rooms. Group kick, leave and account deletion go through revoke_group_devices (group_membership.rs:484-567). A server ban disconnects every socket of the account (wiring_handlers.rs:541-552). Stale cases I found: (1) switching guest access off disconnects no one: guest sockets keep their rooms and every namespace broadcast. (2) Logout revokes only the one access token presented to /logout. A socket whose handshake used a different access token is not disconnected (plausible, because socket token expiry is ignored, but I did not check client behaviour). (3) A deleted channel or DM is never left as a room (harmless, because the channel is gone). (4) After a DM call ends, the other person's socket stays in the DM media room and DM media is relayed without any recheck. Only the two people in the call are involved, so this is not a third-party leak. (5) Demoting an admin re-checks only role-gated channels. Ungated ordinary channels the admin reached through the staff bypass stay joined, but any member can join those through REST anyway. (6) A timed-out member keeps every read room, by design. (7) Removing a bot's channel access does not evict its sockets. Whether a bot can hold a socket at all is undetermined. Private DMs and groups: their messages go to `user-<id>` rooms, filtered by current membership and channel bans (messages.rs:333-361). All other conversation events go to the channel room, which kick/leave clears, so I found no stale path that shows a private DM or group to someone outside it. \"Removed from a private channel\" does not exist as a case: ordinary channels have no private flag (channel_access.rs:215-216), and the only removal of an ordinary-channel member is the bot-access path (api/bots.rs:291).",
+  "items": [
+   {
+    "name": "Room: <socket.id> (per-connection)",
+    "where": "core/crates/wabi-server/src/socketio/wiring.rs:57-59",
+    "scope": "Every socket whose handshake JWT validated (SioIdentity present); guests included",
+    "detail": "Joined in the namespace middleware when SioIdentity exists. Handshake checks: validate_token_sync accepts only an access token with sub>0 (shared.rs:378-427), and the socket must not be revoked (shared.rs:340-353). recheck_admitted_socket runs once after insertion (wiring.rs:48, shared.rs:1190-1193). No code ever leaves this room; it ends with the socket. Used as the target of peer signaling and call control (io.to(target) in wiring.rs:425,449; direct_calls.rs; media_reactions_signaling.rs .to(target_id)), each behind scoped_call_p2p_consent or a similar gate. I did not read every one of those gates in full. No stale case beyond the socket's own life.",
+    "concern": ""
+   },
+   {
+    "name": "Room: user-<id> (per-account)",
+    "where": "core/crates/wabi-server/src/socketio/presence.rs:32-39",
+    "scope": "Every socket of the account that has sent \"join\"; guests have positive user ids too",
+    "detail": "Joined only in on_join, after resolve_identity. resolve_identity checks token revocation, an active principal and the server-ban list (shared.rs:1197-1262). It does NOT check guest-access policy or bot status. No code leaves this room. The emits that use it pick recipients from current state: DM/group \"message\" goes to members minus channel-banned (messages.rs:333-361); dm-channel-added (dm_moderation.rs:141-157); dm-deleted (dm_moderation.rs:201-202); channel-updated for conversation retention goes to members only (api/channels.rs:258-264); channel-pinned/unpinned (channel_ops.rs:82,105); user-updated / presence-changed to self (presence.rs:477,568); reaction-role-changed (api/server_center.rs:964,989-993); friends (api/friends.rs:161); call-incoming/accepted/ended and group-call events addressed by stable id (direct_calls.rs, group_calls.rs). Group fan-out does not use this room: group_emit_accounts loops over all sockets by SioIdentity (group_membership.rs:97-109). Because recipient lists are worked out per event, a stale membership here does not by itself carry another room's content.",
+    "concern": "Guest access switched off: the room and the socket stay. The auth_policy save (api/admin.rs:1414-1441) only persists the setting, and handle_guest only refuses NEW guests (api/auth.rs:698-707). I found no code that disconnects existing guest sockets, and nothing in the per-event identity check reads allowGuest."
+   },
+   {
+    "name": "Room: <channel_id> (ordinary ch_*, DM dm-*, group group-*)",
+    "where": "core/crates/wabi-server/src/socketio/presence.rs:814 ; presence.rs:108-112 ; dm_moderation.rs:135",
+    "scope": "Sockets that passed require_access for that channel",
+    "detail": "Three ways in. (a) join-channel (presence.rs:765-814): resolve_identity, then publication_gate, then can_access_dm or can_access_channel, both of which are require_access (shared.rs:1266-1274; channel_access.rs:173-207). require_access checks: the channel exists; no channel ban; channel_role_allows for non-conversations; and membership, or admin for non-conversations only. The extra min_role check at presence.rs:795-812 is described as inert. (b) The \"join\" event auto-joins only DM and group rooms taken from discoverable_channels, which is filtered by membership and bans (channel_access.rs:217-249). (c) create-dm joins the initiator after checking that the pair is valid and membership exists (dm_moderation.rs:59-82,135). Ways out: evict_channel_user_rooms (shared.rs:86-131: channel ban, role loss, safety-rule ban at messages.rs:58, report ban at api/server_center.rs:1499, community-role loss at api/server_center.rs:930-937, role removal at wiring_handlers.rs:442-446 and 688-692); evict_channel_disallowed (shared.rs:135-157: staff-only or min-role change at api/server_center.rs:646-666, community-role room changes at api/server_center.rs:786-788, a Voice room re-parented through wiring_handlers.rs:848-851 or channel_ops.rs:297-301, inherited voice policy at api/server_center.rs:322-339); and revoke_group_devices for group kick, leave and account deletion (group_membership.rs:513-523). Events sent to this room with NO per-recipient recheck: message for non-DM channels (messages.rs:380; api/bots.rs:480), message-deleted (messages.rs:571), channel-messages-cleared (messages.rs:605), typing (messages.rs:613), thread-created (channel_ops.rs:49), group edit/pin events (group_members_messages.rs:203,291), conversation-note-updated (api/conversation_notes.rs:144), e2ee-room-updated (api/e2ee.rs:557,643), steam_join (api/messages.rs:46), lore:file-changed (api/lore.rs:268-272, room ch_<hex>), and reactions (media_reactions_signaling.rs:360,408).",
+    "concern": "Stale cases where the socket stays in this room: (1) Guest access switched off: no eviction (see user-<id>). Guests can be members of ungated ordinary channels because REST join_channel has no guest check (api/channels.rs:551-601). They go on receiving message bodies, typing usernames, deletes and thread-created for those channels. (2) Admin demoted: only gated_channel_ids are re-checked (wiring_handlers.rs:442-446, 688-692). An ordinary ungated channel the ex-admin joined through the admin bypass (channel_access.rs:201-202) without being a member stays joined, though any member could join it through REST anyway. (3) Channel deleted (api/channels.rs:532-540) or DM deleted (dm_moderation.rs:190-202): no leave(); the channel is gone, so nothing further is sent, and a re-created DM has the same deterministic id and the same two members. (4) Timed out: require_access deliberately keeps read access (channel_access.rs:278-280), so every event above is still delivered. (5) Bot channel access revoked (api/bots.rs:290-291): no eviction call; whether a bot can hold a Socket.IO connection is undetermined. Side note: channel-deleted is broadcast namespace-wide with the ids of every deleted channel, staff-only and role-gated ones included (api/channels.rs:532-539)."
+   },
+   {
+    "name": "Room: wabidb-call-channel:<channel_id> (voice / group-call media relay)",
+    "where": "core/crates/wabi-server/src/socketio/media_reactions_signaling.rs:33-58",
+    "scope": "Sockets holding a voice roster slot or group-call participation for that channel",
+    "detail": "Joined in join-wabidb-call. Checks: resolve_identity; require_access, with kind Voice or GroupDm; deafen state false; mute state readable; then authorize_wabidb_session_join, which requires the session key to equal channel:<id> and the socket to be in the voice roster or the group call's connected participants (call_security.rs:471-524). Ways out: leave_wabidb_channel_room_if_unrostered (media_reactions_signaling.rs:102-124, called from voice_channels.rs:367,422; direct_calls.rs:614; group_calls.rs:91); voice kick (voice_channels.rs:654-658); breakout moves (breakout_ops.rs:267,568); evict_channel_user_rooms and evict_channel_disallowed (shared.rs:96,145); group revoke (group_membership.rs:518). Delivery of wabidb-media rechecks every receiver against require_access, deafen, mute readability and the roster (media_reactions_signaling.rs:235-255), so a socket left in this room by mistake does not receive channel media.",
+    "concern": ""
+   },
+   {
+    "name": "Room: wabidb-call-dm:<user-a>:<user-b> (direct-call media relay)",
+    "where": "core/crates/wabi-server/src/socketio/media_reactions_signaling.rs:41,57-58 ; call_security.rs:486-497",
+    "scope": "Any signed-in socket whose own user-<id> appears in the client-chosen dm key",
+    "detail": "For dm: sessions the only checks are resolve_identity (line 41) and that the caller's stable id is one of the two ids in the key. Nothing checks that a call, ring, link or DM channel exists. On join, the cached Ogg header envelopes for that session are replayed (line 69-71). Way out: only in call-end, and only for the ending socket, and only for peers with a live link or ring (direct_calls.rs:651-675). The peer's sockets and the ender's other devices stay in the room. DM media fan-out has no per-recipient or per-call recheck: io.to(room).except(sender) (media_reactions_signaling.rs:259-264), and the sender's only check is being in the room (189-195).",
+    "concern": "After a DM call ends, the peer's socket stays in the room. Any wabidb-media envelope (audio/video frames plus the server-stamped userId and senderSocket) that the other person's still-joined device sends reaches it. A person can also join the room for themselves and any other user ahead of any call. Only the two people named in the key are ever involved, so this does not expose a private call to a third party. It does mean that call membership lasts as long as the room membership, not as long as the call."
+   },
+   {
+    "name": "Room: wb:<boardId> (whiteboard / CAD review collaboration)",
+    "where": "core/crates/wabi-server/src/socketio/whiteboard_ops.rs:179-187,229-230",
+    "scope": "Sockets with require_access on the board's owning channel",
+    "detail": "Joined in whiteboard:join after can_access_board_channel, which is require_access, checked before and again under the board write gate. Desktop-only policy is also checked. Ways out: whiteboard:leave (whiteboard_ops.rs:243-250); evict_channel_whiteboards, which removes every wb:* room mapping to the channel (whiteboard_ops.rs:85-91), called from shared.rs:100,149 and group_membership.rs:524; group revoke also leaves wb:<id> and wb:channel:<id> explicitly (group_membership.rs:516-517). Fan-out with no per-recipient recheck: whiteboard:snapshot with the full document (whiteboard_ops.rs:344-350), whiteboard:patch (442-449), and whiteboard:cursor with userId/username/color (502-510).",
+    "concern": "Same stale set as the channel room: guest access switched off, timeout (by design), and a demoted admin on an ungated channel reached through the bypass. Every revocation event I traced leaves the room."
+   },
+   {
+    "name": "Room: game:<channelId> (Game Sync add-on)",
+    "where": "core/crates/wabi-server/src/socketio/game_ops.rs:306-307,333-372,380-395",
+    "scope": "Sockets with require_access on the channel; create/claim also need participation",
+    "detail": "Joined in game:join, game:create and game:claim after require_socket_channel (require_access); create and claim also call require_game_participation. Ways out: game:leave (game_ops.rs:319-326); shared.rs:97,146 (also wipes the channel's game, evict_channel_games); group revoke (group_membership.rs:520). broadcast_state sends game:state (seat_names, moves, board) to the room with no per-recipient recheck (game_ops.rs:286-292).",
+    "concern": "Same stale set as the channel room (guest access switched off, timeout)."
+   },
+   {
+    "name": "No staff, voice-roster or presence room exists",
+    "where": "core/crates/wabi-server/src/socketio/shared.rs:241-273 ; api/admin.rs:1334-1336 ; socketio/wiring_handlers.rs:338,447,557,615,628",
+    "scope": "All sockets in the namespace",
+    "detail": "Voice roster events go through emit_to_channel_viewers, a loop over all sockets that checks channel ban and channel_role_allows at emit time (shared.rs:211-273). Staff-oriented signals such as staff-peer-actions-updated (api/admin.rs:1334-1336), user-role-updated (wiring_handlers.rs:338), channel-access-policy-updated (447, 693; api/server_center.rs:791,889), user-banned (557), user-unbanned (615) and toggle-reception-success (628) are namespace-wide io.emit or io.broadcast. So there is no staff room for a demoted staffer to be left in, and these events reach every authenticated socket whether it sent \"join\" or not, guests included. This matches the reported capture.",
+    "concern": "Demoted from staff: there is no staff room to leave. Staff-only signals already reach everyone, guests included."
+   },
+   {
+    "name": "Server ban and sign-out handling",
+    "where": "core/crates/wabi-server/src/socketio/wiring_handlers.rs:516-552 ; socketio/shared.rs:276-305,1303-1328 ; api/auth.rs:556-563",
+    "scope": "Banned or signed-out accounts",
+    "detail": "A server ban writes a user-floor revocation, then disconnect_revoked_sockets runs, then every socket of the account gets auth-revoked and is disconnected (wiring_handlers.rs:523-552; the REST ban does the same through evict_server_user at api/server_center.rs:1489). Disconnecting removes the socket from all rooms. Logout calls revoke_token_with_exp for the jti of the token presented to /logout only (api/auth.rs:562). disconnect_revoked_sockets then drops only sockets whose own handshake token is revoked, and socket_token_revoked_by deliberately ignores expiry (shared.rs:1317-1319).",
+    "concern": "Plausible, not confirmed: if a socket was opened with an older access token, or the client refreshed its access token after connecting, logging out with the newer token leaves that socket connected with all its rooms and namespace broadcasts. Its token is not revoked and expiry is never enforced on established sockets. I did not check whether the frontend re-handshakes the socket on refresh."
+   },
+   {
+    "name": "Client-requested room join by name",
+    "where": "core/crates/wabi-server/src/socketio/wiring.rs:66-114,633-641,821-873",
+    "scope": "Any authenticated socket",
+    "detail": "No generic join-room handler exists. Every socket.join in the compiled code is listed above. join-channel, whiteboard:join and game:join/create/claim take a client-chosen id but run require_access first. join-wabidb-call takes a client-chosen session key: channel:<id> keys need require_access plus a roster slot; dm: keys only need the caller's own id inside the key. \"rejoin\" is a no-op that replies rejoin-failed (wiring.rs:102-106). REST and socket emits that use a client-chosen target (call-answer-sdp and call-ice-candidate at wiring.rs:418-425,442-449) go through scoped_call_p2p_consent first.",
+    "concern": "The DM media room key is client-chosen and needs no live call (see the wabidb-call-dm item)."
+   }
+  ],
+  "could_not_determine": [
+   "Whether a bot account can hold a Socket.IO connection: validate_token_sync accepts JWT access tokens only, and resolve_identity does not exclude bots. So the effect of revoking a bot's channel access (api/bots.rs:291, no eviction) on live rooms is unknown.",
+   "Whether the frontend reconnects the socket with the new token after an access-token refresh. This decides whether the logout path leaves the socket connected in practice.",
+   "I did not read every target-consent gate behind the per-socket signaling emits in direct_calls.rs, group_calls.rs and media_reactions_signaling.rs (.to(target_id) at lines 531-1063) in full.",
+   "Whether REST join_channel is reachable by guest AuthUsers at the router or extractor level (no guest check appears in the handler body at api/channels.rs:551-601)."
+  ]
+ },
+ "wf_febbce85-6a6/bc-judge:candidates": {
+  "candidates": [
+   {
+    "id": "bc#1",
+    "title": "Guests already connected keep their socket, rooms and every broadcast after guest access is switched off",
+    "event_or_room": "All namespace-wide events (user-joined/updated/left, presence-changed, user-banned/unbanned, user-role-updated, channel-access-policy-updated, channels-reordered, channel-deleted, emojis-list, badges, rules, etc.) plus the bare channel rooms of ungated channels the guest joined (message, typing, message-deleted, thread-created, reactions), wb:<board> and game:<ch>",
+    "where": "Policy save stores the setting and touches no socket: core/crates/wabi-server/src/api/admin.rs:1414-1440 (auth_policy branch, then guard.set). Socket handshake reads no admission policy: core/crates/wabi-server/src/socketio/shared.rs:336-356 (token, revocation, ensure_active_principal, ban only). Raid mode (api/server_center.rs:1146-1163) and refresh (api/auth.rs:575-625) per map 2, not re-read by me.",
+    "who_receives": "A guest connected before the owner closes guest access, switches to invite-only/closed, or turns on raid mode",
+    "what_they_learn": "Everything a connected guest saw before: live member list and presence, profile edits, role and badge changes, bans, room reorders, and the full live traffic (message bodies, typing names, whiteboard and game state) of every ungated channel whose room it joined. This continues with no time limit, because established Socket.IO connections are kept past token expiry (shared.rs:1296-1319 sets validate_exp=false). Per map 2 the guest can also keep refreshing tokens and reconnect.",
+    "rule_broken": "Owner answers 1 and 2 (2026-12-10): guest access is off until switched on; closing guest access, invite-only, closed or raid mode signs guests out at once or after a stated grace time. Also question 12 (walled out).",
+    "severity": "high",
+    "how_to_check": "Connect a guest socket, have it join-channel an ungated room, save auth_policy with allowGuest=false (or mode=closed), then post a message in that room from a member and confirm the guest socket still receives message and user-joined events."
+   },
+   {
+    "id": "bc#2",
+    "title": "channels-reordered tells every socket the ids, positions and folders of staff-only and role-locked rooms",
+    "event_or_room": "channels-reordered",
+    "where": "core/crates/wabi-server/src/socketio/channel_ops.rs:305-317 (payload built from the request batch, then io.broadcast().emit with no viewer filter)",
+    "who_receives": "Guests, ordinary members without the room's role, and sockets that never sent join",
+    "what_they_learn": "That a hidden room exists, its id (ch_<commit seq hex>, adapter/mod.rs:4063, wabidb projections/channels.rs:185, which also leaks creation order), its position and which folder it sits in. No name. Repeated reorders let an outsider count and track hidden rooms.",
+    "rule_broken": "Question 41 (a room behind a role is hidden from people who cannot open it) and \"staff-only rooms are hidden from non-staff\"",
+    "severity": "medium",
+    "how_to_check": "Make a room staff-only, have a moderator reorder a batch containing it, and capture the event on a guest or plain-member socket. The fix is to send each socket only entries whose channel passes channel_role_allows, as emit_to_channel_viewers does for channel-updated."
+   },
+   {
+    "id": "bc#3",
+    "title": "channel-access-policy-updated announces the id of a room the moment it is made staff-only or role-locked",
+    "event_or_room": "channel-access-policy-updated {channelId} (also {reactionRolesMessageId})",
+    "where": "core/crates/wabi-server/src/api/server_center.rs:672-674 (io.broadcast() after saving channel_min_roles); reactionRolesMessageId at server_center.rs:1080",
+    "who_receives": "Every socket on the namespace, including guests, people who just lost access, and non-joined sockets",
+    "what_they_learn": "The id of the room whose access policy changed, and when. Members who just lost access are told exactly which room was hidden from them. The reactionRolesMessageId variant can name a message id inside a role-locked room.",
+    "rule_broken": "Question 41 and \"staff-only rooms are hidden from non-staff\"",
+    "severity": "low",
+    "how_to_check": "Save a min role on a room and capture the event on a guest socket. A filtered fan-out (send only to sockets that could see the room before or after the change, plus a bare refresh hint to others) would remove the id."
+   },
+   {
+    "id": "bc#4",
+    "title": "channel-deleted sends the ids of every deleted room, hidden ones included, to every socket",
+    "event_or_room": "channel-deleted {channelId, channelIds}",
+    "where": "core/crates/wabi-server/src/api/channels.rs:532-539 (io.broadcast().emit). Conversations are refused earlier (channels.rs:440-476), so DM/group ids are not exposed.",
+    "who_receives": "Guests, members without the role, non-joined sockets",
+    "what_they_learn": "Ids of staff-only or role-locked rooms (and their child rooms, collected at channels.rs:447-462) that were deleted; confirms existence and folder structure after the fact.",
+    "rule_broken": "Question 41 and \"staff-only rooms are hidden from non-staff\"",
+    "severity": "low",
+    "how_to_check": "Delete a staff-only folder with children; capture channel-deleted on a guest socket."
+   },
+   {
+    "id": "bc#5",
+    "title": "DM message and dm-deleted fall back to a namespace-wide broadcast if the recipient room list is empty",
+    "event_or_room": "message (DM) and dm-deleted, addressed with io.to(Vec<user-N>)",
+    "where": "core/crates/wabi-server/src/socketio/messages.rs:333-359 (members filtered by channel ban, rooms collected, io.to(rooms).emit with no empty check); core/crates/wabi-server/src/socketio/dm_moderation.rs:188-202 (members read before delete, io.to(recipients) with no empty check). Map 1 cites socketioxide-core 0.16.1 adapter.rs:584-589: an empty room list with the Broadcast flag reaches every socket; I did not open that vendored file myself.",
+    "who_receives": "Every socket on the namespace, guests and staff included",
+    "what_they_learn": "The DM id (dm-<pair>, which reveals who talks to whom) and the full message view, or the fact that a DM was deleted.",
+    "rule_broken": "Private DMs and groups are hidden from everyone outside them, staff and the owner included",
+    "severity": "medium",
+    "how_to_check": "Reachability needs list_channel_members to return no unbanned member while the sender passed require_socket_channel (messages.rs:213), e.g. a race with a channel ban or member removal, or a members-read failure returning Ok(empty). I could not show it is reachable; the cheap fix is an `if rooms.is_empty() { return }` guard at both sites, plus a unit test for an empty list."
+   },
+   {
+    "id": "bc#6",
+    "title": "A single sign-out does not close a socket opened with a different access token, and that socket never expires",
+    "event_or_room": "All rooms and namespace broadcasts held by the surviving socket (user-<id> DMs, group messages, channel rooms, namespace events)",
+    "where": "core/crates/wabi-server/src/api/auth.rs:556-564 (handle_logout revokes only auth.jti of the presented token; refresh token untouched); core/crates/wabi-server/src/socketio/shared.rs:1296-1319 (socket revocation check ignores exp; only that socket's own token is checked)",
+    "who_receives": "The signed-out person's own still-open socket (for example a tab whose socket handshake used an access token from before a 15-minute refresh), or whoever holds that device",
+    "what_they_learn": "New DM and group messages, presence, and every live event after the person believed they signed out. The un-revoked refresh token can also mint new access tokens.",
+    "rule_broken": "Question 12: a signed-out person is walled out; nothing more reaches them",
+    "severity": "medium",
+    "how_to_check": "Connect a socket with token A, refresh to token B over REST, POST /logout with B, then send a DM to the account and see whether the socket still receives it. The frontend may disconnect the socket itself on logout (frontend/src/lib/socketConnectionReconnect.test.ts:105 suggests it drops the token), which I did not confirm; the server-side gap remains for any client that does not."
+   },
+   {
+    "id": "bc#7",
+    "title": "Deactivated account's idle socket keeps receiving until it sends its next event",
+    "event_or_room": "All rooms and namespace broadcasts",
+    "where": "Handshake-only check core/crates/wabi-server/src/socketio/shared.rs:347-348 (ensure_active_principal); per map 2 the per-event recheck (shared.rs:1240-1244) only runs when the socket sends something and the periodic sweep (shared.rs:793-829) does not re-check principals",
+    "who_receives": "An account set inactive while connected",
+    "what_they_learn": "DMs, group messages and all broadcasts after deactivation",
+    "rule_broken": "Question 12 (walled out)",
+    "severity": "low",
+    "how_to_check": "Map 2 found no production writer of is_active=false (only a test, auth_credentials.rs:929), so this is latent. Confirm no admin or deletion path flips is_active without calling disconnect_revoked_sockets."
+   },
+   {
+    "id": "bc#8",
+    "title": "The viewer filter used for channel events and voice rosters has no DM/group membership check",
+    "event_or_room": "emit_to_channel_viewers / emit_voice_roster (channel-updated, voice roster, voice-user-muted, breakout events)",
+    "where": "core/crates/wabi-server/src/socketio/shared.rs:211-273 (visibility = not channel-banned && channel_role_allows); core/crates/wabi-server/src/channel_access.rs:87-169 (own_channel_role_allows returns true when no min role and community role allows; no conversation check)",
+    "who_receives": "Every socket on the namespace, if any caller ever passes a DM or group id",
+    "what_they_learn": "Whatever the event carries for that private chat: id, settings, call roster",
+    "rule_broken": "Private DMs, groups and their calls are hidden from everyone outside them",
+    "severity": "low",
+    "how_to_check": "Latent only: map 1 found every current caller passes a Voice or community channel (conversations routed elsewhere at api/channels.rs:255-267 and refused at wiring_handlers.rs:727-729). Hardening: make voice_roster_visible return false for is_conversation kinds, with a test."
+   }
+  ],
+  "intended_and_fine": [
+   "Ordinary members receiving user-joined, user-updated, presence-changed, user-left, emojis-list, role-definitions-updated, user-badges-updated, community-rules-updated and privacy-policy-updated: the owner calls member list, emoji, roles and rules normal.",
+   "Banned accounts: both ban paths disconnect every socket of the account before broadcasting (wiring_handlers.rs:547-552; server_center.rs:1489 evict_server_user), and the handshake refuses banned accounts (shared.rs:349-351). I found no stale socket for a banned person.",
+   "Voice rosters of role-locked rooms go only to accounts that pass channel_role_allows (shared.rs:211-273), matching the 2026-12-08 decision L04. Staff-only (min_role) rooms are excluded for non-staff by own_channel_role_allows (channel_access.rs:136-169).",
+   "DM, group and private call events (dm-created, group-*, call-incoming/accepted/ended, group-call-*, P2P signalling) are addressed to members' user-N or socket rooms only, per maps 1 and 3; this matches 'hide private calls'.",
+   "The wabidb-call-dm:<a>:<b> room staying joined after a call ends involves only the two people named in the key, so it does not expose a private call to anyone else.",
+   "staff-peer-actions-updated carries an empty payload (admin.rs:1335), so non-staff learn only that a setting changed.",
+   "Demoted staff: there is no staff-only Socket.IO room, so a demotion leaves nothing stale beyond the role-gated channel rooms, which evict_channel_user removes.",
+   "Helper machines and their addresses: I found no namespace or room push that carries helper/TURN/SFU/node addresses (grep of emit sites in wabi-server/src). Peer ICE/SDP goes only to a consenting call peer.",
+   "Bots: the Socket.IO handshake accepts only JWT access tokens (shared.rs:341) and bot credentials are opaque, so per map 2 bots cannot hold a socket today; not proven for a user id later turned into a bot.",
+   "lore:file-changed goes to a ch_<hex> room nobody joins, so it reaches no one (a dead live update, not a leak)."
+  ],
+  "open_questions_for_owner": [
+   "Should guests (unknown visitors) receive staff actions on named members: user-banned/user-unbanned (wiring_handlers.rs:557, :615; server_center.rs:1490, :1495, whose comment at wiring_handlers.rs:555 says guests are included on purpose), user-role-updated and channel-access-policy-updated {roleChangedUserId}, and voice-user-muted/deafened for rooms they can see? Recommended: no. Send ban/unban and role-change events to registered members only, and voice moderation events only to people in that voice room, since the REST role-holder list already refuses guests (server_center.rs:1084-1091).",
+   "Should guests see the live member list and profile changes (user-joined, user-updated, presence-changed) at all? The owner called it normal for members only. Recommended: guests see members who share a channel with them or a reduced list; at minimum decide it explicitly alongside the guest-access setting.",
+   "Should a socket that never sent 'join' receive namespace broadcasts? Recommended: yes for signed-in members (harmless and keeps clients in sync), but put guests and future special principals into a separate audience so the events above can be filtered by audience instead of reaching every socket.",
+   "lore-roles-updated (wiring_handlers.rs:212-213) pushes the full Lore role snapshot, including capabilities and the default policy, to every socket, while requesting it is admin-only (wiring_handlers.rs:220-225). Recommended: send the snapshot only to admins and a bare 'changed' hint to everyone else.",
+   "Should a timed-out member keep receiving live traffic in the rooms they were timed out from? Today read access is kept on purpose (channel_access.rs:278-280 per map 3). Recommended: keep it; a timeout stops posting, not reading.",
+   "When the owner closes guest access with the gentler notice, what may guests still receive during the grace time? Recommended: only the notice and their own DMs, no namespace broadcasts.",
+   "What does a report-case ServerBan do to a guest target (server_center.rs:1484-1491)? The socket ban path refuses guests (wiring_handlers.rs:479-484 per map 2). Recommended: allow banning or at least disconnecting guests, since there is no other 'remove from server' action."
+  ]
+ },
+ "wf_febbce85-6a6/bc-verify:bc#1": {
+  "id": "bc#1",
+  "verdict": "confirmed",
+  "severity": "medium",
+  "evidence": "Every link in the chain holds. I found no filter, disconnect, sweep or room removal tied to guest admission.\n\n1. The gate exists only when a guest account is created. api/auth.rs:693-706 (handle_guest) refuses when raid mode is on, allowGuest=false, or mode is invite/closed. Nothing else reads this policy for guests.\n\n2. Saving the policy touches no socket. api/admin.rs:1413-1440: the auth_policy branch only checks the mode string, then guard.set(key, merged) stores it, and the function returns Json at line 1441. There is no io.sockets() walk, no evict and no emit. Turning raid mode on is the same: api/server_center.rs:1146-1163 (put_raid_mode) persists raid_mode.until and returns.\n\n3. The socket handshake ignores the policy. socketio/shared.rs:335-356 (authorize_socket_identity) checks the token signature/exp, revocations, ensure_active_principal (auth_extractor.rs:246-257: is_active only) and bans. A guest token minted before the switch still connects.\n\n4. The per-event re-check ignores it too. socketio/shared.rs:1199-1260 (resolve_identity_under) re-checks only revocation, active account and ban. So a connected guest's handlers keep working, and join/join-channel still succeed.\n\n5. Existing sockets outlive token expiry. shared.rs:1296-1319 sets validate_exp=false for established sockets; only revocation floors end them.\n\n6. Refresh ignores the policy. api/auth.rs:575-625 (handle_refresh) checks token type, bans and consume_refresh, then mints new tokens with is_guest from an empty password_hash. It never calls load_auth_policy or raid_mode_active. A guest can renew indefinitely and open new sockets.\n\n7. All server-wide disconnect paths are for other causes: evict_server_user is for bans (shared.rs:276-283), disconnect_revoked_sockets is for revocation (shared.rs:285-305), and channel eviction (shared.rs:47 onward, server_center.rs:320-340) is for channel policy. None is called from the admin.rs or server_center.rs raid/policy saves.\n\nRule: the owner's answer 2 (docs/plans/2026-12-08-authorization-adjudication.md:187) says that closing guest access, invite-only, closed or raid mode leads either to signing guests out at once or to a notice asking them to register. The agent's reading adds that the notice path still ends guest logins after a grace time. Today neither happens: the guest gets no notice, no sign-out and no limit. The same doc (line 180) says \"Nothing in this table is built yet\", so this is a known unbuilt answer, not a regression.\n\nCorrections to the candidate:\n- Question 12 (line 197) is about phone notifications after a ban, password reset or sign-out everywhere. It does not apply to closing guest access.\n- The guest learns nothing new beyond what it was allowed while access was open (ungated rooms, member-level broadcasts). The harm is that this goes on with no end, hence medium rather than high.\n- Not determined: whether the namespace-wide broadcasts reach a socket that never sent join. I rely on the task's capture for that, not on code I traced.\n\nRelated, outside the candidate: AuthPolicy::default() at api/admin.rs:136-145 has allow_guest: true, which conflicts with answer 1 (off until the owner switches it on).",
+  "smallest_fix": "Add one helper, for example socketio::evict_guests(io, reason). It walks io.sockets() and, for each socket whose SioIdentity.is_guest is true, emits auth-revoked and disconnects, or for the gentle choice emits a notice and disconnects after a grace time.\n- Call it in api/admin.rs after guard.set succeeds for auth_policy when allowGuest is false or mode is invite/closed.\n- Call it in put_raid_mode (api/server_center.rs:1157) when raid mode is turned on.\n- Add the same policy and raid check to handle_refresh for is_guest accounts (api/auth.rs:~620) and to authorize_socket_identity for identity.is_guest (socketio/shared.rs:~345), so guests cannot reconnect or renew.\nAnswer 2 says the person closing access chooses between at once and a notice, so that choice belongs in the policy request. Add a regression test: a guest socket gets disconnected when allowGuest is saved as false."
+ },
+ "wf_febbce85-6a6/bc-verify:bc#2": {
+  "id": "bc#2",
+  "verdict": "confirmed",
+  "severity": "low",
+  "evidence": "1. Trigger. The \"reorder-channels\" event is wired at socketio/wiring.rs:749-753 to on_reorder_channels (channel_ops.rs:185). The caller must be a signed-in non-guest (channel_ops.rs:215-218) with the owner, admin or moderator role (channel_ops.rs:224-232). The batch filter reorder_batch_links (channel_ops.rs:111-121) only refuses ids or parentIds that are conversations (DMs and groups). It does not check role locks or staff-only rooms, so those ids are accepted. The client builds the batch from its own sidebar, the orders list sent at frontend/src/lib/channelStore.ts:250-258. A moderator who can see a staff-only or role-locked room will therefore include it when reordering that folder.\n\n2. Payload. channel_ops.rs:305-314 copies id, position and parentId for every entry in the request batch. Nothing removes entries the viewer cannot see. No names are included.\n\n3. Recipients. channel_ops.rs:317 calls `io.broadcast().emit(\"channels-reordered\", ...)`, which goes to every socket in the namespace. There is no per-socket check and no room scoping, so sockets that never sent \"join\" also receive it. Admission to the namespace is decided only by authorize_socket_identity (socketio/shared.rs:335-358). It needs a valid account access token, an active principal and no ban, and it accepts guest tokens (is_guest is carried at shared.rs:390 and 425). So every ordinary member socket holds a connection at that moment and gets the event, and so does any guest socket if the owner has switched guest access on. Banned and signed-out sockets are refused at connect, so they are not part of this leak.\n\n4. Missing filter. Other paths do filter. The REST list (api/channels.rs:84-88) goes through discoverable_channels (channel_access.rs:217-249), which drops non-conversation channels that fail channel_role_allows. get_channel (api/channels.rs:106-108) refuses them too. emit_to_channel_viewers (socketio/shared.rs:241-271) checks each socket. The reorder broadcast has no equivalent check. I found no redaction, room removal or disconnect between the build at line 305 and the emit at line 317.\n\n5. Rule. docs/plans/2026-12-08-authorization-adjudication.md:226 (question 41) says a room behind a role is hidden from people who cannot open it, unless members can pick that role themselves. The task's rules also say staff-only rooms are hidden from non-staff. Sending the room's id, its position and its folder (parentId) to people who cannot open it reveals that the room exists and where it sits, which that rule forbids.\n\nSeverity is low rather than medium because no name or content leaks, and it fires only when an owner, admin or moderator reorders a batch that contains such a room. I did not check the claim that ids encode commit order (ch_ plus the commit sequence in hex). I could not determine whether guest tokens can be issued while guest access is off.",
+  "smallest_fix": "In on_reorder_channels (channel_ops.rs:316-317), drop the single io.broadcast(). Loop over io.sockets() and, for each socket with an SioIdentity, emit only the entries whose id passes channel_role_allows for that user and that are not channel-banned. Cache the result per user_id, as emit_to_channel_viewers does at shared.rs:250-266. Also null out or skip a parentId the viewer cannot see. Add a regression test showing that a plain-member socket gets no entry for a role-locked room in the batch."
+ },
+ "wf_febbce85-6a6/bc-verify:bc#3": {
+  "id": "bc#3",
+  "verdict": "owner-decision",
+  "severity": "low",
+  "evidence": "Every link in the chain holds. The owner's rules, though, talk about hiding rooms. They do not clearly cover an opaque id with no name, kind or content attached.\n\n1. Trigger. `set_channel_gate` (core/crates/wabi-server/src/api/server_center.rs:628) is admin-only (`admin_auth` at :633). It saves `channel_min_roles` (:657-659), then runs `evict_channel_disallowed` (:667). After that, :673-674 calls `io.broadcast().emit(\"channel-access-policy-updated\", {\"channelId\": channel_id})`. This is a namespace-wide broadcast from the server handle. It is not scoped to any room and does not check each recipient. The handler fires on every change: adding a gate, raising it, lowering it or removing it. So moving an already staff-only room from moderator to admin also announces its id to everyone.\n\n2. Who can hold a socket. `authorize_socket_identity` (core/crates/wabi-server/src/socketio/shared.rs:335-358) admits any valid access JWT, guest tokens included (`SioIdentity.is_guest`). It refuses banned, revoked and inactive principals, so banned or signed-out people are not recipients. The namespace setup (core/crates/wabi-server/src/socketio/wiring.rs:40-60) needs no \"join\" before the socket counts as part of the namespace. So guests (when guest access is on), non-staff members and members who never sent \"join\" all receive the broadcast.\n\n3. Payload. Channel ids are `format!(\"ch_{:x}\", commit_seq)` (core/crates/wabidb/src/projections/channels.rs:185). The id is opaque: it carries no name. A receiver learns only that a room with that id exists and that its access changed at that moment. The ids are sequential hex, so they are already partly guessable.\n\n4. Reaction-roles variant. `put_reaction_roles` (server_center.rs:1019) only refuses DM and group conversations (:1026-1030). A message in a staff-only or role-locked room is therefore accepted. Its id is broadcast to everyone at :1080. `list_role_holders` deliberately filters out role reactions in rooms the caller cannot open (\"Role reactions in a room the caller cannot open are not theirs to see\", just after :1098). The broadcast undoes that filtering, but again only as an opaque message id.\n\n5. Things the first reader missed:\n   - (a) People who just lost access are already told the id on purpose. `evict_channel_disallowed` (shared.rs:135-156) emits `channel-access-revoked {channelId}` to each denied socket at shared.rs:152, and they had the room in their list before. That part of the claim adds nothing new.\n   - (b) That same loop runs over every socket in `io.sockets()` (shared.rs:139) and sends `channel-access-revoked` with the id to every socket that is not allowed. That includes guests and members who could never see the room, for example when a gate is raised on a room that was already staff-only. Filtering only the broadcast at :674 would not remove the id from non-viewers.\n   - (c) The frontend handler (frontend/src/lib/socketConnectionCore.ts:831-840) never reads `channelId`. It only refetches the filtered channel list. So the id has no client purpose.\n\nOwner rules: question 41 and the staff-only rule say these rooms are \"hidden\"/\"not shown\". Nothing that identifies the room to a person is shown: no name, no content and no membership. Whether a bare opaque id plus the timing of a policy change counts as \"showing\" the room is for the owner to decide. I could not find a rule that clearly forbids it.",
+  "smallest_fix": "1. At server_center.rs:674 and :1080, stop sending the id to everyone. Either drop `channelId`/`reactionRolesMessageId` from the payload (the client ignores them), or send the payload with the id only to sockets where `channel_role_allows` is true and a bare `{}` refresh hint to the rest.\n2. In `evict_channel_disallowed` (shared.rs:152), send `channel-access-revoked` only to sockets that could see the room before the change, for example sockets that were in the room or allowed by the previous policy. Otherwise the id still reaches every guest and non-staff socket."
+ },
+ "wf_febbce85-6a6/bc-verify:bc#4": {
+  "id": "bc#4",
+  "verdict": "owner-decision",
+  "severity": "low",
+  "evidence": "I traced the event from trigger to recipient. The chain holds, but what leaks is less than the first reader claimed.\n\n1. Trigger. `delete_channel` (core/crates/wabi-server/src/api/channels.rs:420). Only an admin gets past :433-437. Conversations are refused at :441-446 for a missing `dm-` id and at :464-478 for any DM or group in the deleted set, so no conversation id can reach the emit. The deleted set is the target plus every active child, collected again and again at :447-463. With `preserve_children` (:480-500) the children are moved to the root and the list is cut to the target id alone.\n\n2. Emit. At :532-539 the code calls `state.socket_io()`, which returns the shared `SocketIo` handle (state.rs:361-366, stored at socketio/wiring.rs:30-32). It then calls `io.broadcast().emit(\"channel-deleted\", {channelId, channelIds})`. There is no `.to(room)` and no per-recipient filter or redaction, so every socket on namespace \"/\" gets it. `join` only adds per-feature rooms and is not needed to receive a namespace broadcast. The frontend listens for it at frontend/src/lib/socketConnectionCore.ts:1108.\n\n3. Who can hold a socket. The connect middleware `authorize_socket_identity` (socketio/shared.rs:335-358) needs a valid JWT. It turns away revoked sessions (:343), accounts that are no longer active (:346) and banned accounts (:348-351). So banned and signed-out people get nothing, which matches question 12. A guest token is accepted, because `SioIdentity` has an `is_guest` field (:364-368) and nothing at connect turns guests away. So guests receive it whenever guest access is on; question 1 makes that off by default. Members who do not hold a room's role also receive it.\n\n4. What the payload carries. Channel ids are opaque, `ch_<commit_seq hex>` (core/crates/wabidb/src/projections/room_placement.rs:150 and :257). They hold no name, kind or role. A recipient who never saw the room learns only that some room with that opaque id existed and was deleted, and from `channelIds` how many child rooms went with it. Because the id is a sequence number, it also gives a rough order of creation. It does not reveal names, content, staff-only status or the role.\n\n5. Rules. Question 41 (docs/plans/2026-12-08-authorization-adjudication.md:226) says \"A room behind a role is hidden from people who cannot open it\", and the task brief says staff-only rooms are hidden from non-staff. These rules are about showing a room. They do not clearly cover an opaque id of a room that has already been deleted and that the recipient cannot open or name. The document records the answers as \"Nothing in this table is built yet\" (:180), so how far the hiding reaches, for example into notices after deletion, has not been decided. Every link holds, but the rules do not clearly forbid this disclosure, so it is the owner's call.\n\ndocs/audits/evidence/2026-12-authz/results/examined.json:52 already lists `channel-deleted` among the global channel-metadata emits under \"finding 1\", while :100 of the same file calls it \"Clean\" because only ordinary channel ids reach it.",
+  "smallest_fix": "Before deleting, work out for each connected socket which of the ids it could see, using the same check the channel list applies for question 41 and for staff-only rooms. Send `channel-deleted` to each socket with only those ids. Sockets that could see none of the ids get nothing. A simpler alternative: emit to the per-channel rooms (`channel:{id}`) and to the staff sockets instead of `io.broadcast()`, and remove role-gated child ids from the copy sent to everyone. Add a contract test: delete a staff-only folder with children, and check that a guest socket and a member socket without the role receive no `channel-deleted`."
+ },
+ "wf_febbce85-6a6/bc-verify:bc#5": {
+  "id": "bc#5",
+  "verdict": "confirmed",
+  "severity": "low",
+  "evidence": "The DM message half holds, but only through a narrow race. The dm-deleted half does not hold.\n\n1. An empty room list really does reach every socket. socketioxide-0.16.3/src/io.rs:448 `io.to` goes through get_op (io.rs:564-568), which calls `.broadcast()`. operators.rs:192-195 `to` extends the rooms and calls broadcast() again, which sets BroadcastFlags::Broadcast (operators.rs:217). In socketioxide-core-0.16.1/src/adapter.rs:584-589, apply_opts takes the room path only when `!opts.rooms.is_empty()`. Otherwise, with is_broadcast set, it calls `emitter.get_all_sids(...)`, which is every socket on the namespace, joined or not. There is no sender sid to exclude for io-level operators.\n\n2. DM message (messages.rs). The sender passes the publication gate and the access recheck at messages.rs:212-213. channel_access.rs:173-206 require_access refuses a channel-banned user (187-193) and, for a conversation, requires is_member (201). Later, messages.rs:333 lists the members, 339 drops every channel-banned one, and 358-359 runs `io.to(rooms).emit(\"message\", &payload)` with no check for an empty list. The payload is `{channelId, message: message_view}` (messages.rs:325) with the full view: text or ciphertext, user, userId and files (lines 291-315).\n\nReachability: a channel ban can be written while the sender holds the gate between lines 213 and 339. The REST safety path writes the ban at api/messages.rs:220 (`blacklist.restrict_channel`) before it takes publication_gate at api/messages.rs:231. The socket safety path also bans at messages.rs:56, before its own gate. Only eviction waits on the gate (socketio/shared.rs:90). Staff case channel bans are refused for dm/group channels (api/server_center.rs:1437). So in a DM, channel bans come only from safety rules, and only when the operator has turned on private_content_automation (server_center.rs:1704-1705).\n\nConcrete path:\n- DM participant B has already been safety-banned in the DM.\n- Participant A has message M1 in flight past line 213.\n- At the same moment A sends M2 (REST or another socket), which hits a Ban safety rule. A is banned at api/messages.rs:220.\n- M1's filter at line 339 now drops both A and B. `rooms` is empty, and line 359 broadcasts the DM id and A's message to every socket on the namespace, guests and staff included.\n- A failure to read the member list does not leak: line 333 Err only logs.\n\nRule broken: private DMs are hidden from everyone outside them, staff and the owner included. Severity is low because the leak needs an operator setting, a Ban rule, both participants banned, and the sender racing their own ban.\n\n3. dm-deleted (dm_moderation.rs) does not hold. Handler is registered at wiring.rs:292-296 under membership_gate write_owned. The caller passes require_socket_channel at line 169, which needs is_member. Members are read at line 188 with no ban filter, and a read failure returns without emitting. The caller's own row is therefore always in `recipients` (line 201), so the list cannot be empty at line 202. Membership changes are excluded by the write gate. I could not find a path that makes this list empty.",
+  "smallest_fix": "In socketio/messages.rs, after building `rooms` at line 358, add `if rooms.is_empty() { return; }` (or skip the emit) before line 359. Add the same guard before dm_moderation.rs:202 as defence in depth, and do the same for any other `io.to(Vec<...>)` built from a filtered list (for example direct_calls.rs:154). Add a unit test with a DM whose members are all channel-banned and check that no socket outside the DM receives \"message\". Separately, think about taking publication_gate before restrict_channel in the safety-ban paths, so a ban cannot land mid-publication."
+ },
+ "wf_febbce85-6a6/bc-verify:bc#6": {
+  "id": "bc#6",
+  "verdict": "owner-decision",
+  "severity": "low",
+  "evidence": "The server-side links hold, but the recipient is the account holder's own device, and the owner's recorded rule does not cover a single-device sign-out.\n\nHow the chain works:\n1. core/crates/wabi-server/src/api/auth.rs:556-564: handle_logout calls state.revoke_token_with_exp(auth.jti, auth.exp). It revokes only the jti of the bearer that was presented. It does not burn the refresh token and does not set a user floor.\n2. core/crates/wabi-server/src/state.rs:1064-1070: revoke_token_with_exp adds one Operation::Token entry. update_revocations then calls crate::socketio::disconnect_revoked_sockets (state.rs:1056).\n3. core/crates/wabi-server/src/socketio/shared.rs:288-306: disconnect_revoked_sockets drops only the sockets whose own stored AuthToken passes socket_token_revoked_by.\n4. core/crates/wabi-server/src/socketio/shared.rs:1303-1327: socket_token_revoked_by sets validate_exp=false on purpose. The doc comment says established sockets may outlive exp. It checks only that socket's jti, sub and iat with RevocationStore::is_revoked (state.rs:293-320).\n5. Result: a socket whose handshake used access token A is not matched when token B's jti is revoked. It keeps its rooms and goes on receiving events. On this server path the claim holds.\n\nWhat weakens it:\n(a) The shipped web client drops its own socket when the user signs out. frontend/src/routes/+page.svelte:503-524 handleLogout calls disconnect() first, then clearAuthSession(). I found no frontend call to /api/auth/logout at all (grep for \"auth/logout\" returned nothing outside tests). So a socket survives only in another tab or window that keeps an older socket, or in a non-web client.\n(b) Who receives it: the signed-out account's own device. It gets that account's own DMs and events, which the account is entitled to read. No other person gains access, unless someone else holds the device.\n(c) The owner's recorded rule is narrower than the candidate assumes. docs/plans/2026-12-08-authorization-adjudication.md:197, question 12, reads: \"Notifications to that person's devices stop after a ban, password reset or sign-out everywhere.\" All three of those go through user-wide revocation:\n- revoke_user / revoke_user_other_sessions set a per-user iat floor (state.rs:1072-1095).\n- That floor catches every older token, whatever its exp (shared.rs:1303-1327, tested at shared.rs:1494-1504).\n- Each of those writes runs disconnect_revoked_sockets (for example auth_credentials.rs:232, 304, 464 and recovery_codes.rs:298).\n- Nothing recorded says a single-device \"/logout\" must end other sessions or other sockets of the same account.\n\nI did not determine:\n- whether any non-web client (Tauri, wabi-tui) calls /logout and keeps an older socket;\n- whether the leftover refresh token can still be used after the client has deleted it.",
+  "smallest_fix": "If the owner wants a single sign-out to end every live socket of that browser session, then in handle_logout:\n- also burn the presented session's refresh family (the consume_refresh / family-revocation path);\n- disconnect the sockets that the same refresh family or authenticated_at session minted, for example by recording a session id in the access-token claims and matching on it in disconnect_revoked_sockets.\n\nOtherwise, document that /logout ends only this device's current token. \"Sign out everywhere\" (the user floor) is the walled-out path that question 12 covers."
+ },
+ "wf_febbce85-6a6/bc-verify:bc#7": {
+  "id": "bc#7",
+  "verdict": "not-real",
+  "severity": "low",
+  "evidence": "The trigger never happens in production: nothing in production code switches a connected account to is_active=false, so no account becomes inactive while it holds a socket.\n\n1. The handshake check is real. shared.rs:346-347 calls ensure_active_principal (auth_extractor.rs:254 accepts only `Some(user) if user.is_active`). An account that is already inactive cannot open a socket.\n\n2. The is_active value comes only from user_registered / user_updated event payloads, which carry a whole UserRecord (wabidb engine/mod.rs:1681; users.rs:205-214). Outside tests, only three places write these events:\n   - adapter/mod.rs:603 (register) sets `is_active: true`;\n   - adapter/mod.rs:854 (update_user) sets `is_active: current.is_active`, so it keeps the current value;\n   - auth_credentials.rs:438 (credential update, event at :452) also sets `is_active: current.is_active`.\n   A search of core/ for `is_active = false` or `is_active: false` finds only tests: auth_credentials.rs:929 (inside #[tokio::test] at :905-906, which writes straight into the projection), tests/realtime_security_contract.rs:330, and wabidb users.rs:338 (a codec test).\n\n3. Account deletion does not go through is_active. UserDeleted (user_deletion.rs:35-59) removes the users row, the channel memberships and the DM identities. That is a different scenario from this candidate. I did not trace here whether deletion disconnects live sockets; deletion runs through delete_user_announcing_groups (group_membership.rs:389-402, shared.rs:739, presence.rs:651), and this candidate does not cover it.\n\n4. Old stored data could still hold inactive rows. Such accounts are refused at the handshake, so they do not produce a live socket that later stops being active.\n\nConclusion: the chain fails at its first link. No production path makes an account inactive while it is connected, so nothing leaks today. The gap is latent: the claim that the per-event recheck (shared.rs:1240-1244) and the sweep (shared.rs:793-829) do not cover idle sockets would matter only if someone added a deactivation writer later. I did not re-verify that claim because the chain already fails at the trigger.",
+  "smallest_fix": "Nothing to fix now. To keep it from becoming real: whenever a production path is added that sets is_active=false (an admin deactivate or soft-delete), have the same path call disconnect_revoked_sockets or the equivalent socket teardown for that user. Add a regression test showing that an idle, already-joined socket of the deactivated user stops receiving room and namespace broadcasts."
+ },
+ "wf_febbce85-6a6/bc-verify:bc#8": {
+  "id": "bc#8",
+  "verdict": "not-real",
+  "severity": "low",
+  "evidence": "The filter does lack a conversation check, but nothing currently sends it a DM or group id, so no leak happens today.\n\n1. The filter: shared.rs:212-220 `voice_roster_visible` = not channel-banned && `channel_role_allows`. `emit_to_channel_viewers` (shared.rs:241-273) sends to every socket with a SioIdentity whose account passes that check. `channel_access.rs:136-141` (`own_channel_role_allows`) returns true when there is no min role and the community role allows it. Nothing in `channel_role_allows` (channel_access.rs:88-134) checks `is_conversation` or membership. `private_chat_hidden_from` (channel_access.rs:76-84) exists but is not called here. So if a DM/group id ever reached this filter, every ordinary signed-in socket would pass. That part of the first reader's claim holds.\n\n2. The trigger fails. I checked every caller (grep of `emit_voice_roster(` and `emit_to_channel_viewers(`):\n- api/channels.rs:255-270: conversations go to members' `user-{id}` rooms only (258-263). Only non-conversations reach `emit_to_channel_viewers` at line 270.\n- api/voice_policy.rs:345-349: refuses anything but ChannelKind::Voice before the emit at line 355.\n- wiring_handlers.rs:727-729: refuses kind \"group\"/\"dm\" before the emit at line 864. `kind_string` (adapter/mod.rs:4132-4133) maps Dm to \"dm\" and GroupDm to \"group\". `is_conversation` (channel_access.rs:38-39) covers only those two kinds, so nothing slips through.\n- All voice roster emits (voice_channels.rs, voice_moderation.rs, breakout_ops.rs, presence.rs:700-708, shared.rs:188) send the channel ids of the `state.voice_channels` roster map. Every way into that map is gated by `require_call_channel(..., ChannelKind::Voice, ...)`, which needs `require_access` plus kind == Voice (call_security.rs:405-412):\n  - join: voice_channels.rs:19-23 before the insert at line 92;\n  - listen: voice_channels.rs:180-184 before the insert at line 235;\n  - breakout/move: breakout_ops.rs:53-54, 361, 613-614, 639-640, 698-704 before the inserts at lines 214 and 553.\n- DM/group calls use a separate map, `group_call_sessions` (direct_calls.rs:188-191), and never go through `emit_voice_roster`.\n- group_membership.rs:496-500 only removes entries from `voice_channels` and emits no roster.\n- No code outside socketio/ writes to `voice_channels` (grep found nothing).\n\nSo no DM/group id can reach this filter today, and no socket outside a conversation receives its id, settings or call roster through this path.\n\nThis is a latent hardening gap, not a live leak. Rule I could not fully rule out: a future caller that skips these kind checks.",
+  "smallest_fix": "Hardening only, not urgent: in shared.rs `voice_roster_visible` (line 212), also return false when `channel_access::private_chat_hidden_from(state, user_id, channel_id)` is Ok(true) or Err. That keeps DM/group ids to their members and fails closed. Add a test that calls `emit_to_channel_viewers` with a group id and checks that a non-member socket receives nothing."
+ },
+ "wf_febbce85-6a6/bc-plan:tasks": {
+  "tasks": [
+   {
+    "id": "bc-guest-close-evicts-and-refuses-guest-sockets",
+    "title": "Closing guest access or turning on raid mode signs connected guests out and stops guest sockets reconnecting",
+    "covers": [
+     "bc#1"
+    ],
+    "kind": "behaviour",
+    "today": "Saving auth_policy only validates the mode and stores it (core/crates/wabi-server/src/api/admin.rs:1414-1440, guard.set at :1436, return at :1441). Turning raid mode on only persists raid_mode.until (src/api/server_center.rs:1146-1163). Neither walks io.sockets(). The socket handshake (src/socketio/shared.rs:335-356, authorize_socket_identity) checks token, revocation, ensure_active_principal and ban, never the admission policy, although SioIdentity carries is_guest (shared.rs:367, :425). The admission rule exists only in handle_guest (src/api/auth.rs:693-706). So a guest connected before the change keeps its socket, its rooms and every namespace broadcast, and can open new sockets with its still-valid token.",
+    "change": "1) Move the check in handle_guest (auth.rs:693-706: raid_mode_active, allowGuest==false, mode invite/closed) into one helper, e.g. guest_admission_open(state) -> Result<bool>, reading admin_policies.json via load_auth_policy (auth.rs:23) and server_center::raid_mode_active (server_center.rs:592). handle_guest calls it unchanged in behaviour. 2) In authorize_socket_identity (shared.rs:~345, after ensure_active_principal) refuse when identity.is_guest and the helper returns false or Err (fail closed for guests only; members unaffected). 3) Add socketio::evict_guests(io, reason) next to evict_server_user (shared.rs:276-283): for each socket whose SioIdentity.is_guest, emit auth-revoked and disconnect. 4) Call it in save_policy after guard.set succeeds when key==auth_policy and the helper now says closed, and in put_raid_mode after persist succeeds when minutes>0. Immediate sign-out only; the gentler notice-with-grace option is left for the owner question below. Stores touched are admin_policies.json and server_center.json, not WabiDB records.",
+    "files": [
+     "core/crates/wabi-server/src/api/auth.rs",
+     "core/crates/wabi-server/src/api/admin.rs",
+     "core/crates/wabi-server/src/api/server_center.rs",
+     "core/crates/wabi-server/src/socketio/shared.rs",
+     "core/crates/wabi-server/tests/realtime_security_contract.rs"
+    ],
+    "failing_test": "In tests/realtime_security_contract.rs (accounts(), claims(guest,true), SocketClient::connect, event(), barrier() as in durable_revocation_evicts_idle_receivers_before_return_and_preserves_other_sessions at :510): connect a guest socket and a member socket; POST /api/admin/policies/auth_policy (route admin.rs:857) with allowGuest=false as the owner; assert the guest socket gets auth-revoked and a fresh SioIdentity connect with the same guest token is refused with auth-failed; twin: the member socket gets no auth-revoked and still receives a later namespace broadcast (e.g. presence-changed). Second case: PUT /api/server-center/raid-mode {minutes:10} evicts the guest socket, member socket survives. Third: with no policy saved and no raid, the guest still connects (proves the twin path).",
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "M",
+    "risks": "Default AuthPolicy has allow_guest true (admin.rs:136-145) and load_auth_policy returns {} when unset, so behaviour for servers that never saved a policy does not change here; answer 1 (default off) is a separate change. A damaged admin_policies.json would now refuse all guest sockets (intended fail-closed). The frontend must handle auth-revoked for guests the way it does for bans; not verified."
+   },
+   {
+    "id": "bc-guest-refresh-respects-admission",
+    "title": "Guest refresh tokens stop minting new tokens while guest access is closed",
+    "covers": [
+     "bc#1"
+    ],
+    "kind": "refusal",
+    "today": "handle_refresh (core/crates/wabi-server/src/api/auth.rs:575-625) checks token type, ban and consume_refresh, derives is_guest from an empty password_hash (:620) and mints new tokens without reading the admission policy or raid mode. A guest can keep renewing after access is closed.",
+    "change": "In handle_refresh, after loading user_row and computing is_guest, return AppError::Forbidden(\"Guest access is disabled on this server\") when is_guest and guest_admission_open (from the previous task) is false or Err. Do this before consume_refresh only if burning should not happen; simplest is after the ban check by loading the user first, so the refresh token is not consumed on refusal.",
+    "files": [
+     "core/crates/wabi-server/src/api/auth.rs",
+     "core/crates/wabi-server/tests/realtime_security_contract.rs"
+    ],
+    "failing_test": "Mint a guest via POST /api/auth/guest, save auth_policy mode=closed as owner, POST /api/auth/refresh with the guest refresh token: expect 403 (fails today with 200). Twin: a registered member's refresh succeeds under the same closed policy.",
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "S",
+    "risks": "Depends on the helper from bc-guest-close-evicts-and-refuses-guest-sockets; build after it. Ordering relative to consume_refresh decides whether a refused guest token is burned; either is safe, but pick one and test it."
+   },
+   {
+    "id": "bc-dm-message-empty-recipients-guard",
+    "title": "A DM message with no remaining recipient rooms is not broadcast to the whole namespace",
+    "covers": [
+     "bc#5"
+    ],
+    "kind": "behaviour",
+    "today": "core/crates/wabi-server/src/socketio/messages.rs:333-359 filters DM members by channel ban (:339) and calls io.to(rooms).emit(\"message\", &payload) at :358-359 with no empty check. In socketioxide an io-level emit with an empty room list and the broadcast flag goes to every socket (per the second reader's reading of socketioxide-core adapter.rs:584-589; I did not open the vendored file). Reachable by a safety-ban race: the sender passes require_socket_channel under publication_gate (:212-213) while a ban for the sender lands outside that gate, leaving every member filtered out. The same unguarded pattern is at dm_moderation.rs:202 (dm-deleted), where the second reader found the list cannot currently be empty. The existing precedent for a guard is media_reactions_signaling.rs:253-254 (if !recipients.is_empty()).",
+    "change": "Add one small helper in socketio/shared.rs, e.g. emit_to_rooms_nonempty(io, rooms: Vec<String>, event, payload), that returns without emitting when rooms is empty, and use it at messages.rs:358-359 and dm_moderation.rs:201-202 (defence in depth). No payload or persistence change.",
+    "files": [
+     "core/crates/wabi-server/src/socketio/shared.rs",
+     "core/crates/wabi-server/src/socketio/messages.rs",
+     "core/crates/wabi-server/src/socketio/dm_moderation.rs",
+     "core/crates/wabi-server/tests/realtime_security_contract.rs"
+    ],
+    "failing_test": "Racing a live ban is not deterministic, so test the helper through the real socket layer: in realtime_security_contract.rs build app(state), connect an outsider member socket, then call the (pub) helper on state.socket_io() with an empty Vec and event \"message\"; barrier(); assert the outsider received no \"message\" (today a plain io.to(vec![]).emit reaches it, so first write the test against io.to directly to see it fail, then switch to the helper). Twin: call the helper with vec![\"user-<A>\"] and assert A's socket receives it while the outsider does not. Add an integration case too: DM between A and B with both channel-banned in the DM via the blacklist, a guest/outsider socket connected, A sends a message over the socket path; assert the outsider gets no \"message\" (this exercises the filter but not the gate race).",
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "S",
+    "risks": "If the integration case cannot get A past require_socket_channel while banned, keep only the helper-level test and say so. The second reader also suggested taking publication_gate before restrict_channel in safety-ban paths (api/messages.rs:220 vs :231); that removes the race at the source but is a larger ordering change and is not planned here."
+   },
+   {
+    "id": "bc-channels-reordered-per-viewer",
+    "title": "channels-reordered sends each socket only the rooms it may see",
+    "covers": [
+     "bc#2"
+    ],
+    "kind": "behaviour",
+    "today": "core/crates/wabi-server/src/socketio/channel_ops.rs:305-314 builds {id, position, parentId} for every entry of the moderator's batch, then :316 emits to the caller and :317 calls io.broadcast().emit(\"channels-reordered\", ...) to every socket in the namespace, with no per-recipient check. The batch filter only refuses conversation ids (channel_ops.rs:111-121), so staff-only and role-locked room ids reach guests and members without the role. Other paths already filter per viewer: emit_to_channel_viewers (shared.rs:241-273) using voice_roster_visible (shared.rs:212-220: not channel-banned and channel_role_allows).",
+    "change": "Replace the io.broadcast() at channel_ops.rs:317 with a loop over io.sockets() (skipping the caller's socket, which already got its copy at :316): for each socket with SioIdentity, keep only entries whose id passes the same check as voice_roster_visible, and set parentId to null when the parent fails it; cache the filtered list per user_id like emit_to_channel_viewers does; skip the socket when no entries remain. Fail closed (send nothing) when the blacklist or role check errors. Reuse/expose voice_roster_visible as pub(crate) rather than writing a new rule.",
+    "files": [
+     "core/crates/wabi-server/src/socketio/channel_ops.rs",
+     "core/crates/wabi-server/src/socketio/shared.rs",
+     "core/crates/wabi-server/tests/realtime_security_contract.rs"
+    ],
+    "failing_test": "Following moderator_reorder_cannot_change_voice_parent_links_but_still_organizes_categories (:811) and reorder_outcome/reordered helpers (:778-808): create an open room and a room with a min role of moderator (staff-only); connect the owner (reorders), a plain member socket and a signed guest socket; owner emits reorder-channels with both ids; assert the member's and guest's channels-reordered contain the open room and not the staff-only id (fails today). Twin: a moderator socket receives both ids.",
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "S",
+    "risks": "Per-socket role checks cost one lookup per user per reorder (cached per user). The caller-reflection at :316 stays unfiltered because the caller could already see every entry it sent. Clients relying on the broadcast to reflect another staff member's changes still get them if they can see the rooms."
+   }
+  ],
+  "not_planned_and_why": [
+   "bc#3 channel-access-policy-updated broadcasting a room id (server_center.rs:672-674, :1080) and the related channel-access-revoked fan-out (shared.rs:135-156): second reader marked owner-decision (opaque id only); listed as a question.",
+   "bc#4 channel-deleted carrying ids of deleted hidden rooms (api/channels.rs:532-539): owner-decision; listed as a question.",
+   "bc#6 single-device /logout not ending a socket opened with an older access token (auth.rs:556-564, shared.rs:1296-1327): owner-decision; question 12 covers sign-out everywhere, which already works through the user floor; listed as a question.",
+   "bc#7 deactivated account keeping an idle socket: not-real today, no production writer sets is_active=false (only tests, e.g. auth_credentials.rs:929). Latent; add disconnect when such a writer is added.",
+   "bc#8 emit_to_channel_viewers lacking a DM/group check (shared.rs:212-220): not-real today, every caller gates by kind (api/channels.rs:255-270, voice_policy.rs:345-349, wiring_handlers.rs:727-729). Optional hardening only.",
+   "AuthPolicy::default() has allow_guest: true (api/admin.rs:136-145), which conflicts with owner answer 1 (guest access off by default). Not a push leak and not one of the confirmed candidates; it needs its own task.",
+   "The judge's open questions about guests receiving ban/role/member-list events, lore-roles-updated, and non-joined sockets have no confirmed candidate behind them in this list; carried as owner questions, no tasks planned."
+  ],
+  "questions_for_owner": [
+   "When a room's access rule changes, should everyone be sent that room's id? Recommended: no. Send the id only to people who can open the room (before or after the change) and send everyone else a bare \"refresh your room list\" signal. The app doesn't use the id anyway (frontend socketConnectionCore.ts:831-840). The \"you lost access\" notice should also go only to people who could see the room before.",
+   "When a room is deleted, should people who could never see it be told its id? Recommended: no. Send each person only the ids of deleted rooms they could see, and nothing at all if they could see none.",
+   "Should signing out on one device also cut off that browser's other open tabs, and stop its refresh token from working? Recommended: yes for the same browser session: sign-out ends the refresh token and every live connection made from that sign-in. Leave other devices alone, since that is what \"sign out everywhere\" is for.",
+   "When guest access is closed with the gentler notice rather than an immediate sign-out, how long is the grace time, and what may guests still receive during it? Recommended: a short fixed grace time (for example 10 minutes) in which guests receive only the notice and their own direct messages, with no server-wide updates. For now the planned fix signs guests out at once.",
+   "Should guests (unknown visitors) see staff actions on named members (bans, unbans, role changes, voice mutes) and the live member list and profile changes? Recommended: no for staff actions; send those to registered members only. Show guests members only in the rooms they share, or decide this explicitly together with the guest-access setting.",
+   "Should the full Lore role settings be pushed to everyone when they change, even though only admins can ask for them? Recommended: no. Send the full settings to admins and only a \"changed\" signal to everyone else.",
+   "Guest access defaults to on in code today, but your answer 1 says it should be off until you switch it on. Should a server that never saved the setting be switched to off? Recommended: yes, as you answered, done as a separate change."
+  ],
+  "summary_for_owner": "Three problems were confirmed, so there are four fixes. Most serious: when you close guest access or turn on raid mode, guests who are already connected stay connected and keep getting live updates indefinitely, and they can keep renewing their sign-in. The plan signs them out at once, refuses them if they try to reconnect, and stops their sign-in from being renewed. Second: in a rare timing case, a direct message could be sent to everyone connected instead of just the people in that chat. A guard will stop the message going out when nobody is left to receive it. Third: when staff reorder rooms, everyone is told the ids and positions of hidden staff-only and role-locked rooms. Each person will now get only the rooms they can see. Each fix has a test that should fail before the fix and pass after it. Nothing about stored data changes. Some questions need your decision first."
+ }
+}
