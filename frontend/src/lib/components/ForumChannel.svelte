@@ -456,26 +456,26 @@
 		forumErrorStore.set(null);
 	}
 
-	async function handleCreateNewThread(body: string, title?: string, category?: string): Promise<boolean> {
+	async function handleCreateNewThread(body: string, title?: string, category?: string): Promise<true | string | false> {
 		if (!effectiveChannel) return false;
 		const submittingChannel = effectiveChannel;
-		// The form says its own failure; the store's line is not repeated anywhere else.
-		const { result: post } = await runAction(() => createThread(submittingChannel, body, title, undefined, category || undefined), (done) => Boolean(done));
+		// The form says its own failure (the server's reason); the store's line is not repeated anywhere else.
+		const { result: post, failure } = await runAction(() => createThread(submittingChannel, body, title, undefined, category || undefined), (done) => Boolean(done));
 		if (post && submittingChannel === effectiveChannel) {
 			showNewThread = false;
 			if (category) activeCategory = category;
 			void selectThread(post);
 		}
-		return Boolean(post);
+		return post ? true : (failure ?? false);
 	}
 
-	async function handleReply(body: string): Promise<boolean> {
+	async function handleReply(body: string): Promise<true | string | false> {
 		if (!effectiveChannel || !selectedThreadId) return false;
 		const channel = effectiveChannel;
 		const threadId = selectedThreadId;
-		// The reply dock says its own failure, beside the draft; no second notice above the article.
-		const { result } = await runAction(() => createPost(channel, threadId, body), (done) => Boolean(done));
-		return Boolean(result);
+		// The reply dock says its own failure (the server's reason), beside the draft; no second notice above the article.
+		const { result, failure } = await runAction(() => createPost(channel, threadId, body), (done) => Boolean(done));
+		return result ? true : (failure ?? false);
 	}
 
 	async function handleVote(post: ForumPost, direction: 'up' | 'down') {
