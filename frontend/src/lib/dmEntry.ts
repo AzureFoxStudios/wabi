@@ -87,7 +87,7 @@ function dmCreatePayloadMatchesTarget(payload: { channel?: Channel; channelId?: 
 	if (channel?.otherUser?.id && normalizeCreateDmTargetId(channel.otherUser.id) === normalizedTarget) return true;
 	if (channel?.otherUser?.dbUserId && normalizeCreateDmTargetId(`user-${channel.otherUser.dbUserId}`) === normalizedTarget) return true;
 	if (channel?.members?.some((memberId) => normalizeCreateDmTargetId(memberId) === normalizedTarget)) return true;
-	return Boolean(payload.channelId && payload.channelId.includes(normalizedTarget));
+	return Boolean(payload.channelId && dmChannelIdIncludesTarget(payload.channelId, normalizedTarget));
 }
 
 /** True when `channelId` is a `dm-user-{a}-user-{b}` id with the target as a or b. */

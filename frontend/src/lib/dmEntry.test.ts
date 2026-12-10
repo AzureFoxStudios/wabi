@@ -137,6 +137,24 @@ describe('create DM answers', () => {
 		expect(await pending).toEqual({ ok: true, channelId: 'dm-user-1-user-12', channel: undefined });
 	});
 
+	test('a dm-created for a DM whose id only contains the target as a substring is ignored', async () => {
+		const sock = fakeSocket();
+		const pending = awaitDmCreation(sock, 'user-12');
+		// Another in-flight create (user-123) answers first.
+		sock.fire('dm-created', {
+			channelId: 'dm-user-1-user-123',
+			channel: { id: 'dm-user-1-user-123', members: ['user-1', 'user-123'], otherUser: { id: 'user-123' } },
+			otherUser: { id: 'user-123' }
+		});
+		// The requester's id contains the target's: still not this pair.
+		sock.fire('dm-created', { channelId: 'dm-user-123-user-7', otherUser: { id: 'user-7' } });
+		sock.fire('dm-created', { channelId: 'dm-user-112-user-2' });
+		expect(sock.listeners()).toBe(2);
+		sock.fire('dm-created', { channelId: 'dm-user-1-user-12', otherUser: { id: 'user-12' } });
+		expect(await pending).toEqual({ ok: true, channelId: 'dm-user-1-user-12', channel: undefined });
+		expect(sock.listeners()).toBe(0);
+	});
+
 	test('a create refusal without a channel id still settles the request', async () => {
 		const sock = fakeSocket();
 		const pending = awaitDmCreation(sock, 'user-12');
