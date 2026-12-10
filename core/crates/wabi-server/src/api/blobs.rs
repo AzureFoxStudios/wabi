@@ -3,9 +3,17 @@
 //! - POST /api/blobs/upload — raw body = blob bytes, query params for metadata.
 //! - GET  /api/blobs/{hash} — download blob.
 //! - GET  /api/blobs/{hash}/meta — get blob metadata.
-//! - GET  /api/blobs — list non-deleted blobs.
+//! - GET  /api/blobs — list non-deleted blobs (admin only).
 //!
-//! Phase 3: primary stores all blobs. Helper cache nodes mirror via jobs later.
+//! Upload needs a signed-in, non-guest account. Download and metadata need
+//! either a signed-in account (any account the auth extractor accepts, guests
+//! and bot tokens included) or a paired helper node with the blob-cache
+//! capability (`x-wabi-node-id` + `x-wabi-node-secret`). Anyone else gets 401
+//! before the hash is looked up, so a stranger cannot fetch a blob or learn
+//! whether a hash exists. There is no per-room check: a signed-in account can
+//! fetch any blob whose hash it knows.
+//!
+//! Phase 3: primary stores all blobs. Helper cache nodes mirror via jobs.
 
 use axum::{
     extract::{Path, Query, State},
@@ -93,12 +101,47 @@ async fn upload_blob(
     }))
 }
 
+const NODE_ID_HEADER: &str = "x-wabi-node-id";
+const NODE_SECRET_HEADER: &str = "x-wabi-node-secret";
+
+/// Who may read a blob's bytes or details: a signed-in account, or a paired,
+/// non-revoked helper node that has the blob-cache capability.
+async fn admit_blob_reader(
+    state: &AppState,
+    auth: &OptionalAuthUser,
+    headers: &HeaderMap,
+) -> bool {
+    if auth.0.is_some() {
+        return true;
+    }
+    let header = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
+    let (Some(node_id), Some(node_secret)) =
+        (header(NODE_ID_HEADER), header(NODE_SECRET_HEADER))
+    else {
+        return false;
+    };
+    match state
+        .node_registry
+        .authenticate_node(node_id, node_secret)
+        .await
+    {
+        Ok(node) => node
+            .capabilities
+            .contains(&crate::nodes::NodeCapability::BlobCache),
+        Err(_) => false,
+    }
+}
+
 /// GET /api/blobs/{hash}
 async fn download_blob(
-    _auth: OptionalAuthUser,
+    auth: OptionalAuthUser,
     State(state): State<Arc<AppState>>,
     Path(hash): Path<String>,
+    headers: HeaderMap,
 ) -> Result<impl IntoResponse, BlobApiError> {
+    if !admit_blob_reader(&state, &auth, &headers).await {
+        return Err(BlobApiError::Unauthorized);
+    }
     let meta = state
         .blob_registry
         .get_meta(&hash)
@@ -194,10 +237,14 @@ fn download_disposition(original_name: &str) -> HeaderValue {
 
 /// GET /api/blobs/{hash}/meta
 async fn blob_meta(
-    _auth: OptionalAuthUser,
+    auth: OptionalAuthUser,
     State(state): State<Arc<AppState>>,
     Path(hash): Path<String>,
+    headers: HeaderMap,
 ) -> Result<Json<crate::blobs::BlobMeta>, BlobApiError> {
+    if !admit_blob_reader(&state, &auth, &headers).await {
+        return Err(BlobApiError::Unauthorized);
+    }
     let meta = state
         .blob_registry
         .get_meta(&hash)
@@ -257,7 +304,7 @@ impl IntoResponse for BlobApiError {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use axum::{
         body::{to_bytes, Body},
@@ -322,10 +369,8 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn real_blob_route_sandboxes_active_mime_preserves_bytes_and_supports_head() {
-        let dir = tempfile::tempdir().unwrap();
-        let state = Arc::new(
+    pub(crate) async fn blob_test_state(dir: &tempfile::TempDir) -> Arc<AppState> {
+        Arc::new(
             AppState::new(crate::config::ServerConfig {
                 host: "127.0.0.1".into(),
                 port: 0,
@@ -352,7 +397,213 @@ mod tests {
             })
             .await
             .unwrap(),
+        )
+    }
+
+    /// A signed access token for a freshly created account.
+    async fn account_bearer(state: &AppState, username: &str) -> String {
+        use wabidb::engine::wabi_store::WabiStore;
+        let uid = state.wdb.create_user(username, None, "hash").await.unwrap();
+        let now = chrono::Utc::now().timestamp();
+        let token = jsonwebtoken::encode(
+            &jsonwebtoken::Header::default(),
+            &crate::auth_extractor::JwtClaims {
+                sub: uid.to_string(),
+                username: username.into(),
+                is_guest: false,
+                iat: now,
+                exp: now + 3600,
+                jti: format!("{username}-session"),
+                stepup: false,
+                token_type: "access".into(),
+            },
+            &jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes()),
+        )
+        .unwrap();
+        format!("Bearer {token}")
+    }
+
+    /// Pair a helper node with the given capabilities; returns (id, secret).
+    pub(crate) async fn paired_node(
+        state: &AppState,
+        name: &str,
+        capabilities: Vec<crate::nodes::NodeCapability>,
+    ) -> (String, String) {
+        let token = state
+            .node_registry
+            .create_pairing_token(
+                name.into(),
+                capabilities,
+                std::time::Duration::from_secs(60),
+            )
+            .await
+            .unwrap();
+        let joined = state
+            .node_registry
+            .join_with_token(crate::nodes::JoinNodeRequest {
+                token: token.token,
+                display_name: name.into(),
+                public_key: format!("{name}-public-key"),
+                reachability: crate::nodes::NodeReachability::OutboundOnly,
+                endpoint: None,
+            })
+            .await
+            .unwrap();
+        (joined.node.node_id, joined.node_secret)
+    }
+
+    fn node_get(uri: String, id: &str, secret: &str) -> Request<Body> {
+        Request::get(uri)
+            .header("x-wabi-node-id", id)
+            .header("x-wabi-node-secret", secret)
+            .body(Body::empty())
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn blob_bytes_and_meta_refuse_a_caller_with_no_credential() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = blob_test_state(&dir).await;
+        let app = routes(Arc::clone(&state)).with_state(Arc::clone(&state));
+        let meta = state
+            .blob_registry
+            .store_blob(
+                b"private bytes",
+                "secret-plan.pdf".into(),
+                "application/pdf".into(),
+                Some("7".into()),
+                Some("channel-1".into()),
+                Some("message-1".into()),
+                None,
+            )
+            .await
+            .unwrap();
+        for uri in [
+            format!("/{}", meta.hash),
+            format!("/{}/meta", meta.hash),
+            "/absent-hash".to_string(),
+            "/absent-hash/meta".to_string(),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(Request::get(&uri).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{uri}");
+            let body = to_bytes(response.into_body(), 1024).await.unwrap();
+            assert_eq!(body.as_ref(), b"unauthorized", "{uri}");
+        }
+        // A forged bearer is no credential either.
+        let forged = app
+            .clone()
+            .oneshot(
+                Request::get(format!("/{}", meta.hash))
+                    .header(header::AUTHORIZATION, "Bearer not-a-token")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(forged.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn blob_bytes_and_meta_serve_an_account_and_a_blob_cache_helper() {
+        use crate::nodes::NodeCapability;
+        let dir = tempfile::tempdir().unwrap();
+        let state = blob_test_state(&dir).await;
+        let app = routes(Arc::clone(&state)).with_state(Arc::clone(&state));
+        let meta = state
+            .blob_registry
+            .store_blob(
+                b"mirror me",
+                "drawing.dxf".into(),
+                "application/dxf".into(),
+                Some("7".into()),
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        let bytes_uri = format!("/{}", meta.hash);
+        let meta_uri = format!("/{}/meta", meta.hash);
+
+        let bearer = account_bearer(&state, "blob-reader").await;
+        let bytes = app
+            .clone()
+            .oneshot(
+                Request::get(&bytes_uri)
+                    .header(header::AUTHORIZATION, &bearer)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bytes.status(), StatusCode::OK);
+        assert_eq!(
+            to_bytes(bytes.into_body(), 1024).await.unwrap().as_ref(),
+            b"mirror me"
         );
+        let details = app
+            .clone()
+            .oneshot(
+                Request::get(&meta_uri)
+                    .header(header::AUTHORIZATION, &bearer)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(details.status(), StatusCode::OK);
+        let json: serde_json::Value =
+            serde_json::from_slice(&to_bytes(details.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(json["originalName"], "drawing.dxf");
+
+        let (cache_id, cache_secret) =
+            paired_node(&state, "blob-cache", vec![NodeCapability::BlobCache]).await;
+        for uri in [&bytes_uri, &meta_uri] {
+            let response = app
+                .clone()
+                .oneshot(node_get(uri.clone(), &cache_id, &cache_secret))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "blob-cache helper {uri}");
+        }
+
+        let (relay_id, relay_secret) =
+            paired_node(&state, "relay", vec![NodeCapability::MediaRelay]).await;
+        for uri in [&bytes_uri, &meta_uri] {
+            let relay = app
+                .clone()
+                .oneshot(node_get(uri.clone(), &relay_id, &relay_secret))
+                .await
+                .unwrap();
+            assert_eq!(relay.status(), StatusCode::UNAUTHORIZED, "relay-only {uri}");
+            let wrong = app
+                .clone()
+                .oneshot(node_get(uri.clone(), &cache_id, "wrong-secret"))
+                .await
+                .unwrap();
+            assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED, "wrong secret {uri}");
+        }
+
+        state.node_registry.revoke_node(&cache_id).await.unwrap();
+        for uri in [&bytes_uri, &meta_uri] {
+            let revoked = app
+                .clone()
+                .oneshot(node_get(uri.clone(), &cache_id, &cache_secret))
+                .await
+                .unwrap();
+            assert_eq!(revoked.status(), StatusCode::UNAUTHORIZED, "revoked {uri}");
+        }
+    }
+
+    #[tokio::test]
+    async fn real_blob_route_sandboxes_active_mime_preserves_bytes_and_supports_head() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = blob_test_state(&dir).await;
+        let bearer = account_bearer(&state, "sandbox-reader").await;
         let app = routes(Arc::clone(&state)).with_state(Arc::clone(&state));
         for (name, mime, bytes) in [
             (
@@ -383,6 +634,7 @@ mod tests {
                 .clone()
                 .oneshot(
                     Request::get(format!("/{}", meta.hash))
+                        .header(header::AUTHORIZATION, &bearer)
                         .body(Body::empty())
                         .unwrap(),
                 )
@@ -410,6 +662,7 @@ mod tests {
                 .clone()
                 .oneshot(
                     Request::head(format!("/{}", meta.hash))
+                        .header(header::AUTHORIZATION, &bearer)
                         .body(Body::empty())
                         .unwrap(),
                 )
@@ -420,7 +673,12 @@ mod tests {
             assert!(to_bytes(head.into_body(), 1024).await.unwrap().is_empty());
         }
         let missing = app
-            .oneshot(Request::get("/absent").body(Body::empty()).unwrap())
+            .oneshot(
+                Request::get("/absent")
+                    .header(header::AUTHORIZATION, &bearer)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
         assert_eq!(missing.status(), StatusCode::NOT_FOUND);

@@ -116,12 +116,6 @@ const OPEN_PENDING_OWNER_DECISION: &[(&str, &str, &str, &str)] = &[
     ("GET", "/addons/{id}",
      "one add-on's capability record, or 404 naming the id when it is not enabled (F-08)",
      "no anonymous caller found: frontend addons/loader.ts fetchAddonManifest runs signed in and sends a bearer when it has one; kept open with GET /addons (F-08)"),
-    ("GET", "/blobs/{hash}",
-     "the stored file bytes of any blob whose hash the caller knows",
-     "helper nodes: helper_client.rs blob_mirror job downloads it from the primary with no credential"),
-    ("GET", "/blobs/{hash}/meta",
-     "the blob's metadata: original name, MIME type, size, upload time, uploader user id, channel id, message id, storage node ids",
-     "helper nodes: helper_client.rs blob_mirror job reads originalName/mimeType from it with no credential"),
 ];
 
 /// Mount conditions (the `gate` column of the table). A route whose gate is

@@ -393,7 +393,13 @@ async fn execute_job(
 
             // Download blob from primary
             let url = format!("{}/api/blobs/{}", identity.primary_url, hash);
-            let bytes = match client.get(&url).send().await {
+            let bytes = match client
+                .get(&url)
+                .header("x-wabi-node-id", &identity.node_id)
+                .header("x-wabi-node-secret", &identity.node_secret)
+                .send()
+                .await
+            {
                 Ok(resp) if resp.status().is_success() => match resp.bytes().await {
                     Ok(b) => b.to_vec(),
                     Err(e) => {
@@ -414,7 +420,13 @@ async fn execute_job(
 
             // Fetch metadata to preserve original_name / mime_type
             let meta_url = format!("{}/api/blobs/{}/meta", identity.primary_url, hash);
-            let (name, mime) = match client.get(&meta_url).send().await {
+            let (name, mime) = match client
+                .get(&meta_url)
+                .header("x-wabi-node-id", &identity.node_id)
+                .header("x-wabi-node-secret", &identity.node_secret)
+                .send()
+                .await
+            {
                 Ok(resp) if resp.status().is_success() => {
                     match resp.json::<serde_json::Value>().await {
                         Ok(val) => (
@@ -758,6 +770,57 @@ mod security_tests {
         assert_eq!(count.load(Ordering::SeqCst), 0);
         origin_task.abort();
         sink_task.abort();
+    }
+
+    #[tokio::test]
+    async fn blob_mirror_job_sends_the_node_credential_and_mirrors_the_blob() {
+        use crate::api::blobs::tests::{blob_test_state, paired_node};
+        use crate::nodes::NodeCapability;
+        let dir = tempfile::tempdir().unwrap();
+        let state = blob_test_state(&dir).await;
+        let meta = state
+            .blob_registry
+            .store_blob(
+                b"mirror payload",
+                "model.glb".into(),
+                "model/gltf-binary".into(),
+                Some("7".into()),
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        let (node_id, node_secret) =
+            paired_node(&state, "blob-cache", vec![NodeCapability::BlobCache]).await;
+        let app = axum::Router::new()
+            .nest("/api/blobs", crate::api::blobs::routes(state.clone()))
+            .with_state(state.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let primary_url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let identity = HelperIdentity {
+            node_id,
+            node_secret,
+            primary_url,
+            ..Default::default()
+        };
+        let local = BlobRegistry::new_persistent(dir.path().join("helper_blobs"));
+        let (ok, _, error) = execute_job(
+            &helper_http_client().unwrap(),
+            &identity,
+            &serde_json::json!("blob_mirror"),
+            &serde_json::json!({"hash": meta.hash}),
+            &local,
+            &None,
+            &dir.path().to_string_lossy(),
+        )
+        .await;
+        assert!(ok, "mirror failed: {error:?}");
+        let mirrored = local.get_meta(&meta.hash).await.unwrap();
+        assert_eq!(mirrored.original_name, "model.glb");
+        assert_eq!(mirrored.mime_type, "model/gltf-binary");
+        server.abort();
     }
 
     #[cfg(unix)]
