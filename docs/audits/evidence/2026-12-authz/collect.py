@@ -64,7 +64,9 @@ def scrub(text):
         if m.group(0) in KEPT_ADDRESSES or not any(ip in n for n in PRIVATE_NETS):
             return m.group(0)
         return '192.0.2.' + m.group(0).rsplit('.', 1)[1]
-    text = re.sub(r'(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])', repl, text)
+    # The lookahead allows a full stop after the address (the end of a
+    # sentence) but not a fifth number, which would make it a version string.
+    text = re.sub(r'(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?!\d|\.\d)', repl, text)
     # Agents quote where they worked and which tool wrote a commit trailer.
     # Neither belongs in the repository: paths become repository-relative or a
     # placeholder, and tool names are dropped.

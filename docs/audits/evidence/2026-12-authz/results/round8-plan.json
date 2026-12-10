@@ -5439,7 +5439,7 @@
      "core/crates/wabi-server/src/api/lan.rs",
      "core/crates/wabi-server/tests/lan_access_contract.rs"
     ],
-    "failing_test": "New core/crates/wabi-server/tests/lan_access_contract.rs, with setup from tests/friends_contract.rs.\nSeed a helper with lan_reachable_at http://192.0.2.5:8080, using the pairing pattern in helper_resource_security_contract.rs (:225-255).\nTest `lan_helper_list_and_route_are_for_registered_members_only`:\n- Guest /lan/discover -> 403, and the body does not contain 192.168.1.5.\n- Guest /lan/route -> 403.\n- The same two requests as a Bot -> 403.\n- Twin: a member gets 200 on both.\nBefore the change, the guest and the bot get 200.",
+    "failing_test": "New core/crates/wabi-server/tests/lan_access_contract.rs, with setup from tests/friends_contract.rs.\nSeed a helper with lan_reachable_at http://192.0.2.5:8080, using the pairing pattern in helper_resource_security_contract.rs (:225-255).\nTest `lan_helper_list_and_route_are_for_registered_members_only`:\n- Guest /lan/discover -> 403, and the body does not contain 192.0.2.5.\n- Guest /lan/route -> 403.\n- The same two requests as a Bot -> 403.\n- Twin: a member gets 200 on both.\nBefore the change, the guest and the bot get 200.",
     "stored_data_change": false,
     "stored_data_path": "none",
     "needs_ui": false,
