@@ -284,7 +284,8 @@ export function buildUserMenuItems(ctx: BuildMenuContext): ContextMenuItem[] {
 
 		items.push({ id: 'role-divider', type: 'separator' });
 
-		// The server refuses a moderator or admin role for a bot; removing one stays offered.
+		// The server refuses a moderator or admin role for a bot and always reports a bot
+		// as member/developer/artist, so staff grants are skipped for bots.
 		const staffRoleNames = new Set(['owner', 'admin', 'mod', 'moderator']);
 		for (const role of offerable) {
 			const hasRole = targetRoles.has(role.roleName);

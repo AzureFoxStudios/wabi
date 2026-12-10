@@ -142,10 +142,20 @@ describe('member menu for a bot', () => {
 		expect(ids).toContain('make-role:admin');
 	});
 
-	test('a stray staff role on a bot can still be removed', () => {
-		const ids = menu(user(1, 'owner'), bot(7, ['mod']));
-		expect(ids).toContain('remove-role:mod');
+	// The server reports a bot only as member/developer/artist (effective_user_role),
+	// so these are the role states a real menu can see for a bot.
+	test('a developer bot can have that role removed or be reset to member', () => {
+		const ids = menu(user(1, 'owner'), bot(7, ['developer']));
+		expect(ids).toContain('remove-role:developer');
 		expect(ids).toContain('reset-member');
+		expect(ids).not.toContain('make-role:mod');
+		expect(ids).not.toContain('make-role:admin');
+	});
+
+	test('a bot reported as member is offered no staff removal', () => {
+		const ids = menu(user(1, 'owner'), bot(7));
+		expect(ids).not.toContain('remove-role:mod');
+		expect(ids).not.toContain('reset-member');
 	});
 
 	test('a bot keeps the Lore roles from the catalog', () => {
