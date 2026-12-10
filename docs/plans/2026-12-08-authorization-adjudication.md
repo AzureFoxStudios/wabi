@@ -143,7 +143,7 @@ The map and the plan are in `results/rank-map.json` and `results/round5-plan.jso
 
 - Held back as an owner question: making a voice room listen-only. The plan made it owner-only because the setting silences the owner too; that would take an ordinary room setting away from admins. The alternative is that listen-only never silences the owner or an admin.
 - Narrowed: pinning. The rank comparison is added for community channels only. Pinning inside a DM or group, which today only a participant who is an admin can do, is left as it is until the owner decides whether every participant or nobody may pin there.
-- Narrowed: closing an SFU media room becomes owner-only. The plan also refused it to the owner for a DM or group call; the owner keeps that power until the question of the owner's reach into private conversations is decided.
+- Narrowed: closing an SFU media room becomes owner-only. The plan also refused it to the owner for a DM or group call; Answer 28 (2026-12-10): a DM or group media room is hidden from everyone outside the chat, and is closed only from inside it, by either person in a DM or by the group's owner in a group; server rank adds nothing there.
 
 Three points the first message left open were answered by the owner later the same day:
 

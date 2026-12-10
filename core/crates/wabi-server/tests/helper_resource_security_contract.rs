@@ -2004,3 +2004,113 @@ async fn private_chat_media_room_list_fails_closed() {
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{}", String::from_utf8_lossy(&body));
     assert_eq!(&body[..], b"media rooms could not be checked");
 }
+
+/// Question 28: a DM or group media room is closed only from inside the chat,
+/// by either person in a DM or by the group's owner in a group. Server rank,
+/// the owner's included, adds nothing there; anyone outside gets 404.
+#[tokio::test]
+async fn private_chat_media_rooms_are_closed_from_inside_the_chat_only() {
+    let (_dir, state, owner, admin, mut rooms) = private_media_room_fixture().await;
+    let room_of = |rooms: &[(&'static str, String)], label: &str| {
+        rooms.iter().find(|(l, _)| *l == label).unwrap().1.clone()
+    };
+    let group = state
+        .media_registry
+        .get_room(&room_of(&rooms, "G"))
+        .await
+        .unwrap()
+        .channel_id;
+    let group_channel = state.wdb.get_channel(&group).await.unwrap().unwrap();
+    let x = group_channel.owner_user_id;
+    let y = state
+        .wdb
+        .list_channel_members(&group)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|m| m.user_id)
+        .find(|uid| *uid != x)
+        .unwrap();
+    // K: a group x owns where the server owner is a plain member.
+    let k = state
+        .wdb
+        .create_channel("K", ChannelKind::GroupDm, x, false)
+        .await
+        .unwrap();
+    for uid in [x, owner] {
+        state
+            .wdb
+            .add_channel_member(&k, uid, MemberRole::Member)
+            .await
+            .unwrap();
+    }
+    let k_room = state.media_registry.create_room(k, 10).await.unwrap();
+    rooms.push(("K", k_room.room_id));
+
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let close = |who: u64, label: &'static str| {
+        let app = app.clone();
+        let state = state.clone();
+        let room = room_of(&rooms, label);
+        async move {
+            let response = app
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri(format!("/media/rooms/{room}/close"))
+                        .header(
+                            "authorization",
+                            format!("Bearer {}", token(&state, who, "access", false)),
+                        )
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let status = response.status();
+            let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+            (status, String::from_utf8_lossy(&body).into_owned(), room)
+        }
+    };
+    let closed = |room: String| {
+        let state = state.clone();
+        async move {
+            state.media_registry.get_room(&room).await.unwrap().status
+                == wabi_server::media::MediaRoomStatus::Closed
+        }
+    };
+
+    let before = media_snapshot(&state).await;
+    let seq = state.wdb.engine().projection_state().applied_commit_seq();
+    for label in ["G", "D"] {
+        let (status, body, room) = close(owner, label).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "owner closed {label}: {body}");
+        assert_eq!(body, "room not found");
+        assert!(!closed(room).await, "{label} closed");
+    }
+    for (who, label, name) in [
+        (y, "G", "y, not the group owner"),
+        (owner, "K", "the owner, a plain member of K"),
+        (admin, "voice", "a non-owner admin"),
+    ] {
+        let (status, body, room) = close(who, label).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{name} closed {label}: {body}");
+        assert!(!closed(room).await, "{label} closed");
+    }
+    assert_eq!(media_snapshot(&state).await, before, "refused close side effects");
+    assert_eq!(
+        state.wdb.engine().projection_state().applied_commit_seq(),
+        seq
+    );
+
+    for (who, label, name) in [
+        (y, "D", "y, a person in the DM"),
+        (x, "G", "x, the group owner"),
+        (owner, "H", "the owner, who created H"),
+        (owner, "voice", "the owner"),
+    ] {
+        let (status, body, room) = close(who, label).await;
+        assert_eq!(status, StatusCode::OK, "{name} could not close {label}: {body}");
+        assert!(closed(room).await, "{label} not closed");
+    }
+}

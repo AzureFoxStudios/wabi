@@ -380,13 +380,58 @@ async fn close_room(
     let operation_state = state.clone();
     authorization
         .run(&operation_state, async move {
-            if auth.is_guest || auth.is_bot || !state.is_admin(auth.user_id).await {
-                return Err(MediaApiError::Forbidden);
+            let existing = state
+                .media_registry
+                .get_room(&room_id)
+                .await
+                .ok_or(MediaApiError::NotFound)?;
+            fn unavailable(error: impl std::fmt::Display) -> MediaApiError {
+                tracing::error!("media room close check failed: {error}");
+                MediaApiError::RoomCheckUnavailable
             }
-            // A media room carries no participant list, so a close by server
-            // rank may reach accounts of equal or higher rank: owner only.
-            if !state.is_owner(auth.user_id).await {
-                return Err(MediaApiError::Forbidden);
+            let channel_id = existing.channel_id.as_str();
+            let channel = state.wdb.get_channel(channel_id).await.map_err(unavailable)?;
+            let private = match &channel {
+                Some(channel) => crate::channel_access::is_conversation(channel.channel_kind),
+                None => channel_id.starts_with("dm-") || channel_id.starts_with("group-"),
+            };
+            if private {
+                // A DM or group call is closed from inside the chat only:
+                // either person in a DM, the group's owner in a group.
+                // Server rank is never consulted here.
+                let Some(channel) = channel else {
+                    return Err(MediaApiError::NotFound);
+                };
+                if !crate::channel_access::is_member(&state, auth.user_id, channel_id)
+                    .await
+                    .map_err(unavailable)?
+                {
+                    return Err(MediaApiError::NotFound);
+                }
+                if auth.is_guest || auth.is_bot {
+                    return Err(MediaApiError::Forbidden);
+                }
+                if channel.channel_kind == ChannelKind::GroupDm {
+                    let members = state
+                        .wdb
+                        .list_channel_members(channel_id)
+                        .await
+                        .map_err(unavailable)?;
+                    if crate::channel_access::group_owner(&channel, &members)
+                        != Some(auth.user_id as u64)
+                    {
+                        return Err(MediaApiError::Forbidden);
+                    }
+                }
+            } else {
+                if auth.is_guest || auth.is_bot || !state.is_admin(auth.user_id).await {
+                    return Err(MediaApiError::Forbidden);
+                }
+                // A media room carries no participant list, so a close by server
+                // rank may reach accounts of equal or higher rank: owner only.
+                if !state.is_owner(auth.user_id).await {
+                    return Err(MediaApiError::Forbidden);
+                }
             }
             let room = state
                 .media_registry
