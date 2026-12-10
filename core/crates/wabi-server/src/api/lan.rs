@@ -86,9 +86,14 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
 
 async fn get_lan_route(
     State(state): State<Arc<AppState>>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Query(req): Query<RouteRequest>,
 ) -> Result<Json<RouteResponse>, LanRouteError> {
+    if auth.is_guest || auth.is_bot {
+        return Err(LanRouteError::Forbidden(
+            "Helper machines are visible to registered members only",
+        ));
+    }
     // Decode capability
     let capability: LocalCapability = req
         .capability
@@ -123,7 +128,7 @@ async fn get_lan_route(
         node_endpoint,
         capability,
         resource_id: req.resource_id,
-        user_id: _auth.user_id,
+        user_id: auth.user_id,
         issued_at: now,
         expires_at: expires,
         signature: String::new(),
@@ -141,8 +146,13 @@ async fn get_lan_route(
 
 async fn get_lan_discover(
     State(state): State<Arc<AppState>>,
-    _auth: AuthUser,
-) -> Json<DiscoverResponse> {
+    auth: AuthUser,
+) -> Result<Json<DiscoverResponse>, LanRouteError> {
+    if auth.is_guest || auth.is_bot {
+        return Err(LanRouteError::Forbidden(
+            "Helper machines are visible to registered members only",
+        ));
+    }
     let nodes = state.node_registry.list_nodes().await;
     let now = chrono::Utc::now();
 
@@ -188,7 +198,7 @@ async fn get_lan_discover(
     }
 
     let count = helpers.len();
-    Json(DiscoverResponse { count, helpers })
+    Ok(Json(DiscoverResponse { count, helpers }))
 }
 
 // ---------------------------------------------------------------------------
@@ -198,6 +208,8 @@ async fn get_lan_discover(
 pub enum LanRouteError {
     BadRequest(String),
     NoLanHelper,
+    /// Guests and bots may not see helper machines or their LAN addresses.
+    Forbidden(&'static str),
 }
 
 impl IntoResponse for LanRouteError {
@@ -205,6 +217,11 @@ impl IntoResponse for LanRouteError {
         match self {
             LanRouteError::BadRequest(msg) => (StatusCode::BAD_REQUEST, msg).into_response(),
             LanRouteError::NoLanHelper => StatusCode::NO_CONTENT.into_response(),
+            LanRouteError::Forbidden(msg) => (
+                StatusCode::FORBIDDEN,
+                Json(serde_json::json!({ "error": msg })),
+            )
+                .into_response(),
         }
     }
 }
