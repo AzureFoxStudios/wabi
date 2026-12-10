@@ -9,6 +9,9 @@
 //! - POST /api/bot/unprompted — owner-only, allows untriggered posts in one channel
 //! - GET  /api/bot/audit?botUserId= — owner-only, the bot's audit log
 //!
+//! Create, rotate and a grant (`allow: true`) also need the owner's password
+//! step-up from the last two minutes in `X-Stepup-Token` (question 11).
+//!
 //! Bot chat posts must reply (`replyTo`) to a recent message from a person in
 //! the same channel that @-mentions the bot; see `crate::bot_policy`.
 //!
@@ -24,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::Arc;
 
-use crate::auth_extractor::AuthUser;
+use crate::auth_extractor::{AuthUser, STEPUP_HEADER};
 use crate::bot_policy::AuditEvent;
 use crate::error::{AppError, Result};
 use crate::state::AppState;
@@ -79,6 +82,21 @@ struct BotRotateResponse {
     bot_token: String,
 }
 
+/// The caller's X-Stepup-Token (question 11). Its owner, age and revocation
+/// are checked later, under the owner operation's revocation reader. The
+/// token is never logged.
+fn stepup_header(headers: &axum::http::HeaderMap) -> Result<String> {
+    headers
+        .get(STEPUP_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            AppError::Unauthorized(
+                "Step-up authentication required: present an X-Stepup-Token from POST /api/auth/stepup".into(),
+            )
+        })
+}
+
 /// Require that the authenticated user is the server owner.
 async fn require_owner(state: &AppState, auth: &AuthUser) -> Result<()> {
     if auth.is_bot || !state.is_owner(auth.user_id).await {
@@ -93,9 +111,12 @@ async fn require_owner(state: &AppState, auth: &AuthUser) -> Result<()> {
 async fn handle_create(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
+    headers: axum::http::HeaderMap,
     Json(req): Json<BotCreateRequest>,
 ) -> Result<Json<BotCreateResponse>> {
     require_owner(&state, &auth).await?;
+    // Minting a bot key needs a recent owner password step-up (question 11).
+    let stepup = stepup_header(&headers)?;
 
     let username = req.username.trim().to_string();
     if username.is_empty() {
@@ -113,7 +134,7 @@ async fn handle_create(
     // instance gate and owner lock it reaches through claim_ownership.
     let _grants_guard = super::invites::GRANTS.lock().await;
     state
-        .owner_bot_operation(auth, move |state| async move {
+        .owner_bot_operation_stepped_up(auth, stepup, move |state| async move {
             let user_id = state
                 .wdb
                 .create_user(&username, Some(&username.to_lowercase()), &dummy_password)
@@ -132,14 +153,17 @@ async fn handle_create(
 async fn handle_rotate(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
+    headers: axum::http::HeaderMap,
     Json(req): Json<BotUserRequest>,
 ) -> Result<Json<BotRotateResponse>> {
     require_owner(&state, &auth).await?;
+    // Minting a bot key needs a recent owner password step-up (question 11).
+    let stepup = stepup_header(&headers)?;
     let actor = auth.user_id;
     let bot_user_id = req.bot_user_id;
 
     let result = state
-        .owner_bot_operation(auth, move |state| async move {
+        .owner_bot_operation_stepped_up(auth, stepup, move |state| async move {
             let bot_token = state
                 .bot_registry
                 .rotate(req.bot_user_id)
@@ -198,9 +222,10 @@ struct BotProjectAccessRequest {
 async fn handle_project_access(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
+    headers: axum::http::HeaderMap,
     Json(req): Json<BotProjectAccessRequest>,
 ) -> Result<Json<serde_json::Value>> {
-    set_bot_channel_access(state, auth, req, true).await
+    set_bot_channel_access(state, auth, &headers, req, true).await
 }
 
 /// POST /api/bot/channel-access — owner-controlled admission to any ordinary
@@ -210,9 +235,10 @@ async fn handle_project_access(
 async fn handle_channel_access(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
+    headers: axum::http::HeaderMap,
     Json(req): Json<BotProjectAccessRequest>,
 ) -> Result<Json<serde_json::Value>> {
-    set_bot_channel_access(state, auth, req, false).await
+    set_bot_channel_access(state, auth, &headers, req, false).await
 }
 
 #[derive(Debug, Deserialize)]
@@ -262,16 +288,20 @@ async fn handle_list_channel_access(
 async fn set_bot_channel_access(
     state: Arc<AppState>,
     auth: AuthUser,
+    headers: &axum::http::HeaderMap,
     req: BotProjectAccessRequest,
     projects_only: bool,
 ) -> Result<Json<serde_json::Value>> {
     require_owner(&state, &auth).await?;
+    // Granting needs a recent owner password step-up (question 11); removing
+    // a grant does not.
+    let stepup = if req.allow { Some(stepup_header(headers)?) } else { None };
     let actor = auth.user_id;
     let (bot_user_id, channel_id, allow) = (req.bot_user_id, req.channel_id.clone(), req.allow);
     // Serialize admission changes with in-flight channel, Project and wiki
     // writes, so a removed bot cannot commit after revocation completes.
     let membership = state.membership_gate.clone().write_owned().await;
-    let result = state.owner_bot_operation(auth, move |state| async move {
+    let operation = move |state: Arc<AppState>| async move {
     let _membership = membership;
     if !state.bot_registry.is_bot(req.bot_user_id).await {
         return Err(AppError::NotFound("Bot not found".into()));
@@ -303,7 +333,11 @@ async fn set_bot_channel_access(
             .map_err(|error| AppError::Internal(format!("bot post policy: {error}")))?;
     }
     Ok(Json(json!({ "botUserId": req.bot_user_id, "channelId": req.channel_id, "allowed": req.allow })))
-    }).await;
+    };
+    let result = match stepup {
+        Some(stepup) => state.owner_bot_operation_stepped_up(auth, stepup, operation).await,
+        None => state.owner_bot_operation(auth, operation).await,
+    };
     if result.is_ok() {
         let event = if allow { "channel_granted" } else { "channel_revoked" };
         state.bot_policy.record(AuditEvent::new(bot_user_id, event).channel(&channel_id).actor(actor)).await;

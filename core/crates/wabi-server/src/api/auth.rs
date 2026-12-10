@@ -1165,6 +1165,9 @@ mod tests {
         let owner = state.wdb.create_user("guest-race-owner", None, "owner-hash").await.unwrap() as i64;
         state.claim_ownership(owner, "guest-race-owner").await.unwrap();
         let (owner_token, _) = generate_account_jwts(&state, owner, "guest-race-owner", false, None).await.unwrap();
+        // Creating a bot needs the owner's recent password step-up (question 11).
+        let watermark = state.revocations.read().await.account_watermark(owner);
+        let owner_stepup = generate_stepup_jwt(&state, owner, "guest-race-owner", watermark).await.unwrap();
         // An invited registration holds GRANTS from its name checks through
         // create_user; while it does, no other path may claim a name.
         let grants = crate::api::invites::GRANTS.lock().await;
@@ -1182,6 +1185,7 @@ mod tests {
                 crate::api::bots::routes(state.clone()).with_state(state)
                     .oneshot(axum::http::Request::post("/create")
                         .header(axum::http::header::AUTHORIZATION, format!("Bearer {owner_token}"))
+                        .header(crate::auth_extractor::STEPUP_HEADER, owner_stepup)
                         .header(axum::http::header::CONTENT_TYPE, "application/json")
                         .body(axum::body::Body::from(r#"{"username":"racer4"}"#)).unwrap())
                     .await.unwrap()

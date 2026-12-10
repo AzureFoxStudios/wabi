@@ -71,8 +71,42 @@ impl AppState {
         F: FnOnce(Arc<AppState>) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = Result<T>> + Send + 'static,
     {
+        self.owner_bot_operation_inner(actor, None, operation).await
+    }
+
+    /// `owner_bot_operation` that also needs the owner's own password step-up
+    /// made in the last two minutes (question 11: minting a bot key, granting
+    /// a bot a channel or Project). The step-up is checked under the same
+    /// revocation reader as the owner, so a sign-out that revokes it either
+    /// lands first and refuses here, or waits for this one operation.
+    pub(crate) async fn owner_bot_operation_stepped_up<T, F, Fut>(
+        self: &Arc<Self>,
+        actor: AuthUser,
+        stepup_token: String,
+        operation: F,
+    ) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(Arc<AppState>) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = Result<T>> + Send + 'static,
+    {
+        self.owner_bot_operation_inner(actor, Some(stepup_token), operation).await
+    }
+
+    async fn owner_bot_operation_inner<T, F, Fut>(
+        self: &Arc<Self>,
+        actor: AuthUser,
+        stepup_token: Option<String>,
+        operation: F,
+    ) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(Arc<AppState>) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = Result<T>> + Send + 'static,
+    {
         let state = self.clone();
         let revocations = self.revocations.clone();
+        let secret = self.config.jwt_secret.clone();
         self.instance_operations
             .spawn(async move {
                 let guard = revocations.read_owned().await;
@@ -94,6 +128,20 @@ impl AppState {
                     .ok_or_else(|| AppError::Internal("Ban enforcement unavailable".into()))?;
                 if blacklist.is_user_banned(actor.user_id).await.is_some() {
                     return Err(denied());
+                }
+                if let Some(token) = stepup_token {
+                    let stepup = crate::auth_extractor::decode_token(&token, &secret).await?;
+                    crate::auth_extractor::validate_stepup_claims(&stepup, actor.user_id)?;
+                    if guard.is_revoked(&stepup.jti, actor.user_id, stepup.iat) {
+                        return Err(AppError::Unauthorized(
+                            "step-up token has been revoked; re-authenticate".into(),
+                        ));
+                    }
+                    if chrono::Utc::now().timestamp() - stepup.iat > 120 {
+                        return Err(AppError::Unauthorized(
+                            "Confirm your password again: the step-up is older than two minutes".into(),
+                        ));
+                    }
                 }
                 let result = operation(state.clone()).await;
                 drop(owner);

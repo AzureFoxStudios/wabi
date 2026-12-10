@@ -337,6 +337,20 @@ waits for that one write. A refusal answers `assign-role-error` with
 no step-up. REST, the bot API and the terminal client cannot assign roles.
 The web admin screen does not yet send a step-up token with this request.
 
+Minting a bot key and granting a bot a channel also need the owner's own
+step-up token in `X-Stepup-Token`, minted at most 120 seconds earlier and not
+revoked: `POST /api/bot/create`, `POST /api/bot/rotate`, and
+`POST /api/bot/channel-access` or `/api/bot/project-access` with
+`allow: true` (`api/bots.rs`, `owner_bot_operation_stepped_up` in
+`auth_credentials.rs`). A non-owner is refused with 403 first; a missing,
+foreign, plain, revoked or older step-up answers 401 and changes nothing.
+The step-up is checked under the same revocation reader as the owner, so a
+sign-out either lands first and refuses or waits for that one operation.
+Removing a grant (`allow: false`), `/api/bot/disable`, `/api/bot/unprompted`
+and the read routes need no step-up. The web client's AI connection screen
+does not yet send a step-up token with these requests, so they answer 401
+there until it asks for the password.
+
 > Note: other live socketio destructive actions (channel delete / ban via
 > realtime events) remain `is_admin`-gated only; extending step-up there would
 > require threading the token through the socket payload and is out of scope
@@ -427,6 +441,9 @@ and `has_role` O(1) and live, instead of a hardcoded constant.
 | POST | `/api/admin/recovery-codes` | owner + **step-up** | returns codes once |
 | POST | `/api/admin/users/reset-password` | admin + **step-up** | not self, owner or bot; only the owner can reset another admin |
 | GET/POST | `/api/admin/policies/staff_peer_actions` | admin read; owner write; **step-up** (minted within 120 s) only to turn on | `{adminsOnAdmins}` stored with `changedBy`/`changedAt` in `admin_policies.json`; the rank checks treat any read error as off |
+| POST | `/api/bot/create`, `/api/bot/rotate` | owner + **step-up** (minted within 120 s) | returns the bot's key |
+| POST | `/api/bot/channel-access`, `/api/bot/project-access` | owner; **step-up** (minted within 120 s) only with `allow: true` | DMs and groups refused |
+| POST | `/api/bot/disable`, `/api/bot/unprompted` | owner | no step-up |
 | GET/POST | `/api/operator/*` | loopback + `WABI_OPERATOR_SECRET` | break-glass only |
 
 ---

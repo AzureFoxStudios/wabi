@@ -77,12 +77,27 @@ async fn account_post(
     path: &str,
     body: serde_json::Value,
 ) -> axum::http::StatusCode {
+    account_post_with(app, token, None, path, body).await
+}
+
+/// `account_post` with an optional X-Stepup-Token header.
+async fn account_post_with(
+    app: &axum::Router,
+    token: &str,
+    stepup: Option<&str>,
+    path: &str,
+    body: serde_json::Value,
+) -> axum::http::StatusCode {
     use tower::ServiceExt;
+    let mut request = axum::http::Request::post(path)
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json");
+    if let Some(stepup) = stepup {
+        request = request.header("x-stepup-token", stepup);
+    }
     app.clone()
         .oneshot(
-            axum::http::Request::post(path)
-                .header("authorization", format!("Bearer {token}"))
-                .header("content-type", "application/json")
+            request
                 .body(axum::body::Body::from(body.to_string()))
                 .unwrap(),
         )
@@ -219,12 +234,15 @@ async fn failed_bot_persistence_is_an_http_error_for_disable_and_rotation() {
     std::fs::remove_file(&path).unwrap();
     std::fs::create_dir(&path).unwrap();
     let token = account_token(&state, owner);
+    // Rotation needs the owner's recent password step-up (question 11).
+    let stepup = account_stepup_token(&state, owner);
     let app = wabi_server::api::routes::create_api_router(state.clone()).with_state(state.clone());
     for operation in ["disable", "rotate"] {
         assert_eq!(
-            account_post(
+            account_post_with(
                 &app,
                 &token,
+                Some(&stepup),
                 &format!("/bot/{operation}"),
                 serde_json::json!({"botUserId":bot})
             )
@@ -317,11 +335,13 @@ async fn non_owner_admin_member_and_bot_cannot_create_rotate_or_disable_bots() {
     assert_eq!(status, axum::http::StatusCode::FORBIDDEN);
     assert_eq!(state.bot_registry.authenticate(&opaque).await, Some(bot));
 
-    // The owner may rotate, which invalidates the old token.
+    // The owner may rotate with a recent password step-up (question 11),
+    // which invalidates the old token.
     assert_eq!(
-        account_post(
+        account_post_with(
             &app,
             &account_token(&state, owner),
+            Some(&account_stepup_token(&state, owner)),
             "/bot/rotate",
             serde_json::json!({"botUserId":bot})
         )

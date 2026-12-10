@@ -47,8 +47,8 @@ async function stop(instance) {
 	assert.equal(instance.child.exitCode, 0, 'clean shutdown before copying');
 	children.delete(instance.child); instance.log.end();
 }
-async function api(instance, path, method = 'GET', body, token, authScheme = 'Bearer') {
-	const response = await fetch(instance.origin + path, { method, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `${authScheme} ${token}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
+async function api(instance, path, method = 'GET', body, token, authScheme = 'Bearer', extraHeaders = {}) {
+	const response = await fetch(instance.origin + path, { method, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `${authScheme} ${token}` } : {}), ...extraHeaders }, body: body ? JSON.stringify(body) : undefined });
 	assert.ok(response.ok, `${method} ${path}: ${response.status}`);
 	return response.json();
 }
@@ -111,13 +111,17 @@ try {
     const finalHistory = await history();
     assert.ok(finalHistory.some(message => message.id === old.id), 'forever history survives another restart');
     assert.ok(finalHistory.some(message => message.id === long.id), 'one-hour history survives another restart');
-    const bot = await api(instance, '/api/bot/create', 'POST', { username: 'retention_bot' }, account.accessToken);
+    // Creating a bot and granting it a channel need the owner's password
+    // step-up from the last two minutes.
+    const { stepupToken } = await api(instance, '/api/auth/stepup', 'POST', { password: 'Disposable-Retention-2026!' }, account.accessToken);
+    const stepup = { 'X-Stepup-Token': stepupToken };
+    const bot = await api(instance, '/api/bot/create', 'POST', { username: 'retention_bot' }, account.accessToken, 'Bearer', stepup);
     // Bots never join by themselves: the owner grants each channel. Reach the
     // retention boundary with real membership rather than stopping at the
     // earlier participation denial.
     const selfJoin = await fetch(`${instance.origin}/api/channels/${channelId}/join`, { method: 'POST', headers: { Authorization: `Bot ${bot.botToken}` } });
     assert.equal(selfJoin.status, 403, 'a bot cannot join a channel by itself');
-    const botGrant = await api(instance, '/api/bot/channel-access', 'POST', { botUserId: bot.botUserId, channelId, allow: true }, account.accessToken);
+    const botGrant = await api(instance, '/api/bot/channel-access', 'POST', { botUserId: bot.botUserId, channelId, allow: true }, account.accessToken, 'Bearer', stepup);
     assert.equal(botGrant.allowed, true, 'the owner grants the bot this channel');
     assert.equal(botGrant.channelId, channelId, 'bot membership belongs to the tested channel');
     await api(instance, `/api/channels/${channelId}/retention`, 'PUT', { retention: 'live' }, account.accessToken);
