@@ -6679,7 +6679,8 @@
     "err_revoke": "No se pudo revocar la conexión. Guarda su ID y pide al propietario que la desactive.",
     "err_disconnect": "No se pudo desconectar.",
     "password": "Tu contraseña (se pide de nuevo para crear una conexión)",
-    "err_password": "No se aceptó tu contraseña; no se creó nada"
+    "err_password": "No se aceptó tu contraseña; no se creó nada",
+    "err_signin": "Tu sesión caducó o cambió. Vuelve a iniciar sesión; no se conectó ninguna IA."
   },
   "pw": {
     "channel_bar": "Título del canal y vistas",

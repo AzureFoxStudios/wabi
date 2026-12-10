@@ -6679,7 +6679,8 @@
     "err_revoke": "Could not revoke the connection. Keep its ID and ask the owner to disable it.",
     "err_disconnect": "Could not disconnect.",
     "password": "Your password (asked again to create a connection)",
-    "err_password": "Your password was not accepted; nothing was created"
+    "err_password": "Your password was not accepted; nothing was created",
+    "err_signin": "Your sign-in has expired or changed. Sign in again; no AI was connected."
   },
   "pw": {
     "channel_bar": "Channel title and views",

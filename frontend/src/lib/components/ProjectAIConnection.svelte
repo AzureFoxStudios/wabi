@@ -6,6 +6,8 @@
  import { onMount } from 'svelte';
  import { requestStepupToken } from '$lib/api/stepup';
  import { projectBotHeaders } from '$lib/projectAIConnectionHeaders';
+ import { createProjectAIConnection } from '$lib/projectAIConnectionSetup';
+ import { ensureFreshAccessToken } from '$lib/api/authRefresh';
  let { channelId, onConnected = () => {} }: { channelId: string; onConnected?: () => void } = $props();
  type Connection = { version: number; serverUrl: string; channelId: string; botUserId: number; botToken: string; runtime: { harness: 'codex'; mode: 'existing_harness'; name: string; computer: string; workspace: string } };
  let expanded = $state(false), busy = $state(false), consent = $state(false), name = $state('codex-project');
@@ -28,34 +30,23 @@
  async function connect() {
   if (busy || !consent || !password) return;
   const spent = password; password = '';
-  busy = true; error = ''; const ticket = ++epoch, origin = getServerUrl(), token = getAuthToken(), project = channelId;
-  const current = () => ticket === epoch && origin === getServerUrl() && token === getAuthToken() && project === channelId;
-  async function post(path: string, body: unknown, stepupToken?: string) {
-   if (!current()) throw new Error($_('pai.err_changed2'));
-   const response = await fetch(`${origin}/api/bot/${path}`, { method: 'POST', headers: projectBotHeaders(path, token, stepupToken), body: JSON.stringify(body) });
-   const data = await response.json().catch(() => null);
-   if (!response.ok) throw new Error(response.status === 403 ? $_('pai.err_owner') : response.status === 401 ? $_('pai.err_password') : data?.error ?? $_('pai.err_setup'));
-   return data;
-  }
-  let created: { botUserId: number; botToken: string } | undefined;
+  busy = true; error = ''; const ticket = ++epoch, origin = getServerUrl(), project = channelId, username = name.trim();
   try {
    const url = new URL(origin);
    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) throw new Error($_('pai.err_https'));
-   if (!current()) throw new Error($_('pai.err_changed2'));
-   // A refused password stops here: nothing was created.
-   const stepupToken = await requestStepupToken(origin, token ?? '', spent).catch((cause) => {
-    throw (cause as { status?: unknown })?.status === 401 ? new Error($_('pai.err_password')) : cause;
-   });
-   created = await post('create', { username: name.trim() }, stepupToken);
-   await post('project-access', { botUserId: created!.botUserId, channelId: project, allow: true }, stepupToken);
-   if (!current()) return;
-   connection = { version: 1, serverUrl: origin, channelId: project, botUserId: created!.botUserId, botToken: created!.botToken,
-    runtime: { harness: 'codex', mode: 'existing_harness', name: name.trim(), computer: computer.trim(), workspace: workspace.trim() } };
-   setupToken = token;
+   // The sign-in token is renewed before the step-up and read after it (question 11 review).
+   const created = await createProjectAIConnection(
+    { origin, project, username, password: spent, isCurrent: (token) => ticket === epoch && origin === getServerUrl() && token === getAuthToken() && project === channelId },
+    { refresh: (server) => ensureFreshAccessToken(server), token: (server) => getAuthToken(server), stepup: requestStepupToken, fetch: (url, init) => fetch(url, init) },
+    { password: $_('pai.err_password'), signIn: $_('pai.err_signin'), owner: $_('pai.err_owner'), setup: $_('pai.err_setup'), changed: $_('pai.err_changed2') }
+   );
+   if (!created) return;
+   connection = { version: 1, serverUrl: origin, channelId: project, botUserId: created.botUserId, botToken: created.botToken,
+    runtime: { harness: 'codex', mode: 'existing_harness', name: username, computer: computer.trim(), workspace: workspace.trim() } };
+   setupToken = created.token;
    checked = false; onConnected();
   } catch (cause) {
-   if (created && current()) await post('disable', { botUserId: created.botUserId }).catch(() => {});
-   if (current()) error = cause instanceof Error ? cause.message : $_('pai.err_setup');
+   if (ticket === epoch && origin === getServerUrl() && project === channelId) error = cause instanceof Error ? cause.message : $_('pai.err_setup');
   } finally { if (ticket === epoch) busy = false; }
  }
  function download() {
