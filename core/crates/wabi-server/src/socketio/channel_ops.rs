@@ -147,6 +147,32 @@ async fn reorder_batch_links(state: &SioState, channels: &[Value]) -> (bool, Vec
     (true, relinked)
 }
 
+/// Whether giving each channel in `changes` its requested parent would put a
+/// channel inside itself or one of its own descendants, counting the stored
+/// parents of every other channel. A channel list that cannot be read counts
+/// as a loop: nothing is written over a tree that could not be checked.
+#[allow(dead_code)]
+async fn parent_change_creates_cycle(state: &SioState, changes: &[(&str, Option<&str>)]) -> bool {
+    let Ok(stored) = state.app.wdb.list_channels(None).await else { return true; };
+    let mut parents: HashMap<String, Option<String>> =
+        stored.into_iter().map(|c| (c.channel_id, c.parent_id)).collect();
+    for (id, parent) in changes {
+        parents.insert((*id).to_string(), parent.map(str::to_string));
+    }
+    for (id, _) in changes {
+        let mut seen = HashSet::new();
+        let mut current = Some((*id).to_string());
+        while let Some(cur) = current {
+            // The map is finite, so every walk either ends or repeats.
+            if !seen.insert(cur.clone()) {
+                return true;
+            }
+            current = parents.get(&cur).cloned().flatten();
+        }
+    }
+    false
+}
+
 #[allow(dead_code)]
 async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io: SocketIo) {
     let channels = match data.get("channels").and_then(|v| v.as_array()) {
@@ -204,6 +230,20 @@ async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io
         let _ = socket.emit(
             "reorder-channels-error",
             &json!({"error": "Only administrators can move voice channels into or out of a voice channel"}),
+        );
+        return;
+    }
+    let changes: Vec<(&str, Option<&str>)> = channels
+        .iter()
+        .filter_map(|entry| {
+            let id = entry.get("id").and_then(Value::as_str)?;
+            Some((id, entry.get("parentId").and_then(Value::as_str)))
+        })
+        .collect();
+    if parent_change_creates_cycle(&state, &changes).await {
+        let _ = socket.emit(
+            "reorder-channels-error",
+            &json!({"error": "A channel cannot be placed inside itself or one of its own subchannels"}),
         );
         return;
     }

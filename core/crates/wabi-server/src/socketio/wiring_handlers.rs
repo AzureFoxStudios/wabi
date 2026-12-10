@@ -748,6 +748,15 @@ pub async fn handle_update_channel_settings(socket: SocketRef, data: Value, stat
         warn!("[sio] update-channel-settings: user {} not authorized to relink", caller_id);
         return;
     }
+    if let Some(parent) = settings.get("parentId").and_then(|v| v.as_str()) {
+        if parent_change_creates_cycle(state, &[(channel_id.as_str(), Some(parent))]).await {
+            let _ = socket.emit("channel-settings-error", &json!({
+                "channelId": channel_id,
+                "error": "A channel cannot be placed inside itself or one of its own subchannels",
+            }));
+            return;
+        }
+    }
 
     let mut row = serde_json::Map::new();
     row.insert("channel_id".to_string(), json!(channel_id.clone()));

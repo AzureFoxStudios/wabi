@@ -941,6 +941,138 @@ async fn voice_parent_policy_rejects_cycles_and_preserves_category_organization(
 }
 
 #[tokio::test]
+async fn channel_parent_cycles_are_refused_before_any_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_, owner, _) = accounts(&state).await;
+    let first = state
+        .wdb
+        .create_channel("first", ChannelKind::Voice, owner, false)
+        .await
+        .unwrap();
+    let second = state
+        .wdb
+        .create_channel("second", ChannelKind::Voice, owner, false)
+        .await
+        .unwrap();
+    let x = state
+        .wdb
+        .create_channel("x", ChannelKind::Text, owner, false)
+        .await
+        .unwrap();
+    let folder = state
+        .wdb
+        .create_channel("folder", ChannelKind::Category, owner, false)
+        .await
+        .unwrap();
+    let parent_of = |id: String| {
+        let state = state.clone();
+        async move { state.wdb.get_channel(&id).await.unwrap().unwrap().parent_id }
+    };
+    let app = app(&state);
+    let mut admin = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+
+    // Two rooms placed under each other in one batch.
+    admin
+        .emit(
+            "reorder-channels",
+            json!({"channels": [
+                {"id": first, "position": 0, "parentId": second},
+                {"id": second, "position": 1, "parentId": first},
+            ]}),
+        )
+        .await;
+    assert_eq!(reorder_outcome(&mut admin).await, "reorder-channels-error");
+    // A channel placed inside itself.
+    admin
+        .emit(
+            "reorder-channels",
+            json!({"channels": [{"id": x, "position": 7, "parentId": x}]}),
+        )
+        .await;
+    assert_eq!(reorder_outcome(&mut admin).await, "reorder-channels-error");
+    admin.barrier().await;
+    assert!(
+        admin.events.iter().all(|event| event[0] != "channels-reordered"),
+        "a refused batch must not be broadcast"
+    );
+    assert_eq!(parent_of(first.clone()).await, None);
+    assert_eq!(parent_of(second.clone()).await, None);
+    assert_eq!(parent_of(x.clone()).await, None);
+    assert_ne!(
+        state.wdb.get_channel(&x).await.unwrap().unwrap().position,
+        7,
+        "a refused batch must write nothing"
+    );
+
+    // One link is allowed; the reverse link through stored state is a loop.
+    admin
+        .emit(
+            "reorder-channels",
+            json!({"channels": [{"id": first, "position": 0, "parentId": second}]}),
+        )
+        .await;
+    reordered(&mut admin, &first, json!(second)).await;
+    assert_eq!(parent_of(first.clone()).await.as_deref(), Some(second.as_str()));
+    // Drop the broadcast copy of the accepted batch.
+    admin.barrier().await;
+    admin.events.retain(|event| event[0] != "channels-reordered");
+    admin
+        .emit(
+            "reorder-channels",
+            json!({"channels": [{"id": second, "position": 1, "parentId": first}]}),
+        )
+        .await;
+    assert_eq!(reorder_outcome(&mut admin).await, "reorder-channels-error");
+    assert_eq!(parent_of(second.clone()).await, None);
+    admin.barrier().await;
+    assert!(admin.events.iter().all(|event| event[0] != "channels-reordered"));
+
+    // The settings path refuses the same loop before writing anything.
+    admin
+        .emit(
+            "update-channel-settings",
+            json!({"channelId": second, "settings": {"parentId": first, "name": "renamed"}}),
+        )
+        .await;
+    let refused = admin.event("channel-settings-error").await;
+    assert_eq!(refused["channelId"], json!(second));
+    admin.barrier().await;
+    assert!(admin
+        .events
+        .iter()
+        .all(|event| event[0] != "channel-settings-updated" && event[0] != "channel-updated"));
+    let stored = state.wdb.get_channel(&second).await.unwrap().unwrap();
+    assert_eq!(stored.parent_id, None);
+    assert_eq!(stored.name, "second");
+    assert!(state
+        .wdb
+        .list_channels(None)
+        .await
+        .unwrap()
+        .iter()
+        .all(|c| c.parent_id.as_deref() != Some(c.channel_id.as_str())));
+
+    // Moving an ordinary channel into a category and clearing a parent still work.
+    admin
+        .emit(
+            "reorder-channels",
+            json!({"channels": [{"id": x, "position": 0, "parentId": folder}]}),
+        )
+        .await;
+    reordered(&mut admin, &x, json!(folder)).await;
+    assert_eq!(parent_of(x.clone()).await.as_deref(), Some(folder.as_str()));
+    admin
+        .emit(
+            "update-channel-settings",
+            json!({"channelId": first, "settings": {"parentId": null}}),
+        )
+        .await;
+    admin.event("channel-settings-updated").await;
+    assert_eq!(parent_of(first.clone()).await, None);
+}
+
+#[tokio::test]
 async fn transfer_signaling_cannot_address_channel_rooms_and_attests_the_sender() {
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
