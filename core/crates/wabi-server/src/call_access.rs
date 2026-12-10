@@ -74,14 +74,34 @@ pub async fn require_scope(state: &AppState, uid: i64, id: &str, channel: &str) 
     Ok(channel.to_string())
 }
 
+fn session_not_found() -> AppError {
+    AppError::NotFound("Call session not found".into())
+}
+
+/// A DM or group call is private: to anyone outside the chat, the owner and
+/// admins included, it answers exactly like a key that was never used. The
+/// direct pair is read from the key, so it is checked before the lookup.
 pub async fn require_session(state: &AppState, uid: i64, id: &str) -> Result<CallSession> {
+    require_principal(state, uid).await?;
+    if direct_pair(id)?.is_some_and(|pair| !pair.contains(&(uid as u64))) {
+        return Err(session_not_found());
+    }
     let session = state
         .wdb
         .get_call_session(id)
         .await?
-        .ok_or_else(|| AppError::NotFound("Call session not found".into()))?;
+        .ok_or_else(session_not_found)?;
+    refuse_private_outsider(state, uid, &session).await?;
     require_scope(state, uid, id, &session.channel_id).await?;
     Ok(session)
+}
+
+/// Answer an outsider of a persisted DM or group call like an unknown key.
+pub async fn refuse_private_outsider(state: &AppState, uid: i64, session: &CallSession) -> Result<()> {
+    if crate::channel_access::private_chat_hidden_from(state, uid, &session.channel_id).await? {
+        return Err(session_not_found());
+    }
+    Ok(())
 }
 
 pub async fn require_participant(state: &AppState, session: &CallSession, uid: u64) -> Result<()> {

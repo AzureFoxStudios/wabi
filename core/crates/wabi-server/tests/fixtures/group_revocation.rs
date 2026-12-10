@@ -515,7 +515,8 @@ async fn in_flight_and_queued_admissions_cannot_outlive_revocation() {
         .all(|c| c["id"] != id));
     assert_eq!(
         rest_join.await.unwrap().0,
-        StatusCode::FORBIDDEN,
+        // Once removed, the group's call answers like an unknown key.
+        StatusCode::NOT_FOUND,
         "queued durable call admission must reauthorize"
     );
     for client in [&first, &late] {

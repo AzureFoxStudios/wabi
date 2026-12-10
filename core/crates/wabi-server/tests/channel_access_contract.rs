@@ -4899,17 +4899,42 @@ async fn group_call_events_never_reach_staff_outside_the_group() {
     caller.emit("call-cancel", json!({"channelId":group})).await;
     assert_eq!(invited.event("call-cancelled").await["channelId"], group);
 
+    // A direct call between x and y: ring and cancel, then ring, answer, end.
+    let (x_id, y_id) = (format!("user-{x}"), format!("user-{y}"));
+    caller
+        .emit("call-initiate", json!({"targetUserId":y_id,"requestId":"direct-1"}))
+        .await;
+    assert_eq!(caller.event("call-ringing").await["requestId"], "direct-1");
+    assert_eq!(invited.event("call-incoming").await["userId"], x_id);
+    caller.emit("call-cancel", json!({"targetUserId":y_id})).await;
+    assert_eq!(invited.event("call-cancelled").await["userId"], x_id);
+    caller
+        .emit("call-initiate", json!({"targetUserId":y_id,"requestId":"direct-2"}))
+        .await;
+    assert_eq!(caller.event("call-ringing").await["requestId"], "direct-2");
+    assert_eq!(invited.event("call-incoming").await["userId"], x_id);
+    invited.emit("call-answer", json!({"callerId":x_id})).await;
+    assert_eq!(caller.event("call-accepted").await["userId"], y_id);
+    caller.emit("call-end", json!({"participants":[y_id]})).await;
+    assert_eq!(invited.event("call-ended").await["userId"], x_id);
+
     // Barrier: each staff socket's own init answer comes after every event
     // already sent to it, so a leaked call event would be in `events` now.
+    let mut pair = [x_id.clone(), y_id.clone()];
+    pair.sort();
+    let direct_key = format!("dm:{}:{}", pair[0], pair[1]);
     for (client, name) in staff.iter_mut().zip(["owner", "admin"]) {
         client.emit("join", json!(name)).await;
         client.event("init").await;
         for leaked in [
             "call-incoming",
+            "call-ringing",
+            "call-accepted",
             "group-call-started",
             "group-call-participant-joined",
             "group-call-participant-left",
             "call-cancelled",
+            "call-ended",
         ] {
             assert!(
                 client.events.iter().all(|e| e[0] != leaked),
@@ -4922,5 +4947,28 @@ async fn group_call_events_never_reach_staff_outside_the_group() {
             "{name} saw the group id: {:?}",
             client.events
         );
+        assert!(
+            !client.events.iter().any(|e| e.to_string().contains(&direct_key)),
+            "{name} saw the direct call key: {:?}",
+            client.events
+        );
+    }
+
+    // Staff ringing the group are refused exactly like an unknown group id,
+    // so the refusal does not tell them the group exists.
+    for (client, name) in staff.iter_mut().zip(["owner", "admin"]) {
+        let mut answers = Vec::new();
+        for id in [group.as_str(), "ch_never_created"] {
+            client
+                .emit("call-initiate", json!({"channelId":id,"requestId":"staff"}))
+                .await;
+            let mut refused = client.event("call-error").await;
+            let refused_map = refused.as_object_mut().unwrap();
+            assert_eq!(refused_map.remove("channelId"), Some(json!(id)), "{name}");
+            assert_eq!(refused_map.remove("targetUserId"), Some(json!(id)), "{name}");
+            answers.push(refused);
+        }
+        assert_eq!(answers[0], answers[1], "{name}: a real group answers unlike an unknown id");
+        assert_eq!(answers[0]["code"], "call_access_denied", "{name}: {}", answers[0]);
     }
 }

@@ -150,6 +150,7 @@ async fn create_session(
     }
     if let Some(existing) = state.wdb.get_call_session(&req.session_id).await? {
         // Authorize against persisted ownership before considering the new hint.
+        refuse_private_outsider(&state, auth.user_id, &existing).await?;
         let old_scope =
             require_scope(&state, auth.user_id, &req.session_id, &existing.channel_id).await?;
         if old_scope != scope {

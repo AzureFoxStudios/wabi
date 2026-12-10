@@ -270,7 +270,9 @@ async fn private_call_rest_rejects_nonmembers_and_preserves_authoritative_state(
             body,
         )
         .await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "{suffix}: {body}");
+        // A private call answers an outsider like a key that was never used.
+        assert_eq!(status, StatusCode::NOT_FOUND, "{suffix}: {body}");
+        assert_eq!(body["error"], "Call session not found", "{suffix}: {body}");
     }
     assert!(
         state
@@ -788,7 +790,7 @@ async fn socket_unicast_does_not_leak_to_another_authorized_call_participant() {
 async fn private_call_routes_refuse_the_owner_and_admins_outside_the_chat() {
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
-    let (host, peer, _, channel) = seed(&state).await;
+    let (host, peer, outsider, channel) = seed(&state).await;
     let owner = state
         .wdb
         .create_user("owner", None, "registered")
@@ -832,83 +834,104 @@ async fn private_call_routes_refuse_the_owner_and_admins_outside_the_chat() {
     assert_eq!(participants.len(), 1);
     assert_eq!(signals.len(), 1);
 
-    for staff in [owner, admin] {
-        let staff_token = token(&state, staff, 3600, "access");
-        for (method, suffix, body) in [
-            (Method::GET, "", json!(null)),
-            (Method::GET, "/participants", json!(null)),
-            (Method::GET, "/signals", json!(null)),
-            (
-                Method::POST,
-                "/join",
-                json!({"stable_user_id":format!("user-{staff}")}),
-            ),
-            (Method::POST, "/leave", json!({})),
-            (Method::POST, "/end", json!({})),
-            (
-                Method::POST,
-                "/signals",
-                json!({"signal_type":"offer","payload":"staff"}),
-            ),
-        ] {
-            let (status, body) = http(
-                &app,
-                method,
-                &format!("/api/calls/sessions/{id}{suffix}"),
-                &staff_token,
-                body,
-            )
-            .await;
-            assert_eq!(status, StatusCode::FORBIDDEN, "user {staff} {suffix}: {body}");
-            assert!(
-                !body.to_string().contains("members-only"),
-                "user {staff} {suffix}: {body}"
-            );
-        }
-        let (status, body) = http(
-            &app,
-            Method::POST,
-            "/api/calls/sessions",
-            &staff_token,
-            create(&id, &channel),
-        )
-        .await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "user {staff} create: {body}");
-    }
-    assert_eq!(state.wdb.get_call_session(&id).await.unwrap().unwrap(), session);
-    assert_eq!(state.wdb.get_call_participants(&id).await.unwrap(), participants);
-    assert_eq!(state.wdb.get_call_signals(&id, 0).await.unwrap(), signals);
-
-    // A direct call between host and peer: the owner gets nothing from its key.
+    // A direct call between host and peer that the staff are outside of.
     let mut pair = [format!("user-{host}"), format!("user-{peer}")];
     pair.sort();
     let direct = format!("dm:{}:{}", pair[0], pair[1]);
     post_ok(&app, "/api/calls/sessions", &host_token, create(&direct, "hint")).await;
     let direct_row = state.wdb.get_call_session(&direct).await.unwrap().unwrap();
-    for staff in [owner, admin] {
-        let (status, body) = http(
-            &app,
-            Method::GET,
-            &format!("/api/calls/sessions/{direct}"),
-            &token(&state, staff, 3600, "access"),
-            json!(null),
-        )
-        .await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "user {staff} direct: {body}");
-    }
-    assert_eq!(state.wdb.get_call_session(&direct).await.unwrap().unwrap(), direct_row);
 
-    // The call WebSocket: a subscribe answers an error with no session body.
+    // Keys that were never used: a group with no call, and two people who
+    // never called each other. A private call must answer staff exactly like
+    // these, so its existence is hidden too.
+    let quiet = state
+        .wdb
+        .create_channel("quiet", ChannelKind::GroupDm, host, false)
+        .await
+        .unwrap();
+    for uid in [host, peer] {
+        state
+            .wdb
+            .add_channel_member(&quiet, uid, MemberRole::Member)
+            .await
+            .unwrap();
+    }
+    let unused_group = format!("channel:{quiet}");
+    let mut unused_pair = [format!("user-{peer}"), format!("user-{outsider}")];
+    unused_pair.sort();
+    let unused_direct = format!("dm:{}:{}", unused_pair[0], unused_pair[1]);
+
+    for staff in [owner, admin] {
+        let staff_token = token(&state, staff, 3600, "access");
+        for (key, unused) in [(&id, &unused_group), (&direct, &unused_direct)] {
+            for (method, suffix, body) in [
+                (Method::GET, "", json!(null)),
+                (Method::GET, "/participants", json!(null)),
+                (Method::GET, "/signals", json!(null)),
+                (
+                    Method::POST,
+                    "/join",
+                    json!({"stable_user_id":format!("user-{staff}")}),
+                ),
+                (Method::POST, "/leave", json!({})),
+                (Method::POST, "/end", json!({})),
+                (
+                    Method::POST,
+                    "/signals",
+                    json!({"signal_type":"offer","payload":"staff"}),
+                ),
+            ] {
+                let path = |k: &str| format!("/api/calls/sessions/{k}{suffix}");
+                let real =
+                    http(&app, method.clone(), &path(key), &staff_token, body.clone()).await;
+                let never = http(&app, method, &path(unused), &staff_token, body).await;
+                assert_eq!(real.0, StatusCode::NOT_FOUND, "user {staff} {key}{suffix}: {}", real.1);
+                assert_eq!(real, never, "user {staff} {key}{suffix} differs from a never-used key");
+                assert!(
+                    !real.1.to_string().contains("members-only"),
+                    "user {staff} {suffix}: {}",
+                    real.1
+                );
+            }
+        }
+        for (key, unused, hint, unused_hint) in [
+            (&id, &unused_group, channel.as_str(), quiet.as_str()),
+            (&direct, &unused_direct, "hint", "hint"),
+        ] {
+            let real = http(&app, Method::POST, "/api/calls/sessions", &staff_token, create(key, hint)).await;
+            let never =
+                http(&app, Method::POST, "/api/calls/sessions", &staff_token, create(unused, unused_hint))
+                    .await;
+            assert_eq!(real.0, StatusCode::FORBIDDEN, "user {staff} create {key}: {}", real.1);
+            assert_eq!(real, never, "user {staff} create {key} differs from a never-used key");
+        }
+    }
+    assert_eq!(state.wdb.get_call_session(&id).await.unwrap().unwrap(), session);
+    assert_eq!(state.wdb.get_call_participants(&id).await.unwrap(), participants);
+    assert_eq!(state.wdb.get_call_signals(&id, 0).await.unwrap(), signals);
+    assert_eq!(state.wdb.get_call_session(&direct).await.unwrap().unwrap(), direct_row);
+    assert!(state.wdb.get_call_session(&unused_group).await.unwrap().is_none());
+    assert!(state.wdb.get_call_session(&unused_direct).await.unwrap().is_none());
+
+    // The call WebSocket: a subscribe answers an error with no session body,
+    // the same as for a key that was never used.
     let (_running, url) = listen(state.clone()).await;
     for staff in [owner, admin] {
         let (mut ws, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
         authenticated(&mut ws, &state, staff).await;
-        send(&mut ws, json!({"type":"subscribe_call","session_id":id})).await;
-        let refused = event(&mut ws).await;
-        assert_eq!(refused["type"], "subscription_error", "user {staff}: {refused}");
-        for key in ["session", "participants", "signals"] {
-            assert!(refused.get(key).is_none(), "user {staff}: {refused}");
+        for (key, unused) in [(&id, &unused_group), (&direct, &unused_direct)] {
+            send(&mut ws, json!({"type":"subscribe_call","session_id":key})).await;
+            let mut refused = event(&mut ws).await;
+            send(&mut ws, json!({"type":"subscribe_call","session_id":unused})).await;
+            let mut never = event(&mut ws).await;
+            assert_eq!(refused["type"], "subscription_error", "user {staff}: {refused}");
+            for key in ["session", "participants", "signals"] {
+                assert!(refused.get(key).is_none(), "user {staff}: {refused}");
+            }
+            assert!(!refused.to_string().contains("members-only"));
+            refused.as_object_mut().unwrap().remove("session_id");
+            never.as_object_mut().unwrap().remove("session_id");
+            assert_eq!(refused, never, "user {staff} subscribe {key}");
         }
-        assert!(!refused.to_string().contains("members-only"));
     }
 }
