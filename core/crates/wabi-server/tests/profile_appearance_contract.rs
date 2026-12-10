@@ -835,3 +835,89 @@ async fn layout_save_cannot_set_profile_media_urls() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(stored_root(fresh).await, before);
 }
+
+#[tokio::test]
+async fn planted_profile_media_urls_are_dropped_on_read_and_next_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = router(&state);
+    let uid = state
+        .wdb
+        .create_user("planted", None, "registered-test-hash")
+        .await
+        .unwrap();
+    let auth = token(&state, uid);
+    // A value written through the layout PUT before it stopped accepting
+    // profile_media: stored raw, never checked by profile_image_url.
+    let planted = json!({"layout":{"panels":[]},"profile_media":{
+        "banner_url":"http://169.254.169.254/x.png","overlay_url":"data:image/svg+xml,x"}});
+    state
+        .wdb
+        .upsert_user_layout(uid, &planted.to_string())
+        .await
+        .unwrap();
+
+    // Readers do not broadcast the planted URLs in the account's UserView.
+    let mut client = Client::connect(&app, &auth).await;
+    client.emit("join", json!("fresh connection")).await;
+    let init = client.event("init").await;
+    let roster_user = init["users"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["dbUserId"] == uid)
+        .cloned()
+        .expect("the account sees itself in its own init roster");
+    assert!(
+        roster_user["bannerUrl"].is_null(),
+        "init broadcast a planted banner: {roster_user}"
+    );
+    assert!(
+        roster_user["overlayUrl"].is_null(),
+        "init broadcast a planted overlay: {roster_user}"
+    );
+
+    let (status, body) = http(
+        &app,
+        &auth,
+        Method::PUT,
+        "/user/layout",
+        json!({"layoutJson": json!({"layout":{"panels":[]}}).to_string()}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, media) = http(&app, &auth, Method::GET, "/user/profile-media", json!(null)).await;
+    assert!(
+        media.get("banner_url").is_none_or(Value::is_null),
+        "layout save kept planted banner: {media}"
+    );
+    assert!(
+        media.get("overlay_url").is_none_or(Value::is_null),
+        "layout save kept planted overlay: {media}"
+    );
+
+    state
+        .wdb
+        .upsert_user_layout(uid, &planted.to_string())
+        .await
+        .unwrap();
+    let (status, body) = http(
+        &app,
+        &auth,
+        Method::POST,
+        "/user/profile-media",
+        json!({"banner_url":"/uploads/real.png"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body.get("overlay_url").is_none_or(Value::is_null),
+        "partial patch kept planted overlay: {body}"
+    );
+    let (_, media) = http(&app, &auth, Method::GET, "/user/profile-media", json!(null)).await;
+    assert_eq!(media["banner_url"], "/uploads/real.png");
+    assert!(
+        media.get("overlay_url").is_none_or(Value::is_null),
+        "partial patch kept planted overlay: {media}"
+    );
+}

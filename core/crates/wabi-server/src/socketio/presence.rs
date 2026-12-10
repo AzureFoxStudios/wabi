@@ -264,7 +264,10 @@ async fn profile_media_for(
         }
     }
     let root: Value = serde_json::from_str(&stored.layout_json).ok()?;
-    let media = root.get("profile_media").and_then(|v| v.as_object().cloned());
+    let media = root
+        .get("profile_media")
+        .and_then(|v| v.as_object().cloned())
+        .map(crate::api::user::sanitize_stored_profile_media);
     let mut cache = state.app.profile_media_cache.write().await;
     cache.insert(
         db_user_id as u64,
@@ -410,7 +413,8 @@ async fn on_update_profile(socket: SocketRef, data: Value, state: SioState, io: 
             Ok(root) => root.unwrap_or_else(|| json!({})),
             Err(_) => { fail("stored profile settings are invalid; nothing was saved"); return; }
         };
-        let existing = root.get("profile_media").and_then(Value::as_object).cloned().unwrap_or_default();
+        let existing = root.get("profile_media").and_then(Value::as_object).cloned()
+            .map(crate::api::user::sanitize_stored_profile_media).unwrap_or_default();
         let media = match crate::api::user::profile_media_patch(&Value::Object(media_request), existing) {
             Ok(media) => media,
             Err(reason) => { fail(&reason); return; }

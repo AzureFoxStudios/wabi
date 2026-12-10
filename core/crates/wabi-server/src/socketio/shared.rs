@@ -2206,6 +2206,7 @@ async fn connected_user_to_view(user: &ConnectedUser, _owner_id: Option<i64>, st
         let media = stored
             .and_then(|root| root.get("profile_media").cloned())
             .and_then(|m| m.as_object().cloned())
+            .map(crate::api::user::sanitize_stored_profile_media)
             .unwrap_or_default();
         let num = |key: &str, default: f64| -> f64 {
             media.get(key).and_then(|v| v.as_f64()).unwrap_or(default)

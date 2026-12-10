@@ -234,6 +234,24 @@ pub(crate) fn merge_user_container(
     serde_json::Value::Object(object)
 }
 
+/// Drop stored banner/overlay URLs that `profile_image_url` refuses. Values
+/// written before that rule covered every writer (the old layout PUT) can
+/// still sit in `profile_media`; readers and partial writers pass the stored
+/// map through here so they neither broadcast nor carry those values forward.
+pub(crate) fn sanitize_stored_profile_media(
+    mut media: serde_json::Map<String, serde_json::Value>,
+) -> serde_json::Map<String, serde_json::Value> {
+    for key in ["banner_url", "overlay_url"] {
+        if media
+            .get(key)
+            .is_some_and(|value| profile_image_url(value, key).is_err())
+        {
+            media.remove(key);
+        }
+    }
+    media
+}
+
 pub(crate) fn profile_media_patch(
     data: &serde_json::Value,
     mut existing: serde_json::Map<String, serde_json::Value>,
@@ -538,6 +556,10 @@ async fn save_layout(
                 })
                 .and_then(|root| root.get("profile_media").cloned());
             match stored_media {
+                Some(serde_json::Value::Object(media)) => object.insert(
+                    "profile_media".into(),
+                    serde_json::Value::Object(sanitize_stored_profile_media(media)),
+                ),
                 Some(media) => object.insert("profile_media".into(), media),
                 None => object.remove("profile_media"),
             };
@@ -751,6 +773,7 @@ async fn save_profile_media(
         .get("profile_media")
         .and_then(serde_json::Value::as_object)
         .cloned()
+        .map(sanitize_stored_profile_media)
         .unwrap_or_default();
     let saved_media =
         profile_media_patch(&serde_json::Value::Object(media.clone()), existing_media)
