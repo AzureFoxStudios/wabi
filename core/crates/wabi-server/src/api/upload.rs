@@ -169,7 +169,7 @@ async fn init_upload(
     Json(req): Json<InitUploadRequest>,
 ) -> Result<Json<InitUploadResponse>> {
     if auth.is_guest {
-        return Err(anyhow::anyhow!("Guests cannot upload files").into());
+        return Err(crate::error::AppError::Forbidden("Guests cannot upload files".into()));
     }
     if !req.channel_id.is_empty() {
         let channel = crate::channel_access::require_participation(&state, auth.user_id, &req.channel_id).await?;
@@ -588,12 +588,14 @@ async fn upload_simple(
     mut multipart: axum::extract::Multipart,
 ) -> Result<Json<SimpleUploadResponse>> {
     if auth.is_guest {
-        return Err(anyhow::anyhow!("Guests cannot upload branding assets").into());
+        return Err(crate::error::AppError::Forbidden("Guests cannot upload branding assets".into()));
     }
 
     // WS-3e: require admin for branding uploads.
     if !state.is_admin(auth.user_id).await {
-        return Err(anyhow::anyhow!("Only admins can upload branding assets").into());
+        return Err(crate::error::AppError::Forbidden(
+            "Only admins can upload branding assets".into(),
+        ));
     }
 
     let mut file_data: Vec<u8> = Vec::new();

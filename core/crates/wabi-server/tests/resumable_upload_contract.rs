@@ -254,6 +254,11 @@ fn uploads_tree(root: &Path) -> Vec<std::path::PathBuf> {
 }
 
 async fn branding_call(app: &Router, bearer: &str) -> StatusCode {
+    branding_call_with(app, &format!("Bearer {bearer}")).await
+}
+
+/// `branding_call` with the full `authorization` header value.
+async fn branding_call_with(app: &Router, authorization: &str) -> StatusCode {
     let boundary = "wabi-branding-test-boundary";
     let mut body = Vec::new();
     body.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"logo.png\"\r\nContent-Type: image/png\r\n\r\n").as_bytes());
@@ -262,7 +267,7 @@ async fn branding_call(app: &Router, bearer: &str) -> StatusCode {
     app.clone()
         .oneshot(
             Request::post("/upload")
-                .header("authorization", format!("Bearer {bearer}"))
+                .header("authorization", authorization)
                 .header(
                     "content-type",
                     format!("multipart/form-data; boundary={boundary}"),
@@ -273,6 +278,42 @@ async fn branding_call(app: &Router, bearer: &str) -> StatusCode {
         .await
         .unwrap()
         .status()
+}
+
+#[tokio::test]
+async fn guest_resumable_init_is_forbidden() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = Arc::new(AppState::new(config(temp.path())).await.unwrap());
+    let member = state.wdb.create_user("member", None, "registered-hash").await.unwrap();
+    let secret = state.config.jwt_secret.clone();
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let init = json!({
+        "fileName": "note.txt",
+        "fileSize": 4,
+        "mimeType": "application/octet-stream",
+        "channelId": ""
+    });
+
+    let before = uploads_tree(temp.path());
+    let (status, body) = json_call(
+        &app,
+        "/upload/resumable/init",
+        &guest_token(member, &secret),
+        init.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(
+        body["error"].as_str().unwrap_or("").starts_with("Guests cannot upload"),
+        "{body}"
+    );
+    assert_eq!(uploads_tree(temp.path()), before, "a guest staged nothing");
+    assert!(state.upload_state.sessions.read().await.is_empty());
+
+    // The same account's registered session still starts an upload.
+    let (status, body) =
+        json_call(&app, "/upload/resumable/init", &token(member, &secret), init).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
 }
 
 #[tokio::test]
@@ -428,9 +469,16 @@ async fn branding_upload_is_admin_only() {
         ("guest owner", guest_token(owner, &secret)),
     ] {
         let status = branding_call(&app, &bearer).await;
-        assert!(!status.is_success(), "{who}: {status}");
+        assert_eq!(status, StatusCode::FORBIDDEN, "{who}");
         assert_eq!(uploads_tree(temp.path()), before, "{who} published nothing");
     }
+
+    // A bot account is not an admin and cannot publish branding either.
+    let bot = state.wdb.create_user("branding-bot", None, "bot-random-hash").await.unwrap();
+    let (bot_token, _) = state.bot_registry.create(bot).await.unwrap();
+    let status = branding_call_with(&app, &format!("Bot {bot_token}")).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "bot");
+    assert_eq!(uploads_tree(temp.path()), before, "bot published nothing");
 
     // The owner publishes a branding asset.
     assert_eq!(branding_call(&app, &token(owner, &secret)).await, StatusCode::OK);

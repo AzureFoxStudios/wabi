@@ -443,3 +443,69 @@ async fn demoted_admin_branding_upload_is_refused() {
     );
     assert_eq!(uploaded_files(directory.path()), 1);
 }
+
+/// POST `/upload` with a multipart body that sends its head and then never
+/// completes. A handler that reads the body before refusing would wait here.
+async fn never_ending_branding_upload(app: &Router, token: &str) -> (StatusCode, Value) {
+    let boundary = "wabi-branding-stall-boundary";
+    let mut head = Vec::new();
+    head.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"asset.webp\"\r\nContent-Type: image/webp\r\n\r\n").as_bytes());
+    head.extend_from_slice(&WEBP[..8]);
+    let stream = futures::stream::StreamExt::chain(
+        futures::stream::once(async move { Ok::<Bytes, std::io::Error>(Bytes::from(head)) }),
+        futures::stream::pending::<Result<Bytes, std::io::Error>>(),
+    );
+    let request = Request::post("/upload")
+        .header("authorization", format!("Bearer {token}"))
+        .header(
+            "content-type",
+            format!("multipart/form-data; boundary={boundary}"),
+        )
+        .body(Body::from_stream(stream))
+        .unwrap();
+    let response = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        app.clone().oneshot(request),
+    )
+    .await
+    .expect("/upload waited on the body instead of refusing first")
+    .unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+#[tokio::test]
+async fn branding_upload_refuses_a_non_admin_before_reading_the_body() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = server(directory.path()).await;
+    let owner = state
+        .wdb
+        .create_user("owner", None, "registered-hash")
+        .await
+        .unwrap();
+    state.wdb.claim_owner(owner).await.unwrap();
+    *state.owner_user_id.write().await = Some(owner as i64);
+    let member = state
+        .wdb
+        .create_user("member", None, "registered-hash")
+        .await
+        .unwrap();
+    let app = create_api_router(state.clone()).with_state(state.clone());
+
+    for (who, token) in [
+        ("member", jwt(&state, member, false)),
+        ("guest", jwt(&state, member, true)),
+        ("guest owner", jwt(&state, owner, true)),
+    ] {
+        let (status, body) = never_ending_branding_upload(&app, &token).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{who}: {body}");
+        assert_eq!(uploaded_files(directory.path()), 0, "{who}");
+    }
+
+    // The owner's upload is admitted and reads the body to the end.
+    let (status, body) =
+        streamed_upload(&app, "/upload", &jwt(&state, owner, false), &[], || async {}).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(uploaded_files(directory.path()), 1);
+}
