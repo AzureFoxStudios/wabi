@@ -186,13 +186,13 @@ One instruction runs through the answers: Wabi is free software run by many kind
 | 1 | Guest access is off until the owner switches it on. A server that never saved the setting becomes off. | as recommended |
 | 2 | Both. Whoever closes guest access (or turns on invite-only, closed or raid mode) chooses between signing guests out at once and a gentler notice that tells guests the server is closing to them and asks them to register. Agent's reading: the gentler choice still ends guest logins after a stated grace time. | choice at the moment of closing |
 | 3 | Guests cannot ring a person directly. They can still join voice channels they are allowed into. | as recommended |
-| 4 | No answer given. | waiting for the owner |
+| 4 | Registered members only: guests cannot start, pause, cancel or take over a project assistant's work. Answered in the owner's second reply on 10 December. | as recommended |
 | 5 | Default: guests cannot change Lore files, even when Lore is "open". A setting lets the owner or admins allow it. | setting |
 | 6 | Guest votes on forum posts are blocked. | as recommended |
 | 7 | Guests may link a picture or banner. It is removed when the guest leaves. The owner can switch guest pictures off, and the owner or admins can set the generic guest picture and banner. | setting |
 | 8 | Helper machines and their addresses are shown to registered members only, not guests or bots. | as recommended |
 | 9 | A setting. Agent's reading of the default: refuse look-alike names and list existing clashes for the owner; the owner can relax it to exact copies only. | setting |
-| 10 | Not answered as asked. The owner confirmed that an admin reset stays the recovery path, because Wabi has no email on purpose; that rules out owner-only resets. Whether the member is told, with a record kept, still waits. | waiting for the owner |
+| 10 | The member is told that staff reset their password, and a record is kept (second reply). The admin reset stays the recovery path, because Wabi has no email on purpose. Stored-data change through the versioned path. | as recommended |
 | 11 | Making an admin, and creating, renewing or giving channels to a bot, asks for the password again. | as recommended |
 | 12 | Notifications to that person's devices stop after a ban, password reset or sign-out everywhere. The owner checks it on a real phone. | as recommended |
 | 13 | A channel mute belongs to one channel and stops every kind of posting that channel offers. A timeout is the next step (all channels), then a ban. Agent's reading of an answer phrased as a question. | as recommended |
@@ -201,12 +201,12 @@ One instruction runs through the answers: Wabi is free software run by many kind
 | 16 | A setting. Agent's reading of the default, from the owner's view that staff should not fight their own structure: the word filters skip admins as they skip the owner. Stricter choices: block an admin's message only, or apply the full rule as for members. | setting |
 | 17 | Moderators keep seeing every report, as today. A setting chooses who handles reports: moderators and admins (default) or admins only. | setting, default unchanged |
 | 18 | A staff member cannot open a report about their own message: they do not see who reported them and cannot close it. Agent's reading. | as recommended |
-| 19 | The owner had no firm view and leaned toward a breakout clearing a mute or deafen that staff or a room mode placed, while a person's own mute and deafen stay. The agent recommends carrying a moderator's mute or deafen of one person into breakouts and clearing only a room-mode one. | waiting for the owner |
+| 19 | A moderator's mute or deafen of one person carries into breakout rooms. A mute that comes only from the room's mode clears in a breakout. A person's own mute and deafen stay as they set them (second reply). | as recommended |
 | 20 | A server-muted person can send nothing: microphone, screen share and camera, on both relays. Idea recorded, not built: an "ask to speak or share" mode for organised meetings. | as recommended |
 | 21 | A setting on the room: who may still speak when it is listen-only. Agent's reading of the default: the owner and admins. | setting |
 | 22 | Left to the agent's judgement: bots get no relay password and its life drops to about two hours. Planning must show that long calls keep working. | recommendation accepted |
 | 23 | Everyone in a private chat or group can pin. Idea: a group leader who controls a group; planning checks whether groups already have a creator who could hold that, otherwise it is recorded only. | as recommended |
-| 24 | Agent's reading: deleting a private chat erases the server's copy, so it never comes back on reopen, and expired messages never return. Nothing reaches into another person's device. It also removes the other person's server history for good, so the owner confirms before it is built. | waiting for the owner |
+| 24 | Deleting a private chat removes it for the person who deleted it only, and it does not come back for them; the other person keeps their history until they delete it or it expires. Deleting a single message is different: that erases the message on the server for everyone. Expired messages never return on reopen, a defect fixed regardless. Nothing reaches into another person's device (second reply). | changed from the recommendation |
 | 25 | A per-person setting: who may send me file offers. Anybody, people I share a DM or group with, or nobody. Agent's reading of the default: people I share a DM or group with. | setting |
 | 26 | A toggle. Agent's reading: per chat, off by default, set by the people in the chat; a bot's notes, drawings and album items are logged as bot activity. | setting |
 | 27 | The owner may remove a file stored on the server inside a private chat they are not in, after a confirm that names the chat, with a log entry. A direct person-to-person transfer never reaches the server and must stay invisible to the owner and staff; planning verifies that. | as recommended |
@@ -220,16 +220,18 @@ One instruction runs through the answers: Wabi is free software run by many kind
 | 35 | Left to "standard GitHub conduct": bringing back an unlinked project, or importing over an empty one, needs Lore admin rights. | recommendation accepted |
 | 36 | No change: a Lore manager the owner appointed keeps that power. | no change |
 | 37 | No change: a bot with the right may approve, reject or merge. Agent's note, not built unless asked: GitHub does not let anyone approve their own change, and the same rule could apply here to people and bots. | no change |
-| 38 | The owner asked for context first. | waiting for the owner |
+| 38 | Left to the agent's judgement after an explanation: the fingerprint address serves signed-in people and helper machines only. The owner's reply said "28"; it is read as 38 from its place in the list and its wording. | recommendation accepted |
 | 39 | Signed-in people only. A guest is signed in, so a guest still sees the set-up. Agent's reading. | as recommended |
 | 40 | A setting: show the Reference Desk before sign-in, or only after. Agent's reading of the default: before sign-in, labelled "visible to anyone". | setting |
 | 41 | Both. A room behind a role is hidden from people who cannot open it, unless members can pick that role themselves; the role then says which rooms it opens. | combined |
 | 42 | Everyone is signed out after an older backup is restored. | as recommended |
 | 43 | Left to the agent's judgement: the experimental copy server does not receive the login key; the operator sets it by hand on a switch-over. | recommendation accepted |
 | 44 | Left to the agent's judgement after an explanation in chat: the emergency console commands get their own local-only door. The build must not leave the owner without a working recovery path, and the owner changes how they run those commands once. | recommendation accepted, needs the owner's hands |
-| 45 | The owner asked for context first. | waiting for the owner |
+| 45 | Not decided. After the explanation the owner welcomed private access as making Wabi more of a tool. Whether the tunnel is locked to the Wabi app, left open, or locked by default with a switch still waits. | waiting for the owner |
 
-Also still waiting: question 46 (the resumable upload chunk route) and whether deleting a whole community channel becomes owner-only.
+Question 46 (the resumable upload chunk route): the owner put upload reliability first. Require the account that started the upload only if the plan shows that this cannot break or interrupt an upload from any current client; otherwise leave the route as it is and say why.
+
+Deleting a whole community channel: a setting the owner changes, so one owner can keep it to themselves and another can leave it to staff. Agent's reading of the default: owner only, as rank rule 5 implies; the owner can open it to admins.
 
 Ideas the owner raised on 10 December, recorded and not built: an "ask to speak or share" mode for meetings; a group leader; a "stop all calls" emergency button (the owner doubted it); a way to recover an account without email that does not depend on persuading an admin (the owner is looking for a non-invasive one); guardrails so one person's AI allowance is not used up by a group.
 

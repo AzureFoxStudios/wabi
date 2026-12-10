@@ -5549,5 +5549,656 @@
    }
   ],
   "notes": "I changed no source and made no commit. The full log is at <scratch>/after-fixes-tests.log. The run was `cargo test --locked -p wabi-server --features addons --no-fail-fast`, from 6d6c6d2 on claude/bold-pasteur-gfch5s.\n\nFour targets failed: --lib, boot_brand_injection, channel_access_contract and recovery_peer_operator_contract. Unit-test failures showed up only under --lib this time, not twice.\n\nTwelve of the 13 failures are on the sandbox-only list in .agents/skills/wabi-run-tests/SKILL.md:\n- Nine need a real frontend build: the anchor, app_router and rate_limit cold-boot unit tests, plus the 6 boot_brand_injection tests.\n- One needs IPv6: listener::tests::explicit_ipv6_loopback_is_preserved.\n- Two need a non-root user: failed_retention_write_preserves_policy_and_rolls_back_new_channel and allocated_cleanup_failure_closes_admission_and_restart_refuses_remnants.\n\nThe one failure not on that list is channel_access_contract::racing_answer_and_cancel_never_leave_a_signalling_link. It hit the 3-second socket transport timeout in the test helper. On its own it passed 3 out of 3 times, and when the whole channel_access_contract target was re-run it passed again (75 passed, 1 failed, the failure being the sandbox-only retention test). So it is very likely a timing flake under load, not a regression, though it has not been proven non-flaky.\n\nThe pass count (1410) is higher than the 1151 baseline, which fits the new regression tests the recent fix commits added. The 12 ignored include the mdns doc-test."
+ },
+ "wf_b5590f8d-210/fix7:sio-admission-guard-lifetime": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "attack-design1-orphan-guard",
+    "outcome": "fixed",
+    "test": "core/crates/wabi-server/src/socketio/shared.rs::socket_event_admission_tests::failed_connect_after_authorisation_does_not_hold_the_revocations_lock",
+    "failed_before_fix": "panicked at shared.rs:1609: a failed connect kept the revocations read guard (failed in both the lib and bin unit-test copies)",
+    "note": "The engine is closed mid-handshake: one polling POST body carries `40{token}` then `\\u{1e}1`, while the test holds the revocations writer so the middleware is parked at its read. The orphan socket is inserted, and after that the revocations lock is free again. The SioAdmissionGuard type and its insert are removed, so the owned read guard now drops when authorize_socket_identity returns. The checks, the inserted extensions and the `auth-failed: ...` connect_error text are unchanged."
+   },
+   {
+    "id": "attack-design2-orphan-guard",
+    "outcome": "fixed",
+    "test": "core/crates/wabi-server/src/socketio/shared.rs::socket_event_admission_tests::failed_connect_after_authorisation_does_not_hold_the_revocations_lock",
+    "failed_before_fix": "same assertion: a failed connect kept the revocations read guard",
+    "note": "Same root cause and same fix as design1. Nothing can hold the guard any more because the type no longer exists. grep finds no SioAdmissionGuard reference left. The 'admission guards' mentions in api/lore.rs are HTTP membership guards and were left alone."
+   },
+   {
+    "id": "attack-recommendation-C",
+    "outcome": "fixed",
+    "test": "core/crates/wabi-server/src/socketio/shared.rs::socket_event_admission_tests::recheck_disconnects_an_admitted_socket_whose_token_was_revoked_before_insertion",
+    "failed_before_fix": "With recheck_admitted_socket as a temporary no-op stub (on HEAD the real function did not exist, so the test did not compile): panicked at shared.rs:1631: the re-check left a revoked socket in the namespace",
+    "note": "Added pub(crate) recheck_admitted_socket. It takes only the revocations read lock, never membership_gate, and runs resolve_identity_under. It is spawned with state.app.instance_operations.spawn(...) as the last statement of the connect closure, replacing the guard removal. The closure runs only after the socket is in the namespace. So a denial published before the re-check's read is seen by the re-check, and a denial whose writer runs after it finds the socket in its own sweep. I checked this ordering for handle_admin_ban_user: it holds the writer through the blacklist add and the durable commit, then sweeps."
+   }
+  ],
+  "commit": "eec5e20",
+  "files_changed": [
+   "core/crates/wabi-server/src/socketio/shared.rs",
+   "core/crates/wabi-server/src/socketio/wiring.rs"
+  ],
+  "tests_run": "Before the fix: `--lib socket_event_admission_tests` with the two new tests and a temporary no-op recheck stub: 6 passed, 4 failed (both new tests, each in its lib and bin copy, failing for the intended reasons). After the fix: `--lib socket_event_admission_tests` 3 times in a row: 10 passed, 0 failed each time. `--lib`: 614 passed, 4 failed (anchor embedded assets, app_router immutable paths, listener IPv6, rate_limit cold boot; all on the skill's known-environment list). `--test auth_revocation_recovery_contract`: 6/0. `--test realtime_security_contract`: 67/0. `--test channel_access_contract`: 75 passed, 1 failed (failed_retention_write_preserves_policy_and_rolls_back_new_channel, which fails when run as root). Full `cargo test --locked -p wabi-server --features addons --no-fail-fast`: 1415 passed, 12 failed. The 12 are: the 4 lib failures above, 6 in boot_brand_injection (need the real frontend build), the channel_access root case, and recovery_peer_operator_contract::allocated_cleanup_failure_closes_admission_and_restart_refuses_remnants (root). All 12 are on the known environment-only list. Every command used CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0.",
+  "client_impact": "None found, and nothing changed in the clients. A refused handshake gets the same `auth-failed: ...` connect_error as before. The re-check emits the events that per-event identity checks already emit (auth-revoked, or ban, then disconnect). The web client (frontend/src/lib/socketConnectionCore.ts) handles auth-revoked through handleAuthRejection: it tries a refresh, then shows the session-expired message. The TUI (core/crates/wabi-tui/src/live.rs) has a handler for auth-failed but none for auth-revoked or ban. On a re-check disconnect it sends LiveDisconnected(\"closed: <reason>\"), which is the same as for any revocation today. No frontend or TUI files changed, so bun run check was not run.",
+  "notes": "I factored fixture()'s app-building part into fixture_app() without changing what fixture() returns. One line was removed from fixture(): `assert!(socket.extensions.get::<SioAdmissionGuard>().is_none())`. The type no longer exists, and the brief asked for every reference to be removed. The new lock test covers the same property more strongly. No existing test function was changed, and no persisted record or protocol changed. No doc under docs/ described the guard, so no doc edit was needed. Remaining library behaviour for the owner: the orphan socket that socketioxide 0.16.3 inserts on this path stays in the namespace with nothing behind it. It is harmless to locking, and a later revocation sweep would disconnect it, but it is an in-memory leak in the library and outside this task. Handler registration was not moved (that is task 2). The working tree had no prior draft: it was clean, with no commits after f198aae."
+ },
+ "wf_b5590f8d-210/fix7:sio-handlers-before-connect-packet": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "sio-connect-race",
+    "outcome": "fixed",
+    "test": "core/crates/wabi-server/src/socketio/shared.rs::socket_event_admission_tests::join_sent_right_after_connected_is_handled_while_the_connect_step_is_stalled",
+    "failed_before_fix": "panicked at shared.rs:1790: \"join sent after the connect packet was dropped\" (old ordering: HEAD wiring.rs with only the cfg(test) hook added and the new scoped_socket_event signature; the run was repeated after the test was made robust)",
+    "note": "Handlers and on_disconnect are now registered in a sync connect middleware layered inside authorize_socket_connect (auth runs first; a refused connection gets no handler). The connect handler runs the test hook, info!, the re-check spawn and then open_connect_gate. All 95 scoped_socket_event calls pass the socket and wait on the gate before any lease or credential scope. 'rejoin', 'wabidb-ping' and 'admin-ban-user' gate explicitly; on_disconnect closes the gate synchronously and then runs cleanup ungated. Each handler is registered exactly once: socket.on count is 98 before and after, plus one on_disconnect."
+   },
+   {
+    "id": "attack-design1-gap-134-141",
+    "outcome": "fixed",
+    "test": "core/crates/wabi-server/src/socketio/shared.rs::socket_event_admission_tests::connect_gate_holds_bodies_until_open_and_drops_them_when_closed",
+    "failed_before_fix": "Does not compile on HEAD: install_connect_gate, open_connect_gate and close_connect_gate do not exist, and scoped_socket_event takes no socket. It passes on the old-ordering build because it tests the gate contract directly. The ns.rs:134-141 window (\"40\" sent, set_connected not yet called) cannot be reached from outside the library, so this unit test is the proof.",
+    "note": "A held body runs only after open_connect_gate, which is called last in the connect handler, after set_connected. A body held when the gate closes is discarded, and a closed gate cannot reopen."
+   },
+   {
+    "id": "attack-design2-required-changes",
+    "outcome": "fixed",
+    "test": "core/crates/wabi-server/src/socketio/shared.rs::socket_event_admission_tests::every_socket_event_body_waits_for_the_connect_gate",
+    "failed_before_fix": "panicked at shared.rs:1831: \"handler body does not wait for the connect gate: \\\"rejoin\\\", ...\" (old ordering)",
+    "note": "Source check: every socket.on( chunk in wiring.rs must contain scoped_socket_event( or connect_gate_open(, and there must be at least 98 of them. This stops future handlers from being added ungated."
+   }
+  ],
+  "commit": "da03c70",
+  "files_changed": [
+   "core/crates/wabi-server/src/socketio/shared.rs",
+   "core/crates/wabi-server/src/socketio/wiring.rs"
+  ],
+  "tests_run": "The cfg(test) hook and the 3 new tests were run against the old ordering (HEAD wiring.rs plus the hook): cargo test --locked -p wabi-server --features addons --lib socket_event_admission_tests -> 12 passed, 4 failed (join_sent... and every_socket_event... in both module copies). This was done twice: once with the draft test and once after the step-5 ping fix. Against the fix, the same filter was run 3 times in a row -> 16 passed, 0 failed each time. The full suite (cargo test --locked -p wabi-server --features addons --no-fail-fast) was run once: lib 619 passed / 5 failed, where the 5th failure was the new join test, whose step 5 received an engine ping (\"2\") before \"40\" (the heartbeat interval ticks immediately). The test was fixed to poll for \"40\" and answer pings. channel_access_contract 75/1 (the known root-user failure failed_retention_write_..., and racing_answer_and_cancel_never_leave_a_signalling_link passed), realtime_security_contract 67/0, message_delivery_contract 18/0, call_state_contract 10/0, live_session_room_contract 2/0, auth_revocation_recovery_contract 6/0, resource_ownership_contract 31/0, admin_role_contract 28/0 (1 pre-existing ignore). boot_brand_injection 2/6 and recovery_peer_operator_contract 3/1 are known sandbox failures, and the other test targets passed. After the test fix, the whole --lib suite was run 3 times: 620 passed, 4 failed each time, all 4 on the skill's known sandbox list (anchor/app_router/rate_limit need a real frontend build; listener needs IPv6).",
+  "client_impact": "none found. No action is newly refused: events sent early are now held until the connect step finishes instead of being dropped, so the web and TUI clients get their usual replies ('init' etc.). No frontend or TUI change was made, and bun was not run.",
+  "notes": "I resumed from an uncommitted draft. I verified it against the brief: apart from the 95 scoped_socket_event call sites gaining socket.clone(), the only wiring.rs changes are the closure split, the three explicitly gated handlers and close_connect_gate in on_disconnect. My one change to the draft was to make step 5 of the join test robust to engineioxide's immediate first ping, which showed up as a flake in the parallel full run. CONNECT_HANDLER_TEST_HOOK and its call are #[cfg(test)] only, and no stall or diagnostic code is in non-test code. The integration test binaries compiled the lib without cfg(test), which confirms the non-test build compiles. No docs under docs/ (outside the audits) described the old ordering, so no doc changed; docs/audits/2026-11-authorization-matrix.md line numbers are now stale but were left alone as an audit snapshot. No persisted record or protocol change. Commit da03c70 was pushed to origin claude/bold-pasteur-gfch5s."
+ },
+ "wf_b5590f8d-210/fix7:bot-send-holds-credential-admission": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "gap-guard-to-commit-atomicity#4",
+    "outcome": "fixed",
+    "test": "tests/project_wiki_bot_contract.rs::a_bot_post_admitted_before_disable_does_not_land_after_disable_returns",
+    "failed_before_fix": "project_wiki_bot_contract.rs:1695 assertion `left == right` failed: a disabled bot's queued post landed: {\"channelId\":\"ch_6\",\"content\":\"late-post\",\"isBot\":true,...} left: 200 right: 401",
+    "note": "The handler now rechecks the credential with auth.admit_current after the membership wait and before the retention lock, then holds it until send_message returns (lock order membership -> credential -> retention). I kept the original refusal order (participation, timeout, e2ee, Live, trigger) instead of the brief's split that moved the trigger check before the e2ee check. That split would have broken existing dm_encryption_contract cases: they send without replyTo and expect the e2ee 'pending or enabled' and policy refusals first. require_trigger now runs under the credential, so it and require_bot_post_allowed both take &CurrentAuthorizationGuard and use credential.is_bot_user (the retained registry snapshot) in place of bot_registry.is_bot. I checked the code that runs after admit_current: retention lock, read_data, list_channel_members, channel_auto_delete_label, allows_unprompted, get_message_typed, get_user, get_channel, send_message. None of it calls bot_registry.is_bot, is_bot_user, is_admin or has_role. A second guard test is in tests/dm_encryption_contract.rs::bot_post_does_not_deadlock_when_rotation_queues_while_it_holds_its_credential. It went there, not in project_wiki_bot_contract.rs, because the Socket.IO group and consent setup lives in that file. Before the fix it failed at 'a rotation must wait for the admitted bot post'. As a remove-the-check proof I temporarily put back state.bot_registry.is_bot in require_bot_post_allowed; the test then failed with 'the bot post and the queued rotation deadlocked: Elapsed(())', and I restored the code afterwards. Existing tests also cover the allowed case: a valid trigger still gets 200, and Case 1 checks an 'early-post' that succeeds. Case 1 also checks that the refused post stored no message (so nothing was broadcast, since the broadcast only follows a commit) and that it wrote a post_refused audit entry with reason 'no longer valid'. No owner question affects this item."
+   }
+  ],
+  "commit": "f40b859",
+  "files_changed": [
+   "core/crates/wabi-server/src/api/bots.rs",
+   "core/crates/wabi-server/src/api/e2ee.rs",
+   "core/crates/wabi-server/tests/project_wiki_bot_contract.rs",
+   "core/crates/wabi-server/tests/dm_encryption_contract.rs"
+  ],
+  "tests_run": "All runs used CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons. Before the fix: --test project_wiki_bot_contract a_bot_post_admitted had 0 passed, 1 failed (200 instead of 401). --test dm_encryption_contract bot_post_does_not_deadlock had 0 passed, 1 failed (rotation was not queued). After the fix: --test project_wiki_bot_contract had 16 passed, 0 failed. --test dm_encryption_contract had 24 passed, 0 failed, 1 ignored; the ignored test was already #[ignore] at HEAD. Proof run with the registry re-read put back in e2ee.rs: bot_post_does_not_deadlock had 0 passed, 1 failed (timed out as a deadlock), and the code was then restored. I did not run channel_access_contract, resource_ownership_contract, realtime_security_contract or admin_role_contract, because no channel, ownership, socket or role code changed.",
+  "client_impact": "None found. The web frontend and the TUI never call /api/bot/send-message; bots are the only callers, and the Socket.IO handshake does not accept bot tokens. The only in-repo caller is helpers/wabi-project (the bot 'ping' command), which gets an ordinary 401 'Credential is no longer valid' that it reports as a request error, the same status a disabled token already got from the extractor. No frontend or TUI change, so no bun check was run.",
+  "notes": "I made require_bot_post_allowed pub(crate) (it was pub) because its new parameter type is pub(crate); without that the build warned that a private type is used in a public function, and its only caller is bots.rs. Docs: docs/SECURITY-MODEL.md and docs/features/PROJECT_WORKSPACE.md say nothing that is now false ('Disabling the bot token revokes further requests' still holds, more strongly), so no doc changed. Latent deadlocks reported, not fixed: several handlers hold a bot's CurrentAuthorizationGuard (directly via admit_current, or via channel_access::admit_mutation) and then call require_access or require_participation. Those can reach state.is_admin or has_role, and both start with bot_registry.is_bot, so a rotation or disable queued in between would hang them. Locations: api/project_tasks.rs history/list_tasks/list_members/get_task (admit_current at :179/:231/:245/:270 then require_access) and create/update/claim (admit_mutation then require_participation inside run, :294/:334/:370); api/wiki.rs create/update/delete (admit_mutation then require_participation at :78-79, :154-155, :209-210); api/project_runs.rs (admit_mutation at :85/:129/:209/:242/:312/:363 with require_participation calls); channel_access::require_channel_with_read_gate (admit_current, then require_channel -> require_access). The registry is only re-read on paths that call is_admin or has_role for the bot: own_channel_role_allows when the channel has a minimum role or the community-role check fails, the non-member admin fallback in require_access, and the voice-parent walk. A bot that is a plain member of an unrestricted channel returns before is_admin and has_role. None of those handlers has the gap this task fixed, because each already holds the credential to its commit."
+ },
+ "wf_b5590f8d-210/fix7:layout-save-keeps-server-owned-profile-media": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "user#1",
+    "outcome": "fixed",
+    "test": "core/crates/wabi-server/tests/profile_appearance_contract.rs::layout_save_cannot_set_profile_media_urls",
+    "failed_before_fix": "profile_appearance_contract.rs:771 assertion `left == right` failed: layout save replaced the server-owned banner: {\"banner_url\":\"http://169.254.169.254/x.png\",\"overlay_url\":\"data:image/svg+xml,x\"} (left: \"http://169.254.169.254/x.png\", right: \"/uploads/real.png\")",
+    "note": "save_layout now loads the stored layout record. If it parses, the incoming object's profile_media is replaced with the stored value; otherwise the key is removed. Bodies that are not objects are stored verbatim as before. No 400 for a differing value; the unknown-key 400, the response {ok:true}, the other slots (layout, theme, railDensity, railSide, background_image), save_profile_media and socket update-profile are unchanged. The test also covers the web client's GET-then-PUT round trip keeping the stored banner, a fresh account being unable to seed profile_media, and an unknown key still giving 400 with nothing written. The run stopped at the first assertion, so the fresh-account case was not separately seen failing; before the fix the handler stored the body verbatim, so that case would have kept the client's object too. No existing test covered this (searched tests/ for user/layout and profile_media). Nothing broadcasts on a layout save, so there was no broadcast to check. background_image is not broadcast (presence reads only profile_media), so it passes through. This change does not depend on owner question 7 (guests)."
+   }
+  ],
+  "commit": "9c7bdc0",
+  "files_changed": [
+   "core/crates/wabi-server/src/api/user.rs",
+   "core/crates/wabi-server/tests/profile_appearance_contract.rs"
+  ],
+  "tests_run": "All commands used the prefix CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons. Before the fix: --test profile_appearance_contract layout_save_cannot gave 0 passed, 1 failed, which is the expected failure. After the fix: --test profile_appearance_contract gave 7 passed, 0 failed, 1 ignored (the existing subprocess fixture). --lib api::user gave 2 passed, 0 failed. --test request_body_limit_contract, which also sends PUTs to /user/layout, gave 11 passed, 0 failed.",
+  "client_impact": "None found. Nothing is refused: the server keeps the stored profile_media slot, and the response is still 200 {ok:true}. The web writer (frontend/src/lib/docking/layoutPersistence.ts mergeOnce, plus railLayout.ts and settingsFrame.ts) GETs the container and PUTs it back without touching profile_media. If its GET fails it starts from an empty container; before, that save wiped the stored media, and now the media is kept. The TUI does not use /user/layout. Nothing under frontend/src or wabi-tui changed, so bun was not run.",
+  "notes": "The commit is pushed to origin claude/bold-pasteur-gfch5s (f40b859..9c7bdc0). The commit uses the [tool name removed] Co-Authored-By trailer from the session instructions, not the [tool name removed] line in the task text. No docs under docs/ described the old behaviour, so none changed. docs/audits/2026-12-authorization-adjudication-rows.md rates PUT /api/user/layout as SUFFICIENT on authentication grounds; that row is in the audit set and was left alone. No persisted record type or event payload changed; only the value written to the existing layout record differs."
+ },
+ "wf_b5590f8d-210/fix7:registration-name-check-and-invite-under-one-lock": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "gap-name-canonicalisation#1",
+    "outcome": "fixed",
+    "test": "core/crates/wabi-server/src/api/auth.rs::tests::an_invitation_is_not_spent_on_a_name_taken_while_it_waited",
+    "failed_before_fix": "panicked at auth.rs:1142: registration racing a taken name must be refused as taken: Err(Wdb(Validation { command: \"user_identity\", reason: \"username is already taken\" })). The registration had passed its name checks, consumed the grant, then failed in create_user.",
+    "note": "handle_register now takes super::invites::GRANTS after bcrypt for every registration and holds it to the end of the function, across the clash checks, invites::consume and create_user. The inner GRANTS.lock() on the invite path is removed, so the lock is never taken twice. consume still runs before create_user. Nothing reached from inside the lock takes GRANTS (claim_ownership, save_bootstrap_community_name, apply_channel_retention, mark_welcome_pending, generate_account_jwts); only the invites create/list/revoke handlers take it. Other places that create accounts (bots, guest accounts) do not take GRANTS. They still depend on the WabiDB identity preflight, which is outside this item. No existing test needed to change and none did. The new test checks that the account created directly is the one that exists and that invites::consume still succeeds afterwards."
+   }
+  ],
+  "commit": "b197c77",
+  "files_changed": [
+   "core/crates/wabi-server/src/api/auth.rs"
+  ],
+  "tests_run": "Before the fix: cargo test --locked -p wabi-server --features addons --lib api::auth::tests::an_invitation: 0 passed, 1 failed (failure shown above). After the fix: --lib api::auth:: 13 passed, 0 failed (whole auth.rs test module, no deadlock, 3.1 s); --test first_boot_onboarding 29 passed, 0 failed; --test install_from_nothing_contract 1 passed; --test authz_default_deny_contract 1 passed; --lib invites 3 passed. Every command used the prefix CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0.",
+  "client_impact": "None found. The refused registration now returns the existing 400 'Username already taken', which both web paths already show as the server's error text: frontend/src/lib/api/auth.ts register() throws error.error, and frontend/src/routes/join/+page.svelte shows result.error. The lock is held only for a few short store reads and writes, never during bcrypt, so the join page's 15 s timeout is not at risk. core/crates/wabi-tui has no registration call. No frontend or TUI code changed, so bun was not run.",
+  "notes": "The tree was clean at the start, and no commit since f198aae covered this task. No docs under docs/ describe the old behaviour, so none changed. Pushed to origin claude/bold-pasteur-gfch5s (9c7bdc0..b197c77). The commit trailers are the ones from my session instructions ([tool name removed]), as the task allows. No persisted record or the invite file format changed. Nothing in this item depends on an open owner question."
+ },
+ "wf_b5590f8d-210/fix7:lore-signed-url-binds-revision": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "L15",
+    "outcome": "fixed",
+    "test": "tests/lore_credential_contract.rs::signed_download_url_binds_the_signed_revision",
+    "failed_before_fix": "lore_credential_contract.rs:1475 assertion `left == right` failed: /addons/lore/repos/5/files/signed-revision-...json?expires=...&uid=3&sig=...&revision=abcdef0123456789abcdef0123456789 was served: {\"content\":\"hello\",\"editor\":\"test\"} left: 200 right: 403",
+    "note": "Revision part of L15 only. lore_signature/valid_lore_signature now MAC `{channel}|{user}|{expires}|{revision}|{path}` where revision is `head` when absent and `rev{len}:{rev}` when present; signed_download_url signs query.revision and download_file's signed branch verifies query.revision with the same 403 'invalid signed URL signature' and verify_slice. Expiry clamp/check, ban check, ensure_active_principal, ensure_channel_member, Bearer path and the returned URL shape are unchanged. The integration test checks both minted links (head and pinned to the upload's revision) still return 200, and five tampered forms (head+revision, head+other, pinned with revision dropped, swapped, emptied) return 403 with that error. Downloads are reads, so there is no write/broadcast to check. Unit test signed_downloads_bind_channel_account_path_and_expiry: calls updated to the new argument (owner-approved), existing assertions kept, and new ones added: a Some(\"r1\") signature fails for None, Some(\"r2\") and Some(\"\"); a None signature fails for Some(\"r1\"); path and revision cannot trade characters across the boundary. Links minted before the deploy stop verifying (at most one hour); the commit message says so. 'Sign out everywhere' invalidation stays out of scope."
+   }
+  ],
+  "commit": "8ed7a81",
+  "files_changed": [
+   "core/crates/wabi-server/src/api/lore.rs",
+   "core/crates/wabi-server/tests/lore_credential_contract.rs",
+   "docs/addons/lore.md"
+  ],
+  "tests_run": "All with CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons. Before the fix: --test lore_credential_contract signed_download_url_binds: 0 passed, 1 failed (the assertion above). After the fix: --test lore_credential_contract: 21 passed, 0 failed. --lib -- lore: 30 passed, 0 failed. --test lore_capability_enforcement_contract: 22 passed, 0 failed. --test lore_range_download_contract: 6 passed, 0 failed.",
+  "client_impact": "None found. frontend/src/lib/api/lore.ts getSignedLoreUrl sends path and revision to /signed-url and uses the returned `url` verbatim, so the revision in the link always matches the one that was signed. If a mint is refused it already throws the server's `error` text. The only new refusal is for a hand-edited link: the browser tab opening it shows the server's JSON 403 'invalid signed URL signature'. No code in core/crates/wabi-tui mints signed URLs. No frontend change, so bun was not run.",
+  "notes": "The tree was clean at the start, and no commit after f198aae had already done this task. I corrected one sentence in docs/addons/lore.md §11.1 so it says signed links also bind the revision (or the head). I did not edit the adjudication report: its L15 row is about the ban. rustfmt is not installed for the pinned 1.93 toolchain, so formatting was done by hand to match the surrounding style. No persisted record or event payload changed. The change does not depend on any open owner question. Pushed to origin claude/bold-pasteur-gfch5s (b197c77..8ed7a81). The commit trailers follow the session instructions ([tool name removed]) rather than the task text, as the task allows."
+ },
+ "wf_b5590f8d-210/fix7:recording-stop-tells-its-audience": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "Known gaps: recording stop or scope change tells only the recorder's devices (stop part only)",
+    "outcome": "fixed",
+    "test": "tests/realtime_security_contract.rs::recording_stop_and_scope_change_reach_the_audience_that_saw_it_start",
+    "failed_before_fix": "Step (2): after the recorder's explicit {active:false} and barriers on both sockets, the audience member B had no call-recording-presence-changed event (I confirmed this with a temporary probe that printed B's event list, then removed the probe), so `audience.event(\"call-recording-presence-changed\")` panicked at realtime_security_contract.rs:116 with `socket transport timed out: Elapsed(())` (the bounded wait ran out).",
+    "note": "RecordingPresenceEntry (in-memory only, never persisted) gains notified_rooms. It is set to the activation audience, and the rooms told earlier are kept when the same recording is announced again (new helper recording_presence_keep_notified). An explicit stop and a scope change now send active:false to previous.notified_rooms instead of Vec::new(). The activation audience is unchanged, and the scope-change check still compares only scope and channel_ids. I left the disconnect cleanup (presence.rs) and eviction (shared.rs) alone: they already reach their audiences. Accepting scope 'direct' is unchanged (out of scope). No refusal is introduced: the web reducer applyRemoteRecordingPresence already removes the badge on active:false, and the TUI does not listen to this event, so the client needs no change."
+   }
+  ],
+  "commit": "08679f4",
+  "files_changed": [
+   "core/crates/wabi-server/src/socketio/call_security.rs",
+   "core/crates/wabi-server/src/socketio/media_reactions_signaling.rs",
+   "core/crates/wabi-server/tests/realtime_security_contract.rs"
+  ],
+  "tests_run": "All commands were `CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons` with:\n- Before the fix, `--test realtime_security_contract recording_stop_and_scope`: 0 passed, 1 failed (the expected failure).\n- After the fix, `--test realtime_security_contract`: 68 passed, 0 failed.\n- `--lib recording_presence`: 4 passed.\n- `--test channel_access_contract`: 75 passed, 1 failed. The failure is failed_retention_write_preserves_policy_and_rolls_back_new_channel, which the run-tests skill lists as failing only because the sandbox runs as root.\n- `--test resource_ownership_contract`: 31 passed.\n- `--test admin_role_contract`: 28 passed, 1 ignored (already ignored before this change).",
+  "client_impact": "None found. frontend/src/lib/callRecordingPresence.ts applyRemoteRecordingPresence already removes the recorder when active is false (direct, group and voice stores), and socketConnectionCore.ts feeds it the event. core/crates/wabi-tui does not handle call-recording-presence-changed. No frontend or TUI files were changed, so bun was not run.",
+  "notes": "There was no earlier attempt: the tree was clean and none of the commits in f198aae..HEAD did this task. The only existing tests I edited are the owner-approved ones: the RecordingPresenceEntry literals in the call_security.rs unit tests gained `notified_rooms: vec![]` (compile change only). The commit uses my session's trailer ([tool name removed]), as the task allows. Pushed to origin claude/bold-pasteur-gfch5s (8ed7a81..08679f4). Docs: docs/plans/2026-08-25-calling-overhaul.md does not state the old stop behaviour, so I did not edit it. docs/audits/2026-12-authorization-adjudication.md:1756 still lists this gap under known gaps; it is a dated audit report, so I left it alone. Its owner may want to mark the stop part closed. The 'direct' scope accepted without a direct call (the other half of that line) is not addressed."
+ },
+ "wf_b5590f8d-210/fix7:refuse-channel-parent-cycles": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "fix:refuse-channel-parent-cycles",
+    "outcome": "fixed",
+    "test": "tests/realtime_security_contract.rs::channel_parent_cycles_are_refused_before_any_write",
+    "failed_before_fix": "realtime_security_contract.rs:985 assertion `left == right` failed, left: \"channels-reordered\", right: \"reorder-channels-error\" (the two-room loop batch was accepted). With only the reorder check in place and the settings check removed, the test hung at `admin.event(\"channel-settings-error\")` (socket transport timed out, line 116) because the settings write was accepted and no refusal was ever sent.",
+    "note": "Added one helper, parent_change_creates_cycle in channel_ops.rs. It reads list_channels(None), lays the requested parents over the stored ones, and walks up from each changed id with a visited set. If the walk repeats, or the store read fails, it counts as a loop and the request is refused. The map is finite, so every walk ends or repeats and no separate depth limit is needed. on_reorder_channels calls it after the shared-only and voice-relink checks and before the write loop; a refusal sends reorder-channels-error with no writes and no channels-reordered. handle_update_channel_settings calls it when parentId is a string, after the relink authorization and before retention or any ingest_event; a refusal sends channel-settings-error {channelId, error}. It runs under the membership lock each handler already holds and takes no new lock. Clearing a parent (null) is never refused, so a loop already stored can still be undone. The REST paths only set a parent on a brand-new channel or clear it, so they cannot form a loop and were left alone. The test covers: a loop of two rooms in one batch, a channel under itself, a loop through one stored link via reorder and via settings, nothing written or broadcast (parents, position and name unchanged), and the controls that still succeed (one link, a text channel into a Category, clearing a parent through settings)."
+   }
+  ],
+  "commit": "b3d892f",
+  "files_changed": [
+   "core/crates/wabi-server/src/socketio/channel_ops.rs",
+   "core/crates/wabi-server/src/socketio/wiring_handlers.rs",
+   "core/crates/wabi-server/tests/realtime_security_contract.rs"
+  ],
+  "tests_run": "All with CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons:\n- Before the fix: --test realtime_security_contract channel_parent_cycles: 0 passed, 1 failed (line 985, as expected).\n- After the fix: --test realtime_security_contract: 69 passed, 0 failed.\n- With the settings-path check reverted: the new test failed (timeout waiting for channel-settings-error). The check was then put back.\n- --test channel_access_contract: 75 passed, 1 failed. The failure is failed_retention_write_preserves_policy_and_rolls_back_new_channel, which the run-tests skill lists as a known failure when running as root.\n- --test resource_ownership_contract: 31 passed, 0 failed.\n- --test admin_role_contract: 28 passed, 0 failed, 1 ignored (already ignored before).\nNo --lib run: the touched modules have no unit tests.",
+  "client_impact": "No client code changed. The web client already shows `reorder-channels-error` as a toast (it is in SURFACED_SOCKET_ERRORS in frontend/src/lib/surfacedSocketErrors.ts) and undoes the optimistic reorder (rejectPendingReorder in socketConnectionCore.ts and channelStore.ts). The web client's updateChannelSettings never sends parentId, so the new channel-settings-error refusal cannot be reached from the web app. The terminal client (core/crates/wabi-tui) does not send reorder-channels or update-channel-settings. Nothing was run in a browser, and no frontend checks were needed.",
+  "notes": "The commit uses the trailer from my own session instructions ([tool name removed]), not the task text's '[tool name removed]'; the task said mine win. Pushed to origin claude/bold-pasteur-gfch5s (08679f4..b3d892f). The task named a depth bound for the walk; I left it out because the visited set already guarantees the walk ends, and a bound would wrongly refuse a legitimate deeply nested tree. Docs: no living doc describes the old behaviour. The only sentence that does is the 'What is open' row in docs/audits/2026-12-authorization-adjudication.md (line 1759, 'Saving a loop of voice rooms under each other is not refused'). I did not edit it, because that dated audit report has not been updated by the other fixes in this round either (the recording-stop row is also still listed as open). Whoever refreshes the report should move that row to fixed with b3d892f. No owner question was involved: refusing a parent loop does not touch the rank rule or the admins-on-admins switch."
+ },
+ "wf_b5590f8d-210/fix7:job-queue-file-private": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "node-secrets#6",
+    "outcome": "fixed",
+    "test": "core/crates/wabi-server/src/jobs/mod.rs::tests::persisted_job_queue_is_private; core/crates/wabi-server/src/jobs/mod.rs::tests::existing_world_readable_job_queue_is_tightened",
+    "failed_before_fix": "persisted_job_queue_is_private: assertion `left == right` failed: job queue mode 100644 (left: 36, right: 0) at jobs/mod.rs:752; existing_world_readable_job_queue_is_tightened: assertion failed: job queue mode after open 100644 (left: 36, right: 0) at jobs/mod.rs:786",
+    "note": "persist_locked now serialises exactly as before (to_string_pretty) and writes via spawn_blocking into a create_new 0600 temp file (.job-queue-<uuid>.tmp) in the same directory, fsyncs it, renames it over job_queue.json, fsyncs the directory, and removes the temp file on any error. This copies nodes/mod.rs persist_private_registry. new_persistent (still infallible) sets an existing regular file to 0600 under #[cfg(unix)] when mode & 0o077 != 0, and logs a warning if that fails. It uses symlink_metadata, so it never chmods through a symlink. Unlike the node registry it does not refuse a symlinked or non-regular job_queue.json: that would be a new refusal beyond this brief, and persist errors here were already swallowed with .ok(). The tests also show the job still loads after reopening, a later write stays private, and no temp file is left behind. No JSON shape, retention or mint_token result change."
+   }
+  ],
+  "commit": "1722def",
+  "files_changed": [
+   "core/crates/wabi-server/src/jobs/mod.rs"
+  ],
+  "tests_run": "Before the fix: CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons --lib jobs::tests gave 16 passed, 2 failed (the two new tests, mode 100644), 2 ignored. After the fix: the same command with filter jobs:: gave 28 passed, 0 failed, 2 ignored (pre-existing ignores in recovery_publication_jobs). cargo test --locked -p wabi-server --features addons --test helper_resource_security_contract gave 13 passed, 0 failed. rustfmt --check (stable toolchain rustfmt; the pinned 1.93 toolchain has no rustfmt) was clean on the base file, and the edited file was formatted with it.",
+  "client_impact": "none found. The change only affects how the file is written on the server. No request is newly refused, and persist errors were already ignored (.ok()) by every caller, so the web client and the terminal client behave the same. Nothing under frontend/src or wabi-tui was touched, so no bun check was run.",
+  "notes": "The tree was clean at the start, and no earlier commit (f198aae..HEAD) did this task. No doc under docs/ gives the file mode of job_queue.json. INSTANCE_RECOVERY_INVENTORY.md only lists the file, so no doc edit was needed. A sibling, noted only and not changed: other data_dir sidecars listed in instance_sidecars.rs. The commit trailer uses this session's own lines ([tool name removed]) as instructed. The commit is pushed to origin claude/bold-pasteur-gfch5s (b3d892f..1722def). No PR was opened."
+ },
+ "wf_b5590f8d-210/fix7:booster-file-access-uniform-refusal": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "boosters#1",
+    "outcome": "fixed",
+    "test": "tests/volunteer_boosters_contract.rs::booster_file_lookup_refuses_inaccessible_and_unknown_uploads_alike",
+    "failed_before_fix": "assertion `left == right` failed: orphan.bin must be refused exactly like an unknown upload; left: (404, {\"error\":\"Channel not found\",\"type\":\"NotFound\"}) right: (403, {\"error\":\"Booster or file access is unavailable\",\"type\":\"Forbidden\"}). A separate run with only the banned upload, with the fix reverted, gave left: (403, {\"error\":\"Banned from this channel\"}).",
+    "note": "file_access now maps require_access errors to denied(). All callers go through file_access: identity, used by /file and by offer; the offers listing (is_ok); the offer source check; and both ticket checks. So the one change covers them. The test also checks that a readable upload still returns its identity (200, size 7), and that the admin view shows no sessions and no completed transfers after the refusals. The DM refusal and the canonicalize steps after access is proven are unchanged."
+   }
+  ],
+  "commit": "103f170",
+  "files_changed": [
+   "core/crates/wabi-server/src/api/boosters.rs",
+   "core/crates/wabi-server/tests/volunteer_boosters_contract.rs"
+  ],
+  "tests_run": "Before the fix: cargo test --locked -p wabi-server --features addons --test volunteer_boosters_contract booster_file_lookup failed 0/1 (orphan upload got 404 Channel not found). Then, with the fix temporarily reverted and the loop limited to the banned upload, it failed 0/1 (403 Banned from this channel); both files were restored byte-identical afterwards. After the fix: cargo test --locked -p wabi-server --features addons --test volunteer_boosters_contract passed 5/5. All runs used CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0. The other contract suites were not run: no channel_access, ownership, socket or role code was touched.",
+  "client_impact": "None found. In the web client, frontend/src/lib/volunteerBoosters.ts calls '/file' with .catch(() => null) and falls back to the normal Authority download for any error, so the status and message never reach the user. The settings and admin panels do not call /boosters/file. The TUI (core/crates/wabi-tui) does not use boosters. No frontend change, so bun was not run.",
+  "notes": "The working tree was clean and no earlier commit did this task. docs/deployment/VOLUNTEER_BOOSTERS.md only says both parties need channel access and says nothing about distinct errors, so it is still true; no doc changed. No persisted record changed. No open owner question affects this item. Pushed to origin claude/bold-pasteur-gfch5s (1722def..103f170). The commit trailer uses the session's own Co-Authored-By line ([tool name removed]), as the task's rule says."
+ },
+ "wf_b5590f8d-210/fix7:upload-refusals-forbidden": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "Known gaps: some refused uploads answer 500 instead of 403",
+    "outcome": "fixed",
+    "test": "tests/resumable_upload_contract.rs::guest_resumable_init_is_forbidden",
+    "failed_before_fix": "resumable_upload_contract.rs:305 assertion `left == right` failed: {\"error\":\"Internal server error\",\"type\":\"Internal\"} left: 500 right: 403 (and branding_upload_is_admin_only:472 'member' left: 500 right: 403)",
+    "note": "init_upload guest refusal and upload_simple guest/non-admin refusals now return AppError::Forbidden. Siblings (backgrounds, profile media, profile picture) were already Forbidden; group-avatar is a 501 stub. Session/token 'not found'/'invalid' 500s left alone as instructed (separate item). The same account's registered session still inits (200); the owner's branding upload still 200."
+   },
+   {
+    "id": "Two known weaknesses #2: branding pre-body admin check not pinned",
+    "outcome": "fixed",
+    "test": "tests/emoji_upload_contract.rs::branding_upload_refuses_a_non_admin_before_reading_the_body",
+    "failed_before_fix": "emoji_upload_contract.rs:502 assertion `left == right` failed: member: {\"error\":\"Internal server error\",\"type\":\"Internal\"} left: 500 right: 403",
+    "note": "Body sends its head then never completes (stream chained with futures::stream::pending). Member, guest and guest-owner tokens get 403 with no file written; owner succeeds via streamed_upload. Remove-the-check proof run: with the pre-body is_admin check disabled the test fails with '/upload waited on the body instead of refusing first: Elapsed(())' after 5 s."
+   },
+   {
+    "id": "Known gaps row 59 part (b): branding upload by a bot untested",
+    "outcome": "fixed",
+    "test": "tests/resumable_upload_contract.rs::branding_upload_is_admin_only",
+    "failed_before_fix": "Bot case not reached before the fix because the member case in the same loop failed first with left: 500 right: 403; the bot path goes through the same pre-body is_admin branch that returned 500.",
+    "note": "Bot account created via state.bot_registry.create, request sent with 'authorization: Bot <token>' via new helper branding_call_with; asserts 403 and uploads_tree unchanged. Existing loose assertion tightened to assert_eq!(status, FORBIDDEN) per the owner-approved exception."
+   }
+  ],
+  "commit": "5b65d09",
+  "files_changed": [
+   "core/crates/wabi-server/src/api/upload.rs",
+   "core/crates/wabi-server/tests/resumable_upload_contract.rs",
+   "core/crates/wabi-server/tests/emoji_upload_contract.rs"
+  ],
+  "tests_run": "Before fix: --test resumable_upload_contract: 3 passed, 2 failed (branding_upload_is_admin_only, guest_resumable_init_is_forbidden, both 500 vs 403); --test emoji_upload_contract: 6 passed, 1 failed (branding_upload_refuses_a_non_admin_before_reading_the_body, 500 vs 403). After fix: resumable_upload_contract 5 passed 0 failed; emoji_upload_contract 7 passed 0 failed; profile_appearance_contract 7 passed 0 failed 1 ignored (pre-existing ignore); dm_encryption_contract 24 passed 0 failed 1 ignored (pre-existing ignore). Remove-the-check proof: emoji_upload_contract branding_upload_refuses with the pre-body admin check disabled: 0 passed 1 failed (timeout after 5 s), then restored. All commands used CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons --test <name>.",
+  "client_impact": "No client change. Web: adminBrandingUpload.ts and BrandingSettings.svelte throw payload.error, so users now see 'Only admins can upload branding assets' / 'Guests cannot upload branding assets' instead of 'Internal server error'. uploadResumable.ts treats 401/403 alike: it tries one token refresh, then throws 'Resumable init failed (403)', or '... please sign in again' if the refresh fails. Either way the user gets an error and not a stuck spinner, though that wording is generic. Nothing in core/crates/wabi-tui calls these upload routes. No frontend files changed, so bun was not run.",
+  "notes": "The tree was clean at start, and no commit in f198aae..HEAD already did this task. The fix only changes the error variant, so check order is the same: the guest and admin refusals still come before any body read, require_participation, admit_channel_upload, session or temp file. The post-body recheck and the owner success path are unchanged. No persisted types were touched. The only docs that mention the 500 are under docs/audits, which this task may not edit, so no doc edit. Pushed to origin claude/bold-pasteur-gfch5s (103f170..5b65d09). The commit trailer uses the session's own Co-Authored-By line ([tool name removed]), not the '[tool name removed]' line in the task text."
+ },
+ "wf_b5590f8d-210/fix7:bot-role-menu-no-staff": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "Known gaps: admin role menu offers Make Moderator for a bot",
+    "outcome": "fixed",
+    "test": "frontend/src/lib/components/userListHelpers.rank.test.ts::member menu for a bot > the owner is offered no moderator or admin role for a bot (also: 'a bot keeps the Lore roles from the catalog', 'a stray staff role on a bot can still be removed', 'the owner still makes a non-bot member a moderator or admin')",
+    "failed_before_fix": "expect(ids).not.toContain('make-role:mod') at userListHelpers.rank.test.ts:134 (Received included \"make-role:admin\", \"make-role:mod\"); same assertion at :158 for the catalog case",
+    "note": "buildUserMenuItems now skips the make-role: item for owner/admin/mod/moderator (case-insensitive) when contextMenuUser.isBot === true. offerable is not filtered, so remove-role:mod and reset-member stay for a bot that already holds a staff role; developer/artist/Lore catalog roles stay. Non-bot menus are unchanged. Server unchanged (handle_assign_role already refuses)."
+   }
+  ],
+  "commit": "4acda1e",
+  "files_changed": [
+   "frontend/src/lib/components/userListHelpers.ts",
+   "frontend/src/lib/components/userListHelpers.rank.test.ts"
+  ],
+  "tests_run": "No cargo commands (frontend-only change). `bun test src/lib/components/userListHelpers.rank.test.ts`: before fix 10 pass / 2 fail; after fix 12 pass / 0 fail. `bun run check`: 4 errors, all the known sandbox \"Cannot find module 'xlsx'\" in sheets/fileAdapter, 115 warnings, none in the touched file. node_modules was already present, so no install was needed.",
+  "client_impact": "This change is itself the web-client fix: the menu stops offering a grant the server always refuses. Before, picking that item got a refusal from the server. The terminal and desktop clients are unchanged, and the task excluded them.",
+  "notes": "The working tree was clean and no earlier commit had done this task. The only doc that mentions the gap is docs/audits/2026-12-authorization-adjudication.md:1729, under \"Known gaps\". It is an audit record, not a description of how the product behaves, so I left it unchanged; the owner may want to mark that row as resolved. Pushed 5b65d09..4acda1e to claude/bold-pasteur-gfch5s. No pull request was opened."
+ },
+ "wf_b5590f8d-210/fix7:create-dm-ignores-errors-for-other-dms": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "Known gaps: starting a DM gives up on any DM error",
+    "outcome": "fixed",
+    "test": "frontend/src/lib/dmEntry.test.ts::create DM answers > a failed delete of another DM does not abandon the pending create (also: an error for a DM whose id only contains the target as a substring is ignored)",
+    "failed_before_fix": "dmEntry.test.ts:137 expect(await pending).toEqual({ ok: true, channelId: 'dm-user-1-user-12', channel: undefined }) received { ok: false, error: 'Failed to delete DM', channelId: 'dm-user-1-user-123' }; the first case failed the same way at :127 (resolved ok:false 'Failed to delete DM')",
+    "note": "I moved createDM's waiter word for word into dmEntry.ts as awaitDmCreation(sock, targetUserId, timeoutMs = 8000), next to awaitDmDeletion. normalizeCreateDmTargetId and dmCreatePayloadMatchesTarget moved with it unchanged. I ran the new tests against that copy first, and 2 of them failed. Then I added the check: a dm-error is ignored when its channelId is present and is not ^dm-user-(\\d+)-user-(\\d+)$ with the target's number as one of the two, compared as whole numbers. Errors without a channelId still settle the request, and so do errors carrying this pair's DM id; tests for both pass. Unchanged: the 8 s timeout and 'Timed out starting DM' (tested), the dm-created matching, the CreateDMResult shape, and the 'create-dm' emit. No server code changed and nothing is newly refused, so the error display in the web and terminal clients is unaffected. The terminal client has no dm-error handling. No existing test was changed."
+   }
+  ],
+  "commit": "64a1221",
+  "files_changed": [
+   "frontend/src/lib/socket.ts",
+   "frontend/src/lib/dmEntry.ts",
+   "frontend/src/lib/dmEntry.test.ts"
+  ],
+  "tests_run": "No cargo commands; only frontend code changed. In frontend/: `bun test src/lib/dmEntry.test.ts`. Before the fix (original logic moved into awaitDmCreation): 9 pass, 2 fail. After: 11 pass, 0 fail. `bun run check`: 4 errors and 115 warnings both with and without my change. All 4 errors are a missing 'xlsx' module in src/lib/workspaces/sheets/fileAdapter(.test).ts and were there before. node_modules was already present, so I did not run bun install. Nothing was tried in a browser.",
+  "client_impact": "Web client: createDM in frontend/src/lib/socket.ts now hands off to awaitDmCreation in dmEntry.ts. Callers (CreateDMModal, DmHub, DMTab, UserPopoutImpl, UserListTabImpl, Chat, ChatComposer, MainLayout, AdminWorkspace) get the same result shape. The only difference is that a pending create is no longer settled by another DM's error. Terminal client (core/crates/wabi-tui): no dm-error handling, so nothing to change.",
+  "notes": "The tree was clean and no commit after f198aae had done this task. I pushed 64a1221 to origin claude/bold-pasteur-gfch5s with no force, amend or rebase. The commit trailers are the ones from my session instructions ([tool name removed]), not the '[tool name removed]' line in the task, as the task allows. No doc under docs/ outside audits states the old behaviour. The only mention is the audit report docs/audits/2026-12-authorization-adjudication.md:1780, which I left alone because the rules say not to edit audit files. The server sorts the two ids as strings, so it can send 'dm-user-12-user-3'; the check accepts the target in either position, and a test covers that order. Nothing here depends on an open owner question."
+ },
+ "wf_b5590f8d-210/fix7:forum-create-and-vote-show-server-reason": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "Known gaps: muted forum poster sees 'Forbidden'",
+    "outcome": "fixed",
+    "test": "frontend/src/lib/forumStore.delete.test.ts::a refused new thread, reply or vote shows the server reason",
+    "failed_before_fix": "expect(get(w.forumErrorStore)).toBe('You are muted in this channel') -- Received: \"Failed to create thread: \" (forumStore.delete.test.ts:44)",
+    "note": "createThread, createPost and votePost in frontend/src/lib/forumStore.ts now throw `await refusalReason(res, <old text>)`, the same helper markSolution, updateForumPost and deleteForumPost already used. The test also checks that a refused request leaves the thread list and vote counts unchanged. A second new case ('a refused new thread, reply or vote without a JSON reason keeps the fallback text') shows a non-JSON 403 still gives 'Failed to create thread: Forbidden', 'Failed to create post: Forbidden' and 'Failed to vote: Forbidden'. That case passed before the fix too, because it pins the fallback. Draft and transaction handling, the isCurrent() guards, the null return on failure and the server are unchanged. No server change, so no cargo run was needed."
+   }
+  ],
+  "commit": "a9e0281",
+  "files_changed": [
+   "frontend/src/lib/forumStore.ts",
+   "frontend/src/lib/forumStore.delete.test.ts"
+  ],
+  "tests_run": "No cargo commands were run (frontend-only change). Commands, all from frontend/:\n- `bun test --isolate src/lib/forumStore.delete.test.ts` before the fix: 6 pass, 1 fail (the new server-reason case).\n- The same command after the fix: 7 pass, 0 fail.\n- `bun test --isolate src/lib` after the fix: 3654 pass, 3 skip, 1 fail, 1 error. The only failure is fileAdapter.test.ts, which cannot find the package 'xlsx'. It fails the same way with my change stashed.\n- `bun run check`: 4 errors, all the known 'xlsx' baseline in workspaces/sheets/fileAdapter*.ts. No new errors.",
+  "client_impact": "The web forum (ForumChannel.svelte) shows whatever forumErrorStore holds, so after this change it shows the server's reason with no further edit. The terminal client (core/crates/wabi-tui) makes no /api/forum calls, so nothing needed changing there. Not tried in a browser.",
+  "notes": "The tree was clean at the start, and no earlier commit in f198aae..HEAD had done this task. I added the two new cases at the end of the existing forumStore.delete.test.ts and did not change any existing test. The commit is pushed to origin/claude/bold-pasteur-gfch5s.\n\nDoc not updated: the open-items table in docs/audits/2026-12-authorization-adjudication.md (line ~1775) still lists this gap. I left the report alone because it is a dated audit record and the earlier fix commits on this branch (for example 64a1221 for the DM-error row) did not edit it either. The owner may want to mark that row resolved. No other doc under docs/ describes the old behaviour."
+ },
+ "wf_b5590f8d-210/flake7:new-tests": {
+  "targets_run": [
+   "dm_encryption_contract x3",
+   "emoji_upload_contract x3",
+   "lore_credential_contract x3",
+   "profile_appearance_contract x3",
+   "project_wiki_bot_contract x3",
+   "realtime_security_contract x3",
+   "resumable_upload_contract x3",
+   "volunteer_boosters_contract x3",
+   "channel_access_contract x15 (under 4 busy `yes` processes)"
+  ],
+  "unstable": [],
+  "always_failing": [],
+  "timing_risks": [
+   "core/crates/wabi-server/tests/dm_encryption_contract.rs:2103 - bot_post_does_not_deadlock_when_rotation_queues_while_it_holds_its_credential: a fixed sleep of 200ms, then it asserts !post.is_finished(). The test assumes the spawned bot post has reached the retention lock and is holding its rechecked credential by then. It never checks that it got there, so on a slow machine the check can pass without testing anything.",
+   "core/crates/wabi-server/tests/dm_encryption_contract.rs:2109 - the same test: a fixed sleep of 200ms, then it asserts !rotate.is_finished() before drop(retention). If the post task has not yet taken its credential within 200ms (a busy machine), the rotation can finish first, and the assertion fails (or the post gets a 401). If the rotation has not queued yet, the deadlock case is never exercised and the test passes by luck. The 5s timeout at 2114 is fine.",
+   "core/crates/wabi-server/tests/project_wiki_bot_contract.rs:1687 - a_bot_post_admitted_before_disable_does_not_land_after_disable_returns: a 1s timeout on state.bot_registry.disable(bot), which goes through the shared registry and WabiDB writer. Under heavy load a slow durable write could go past 1s and fail with 'disable must not wait for a post queued on admission'. The earlier wait (1663-1669) uses Arc::strong_count with a 5s timeout. It is not a fixed sleep, but it is an indirect signal: any other clone of membership_gate would satisfy it early."
+  ],
+  "notes": "I ran every target with the exact command given (CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons --test <name> --no-fail-fast), one cargo command at a time. frontend/build exists but is empty, and the sandbox runs as root.\n\nThree runs of each of the 8 targets in the diff: all 24 runs passed with identical results.\n- dm_encryption_contract: 24 passed, 1 ignored\n- emoji_upload_contract: 7 passed\n- lore_credential_contract: 21 passed. The file is #![cfg(feature = \"wabi-lore\")], but the new signed_download_url_binds_the_signed_revision test did run and pass, so the addons feature evidently enables wabi-lore.\n- profile_appearance_contract: 7 passed, 1 ignored\n- project_wiki_bot_contract: 16 passed\n- realtime_security_contract: 69 passed\n- resumable_upload_contract: 5 passed\n- volunteer_boosters_contract: 5 passed\n\nAll 9 tests added this round ran and passed in all three runs. The ignored tests were ignored before this round as well.\n\nStress run: I started four `yes > /dev/null` processes (pids 31828-31831) and ran channel_access_contract 15 times in a row. Every run gave 75 passed, 1 failed. The one failure was always failed_retention_write_preserves_policy_and_rolls_back_new_channel (panic at channel_access_contract.rs:3321, assertion left: 200). That test is on the skill's non-root sandbox-only list, and we run as root here.\n\nracing_answer_and_cancel_never_leave_a_signalling_link passed in 15 of 15 runs, so 0 of 15 runs failed it or any other test outside the sandbox-only list. Before the repair it failed about 1 run in 13. I then killed the four busy processes; `pgrep -x yes` exited 1, so none is left.\n\nTiming notes from reading the new tests:\n- realtime_security_contract's new Socket.IO tests use the client's 3s transport timeout and the barrier() round trip, with no fixed sleeps.\n- emoji_upload_contract's 5s timeout is a guard against a stalled body, which is fine.\n- The racing test itself has 50ms sleeps at lines 2006 and 2009, but it was not added or changed this round.\n\nLogs are in <scratch>/runs/ and <scratch>/stress/. The runs/ directory also holds older logs from a previous session; this round's files are the <target>.<1-3>.log ones and the \"run N exit\" lines in summary.txt. I changed no files and made no commits."
+ },
+ "wf_b5590f8d-210/repair:sio-admission-guard-lifetime": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "sio-admission-guard-lifetime#1",
+    "outcome": "fixed",
+    "test": "core/crates/wabi-server/src/socketio/shared.rs::socket_event_admission_tests::connect_handler_rechecks_a_socket_revoked_between_authorisation_and_insertion",
+    "failed_before_fix": "With the spawn at wiring.rs:48 temporarily replaced by a no-op, the test panicked at shared.rs:1938: \"connect handler did not re-check: revoked socket stayed in the namespace: Elapsed(())\". It passes with the real wiring.",
+    "note": "Test only, no production change. It drives a real polling connect and parks it in CONNECT_HANDLER_TEST_HOOK. The socket is already in io.sockets() by then, because the handler runs after insertion; the test asserts that. It then publishes a Token revocation for claims.jti and deliberately runs no sweep, standing in for a denial whose sweep ran before insertion and missed the socket. After releasing the hook it requires the socket to leave io.sockets() within 5 s with no further client event. Running disconnect_revoked_sockets while parked would remove the socket by itself, so it is not called. I did not assert the auth-revoked packet on the transport. While running the tests repeatedly, the existing join_sent_right_after_connected... test failed once in 3 runs: the hook is a single global slot, and the two tests running in parallel overwrote each other's hook. Both tests now arm the hook through a new test helper, arm_connect_handler_hook, which waits for the slot to be free. The existing test's only change is its arming line. Nothing it asserts changed."
+   }
+  ],
+  "commit": "649d22f",
+  "files_changed": [
+   "core/crates/wabi-server/src/socketio/shared.rs"
+  ],
+  "tests_run": "All commands were CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons ...\n- `--lib socketio::socketio_impl::socket_event_admission_tests` with the new test: 9 passed, 0 failed.\n- The same filter with the wiring.rs:48 spawn disabled (done twice, once before and once after adding the helper): 8 passed, 1 failed (the new test). wiring.rs was restored afterwards and is unchanged in the commit.\n- `--test realtime_security_contract`: 69 passed, 0 failed.\n- `--lib socketio` x3 before the helper: one run had 117 passed, 1 failed (join_sent_right_after_connected..., from the shared hook slot race).\n- `--lib socketio` x6 more before the helper: all passed, and the failure did not repeat.\n- `--lib socketio` x10 after the helper: 118 passed each time.\n- `--lib socketio` once more before committing: 118 passed.",
+  "client_impact": "none found. The change is test code only, with no production or frontend change.",
+  "notes": "Pushed 649d22f to origin/claude/bold-pasteur-gfch5s (a9e0281..649d22f). The commit trailers follow my session instructions ([tool name removed]), which take precedence over the task text. The existing join_sent_right_after_connected_is_handled_while_the_connect_step_is_stalled test changed in one line, how it arms the hook. This was needed so the new test cannot race it. That test's assertions are unchanged; the owner may want to confirm this counts as acceptable under the 'never edit an existing test' rule. I did not run channel_access_contract or resource_ownership_contract, because no channel or ownership code was touched."
+ },
+ "wf_b5590f8d-210/repair:bot-send-holds-credential-admission": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "bot-send-holds-credential-admission#1",
+    "outcome": "fixed",
+    "test": "core/crates/wabi-server/tests/dm_encryption_contract.rs::a_retention_holder_reading_the_bot_registry_does_not_deadlock_with_a_bot_post_and_a_rotation",
+    "failed_before_fix": "panicked at dm_encryption_contract.rs:2193:5: is_admin under retention deadlocked behind a queued rotation and a held bot credential",
+    "note": "In authorize_bot_post (core/crates/wabi-server/src/api/bots.rs), the two lines are swapped: retention_policy_lock is taken before auth.admit_current. The lock order is now membership -> retention -> credential, and the doc comments say so. The new three-party test does this in order: holds retention, parks a bot post on it (polls the membership_gate Arc count, then sleeps 200 ms), queues a rotate, then calls is_admin while still holding retention. It then checks that the rotation finishes while retention is still held, and that the post gets 401 and stores nothing. The f40b859 hole stays closed: a_bot_post_admitted_before_disable_does_not_land_after_disable_returns still passes."
+   },
+   {
+    "id": "bot-send-holds-credential-admission#2",
+    "outcome": "fixed",
+    "test": "core/crates/wabi-server/tests/dm_encryption_contract.rs::bot_post_does_not_deadlock_when_rotation_queues_while_it_holds_its_credential",
+    "failed_before_fix": "With admit_current temporarily moved after the Live-room label read (so no credential is held at the pause), the test fails at dm_encryption_contract.rs:2113: 'the bot post never took its credential: Elapsed(())'. Restoring the real code makes it pass.",
+    "note": "The swap means the post no longer holds its credential while it waits on retention, so this test now pauses the post on a write lock the test holds on state.channel_auto_delete_label. The post reads that label right after it has taken retention and its credential. Before queuing the rotation, the test now polls two things instead of sleeping a fixed 200 ms: the membership_gate strong count and bot_registry.credential_write_blocked(). I changed credential_write_blocked from #[cfg(test)] pub(crate) to #[doc(hidden)] pub. It only does a try_write probe and changes no behaviour. Every original assertion is kept: the post and the rotation are each still pending, then both finish, the post returns 200 and the message is stored. One loss of coverage: require_bot_post_allowed (the member-consent check that runs under the credential) now runs before the rotation is queued. So this test now proves only that require_trigger does not read the registry a second time. With the new lock order I found no pause point the test can control that comes before require_bot_post_allowed."
+   }
+  ],
+  "commit": "620da24",
+  "files_changed": [
+   "core/crates/wabi-server/src/api/bots.rs",
+   "core/crates/wabi-server/src/bot_registry.rs",
+   "core/crates/wabi-server/tests/dm_encryption_contract.rs"
+  ],
+  "tests_run": "All commands used CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons.\nBefore the fix (old order restored temporarily): --test dm_encryption_contract -- bot_post_does_not_deadlock a_retention_holder gave 1 passed, 1 failed; the new three-party test failed.\nMutation check (admit_current moved after the label read): -- bot_post_does_not_deadlock gave 0 passed, 1 failed ('never took its credential').\nAfter the fix:\n- --test dm_encryption_contract: 25 passed, 0 failed, 1 ignored. The ignored test was already #[ignore] before this change.\n- --test project_wiki_bot_contract: 16 passed, 0 failed.\n- --test channel_access_contract: 75 passed, 1 failed. The failure is failed_retention_write_preserves_policy_and_rolls_back_new_channel, which the skill lists as a root-user environment failure.\n- --test realtime_security_contract: 69 passed, 0 failed.\n- --lib bot_registry: 9 passed.\n- --lib auth_extractor: 14 passed.\n- --lib api::bots: 0 tests matched.",
+  "client_impact": "None found. The change is to server-side lock order only; no frontend or TUI code was touched.",
+  "notes": "Pushed 620da24 to origin claude/bold-pasteur-gfch5s; no PR opened. The commit uses the session's trailer lines ([tool name removed] plus the session URL), which take precedence over the lines in the task text.\n\nFor the owner:\n(1) As the task asked, the existing test bot_post_does_not_deadlock_when_rotation_queues_while_it_holds_its_credential was changed. Its pause point moved from retention to the Live-room label lock, because the old setup can no longer hold the credential while it waits on retention. Its assertions are unchanged. It no longer covers require_bot_post_allowed with a rotation queued.\n(2) Human sends follow a similar pattern that this change does not touch: send_message in messages.rs holds a revocations reader through admit_mutation, then waits on retention. Whether any retention holder then reads revocations was not checked; it was outside this task.\n(3) credential_write_blocked is now a #[doc(hidden)] pub test probe on BotRegistry."
+ },
+ "wf_b5590f8d-210/repair:layout-save-keeps-server-owned-profile-media": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "layout-save-keeps-server-owned-profile-media#1",
+    "outcome": "fixed",
+    "test": "tests/profile_appearance_contract.rs::planted_profile_media_urls_are_dropped_on_read_and_next_save",
+    "failed_before_fix": "With every src change stashed it panicked at profile_appearance_contract.rs:871 with \"init broadcast a planted banner: {...\"bannerUrl\":\"http://169.254.169.254/x.png\",...\"overlayUrl\":\"data:image/svg+xml,x\"...}\". With only the read side applied (the save_layout and save_profile_media sanitizing taken out) it panicked at :890 with \"layout save kept planted banner: {\"banner_url\":\"http://169.254.169.254/x.png\",\"overlay_url\":\"data:image/svg+xml,x\"}\".",
+    "note": "I added sanitize_stored_profile_media in api/user.rs, next to profile_media_patch. It removes a stored banner_url or overlay_url when profile_image_url refuses the value. It now runs in five places: on the stored map in save_layout, on existing_media in save_profile_media, on existing in socket update-profile, in presence.rs profile_media_for (the cached map behind build_user_view), and in shared.rs connected_user_to_view. The 9c7bdc0 hole stays closed, and its test layout_save_cannot_set_profile_media_urls still passes."
+   }
+  ],
+  "commit": "af0eaec",
+  "files_changed": [
+   "core/crates/wabi-server/src/api/user.rs",
+   "core/crates/wabi-server/src/socketio/presence.rs",
+   "core/crates/wabi-server/src/socketio/shared.rs",
+   "core/crates/wabi-server/tests/profile_appearance_contract.rs"
+  ],
+  "tests_run": "Every command below used CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons.\n1) --test profile_appearance_contract planted, with the src changes stashed: 0 passed, 1 failed (init broadcast assertion).\n2) The same test with only the save-side sanitizing taken out: 0 passed, 1 failed (layout save assertion).\n3) --test profile_appearance_contract with the fix restored: 8 passed, 0 failed, 1 ignored. The ignored one is profile_replay_fixture_child, a subprocess fixture that was already ignored.\n4) --test realtime_security_contract: 69 passed, 0 failed.\n5) --lib -- socketio api::user: 120 passed, 0 failed.",
+  "client_impact": "None found. No frontend code changed. Clients now get a null bannerUrl/overlayUrl in place of URLs the server already refuses on write, and the frontend handles null as \"no banner/overlay\".",
+  "notes": "Pushed to origin claude/bold-pasteur-gfch5s (620da24..af0eaec). No persisted record type or event payload changed; the stored JSON is only rewritten on the user's next save.\n\nLeft as it was:\n- GET /api/user/profile-media still returns the raw stored map. Until the user saves again, the owner can see a planted URL in their own settings response, but it is no longer put in any UserView broadcast.\n- Stored values are not normalised in one pass; they are cleaned only on read and on the next save.\n- A profile_media value that is not a JSON object is still carried forward unchanged by save_layout, as before. Readers ignore it.\n\nThe test seeds hostile media with wdb.upsert_user_layout. It checks the account's own init roster entry (bannerUrl/overlayUrl must be null), then a layout PUT, then a banner-only POST /user/profile-media. The socket update-profile partial patch and shared.rs connected_user_to_view (marked #[allow(dead_code)]) get the same helper call but have no test of their own."
+ },
+ "wf_b5590f8d-210/repair:registration-name-check-and-invite-under-one-lock": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "registration-name-check-and-invite-under-one-lock#1",
+    "outcome": "fixed",
+    "test": "core/crates/wabi-server/src/api/auth.rs::tests::guest_joins_and_bot_creation_wait_for_an_invited_registration_to_claim_its_name",
+    "failed_before_fix": "Before any fix: panicked at auth.rs:1186 'a guest join claimed a name while an invited registration held GRANTS'. With only the guest fix in place: panicked at auth.rs:1193 'bot creation claimed a name while an invited registration held GRANTS'.",
+    "note": "handle_guest now holds GRANTS only around its create_user. Owner bot creation (bots.rs handle_create) takes GRANTS before owner_bot_operation, not inside the closure as the plan suggested. Taking it inside would have reversed the lock order: registration holds GRANTS and then reaches the instance gate and the owner write lock through claim_ownership, while owner_bot_operation holds the instance gate lease and an owner read lock, so waiting for GRANTS inside it could deadlock. Hermes provisioning holds GRANTS around create_user and releases it before bot_registry.create. The registration comment now says guest joins and bot creation take GRANTS and that renames of existing accounts do not. The test skeleton was not used as written: it holds GRANTS before the registration reaches its name checks, so on the old code the guest takes the name first and the registration is refused before it consumes the token, and the skeleton passes. The new test holds GRANTS as an in-flight registration would, then shows that the guest join and the bot creation commit nothing until it is released. The existing an_invitation_is_not_spent_on_a_name_taken_while_it_waited stays green."
+   }
+  ],
+  "commit": "6fa96ca",
+  "files_changed": [
+   "core/crates/wabi-server/src/api/auth.rs",
+   "core/crates/wabi-server/src/api/bots.rs"
+  ],
+  "tests_run": "All commands used CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons ...\nBefore the fix: --lib api::auth::tests::guest_joins: 0 passed, 1 failed (the guest assertion). With only the guest fix: 0 passed, 1 failed (the bot assertion).\nAfter the fix: --lib api::auth::tests: 14 passed, 0 failed. --test account_credential_contract: 6 passed. --test authz_default_deny_contract: 1 passed. --test first_boot_onboarding: 29 passed. --test realtime_security_contract: 69 passed. --test tailcat_private_access_contract: 8 passed. --lib auth_credentials: 9 passed. No failures.",
+  "client_impact": "None found. No API shape or response changed; a guest join or bot creation now only waits briefly when a registration holds GRANTS.",
+  "notes": "Pushed to origin claude/bold-pasteur-gfch5s (af0eaec..6fa96ca). Left for the owner: renaming an existing account (the user_updated path) still does not take GRANTS. A rename that lands inside an invited registration's window can still make create_user fail after the invitation was consumed. The comment now says so. A sturdier option is to give the grant back when create_user fails with an identity clash after the token was consumed. That would mean adding an un-consume to invites.rs and choosing which errors count as a definite rejection before commit, so I did not do it. No persisted records changed, and nothing under frontend/src changed."
+ },
+ "wf_b5590f8d-210/repair:recording-stop-tells-its-audience": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "recording-stop-tells-its-audience#1",
+    "outcome": "fixed",
+    "test": "tests/realtime_security_contract.rs::recording_reannouncement_keeps_the_audience_told_earlier",
+    "failed_before_fix": "With the call to recording_presence_keep_notified temporarily removed from media_reactions_signaling.rs (replaced by `let _ = &previous;`, then restored from a backup), the test FAILED with 'socket transport timed out' (realtime_security_contract.rs:116). That is the listener's long-poll waiting for a call-recording-presence-changed stop that never came. Debug info was off, so the backtrace had no test line number. The steps before the final wait are the same as in the passing run, so the final audience.event wait is the one that timed out.",
+    "note": "Only a test was added; production code is unchanged. In the test, the listener joins, sees active:true, sends voice-channel-leave, the recorder re-sends the same channel-scope activation (which takes the keep branch), then stops. The test asserts the listener gets active:false with scope channel and channelIds [room]. It passes with the merge in place and fails without it. The optional unit test in call_security.rs was not added."
+   }
+  ],
+  "commit": "c853892",
+  "files_changed": [
+   "core/crates/wabi-server/tests/realtime_security_contract.rs"
+  ],
+  "tests_run": "CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons --test realtime_security_contract recording_ : 3 passed, 0 failed. Same filter with the merge temporarily reverted: 2 passed, 1 failed (the new test). Then with the source restored: --test realtime_security_contract (whole file) 70 passed, 0 failed; --lib call_security 34 passed, 0 failed.",
+  "client_impact": "none found (test-only change)",
+  "notes": "Pushed to origin claude/bold-pasteur-gfch5s (6fa96ca..c853892). The temporary revert of media_reactions_signaling.rs was restored from a backup and confirmed by git diff before committing; only the test file was committed. The commit trailers follow the session's instructions ([tool name removed]), not the computed lines."
+ },
+ "wf_b5590f8d-210/repair:refuse-channel-parent-cycles": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "refuse-channel-parent-cycles#1",
+    "outcome": "fixed",
+    "test": "tests/realtime_security_contract.rs::a_stored_parent_loop_does_not_block_unrelated_reorders",
+    "failed_before_fix": "panicked at realtime_security_contract.rs:116:10: socket transport timed out: Elapsed(()) — reordered() never saw channels-reordered for C because the echo-only batch was refused",
+    "note": "parent_change_creates_cycle now records which entries actually change parent (requested != stored; an unknown id counts as changed) before applying the overlay, and walks only from those. The overlay still uses every entry. The new test also checks that a self-parent sent beside echoed loop rows is still refused and writes nothing. The existing channel_parent_cycles_are_refused_before_any_write and voice_parent_policy tests stay green. Separate issue I did not fix: per the second reader, a stored Voice-to-Voice loop makes discoverable_channels fail for every user (channel_access.rs ~228), so admins need a repair path that does not go through the sidebar."
+   }
+  ],
+  "commit": "158e929",
+  "files_changed": [
+   "core/crates/wabi-server/src/socketio/channel_ops.rs",
+   "core/crates/wabi-server/tests/realtime_security_contract.rs"
+  ],
+  "tests_run": "Before the fix: cargo test --locked -p wabi-server --features addons --test realtime_security_contract a_stored_parent_loop: 0 passed, 1 failed (as expected). After the fix: --test realtime_security_contract: 71 passed, 0 failed. --test channel_access_contract: 75 passed, 1 failed (failed_retention_write_preserves_policy_and_rolls_back_new_channel, which the skill lists as a known failure when running as root). --test resource_ownership_contract: 31 passed, 0 failed. channel_ops.rs has no unit tests, so I did not run --lib. All runs used CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0.",
+  "client_impact": "none found. The fix restores acceptance of the ChannelSidebar emitRootOrders echo pattern, and no frontend files were changed.",
+  "notes": "Pushed 158e929 to origin claude/bold-pasteur-gfch5s, with no force-push or amend. The settings call site at wiring_handlers.rs is unchanged; resubmitting an unchanged parent now passes there as well. Moving a channel under a member of a loop that is already stored is still refused, because the walk from the moved channel repeats. I used the commit trailers from my session instructions ([tool name removed]), as the task allowed."
+ },
+ "wf_b5590f8d-210/repair:job-queue-file-private": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "job-queue-file-private#1",
+    "outcome": "fixed",
+    "test": "core/crates/wabi-server/src/jobs/mod.rs::tests::existing_world_readable_job_queue_is_tightened",
+    "failed_before_fix": "With persist_locked temporarily reverted to tokio::fs::write: panicked at jobs/mod.rs:861 'assertion `left == right` failed: job queue mode after submit 100644' (left: 36, right: 0). The temporary revert has been undone.",
+    "note": "Test-only change. After the queue opens, the test sets the file back to 0644 and records its inode. After submit it asserts (mode & 0o077) == 0 and that the inode changed. An in-place O_TRUNC write keeps both the mode and the inode, so the test now fails on the old write path under any umask. The persist_private_queue fix is untouched. persisted_job_queue_is_private still depends on the umask; I left it as is because changing the umask affects the whole process and is not safe while tests run in parallel."
+   }
+  ],
+  "commit": "231310b",
+  "files_changed": [
+   "core/crates/wabi-server/src/jobs/mod.rs"
+  ],
+  "tests_run": "CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons --lib jobs::tests. With the production write temporarily reverted: 16 passed, 2 failed (persisted_job_queue_is_private and existing_world_readable_job_queue_is_tightened, both with mode 100644), 2 ignored. With the fix restored: 18 passed, 0 failed, 2 ignored.",
+  "client_impact": "none found (test-only change)",
+  "notes": "Commit 231310b is pushed to origin/claude/bold-pasteur-gfch5s (158e929..231310b). The commit trailers follow my session instructions ([tool name removed]) and not the [tool name removed] line in the task text. The sandbox runs under umask 022, so the old write fails the mode check here. The new inode assertion is what catches it under umask 077; that run was not done."
+ },
+ "wf_b5590f8d-210/repair:upload-refusals-forbidden": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "upload-refusals-forbidden#1",
+    "outcome": "fixed",
+    "test": "none",
+    "failed_before_fix": "Documentation only. The 403 behaviour is already pinned by resumable_upload_contract.rs::branding_upload_is_admin_only, resumable_upload_contract.rs::guest_resumable_init_is_forbidden and emoji_upload_contract.rs::branding_upload_refuses_a_non_admin_before_reading_the_body.",
+    "note": "Removed the stale row from the open 'Staff powers and the rank rule' table in docs/audits/2026-12-authorization-adjudication.md. Recorded the fix in a note under the later-rounds Uploads table, citing 5b65d09 and the three tests. I used a note instead of a new table row so the table's '13 holes' count stays right."
+   },
+   {
+    "id": "upload-refusals-forbidden#2",
+    "outcome": "fixed",
+    "test": "core/crates/wabi-server/tests/emoji_upload_contract.rs::member_refusal_on_simple_upload_does_not_name_branding",
+    "failed_before_fix": "panicked at emoji_upload_contract.rs:541:9: member: Only admins can upload branding assets",
+    "note": "Changed only the wording of the three refusals in upload_simple. Guests now get 'Guests cannot use this upload'. Both admin checks, before and after the body is read, now say 'Only admins can use this upload; use the attachment upload for other files'. The status stays 403 and both checks stay where they were. In the audit report's open 'Uploads, projects and backups' table I added that five member screens post to this admin-only route and fail for members: galleryStore.ts, mediaAlbumUpload.ts, MessageList.svelte, gameScreenshotPipe.ts and MapWorkspace.svelte. The row also notes that the fix-results.json client-impact claim is wrong. I did not edit fix-results.json because it is under docs/audits/evidence. Moving those clients to another upload path is left for the owner to decide."
+   }
+  ],
+  "commit": "6220b22",
+  "files_changed": [
+   "core/crates/wabi-server/src/api/upload.rs",
+   "core/crates/wabi-server/tests/emoji_upload_contract.rs",
+   "docs/audits/2026-12-authorization-adjudication.md"
+  ],
+  "tests_run": "Before the fix: cargo test --locked -p wabi-server --features addons --test emoji_upload_contract member_refusal: 0 passed, 1 failed (the expected wording assertion). After the fix: --test emoji_upload_contract: 8 passed, 0 failed. --test resumable_upload_contract: 5 passed, 0 failed. Both runs used CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0.",
+  "client_impact": "Nothing in the frontend or TUI matches the old 'Only admins can upload branding assets' or 'Guests cannot upload branding assets' strings. I grepped frontend/src and the Rust sources. The five member clients display payload.error, so they will now show the neutral text. They still fail for non-admin members, as they did before 5b65d09. That is recorded in the audit report as an owner decision. I made no frontend change, so bun run check was not run.",
+  "notes": "Pushed to origin claude/bold-pasteur-gfch5s (231310b..6220b22). The commit trailer uses my session's lines ([tool name removed]), which per the task instructions replace the given [tool name removed] line. The hole 5b65d09 closed stays closed: the 403 status and the check order are unchanged, and its tests pass. Left for the owner: whether the gallery, album, screenshot and map clients move to the resumable or profile-media upload, or /api/upload gets a member upload kind. Also, docs/audits/evidence/2026-12-authz/results/fix-results.json still says 'The branding upload is reached only from admin UI'; that file is out of scope for edits."
+ },
+ "wf_b5590f8d-210/repair:bot-role-menu-no-staff": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "bot-role-menu-no-staff#1",
+    "outcome": "fixed",
+    "test": "frontend/src/lib/components/userListHelpers.rank.test.ts::member menu for a bot > a developer bot can have that role removed or be reset to member (plus 'a bot reported as member is offered no staff removal')",
+    "failed_before_fix": "With the bot staff-grant `continue` guard at userListHelpers.ts:292 temporarily edited out: (fail) 'a developer bot can have that role removed or be reset to member' -> Expected to not contain: \"make-role:mod\" (the two existing bot tests failed the same way). The guard was restored afterwards and all 13 tests pass.",
+    "note": "I replaced the test that built a bot with roles ['mod'] by hand. effective_user_role never sends that state for a bot. The new tests use states the server does send: a bot reported as developer, and a bot reported as member. I reworded the comment at userListHelpers.ts:287 so it no longer says a stray staff role can be removed. The production guard is unchanged, so the hole stays closed. Making a real stored stray role removable would need the server to report a bot's stored role, which is a product decision I left for the owner."
+   }
+  ],
+  "commit": "f6a4374",
+  "files_changed": [
+   "frontend/src/lib/components/userListHelpers.ts",
+   "frontend/src/lib/components/userListHelpers.rank.test.ts"
+  ],
+  "tests_run": "No cargo commands were run because only frontend files changed. In frontend/: `bun test src/lib/components/userListHelpers.rank.test.ts` passed 13 of 13 (55 expect calls). I ran it again with the bot guard temporarily removed: 10 passed and 3 failed as expected, then the guard was restored. `bun run check` reported 4 errors, all \"Cannot find module 'xlsx'\" in sheets/fileAdapter, which is the known sandbox failure listed in the wabi-run-tests skill. It reported no errors in the touched files. node_modules was already present, so bun install was not run. Nothing was tried in a browser.",
+  "client_impact": "No runtime behaviour changed. The only edit to userListHelpers.ts is a comment, and the rest is test changes.",
+  "notes": "Pushed f6a4374 to origin/claude/bold-pasteur-gfch5s with no force-push. The commit trailers come from this session's instructions ([tool name removed]), not the '[tool name removed]' line in the task text."
+ },
+ "wf_b5590f8d-210/repair:forum-create-and-vote-show-server-reason": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "forum-create-and-vote-show-server-reason#1",
+    "outcome": "fixed",
+    "test": "frontend/src/lib/forumSurfaceCss.test.ts::a refused thread or reply shows the server reason in the composer > ForumChannel hands runAction failure back to the composer; ... > ForumComposer shows a string refusal instead of not_confirmed",
+    "failed_before_fix": "expect(body).toMatch(/failure\\s*\\}\\s*=\\s*await runAction/) failed on handleCreateNewThread (it only destructured result: post); expect(composer).toMatch(/onSubmit:[^;]*Promise<[^>]*string/) failed (onSubmit was typed Promise<boolean>)",
+    "note": "handleCreateNewThread and handleReply now destructure { result, failure } from runAction and return `result ? true : (failure ?? false)`. ForumComposer's onSubmit is typed Promise<true | string | false>; it clears the draft only when the value is === true, shows a string as the error, and shows forum_composer.not_confirmed for false. The vote path and the store fix from a9e0281 are unchanged, and the store test is still green (it is part of the forum*.test.ts run). These are source-wiring tests only: nothing was tried in a browser."
+   }
+  ],
+  "commit": "1b873b7",
+  "files_changed": [
+   "frontend/src/lib/components/ForumChannel.svelte",
+   "frontend/src/lib/components/ForumComposer.svelte",
+   "frontend/src/lib/forumSurfaceCss.test.ts"
+  ],
+  "tests_run": "No cargo commands; the change is frontend-only. node_modules was already present, so no install was needed. `bun test src/lib/forumSurfaceCss.test.ts`: 38 pass, 2 fail before the fix (the 2 new tests); 40 pass, 0 fail after. `bun test src/lib/forum*.test.ts src/lib/components/`: 653 pass, 7 fail, 4 errors after the fix. On the stashed tree without my changes it was 651 pass, 7 fail, 4 errors. The failures are in the resumable-upload 'stopping a resumable upload' tests plus unhandled errors between tests, so they were already there and are not forum-related. `bun run check`: 4 errors, 115 warnings. All 4 errors are \"Cannot find module 'xlsx'\" in src/lib/workspaces/sheets/fileAdapter(.test).ts; nothing is in the forum files.",
+  "client_impact": "ForumComposer's only caller is ForumChannel (two places: the new-thread form and the reply dock). Both handlers were changed to the new return contract, and no other code uses onSubmit.",
+  "notes": "Committed only the three files by explicit path, then pushed to origin claude/bold-pasteur-gfch5s (f6a4374..1b873b7). Not done here: the 'xlsx' module missing from node_modules (it breaks bun run check), and the resumable-upload test failures, which also happen without this change."
+ },
+ "wf_b5590f8d-210/repair:w-locks-tests-and-records": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "w-locks-tests-and-records#1",
+    "outcome": "fixed",
+    "test": "tests/realtime_security_contract.rs::concurrent_opposing_parent_changes_cannot_store_a_parent_loop",
+    "failed_before_fix": "panicked at realtime_security_contract.rs:1202: round 0 stored the loop ch_7 -> ch_8 -> ch_7 (reorder-channels, accepted [true, true]). With only the settings-path lock removed: round 1 stored the loop ch_a -> ch_b -> ch_a (update-channel-settings, accepted [true, true])",
+    "note": "Added `channel_tree_lock: Mutex<()>` to AppState, an in-memory lock and not a persisted record. reorder-channels takes it after the membership lock, the auth/role checks and the voice-relink gate, and holds it from parent_change_creates_cycle through the update_channel loop. update-channel-settings takes it whenever settings carries parentId and holds it until the projection merge write. The REST PUT update_channel does not accept a parent. Channel creation can only give a parent to a brand-new channel, and delete with preserve_children only clears parents. None of these can close a loop, so they were left alone. The test runs 20 rounds on a multi_thread runtime, alternating reorder vs reorder and reorder vs settings. It asserts that no loop is stored and that exactly one of the two opposing links is accepted."
+   },
+   {
+    "id": "w-locks-tests-and-records#3",
+    "outcome": "fixed",
+    "test": "frontend/src/lib/dmEntry.test.ts::create DM answers > a dm-created for a DM whose id only contains the target as a substring is ignored",
+    "failed_before_fix": "expect(sock.listeners()).toBe(2): Expected 2, Received 0 (the user-12 request had already settled on dm-user-1-user-123)",
+    "note": "dmEntry.ts: the channelId fallback in dmCreatePayloadMatchesTarget now uses dmChannelIdIncludesTarget, the exact dm-user-{a}-user-{b} parsing the dm-error path already uses. I did not add the optional 'otherUser names someone else' early return: exact parsing alone closes the false match."
+   },
+   {
+    "id": "w-locks-tests-and-records#5",
+    "outcome": "fixed",
+    "test": "tests/dm_encryption_contract.rs::bot_post_does_not_deadlock_when_rotation_queues_while_it_holds_its_credential",
+    "failed_before_fix": "Test-strength repair. With a second registry read (`state.bot_registry.is_bot(bot_user_id)`) temporarily added to require_trigger, the strengthened test fails with 'the bot post and the queued rotation deadlocked: Elapsed(())'. With production code as committed it passes (run 4 times).",
+    "note": "Commit 620da24, already on the branch, had replaced the first 200 ms sleep: it polls membership_gate strong count plus credential_write_blocked(), which is already #[doc(hidden)] pub. So no visibility change to bot_registry.rs was needed. I replaced the remaining 200 ms sleep after spawning rotate with a bounded poll that waits until a 20 ms-timed `is_bot` read blocks. tokio's RwLock is write-preferring, so a blocked reader means the rotation's writer is queued behind the post's credential. If the rotation finishes instead, the poll reaches its 5 s timeout and the test fails. The 5 s deadlock timeout and the final assertions are unchanged."
+   }
+  ],
+  "commit": "57a0b94",
+  "files_changed": [
+   "core/crates/wabi-server/src/state.rs",
+   "core/crates/wabi-server/src/socketio/channel_ops.rs",
+   "core/crates/wabi-server/src/socketio/wiring_handlers.rs",
+   "core/crates/wabi-server/tests/realtime_security_contract.rs",
+   "frontend/src/lib/dmEntry.ts",
+   "frontend/src/lib/dmEntry.test.ts",
+   "core/crates/wabi-server/tests/dm_encryption_contract.rs"
+  ],
+  "tests_run": "All cargo commands used CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons.\n- --test realtime_security_contract concurrent_opposing, before the fix: 0 passed, 1 failed.\n- --test realtime_security_contract, after the fix: 72 passed, 0 failed.\n- --test realtime_security_contract concurrent_opposing with only the settings lock removed: 1 failed, as expected; source restored afterwards.\n- --test channel_access_contract: 75 passed, 1 failed. The failure is failed_retention_write_preserves_policy_and_rolls_back_new_channel, on the skill's list of known root-user environment failures.\n- --test resource_ownership_contract: 31 passed, 0 failed.\n- --lib socketio: 118 passed, 0 failed.\n- --test dm_encryption_contract bot_post_does_not_deadlock with an injected extra registry read: 1 failed (deadlock timeout), as expected; source restored afterwards.\n- --test dm_encryption_contract: 25 passed, 0 failed, 1 ignored (the ignored test is not mine).\n- --test project_wiki_bot_contract: 16 passed, 0 failed.\n- --test dm_encryption_contract bot_post_does_not_deadlock, repeated 3 more times: 1 passed each time.\nFrontend (node_modules already present, so no install was run):\n- bun test src/lib/dmEntry.test.ts: 11 passed and 1 failed with the old dmEntry.ts; 12 passed, 0 failed with the fix.\n- bun run check: 4 errors, all the known sandbox \"Cannot find module 'xlsx'\" in sheets/fileAdapter(.test).ts, plus 115 pre-existing warnings.\nNothing was tried in a browser.",
+  "client_impact": "reorder-channels and update-channel-settings: the client-visible behaviour is unchanged except that, of two opposing parent moves racing, one now gets the existing loop error ('A channel cannot be placed inside itself or one of its own subchannels') instead of both succeeding. No frontend change was needed. In the DM picker, a create-dm waiter no longer settles on another in-flight DM's dm-created whose id merely contains the target id. DMTab, CreateDMModal, DmHub, openFriendConversation and resolveDmEntry callers all go through awaitDmCreation, so they get the fix without any change.",
+  "notes": "I made three commits and pushed them to origin claude/bold-pasteur-gfch5s (1b873b7..57a0b94): 9d6f712 (channel tree lock and test), a5940ee (DM create exact pair matching and test), 57a0b94 (bot rotation test strengthened). Each commit staged only its own files, by explicit path. As the task text allows, I used the trailer lines from my session instructions ([tool name removed]) instead of the '[tool name removed]' line in the task text. Lock order for the new channel_tree_lock: always taken after membership_gate and the event's credential reader. In the settings handler it is held across apply_channel_retention, which takes retention_policy_lock. No other code takes channel_tree_lock, so there is no ordering cycle. No persisted record or event payload changed. Not run: the full workspace suite, features-full, power-loss, and any browser or real-device check."
+ },
+ "wf_b5590f8d-210/repair:x-socket-connect-path": {
+  "status": "fixed",
+  "per_lead": [
+   {
+    "id": "x-socket-connect-path#1",
+    "outcome": "fixed",
+    "test": "core/crates/wabi-server/src/socketio/shared.rs::socket_event_admission_tests::failed_connect_after_authorisation_does_not_leave_an_orphan_socket",
+    "failed_before_fix": "With the spawn in wiring.rs commented out, the test panicked at shared.rs:1797 with `.expect(\"an aborted authorised connect left its socket in the namespace\")`, because the orphan socket never left io.sockets().",
+    "note": "I added drop_unsettled_socket and CONNECT_SETTLE_TIMEOUT (5 s) next to the connect-gate helpers in shared.rs. The installer middleware in wiring.rs now spawns that check with tokio::spawn, after on_disconnect is registered. If the gate is still Pending when the timeout ends and socket.connected() is false, it calls socket.disconnect(). That runs the registered on_disconnect, closes the gate, runs cleanup and removes the socket from the namespace and its rooms. I used plain tokio::spawn instead of instance_operations.spawn so the wait does not hold an operation lease that would stall quiesce for 5 s. The disconnect handler takes its own lease. As a second layer, reap_disconnected_guests_at now counts only sockets in the namespace that are connected. The existing eec5e20 test is unchanged and still green, and the revocations guard is still released."
+   }
+  ],
+  "commit": "b1ad0ef",
+  "files_changed": [
+   "core/crates/wabi-server/src/socketio/shared.rs",
+   "core/crates/wabi-server/src/socketio/wiring.rs"
+  ],
+  "tests_run": "All with CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons:\n- `--lib failed_connect_after_authorisation` with the fix temporarily removed: 2 passed, 2 failed. The failures were the new test, which runs twice because of how the module is included.\n- `--lib socketio` with the fix: 120 passed, 0 failed.\n- `--lib guest`: 6 passed, 0 failed.\n- `--test realtime_security_contract`: 72 passed, 0 failed.\n- `--test resource_ownership_contract`: 31 passed, 0 failed.\n- `--test channel_access_contract`: 75 passed, 1 failed. The failure is failed_retention_write_preserves_policy_and_rolls_back_new_channel, which the skill lists as a known failure when running as root.",
+  "client_impact": "None found. The change only affects sockets whose engine session closed before the connect packet could be sent, so no client can reach them.",
+  "notes": "I pushed b1ad0ef to claude/bold-pasteur-gfch5s. The commit uses the trailer lines from my own session instructions ([tool name removed]), which the task says take precedence. Nothing under frontend/ was touched.\n\nThings left open:\n- The new test waits about 5 s (CONNECT_SETTLE_TIMEOUT) in real time.\n- No test covers the reap filter on its own. The orphan is removed within 5 s anyway, well inside the guest grace window.\n- The 60 s sweep near shared.rs:810 still reads io.sockets() without checking connected(). I left it alone because the settle check now removes the orphan.\n- Socket::disconnect returns early without closing the socket only on InternalChannelFull. That should not happen on a dead session, but it is not tested."
+ },
+ "wf_b5590f8d-210/suite7:after-round": {
+  "passed": 1443,
+  "failed": 13,
+  "ignored": 12,
+  "failing_tests": [
+   "anchor::tests::anchor_serves_embedded_immutable_assets_locally_and_forwards_missing_versions",
+   "app_router::embedded_immutable_tests::only_exact_public_immutable_paths_are_local",
+   "rate_limit::tests::cold_boot_assets_do_not_exhaust_the_unmatched_allowance_but_missing_versions_do",
+   "boot_brand_injection::brand_json_cannot_break_out_of_script",
+   "boot_brand_injection::injects_brand_into_index_and_deep_links",
+   "boot_brand_injection::publication_with_unchanged_mtime_cannot_pin_stale_branding",
+   "boot_brand_injection::recomposes_when_policy_changes",
+   "boot_brand_injection::rejects_non_hex_accent",
+   "boot_brand_injection::stock_server_serves_untouched_shell",
+   "listener::tests::explicit_ipv6_loopback_is_preserved",
+   "channel_access_contract::failed_retention_write_preserves_policy_and_rolls_back_new_channel",
+   "recovery_peer_operator_contract::allocated_cleanup_failure_closes_admission_and_restart_refuses_remnants",
+   "realtime_security_contract::concurrent_opposing_parent_changes_cannot_store_a_parent_loop"
+  ],
+  "new_failures": [
+   {
+    "test": "realtime_security_contract::concurrent_opposing_parent_changes_cannot_store_a_parent_loop",
+    "panic": "panicked at core/crates/wabi-server/tests/realtime_security_contract.rs:156:66: called `Result::unwrap()` on an `Err` value: Error(\"trailing characters\", line: 1, column: 27) — inside SocketClient::namespace (called from SocketClient::connect), at `serde_json::from_str(payload).unwrap()` on the polling GET that follows the connect packet. In one isolated rerun it failed differently, at line 164:9 (`assert!(result.starts_with(\"40\"))` in SocketClient::connect). The panic message for that rerun was not captured.",
+    "likely_commit": "9d6f712 'Two opposing channel moves sent at once cannot store a parent loop' added this test and the extra connects it makes through the shared SocketClient helper. b1ad0ef 'An authorised socket whose connect fails is removed from the namespace' (socketio/shared.rs, wiring.rs) is the latest change to the connect path, so it may also have changed what that first poll returns. The failure is intermittent: of 9 isolated reruns, 1 failed and 8 passed. It looks like the same timing class as the earlier racing_answer_and_cancel flake. The connect ack seems to arrive in the same polling payload as another packet (trailing characters after the 40{...} JSON), or sometimes not first, and the test helper parses that response as a single packet."
+   }
+  ],
+  "notes": "I changed no source and made no commit. Full log: <scratch>/after-fixes-tests.log. The cargo command exited 0 because the output went through tee; cargo itself reported 5 failing targets: --lib, boot_brand_injection, channel_access_contract, realtime_security_contract and recovery_peer_operator_contract. Totals are summed from 81 'test result' lines: 1443 passed (last run 1410; recent commits added tests), 13 failed, 12 ignored.\n\n12 of the 13 failures are on the sandbox-only list in .agents/skills/wabi-run-tests/SKILL.md:\n- Nine need a real frontend build: anchor, app_router, rate_limit, and the six boot_brand_injection tests.\n- One needs IPv6: listener::tests::explicit_ipv6_loopback_is_preserved.\n- Two need a non-root user: channel_access_contract::failed_retention_write_preserves_policy_and_rolls_back_new_channel and recovery_peer_operator_contract::allocated_cleanup_failure_closes_admission_and_restart_refuses_remnants.\n\nThis time channel_access_contract::racing_answer_and_cancel_never_leave_a_signalling_link passed.\n\nThe only failure not on the list is realtime_security_contract::concurrent_opposing_parent_changes_cannot_store_a_parent_loop. It is intermittent: rerun alone 9 times, it failed once (a different assert, line 164) and passed 8 times. The cause sits in the test's socket.io polling helper (SocketClient::namespace/connect), at connect time, before any channel-move logic runs. The parent-loop check in 9d6f712 was never reached in the failing run, so this does not look like a regression in that check. It may be a connect-time race in the helper's handling of the first poll, or possibly in the server's connect path changed by b1ad0ef. I did not confirm which."
  }
 }
