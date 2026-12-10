@@ -320,6 +320,10 @@ async fn handle_register(
 
     let password_hash = bcrypt::hash(&req.password, bcrypt::DEFAULT_COST)?;
 
+    // Every registration, invited or not, holds GRANTS from the name checks
+    // through account creation, so an invitation is never redeemed for a
+    // name another registration takes in between.
+    let _grants_guard = super::invites::GRANTS.lock().await;
     let existing = state.wdb.get_user_by_username(&username).await?;
     if existing.is_some() {
         return Err(AppError::BadRequest("Username already taken".into()));
@@ -344,13 +348,9 @@ async fn handle_register(
 
     // Redeem once before durable account creation. A failure can burn this
     // grant; retrying admission must never reuse it after a crash.
-    let _invite_guard = if let Some(token) = req.invite_token.as_deref() {
-        let guard = super::invites::GRANTS.lock().await;
+    if let Some(token) = req.invite_token.as_deref() {
         super::invites::consume(&state.config.data_dir, token)?;
-        Some(guard)
-    } else {
-        None
-    };
+    }
 
     if let Some(name) = req.community_name.as_deref() {
         super::admin::save_bootstrap_community_name(&state.config.data_dir, name.trim())
@@ -1099,6 +1099,56 @@ mod tests {
         assert!(state.wdb.get_user_by_username("never-created").await.unwrap().is_none());
         assert!(crate::auth_extractor::authenticate_access_token(&state, &response.0.access_token).await.is_ok());
         assert!(validate_new_password(&"x".repeat(72)).is_ok());
+    }
+
+    #[tokio::test]
+    async fn an_invitation_is_not_spent_on_a_name_taken_while_it_waited() {
+        use tower::ServiceExt;
+        let (_directory, state) = make_test_state().await;
+        let owner = state.wdb.create_user("invite-race-owner", None, "owner-hash").await.unwrap() as i64;
+        state.claim_ownership(owner, "invite-race-owner").await.unwrap();
+        let (owner_token, _) = generate_account_jwts(&state, owner, "invite-race-owner", false, None).await.unwrap();
+        let created = crate::api::invites::routes(state.clone()).with_state(state.clone())
+            .oneshot(axum::http::Request::post("/")
+                .header(axum::http::header::AUTHORIZATION, format!("Bearer {owner_token}"))
+                .header(axum::http::header::CONTENT_TYPE, "application/json")
+                .body(axum::body::Body::from(r#"{"expiresInHours":24}"#)).unwrap())
+            .await.unwrap();
+        assert_eq!(created.status(), axum::http::StatusCode::OK);
+        let body: Value = serde_json::from_slice(&axum::body::to_bytes(created.into_body(), usize::MAX).await.unwrap()).unwrap();
+        let token = body["token"].as_str().unwrap().to_string();
+        // Long enough for the registration to hash its password and reach the
+        // invitation step while 'racer2' does not exist yet.
+        let started = std::time::Instant::now();
+        bcrypt::hash("racer-password-1", bcrypt::DEFAULT_COST).unwrap();
+        let wait = (started.elapsed() * 3).max(std::time::Duration::from_secs(2));
+
+        let grants = crate::api::invites::GRANTS.lock().await;
+        let racer = tokio::spawn({
+            let state = state.clone();
+            let token = token.clone();
+            async move {
+                handle_register(State(state), Default::default(),
+                    ConnectInfo("127.0.0.1:12345".parse().unwrap()), Json(RegisterRequest {
+                        username: "racer2".into(), email: None, password: "racer-password-1".into(),
+                        handle: None, invite_token: Some(token), community_name: None, starter_channels: None,
+                    })).await
+            }
+        });
+        tokio::time::sleep(wait).await;
+        let direct = state.wdb.create_user("racer2", None, "direct-hash").await.unwrap();
+        drop(grants);
+        let result = racer.await.unwrap();
+        assert!(
+            matches!(&result, Err(AppError::BadRequest(message)) if message == "Username already taken"),
+            "registration racing a taken name must be refused as taken: {:?}", result.as_ref().map(|_| ()),
+        );
+        let account = state.wdb.get_user_by_username("racer2").await.unwrap().unwrap();
+        assert_eq!((account.user_id, account.password_hash.as_str()), (direct, "direct-hash"));
+        assert!(
+            crate::api::invites::consume(&state.config.data_dir, &token).is_ok(),
+            "the refused registration spent the invitation",
+        );
     }
 
     #[tokio::test]
