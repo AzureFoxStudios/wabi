@@ -731,9 +731,10 @@ admin, bot-management or host-operation routes. Both account and repository
 denials are checked again after request-body and membership waits. A supplied
 invalid credential cannot fall back to an anonymous signed download.
 
-Signed download links bind the channel, user, file and expiry, have at most a
-one-hour remaining lifetime, and require current membership. Their signatures
-use constant-time verification. They are shareable bearer links for that file;
+Signed download links bind the channel, user, file, revision (or the head,
+when signed without one) and expiry, have at most a one-hour remaining
+lifetime, and require current membership. Their signatures use constant-time
+verification. They are shareable bearer links for that file;
 account logout does not individually revoke an already issued link.
 
 ### 11.2 Authorization

@@ -16,14 +16,37 @@ use crate::state::AppState;
 use wabidb::engine::wabi_store::WabiStore;
 
 /// HMAC-SHA256 signature helper for signed download URLs (L7).
-/// Payload: `{channel_id}|{user_id}|{path}|{expires}` — user is embedded so
-/// membership can be re-checked at download time, not just at mint time.
-fn lore_signature(secret: &str, channel_id: i64, user_id: i64, path: &str, expires: i64) -> String {
+/// Payload: `{channel_id}|{user_id}|{expires}|{revision}|{path}` — user is
+/// embedded so membership can be re-checked at download time, not just at
+/// mint time. The revision is `head` when absent and length-prefixed when
+/// present, so a link serves only the revision it was signed for.
+fn lore_signature_payload(
+    channel_id: i64,
+    user_id: i64,
+    path: &str,
+    revision: Option<&str>,
+    expires: i64,
+) -> String {
+    let revision = match revision {
+        Some(revision) => format!("rev{}:{revision}", revision.len()),
+        None => "head".to_string(),
+    };
+    format!("{channel_id}|{user_id}|{expires}|{revision}|{path}")
+}
+
+fn lore_signature(
+    secret: &str,
+    channel_id: i64,
+    user_id: i64,
+    path: &str,
+    revision: Option<&str>,
+    expires: i64,
+) -> String {
     use hmac::{Hmac, KeyInit, Mac};
     use sha2::Sha256;
     type HmacSha256 = Hmac<Sha256>;
     let mut mac = HmacSha256::new_from_slice(secret.as_bytes()).expect("HMAC accepts any key size");
-    mac.update(format!("{channel_id}|{user_id}|{path}|{expires}").as_bytes());
+    mac.update(lore_signature_payload(channel_id, user_id, path, revision, expires).as_bytes());
     hex::encode(mac.finalize().into_bytes())
 }
 
@@ -32,6 +55,7 @@ fn valid_lore_signature(
     channel_id: i64,
     user_id: i64,
     path: &str,
+    revision: Option<&str>,
     expires: i64,
     signature: &str,
 ) -> bool {
@@ -43,7 +67,7 @@ fn valid_lore_signature(
         return false;
     };
     let mut mac = Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).expect("HMAC key");
-    mac.update(format!("{channel_id}|{user_id}|{path}|{expires}").as_bytes());
+    mac.update(lore_signature_payload(channel_id, user_id, path, revision, expires).as_bytes());
     mac.verify_slice(&bytes).is_ok()
 }
 
@@ -2469,6 +2493,7 @@ async fn signed_download_url(
         channel_id,
         auth.user_id,
         &query.path,
+        query.revision.as_deref(),
         expires,
     );
 
@@ -2541,6 +2566,7 @@ async fn download_file(
             channel_id,
             uid,
             &path,
+            query.revision.as_deref(),
             expires,
             sig,
         ) {
@@ -3137,12 +3163,13 @@ mod tests {
 
     #[test]
     fn signed_downloads_bind_channel_account_path_and_expiry() {
-        let signature = lore_signature("fixture-key", 1, 2, "a/b", 100);
+        let signature = lore_signature("fixture-key", 1, 2, "a/b", None, 100);
         assert!(valid_lore_signature(
             "fixture-key",
             1,
             2,
             "a/b",
+            None,
             100,
             &signature
         ));
@@ -3157,6 +3184,7 @@ mod tests {
                 channel,
                 user,
                 path,
+                None,
                 expires,
                 &signature
             ));
@@ -3166,8 +3194,52 @@ mod tests {
             1,
             2,
             "a/b",
+            None,
             100,
             "not hex"
+        ));
+        // The revision is signed: a head link cannot be pinned, and a pinned
+        // link can be neither dropped back to head nor moved elsewhere.
+        assert!(!valid_lore_signature(
+            "fixture-key",
+            1,
+            2,
+            "a/b",
+            Some("r1"),
+            100,
+            &signature
+        ));
+        let pinned = lore_signature("fixture-key", 1, 2, "a/b", Some("r1"), 100);
+        assert!(valid_lore_signature(
+            "fixture-key",
+            1,
+            2,
+            "a/b",
+            Some("r1"),
+            100,
+            &pinned
+        ));
+        for revision in [None, Some("r2"), Some("")] {
+            assert!(!valid_lore_signature(
+                "fixture-key",
+                1,
+                2,
+                "a/b",
+                revision,
+                100,
+                &pinned
+            ));
+        }
+        // Path and revision cannot trade characters across their boundary.
+        let split = lore_signature("fixture-key", 1, 2, "b", Some("r1|a/"), 100);
+        assert!(!valid_lore_signature(
+            "fixture-key",
+            1,
+            2,
+            "a/b",
+            Some("r1"),
+            100,
+            &split
         ));
     }
 

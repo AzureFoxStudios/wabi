@@ -1380,6 +1380,103 @@ async fn signed_download_url_dies_with_a_server_ban() {
     }
 }
 
+/// A signed link serves only the revision it was signed for, or only the head
+/// when it was signed without one: the holder cannot add, drop or swap it.
+#[tokio::test]
+async fn signed_download_url_binds_the_signed_revision() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (uid, channel, _other) = owner_and_repos(&state).await;
+    let binary = dir.path().join("lore-cli-fixture");
+    std::fs::write(
+        &binary,
+        include_bytes!("fixtures/lore-cli-credential-fixture.sh"),
+    )
+    .unwrap();
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let lore = Arc::new(wabi_lore::LoreService::new(wabi_lore::LoreConfig {
+        enabled: true,
+        lore_binary_path: binary,
+        lore_data_dir: dir.path().join("lore"),
+        ..Default::default()
+    }));
+    lore.create_repo(channel, uid as i64, "fixture")
+        .await
+        .unwrap();
+    state
+        .wdb
+        .lore_create_repo(channel, "fixture", "embedded://fixture", uid as i64)
+        .await
+        .unwrap();
+    state.set_lore_service(lore.clone()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let (write, _) = connect_token(&state, uid, channel, "read,write").await;
+    let filename = format!("signed-revision-{}.json", uuid::Uuid::new_v4());
+    let base = format!("/addons/lore/repos/{channel}");
+    let (status, uploaded) = request(
+        &app,
+        Method::PUT,
+        &format!("{base}/files/{filename}"),
+        &write,
+        json!({"editor":"test", "content":"hello"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{uploaded}");
+    let revision = uploaded["revision"]["hash"]
+        .as_str()
+        .expect("upload returns its revision")
+        .to_owned();
+    assert!(!revision.is_empty());
+
+    let session = jwt(&state, uid);
+    let mint = |query: String| {
+        let (app, session, base) = (app.clone(), session.clone(), base.clone());
+        async move {
+            let (status, signed) = request(
+                &app,
+                Method::GET,
+                &format!("{base}/signed-url?{query}"),
+                &session,
+                json!(null),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{signed}");
+            signed["url"]
+                .as_str()
+                .unwrap()
+                .strip_prefix("/api")
+                .unwrap()
+                .to_owned()
+        }
+    };
+    let head = mint(format!("path={filename}")).await;
+    let pinned = mint(format!("path={filename}&revision={revision}")).await;
+    let revision_part = format!("&revision={revision}");
+    assert!(pinned.ends_with(&revision_part), "{pinned}");
+
+    // The links as minted still work.
+    for path in [&head, &pinned] {
+        let (status, body) = request(&app, Method::GET, path, "", json!(null)).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+    }
+
+    let unpinned = pinned.strip_suffix(&revision_part).unwrap().to_owned();
+    for tampered in [
+        // A head link given a revision.
+        format!("{head}{revision_part}"),
+        format!("{head}&revision=other"),
+        // A revision link with its revision dropped or swapped.
+        unpinned.clone(),
+        format!("{unpinned}&revision=other"),
+        format!("{unpinned}&revision="),
+    ] {
+        let (status, body) = request(&app, Method::GET, &tampered, "", json!(null)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{tampered} was served: {body}");
+        assert_eq!(body["error"], "invalid signed URL signature", "{tampered}");
+    }
+}
+
 /// Revoking another account's connect token is a staff power on that
 /// account: it needs a strictly higher staff rank. Equal rank is refused,
 /// nobody acts on the owner, and a lore.admin bundle gives no rank.
