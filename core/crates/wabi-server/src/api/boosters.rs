@@ -348,7 +348,9 @@ async fn file_access(state: &AppState, user: i64, path: &str) -> Result<PathBuf>
         return Err(denied());
     }
     let channel = meta.channel_id.ok_or_else(denied)?;
-    let channel = crate::channel_access::require_access(state, user, &channel).await?;
+    let channel = crate::channel_access::require_access(state, user, &channel)
+        .await
+        .map_err(|_| denied())?;
     // Private rooms and DMs deliberately do not participate in the first release.
     if crate::channel_access::is_conversation(channel.channel_kind) {
         return Err(denied());

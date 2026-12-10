@@ -852,3 +852,100 @@ async fn turning_boosting_off_over_higher_ranks_is_for_the_owner() {
     assert_eq!(policy(a_t.clone(), false).await, StatusCode::OK);
     assert!(admin_session_ids(&app, &owner_t).await.is_empty());
 }
+
+#[tokio::test]
+async fn booster_file_lookup_refuses_inaccessible_and_unknown_uploads_alike() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (owner, member) = seed(&state).await;
+    let auth = |id| sign(&state, &serde_json::to_value(claims(id)).unwrap());
+    let owner_token = auth(owner);
+    let member_token = auth(member);
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    assert_eq!(
+        request(
+            &app,
+            "PUT",
+            "/boosters/policy",
+            Some(&owner_token),
+            Some(json!({"enabled":true})),
+            &[]
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    let open = state
+        .wdb
+        .create_channel("open-files", ChannelKind::Text, owner, false)
+        .await
+        .unwrap();
+    let banned = state
+        .wdb
+        .create_channel("banned-files", ChannelKind::Text, owner, false)
+        .await
+        .unwrap();
+    for channel in [&open, &banned] {
+        state
+            .wdb
+            .add_channel_member(channel, member, MemberRole::Member)
+            .await
+            .unwrap();
+    }
+    state
+        .get_blacklist()
+        .await
+        .unwrap()
+        .restrict_channel(&banned, member as i64, "contract", None)
+        .await
+        .unwrap();
+    let uploads = std::path::Path::new(&state.config.uploads_dir);
+    tokio::fs::create_dir_all(uploads).await.unwrap();
+    for (name, channel) in [
+        ("readable.bin", Some(open.clone())),
+        ("orphan.bin", Some("ch_does_not_exist".to_string())),
+        ("banned.bin", Some(banned.clone())),
+    ] {
+        tokio::fs::write(uploads.join(name), b"fixture").await.unwrap();
+        state
+            .upload_registry
+            .record(
+                name,
+                name,
+                channel,
+                Some(owner as i64),
+                wabi_server::upload_registry::UploadKind::Attachment,
+                7,
+            )
+            .await
+            .unwrap();
+    }
+    let lookup = |name: &str| {
+        request(
+            &app,
+            "POST",
+            "/boosters/file",
+            Some(&member_token),
+            Some(json!({ "path": format!("/uploads/{name}") })),
+            &[],
+        )
+    };
+    // The allowed case still works: a member of an open channel gets the file identity.
+    let readable = lookup("readable.bin").await;
+    assert_eq!(readable.0, StatusCode::OK, "{}", readable.1);
+    assert_eq!(readable.1["file"]["size"], 7);
+    let unknown = lookup("never-uploaded.bin").await;
+    assert_eq!(unknown.0, StatusCode::FORBIDDEN);
+    for name in ["orphan.bin", "banned.bin"] {
+        let refused = lookup(name).await;
+        assert_eq!(
+            refused, unknown,
+            "{name} must be refused exactly like an unknown upload"
+        );
+    }
+    // Nothing was recorded for the refused lookups.
+    let admin = request(&app, "GET", "/boosters/admin", Some(&owner_token), None, &[]).await;
+    assert_eq!(admin.0, StatusCode::OK);
+    assert_eq!(admin.1["completedTransfers"], 0);
+    assert_eq!(admin.1["sessions"], json!([]));
+}
