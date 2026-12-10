@@ -2116,7 +2116,13 @@ async fn bot_post_does_not_deadlock_when_rotation_queues_while_it_holds_its_cred
         let registry = state.bot_registry.clone();
         tokio::spawn(async move { registry.rotate(bot).await })
     };
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    // The registry lock is write-preferring: once the rotation's writer is
+    // queued behind the post's credential, a new reader blocks too.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while tokio::time::timeout(Duration::from_millis(20), state.bot_registry.is_bot(bot)).await.is_ok() {}
+    })
+    .await
+    .expect("the rotation never queued behind the admitted bot post");
     assert!(!rotate.is_finished(), "a rotation must wait for the admitted bot post");
     drop(labels);
 
