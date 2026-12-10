@@ -5,7 +5,11 @@
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 use thiserror::Error;
 use tokio::sync::RwLock;
 use uuid::Uuid;
@@ -128,6 +132,24 @@ impl JobQueue {
     }
 
     pub fn new_persistent(storage_path: PathBuf) -> Self {
+        // The queue holds job results such as minted LiveKit tokens; an older
+        // build wrote it with the process umask, so make an existing file
+        // private before using it, like the node registry.
+        #[cfg(unix)]
+        if let Ok(metadata) = std::fs::symlink_metadata(&storage_path) {
+            use std::os::unix::fs::PermissionsExt;
+            if metadata.is_file() && metadata.permissions().mode() & 0o077 != 0 {
+                if let Err(error) =
+                    std::fs::set_permissions(&storage_path, std::fs::Permissions::from_mode(0o600))
+                {
+                    tracing::warn!(
+                        path = %storage_path.display(),
+                        %error,
+                        "cannot make job queue private"
+                    );
+                }
+            }
+        }
         let data = std::fs::read_to_string(&storage_path)
             .ok()
             .and_then(|content| serde_json::from_str::<JobQueueData>(&content).ok())
@@ -347,17 +369,53 @@ impl JobQueue {
         let Some(path) = &self.storage_path else {
             return Ok(());
         };
-        if let Some(parent) = path.parent() {
-            if let Err(e) = tokio::fs::create_dir_all(parent).await {
-                return Err(JobQueueError::Persistence(e.to_string()));
-            }
-        }
+        let path = path.clone();
         let content = serde_json::to_string_pretty(data)
             .map_err(|e| JobQueueError::Persistence(e.to_string()))?;
-        tokio::fs::write(path, content)
+        tokio::task::spawn_blocking(move || persist_private_queue(&path, content.as_bytes()))
             .await
-            .map_err(|e| JobQueueError::Persistence(e.to_string()))
+            .map_err(|error| JobQueueError::Persistence(error.to_string()))?
     }
+}
+
+/// Write the queue through a fresh 0600 temporary file and rename it into
+/// place, so job results (minted LiveKit tokens) are never readable by other
+/// local accounts, not even briefly.
+fn persist_private_queue(path: &Path, content: &[u8]) -> Result<(), JobQueueError> {
+    use std::fs::{self, OpenOptions};
+    use std::io::Write;
+    #[cfg(unix)]
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let parent = path
+        .parent()
+        .ok_or_else(|| JobQueueError::Persistence("job queue path has no parent".into()))?;
+    fs::create_dir_all(parent).map_err(|error| JobQueueError::Persistence(error.to_string()))?;
+
+    let temporary = parent.join(format!(".job-queue-{}.tmp", Uuid::new_v4()));
+    let result = (|| -> std::io::Result<()> {
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let mut file = options.open(&temporary)?;
+        file.write_all(content)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&temporary, path)?;
+        #[cfg(unix)]
+        fs::File::open(parent)?.sync_all()?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result.map_err(|error| {
+        JobQueueError::Persistence(format!(
+            "could not save job queue {}: {error}",
+            path.display()
+        ))
+    })
 }
 
 fn map_node_auth_error(error: NodeRegistryError) -> JobQueueError {
@@ -730,5 +788,75 @@ mod tests {
 
         let wrong = q.requeue_job(&job.job_id).await;
         assert_eq!(wrong.unwrap_err(), JobQueueError::NotClaimable);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn persisted_job_queue_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("job_queue.json");
+        let q = JobQueue::new_persistent(path.clone());
+        let job = q
+            .submit(SubmitJobRequest {
+                kind: JobKind::MediaRelay,
+                payload: serde_json::json!({"room": "r"}),
+                max_retries: 1,
+            })
+            .await;
+
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0, "job queue mode {mode:o}");
+        let reopened = JobQueue::new_persistent(path.clone());
+        let jobs = reopened.list_jobs(None).await;
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].job_id, job.job_id);
+        let leftovers: Vec<_> = std::fs::read_dir(temp.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .filter(|name| name != "job_queue.json")
+            .collect();
+        assert!(leftovers.is_empty(), "temporary files left: {leftovers:?}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn existing_world_readable_job_queue_is_tightened() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("job_queue.json");
+        let seed = JobQueue::new_in_memory();
+        let job = seed
+            .submit(SubmitJobRequest {
+                kind: JobKind::Thumbnail,
+                payload: serde_json::json!({"fileId": "img"}),
+                max_retries: 1,
+            })
+            .await;
+        let content = serde_json::to_string_pretty(&*seed.inner.read().await).unwrap();
+        std::fs::write(&path, content).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        let q = JobQueue::new_persistent(path.clone());
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0, "job queue mode after open {mode:o}");
+        let jobs = q.list_jobs(None).await;
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].job_id, job.job_id);
+
+        q.submit(SubmitJobRequest {
+            kind: JobKind::Thumbnail,
+            payload: serde_json::json!({"fileId": "img2"}),
+            max_retries: 1,
+        })
+        .await;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0, "job queue mode after submit {mode:o}");
+        assert_eq!(
+            JobQueue::new_persistent(path).list_jobs(None).await.len(),
+            2
+        );
     }
 }
