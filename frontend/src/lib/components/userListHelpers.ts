@@ -284,8 +284,11 @@ export function buildUserMenuItems(ctx: BuildMenuContext): ContextMenuItem[] {
 
 		items.push({ id: 'role-divider', type: 'separator' });
 
+		// The server refuses a moderator or admin role for a bot; removing one stays offered.
+		const staffRoleNames = new Set(['owner', 'admin', 'mod', 'moderator']);
 		for (const role of offerable) {
 			const hasRole = targetRoles.has(role.roleName);
+			if (!hasRole && contextMenuUser.isBot === true && staffRoleNames.has(role.roleName.toLowerCase())) continue;
 			items.push({
 				id: hasRole ? `remove-role:${role.roleName}` : `make-role:${role.roleName}`,
 				label: hasRole ? `Remove ${role.displayName}` : `Make ${role.displayName}`,

@@ -111,3 +111,50 @@ describe('member menu with the admins-on-admins switch', () => {
 		expect(peerMenu(user(1, 'owner'), user(3, 'admin'), true, true)).toContain('unban-user');
 	});
 });
+
+// The server refuses a moderator or admin role for a bot; the menu does not offer one.
+const bot = (dbUserId: number, roles: string[] = ['member']): User =>
+	({ id: `user-${dbUserId}`, dbUserId, username: `bot${dbUserId}`, highestRole: roles[0], roles, isRegistered: true, isBot: true }) as unknown as User;
+
+const menuWithDefs = (viewer: User, target: User, roleDefinitions: Array<{ roleName: string; displayName: string; priority: number; capabilities?: string[] }> | null) =>
+	buildUserMenuItems({
+		contextMenuUser: target,
+		currentUser: viewer,
+		rolePriority: buildRolePriority([]),
+		localNicknamesEnabled: false,
+		hasLocalNickname: false,
+		socket: null,
+		bannedUserIds: null,
+		roleDefinitions
+	}).map((item) => item.id);
+
+describe('member menu for a bot', () => {
+	test('the owner is offered no moderator or admin role for a bot', () => {
+		const ids = menu(user(1, 'owner'), bot(7));
+		expect(ids).not.toContain('make-role:mod');
+		expect(ids).not.toContain('make-role:admin');
+		expect(ids).toContain('make-role:developer');
+	});
+
+	test('the owner still makes a non-bot member a moderator or admin', () => {
+		const ids = menu(user(1, 'owner'), user(4, 'member'));
+		expect(ids).toContain('make-role:mod');
+		expect(ids).toContain('make-role:admin');
+	});
+
+	test('a stray staff role on a bot can still be removed', () => {
+		const ids = menu(user(1, 'owner'), bot(7, ['mod']));
+		expect(ids).toContain('remove-role:mod');
+		expect(ids).toContain('reset-member');
+	});
+
+	test('a bot keeps the Lore roles from the catalog', () => {
+		const defs = [
+			{ roleName: 'developer', displayName: 'Developer', priority: 60, capabilities: ['lore.write'] },
+			{ roleName: 'mod', displayName: 'Moderator', priority: 70 }
+		];
+		const ids = menuWithDefs(user(1, 'owner'), bot(7), defs);
+		expect(ids).toContain('make-role:developer');
+		expect(ids).not.toContain('make-role:mod');
+	});
+});
