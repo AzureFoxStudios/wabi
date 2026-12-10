@@ -2062,9 +2062,10 @@ async fn bots_post_in_a_new_room_only_after_every_human_member_chose_server_read
 
 /// A bot post holds its rechecked credential until the message is stored, so
 /// a rotation queues behind it. The checks that run under that credential
-/// (the trigger author and every member of the room) must not read the bot
-/// registry again: a second reader would wait behind the queued rotation for
-/// ever while the post holds the first.
+/// (here the trigger author) must not read the bot registry again: a second
+/// reader would wait behind the queued rotation for ever while the post holds
+/// the first. The post takes retention before its credential, so the test
+/// pauses it later, on the Live-room label read, with both already held.
 #[tokio::test]
 async fn bot_post_does_not_deadlock_when_rotation_queues_while_it_holds_its_credential() {
     let dir = tempfile::tempdir().unwrap();
@@ -2092,7 +2093,8 @@ async fn bot_post_does_not_deadlock_when_rotation_queues_while_it_holds_its_cred
     assert_eq!(status, StatusCode::OK, "{call}");
     let call = call["id"].as_str().unwrap().to_string();
 
-    let retention = state.retention_policy_lock.lock().await;
+    let labels = state.channel_auto_delete_label.write().await;
+    let baseline = Arc::strong_count(&state.membership_gate);
     let post = {
         let (app, credential, ch, call) = (app.clone(), format!("Bot {bot_token}"), group.clone(), call.clone());
         tokio::spawn(async move {
@@ -2100,15 +2102,23 @@ async fn bot_post_does_not_deadlock_when_rotation_queues_while_it_holds_its_cred
                 .await
         })
     };
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    assert!(!post.is_finished(), "the bot post must wait for the retention lock");
+    // Past the extractor and holding admission, then holding its credential
+    // reader (a writer cannot start), before the rotation is queued.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while Arc::strong_count(&state.membership_gate) <= baseline || !state.bot_registry.credential_write_blocked() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the bot post never took its credential");
+    assert!(!post.is_finished(), "the bot post must wait for the Live-room label read");
     let rotate = {
         let registry = state.bot_registry.clone();
         tokio::spawn(async move { registry.rotate(bot).await })
     };
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(!rotate.is_finished(), "a rotation must wait for the admitted bot post");
-    drop(retention);
+    drop(labels);
 
     let (post, rotate) = tokio::time::timeout(Duration::from_secs(5), async { (post.await.unwrap(), rotate.await.unwrap()) })
         .await
@@ -2118,6 +2128,79 @@ async fn bot_post_does_not_deadlock_when_rotation_queues_while_it_holds_its_cred
     let mut contents = stored(&state, &group).await;
     contents.sort();
     assert_eq!(contents, vec![call_text.to_string(), "bot answer".to_string()], "{contents:?}");
+}
+
+/// Holders of the retention lock read the bot registry (`is_admin` in a socket
+/// edit, `require_access` in a person's send). A bot post must therefore not
+/// wait on retention while it holds its credential: a rotation queued on that
+/// credential would block the holder's registry read, and the holder would
+/// never release retention to the post.
+#[tokio::test]
+async fn a_retention_holder_reading_the_bot_registry_does_not_deadlock_with_a_bot_post_and_a_rotation() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = router(&state);
+    let a = user(&state, "tri-a").await;
+    let b = user(&state, "tri-b").await;
+    let bot = user(&state, "tri-bot").await;
+    let (bot_token, _) = state.bot_registry.create(bot).await.unwrap();
+    let mut sio_a = Client::connect(&app, &token(&state, a)).await;
+    sio_a
+        .emit("create-group", json!({"requestId":uuid::Uuid::new_v4().to_string(),"groupName":"tri","userIds":[format!("user-{b}")]}))
+        .await;
+    let group = sio_a.event("group-created").await["channelId"].as_str().unwrap().to_string();
+    state.wdb.add_channel_member(&group, bot, MemberRole::Member).await.unwrap();
+    for uid in [a, b] {
+        let (status, body) =
+            request(&app, Method::POST, &format!("/e2ee/channels/{group}/allow-server-readable"), &bearer(&state, uid), Value::Null)
+                .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let (status, call) =
+        request(&app, Method::POST, "/messages", &bearer(&state, a), json!({"channel_id":group,"content":"@tri-bot please answer"})).await;
+    assert_eq!(status, StatusCode::OK, "{call}");
+    let call = call["id"].as_str().unwrap().to_string();
+
+    // Party 1 holds retention, as a socket edit or a person's send does.
+    let retention = state.retention_policy_lock.lock().await;
+    let baseline = Arc::strong_count(&state.membership_gate);
+    // Party 2: the bot post, past its extractor and holding admission, then
+    // given time to reach the retention lock.
+    let post = {
+        let (app, credential, ch, call) = (app.clone(), format!("Bot {bot_token}"), group.clone(), call.clone());
+        tokio::spawn(async move {
+            request(&app, Method::POST, "/bot/send-message", &credential, json!({"channel_id":ch,"content":"bot answer","replyTo":call}))
+                .await
+        })
+    };
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while Arc::strong_count(&state.membership_gate) <= baseline {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the bot post never took admission");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!post.is_finished(), "the bot post must wait for the retention lock");
+    // Party 3: the owner rotates the bot's token.
+    let rotate = {
+        let registry = state.bot_registry.clone();
+        tokio::spawn(async move { registry.rotate(bot).await })
+    };
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    // Party 1 now reads the registry while it still holds retention.
+    let admin = tokio::time::timeout(Duration::from_secs(5), state.is_admin(a as i64)).await;
+    assert!(admin.is_ok(), "is_admin under retention deadlocked behind a queued rotation and a held bot credential");
+    // The rotation needs nothing the retention holder has.
+    let rotated = tokio::time::timeout(Duration::from_secs(5), rotate)
+        .await
+        .expect("a rotation waited on a bot post that waits on retention")
+        .unwrap();
+    assert!(rotated.unwrap().is_some());
+    drop(retention);
+    let (status, body) = tokio::time::timeout(Duration::from_secs(5), post).await.expect("the bot post never finished").unwrap();
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "a rotation that returned must refuse the old token: {body}");
+    assert_eq!(stored(&state, &group).await, vec!["@tri-bot please answer".to_string()]);
 }
 
 #[tokio::test]

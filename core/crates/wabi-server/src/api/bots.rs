@@ -389,7 +389,10 @@ async fn handle_send_message(
     // The bot token was checked before the wait above. Recheck it and hold
     // it to the commit, so a disable or rotation that has returned is never
     // followed by a post from the old token. Lock order is membership ->
-    // credential -> retention, as for /api/messages.
+    // retention -> credential: holders of the retention lock read the bot
+    // registry (`is_admin`, `require_access`), so a post must never wait on
+    // retention while it holds a registry reader that a queued rotation or
+    // disable is waiting behind.
     // Reuse the same WDB write path as REST /api/messages.
     let (credential, retention_guard) = match authorize_bot_post(&state, &auth, &req).await {
         Ok(admitted) => admitted,
@@ -526,7 +529,10 @@ pub async fn ensure_hermes_bot(state: &AppState) -> Result<String> {
 /// Every check a bot post must pass before it is stored: channel access,
 /// moderation, the current credential, encryption, retention mode, and the
 /// trigger rule. Call under the membership gate. On success the caller holds
-/// the returned credential and retention guards until the commit. Once the
+/// the returned credential and retention guards until the commit. Retention
+/// is taken before the credential: other holders of that lock read the bot
+/// registry, so waiting on it with the credential held would deadlock against
+/// a rotation or disable queued on the held reader. Once the
 /// credential is held, nothing here may read the bot registry again (directly
 /// or through `is_admin`/`has_role`): that reader would wait for ever behind a
 /// rotation or disable queued on the held one.
@@ -552,8 +558,8 @@ async fn authorize_bot_post<'a>(
             "Bot is timed out in this channel".into(),
         ));
     }
-    let credential = auth.admit_current(state).await?;
     let retention_guard = state.retention_policy_lock.lock().await;
+    let credential = auth.admit_current(state).await?;
     crate::api::e2ee::require_bot_post_allowed(state, &credential, &req.channel_id).await?;
     if state
         .channel_auto_delete_label
