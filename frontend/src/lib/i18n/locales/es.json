@@ -4345,6 +4345,7 @@
     "starting": "Iniciando el importador…"
   },
   "project_assistant": {
+    "guests_read_only": "Los invitados pueden ver aquí el trabajo del asistente. Registra una cuenta para solicitarlo o controlarlo.",
     "run_changed": "Esta ejecución cambió. Actualiza y revisa antes de volver a intentarlo.",
     "unreachable": "No se pudo conectar con el asistente del proyecto ({status}).",
     "could_not_load": "No se pudo cargar el asistente.",

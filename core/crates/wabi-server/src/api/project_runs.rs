@@ -370,6 +370,12 @@ async fn create(
                 "Only a human can request assistant work".into(),
             ));
         }
+        // Owner decision (question 4, 2026-12-10): registered members only.
+        if auth.is_guest || auth.user_id <= 0 {
+            return Err(AppError::Forbidden(
+                "Guests cannot request assistant work; register an account first".into(),
+            ));
+        }
         if !p.provider_consent {
             return Err(AppError::BadRequest("Confirm that this request and selected Project content may be sent to the worker's model provider".into()));
         }
@@ -606,6 +612,12 @@ async fn control(
         if auth.is_bot {
             return Err(AppError::Forbidden(
                 "Worker controls belong to humans".into(),
+            ));
+        }
+        // Owner decision (question 4, 2026-12-10): registered members only.
+        if auth.is_guest || auth.user_id <= 0 {
+            return Err(AppError::Forbidden(
+                "Guests cannot control assistant work; register an account first".into(),
             ));
         }
         let _write = state.wdb.project_run_write.lock().await;

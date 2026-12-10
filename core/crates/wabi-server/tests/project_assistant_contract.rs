@@ -19,13 +19,21 @@ use wabi_server::{
 };
 
 fn jwt(state: &AppState, uid: u64) -> String {
+    token(state, uid, false)
+}
+
+fn guest_jwt(state: &AppState, uid: u64) -> String {
+    token(state, uid, true)
+}
+
+fn token(state: &AppState, uid: u64, is_guest: bool) -> String {
     let now = chrono::Utc::now().timestamp();
     let token = jsonwebtoken::encode(
         &jsonwebtoken::Header::default(),
         &JwtClaims {
             sub: uid.to_string(),
             username: format!("user-{uid}"),
-            is_guest: false,
+            is_guest,
             exp: now + 3600,
             iat: now,
             jti: uuid::Uuid::new_v4().to_string(),
@@ -1257,6 +1265,86 @@ async fn non_member_cannot_list_start_control_or_see_project_workers() {
     .await;
     assert_eq!(s, StatusCode::OK, "{listed}");
     assert_eq!(listed["runs"][0]["runId"], r["runId"]);
+}
+
+/// Question 4 (owner, 2026-12-10): only registered human members may request
+/// assistant work or pause, cancel, take over or resume a run. A guest who is a
+/// channel member still sees the list of runs.
+#[tokio::test]
+async fn guests_cannot_request_or_control_assistant_runs() {
+    let (_dir, state, app, h, _b, _human, bot, channel) = fixture().await;
+    let visitor = state.wdb.create_user("visitor", None, "").await.unwrap();
+    state
+        .wdb
+        .add_channel_member(&channel, visitor, MemberRole::Member)
+        .await
+        .unwrap();
+    let g = guest_jwt(&state, visitor);
+    let seq = state.wdb.engine().projection_state().applied_commit_seq();
+    // (1) A guest cannot request work.
+    let (s, body) = request(&app, Method::POST, &format!("/projects/{channel}/runs"), &g, json!({"operationId":uuid::Uuid::new_v4(),"botUserId":bot,"mode":"work","prompt":"Guest run","providerConsent":true})).await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(
+        body["error"],
+        "Guests cannot request assistant work; register an account first",
+        "{body}"
+    );
+    assert_eq!(
+        state.wdb.engine().projection_state().applied_commit_seq(),
+        seq,
+        "a refused guest request wrote something"
+    );
+    assert!(state.wdb.project_runs(&channel).unwrap().is_empty());
+    // (2) A member's run cannot be controlled by a guest.
+    let r = start(&app, &channel, &h, bot, "work").await;
+    let id = r["runId"].as_str().unwrap();
+    let seq = state.wdb.engine().projection_state().applied_commit_seq();
+    for action in ["pause", "cancel", "takeover", "resume"] {
+        let (s, body) = request(
+            &app,
+            Method::POST,
+            &format!("/projects/{channel}/runs/{id}/control"),
+            &g,
+            json!({"expectedRevision":r["revision"],"action":action}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{action}: {body}");
+        assert_eq!(
+            body["error"],
+            "Guests cannot control assistant work; register an account first",
+            "{action}: {body}"
+        );
+    }
+    assert_eq!(
+        state.wdb.engine().projection_state().applied_commit_seq(),
+        seq,
+        "a refused guest control wrote something"
+    );
+    let run = state.wdb.project_run(&channel, id).unwrap().unwrap();
+    assert_eq!(run.status, "queued");
+    assert_eq!(run.revision, r["revision"].as_u64().unwrap());
+    // (3) The guest still sees the list.
+    let (s, listed) = request(
+        &app,
+        Method::GET,
+        &format!("/projects/{channel}/runs"),
+        &g,
+        json!({}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{listed}");
+    assert_eq!(listed["runs"][0]["runId"], r["runId"]);
+    // (4) The member who started it can still cancel it.
+    let (s, cancelled) = request(
+        &app,
+        Method::POST,
+        &format!("/projects/{channel}/runs/{id}/control"),
+        &h,
+        json!({"expectedRevision":r["revision"],"action":"cancel"}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{cancelled}");
+    assert_eq!(cancelled["status"], "cancelled");
 }
 
 /// A timed-out member passes the router's `require_channel` layer, which does

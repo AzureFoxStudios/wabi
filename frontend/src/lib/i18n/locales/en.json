@@ -4345,6 +4345,7 @@
     "starting": "Starting importer…"
   },
   "project_assistant": {
+    "guests_read_only": "Guests can see assistant work here. Register an account to request or control it.",
     "run_changed": "This run changed. Refresh and review before trying again.",
     "unreachable": "Could not reach the Project assistant ({status}).",
     "could_not_load": "Could not load assistant.",
