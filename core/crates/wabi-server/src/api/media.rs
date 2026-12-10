@@ -261,6 +261,23 @@ async fn submit_media_operation(
         .await)
 }
 
+/// A DM or group call is private: to anyone outside the chat, the owner
+/// included, its room answers like an unknown id. Server rank is not consulted.
+async fn refuse_private_room_outsider(
+    state: &AppState,
+    user_id: i64,
+    channel_id: &str,
+) -> Result<(), MediaApiError> {
+    match crate::channel_access::private_chat_hidden_from(state, user_id, channel_id).await {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(MediaApiError::NotFound),
+        Err(error) => {
+            tracing::error!("media room read check failed: {error}");
+            Err(MediaApiError::RoomCheckUnavailable)
+        }
+    }
+}
+
 async fn get_room(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
@@ -272,6 +289,7 @@ async fn get_room(
         .get_room(&room_id)
         .await
         .ok_or(MediaApiError::NotFound)?;
+    refuse_private_room_outsider(&state, auth.user_id, &room.channel_id).await?;
     crate::channel_access::require_access(&state, auth.user_id, &room.channel_id)
         .await
         .map_err(|_| MediaApiError::Forbidden)?;
@@ -496,6 +514,7 @@ async fn get_endpoint(
         .get_room(&room_id)
         .await
         .ok_or(MediaApiError::NotFound)?;
+    refuse_private_room_outsider(&state, auth.user_id, &room.channel_id).await?;
     crate::channel_access::require_access(&state, auth.user_id, &room.channel_id)
         .await
         .map_err(|_| MediaApiError::Forbidden)?;

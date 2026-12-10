@@ -431,18 +431,27 @@ async fn media_room_and_endpoint_reads_require_current_channel_membership() {
         .unwrap();
     let app = create_api_router(state.clone()).with_state(state.clone());
     let member_token = token(&state, member, "access", false);
-    for path in [
-        format!("/media/rooms/{}", room.room_id),
-        format!("/media/rooms/{}/endpoint", room.room_id),
+    // Owner's Answer 28 (2026-12-10): a DM or group call is hidden from
+    // everyone outside the chat, the owner included. Its room answers them
+    // exactly like an unknown id (404), not 403, so an outsider holding the
+    // id cannot tell that the call exists.
+    for (path, unknown_path) in [
+        (
+            format!("/media/rooms/{}", room.room_id),
+            "/media/rooms/no-such-room".to_string(),
+        ),
+        (
+            format!("/media/rooms/{}/endpoint", room.room_id),
+            "/media/rooms/no-such-room/endpoint".to_string(),
+        ),
     ] {
         for uid in [outsider, owner] {
             let outsider_token = token(&state, uid, "access", false);
-            assert_eq!(
-                request(&app, "GET", &path, Some(&outsider_token), Value::Null)
-                    .await
-                    .0,
-                StatusCode::FORBIDDEN
-            );
+            let hidden = request(&app, "GET", &path, Some(&outsider_token), Value::Null).await;
+            let unknown =
+                request(&app, "GET", &unknown_path, Some(&outsider_token), Value::Null).await;
+            assert_eq!(hidden.0, StatusCode::NOT_FOUND);
+            assert_eq!(hidden, unknown);
         }
         assert_eq!(
             request(&app, "GET", &path, Some(&member_token), Value::Null)
@@ -459,7 +468,7 @@ async fn media_room_and_endpoint_reads_require_current_channel_membership() {
             request(&app, "GET", &path, Some(&member_token), Value::Null)
                 .await
                 .0,
-            StatusCode::FORBIDDEN
+            StatusCode::NOT_FOUND
         );
         state
             .wdb
