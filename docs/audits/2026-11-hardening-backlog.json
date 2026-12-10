@@ -154,7 +154,7 @@
       "rank": null, "id": "B-18", "severity": "Owner decision",
       "title": "GET /api/addons lists every enabled add-on to an anonymous caller (F-08)",
       "owner": "Owner", "ifs": "not-filed", "tracker": null,
-      "evidence": "no anonymous client caller found; frontend readers run signed in; tests/workspace_contract.rs reads it anonymously; listed in OPEN_PENDING_OWNER_DECISION, not approved",
+      "evidence": "no anonymous client caller found; frontend readers run signed in; tests/workspace_contract.rs reads it anonymously; listed in OPEN_PENDING_OWNER_DECISION, not approved. Owner answered question 39 on 2026-12-10: signed-in people only; not built",
       "fix": "owner decision; if closed, AuthUser on the handler with a refusal test",
       "proof_gate": "the entry leaves OPEN_PENDING_OWNER_DECISION", "target": "backlog"
     },
@@ -162,7 +162,7 @@
       "rank": null, "id": "B-19", "severity": "Owner decision",
       "title": "GET /api/addons/{id} returns one add-on's capability record to an anonymous caller (F-08)",
       "owner": "Owner", "ifs": "not-filed", "tracker": null,
-      "evidence": "no anonymous client caller found (addons/loader.ts runs signed in); listed in OPEN_PENDING_OWNER_DECISION, not approved",
+      "evidence": "no anonymous client caller found (addons/loader.ts runs signed in); listed in OPEN_PENDING_OWNER_DECISION, not approved. Owner answered question 39 on 2026-12-10: signed-in people only; not built",
       "fix": "as B-18",
       "proof_gate": "the entry leaves OPEN_PENDING_OWNER_DECISION", "target": "backlog"
     },
@@ -170,7 +170,7 @@
       "rank": null, "id": "B-20", "severity": "Owner decision",
       "title": "Answer the open owner questions of the December authorization audit, then build the chosen answers",
       "owner": "Owner, then Backend lead", "ifs": "not-filed", "tracker": null,
-      "evidence": "45 questions in docs/audits/evidence/2026-12-authz/results/owner-questions.json plus question 46 (who may send the pieces of an upload), each with a recommended answer (a), and the open decisions beyond the numbered questions. B-16 to B-19 are questions 38 and 39 of this set. Nothing is answered or built. See docs/audits/2026-12-authorization-adjudication.md, sections 'Decisions waiting for the owner' and 'Open decisions beyond the numbered questions'",
+      "evidence": "45 questions in docs/audits/evidence/2026-12-authz/results/owner-questions.json plus question 46 (who may send the pieces of an upload), each with a recommended answer (a), and the open decisions beyond the numbered questions. B-16 to B-19 are questions 38 and 39 of this set. Answered in large part on 2026-12-10 (recorded in docs/plans/2026-12-08-authorization-adjudication.md, 014efec); questions 4, 10, 19, 24, 38, 45 and 46 and the open decisions still wait; nothing is built. See docs/audits/2026-12-authorization-adjudication.md, sections 'Decisions waiting for the owner' and 'Open decisions beyond the numbered questions'",
       "fix": "owner answers; then build following the checked, unapproved plan in owner-answers-plan.json and its build order",
       "proof_gate": "the owner's answers recorded in docs/plans/2026-12-08-authorization-adjudication.md; each built task with a regression test that failed first; full server suite", "target": "backlog"
     },
