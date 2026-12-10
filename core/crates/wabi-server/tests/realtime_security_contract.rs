@@ -1073,6 +1073,64 @@ async fn channel_parent_cycles_are_refused_before_any_write() {
 }
 
 #[tokio::test]
+async fn a_stored_parent_loop_does_not_block_unrelated_reorders() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_, owner, _) = accounts(&state).await;
+    let a = state
+        .wdb
+        .create_channel("a", ChannelKind::Text, owner, false)
+        .await
+        .unwrap();
+    let b = state
+        .wdb
+        .create_channel("b", ChannelKind::Text, owner, false)
+        .await
+        .unwrap();
+    let c = state
+        .wdb
+        .create_channel("c", ChannelKind::Text, owner, false)
+        .await
+        .unwrap();
+    // Seed the loop the old code could store, bypassing the handler.
+    state.wdb.update_channel(&a, &json!({"parent_id": b}), owner).await.unwrap();
+    state.wdb.update_channel(&b, &json!({"parent_id": a}), owner).await.unwrap();
+    let app = app(&state);
+    let mut admin = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+
+    // The sidebar echoes the stored parents of the root rows it only reorders.
+    admin
+        .emit(
+            "reorder-channels",
+            json!({"channels": [
+                {"id": c, "position": 2, "parentId": null},
+                {"id": a, "position": 0, "parentId": b},
+                {"id": b, "position": 1, "parentId": a},
+            ]}),
+        )
+        .await;
+    reordered(&mut admin, &c, json!(null)).await;
+    assert_eq!(state.wdb.get_channel(&c).await.unwrap().unwrap().position, 2);
+
+    // A new link that closes a loop is still refused, even beside echoed rows.
+    admin.barrier().await;
+    admin.events.retain(|event| event[0] != "channels-reordered");
+    admin
+        .emit(
+            "reorder-channels",
+            json!({"channels": [
+                {"id": c, "position": 5, "parentId": c},
+                {"id": a, "position": 0, "parentId": b},
+            ]}),
+        )
+        .await;
+    assert_eq!(reorder_outcome(&mut admin).await, "reorder-channels-error");
+    let stored = state.wdb.get_channel(&c).await.unwrap().unwrap();
+    assert_eq!(stored.parent_id, None);
+    assert_eq!(stored.position, 2);
+}
+
+#[tokio::test]
 async fn transfer_signaling_cannot_address_channel_rooms_and_attests_the_sender() {
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;

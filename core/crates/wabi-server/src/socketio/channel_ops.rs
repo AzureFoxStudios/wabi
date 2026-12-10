@@ -156,12 +156,20 @@ async fn parent_change_creates_cycle(state: &SioState, changes: &[(&str, Option<
     let Ok(stored) = state.app.wdb.list_channels(None).await else { return true; };
     let mut parents: HashMap<String, Option<String>> =
         stored.into_iter().map(|c| (c.channel_id, c.parent_id)).collect();
+    // Walk only from channels whose parent changes: a new loop must contain a
+    // changed link, and a loop already stored that the batch merely echoes
+    // must not refuse an unrelated reorder. An unknown id counts as changed.
+    let moved: Vec<&str> = changes
+        .iter()
+        .filter(|(id, parent)| parents.get(*id).map(|p| p.as_deref()) != Some(*parent))
+        .map(|(id, _)| *id)
+        .collect();
     for (id, parent) in changes {
         parents.insert((*id).to_string(), parent.map(str::to_string));
     }
-    for (id, _) in changes {
+    for id in moved {
         let mut seen = HashSet::new();
-        let mut current = Some((*id).to_string());
+        let mut current = Some(id.to_string());
         while let Some(cur) = current {
             // The map is finite, so every walk either ends or repeats.
             if !seen.insert(cur.clone()) {
