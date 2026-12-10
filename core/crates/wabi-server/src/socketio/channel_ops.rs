@@ -241,6 +241,9 @@ async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io
         );
         return;
     }
+    // Held from the loop check through the last write: an opposing move from
+    // another socket must check against this batch's tree, not the one before.
+    let tree = state.app.channel_tree_lock.lock().await;
     let changes: Vec<(&str, Option<&str>)> = channels
         .iter()
         .filter_map(|entry| {
@@ -290,6 +293,7 @@ async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io
             warn!("[sio] reorder-channels: failed to update {}: {}", id, e);
         }
     }
+    drop(tree);
     if membership.is_some() {
         for id in &relinked {
             crate::socketio::evict_channel_disallowed(&io, &state.app, id).await;

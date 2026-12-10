@@ -748,6 +748,12 @@ pub async fn handle_update_channel_settings(socket: SocketRef, data: Value, stat
         warn!("[sio] update-channel-settings: user {} not authorized to relink", caller_id);
         return;
     }
+    // Held from the loop check until the parent is written (see
+    // channel_tree_lock); only a request that carries parentId takes it.
+    let tree = match settings.get("parentId") {
+        Some(_) => Some(state.app.channel_tree_lock.lock().await),
+        None => None,
+    };
     if let Some(parent) = settings.get("parentId").and_then(|v| v.as_str()) {
         if parent_change_creates_cycle(state, &[(channel_id.as_str(), Some(parent))]).await {
             let _ = socket.emit("channel-settings-error", &json!({
@@ -839,6 +845,7 @@ pub async fn handle_update_channel_settings(socket: SocketRef, data: Value, stat
     if let Err(e) = state.app.wdb.ingest_event("channel", "update", &json!({ "row": patch })).await {
         warn!("[sio] update-channel settings projection merge failed: {}", e);
     }
+    drop(tree);
     if relink_membership.is_some() {
         crate::socketio::evict_channel_disallowed(io, &state.app, &channel_id).await;
         crate::api::server_center::evict_inherited_voice_policy(io, &state.app, None).await;

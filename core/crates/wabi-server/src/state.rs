@@ -162,6 +162,10 @@ pub struct AppState {
     /// Socket dispatch owns read guards; group lifecycle commands own writers.
     /// Helpers called inside either boundary must not acquire it recursively.
     pub membership_gate: Arc<RwLock<()>>,
+    /// Serializes every change of a channel's parent from its loop check to
+    /// its write, so two opposing moves cannot each pass against the tree the
+    /// other has not written yet. Taken after membership_gate.
+    pub channel_tree_lock: Mutex<()>,
     /// Bounded channel locks serialize receive admission, board policy/version
     /// writes, publication and completed eviction. See channel_access.
     pub channel_publication_gates: [Mutex<()>; 64],
@@ -667,6 +671,7 @@ impl AppState {
             #[cfg(feature = "wabi-lore")]
             lore_service: RwLock::new(None),
             membership_gate: Default::default(),
+            channel_tree_lock: Mutex::new(()),
             channel_publication_gates: std::array::from_fn(|_| Mutex::new(())),
             call_session_locks: Default::default(),
             call_session_push: {

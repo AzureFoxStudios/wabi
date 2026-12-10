@@ -1130,6 +1130,94 @@ async fn a_stored_parent_loop_does_not_block_unrelated_reorders() {
     assert_eq!(stored.position, 2);
 }
 
+/// Whether the parent change of `id` that `client` sent was accepted: waits
+/// for its own answer, skipping broadcast copies of other clients' batches.
+async fn own_parent_change_accepted(client: &mut SocketClient, id: &str) -> bool {
+    for _ in 0..40 {
+        for (index, event) in client.events.iter().enumerate() {
+            let outcome = match event[0].as_str() {
+                Some("reorder-channels-error" | "channel-settings-error") => Some(false),
+                Some("channels-reordered") if event[1]["channels"][0]["id"] == id => Some(true),
+                Some("channel-settings-updated") if event[1]["channelId"] == id => Some(true),
+                _ => None,
+            };
+            if let Some(accepted) = outcome {
+                client.events.remove(index);
+                return accepted;
+            }
+        }
+        let result =
+            SocketClient::transport(&client.app, Method::GET, &client.path(), String::new()).await;
+        for packet in result.split('\u{1e}') {
+            if let Some(event) = packet.strip_prefix("42") {
+                client.events.push(serde_json::from_str(event).unwrap());
+            } else if packet == "2" {
+                SocketClient::transport(&client.app, Method::POST, &client.path(), "3".into())
+                    .await;
+            }
+        }
+    }
+    panic!("no answer to the parent change of {id}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_opposing_parent_changes_cannot_store_a_parent_loop() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_, owner, _) = accounts(&state).await;
+    let app = app(&state);
+    let token = jwt(&state, &claims(owner, false));
+    let mut one = SocketClient::connect(&app, &token).await;
+    let mut two = SocketClient::connect(&app, &token).await;
+    for round in 0..20 {
+        let a = state
+            .wdb
+            .create_channel(&format!("a{round}"), ChannelKind::Text, owner, false)
+            .await
+            .unwrap();
+        let b = state
+            .wdb
+            .create_channel(&format!("b{round}"), ChannelKind::Text, owner, false)
+            .await
+            .unwrap();
+        // Odd rounds race a settings change against a reorder.
+        let second = if round % 2 == 0 {
+            ("reorder-channels", json!({"channels": [{"id": b, "position": 0, "parentId": a}]}))
+        } else {
+            ("update-channel-settings", json!({"channelId": b, "settings": {"parentId": a}}))
+        };
+        tokio::join!(
+            one.emit(
+                "reorder-channels",
+                json!({"channels": [{"id": a, "position": 0, "parentId": b}]}),
+            ),
+            two.emit(second.0, second.1.clone()),
+        );
+        let accepted = [
+            own_parent_change_accepted(&mut one, &a).await,
+            own_parent_change_accepted(&mut two, &b).await,
+        ];
+        let pa = state.wdb.get_channel(&a).await.unwrap().unwrap().parent_id;
+        let pb = state.wdb.get_channel(&b).await.unwrap().unwrap().parent_id;
+        assert!(
+            !(pa.as_deref() == Some(b.as_str()) && pb.as_deref() == Some(a.as_str())),
+            "round {round} stored the loop {a} -> {b} -> {a} ({}, accepted {accepted:?})",
+            second.0
+        );
+        // The second change sees the first and is refused.
+        assert_eq!(
+            accepted.iter().filter(|accepted| **accepted).count(),
+            1,
+            "round {round} ({}): {accepted:?}",
+            second.0
+        );
+        one.barrier().await;
+        two.barrier().await;
+        one.events.clear();
+        two.events.clear();
+    }
+}
+
 #[tokio::test]
 async fn transfer_signaling_cannot_address_channel_rooms_and_attests_the_sender() {
     let dir = tempfile::tempdir().unwrap();
