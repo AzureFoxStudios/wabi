@@ -21,7 +21,7 @@ use wabidb::{domain::ChannelKind, engine::wabi_store::WabiStore};
 
 use crate::api::auth::handle_turn_credentials;
 use crate::api::media_node_catalog;
-use crate::auth_extractor::AuthUser;
+use crate::auth_extractor::{AuthUser, OptionalAuthUser};
 use crate::jobs::JobStatus;
 use crate::media::{MediaRoom, MediaRoomError, MediaRoomStatus};
 use crate::nodes::{NodeCapability, NodeStatus};
@@ -107,6 +107,12 @@ struct MediaAdmission {
 }
 
 async fn admit_media(state: &AppState, auth: &AuthUser) -> Result<MediaAdmission, MediaApiError> {
+    // Owner answer 8: helper machines and their addresses are not shown to
+    // bots. Every room reply carries the assigned helper and its endpoint,
+    // and a bot gets no relay password or LiveKit token to use them with.
+    if auth.is_bot {
+        return Err(MediaApiError::Forbidden);
+    }
     let membership = state.membership_gate.clone().read_owned().await;
     let credential = auth
         .admit_current(state)
@@ -882,7 +888,16 @@ struct ServerMediaRuntimeNotesPayload {
 
 async fn media_runtime_snapshot(
     State(state): State<Arc<AppState>>,
+    OptionalAuthUser(caller): OptionalAuthUser,
 ) -> Json<ServerMediaRuntimePayload> {
+    // The capability snapshot is public, but the LiveKit URL names a helper
+    // machine (owner answer 8): only a signed-in caller who is not a bot gets
+    // it. Guests keep it, since they need it to join a voice channel
+    // (choice 8).
+    let may_see_helper = match caller.as_ref() {
+        Some(auth) if !auth.is_bot => auth.admit_current(&state).await.is_ok(),
+        _ => false,
+    };
     let config = &state.config;
     let turn_endpoint = config.turn_endpoint().ok().flatten();
     let turn_configured = turn_endpoint.is_some();
@@ -939,7 +954,7 @@ async fn media_runtime_snapshot(
             }),
             livekit: Some(ServerMediaRuntimeLivekitPayload {
                 configured: livekit_configured,
-                url: configured_url,
+                url: configured_url.filter(|_| may_see_helper),
             }),
             sfu: Some(ServerMediaRuntimeSfuPayload {
                 provider: livekit_ready.then_some("livekit"),
