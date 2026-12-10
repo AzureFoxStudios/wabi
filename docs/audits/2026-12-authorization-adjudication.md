@@ -5,6 +5,7 @@
 | Dates | 8 to 9 December 2026 |
 | Branch | `claude/bold-pasteur-gfch5s` |
 | Code described | commit `d6d4651` (the head of the branch when this report was assembled) |
+| Updated | 10 December 2026, at commit `014efec`. The section [After the report: the round of 10 December](#after-the-report-the-round-of-10-december) describes the later commits `f198aae` to `b1ad0ef`. `014efec` writes your answers to the numbered questions into the plan; nothing from them is built. |
 | State | On a branch. Not merged. Not deployed. |
 | Who did it | AI agents. Suspected holes, fixes and repairs were checked by independent AI second readers. No human security reviewer has checked any of it. |
 | Where tests ran | A sandbox (a closed test machine), not a real server. Nobody has looked at any screen in a real browser or on a real device. |
@@ -24,30 +25,31 @@
 - A guest could publish any file to the server's public uploads through whiteboard routes (guest-reach#1).
 - The bundled TURN call relay (a server that carries call traffic when two devices cannot connect directly) will relay any account to private addresses on your own network (execution-proxy#5). This one is **not fixed**.
 
-**What was fixed, and how it is held in place.** Of the 25 insufficient entry points, 24 are fixed on the branch and 1 is partly fixed. These count entry points, not holes. Counting holes instead: the first pass (the early leads, the 60 groups and the sweeps) is listed in 65 rows. Of those, 55 are fixed on the branch, 4 are partly fixed and 6 are open. The later rounds (sorting the smaller notes, and the extra hunts) confirmed 13 more holes. Of those 13, 5 are not fully fixed. One of them, policy-bypass#2, is also a first-pass row. Each fix came with a regression test: a test meant to fail on the old code and pass on the new. For all but a few, the fix record says it did. Independent reviewers then read the fix commits. They reported 145 problems, and a second reader confirmed 129. Three were rated high by both the reviewer and the second reader (a fourth only by the reviewer). All three were found in fix commits. Two were fixes that left a way round, and one was a new fault a fix added: a lock-order hang (two parts of the server each waiting forever for the other; x-locks-and-awaits#1, repaired in `32b75fc`). 74 repair tasks followed: 68 fixed, 4 partly fixed, 2 changed nothing. A "fence" test now sends a request with no sign-in to every route in the list of 377 production API routes that is switched on in the test build (364 in the full test run). Each must refuse unless it is listed with a reason. The rest are only checked to be absent, and 1 duplicate is skipped. Another test lists every call of the named rank helpers (small functions that compare two people's rank). The last full server test run had 1410 passed and 13 failed: 12 fail only in this sandbox, and 1 timed out.
+**What was fixed, and how it is held in place.** Of the 25 insufficient entry points, 24 are fixed on the branch and 1 is partly fixed. These count entry points, not holes. Counting holes instead: the first pass (the early leads, the 60 groups and the sweeps) is listed in 65 rows. Of those, 55 are fixed on the branch, 4 are partly fixed and 6 are open. The later rounds (sorting the smaller notes, and the extra hunts) confirmed 13 more holes. Of those 13, 5 are not fully fixed. One of them, policy-bypass#2, is also a first-pass row. Each fix came with a regression test: a test meant to fail on the old code and pass on the new. For all but a few, the fix record says it did. Independent reviewers then read the fix commits. They reported 145 problems, and a second reader confirmed 129. Three were rated high by both the reviewer and the second reader (a fourth only by the reviewer). All three were found in fix commits. Two were fixes that left a way round, and one was a new fault a fix added: a lock-order hang (two parts of the server each waiting forever for the other; x-locks-and-awaits#1, repaired in `32b75fc`). 74 repair tasks followed: 68 fixed, 4 partly fixed, 2 changed nothing. A "fence" test now sends a request with no sign-in to every route in the list of 377 production API routes that is switched on in the test build (364 in the full test run). Each must refuse unless it is listed with a reason. The rest are only checked to be absent, and 1 duplicate is skipped. Another test lists every call of the named rank helpers (small functions that compare two people's rank). The last full server test run of the audit itself had 1410 passed and 13 failed: 12 fail only in this sandbox, and 1 timed out. The run after the round of 10 December had 1443 passed and 13 failed: the same 12, and 1 new test that fails by chance while connecting.
 
 **What you decided.** On 8 December you chose to change seven behaviours, such as making an admin re-enter their own password before resetting a member's. All seven are fixed on the branch. On 9 December you set the rank rule: owner, admin, moderator, member, guest, and staff powers work only on a strictly lower rank. A map made 136 entries for staff powers (things only staff can do to another person or their content; some entries describe the same power twice). 84 broke the rule, and 78 of those were changed on the branch. You also approved one switch, "Admins can act on other admins". It is built on the branch, off by default, and only you can turn it on.
 
+**What happened after the report.** On 10 December more work was done on the branch; see [After the report: the round of 10 December](#after-the-report-the-round-of-10-december). A second AI reader checked the 18 findings and 3 review problems that had none: 11 findings are real (10 still open, mostly waiting for your decisions), 3 findings and the 3 problems were already fixed, and 4 are not a problem. A message the app sends right after connecting could be dropped by the server; a second reader confirmed this, and it is fixed on the branch, together with an older and worse bug found next to it that let any signed-in client freeze sign-outs, bans and credential checks for the whole server. Twelve smaller gaps were fixed too. An AI review of the round confirmed 16 problems, including one new lock hang, and all 16 were recorded as repaired. The repository's private-details check passes again. You also answered most of the numbered questions; nothing from the answers is built yet.
+
 **What is still open.**
 
-- 45 questions only you can answer, plus one found at the end (question 46). Each has a recommended answer (a). None is answered, and nothing was built for them.
+- 45 questions only you can answer, plus one found at the end (question 46). Each has a recommended answer (a). On 10 December you answered most of them; your answers are written down in the plan (`docs/plans/2026-12-08-authorization-adjudication.md`, commit `014efec`). Questions 4, 10, 19, 24, 38, 45 and 46 still wait for you. Nothing has been built for any answer yet.
 - Six holes from the first pass are open with no fix, including the TURN relay above and phone notifications that outlive a ban or sign-out (push-messages#2). Four more are only partly fixed, and 4 more holes from the later rounds are not fully fixed (see the table at the start of "Known gaps that are not fixed").
 - Any admin can still delete a whole community channel, including channels you created. This breaks the rank rule and was not fixed. What you need to do: confirm that whole-channel delete should become owner-only, as rule 7 of your rank rule suggests. It is filed in the backlog as part of B-22, but no fix is planned yet.
-- One test timed out once in the last full run. The run record calls it a likely timing flake. A later investigation, whose record is not in the evidence files and which no second reader checked, suggested a real cause: a message a client sends right after connecting may be dropped by the Socket.IO library. This is not verified and not fixed.
+- A new test, `concurrent_opposing_parent_changes_cannot_store_a_parent_loop`, fails by chance while connecting (once in the last full run, and 1 of 9 runs alone). Its cause is not confirmed. The earlier suspected cause of a timeout, a message dropped right after connecting, was confirmed by a second AI reader and is fixed on the branch (`da03c70`).
 - Four routes still answer callers who are not signed in, waiting for you: the add-on list, one add-on's details, and file download and file details by fingerprint (a file's SHA-256 hash).
-- GitHub's automatic checks (CI) have never run on this branch.
-- The branch currently fails one of its own checks: an evidence file (`fix-results.json`) quotes private-range network addresses, so the repository's private-details check fails, and with it 2 tests in `scripts/tests`.
+- GitHub's automatic checks (CI) have never run on this branch. Checked again at `014efec`: no check runs.
 - Backlog item B-13 (a human review of the November REVIEW rows) is not met. The matrix still shows 82 HTTP and 29 Socket.IO rows marked REVIEW, because the script that builds it searches for keywords and does not read the verdicts.
 
 **What to do next.**
 
-1. Answer the questions in [Decisions waiting for the owner](#decisions-waiting-for-the-owner). One line is enough, for example "all a except 7b".
+1. Answer the questions that still wait (4, 10, 19, 24, 38, 45 and 46; see [Decisions waiting for the owner](#decisions-waiting-for-the-owner)), and check the agent's reading of your other answers in the plan.
 2. Do the checks in [Before any deploy](#before-any-deploy) on a real browser and real devices. A real two-device call and the admin password reset screen matter most.
 3. Read the switch's warning again and approve it or change it; it differs from the wording you approved. It is shown under Admin › Roles. The English text is in `frontend/src/lib/i18n/locales/en.json`, keys `rnp.peer_warning` (what you see) and `rnp.peer_warning_admin` (what other admins see). Have someone who reads Spanish and Thai check `es.json` and `th.json`.
-4. Before merging, get the automatic checks (CI) to run on the branch, and clear the private-details failure.
+4. Before merging, get the automatic checks (CI) to run on the branch.
 5. Only then decide whether to merge the branch.
 
-**How far to trust this.** It is careful, but it is AI work checked by AI. No human security reviewer has read it. The tests ran in a sandbox. The fence only tries callers with no sign-in. 18 findings from the extra hunts and 3 review problems never had a second reading; they are not verified. Most repairs were not reviewed again; they rest on their own tests. The encryption itself was not reviewed: new-room encryption stays experimental and is not independently verified or operator-blind (operator-blind would mean the server's operator cannot read the messages). Treat "fixed" as "fixed on the branch, with a test", nothing more.
+**How far to trust this.** It is careful, but it is AI work checked by AI. No human security reviewer has read it. The tests ran in a sandbox. The fence only tries callers with no sign-in. 18 findings from the extra hunts and 3 review problems had no second reading until 10 December; that reading is recorded in this report, not in the evidence files. Most repairs were not reviewed again; they rest on their own tests. The encryption itself was not reviewed: new-room encryption stays experimental and is not independently verified or operator-blind (operator-blind would mean the server's operator cannot read the messages). Treat "fixed" as "fixed on the branch, with a test", nothing more.
 
 ## Contents
 
@@ -60,7 +62,8 @@
 7. [Second opinions: the independent reviews and repairs](#second-opinions-the-independent-reviews-and-repairs)
 8. [How the fixes are held in place: the tests](#how-the-fixes-are-held-in-place-the-tests)
 9. [Decisions waiting for the owner](#decisions-waiting-for-the-owner)
-10. [What is still open, and what this audit does not show](#what-is-still-open-and-what-this-audit-does-not-show)
+10. [After the report: the round of 10 December](#after-the-report-the-round-of-10-december)
+11. [What is still open, and what this audit does not show](#what-is-still-open-and-what-this-audit-does-not-show)
 
 Appendix: [every entry point with its verdict](2026-12-authorization-adjudication-rows.md), in a separate file.
 
@@ -88,13 +91,13 @@ The work ran from 8 December 2026, 04:36 UTC, to 9 December, 21:16 UTC. It is re
 4. **Whole-server sweeps.** Fourteen more readers each hunted one kind of mistake across the whole server, not one group of handlers. Examples: what bots and guests can reach, whether the HTTP and live-connection versions of an action check the same things, and leaks in broadcast messages. They gave 100 findings. 27 were classed as vulnerabilities; 20 of those were new.
 5. **The first fixes.** 40 tasks, each one commit: 39 fixes plus the fence test described next. Each fix began with a regression test, a test that reproduces the hole. It had to fail on the old code and pass after the fix. 35 of the 39 fixes are recorded as fixed and 4 as partly fixed (the rest waits for the owner or a later task). The fixes for the early leads started straight after step 2 and ran alongside steps 3 and 4. So the sweeps read code that already had those fixes in it.
 6. **The fence test.** `core/crates/wabi-server/tests/authz_default_deny_contract.rs` sends a request with no credential to every route in `docs/audits/authz-routes.json`. Each must refuse, unless the file names it on a list with a reason. A new route that answers a caller with no credential, and is not on a list, makes the test fail. A separate check (`scripts/tests/test_authz_routes.py`) fails if the route list is out of date. Routes behind a setting that is off in tests (experimental replication, the field pilot) are only checked to be absent. (The field pilot is an experimental, switched-off-by-default map board where a group shares deliberate check-ins and positions.) Four routes that answer anonymous callers wait there for the owner (`GET /addons`, `/addons/{id}`, `/blobs/{hash}`, `/blobs/{hash}/meta`).
-7. **Independent review and repairs.** New readers looked at the fix commits without seeing the fixers' reasoning. A second reader checked the problems they reported. For 142 of 145 that check finished. Confirmed problems became repair tasks.
+7. **Independent review and repairs.** New readers looked at the fix commits without seeing the fixers' reasoning. A second reader checked the problems they reported. For 142 of 145 that check finished; the other 3 were checked on 10 December (see [After the report: the round of 10 December](#after-the-report-the-round-of-10-december)). Confirmed problems became repair tasks.
 8. **Sorting the smaller notes.** 186 hardening notes and design questions were sorted against the fixed code. A hardening note is a weakness that is not a hole on its own. The sort gave: 43 owner questions, 41 duplicates, 33 backlog items, 31 already fixed, 29 missing refusal tests, 8 escalated to real holes and 1 inaccurate. A refusal test checks that the server says no.
-9. **Extra hunts.** A separate AI reader named six areas the earlier passes had not covered. One example is the gap between a permission check and the moment the data is written. The hunts there gave 23 findings. All 5 classed as vulnerabilities were confirmed. The other 18 notes were never given a second reading.
+9. **Extra hunts.** A separate AI reader named six areas the earlier passes had not covered. One example is the gap between a permission check and the moment the data is written. The hunts there gave 23 findings. All 5 classed as vulnerabilities were confirmed. The other 18 notes had no second reading until 10 December (see [After the report: the round of 10 December](#after-the-report-the-round-of-10-december)).
 10. **The owner's rank rule, and the changes that applied it.** The owner set a ladder: owner, admin, moderator, member, guest. A staff power works only on a strictly lower rank (`docs/architecture/ROLES.md`). A read-only map made 136 entries for staff powers (some describe the same power from two angles); 84 broke the rank rule as written, either by reaching an equal or higher rank or by changing a server-wide setting. That stage ran 32 tasks: 19 rank changes, 12 for holes found later (11 tasks for the 13 confirmed holes that were still open, and 1 for a desktop finding no second reader had checked), and 1 to repair a failing test. 31 were fixed. 1 was blocked because this sandbox cannot build the desktop shell; a later task did it.
 11. **The admins-on-admins switch.** The owner approved one switch, "Admins can act on other admins". It is off by default and only the owner can change it. It was designed, planned against the code, then built in 6 tasks: 5 fixed, 1 partly fixed. `core/crates/wabi-server/tests/staff_peer_classification_contract.rs` lists every call of the named rank helpers, so a new or moved call of one of them fails the test. Hand-written role comparisons are not caught by it; other tests cover the switch's behaviour.
 12. **Missing refusal tests.** 24 tasks: 22 added tests for refusals that already worked; 1 added such tests but found one case that is not refused today (a chunk sent to someone else's resumable upload with their upload token), which is left for the owner; and 1 closed a remaining hole. A test for a refusal that already works cannot fail before a fix, because there is no fix. So the agent writing it removed the guard for a moment, saw the test fail, and put the guard back.
-13. **Owner questions.** 45 questions only the owner can answer were written down, each with a recommended answer (a). A plan for building option (a) was checked against the code. The owner has not answered them, and nothing in that plan is built.
+13. **Owner questions.** 45 questions only the owner can answer were written down, each with a recommended answer (a). A plan for building option (a) was checked against the code. The owner answered most of them on 10 December (written into the plan in `014efec`). Nothing in that plan is built yet.
 
 Verdicts for the 528 entry points:
 
@@ -110,15 +113,15 @@ Of the 25 insufficient rows, 24 are fixed on the branch and 1 is partly fixed; t
 
 ### What "confirmed" means here
 
-A finding counts only when it names the attacker, the request and what they gain. "Looks unguarded" is not enough. "Confirmed" means a second reader, separate from the one who reported it, read the code and tried to prove it wrong. That reader could not. Both readers were AI agents. A finding whose second reading never finished is marked "unverified". That means not checked, not wrong. In `findings.json`, 56 of the 259 findings have the status "confirmed" (the 23 + 20 + 8 + 5 above) and 18 "unverified". The rest were sorted as duplicates, owner questions, backlog notes, already fixed, missing tests or inaccurate. The 19 real early leads are recorded separately in `leads.json`.
+A finding counts only when it names the attacker, the request and what they gain. "Looks unguarded" is not enough. "Confirmed" means a second reader, separate from the one who reported it, read the code and tried to prove it wrong. That reader could not. Both readers were AI agents. A finding whose second reading never finished is marked "unverified". That means not checked, not wrong. In `findings.json`, 56 of the 259 findings have the status "confirmed" (the 23 + 20 + 8 + 5 above) and 18 "unverified". Those 18 had a second reading on 10 December. The file was not updated; the results are in [After the report: the round of 10 December](#after-the-report-the-round-of-10-december). The rest were sorted as duplicates, owner questions, backlog notes, already fixed, missing tests or inaccurate. The 19 real early leads are recorded separately in `leads.json`.
 
 ### How a fix was proven
 
-A fix counts as proven when its regression test failed on the old code and passes on the new code. The fix records keep the exact failure message. Across all fix, repair and test tasks, 364 items are marked fixed. For 28 of them, the record says no failure was seen first. 22 of these come from building the switch: 14 tests that pin behaviour that must not change (or add a source check, update a table or check syntax), 5 documentation changes, 1 startup log message, and 2 parts of a test that never failed on their own. 5 are repairs; one of them is a browser test that could not run here. The last is a first-pass fix whose second half was not seen failing on its own. After each stage the whole wabi-server test suite ran once. The new tests also ran three times in a row to catch tests that pass or fail by chance. Four such repeat checks were run. One found that a test added earlier in the audit (in `f5266af`) failed by chance. The cause was in the shared test connection helper, which was changed in `5b92f54`.
+A fix counts as proven when its regression test failed on the old code and passes on the new code. The fix records keep the exact failure message. Across all fix, repair and test tasks, 364 items are marked fixed. For 28 of them, the record says no failure was seen first. 22 of these come from building the switch: 14 tests that pin behaviour that must not change (or add a source check, update a table or check syntax), 5 documentation changes, 1 startup log message, and 2 parts of a test that never failed on their own. 5 are repairs; one of them is a browser test that could not run here. The last is a first-pass fix whose second half was not seen failing on its own. After each stage the whole wabi-server test suite ran once. The new tests also ran three times in a row to catch tests that pass or fail by chance. Four such repeat checks were run during the audit, and a fifth after the round of 10 December. One found that a test added earlier in the audit (in `f5266af`) failed by chance. The cause was in the shared test connection helper, which was changed in `5b92f54`.
 
 ### Reviews and repairs, in total
 
-There were four independent reviews: of the first fixes, of the rank-rule changes, of the switch and of the missing refusal tests. Together they reported 145 problems. The second reader confirmed 129, judged 13 not a problem, and never finished 3. Of the confirmed problems, 3 were high severity, 35 medium and 91 low. One example: a fix took two locks in the wrong order, which could make the server hang when a voice room was relinked. It was repaired in `32b75fc`. The problems led to 74 repair tasks: 68 fixed, 4 partly fixed and 2 that changed nothing because they needed an owner decision.
+There were four independent reviews: of the first fixes, of the rank-rule changes, of the switch and of the missing refusal tests. Together they reported 145 problems. The second reader confirmed 129, judged 13 not a problem, and did not finish 3 (a second reading on 10 December judged all 3 already fixed). Of the confirmed problems, 3 were high severity, 35 medium and 91 low. One example: a fix took two locks in the wrong order, which could make the server hang when a voice room was relinked. It was repaired in `32b75fc`. The problems led to 74 repair tasks: 68 fixed, 4 partly fixed and 2 that changed nothing because they needed an owner decision. The round of 10 December had its own review: 18 problems, 16 confirmed, 12 repair tasks (see [After the report: the round of 10 December](#after-the-report-the-round-of-10-december)).
 
 ### The evidence files
 
@@ -145,10 +148,10 @@ Next to `results/`, the folder `docs/audits/evidence/2026-12-authz/` also holds 
 
 - **Branch only.** Every fix is on the audit's working branch. "Fixed" in this report means fixed on the branch. It is not merged and not deployed.
 - **AI-run.** AI agents did the reading, the fixing and the reviewing. The second readers were AI agents too. No human security reviewer has checked any of it.
-- **Sandbox tests.** All tests ran in a sandbox, not on a real server. The last full run had 1410 passed and 13 failed. Twelve fail only in this sandbox, for known reasons: nine need a real frontend build, one needs IPv6 and two need a non-root user (`.agents/skills/wabi-run-tests/SKILL.md`). The thirteenth timed out once under load and passed four re-runs. The run record calls it a likely timing flake; a separate investigation, not recorded in the evidence files, points to a real connect-time bug (see the tests section).
+- **Sandbox tests.** All tests ran in a sandbox, not on a real server. The last full run (after the round of 10 December) had 1443 passed and 13 failed. Twelve fail only in this sandbox, for known reasons: nine need a real frontend build, one needs IPv6 and two need a non-root user (`.agents/skills/wabi-run-tests/SKILL.md`). The thirteenth, a test added on 10 December, fails by chance inside the test's connection helper; its cause is not confirmed. In the run before, a different test timed out once; the connect-time bug suggested as its cause was confirmed by a second AI reader and fixed on 10 December (see [After the report: the round of 10 December](#after-the-report-the-round-of-10-december)).
 - **No screens.** Nobody has looked at any screen in a real browser or on a real device. That includes the new admin controls and a real two-device call.
 - **The fence has a narrow reach.** It checks only the 377 production API routes, and only with no credential. It does not try a signed-in account that should be refused, and it does not cover Socket.IO events or `/ws`.
-- **Not every note is settled.** 18 notes from the extra hunts and 3 review problems never had a second reading.
+- **Not every note is settled.** 18 notes from the extra hunts and 3 review problems had no second reading until 10 December. Then 11 of the notes were found real, and 10 of those are still open (see [After the report: the round of 10 December](#after-the-report-the-round-of-10-december)).
 - **One second reader, not two.** The plan first asked for two independent checks of every finding, with a third reader to break a tie. It was changed to one second reader plus a regression test that must fail first. So each finding had one second reading at most.
 - **No final review of the whole branch.** The plan's last step, an independent review of the whole branch diff, has not been done. `docs/PROJECT_STATUS.md` now has an entry for this audit, marked as a branch candidate that is not merged or deployed.
 - **Not covered at all:** rate limiting, denial of service, dependency advisories and browser-side issues, except where one directly bypasses a permission check; the frontend, where a check that exists only in the client was treated as absent; testing on physical devices or a live server; and independent checking of the encryption. New-room encryption remains experimental. It is not independently verified and not operator-blind. This audit asked who may call what; it did not review the cryptography.
@@ -598,7 +601,7 @@ Tests for the rows above:
 After the first fixes, two more sources turned up real holes.
 
 - **Smaller notes.** Readers had written 186 notes that were not clear holes: hardening ideas and design questions. Each note was sorted against the fixed code. Eight of them turned out to be real holes and were escalated. A second reader confirmed all 8 (1 medium, 7 low).
-- **Extra hunts.** A separate AI reader named six areas the earlier passes had not covered: backups and restore, the time between a check and the write it guards, account names, live events outside the rate limit, the desktop app's native side, and the link between recovery nodes. The hunts there produced 23 findings. Five were classed as vulnerabilities, and a second reader confirmed all 5 (1 medium, 4 low). The other 18 were hardening ideas or design questions. No second reader checked those 18 as holes. Three of them were fixed alongside the rest (marked "not checked by a second reader" below). The others became owner questions or backlog items, or were set aside with a reason.
+- **Extra hunts.** A separate AI reader named six areas the earlier passes had not covered: backups and restore, the time between a check and the write it guards, account names, live events outside the rate limit, the desktop app's native side, and the link between recovery nodes. The hunts there produced 23 findings. Five were classed as vulnerabilities, and a second reader confirmed all 5 (1 medium, 4 low). The other 18 were hardening ideas or design questions. No second reader checked those 18 until 10 December (see [After the report: the round of 10 December](#after-the-report-the-round-of-10-december)). Three of them were fixed alongside the rest; they are marked below, and the second reading of 10 December found all three real and already fixed. The others became owner questions or backlog items, or were set aside with a reason.
 
 The 13 confirmed holes went into 11 fix tasks, all fixed on 9 December between 05:24 and 06:58 UTC. Those tasks also fixed three smaller items: the whiteboard-cursor backlog note and two items no second reader had checked. A twelfth task took on a desktop finding about CORS (the browser rule that decides which web addresses may call a server). No second reader had checked it as a hole. The task was blocked and was fixed later that day (see the desktop section below).
 
@@ -625,7 +628,7 @@ How to read the tables:
 | Muted member keeps posting (policy-bypass#2) | A member muted in a channel could still create forum threads and posts, edit a forum post, add emoji reactions and post a Lore announcement in that channel. | Low | `64ad66a`, `fb05935` | `a_channel_muted_member_cannot_create_threads_or_react` and `a_channel_muted_member_cannot_post_forum_threads_over_rest` (`message_delivery_contract.rs`); `a_muted_member_cannot_promote_into_the_muted_channel` (`lore_capability_enforcement_contract.rs`) | Partly fixed on the branch. These paths are closed. A mute still does not stop uploads, whiteboards, wiki pages, gallery items or votes. That waits for an owner decision. |
 | Timed-out member keeps playing (sio-game#2) | A member timed out in a channel, or who had not accepted the rules, could still create, claim, move and pass in that channel's board game. The review found that the web app's Go board-game panel showed a vague error for the new refusal. | Low | `659a456`; the client wording repaired in `673ce80` | `timed_out_member_cannot_create_claim_move_or_pass_in_the_channel_game` and `unacknowledged_rules_block_game_create_and_claim` (`realtime_security_contract.rs`); "participation refusals say why and do not suggest a new game" in `frontend/src/lib/game-sync/present.test.ts` | Fixed on the branch. Resigning your own game while timed out is still allowed. The audit judged that this needs no owner decision, because resigning only ends the player's own game. The owner has not been asked. |
 | Timed-out member's whiteboard cursor (sio-whiteboard#1) | A member timed out in a channel, or who had not accepted the rules, could keep moving a live cursor, labelled with their own name, on that channel's whiteboard for everyone viewing it. (An earlier fix had already stopped people choosing the label.) | Low (not checked by a second reader) | `eb013de` | `timed_out_member_cursor_is_not_relayed` and `unacknowledged_rules_member_cursor_is_not_relayed` (`realtime_security_contract.rs`) | Fixed on the branch |
-| Outsider slows a channel through its whiteboard (gap-socketio-outside-rate-limit#4) | Each channel has one queue that puts its writes in order. A non-member's whiteboard event joined that queue before it was refused, so any account, a guest included, could slow down sending in a channel it was not in. The fix first covered joining a board. The review found the same wait in snapshot, patch and cursor events. | Low (not checked by a second reader) | `eb013de`, repaired in `8fd4db6` | `non_member_whiteboard_join_does_not_wait_on_the_channel_gate` and `non_member_whiteboard_snapshot_patch_and_cursor_do_not_wait_on_the_channel_gate` (`realtime_security_contract.rs`) | Fixed on the branch |
+| Outsider slows a channel through its whiteboard (gap-socketio-outside-rate-limit#4) | Each channel has one queue that puts its writes in order. A non-member's whiteboard event joined that queue before it was refused, so any account, a guest included, could slow down sending in a channel it was not in. The fix first covered joining a board. The review found the same wait in snapshot, patch and cursor events. | Low (second-read on 10 December: real, already fixed) | `eb013de`, repaired in `8fd4db6` | `non_member_whiteboard_join_does_not_wait_on_the_channel_gate` and `non_member_whiteboard_snapshot_patch_and_cursor_do_not_wait_on_the_channel_gate` (`realtime_security_contract.rs`) | Fixed on the branch |
 
 ### Lore
 
@@ -662,7 +665,7 @@ A **handle** is the short @name. Several screens show it in place of the person'
 
 | Hole | What someone could do | How serious | Fix commit | Proving test | State now |
 |---|---|---|---|---|---|
-| Copying someone's handle at sign-up (gap-name-canonicalisation#1) | Sign-up accepted any handle without checking that it was unique or well formed. Anyone who could register could take the owner's handle and look like the owner on those screens. Mentions could also go to the wrong account. The review found two side effects of the first fix: a name clash used up the invitation, and a name typed with a trailing space at sign-up no longer signed in. Both were repaired. One narrow case is left: two sign-ups racing for the same name, one with an invitation and one without, can still use up the invitation. It was judged an engineering fix and has not been done. | Medium | `4ae8e4e`, repaired in `00ecb9d` | `registration_refuses_duplicate_or_malformed_handles`, `invite_survives_registration_refused_for_a_taken_handle` and `login_accepts_the_same_padded_name_registration_trimmed` (`first_boot_onboarding.rs`); `preflight_admits_no_new_name_equal_to_another_handle_but_replays_old_duplicates` (`core/crates/wabidb/src/projections/users.rs`) | Fixed on the branch for new accounts. Accounts that already share a handle stay as they are. |
+| Copying someone's handle at sign-up (gap-name-canonicalisation#1) | Sign-up accepted any handle without checking that it was unique or well formed. Anyone who could register could take the owner's handle and look like the owner on those screens. Mentions could also go to the wrong account. The review found two side effects of the first fix: a name clash used up the invitation, and a name typed with a trailing space at sign-up no longer signed in. Both were repaired. A narrow race was left: another sign-up taking the same name at the same moment could still use up the invitation. It was fixed on 10 December (`b197c77`, repaired in `6fa96ca`). A rename of an existing account at that moment still can. | Medium | `4ae8e4e`, repaired in `00ecb9d` | `registration_refuses_duplicate_or_malformed_handles`, `invite_survives_registration_refused_for_a_taken_handle` and `login_accepts_the_same_padded_name_registration_trimmed` (`first_boot_onboarding.rs`); `preflight_admits_no_new_name_equal_to_another_handle_but_replays_old_duplicates` (`core/crates/wabidb/src/projections/users.rs`) | Fixed on the branch for new accounts. Accounts that already share a handle stay as they are. |
 | Hidden characters in names (gap-name-canonicalisation#2) | Sign-up, guest join and renames accepted names with line breaks, invisible characters or great length, so a new name could pass for someone else's. A rename could also take the built-in bot's name. The review found more invisible characters the first list missed, and the bot-name gap on rename. | Low | `4ae8e4e`, repaired in `00ecb9d` and `8652a99` | `register_and_guest_apply_username_rules`, `profile_rename_refuses_newlines_and_invisible_characters`, `new_names_refuse_every_invisible_format_character` and `profile_rename_refuses_the_hermes_bot_name` (`first_boot_onboarding.rs`) | Partly fixed on the branch. Invisible characters on a fixed list are refused. Names that only look alike, such as the same letters from another alphabet, are still accepted. That waits for an owner decision. |
 
 ### The link between recovery nodes (experimental)
@@ -672,7 +675,7 @@ Recovery nodes are extra servers used by the experimental replication and standb
 | Hole | What someone could do | How serious | Fix commit | Proving test | State now |
 |---|---|---|---|---|---|
 | Strangers jam the recovery link (gap-consensus-recovery-transport#1) | Anyone who could reach a node's recovery port could open idle connections that took every slot, with no key or account. Real peer nodes were then turned away, and publishing recovery checkpoints stopped until a restart. The review found that a steady stream of idle connections could still jam the first fix. | Low | `3835e8d`, repaired in `add4812` | `actual_handler_unauthenticated_idle_sockets_do_not_starve_enrolled_peer`, `idle_handshakes_expire_at_the_handshake_deadline` and `actual_handler_full_handshake_pool_of_idle_sockets_does_not_starve_enrolled_peer` (`core/crates/wabi-consensus/src/transport/tests.rs`) | Partly fixed on the branch. The attack is harder, not closed: a fast enough flood can still push out a real peer, and publishing can still stop until a restart if a flood hits during a publication. |
-| One passing error stops the recovery link (gap-consensus-recovery-transport#2) | A short-lived error, such as the server running out of open files for a moment, shut the recovery listener down until restart. | Low (not checked by a second reader) | `3835e8d` | `transient_accept_errors_are_not_fatal` (`core/crates/wabi-consensus/src/transport/tests.rs`) | Fixed on the branch |
+| One passing error stops the recovery link (gap-consensus-recovery-transport#2) | A short-lived error, such as the server running out of open files for a moment, shut the recovery listener down until restart. | Low (second-read on 10 December: real, already fixed) | `3835e8d` | `transient_accept_errors_are_not_fatal` (`core/crates/wabi-consensus/src/transport/tests.rs`) | Fixed on the branch |
 
 ### Two earlier repairs that are not part of these rounds
 
@@ -680,7 +683,7 @@ The call-signalling fix `f5266af` and the voice reordering fix `32b75fc` came fr
 
 | Hole | What someone could do | How serious | Fix commit | Proving test | State now |
 |---|---|---|---|---|---|
-| Cancelled call keeps its connection (calls#1) | A cancel that arrived while a callee was answering could leave the two accounts linked, so call set-up data kept flowing for a call that had been cancelled. This repairs `fc67fb2`. | Low | `f5266af` | `racing_answer_and_cancel_never_leave_a_signalling_link` (`channel_access_contract.rs`); `dm_ring_accept_turns_one_ring_into_one_link` (`core/crates/wabi-server/src/socketio/call_security.rs`) | Fixed on the branch. The test sometimes times out when many tests run at once, because of a separate connection bug (see below). Not tried as a real two-device call. |
+| Cancelled call keeps its connection (calls#1) | A cancel that arrived while a callee was answering could leave the two accounts linked, so call set-up data kept flowing for a call that had been cancelled. This repairs `fc67fb2`. | Low | `f5266af` | `racing_answer_and_cancel_never_leave_a_signalling_link` (`channel_access_contract.rs`); `dm_ring_accept_turns_one_ring_into_one_link` (`core/crates/wabi-server/src/socketio/call_security.rs`) | Fixed on the branch. The test timed out once when many tests ran at once. A connection bug suggested as the cause was fixed on 10 December (`da03c70`), and the test passed in the full run after it. Not tried as a real two-device call. |
 | Voice room reordering could hang the server (x-locks-and-awaits#1 and #2) | Two locks were taken in opposite orders. An admin moving a voice room at the same moment as a password reset or ownership transfer could stop every later live event. If a voice room was set as its own parent, or two rooms as each other's parent, a ban in that room started a loop that never ended. The loop kept the server's live events from responding. This repairs `fd32a86` and `7fd5a10`. | High for the hang, medium for the loop | `32b75fc` | `admin_voice_relink_reorder_never_holds_a_credential_reader_while_waiting_for_the_membership_writer`, `admin_voice_parent_setting_never_holds_a_credential_reader_while_waiting_for_the_membership_writer` and `channel_eviction_terminates_on_cyclic_voice_parents` (`realtime_security_contract.rs`) | Fixed on the branch. Dragging channels that have breakouts has not been tried in a real browser. |
 
 ### The desktop-hosted server, and the fix that was blocked
@@ -689,7 +692,7 @@ The desktop app can host a Wabi server on your own computer. **CORS** is the bro
 
 | Hole | What someone could do | How serious | Fix commit | Proving test | State now |
 |---|---|---|---|---|---|
-| Desktop-hosted server trusts a developer address (gap-tauri-ipc-boundary#3) | Even in release builds, the server the desktop app hosts accepted browser calls from `http://localhost:5173`, the address of a developer's local web server. Any program on the same computer that could listen on that port, including another user's on a shared machine, could serve a page that reads the server's public answers. Logins are not sent along this way, so it gains little. | Low (not checked by a second reader as a hole; the fixer confirmed it in the code) | `15f5852`, repaired in `26aba18` | `release_host_cors_excludes_the_dev_origin` and `authority_receives_build_appropriate_cors_origins` (`src-tauri/src/hosting/mod.rs`) | Fixed on the branch. Checked by unit test only, not by running a release desktop build. |
+| Desktop-hosted server trusts a developer address (gap-tauri-ipc-boundary#3) | Even in release builds, the server the desktop app hosts accepted browser calls from `http://localhost:5173`, the address of a developer's local web server. Any program on the same computer that could listen on that port, including another user's on a shared machine, could serve a page that reads the server's public answers. Logins are not sent along this way, so it gains little. | Low (second-read on 10 December: real, already fixed; the fixer had confirmed it in the code) | `15f5852`, repaired in `26aba18` | `release_host_cors_excludes_the_dev_origin` and `authority_receives_build_appropriate_cors_origins` (`src-tauri/src/hosting/mod.rs`) | Fixed on the branch. Checked by unit test only, not by running a release desktop build. |
 
 This was the one fix task that was blocked for a while.
 
@@ -702,13 +705,13 @@ This was the one fix task that was blocked for a while.
 
 - After the repairs above, the whole server test suite ran once in the sandbox: 1326 passed and 12 failed. All 12 are on the list of tests that fail only in this sandbox (`.agents/skills/wabi-run-tests/SKILL.md`), for example because the sandbox has no real frontend build, no IPv6 and runs as the root user.
 - That run covered the server only. The tests for the link between recovery nodes and for the desktop app were run separately, by the fixers that changed them.
-- One test, `racing_answer_and_cancel_never_leave_a_signalling_link`, sometimes times out when many tests run at once. A repeat-run check traced one cause to the test's own connection helper, and commit `5b92f54` changed that helper. The full suite run after the last round still saw it time out once. A later check suggested a second cause in how the server's Socket.IO library starts a connection. Its record is not in the evidence files, and it is not fixed; the tests section explains it.
+- One test, `racing_answer_and_cancel_never_leave_a_signalling_link`, sometimes times out when many tests run at once. A repeat-run check traced one cause to the test's own connection helper, and commit `5b92f54` changed that helper. The full suite run after the last round still saw it time out once. A later check suggested a second cause in how the server's Socket.IO library starts a connection. A second AI reader confirmed that defect on 10 December, and it is fixed on the branch (`da03c70`). Whether it caused this timeout is not proven. The test passed in the full run after that fix.
 
 ### Confirmed holes from these rounds that are not fully fixed
 
 - **A mute does not stop every kind of posting** (policy-bypass#2). Chat, forum, reactions and Lore announcements are closed. Uploads, whiteboards, wiki pages, gallery items and votes are not. *Reason:* waiting for an owner decision (should a mute work like a timeout everywhere?).
 - **Lore writes already waiting still land after a ban** (gap-guard-to-commit-atomicity#2). *Reason:* it needs a change inside the Lore add-on so the check runs again just before the write. It was judged an engineering fix, not an owner question, and nobody has done it yet.
-- **An invitation can still be used up by a sign-up race** (gap-name-canonicalisation#1). Two sign-ups racing for the same name, one with an invitation and one without, can use up the invitation. *Reason:* judged an engineering fix; nobody has done it yet.
+- **An invitation can still be used up by a rename** (gap-name-canonicalisation#1). The sign-up race was fixed on 10 December (`b197c77`, `6fa96ca`): other sign-ups, guest joins and new bots now wait for an invited sign-up to take its name. A rename of an existing account at that exact moment can still use up the invitation. *Reason:* renames were left out of that fix.
 - **Look-alike names** (gap-name-canonicalisation#2). *Reason:* waiting for an owner decision. Catching names that only look alike needs a new Unicode library.
 - **Accounts that already share a handle** (gap-name-canonicalisation#1). *Reason:* needs a stored-data change. The stored account record has no way to change a handle, so a fix needs a planned change to how accounts are stored.
 - **Flooding the recovery link** (gap-consensus-recovery-transport#1). The attack is harder but not closed. A flood that lands during a checkpoint publication can still make it fail, and a failed publication keeps publishing off until the server restarts. Keeping it off is a deliberate safety default that was not changed. *Reason:* a full fix, such as accepting connections only from the known peer nodes, was judged engineering hardening for an experimental feature and has not been done.
@@ -799,7 +802,7 @@ Separate AI readers then reviewed these commits. They reported 40 problems again
 
 | Problem found | Repair | Commit | Test |
 |---|---|---|---|
-| A stored role that could not be read counted as "member", so the check could fail open (no second reading was recorded; it was repaired anyway). | An unreadable role now leaves the rank unknown, and the check refuses. | `c424480` | `tests/admin_role_contract.rs::staff_rank_fails_closed_when_the_stored_role_does_not_decode` |
+| A stored role that could not be read counted as "member", so the check could fail open (no second reading was recorded at the time, and it was repaired anyway; a second reading on 10 December found it real and already fixed). | An unreadable role now leaves the rank unknown, and the check refuses. | `c424480` | `tests/admin_role_contract.rs::staff_rank_fails_closed_when_the_stored_role_does_not_decode` |
 | After that repair, the owner could no longer fix such an account. | The owner may still act on an account whose role cannot be read. | `1263881` | `tests/admin_role_contract.rs::the_owner_can_repair_an_account_whose_stored_role_does_not_decode` |
 | Four older hand-written checks still let an admin act on an admin whose role could not be read. | Those four places now use the shared rank check. | `f98318a` | `tests/admin_role_contract.rs::non_owner_admin_cannot_act_on_an_admin_whose_role_does_not_decode` |
 | A voice restriction on the owner with no recorded placer could not be lifted by the owner. | The owner can always lift a voice restriction on itself. | `30cb0f5` | `tests/realtime_security_contract.rs::owner_lifts_an_unattributed_voice_restriction_on_itself_and_an_admin_does_not` |
@@ -916,7 +919,7 @@ One caution, from `docs/deployment/BACKUP_AND_RECOVERY.md`: restoring an older c
 
 #### What the independent review of the switch caught, and the repairs
 
-The review reported 27 problems. A second reader confirmed 22 and judged 3 not to be a problem. For 2, no second reading was recorded (so they are not verified), but both were repaired anyway. Several reports describe the same problem. The important ones:
+The review reported 27 problems. A second reader confirmed 22 and judged 3 not to be a problem. For 2, no second reading was recorded at the time, but both were repaired anyway; a second reading on 10 December found both already fixed. Several reports describe the same problem. The important ones:
 
 | Problem found | Repair | Commit |
 |---|---|---|
@@ -972,7 +975,7 @@ Two of these need a real check before any deploy: a real two-device call, and th
 
 #### Not decided
 
-These are still open questions: what guests may do, what bots may do in DMs and groups, what admins may see of private conversations, the Lore defaults, and the routes anyone can reach without signing in. All 46 open questions (45 from the checked list plus question 46) have a recommended answer each. You have not answered them, and nothing was built for them.
+These are still open questions: what guests may do, what bots may do in DMs and groups, what admins may see of private conversations, the Lore defaults, and the routes anyone can reach without signing in. All 46 open questions (45 from the checked list plus question 46) have a recommended answer each. You answered most of them on 10 December (see the plan); questions 4, 10, 19, 24, 38, 45 and 46 still wait. Nothing was built for them yet.
 
 #### Ideas you raised that were recorded and not built
 
@@ -983,7 +986,7 @@ These are still open questions: what guests may do, what bots may do in DMs and 
 
 ## Second opinions: the independent reviews and repairs
 
-The fix commits of each round were given to reviewers who had not seen the fixer's notes or reasoning. The reviewers read the commits, the code and the audit's plan. The evidence records the problems they reported, not a list of every commit each one read. A fixer who explains their own change tends to repeat the same blind spot, so a fresh reader is more likely to notice what the fix missed, broke or claimed without proof. A second reader then checked almost every reported problem against the code (all but three; see "The three problems that were never verified" below). Repair tasks acted on the problems that held up and on the three that were never checked.
+The fix commits of each round were given to reviewers who had not seen the fixer's notes or reasoning. The reviewers read the commits, the code and the audit's plan. The evidence records the problems they reported, not a list of every commit each one read. A fixer who explains their own change tends to repeat the same blind spot, so a fresh reader is more likely to notice what the fix missed, broke or claimed without proof. A second reader then checked almost every reported problem against the code (all but three; see "The three problems first left without a second reading" below). Repair tasks acted on the problems that held up and on the three that were never checked.
 
 All of this was done by AI agents. No human security reviewer has checked the reviews or the repairs. Every repair is fixed on the branch only: nothing here is merged or deployed. The tests ran in a sandbox where 12 tests fail for known reasons that apply only to that sandbox (listed in `.agents/skills/wabi-run-tests/SKILL.md`). Repairs to the web and terminal screens were checked with unit tests only. Nobody has looked at them in a real browser or on a real device.
 
@@ -1015,6 +1018,8 @@ There were four reviews, one after each stage of fixing. The first covered the f
 | **Total** | **145** | **129** | **13** | **3** | **74** | **68** | **4** | **2** |
 
 One of the second review's 28 repair tasks fixed an unstable test helper rather than a reviewed problem.
+
+The 3 "not verified" problems had a second reading on 10 December, which judged all 3 already fixed. The table keeps the counts recorded in `review.json`, which was not updated.
 
 These totals match the summary line of the collection script (`docs/audits/evidence/2026-12-authz/collect.py`): 145 problems, 129 confirmed, 13 not a problem, 3 unverified, 74 repair tasks done.
 
@@ -1091,9 +1096,9 @@ All 19 problems of this kind were confirmed.
 
 Game moves never reached the other players (eviction#3, x-locks-and-awaits#3). The server built the "game state" message but never actually sent it, because one missing `.await` meant the send step never ran. A fix had not caused this; it was older. But it meant the game tests could not prove what they claimed. It was repaired in `2dfe9f9`, test `group_kick_removes_the_removed_socket_from_the_group_game_room`.
 
-### The three problems that were never verified
+### The three problems first left without a second reading
 
-For these three, `results/review.json` holds no second-reader result. The evidence does not say why. All three came from early reviews of foundation commits in the middle of a build: the shared rank helper, and the core of the switch. In each case the repair task checked the claim against the code itself before acting. That is not the same as an independent second reading, so they stay "not verified".
+For these three, `results/review.json` holds no second-reader result. The evidence does not say why. On 10 December a second AI reader checked all three and judged each already fixed by the commits named below; `review.json` was not updated. All three came from early reviews of foundation commits in the middle of a build: the shared rank helper, and the core of the switch. In each case the repair task checked the claim against the code itself before acting. That is not the same as an independent second reading, so they stayed "not verified" until 10 December.
 
 | Reference | What the reviewer reported | What the repair did |
 |---|---|---|
@@ -1191,7 +1196,7 @@ One case is left open. The resumable upload chunk route, `PUT /upload/resumable/
 
 ### Repeat-run checks
 
-A flaky test passes or fails by chance, usually because of timing. To catch these, the new tests were run three times in a row, and results were compared. This was done four times:
+A flaky test passes or fails by chance, usually because of timing. To catch these, the new tests were run three times in a row, and results were compared. This was done four times during the audit, and once more after the round of 10 December:
 
 | After | Test files run | Runs each | Result |
 |---|---|---|---|
@@ -1199,8 +1204,9 @@ A flaky test passes or fails by chance, usually because of timing. To catch thes
 | The rank-rule work | 18 | 3 | One older test changed result (see below). One new check allows only 1 second for a reply, noted as a risk. |
 | The switch | 2 | 3 | No test changed result. |
 | The missing-refusal tests | 21 | 3 | No test changed result. No new fixed waits. |
+| The round of 10 December | not recorded | not recorded | No test changed result, and none failed every time. Three timing risks were noted; the record does not name them. |
 
-The last check ran before that round's repairs. The tests the repairs changed or added (8 commits) were run once in the full run, not three times. The desktop shell's tests were not in any repeat-run check.
+The fourth check ran before that round's repairs. The tests the repairs changed or added (8 commits) were run once in the full run, not three times. The desktop shell's tests were not in any repeat-run check.
 
 In every run the only steady failure was a test on the sandbox-only list below.
 
@@ -1229,6 +1235,7 @@ A full run here means every test in the `wabi-server` package, with the add-ons 
 | The rank-rule work | 1326 | 12 | 12 | None. |
 | The switch | 1355 | 12 | 12 | None. |
 | The missing-refusal tests | 1410 | 13 | 12 | `racing_answer_and_cancel_never_leave_a_signalling_link` timed out once (see below). |
+| The round of 10 December, after its repairs | 1443 | 13 | 12 | `concurrent_opposing_parent_changes_cannot_store_a_parent_loop`, added in `9d6f712`, failed while connecting, inside the shared test connection helper. Alone, it failed 1 of 9 runs. Cause not confirmed. `racing_answer_and_cancel_never_leave_a_signalling_link` passed. |
 
 The passed count rose because tests were added. Nobody matched the rise to individual tests. These runs cover the `wabi-server` package only. They did not include the whole workspace, the desktop shell's own tests in `src-tauri`, the crash-injection ("power-loss") tests, or the frontend.
 
@@ -1257,7 +1264,7 @@ Nothing in the records shows these 12 running on a machine where they could pass
 
 In the last full run, one test outside the sandbox list failed: `channel_access_contract::racing_answer_and_cancel_never_leave_a_signalling_link`. It checks that a call answered and cancelled at the same moment leaves no open signalling link (the link two callers use to set up a call). This time it waited 3 seconds for a reply from the test server and gave up. That happened once, while the whole suite was running and the machine was busy. It then passed in four separate re-runs: three times alone, and once with its whole file. This is a different symptom from the earlier connection-helper problem fixed in 5b92f54. The run record (`round6-tests.json`) calls it very likely a timing flake under load, but not proven.
 
-A possible cause was found later, but it is not verified. In the source of the Socket.IO library the server uses (socketioxide 0.16.3), the server sends the client its "you are connected" message before it runs the server's own connect step, where the event handlers are set up. So a message the client sends straight away, such as "join", could be missed, and the test would then wait for a reply that never comes. The library's order can be read in its source. A separate investigation also reported measurements (a test that failed every time with an added pause, and a failure rate on a busy machine), but no record of that investigation is in the evidence files, no second reader checked it, and nothing was committed. If it is confirmed, the web app could be affected too, because it sends "join" right after connecting and does not retry. It needs a recorded investigation and, if confirmed, a reviewed fix and a regression test.
+A possible cause was found later. In the source of the Socket.IO library the server uses (socketioxide 0.16.3), the server sends the client its "you are connected" message before it runs the server's own connect step, where the event handlers were set up. So a message the client sends straight away, such as "join", could be missed, and the test would then wait for a reply that never comes. On 10 December a second AI reader confirmed this defect in the code, and it was fixed on the branch: every handler is now set up before the "connected" message, and an early message is held until the connect step has finished (`da03c70`; see [After the report: the round of 10 December](#after-the-report-the-round-of-10-december)). Whether this defect caused this one timeout is not proven; the measurements of the separate investigation are still not in the evidence files. In the full run after the fix, this test passed.
 
 ### The frontend checks
 
@@ -1287,11 +1294,11 @@ When the switch's screens were first built, the whole frontend unit suite was al
 
 ### Has GitHub's own test system run on this branch?
 
-GitHub's API shows no check runs for the branch head when this report was first written (d6d4651), and its combined status was "pending" with zero status reports. The same holds for the commit that added this report (f163ff6): zero check runs. There is no pull request for this branch, and the repository's test setup runs on pushes to `main` and on pull requests, so the branch has not been tested there.
+GitHub's API shows no check runs for the branch head when this report was first written (d6d4651), and its combined status was "pending" with zero status reports. The same holds for the commit that added this report (f163ff6): zero check runs. There is no pull request for this branch, and the repository's test setup runs on pushes to `main` and on pull requests, so the branch has not been tested there. Checked again on 10 December at `014efec`: zero check runs, combined status "pending" with zero reports, and still no pull request.
 
 ## Decisions waiting for the owner
 
-These are choices about how your community should work, and the audit could not make them for you. Each one has a recommended answer, marked (a). None has been answered yet, and nothing has been built for any of them.
+These are choices about how your community should work, and the audit could not make them for you. Each one has a recommended answer, marked (a). On 10 December you answered most of them. Your answers, and the agent's reading of each, are written down in the plan (`docs/plans/2026-12-08-authorization-adjudication.md`, commit `014efec`). Questions 4, 10, 19, 24, 38, 45 and 46 still wait for you. Nothing has been built for any answer yet. The questions below are kept as they were asked.
 
 To answer, reply with one line, for example: "all a except 7b, 23c". That example means (b) for question 7, (c) for question 23 and (a) for every other question.
 
@@ -1662,13 +1669,121 @@ Five tasks cannot be built without another one first:
 
 Many tasks change the same files. The plan lists 33 places where tasks overlap, and gives a build order for each one.
 
+## After the report: the round of 10 December
+
+This report was assembled at `d6d4651`, and its figures were corrected up to `1f4c802`. After that, more work was done on the same branch on 10 December, in the commits from `f198aae` to `b1ad0ef`. Then `014efec` wrote down your answers to the numbered questions in the plan (`docs/plans/2026-12-08-authorization-adjudication.md`). Nothing from those answers is built yet.
+
+The same limits apply as everywhere else in this report. Everything is on the branch: not merged and not deployed. AI agents did the work and AI agents checked it. A second reading by an AI agent is not a human review, and no human security reviewer has read any of it. The tests ran in the sandbox. Nobody has looked at any changed screen in a real browser or on a real device.
+
+Where the figures come from: the agents that did this round wrote a record of it. That record is **not** in the evidence files, and the evidence files were not updated by this round. For example, `findings.json` still marks 18 findings "unverified". Every commit and test name below was checked against the branch. Counts and verdicts come from the agents' record.
+
+### Before the round: the private-details check passes again
+
+The repository has a check that refuses private details, such as private network addresses, in committed files (`scripts/security/private_details_check.py`). It used to fail on `fix-results.json`. Commit `f198aae` cleaned the evidence files: it removed session paths and tool names, and replaced or allowlisted the example addresses (three kept example addresses are now allowlisted for `fix-results.json`). The check passes again, and so does `python3 -m unittest discover -s scripts/tests` (72 tests, OK, run at `014efec`).
+
+### Second readings of the items nobody had checked
+
+A second reading means a separate AI agent reads the claim against the code and tries to prove it wrong. The report left 18 findings from the extra hunts and 3 review problems without one. On 10 December all 21 had a second reading:
+
+| Verdict | How many | Which |
+|---|---|---|
+| Real, and still open | 11 findings | 2 medium, 6 low, 3 informational (listed below) |
+| Real, but already fixed on the branch | 3 findings and all 3 review problems | gap-consensus-recovery-transport#2 (`3835e8d`); gap-socketio-outside-rate-limit#4 (`eb013de`, `8fd4db6`); gap-tauri-ipc-boundary#3 (`15f5852`, `26aba18`); helper#1 (`c424480`, with the owner lock-out repaired in `1263881`); peer-core#1 (`943a3b7`, `6adacc0`); peer-core#2 (`943a3b7`) |
+| Not a problem | 4 findings | gap-archive-export-restore-content#1 and #3, gap-consensus-recovery-transport#3, gap-socketio-outside-rate-limit#3 |
+
+The 11 that are real and still open, and what holds each one back:
+
+| Finding | In plain words | Severity | What holds it back |
+|---|---|---|---|
+| gap-guard-to-commit-atomicity#1 | Importing a Lore project from Git keeps the server's admission lock for all of its slow work (each step may take up to 2 minutes), so it can stall other requests. | medium | A large redesign of the Lore import. Not built. |
+| gap-socketio-outside-rate-limit#1 | Live-connection traffic reaches the server before the per-address rate limit, so costly events can be repeated very fast. | medium | Rate limits were outside this audit, and nobody has chosen the limits. Your decision. |
+| gap-socketio-outside-rate-limit#2 | Live-connection sessions that have not signed in yet are not limited in number, and the library closes an idle one only after its default 45 seconds. | low | Same as above. |
+| gap-guard-to-commit-atomicity#4 | A bot post did not wait for a bot disable or key change happening at the same moment. | low | Fixed in this round; see the table below. |
+| gap-name-canonicalisation#3 | Outgoing message webhooks name the author only by display name, with no account id or bot flag. | low | Adding ids would send internal account ids to outside web addresses. Your decision. |
+| gap-name-canonicalisation#4 | Author names come from the sign-in token, which can be up to 15 minutes old, so a name just changed can be saved under the old name. | low | The fix touches every request and every live event. It was judged too wide to build now. |
+| gap-archive-export-restore-content#2 | Restoring an older backup brings back old sign-ins and lifted bans, because the sign-in key is restored too. | low | Owner question 42. You answered it on 10 December (everyone is signed out after an older backup is restored). Not built. |
+| gap-tauri-ipc-boundary#1 | The desktop app's private-access tunnel accepts any program on the same computer. | low | Owner question 45, still waiting for you. |
+| gap-archive-export-restore-content#4 | Experimental replication sends the sign-in key and other secret files to the copy server. | informational | Owner question 43. You answered it on 10 December (the copy server does not receive the sign-in key). Not built. |
+| gap-tauri-ipc-boundary#2 | Some native desktop commands, such as saving a call recording, do not check that the request comes from the app's own main page. | informational | Part of owner question 45, still waiting. |
+| gap-tauri-ipc-boundary#4 | Inside the main desktop window, the separate sign-in stores for each server are not a security boundary; the page's content rules are the only control. | informational | Part of owner question 45, still waiting. |
+
+gap-guard-to-commit-atomicity#4 counts as "real, still open" in the second reading, because the reading happened before the fix. It is the only one of the 11 that this round fixed.
+
+### The dropped first message after connecting
+
+**What the problem was.** When the app connects to the server's live connection, the server tells the app "connected" (a message called `40`). The Socket.IO library the server uses (socketioxide 0.16.3) sends that message **before** it runs the server's own connect step. Before this round, the server set up all of its message handlers inside that connect step. So if the app's first request, "join", arrived in that short moment, there was no handler for it and the server dropped it without a word. The app then sat connected with no channel list and no user list until a reload.
+
+**What the second reading and the design work concluded.** A second reader confirmed the defect in the code at the branch head. Production uses a multi-threaded runtime (`#[tokio::main]` in `core/crates/wabi-server/src/main.rs`), so the bad timing can happen there. It is probably rare. There is no recorded measurement of how often it happens. The agents could not tell whether a newer version of the library changes this order. The decision was to fix it on the server, with no change needed in the app.
+
+**A worse, older bug found on the way.** While checking the connect path, the agents found that any signed-in client could send a deliberately broken connect that left a lock held for ever. That lock guards sign-out, bans and every credential check, so all of those would freeze for the whole server. This bug is older than the audit (it dates from November). It was fixed first.
+
+**What was built.**
+
+- `eec5e20`: a connect that fails after sign-in is checked no longer keeps that lock. A ban or sign-out that lands in that moment still reaches the new connection, through a re-check after it is added. Repaired in `649d22f`, because removing the re-check left the first tests passing; the new test drives a real connect.
+- `da03c70`: every message handler is set up before the server sends "connected". A request that arrives early is held until the connect step has finished, then answered, not dropped.
+- `b1ad0ef`: the review found that a connect that fails after sign-in still left a half-made connection behind, which kept a guest counted as online. Such a connection is now removed after 5 seconds.
+
+Tests that hold it (all in `core/crates/wabi-server/src/socketio/shared.rs`): `failed_connect_after_authorisation_does_not_hold_the_revocations_lock`, `recheck_disconnects_an_admitted_socket_whose_token_was_revoked_before_insertion`, `connect_handler_rechecks_a_socket_revoked_between_authorisation_and_insertion`, `join_sent_right_after_connected_is_handled_while_the_connect_step_is_stalled`, `connect_gate_holds_bodies_until_open_and_drops_them_when_closed`, `every_socket_event_body_waits_for_the_connect_gate` and `failed_connect_after_authorisation_does_not_leave_an_orphan_socket`.
+
+**What is still not known.** Whether this defect caused the one timeout of `racing_answer_and_cancel_never_leave_a_signalling_link` in the earlier full run is not proven. That test passed in the full run after this round. A different test failed once in that run, inside the same test connection helper (see the test results below). Nobody has tried the new connect path with the real web app in a real browser.
+
+### What was fixed in this round
+
+The round sorted 127 open items from this report by what they need: 24 could be built now, 36 need your decision, 22 were judged not worth doing, 17 need a large redesign, 15 need a real device or a deployment, 8 need a change to stored data, and 5 were already fixed. 14 tasks were built: the 2 connect fixes above and 12 others. Each fix commit records a new or changed test that failed on the old code.
+
+| What changed | Commits | Test that holds it | Left open |
+|---|---|---|---|
+| A post by a bot now re-checks the bot's key after its waits, and holds it until the message is saved. So once a bot disable or key change has finished, the old key can post nothing (gap-guard-to-commit-atomicity#4). | `f40b859`; repaired in `620da24` and `57a0b94` | `a_bot_post_admitted_before_disable_does_not_land_after_disable_returns` (`project_wiki_bot_contract.rs`); `bot_post_does_not_deadlock_when_rotation_queues_while_it_holds_its_credential` and `a_retention_holder_reading_the_bot_registry_does_not_deadlock_with_a_bot_post_and_a_rotation` (`dm_encryption_contract.rs`) | Nothing recorded. |
+| Saving your screen layout can no longer set a profile banner or overlay address that the profile picture rules refuse (user#1). Addresses already saved that way are no longer sent to others, and are dropped on the next save. | `9c7bdc0`; repaired in `af0eaec` | `layout_save_cannot_set_profile_media_urls` and `planted_profile_media_urls_are_dropped_on_read_and_next_save` (`profile_appearance_contract.rs`) | Until the person saves again, their own profile-media settings page still shows a stored bad address to them. |
+| A sign-up with an invitation no longer spends the invitation on a name that another sign-up, a guest join or a new bot takes at the same moment (part of gap-name-canonicalisation#1). | `b197c77`; repaired in `6fa96ca` | `an_invitation_is_not_spent_on_a_name_taken_while_it_waited` and `guest_joins_and_bot_creation_wait_for_an_invited_registration_to_claim_its_name` (unit tests in `core/crates/wabi-server/src/api/auth.rs`) | Renaming an existing account does not wait, so a rename at that exact moment can still spend the invitation. Accounts that already share a handle stay as they are. |
+| A signed Lore download link now works only for the file revision it was signed for, or only for the latest version when signed without one (the revision part of L15). Links signed before this change stop working; they lasted at most an hour. | `8ed7a81` | `signed_download_url_binds_the_signed_revision` (`lore_credential_contract.rs`) | A link signed before "sign out everywhere" still works until it expires (at most one hour). |
+| When someone stops a recording or changes what it covers, everyone who was told it started is told it stopped, so no old recording badge stays up. | `08679f4`; repaired in `c853892` | `recording_stop_and_scope_change_reach_the_audience_that_saw_it_start` and `recording_reannouncement_keeps_the_audience_told_earlier` (`realtime_security_contract.rs`) | The server still accepts a "direct call" recording scope when there is no direct call. Not tried in a real call. |
+| A channel move or settings change that would put a channel inside itself, or inside one of its own sub-channels, is refused before anything is saved. | `b3d892f`; repaired in `158e929` and `9d6f712` | `channel_parent_cycles_are_refused_before_any_write`, `a_stored_parent_loop_does_not_block_unrelated_reorders` and `concurrent_opposing_parent_changes_cannot_store_a_parent_loop` (`realtime_security_contract.rs`) | A loop saved by the older code stays saved. The last of these tests failed once in the full run (see below). Dragging channels was not tried in a real browser. |
+| The media job file (`job_queue.json`), which holds call access tokens, is written readable only by the server's own account (node-secrets#6). | `1722def`; repaired in `231310b` | `persisted_job_queue_is_private` and `existing_world_readable_job_queue_is_tightened` (unit tests in `core/crates/wabi-server/src/jobs/mod.rs`) | The sandbox runs with ordinary file permissions; the run with stricter permissions, where the repaired test matters most, was not done. Other data files listed in `core/crates/wabi-server/src/instance_sidecars.rs` were noted, not checked. |
+| A booster file lookup for an upload in a channel you cannot open is refused exactly like an unknown upload, so it no longer tells you the file exists (boosters#1). | `103f170` | `booster_file_lookup_refuses_inaccessible_and_unknown_uploads_alike` (`volunteer_boosters_contract.rs`) | Nothing recorded. |
+| A guest's upload, a guest's branding upload, and a branding upload by a member or a bot are refused as "forbidden" (403) before the file is read, instead of "server error" (500). The refusal text no longer mentions branding. | `5b65d09`; repaired in `6220b22` | `branding_upload_refuses_a_non_admin_before_reading_the_body` and `member_refusal_on_simple_upload_does_not_name_branding` (`emoji_upload_contract.rs`); `guest_resumable_init_is_forbidden` and `branding_upload_is_admin_only` (`resumable_upload_contract.rs`) | Five member screens still post to this admin-only upload and fail for members. Your decision; see the uploads row under "Known gaps that are not fixed". |
+| The member menu no longer offers to make a bot a Moderator or Admin, which the server always refuses. Bots keep the Lore roles. | `4acda1e`; repaired in `f6a4374` | "the owner is offered no moderator or admin role for a bot" and "a developer bot can have that role removed or be reset to member" (`frontend/src/lib/components/userListHelpers.rank.test.ts`) | Not seen in a real browser. |
+| Starting a DM is no longer abandoned because of an error about a different DM, and it no longer opens the wrong DM when two are started at once. | `64a1221`; repaired in `a5940ee` | "a failed delete of another DM does not abandon the pending create" and "a dm-created for a DM whose id only contains the target as a substring is ignored" (`frontend/src/lib/dmEntry.test.ts`) | Not seen in a real browser. |
+| When the server refuses a new forum thread, reply or vote, the forum shows the server's reason (for example "You are muted in this channel") instead of "Forbidden". | `a9e0281`; repaired in `1b873b7` | "a refused new thread, reply or vote shows the server reason" (`frontend/src/lib/forumStore.delete.test.ts`); "ForumComposer shows a string refusal instead of not_confirmed" (`frontend/src/lib/forumSurfaceCss.test.ts`, which reads the screen's source code and does not draw it) | Not seen in a real browser. |
+
+### The independent review of this round
+
+As in earlier rounds, separate AI reviewers read the round's commits without the fixers' notes. They reported 18 problems. A second reader confirmed 16. The record does not list the other 2, and lists none as uncertain. Of the 16:
+
+- **1 high: a new fault a fix had added.** The first bot-post fix (`f40b859`) could hang three parts of the server waiting on each other: the bot post, a bot key change, and any request that reads the bot list while holding the lock that guards how long messages are kept. Repaired in `620da24`, which takes the locks in the other order.
+- **6 fixes that were not complete.** The old connect bug still left a half-made connection behind (repaired in `b1ad0ef`). Profile addresses saved through the old hole stayed saved (`af0eaec`). Guest joins and new bots could still spend an invitation (`6fa96ca`). Two channel moves sent at once could still save a loop (`9d6f712`). Starting a DM still matched the wrong DM in one case (`a5940ee`). And the forum's new-thread and reply screens still threw the server's reason away (`1b873b7`).
+- **6 tests that did not prove what they claimed.** Removing the connect re-check left the tests passing (`649d22f`). Two bot tests ordered their steps with fixed 200-millisecond pauses (`620da24`, `57a0b94`). The recording test never reached the code that merges a repeated announcement (`c853892`). The job-file test would pass on the old code under strict file permissions (`231310b`). The bot menu test checked a state the server never sends (`f6a4374`).
+- **1 fix that blocked a normal use.** A loop already saved by the older code made every later sidebar reorder in that section fail, with an error blaming the admin (`158e929`).
+- **2 about wording.** The report still listed the 500 upload refusals as open, and members using the gallery, albums, screenshots or maps were told "Only admins can upload branding assets". Both were repaired in `6220b22`.
+
+All 12 repair tasks were recorded as fixed. Like most repairs in earlier rounds, these repairs were not reviewed again.
+
+### Repeat runs and the full test run
+
+**Repeat run.** The new tests were run several times in a row to catch tests that pass or fail by chance. No test changed result, and none failed every time. Three places were noted as timing risks; the record does not name them.
+
+**Full run.** After the repairs, the whole `wabi-server` test suite ran once in the sandbox: **1443 passed, 13 failed, 12 skipped on purpose**. Twelve failures are the usual sandbox-only list. `racing_answer_and_cancel_never_leave_a_signalling_link`, which timed out once before, passed. One new failure is not on the sandbox list:
+
+- `realtime_security_contract::concurrent_opposing_parent_changes_cannot_store_a_parent_loop`, added in `9d6f712`. It failed while connecting, inside the shared test connection helper, before any channel move was sent. Run alone 9 more times, it failed once (at a different line) and passed 8 times. So it fails by chance. The likely cause is that the helper expects the "connected" message on its own, but it can arrive together with another message. It may also be linked to the connect path change in `b1ad0ef`. **The cause is not confirmed and nothing was changed for it.** The channel-loop check itself was never reached in the failing run.
+
+### What was dropped or left, and why
+
+- **Showing everyone's current name instead of the name in their sign-in token** (gap-name-canonicalisation#4): it would change the name on every request and every live event, call names and saved comment authors. Judged too wide for this round.
+- **A Lore link tied to the sign-in session**: it would put session ids into download links, which proxies write to their logs. Its revision part was built (`8ed7a81`).
+- **Re-checking a mute or timeout just before a chat message is saved**: the agents found that mutes and timeouts do not take the channel lock, so a re-check there would only move the gap, not close it.
+- **A test for a voice mute placed by a previous owner**: the code sees a previous owner as any other non-owner, so the test would prove nothing new.
+- **Two test tasks were merged into the upload fix** (`5b65d09`): the early admin check on branding uploads, and a branding upload by a bot.
+- **Seven more items over the round's limit of 12 tasks**, left in the backlog: tests for a wrong upload token, guest file conversion and the other staff pages behind the guest check; a Lore promote that checks a revoked upload before a name clash; recording which admin lifted a payment block (it changes a storage method; the stored record layout stays the same); a Lore test for a bot whose stored role is Moderator; a test of renaming to the reserved bot name over the live connection; tests for refused storage deletes; and making the fence test's labels match the real checks.
+
+Things the fixers noted and left: the new orphan-connection test waits about 5 seconds in real time, and no test covers the guest online count on its own (`b1ad0ef`). The frontend type check still fails only on the missing `xlsx` library, and some frontend resumable-upload tests fail in the sandbox with or without the forum change (`1b873b7`).
+
 ## What is still open, and what this audit does not show
 
 This section lists what is left. Everything in this report is on a branch. It is not merged and not deployed. "Fixed on the branch" means a commit and a test exist on that branch, nothing more.
 
 The audit was run by AI agents. Independent AI agents read the fixes a second time. No human security reviewer has checked any of it. The tests ran in a sandbox. In that sandbox 12 tests always fail for known reasons that have nothing to do with this work (see `.agents/skills/wabi-run-tests/SKILL.md`). Nobody has looked at any screen in a real browser or on a real device.
 
-Items that later commits on the branch closed are left out below. Three examples. With the "Admins can act on other admins" switch off (the default), a non-owner admin can no longer demote another admin through the "assign role" event (`6ee22b3`); with it on, that is allowed on purpose. Game moves now reach the other players (`2dfe9f9`). The desktop app no longer trusts the developer web address in release builds (`15f5852`).
+Items that later commits on the branch closed are left out below. Three examples. With the "Admins can act on other admins" switch off (the default), a non-owner admin can no longer demote another admin through the "assign role" event (`6ee22b3`); with it on, that is allowed on purpose. Game moves now reach the other players (`2dfe9f9`). The desktop app no longer trusts the developer web address in release builds (`15f5852`). Items closed on 10 December are described in [After the report: the round of 10 December](#after-the-report-the-round-of-10-december).
 
 ### Before any deploy
 
@@ -1701,10 +1816,10 @@ These are the most serious open items. Each was confirmed by a second AI reader.
 | Local-network route ignores what a helper offers (L20) | low | Open, no fix | First pass, hosting |
 | Detached Lore project history still reachable (execution-proxy#2) | medium | Partly fixed; owner question 35 | First pass, Lore |
 | Operator commands behind a same-machine proxy (L19) | medium | Partly fixed; owner question 44 | First pass, hosting |
-| Signed Lore download link after "sign out everywhere" (L15) | low | Partly fixed | First pass, Lore |
+| Signed Lore download link after "sign out everywhere" (L15) | low | Partly fixed; since 10 December the link is tied to its file revision (`8ed7a81`) | First pass, Lore |
 | A mute does not stop every kind of posting (policy-bypass#2) | low | Partly fixed; owner question 13 | First pass and later rounds |
 | Lore writes already waiting still land after a ban (gap-guard-to-commit-atomicity#2) | low | Partly fixed | Later rounds |
-| Copied handles: existing clashes and an invitation race (gap-name-canonicalisation#1) | medium | Fixed for new accounts only | Later rounds |
+| Copied handles: existing clashes, and an invitation spent by a rename at the same moment (gap-name-canonicalisation#1) | medium | Fixed for new accounts only; the sign-up race was fixed on 10 December | Later rounds |
 | Look-alike names (gap-name-canonicalisation#2) | low | Partly fixed; owner question 9 | Later rounds |
 | Flooding the recovery link (gap-consensus-recovery-transport#1) | low | Partly fixed | Later rounds |
 
@@ -1727,7 +1842,6 @@ These are gaps the agents found and left. They are grouped by area. "Recorded in
 
 | What is open | Why it is open | Recorded in |
 |---|---|---|
-| The admin role menu still offers "Make Moderator" for a bot. The server refuses it. | Left as optional. | `frontend/src/lib/components/userListHelpers.ts` |
 | No test covers a bot whose stored role is Moderator getting Lore admin rights. Only a stored Admin role is tested. | Left as optional. | `fix-results.json` |
 | The live-connection (socket) profile writer has no bot refusal. Names such as "everyone", "here" or "all" are not reserved. The bot trigger is not limited to the bot's fixed handle. | Optional hardening. | `core/crates/wabi-server/src/socketio/presence.rs` |
 | The bot-access list still shows an old "may post unprompted" exception in a DM or group as on, though it no longer does anything (`d5b8a3c`). | A display choice. | `core/crates/wabi-server/src/api/bots.rs` |
@@ -1739,7 +1853,7 @@ These are gaps the agents found and left. They are grouped by area. "Recorded in
 |---|---|---|
 | If you register without choosing a handle (the short @name), the default handle is your name in lowercase. It is checked for clashes but not for the handle format. | Noted, not changed. | `core/crates/wabi-server/src/api/auth.rs` |
 | New names are checked against a hand-written list of invisible characters, not a full Unicode check. | A full check needs a new library. | `core/crates/wabi-server/src/api/user.rs` |
-| If two people register the same name at once, one with an invite and one without, the invite can be used up although that registration fails. | Out of scope. | `core/crates/wabi-server/src/api/auth.rs` |
+| Renaming an existing account does not wait for an invited sign-up to take its name, so a rename at that exact moment can still use up the invitation. Other sign-ups, guest joins and new bots wait since 10 December (`b197c77`, `6fa96ca`). | Renames were left out of the fix. | `core/crates/wabi-server/src/api/auth.rs` |
 | A name clash answers 400 in one check and 409 in another. | Not unified. | `fix-results.json` |
 | Guest accounts are saved as "registered" in the database, so every check must find guests another way. | Changing it changes saved data. | `fix-results.json` |
 | A test helper (`mark_verified_for_tests` in `core/crates/wabi-server/src/api/steam.rs`) is built into the real server program. It cannot be reached over the web. | Left for you to decide. | `fix-results.json` |
@@ -1754,10 +1868,10 @@ These are gaps the agents found and left. They are grouped by area. "Recorded in
 
 | What is open | Why it is open | Recorded in |
 |---|---|---|
-| When a recording stops on purpose or its scope changes, only the recorder's own devices are told. Others may keep seeing a recording badge. The server also accepts a "direct call" recording scope with no direct call. | Only the disconnect and ban cases were in scope. | `core/crates/wabi-server/src/socketio/media_reactions_signaling.rs` |
+| The server accepts a "direct call" recording scope with no direct call. (Telling everyone when a recording stops or changes scope was fixed on 10 December, `08679f4` and `c853892`.) | Not part of the 10 December fix. | `core/crates/wabi-server/src/socketio/media_reactions_signaling.rs` |
 | If a room is made listen-only after someone joined, their speaking mode is checked against their old entry. | Marked optional. | `core/crates/wabi-server/src/socketio/voice_channels.rs` |
 | After a timeout is lifted, a member who joined while timed out can speak only after their app re-sends its mode. A moved member's voice admission stays tied to the old room. Members admitted under a listen-only rule are skipped by moderator moves. | Marked optional or older than the audit. | `fix-results.json` |
-| Saving a loop of voice rooms under each other is not refused. Eviction now stops safely on a loop (`32b75fc`). | Optional extra defence. | `fix-results.json` |
+| A loop of channels saved by the older code stays saved. New loops are refused since 10 December (`b3d892f`, `158e929`, `9d6f712`), and eviction stops safely on an old one (`32b75fc`). | Not part of the fix. | `core/crates/wabi-server/src/socketio/channel_ops.rs` |
 | Every refused voice move gets the same error text, so it does not say why. | Cosmetic. | `core/crates/wabi-server/src/socketio/breakout_ops.rs` |
 | When a voice room is deleted with people in it, the leave notices go to nobody. The access check on every roster update has not been measured on a large server. | A side effect, and an unmeasured cost. | `fix-results.json` |
 | Removing one member from a channel (a ban or eviction) deletes that channel's whole game for every player. | Would change behaviour, not just tighten it. | `core/crates/wabi-server/src/socketio/shared.rs` |
@@ -1773,18 +1887,16 @@ These are gaps the agents found and left. They are grouped by area. "Recorded in
 |---|---|---|
 | A send over the web API checks a channel mute before waiting for the channel lock, but not again after. A mute that lands mid-send can be missed. | A narrow timing gap, marked optional. | `core/crates/wabi-server/src/api/messages.rs` |
 | Shared notes in DMs and groups skip the automatic word filters. | A wider follow-up. | `core/crates/wabi-server/src/api/conversation_notes.rs` |
-| A muted member starting a forum thread or reply sees "Forbidden", not "You are muted in this channel". | Kept the change small. | `frontend/src/lib/forumStore.ts` |
 | In community channels, any participant can change the tags or category of someone else's forum post. Text and title are protected. | Kept on purpose as a member feature; no rule decided for tags. | `core/crates/wabi-server/src/api/forum.rs` |
 | Three live notices still go to every connected socket: channel reorder, channel deletion and channel access policy. They carry only ids and positions, but can show that a role-locked room exists. | Needs per-recipient lists. | `core/crates/wabi-server/src/socketio/channel_ops.rs`; `api/channels.rs`; `api/server_center.rs` |
 | The web app still shows guests actions the server refuses: reactions, whiteboard images and fonts. A guest who reacted before the fix cannot remove that reaction. | Needs wider UI work; no reliable guest flag. | `fix-results.json` |
 | Two old badge functions send changes without listening for a refusal. Nothing calls them today. | Unrelated edit avoided. | `frontend/src/lib/presenceStore.ts` |
-| Starting a DM gives up on any DM error, even one about a different chat being deleted. | Older behaviour. | `frontend/src/lib/socket.ts` |
 
 **Lore**
 
 | What is open | Why it is open | Recorded in |
 |---|---|---|
-| A Lore download link signed before "sign out everywhere" keeps working until it expires (at most one hour), unless the person is banned. The file revision is not covered by the signature. | Marked optional. | `core/crates/wabi-server/src/api/lore.rs` |
+| A Lore download link signed before "sign out everywhere" keeps working until it expires (at most one hour), unless the person is banned. (Since 10 December the signature covers the file revision, `8ed7a81`.) | Tying the link to the session would put session ids into links that proxies log. | | `core/crates/wabi-server/src/api/lore.rs` |
 | A member timed out in a channel can still create and revoke Lore connect tokens there. No test covers a member who has not accepted the server rules writing to Lore. | Not in the task. | `core/crates/wabi-server/src/api/lore.rs` |
 | Promoting a revoked upload to a path that already exists shows "file exists", not "not found". A plain (not encrypted) chat message can still reference a revoked upload. The optional symlink hardening was not added. | Minor follow-ups. | `core/crates/wabi-server/src/api/lore.rs` |
 | If someone is banned while their Lore promote runs, the chat announcement is skipped but the Lore commit still goes through. | Needs a change in the Lore addon. | `fix-results.json` |
@@ -1794,11 +1906,12 @@ These are gaps the agents found and left. They are grouped by area. "Recorded in
 
 | What is open | Why it is open | Recorded in |
 |---|---|---|
-| No test sends an upload piece with a wrong upload token, and none tries the branding upload as a bot. | Not in the test round's list. | `findings.json` (upload-and-root-routes#1) |
+| No test sends an upload piece with a wrong upload token. (A branding upload by a bot is tested since `5b65d09`.) | Not in the test round's list. | `findings.json` (upload-and-root-routes#1) |
 | In some places two checks guard one action, and the tests would not notice if one were removed: finishing an upload, branding upload, project assistant runs and cards for outsiders, closing a media room. | No test pins each check alone. | `round6-tests.json` |
 | The project-run check has a second timeout check that can never be reached. | Harmless. | `core/crates/wabi-server/src/api/project_runs.rs` |
 | A backup snapshot from a helper machine is written to disk before the storage layer's own check. The early handler check is the only guard; a test now pins it. Standby is experimental, not a production backup path. | Observation only. | `core/crates/wabi-server/src/api/standby.rs` |
 | File conversion by a guest has no test of its own. Only presentations do. | Not in the task. | `round6-tests.json` |
+| Until a person saves their profile again, their own profile-media settings (`GET /api/user/profile-media`) still show them a banner or overlay address planted before `9c7bdc0`. It is no longer sent to anyone else. | Left by the repair `af0eaec`. | `core/crates/wabi-server/src/api/user.rs` |
 | Five member screens post to the branding upload (`POST /api/upload`), which only admins may use, so they fail for every member who is not an admin: the gallery (`frontend/src/lib/galleryStore.ts`), adding an album item (`frontend/src/lib/components/media-albums/mediaAlbumUpload.ts`), the album announcement (`frontend/src/lib/components/MessageList.svelte`), game screenshots (`frontend/src/lib/gameScreenshotPipe.ts`) and map images (`frontend/src/lib/addons/server-map/MapWorkspace.svelte`). The refusal is older than the audit; since `5b65d09` it answers 403 instead of 500, and the refusal text no longer names branding (`member_refusal_on_simple_upload_does_not_name_branding` in `emoji_upload_contract.rs`). The fix record's note that "the branding upload is reached only from admin UI" is wrong. | Owner decision: move these screens to the attachment (resumable) upload or the profile-media upload, or give `/api/upload` a member upload kind. | `core/crates/wabi-server/src/api/upload.rs`; `fix-results.json` (client impact of `5b65d09`) |
 
 **Tests and test reliability**
@@ -1807,7 +1920,9 @@ These are gaps the agents found and left. They are grouped by area. "Recorded in
 |---|---|---|
 | Two LiveKit tests run only with the experimental `experimental-livekit-broker` feature, which CI does not switch on: `delayed_media_credentials_recheck_revocation_and_moderation` (a freshly minted token gives a timed-out member no right to speak) and `livekit_token_name_is_the_callers_username_not_the_body`. They ran by hand. The refresh test named below runs in normal builds. | Not changed. | `core/crates/wabi-server/Cargo.toml`; `.github/workflows/ci.yml` |
 | Many "nothing was sent" checks use a quick round trip and then look at what arrived. The server runs each event in its own task, so a late leak could go unnoticed. These checks cannot fail by luck, but can pass by luck. Some tests also wait a fixed 50, 150 or 1000 milliseconds. | Noted in the repeat-run checks; only some sleeps were removed. | `fix-results.json`; `round6-tests.json` |
-| `racing_answer_and_cancel_never_leave_a_signalling_link` was fixed once (`5b92f54`), then timed out once more in the last full run under load. It passed four re-runs. The test record (`round6-tests.json`) calls it a likely timing flake. A later investigation, not recorded in any evidence file and not committed, pointed to a possible real bug: the Socket.IO library tells a client it is connected before the server's connect step runs, so a "join" sent at once could be lost (see the tests section). This is not verified. If it is real, the web app, which does not retry, could be hit too. | Not fixed; it needs a recorded investigation, a reviewed fix and a regression test. | Test record: `round6-tests.json`; the investigation is not recorded in the evidence files |
+| `racing_answer_and_cancel_never_leave_a_signalling_link` was fixed once (`5b92f54`), then timed out once more in a full run under load. A connect-time bug suggested as the cause was confirmed by a second AI reader and fixed on 10 December (`da03c70`). Whether it caused the timeout is not proven. The test passed in the full run after the fix. | Watch it in later runs. | `round6-tests.json`; [After the report: the round of 10 December](#after-the-report-the-round-of-10-december) |
+| `concurrent_opposing_parent_changes_cannot_store_a_parent_loop` (added in `9d6f712`) fails by chance while connecting, inside the shared test connection helper: once in the full run of 10 December, and 1 of 9 runs alone. It may be the helper reading two messages as one, or it may be linked to the connect change in `b1ad0ef`. | Cause not confirmed; nothing changed. | [After the report: the round of 10 December](#after-the-report-the-round-of-10-december) |
+| The orphan-connection test of `b1ad0ef` waits about 5 seconds in real time, and no test covers the guest online count on its own. The job-file test of `231310b` was not run under strict file permissions. | Left by the fixers. | [After the report: the round of 10 December](#after-the-report-the-round-of-10-december) |
 | `livekit_refresh_keeps_a_timed_out_participant_unable_to_publish` failed once in 17 runs, probably because tests share one global list of media nodes. | Unrelated to the fixes. | `fix-results.json` |
 | The feedback-deletion part of `gallery_staff_reach_only_works_and_feedback_by_lower_rank` was never shown failing before its fix. | The edited test was not re-run on the old code. | `fix-results.json` |
 | Two refusals rely on existing tests that nobody ran with the check removed: an admin banning another admin, and a non-owner clearing a channel. | Argued from reading the code. | `round6-tests.json` |
@@ -1824,7 +1939,6 @@ These are gaps the agents found and left. They are grouped by area. "Recorded in
 | The titles of commits `1c2e1fe` and `3c75f27` claim more than they did. History cannot be rewritten. | A rewrite was forbidden. | Git history; `46e42e8` states the narrower claim |
 | One example in `notes.json` still shows a placeholder address (192.0.2.5) where a private address was meant. | The file is not regenerated. | `docs/audits/evidence/2026-12-authz/results/notes.json` |
 | The Spanish and Thai text for the switch was written by AI agents. No native speaker has checked it. | Needs a human translator. | `4c39c03`, `ac4e8f4`, `5c7e514`, `ab807a4` (`frontend/src/lib/i18n/locales/es.json` and `th.json`) |
-| `fix-results.json` quotes private-range example network addresses (lines 1620 and 1632). Because of them, the repository's private-details check fails, and so do 2 tests in `scripts/tests`. | The evidence file was committed as written; nobody has cleaned it. | `docs/audits/evidence/2026-12-authz/results/fix-results.json` |
 
 A few smaller notes were recorded as deliberate, not as gaps. A timed-out player can still resign a game they are seated in. A banned presenter can no longer end their own presentation. An expired payment block still stops an admin lifting it on themselves. Deleting an inactive DM through the general room route is now refused.
 
@@ -1866,51 +1980,51 @@ You do not need to answer these now. They are filed together as backlog item B-2
 | Media room placement | You also get an error for an unregistered or revoked relay node. A non-owner admin moving an already placed room gets 403, not 409. Only you can move a placed room. |
 | Timeouts in projects | A timed-out member cannot read the list of assistant runs, but can read project cards. |
 
-### Findings nobody finished checking
+### Findings first left without a second reading
 
-"Not verified" means a second reader never finished checking the finding. It may or may not be real. It is not "confirmed" and not "wrong".
+"Not verified" means a second reader had not checked the finding. It did not mean "wrong".
 
-In `findings.json`, 18 findings have the status "unverified". All 18 came from the extra hunts in areas the earlier passes had missed. Some were still acted on later, as the last column shows.
+In `findings.json`, 18 findings have the status "unverified". All 18 came from the extra hunts in areas the earlier passes had missed. On 10 December a second AI reader checked all 18 (see [After the report: the round of 10 December](#after-the-report-the-round-of-10-december)). The file was not updated. The middle column is what happened before that reading; the last column is the reading's verdict.
 
-| Finding | In plain words | What happened after |
-|---|---|---|
-| gap-archive-export-restore-content#1 | A receipt that vouches for a controlled backup move is checked only with a key stored inside the same backup. | Became owner question 42 |
-| gap-archive-export-restore-content#2 | Restoring an older backup brings back old sign-ins and lifted bans, because the sign-in key stays the same. | Became owner question 42 |
-| gap-archive-export-restore-content#3 | The desktop restore skips a community identity check when one file is missing. | Set aside to the backlog: needs someone who can already write your backups folder |
-| gap-archive-export-restore-content#4 | Experimental replication sends sign-in secrets and other secret values to replica peers in plain form. | Became owner question 43 |
-| gap-consensus-recovery-transport#2 | One connection error on the experimental recovery link can stop that link for the rest of the run. | Fixed on the branch (`3835e8d`, test `transient_accept_errors_are_not_fatal`) |
-| gap-consensus-recovery-transport#3 | One enrolled backup peer could forge an availability receipt. | Set aside: the design document assumes peers that fail but do not cheat |
-| gap-guard-to-commit-atomicity#1 | Slow work held under the server-wide admission lock can stall every other request. | Set aside as a performance refactor, not an owner question; not fixed |
-| gap-guard-to-commit-atomicity#4 | A bot's message send does not wait for a bot disable or key change happening at the same moment. | Set aside to the backlog |
-| gap-name-canonicalisation#3 | Outgoing message webhooks name the author only by display name, with no account id or bot flag. | Set aside as not an owner question; not fixed |
-| gap-name-canonicalisation#4 | Author names come from a sign-in token that can be 15 minutes old, and are saved. | Set aside to the backlog |
-| gap-socketio-outside-rate-limit#1 | Live socket events have no rate limit, so costly events can be repeated very fast. | Set aside to the engineering backlog; rate limits were out of scope |
-| gap-socketio-outside-rate-limit#2 | Unauthenticated socket sessions are not limited in number or speed. | Set aside to the engineering backlog |
-| gap-socketio-outside-rate-limit#3 | An IP block is not re-checked on an upgraded live connection. It has no effect today, because IP blocks load only at startup. | Set aside |
-| gap-socketio-outside-rate-limit#4 | Joining a whiteboard waited on the channel lock before the membership check. | Fixed on the branch (`eb013de`, test `non_member_whiteboard_join_does_not_wait_on_the_channel_gate`) |
-| gap-tauri-ipc-boundary#1 | The desktop app's private-access tunnel relays any local program, including a tricked browser tab. | Became owner question 45 |
-| gap-tauri-ipc-boundary#2 | Some native desktop commands skip the check that the request comes from the app's own main page. | Included in owner question 45 |
-| gap-tauri-ipc-boundary#3 | A server hosted by the desktop app trusted the developer web address in release builds. | Fixed on the branch (`15f5852`, `26aba18`) |
-| gap-tauri-ipc-boundary#4 | Per-server sign-in scopes are not a boundary inside the main desktop window; a strict content policy is the only control. | Included in owner question 45 |
+| Finding | In plain words | What happened before | Second reading, 10 December |
+|---|---|---|---|
+| gap-archive-export-restore-content#1 | A receipt that vouches for a controlled backup move is checked only with a key stored inside the same backup. | Became owner question 42 | Not a problem: a known limit of an operator-run workflow |
+| gap-archive-export-restore-content#2 | Restoring an older backup brings back old sign-ins and lifted bans, because the sign-in key stays the same. | Became owner question 42 | Real, low. You answered question 42 on 10 December; not built |
+| gap-archive-export-restore-content#3 | The desktop restore skips a community identity check when one file is missing. | Set aside to the backlog: needs someone who can already write your backups folder | Not a problem |
+| gap-archive-export-restore-content#4 | Experimental replication sends sign-in secrets and other secret values to replica peers in plain form. | Became owner question 43 | Real, informational. You answered question 43 on 10 December; not built |
+| gap-consensus-recovery-transport#2 | One connection error on the experimental recovery link can stop that link for the rest of the run. | Fixed on the branch (`3835e8d`, test `transient_accept_errors_are_not_fatal`) | Real, already fixed |
+| gap-consensus-recovery-transport#3 | One enrolled backup peer could forge an availability receipt. | Set aside: the design document assumes peers that fail but do not cheat | Not a problem under that design; widening it is your choice |
+| gap-guard-to-commit-atomicity#1 | Slow work held under the server-wide admission lock can stall every other request. | Set aside as a performance refactor, not an owner question; not fixed | Real, medium. Needs a large redesign of the Lore import; not fixed |
+| gap-guard-to-commit-atomicity#4 | A bot's message send does not wait for a bot disable or key change happening at the same moment. | Set aside to the backlog | Real, low. Fixed on 10 December (`f40b859`, `620da24`, `57a0b94`) |
+| gap-name-canonicalisation#3 | Outgoing message webhooks name the author only by display name, with no account id or bot flag. | Set aside as not an owner question; not fixed | Real, low. Your decision: it would send account ids to outside addresses |
+| gap-name-canonicalisation#4 | Author names come from a sign-in token that can be 15 minutes old, and are saved. | Set aside to the backlog | Real, low. Not fixed: the change was judged too wide |
+| gap-socketio-outside-rate-limit#1 | Live socket events have no rate limit, so costly events can be repeated very fast. | Set aside to the engineering backlog; rate limits were out of scope | Real, medium. Waits for a decision on limits |
+| gap-socketio-outside-rate-limit#2 | Unauthenticated socket sessions are not limited in number or speed. | Set aside to the engineering backlog | Real, low. Waits for a decision on limits |
+| gap-socketio-outside-rate-limit#3 | An IP block is not re-checked on an upgraded live connection. It has no effect today, because IP blocks load only at startup. | Set aside | Not a problem today |
+| gap-socketio-outside-rate-limit#4 | Joining a whiteboard waited on the channel lock before the membership check. | Fixed on the branch (`eb013de`, test `non_member_whiteboard_join_does_not_wait_on_the_channel_gate`) | Real, already fixed |
+| gap-tauri-ipc-boundary#1 | The desktop app's private-access tunnel relays any local program, including a tricked browser tab. | Became owner question 45 | Real, low. Question 45 still waits |
+| gap-tauri-ipc-boundary#2 | Some native desktop commands skip the check that the request comes from the app's own main page. | Included in owner question 45 | Real, informational. Question 45 still waits |
+| gap-tauri-ipc-boundary#3 | A server hosted by the desktop app trusted the developer web address in release builds. | Fixed on the branch (`15f5852`, `26aba18`) | Real, already fixed; a release build on a real device is still not checked |
+| gap-tauri-ipc-boundary#4 | Per-server sign-in scopes are not a boundary inside the main desktop window; a strict content policy is the only control. | Included in owner question 45 | Real, informational. Question 45 still waits |
 
-In `review.json`, 3 of the 145 problems reported against fix commits have no second-reader verdict. A repair was made for each anyway.
+In `review.json`, 3 of the 145 problems reported against fix commits have no second-reader verdict. A repair was made for each anyway. On 10 December a second AI reader judged all 3 already fixed.
 
 | Problem | In plain words | What happened after |
 |---|---|---|
-| helper#1 | An unreadable role record ranked as "member", so the "refuse when unsure" branch of the rank check could never trigger. | Repaired (`c424480`, test `staff_rank_fails_closed_when_the_stored_role_does_not_decode`) |
-| peer-core#1 | The test that lists every rank-helper call could be fooled by a new helper that hides a call to the peer check. | Repaired (`943a3b7`, test `the_table_checks_catch_a_peer_call_hidden_from_classification`) |
-| peer-core#2 | No test showed that turning on the switch needs the owner's own password re-check, not another admin's. The code was already right. | A test case was added (`943a3b7`, in `owner_turning_on_needs_fresh_stepup`) |
+| helper#1 | An unreadable role record ranked as "member", so the "refuse when unsure" branch of the rank check could never trigger. | Repaired (`c424480`, test `staff_rank_fails_closed_when_the_stored_role_does_not_decode`); second reading: already fixed |
+| peer-core#1 | The test that lists every rank-helper call could be fooled by a new helper that hides a call to the peer check. | Repaired (`943a3b7`, test `the_table_checks_catch_a_peer_call_hidden_from_classification`, fixed again in `6adacc0`); second reading: already fixed |
+| peer-core#2 | No test showed that turning on the switch needs the owner's own password re-check, not another admin's. The code was already right. | A test case was added (`943a3b7`, in `owner_turning_on_needs_fresh_stepup`); second reading: already fixed |
 
 ### Notes sent to the backlog
 
-`findings.json` has 33 entries with the status "backlog". These are real but small hardening notes. 32 are "hardening" and 1 is a "design question". 27 are low, 5 are informational and 1 is medium. They were sorted against the fixed code and not fixed at that time. One has since been fixed on the branch: a timed-out member can no longer send whiteboard cursors (sio-whiteboard#1, `eb013de`). Its status in the file was not updated.
+`findings.json` has 33 entries with the status "backlog". These are real but small hardening notes. 32 are "hardening" and 1 is a "design question". 27 are low, 5 are informational and 1 is medium. They were sorted against the fixed code and not fixed at that time. Some have since been fixed on the branch. A timed-out member can no longer send whiteboard cursors (sio-whiteboard#1, `eb013de`). On 10 December: saving a layout no longer stores unchecked profile addresses (user#1, `9c7bdc0`, `af0eaec`); the media job file is readable only by the server's account (node-secrets#6, `1722def`, `231310b`); and a booster file lookup no longer tells an unknown upload from one in a channel you cannot open (boosters#1, `103f170`). Revoking a session by its id is owner-only since `0c7e219`, which closes the rank part of admin-2#3; it still needs no password re-check. The statuses in the file were not updated.
 
 | Group | Count | Two examples |
 |---|---|---|
 | Sign-in, sessions and admin safeguards | 6 | Password login has no per-account attempt limit, and the admin "clear login lockout" action does nothing (unauthenticated#8, the only medium one). Logging out revokes only the access token; the 30-day refresh token keeps working (auth#2). |
 | Helper machines, home network and node secrets | 8 | The local-network discovery list includes any device that answers on the network as a media relay (node-secrets#2). A helper machine sends its pairing secret to its main server over plain HTTP to any address (node-secrets#3). |
 | Timeouts and checks inside channel features | 7 | Writes to experimental encrypted-room settings skip the channel timeout (e2ee#2). Forum votes are not limited per account (forum-incidents#2). |
-| Uploads and files | 5 | Profile-picture, branding and whiteboard uploads keep the file ending the uploader chose (uploads-files#4). Saving a layout stores profile media addresses without the checks the profile-media route makes (user#1). |
+| Uploads and files | 5 | Profile-picture, branding and whiteboard uploads keep the file ending the uploader chose (uploads-files#4). Saving a layout stored profile media addresses without the checks the profile-media route makes (user#1, fixed on 10 December). |
 | Calls, voice and media rooms | 4 | Joining a saved call ignores voice room rules such as listen-only and timeouts (calls#1). Creating a media room checks only read access, not the room type or size (media#1). |
 | Bots, names and records | 3 | A bot with no channel grant can still change server-wide things such as custom emoji and TURN credentials (bot-reach#5). Lifting a payment block records the blocked person, not the admin, as the one who did it (payments-2#1). |
 
@@ -1918,11 +2032,11 @@ In `review.json`, 3 of the 145 problems reported against fix commits have no sec
 
 - **No human security review.** AI agents found, fixed and re-read everything. No human security reviewer has checked the findings, the fixes or the tests.
 - **Not deployed and not tried for real.** Everything is on a branch. Tests ran against a local build in a sandbox, where 12 tests fail for known sandbox reasons. Nobody has tried a real call, a real browser, a real terminal or a real device.
-- **The web app was not audited as an attack surface.** A check that exists only in the web app was treated as absent. Client changes were made only to match what the server enforces. The desktop app is a partial exception: one extra hunt looked at its native boundary. Its four findings were never second-read. One was fixed; the others became owner question 45.
+- **The web app was not audited as an attack surface.** A check that exists only in the web app was treated as absent. Client changes were made only to match what the server enforces. The desktop app is a partial exception: one extra hunt looked at its native boundary. Its four findings had no second reading until 10 December. Then three were found real and wait for owner question 45, and one was found real and already fixed.
 - **Runtime plugins.** The audit found no plugin loader in the server core. Plugins an operator installs are treated as trusted operator code, not checked.
 - **Experimental replication and standby.** Their entry points were checked, and two extra hunts looked at the recovery link and at backup restore. Whether replicas really stay in step, or can safely take over, was not assessed. Replication is experimental and is not high availability (a guaranteed backup server that takes over).
 - **The encryption itself.** The audit asked who may call what. It did not review the cryptography. New-room encryption stays experimental and is not independently verified or operator-blind. Plaintext fallbacks are server-readable.
-- **Denial of service and rate limits** were out of scope, except where one gets around a permission check. A few findings touched them anyway. One weakness on the recovery link was made harder to exploit but not removed. Two socket rate-limit findings were never second-read and were set aside. Password login has no per-account attempt limit (a backlog note).
+- **Denial of service and rate limits** were out of scope, except where one gets around a permission check. A few findings touched them anyway. One weakness on the recovery link was made harder to exploit but not removed. Two socket rate-limit findings were set aside; a second reading on 10 December found both real, and they wait for a decision on limits. Password login has no per-account attempt limit (a backlog note).
 - **Dependency advisories** (known holes in third-party libraries) were not checked.
-- **The 46 owner questions are unanswered** (45 from the checked list plus question 46). A plan exists for the recommended answer to each of the first 45, but nothing in it is approved or built.
+- **Some owner questions still wait.** You answered most of the 45 on 10 December (written into the plan in `014efec`). Questions 4, 10, 19, 24, 38 and 45, and question 46, still wait. A plan exists for the recommended answer to each of the first 45, but nothing from it or from your answers is built yet.
 
