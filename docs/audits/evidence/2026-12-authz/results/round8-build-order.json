@@ -141,7 +141,6 @@
   "q32-g2-bot-sponsor-ui-assistant": "waits for the owner to choose a guardrail design"
  },
  "already_built": {
-  "q28-media-room-assign-refuses-staff-outside-private-chats": "built in round 8a (ba29587, 5978a50)",
   "q28-media-jobs-of-private-chats-hidden-from-staff": "built in round 8a (c07043d)",
   "q28-pin-private-call-routes-refuse-staff-outsiders": "built in round 8a (5fe9989)",
   "q27-owner-private-chat-file-removal-confirm-and-log-server": "built in round 8a (655da31)",

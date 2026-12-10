@@ -317,6 +317,22 @@ async fn assign_room(
                 .get_room(&room_id)
                 .await
                 .ok_or(MediaApiError::NotFound)?;
+            // A DM or group call is private: to anyone outside the chat, the
+            // owner included, its room answers like an unknown id.
+            match crate::channel_access::private_chat_hidden_from(
+                &state,
+                auth.user_id,
+                &current.channel_id,
+            )
+            .await
+            {
+                Ok(false) => {}
+                Ok(true) => return Err(MediaApiError::NotFound),
+                Err(error) => {
+                    tracing::error!("media room assign check failed: {error}");
+                    return Err(MediaApiError::RoomCheckUnavailable);
+                }
+            }
             if !allow_reassign
                 && matches!(
                     current.status,

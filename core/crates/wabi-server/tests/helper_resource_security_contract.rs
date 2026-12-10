@@ -2115,6 +2115,95 @@ async fn private_chat_media_rooms_are_closed_from_inside_the_chat_only() {
     }
 }
 
+/// Question 28: a DM or group call is private, so staff outside it, the owner
+/// included, can neither place nor move its media room. To them the room
+/// answers 404 exactly like an unknown room id.
+#[tokio::test]
+async fn private_chat_media_rooms_cannot_be_placed_or_moved_by_staff_outside_them() {
+    let (dir, state, owner, admin, rooms) = private_media_room_fixture().await;
+    let room_of = |label: &str| rooms.iter().find(|(l, _)| *l == label).unwrap().1.clone();
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let node = advertised_livekit_node(&state, &app).await;
+    let assign = |who: u64, room: String| {
+        let app = app.clone();
+        let state = state.clone();
+        let node = node.clone();
+        async move {
+            let response = app
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri(format!("/media/rooms/{room}/assign"))
+                        .header("content-type", "application/json")
+                        .header(
+                            "authorization",
+                            format!("Bearer {}", token(&state, who, "access", false)),
+                        )
+                        .body(Body::from(
+                            json!({"nodeId":node, "sfuEndpoint":"wss://media.example"})
+                                .to_string(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let status = response.status();
+            let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+            (status, String::from_utf8_lossy(&body).into_owned())
+        }
+    };
+
+    let before = media_snapshot(&state).await;
+    let seq = state.wdb.engine().projection_state().applied_commit_seq();
+    let (status, unknown) = assign(owner, "no-such-room".into()).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "unknown room: {unknown}");
+    for (who, name, label) in [
+        (admin, "a non-owner admin", "G"),
+        (owner, "the owner", "G"),
+        (owner, "the owner", "D"),
+        (owner, "the owner", "group-gone"),
+    ] {
+        let (status, body) = assign(who, room_of(label)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{name} placed {label}: {body}");
+        assert_eq!(body, unknown, "{name} on {label} differs from an unknown id");
+    }
+    assert_eq!(media_snapshot(&state).await, before, "refused assign side effects");
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), seq);
+
+    // Twins: hosting work outside private chats, and inside the owner's own
+    // group, is unchanged.
+    let (status, body) = assign(admin, room_of("voice")).await;
+    assert_eq!(status, StatusCode::OK, "admin placing the voice room: {body}");
+    for step in ["place", "repoint"] {
+        let (status, body) = assign(owner, room_of("H")).await;
+        assert_eq!(status, StatusCode::OK, "owner {step} H's room: {body}");
+    }
+
+    // Fail closed: an unreadable chat answers 503 and changes nothing.
+    let group = state
+        .media_registry
+        .get_room(&room_of("G"))
+        .await
+        .unwrap()
+        .channel_id;
+    let read_model = wabidb::engine::locks::ProjectionState::read_model_path(
+        &dir.path().join("wabidb"),
+    );
+    let changed = rusqlite::Connection::open(read_model)
+        .unwrap()
+        .execute(
+            "UPDATE channels SET record = ?1 WHERE key = ?2",
+            rusqlite::params![b"corrupt".to_vec(), group.as_bytes()],
+        )
+        .unwrap();
+    assert_eq!(changed, 1, "group G has a channels row");
+    let before = media_snapshot(&state).await;
+    let (status, body) = assign(owner, room_of("G")).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(body, "media rooms could not be checked");
+    assert_eq!(media_snapshot(&state).await, before, "failed check side effects");
+}
+
 /// Question 28: the helper jobs of a DM or group call carry that chat's id.
 /// Staff outside the chat, the owner included, neither see those jobs nor
 /// cancel or requeue them; an outsider gets the same 404 as for an unknown id.
