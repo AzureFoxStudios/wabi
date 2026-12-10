@@ -560,6 +560,21 @@ A defensive security review of wabi-server/socket.io/addons/Tauri was conducted
   an empty channel id), and plaintext messages do not check where an
   attachment came from (`socketio/messages.rs` checks this only for encrypted
   messages).
+- Direct person-to-person transfers (Question 27). The file itself goes
+  directly between the two people over a WebRTC data channel, or through a
+  TURN relay if one is set up, encrypted; it is never uploaded. The offer
+  passes through the server (`p2p-offer`, `p2p-answer`, `p2p-ice-candidate`
+  in `socketio/media_reactions_signaling.rs`): its file name, size, the
+  sender's account and name, and the connection details with network
+  addresses go only to the recipient's account room `user-<id>`, which staff
+  cannot join. The server does not store them, list them, or show them to
+  staff in the app (`realtime_security_contract.rs`
+  `direct_transfer_offers_reach_only_the_recipient_not_staff`). At the default
+  log level they are not logged; if whoever runs the machine turns on trace
+  logging (`RUST_LOG=trace`), the WebSocket library (tungstenite's
+  "Received message" trace line) writes every message, these included, to the
+  daily log file `logs/wabi-server.log.<date>`. A TURN relay, when used, sees
+  network addresses and traffic volume, not the file.
 - Whiteboard `serve_whiteboard_file` requires real auth.
 
 ### WS-7 — Tauri hardening

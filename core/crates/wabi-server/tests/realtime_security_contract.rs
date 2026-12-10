@@ -1361,6 +1361,114 @@ async fn transfer_signaling_cannot_address_channel_rooms_and_attests_the_sender(
         .any(|event| event[1]["transferId"] == "forged"));
 }
 
+/// Every regular file under `root` whose bytes contain `needle`.
+fn files_containing(root: &Path, needle: &[u8]) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(kind) = entry.file_type() else { continue };
+            if kind.is_dir() {
+                pending.push(path);
+            } else if kind.is_file() {
+                if let Ok(bytes) = std::fs::read(&path) {
+                    if bytes.windows(needle.len()).any(|window| window == needle) {
+                        found.push(path);
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
+/// A direct person-to-person transfer (question 27): the offer, answer and
+/// connection candidates pass through the server only to the recipient's
+/// account room. Staff cannot join another account's room, receive none of
+/// the signaling, and the server writes the file name nowhere in its data or
+/// uploads tree. This covers stored data only, not log output: tests install
+/// no file logger, so what a trace-level log would hold is not checked here.
+#[tokio::test]
+async fn direct_transfer_offers_reach_only_the_recipient_not_staff() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (sender_id, owner, _) = accounts(&state).await;
+    let recipient_id = state
+        .wdb
+        .create_user("recipient", None, "registered-test-hash")
+        .await
+        .unwrap();
+    let admin = staff_account(&state, "admin", "Admin", owner).await;
+    assert!(state.is_admin(admin as i64).await && !state.is_owner(admin as i64).await);
+    assert!(state.is_owner(owner as i64).await);
+    let app = app(&state);
+
+    let sender = SocketClient::connect(&app, &jwt(&state, &claims(sender_id, false))).await;
+    let mut recipient =
+        SocketClient::connect(&app, &jwt(&state, &claims(recipient_id, false))).await;
+    let mut owner_socket = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let mut admin_socket = SocketClient::connect(&app, &jwt(&state, &claims(admin, false))).await;
+    let recipient_room = format!("user-{recipient_id}");
+
+    // Staff cannot subscribe to another account's personal room.
+    for staff in [&mut owner_socket, &mut admin_socket] {
+        staff.emit("join-channel", json!(recipient_room)).await;
+        let denied = staff.event("join-error").await;
+        assert_eq!(denied["channelId"], recipient_room);
+        staff.barrier().await;
+    }
+
+    for (event, payload) in [
+        (
+            "p2p-offer",
+            json!({"transferId": "t-27", "targetId": recipient_room, "offer": {"type": "offer", "sdp": "v=0"},
+                   "fileName": "secret-plans.pdf", "fileSize": 1234}),
+        ),
+        (
+            "p2p-answer",
+            json!({"transferId": "t-27", "targetId": recipient_room, "answer": {"type": "answer"}}),
+        ),
+        (
+            "p2p-ice-candidate",
+            json!({"transferId": "t-27", "targetId": recipient_room, "candidate": {"candidate": "c"}}),
+        ),
+    ] {
+        sender.emit(event, payload).await;
+    }
+    let offer = recipient.event("p2p-offer").await;
+    assert_eq!(offer["transferId"], "t-27");
+    assert_eq!(offer["fileName"], "secret-plans.pdf");
+    assert_eq!(offer["fileSize"], 1234);
+    assert_eq!(offer["senderId"], format!("user-{sender_id}"));
+    assert_eq!(recipient.event("p2p-answer").await["transferId"], "t-27");
+    assert_eq!(recipient.event("p2p-ice-candidate").await["transferId"], "t-27");
+
+    for staff in [&mut owner_socket, &mut admin_socket] {
+        staff.barrier().await;
+        staff.barrier().await;
+        let leaked: Vec<&Value> = staff
+            .events
+            .iter()
+            .filter(|event| event[0].as_str().is_some_and(|name| name.starts_with("p2p-")))
+            .collect();
+        assert!(leaked.is_empty(), "transfer signaling reached staff: {leaked:?}");
+    }
+
+    // The scan itself finds a name that is written (control).
+    let control = tempfile::tempdir().unwrap();
+    std::fs::create_dir(control.path().join("nested")).unwrap();
+    std::fs::write(control.path().join("nested/x"), b"..secret-plans.pdf..").unwrap();
+    assert_eq!(files_containing(control.path(), b"secret-plans.pdf").len(), 1);
+
+    let uploads = Path::new(&state.config.uploads_dir).to_path_buf();
+    for root in [dir.path().to_path_buf(), uploads] {
+        let stored = files_containing(&root, b"secret-plans.pdf");
+        assert!(stored.is_empty(), "transfer file name stored on the server: {stored:?}");
+    }
+}
+
 #[tokio::test]
 async fn account_ban_callback_uses_writer_admission_without_deadlock_and_rejects_stale_actor() {
     let directory = tempfile::tempdir().unwrap();
