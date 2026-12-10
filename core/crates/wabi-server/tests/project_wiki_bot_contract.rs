@@ -1815,3 +1815,54 @@ async fn bot_channel_list_counts_private_chats_without_naming_them() {
         assert_eq!(request(&app, Method::GET, &path, credential, json!(null)).await.0, StatusCode::FORBIDDEN);
     }
 }
+
+/// Question 29 and the rank rule: DM ids are built from the two account ids,
+/// so the owner's bot settings must answer a DM that does not exist exactly
+/// like one that does. Otherwise they tell the owner who has a DM with whom.
+#[tokio::test]
+async fn bot_settings_answer_a_missing_dm_like_an_existing_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let owner = state.wdb.create_user("probe-owner", None, "test-hash").await.unwrap();
+    state.wdb.claim_owner(owner).await.unwrap();
+    *state.owner_user_id.write().await = Some(owner as i64);
+    let alice = state.wdb.create_user("probe-alice", None, "test-hash").await.unwrap();
+    let bob = state.wdb.create_user("probe-bob", None, "test-hash").await.unwrap();
+    let carol = state.wdb.create_user("probe-carol", None, "test-hash").await.unwrap();
+    let bot = state.wdb.create_user("probe-bot", None, "test-hash").await.unwrap();
+    state.bot_registry.create(bot).await.unwrap();
+    let pair = |a: u64, b: u64| {
+        let mut ids = [format!("user-{a}"), format!("user-{b}")];
+        ids.sort();
+        format!("dm-{}", ids.join("-"))
+    };
+    let existing = pair(alice, bob);
+    let members = [format!("user-{alice}"), format!("user-{bob}")];
+    state.wdb.create_dm_channel(&existing, "DM", Some(&members), alice as i64).await.unwrap();
+    assert!(state.wdb.get_channel(&existing).await.unwrap().is_some());
+    let missing = pair(alice, carol);
+    assert!(state.wdb.get_channel(&missing).await.unwrap().is_none());
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let owner_credential = jwt(&state, owner);
+    for path in ["/bot/channel-access", "/bot/project-access", "/bot/unprompted"] {
+        for allow in [true, false] {
+            if path == "/bot/unprompted" && !allow {
+                continue; // Clearing reads no channel and is allowed for any id.
+            }
+            let answer = |channel: String| {
+                let app = app.clone();
+                let credential = owner_credential.clone();
+                async move {
+                    request(&app, Method::POST, path, &credential,
+                        json!({"botUserId":bot, "channelId":channel, "allow":allow})).await
+                }
+            };
+            let real = answer(existing.clone()).await;
+            let never = answer(missing.clone()).await;
+            assert_eq!(real.0, StatusCode::BAD_REQUEST, "{path} allow={allow}: {}", real.1);
+            assert_eq!(real, never, "{path} allow={allow} tells the owner whether the DM exists");
+        }
+    }
+    assert!(!state.wdb.list_channel_members(&existing).await.unwrap().iter().any(|m| m.user_id == bot));
+    assert!(!state.bot_policy.allows_unprompted(bot, &existing).await);
+}

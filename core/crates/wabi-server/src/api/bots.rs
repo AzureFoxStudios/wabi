@@ -276,13 +276,20 @@ async fn set_bot_channel_access(
     if !state.bot_registry.is_bot(req.bot_user_id).await {
         return Err(AppError::NotFound("Bot not found".into()));
     }
-    let channel = state.wdb.get_channel(&req.channel_id).await?
-        .ok_or_else(|| AppError::NotFound(if projects_only { "Project channel not found" } else { "Channel not found" }.into()))?;
+    let conversation_refused = || AppError::BadRequest("Bots cannot be granted DMs or groups; their members decide who joins".into());
+    let channel = match state.wdb.get_channel(&req.channel_id).await? {
+        Some(channel) => channel,
+        // DM ids are deterministic: a missing one answers like an existing
+        // DM, so bot settings cannot tell the owner who has a DM with whom.
+        None if req.channel_id.starts_with("dm-") => return Err(conversation_refused()),
+        None => return Err(AppError::NotFound(if projects_only { "Project channel not found" } else { "Channel not found" }.into())),
+    };
+    // Checked before the Project kind, so both routes refuse a DM alike.
+    if crate::channel_access::is_conversation(channel.channel_kind) {
+        return Err(conversation_refused());
+    }
     if projects_only && !matches!(channel.channel_kind, wabidb::domain::ChannelKind::Planning | wabidb::domain::ChannelKind::Lore) {
         return Err(AppError::BadRequest("Bot project access requires a Planning or Project channel".into()));
-    }
-    if crate::channel_access::is_conversation(channel.channel_kind) {
-        return Err(AppError::BadRequest("Bots cannot be granted DMs or groups; their members decide who joins".into()));
     }
     let member = crate::channel_access::is_member(&state, req.bot_user_id as i64, &req.channel_id).await?;
     if req.allow && !member {
@@ -327,10 +334,16 @@ async fn handle_unprompted(
         if req.allow {
             // The members of a DM or group decide who joins and chose a
             // trigger-only bot; the owner cannot lift that for them.
-            let channel = state.wdb.get_channel(&req.channel_id).await?
-                .ok_or_else(|| AppError::NotFound("Channel not found".into()))?;
+            let refused = || AppError::BadRequest("Unprompted posts cannot be allowed in DMs or groups".into());
+            let channel = match state.wdb.get_channel(&req.channel_id).await? {
+                Some(channel) => channel,
+                // A missing DM id answers like an existing DM, so this
+                // route cannot tell the owner who has a DM with whom.
+                None if req.channel_id.starts_with("dm-") => return Err(refused()),
+                None => return Err(AppError::NotFound("Channel not found".into())),
+            };
             if crate::channel_access::is_conversation(channel.channel_kind) {
-                return Err(AppError::BadRequest("Unprompted posts cannot be allowed in DMs or groups".into()));
+                return Err(refused());
             }
         }
         if req.allow && !crate::channel_access::is_member(&state, req.bot_user_id as i64, &req.channel_id).await? {
