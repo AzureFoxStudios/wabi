@@ -509,3 +509,166 @@ async fn staff_comment_does_not_move_a_case_about_equal_or_higher_rank() {
     assert_eq!(comment(r.mod_m, about_u.clone()).await.0, StatusCode::OK);
     assert_eq!(report(&state, &app, r.owner, &about_u).await["status"], "reviewing");
 }
+
+/// The member reports `author`'s message with a note of their own.
+async fn report_with_note(state: &AppState, app: &Router, r: &Ranked, author: u64, text: &str, note: &str) -> String {
+    let message = state.wdb.send_message(&r.room, author, text, false, &[]).await.unwrap();
+    let (status, body) = request(app, Method::POST, "/server-center/reports", &jwt(state, r.member_u),
+        json!({"channelId": r.room, "messageId": message, "reason": "spam", "comment": note})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body["report"]["id"].as_str().unwrap().to_string()
+}
+
+async fn list_as(state: &AppState, app: &Router, actor: u64) -> Value {
+    let (status, body) = request(app, Method::GET, "/server-center/reports", &jwt(state, actor), json!(null)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body
+}
+
+fn find(list: &Value, id: &str) -> Value {
+    list["reports"].as_array().unwrap().iter().find(|item| item["id"] == id).cloned()
+        .unwrap_or_else(|| panic!("report {id} missing from {list}"))
+}
+
+fn assert_closed_view(view: &Value, subject: u64, reason: &str, status: &str) {
+    assert_eq!(view["aboutYou"], true, "{view}");
+    assert_eq!(view["reporterUserId"], 0, "{view}");
+    assert_eq!(view["reporterUsername"], "", "{view}");
+    assert_eq!(view["messageSnapshot"], "", "{view}");
+    assert!(view["comment"].is_null(), "{view}");
+    assert_eq!(view["staffComments"], json!([]), "{view}");
+    assert_eq!(view["actions"], json!([]), "{view}");
+    assert!(view["resolution"].is_null() && view["assignedToUserId"].is_null()
+        && view["assignedToUsername"].is_null(), "{view}");
+    assert!(view["evidenceExpiresAt"].is_null() && view["evidenceDeletedAt"].is_null(), "{view}");
+    assert_eq!(view["status"], status, "the subject still sees the real status: {view}");
+    assert_eq!(view["reason"], reason, "{view}");
+    assert_eq!(view["authorUserId"], subject, "{view}");
+}
+
+fn assert_full_view(view: &Value, r: &Ranked, snapshot: &str, staff_comment: &str) {
+    assert!(view.get("aboutYou").is_none(), "{view}");
+    assert_eq!(view["reporterUserId"], r.member_u, "{view}");
+    assert_eq!(view["reporterUsername"], format!("account-{}", r.member_u), "{view}");
+    assert_eq!(view["comment"], "from member-u", "{view}");
+    assert_eq!(view["messageSnapshot"], snapshot, "{view}");
+    assert_eq!(view["staffComments"][0]["body"], staff_comment, "{view}");
+}
+
+#[tokio::test]
+async fn a_reported_staff_member_cannot_open_the_report_about_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let r = ranked(&state).await;
+    let app = app(&state);
+    let comment = |actor: u64, id: String, text: &'static str| {
+        let (app, token) = (app.clone(), jwt(&state, actor));
+        async move {
+            let (status, body) = request(&app, Method::POST, &format!("/server-center/reports/{id}/comment"), &token, json!({"body": text})).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+        }
+    };
+
+    let about_n = report_with_note(&state, &app, &r, r.mod_n, "secret moderator words", "from member-u").await;
+    comment(r.admin_a, about_n.clone(), "member_u says this").await;
+    let rule = wabi_server::api::server_center::SafetyRule {
+        id: "rule-1".into(), enabled: true, name: "flag words".into(), pattern: "x".into(),
+        r#match: wabi_server::api::server_center::SafetyMatch::Contains, case_sensitive: false,
+        action: wabi_server::api::server_center::SafetyAction::Flag, timeout_minutes: None,
+        reason: Some("flagged words".into()),
+    };
+    wabi_server::api::server_center::record_safety_flag(&state, &r.room, "msg-x", r.mod_n as i64, "mod-n", &rule).await.unwrap();
+
+    // Moderator N sees that both cases exist and their status, nothing else.
+    let mine = list_as(&state, &app, r.mod_n).await;
+    let reports = mine["reports"].as_array().unwrap();
+    assert_eq!(reports.len(), 2, "{mine}");
+    // Admin A outranks N, so A's comment took the case into review.
+    assert_closed_view(&find(&mine, &about_n), r.mod_n, "spam", "reviewing");
+    let flag = reports.iter().find(|item| item["source"] == "safety_flag").cloned().unwrap();
+    assert_closed_view(&flag, r.mod_n, "flagged words", "open");
+    let text = mine.to_string();
+    for leaked in ["member-u", &format!("account-{}", r.member_u), "secret moderator words", "member_u says this", "Safety rule", "flag words"] {
+        assert!(!text.contains(leaked), "moderator N's list leaks {leaked:?}: {text}");
+    }
+
+    // Allowed twins: a peer moderator and an admin see the case whole.
+    for viewer in [r.mod_m, r.admin_a] {
+        let list = list_as(&state, &app, viewer).await;
+        assert_full_view(&find(&list, &about_n), &r, "secret moderator words", "member_u says this");
+        let flag_view = list["reports"].as_array().unwrap().iter().find(|item| item["source"] == "safety_flag").cloned().unwrap();
+        assert!(flag_view.get("aboutYou").is_none(), "{flag_view}");
+        assert_eq!(flag_view["reporterUsername"], "Safety rule", "{flag_view}");
+    }
+
+    // Admin B, with the owner's comment on the case about them.
+    let about_b = report_with_note(&state, &app, &r, r.admin_b, "secret admin words", "from member-u").await;
+    comment(r.owner, about_b.clone(), "owner looked").await;
+    let b_list = list_as(&state, &app, r.admin_b).await;
+    assert_closed_view(&find(&b_list, &about_b), r.admin_b, "spam", "reviewing");
+    let b_text = find(&b_list, &about_b).to_string();
+    for leaked in ["member-u", &format!("account-{}", r.member_u), "secret admin words", "owner looked"] {
+        assert!(!b_text.contains(leaked), "admin B's view leaks {leaked:?}: {b_text}");
+    }
+    let a_list = list_as(&state, &app, r.admin_a).await;
+    assert_full_view(&find(&a_list, &about_b), &r, "secret admin words", "owner looked");
+
+    // The owner is exempt: a report about the owner's own message shows whole.
+    let about_owner = report_with_note(&state, &app, &r, r.owner, "owner words", "from member-u").await;
+    comment(r.admin_a, about_owner.clone(), "admin a looked").await;
+    let o_list = list_as(&state, &app, r.owner).await;
+    assert_full_view(&find(&o_list, &about_owner), &r, "owner words", "admin a looked");
+}
+
+#[tokio::test]
+async fn a_staff_member_cannot_handle_or_comment_on_a_report_about_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let r = ranked(&state).await;
+    let app = app(&state);
+    let refusal = "A report about your own message is handled by someone else";
+    let set = |actor: u64, id: String| {
+        let (app, token) = (app.clone(), jwt(&state, actor));
+        async move {
+            request(&app, Method::PUT, &format!("/server-center/reports/{id}/status"), &token,
+                json!({"status": "dismissed", "resolution": "mine", "assignToMe": true})).await
+        }
+    };
+    let comment = |actor: u64, id: String| {
+        let (app, token) = (app.clone(), jwt(&state, actor));
+        async move { request(&app, Method::POST, &format!("/server-center/reports/{id}/comment"), &token, json!({"body": "context"})).await }
+    };
+
+    for subject in [r.mod_n, r.admin_a] {
+        let about = report_about(&state, &app, &r, subject, "staff message").await;
+        let (status, body) = set(subject, about.clone()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "the subject handled their own case: {body}");
+        assert_eq!(body["error"], refusal);
+        let case = report(&state, &app, r.owner, &about).await;
+        assert_eq!(case["status"], "open", "{case}");
+        assert!(case["resolution"].is_null() && case["assignedToUserId"].is_null(), "{case}");
+
+        let (status, body) = comment(subject, about.clone()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "the subject commented on their own case: {body}");
+        assert_eq!(body["error"], refusal);
+        let case = report(&state, &app, r.owner, &about).await;
+        assert_eq!(case["staffComments"], json!([]), "{case}");
+        assert_eq!(case["status"], "open", "{case}");
+
+        // Twins: a higher rank handles the same case.
+        let handler = if subject == r.mod_n { r.admin_a } else { r.owner };
+        let (status, body) = set(handler, about.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(report(&state, &app, r.owner, &about).await["status"], "dismissed");
+    }
+
+    // The owner is exempt on a report about the owner's own message.
+    let about_owner = report_about(&state, &app, &r, r.owner, "owner message").await;
+    let (status, body) = set(r.owner, about_owner.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(report(&state, &app, r.owner, &about_owner).await["status"], "dismissed");
+    let fresh = report_about(&state, &app, &r, r.owner, "owner message again").await;
+    let (status, body) = comment(r.owner, fresh.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(report(&state, &app, r.owner, &fresh).await["status"], "reviewing");
+}
