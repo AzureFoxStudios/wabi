@@ -303,6 +303,10 @@ async fn vote_post(
     Path((channel_id, thread_id, post_id)): Path<(String, String, String)>,
     Json(payload): Json<VotePayload>,
 ) -> Result<Json<Value>, AppError> {
+    // Owner decision (question 6, 2026-12-10): guests cannot vote on forum posts.
+    if auth.is_guest {
+        return Err(AppError::Forbidden("Guests cannot vote on forum posts".into()));
+    }
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     let operation_state = state.clone();
     admission
