@@ -1761,3 +1761,57 @@ async fn bot_cannot_rename_itself_to_widen_its_trigger() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(state.wdb.get_user(member).await.unwrap().unwrap().username, "rn-member-2");
 }
+
+/// The owner's review of a bot's channels names its ordinary channels only;
+/// the DMs and groups it was added to appear as a count, never by id or name.
+#[tokio::test]
+async fn bot_channel_list_counts_private_chats_without_naming_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let owner = state.wdb.create_user("count-owner", None, "test-hash").await.unwrap();
+    state.wdb.claim_owner(owner).await.unwrap();
+    *state.owner_user_id.write().await = Some(owner as i64);
+    let member = state.wdb.create_user("count-member", None, "test-hash").await.unwrap();
+    let bot = state.wdb.create_user("count-bot", None, "test-hash").await.unwrap();
+    let (token, _) = state.bot_registry.create(bot).await.unwrap();
+    let bot_credential = format!("Bot {token}");
+    let owner_credential = jwt(&state, owner);
+    let member_credential = jwt(&state, member);
+    let granted = state.wdb.create_channel("granted", ChannelKind::Text, owner, false).await.unwrap();
+    state.wdb.add_channel_member(&granted, owner, MemberRole::Member).await.unwrap();
+    let dm = state.wdb.create_channel("dm-count", ChannelKind::Dm, member, false).await.unwrap();
+    let group = state.wdb.create_channel("secret circle", ChannelKind::GroupDm, member, false).await.unwrap();
+    for conversation in [&dm, &group] {
+        for user in [member, bot] {
+            state.wdb.add_channel_member(conversation, user, MemberRole::Member).await.unwrap();
+        }
+    }
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    assert_eq!(
+        request(&app, Method::POST, "/bot/channel-access", &owner_credential,
+            json!({"botUserId":bot, "channelId":granted, "allow":true})).await.0,
+        StatusCode::OK,
+    );
+    assert_eq!(
+        request(&app, Method::POST, "/bot/unprompted", &owner_credential,
+            json!({"botUserId":bot, "channelId":granted, "allow":true})).await.0,
+        StatusCode::OK,
+    );
+
+    let path = format!("/bot/channel-access?botUserId={bot}");
+    let (status, listed) = request(&app, Method::GET, &path, &owner_credential, json!(null)).await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let ids: Vec<&str> = listed["channels"].as_array().unwrap().iter()
+        .map(|c| c["channelId"].as_str().unwrap()).collect();
+    assert_eq!(ids, vec![granted.as_str()], "{listed}");
+    assert_eq!(listed["channels"][0]["unprompted"], json!(true), "{listed}");
+    assert_eq!(listed["privateChatCount"], json!(2), "{listed}");
+    let serialized = listed.to_string();
+    for hidden in ["secret circle", dm.as_str(), group.as_str()] {
+        assert!(!serialized.contains(hidden), "{hidden} leaked: {serialized}");
+    }
+
+    for credential in [&member_credential, &bot_credential] {
+        assert_eq!(request(&app, Method::GET, &path, credential, json!(null)).await.0, StatusCode::FORBIDDEN);
+    }
+}

@@ -221,9 +221,12 @@ struct BotChannelListQuery {
     bot_user_id: u64,
 }
 
-/// GET /api/bot/channel-access?botUserId= — every channel a bot is a member
-/// of, so an owner can review (and revoke) a bot's reach, including channels
-/// it joined itself before bots needed a grant.
+/// GET /api/bot/channel-access?botUserId= — every ordinary channel a bot is a
+/// member of, so an owner can review (and revoke) a bot's reach, including
+/// channels it joined itself before bots needed a grant. DMs and groups the
+/// bot was added to are private chats: they are given only as
+/// `privateChatCount`, never by id or name. This does not hide them from the
+/// owner holding the bot's token, who can act as the bot.
 async fn handle_list_channel_access(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
@@ -234,10 +237,13 @@ async fn handle_list_channel_access(
         return Err(AppError::NotFound("Bot not found".into()));
     }
     let unprompted = state.bot_policy.unprompted_channels(query.bot_user_id).await;
-    let channels: Vec<serde_json::Value> = state
+    let (conversations, ordinary): (Vec<_>, Vec<_>) = state
         .wdb
         .list_channels(Some(query.bot_user_id))
         .await?
+        .into_iter()
+        .partition(|channel| crate::channel_access::is_conversation(channel.channel_kind));
+    let channels: Vec<serde_json::Value> = ordinary
         .into_iter()
         .map(|channel| json!({
             "unprompted": unprompted.contains(&channel.channel_id),
@@ -246,7 +252,11 @@ async fn handle_list_channel_access(
             "kind": channel.channel_kind,
         }))
         .collect();
-    Ok(Json(json!({ "botUserId": query.bot_user_id, "channels": channels })))
+    Ok(Json(json!({
+        "botUserId": query.bot_user_id,
+        "channels": channels,
+        "privateChatCount": conversations.len(),
+    })))
 }
 
 async fn set_bot_channel_access(

@@ -192,7 +192,12 @@ and admin status widens channel access, so a bot counted as admin would reach
 every ordinary channel. A bot also cannot join a channel itself: the owner
 grants each one with `POST /api/bot/channel-access` (or `/api/bot/project-access`
 for Projects) and can list a bot's channels with
-`GET /api/bot/channel-access?botUserId=`. DMs and groups cannot be granted.
+`GET /api/bot/channel-access?botUserId=`. That list names the bot's ordinary
+channels only; DMs and groups the bot was added to are given as a count
+(`privateChatCount`), not by id or name. DMs and groups cannot be granted.
+The owner holds the bot's token (it is returned on create and on rotate), and
+with it can act as the bot and see every chat the bot is in; the list route
+does not hide that.
 This bounds what a prompt-injected agent can reach to the channels the owner
 chose; read vs. post scopes within a granted channel are not implemented yet.
 
