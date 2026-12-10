@@ -687,7 +687,8 @@ async fn on_call_recording_set_active(
 
     if !active {
         if let Some(entry) = recording_presence_remove(&socket.id.to_string()) {
-            broadcast_recording_presence(&io, &entry, false, Vec::new()).await;
+            let told = entry.notified_rooms.clone();
+            broadcast_recording_presence(&io, &entry, false, told).await;
         }
         let _ = ack.send(&json!({"ok": true}));
         return;
@@ -752,24 +753,30 @@ async fn on_call_recording_set_active(
         }
     };
 
+    // Audience = everyone sharing a call relationship with the recorder
+    // (same consent scan as screen-share notifications) + the recorder's own
+    // stable-id room (their other devices stay in sync).
+    let (_, audience) = screen_share_audience(&socket, &state).await;
+    let extra_rooms: Vec<String> = audience.into_iter().map(|(id, _)| id).collect();
     let entry = RecordingPresenceEntry {
         stable_id: stable_id.clone(),
         username,
         scope: scope.clone(),
         channel_ids,
+        notified_rooms: extra_rooms.clone(),
     };
-    // Scope changes mid-recording first deactivate the previous scope so no
-    // stale REC badge survives (e.g. group → channel).
+    // Scope changes mid-recording first deactivate the previous scope, for
+    // everyone who was told it started, so no stale REC badge survives
+    // (e.g. group → channel). Re-announcing the same recording keeps the
+    // people told earlier among those its stop will reach.
     if let Some(previous) = recording_presence_upsert(&socket.id.to_string(), entry.clone()) {
         if previous.scope != entry.scope || previous.channel_ids != entry.channel_ids {
-            broadcast_recording_presence(&io, &previous, false, Vec::new()).await;
+            let told = previous.notified_rooms.clone();
+            broadcast_recording_presence(&io, &previous, false, told).await;
+        } else {
+            recording_presence_keep_notified(&socket.id.to_string(), &previous.notified_rooms);
         }
     }
-    // Audience = everyone sharing a call relationship with the recorder
-    // (same consent scan as screen-share notifications) + the recorder's own
-    // stable-id room (their other devices stay in sync).
-    let (_, audience) = screen_share_audience(&socket, &state).await;
-    let extra_rooms = audience.into_iter().map(|(id, _)| id).collect();
     broadcast_recording_presence(&io, &entry, true, extra_rooms).await;
     let _ = ack.send(&json!({"ok": true}));
 }

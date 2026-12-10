@@ -2378,6 +2378,60 @@ async fn recorder_disconnect_tells_only_the_call_audience_and_own_devices() {
 }
 
 #[tokio::test]
+async fn recording_stop_and_scope_change_reach_the_audience_that_saw_it_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let listener = state.wdb.create_user("listener", None, "registered-test-hash").await.unwrap();
+    let outsider = state.wdb.create_user("outsider", None, "registered-test-hash").await.unwrap();
+    let room = state.wdb.create_channel("recorded voice room", ChannelKind::Voice, owner, false).await.unwrap();
+    for uid in [member, listener] {
+        state.wdb.add_channel_member(&room, uid, MemberRole::Member).await.unwrap();
+    }
+    let app = app(&state);
+    let mut recorder = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let mut audience = SocketClient::connect(&app, &jwt(&state, &claims(listener, false))).await;
+    let mut bystander = SocketClient::connect(&app, &jwt(&state, &claims(outsider, false))).await;
+    for client in [&mut recorder, &mut audience] {
+        client.emit("voice-channel-join", json!({"channelId": room})).await;
+        assert_eq!(client.event("voice-channel-admitted").await["channelId"], room.as_str());
+    }
+    let recorder_stable = format!("user-{member}");
+
+    // (1) The room is told the recording started.
+    recorder.emit("call-recording-set-active", json!({"active": true, "scope": "channel"})).await;
+    let started = audience.event("call-recording-presence-changed").await;
+    assert_eq!((started["active"].clone(), started["scope"].clone()), (json!(true), json!("channel")), "{started}");
+    assert_eq!(started["recorder"]["userId"], recorder_stable.as_str());
+
+    // (2) An explicit stop reaches the same audience.
+    recorder.emit("call-recording-set-active", json!({"active": false})).await;
+    recorder.barrier().await;
+    audience.barrier().await;
+    let stopped = audience.event("call-recording-presence-changed").await;
+    assert_eq!((stopped["active"].clone(), stopped["scope"].clone()), (json!(false), json!("channel")), "{stopped}");
+    assert_eq!(stopped["recorder"]["userId"], recorder_stable.as_str());
+    assert_eq!(stopped["channelIds"], json!([room]));
+
+    // (3) A scope change withdraws the channel badge from the same audience.
+    recorder.emit("call-recording-set-active", json!({"active": true, "scope": "channel"})).await;
+    assert_eq!(audience.event("call-recording-presence-changed").await["active"], true);
+    recorder.emit("call-recording-set-active", json!({"active": true, "scope": "direct"})).await;
+    recorder.barrier().await;
+    audience.barrier().await;
+    let withdrawn = audience.event("call-recording-presence-changed").await;
+    assert_eq!((withdrawn["active"].clone(), withdrawn["scope"].clone()), (json!(false), json!("channel")), "{withdrawn}");
+    assert_eq!(withdrawn["channelIds"], json!([room]));
+
+    // (4) A socket with no call relationship heard none of it.
+    bystander.barrier().await;
+    assert!(
+        !bystander.events.iter().any(|event| event[0] == "call-recording-presence-changed"),
+        "a socket with no call relationship received recording state: {:?}", bystander.events
+    );
+}
+
+#[tokio::test]
 async fn ban_broadcast_names_the_account_but_not_the_staff_reason_or_actor() {
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;

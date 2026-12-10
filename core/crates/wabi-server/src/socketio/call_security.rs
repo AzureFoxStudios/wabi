@@ -180,6 +180,9 @@ pub struct RecordingPresenceEntry {
     /// group: the session channel; channel: every occupied voice channel;
     /// direct: empty.
     pub channel_ids: Vec<String>,
+    /// Stable-id rooms told this recording started (in memory only), so a
+    /// stop or scope change reaches everyone who saw the REC badge appear.
+    pub notified_rooms: Vec<String>,
 }
 
 fn recording_presence_map() -> &'static std::sync::RwLock<HashMap<String, RecordingPresenceEntry>> {
@@ -198,6 +201,18 @@ pub fn recording_presence_upsert(
         .write()
         .expect("recording presence lock")
         .insert(socket_id.to_string(), entry)
+}
+
+/// Keep `rooms` among the rooms a socket's recording must tell when it
+/// stops (a re-announcement of the same recording must not forget the people
+/// told earlier).
+pub fn recording_presence_keep_notified(socket_id: &str, rooms: &[String]) {
+    let mut map = recording_presence_map().write().expect("recording presence lock");
+    if let Some(entry) = map.get_mut(socket_id) {
+        entry.notified_rooms.extend(rooms.iter().cloned());
+        entry.notified_rooms.sort();
+        entry.notified_rooms.dedup();
+    }
 }
 
 /// Forget a socket's recording (explicit stop or disconnect). Returns the
@@ -952,6 +967,7 @@ mod call_security_tests {
             username: "recorder".to_string(),
             scope: "channel".to_string(),
             channel_ids: vec!["ch-1".to_string()],
+            notified_rooms: vec![],
         };
         assert!(recording_presence_upsert(socket, entry.clone()).is_none());
         // A scope switch returns the previous entry so its deactivation can
@@ -961,6 +977,7 @@ mod call_security_tests {
             username: "recorder".to_string(),
             scope: "direct".to_string(),
             channel_ids: vec![],
+            notified_rooms: vec![],
         };
         assert_eq!(recording_presence_upsert(socket, next.clone()), Some(entry));
         assert_eq!(recording_presence_remove(socket), Some(next));
@@ -975,6 +992,7 @@ mod call_security_tests {
             username: "recorder".to_string(),
             scope: "channel".to_string(),
             channel_ids: vec!["ch-a".to_string(), "ch-b".to_string()],
+            notified_rooms: vec![],
         };
         recording_presence_upsert(socket, entry.clone());
         assert!(recording_presence_drop_channel(socket, "ch-c").is_none());
