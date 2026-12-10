@@ -1639,6 +1639,79 @@ async fn bot_post_and_unprompted_allow_wait_for_a_revoke_in_progress() {
     assert!(!state.bot_policy.allows_unprompted(bot, &channel).await);
 }
 
+/// A bot post authenticates before it waits for channel admission. A disable
+/// that returns while it waits must stop it: the post rechecks its credential
+/// after the wait and holds it until the message is stored.
+#[tokio::test]
+async fn a_bot_post_admitted_before_disable_does_not_land_after_disable_returns() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let owner = state.wdb.create_user("disable-owner", None, "test-hash").await.unwrap();
+    state.wdb.claim_owner(owner).await.unwrap();
+    *state.owner_user_id.write().await = Some(owner as i64);
+    let bot = state.wdb.create_user("disable-bot", None, "test-hash").await.unwrap();
+    let (token, _) = state.bot_registry.create(bot).await.unwrap();
+    let bot_credential = format!("Bot {token}");
+    let owner_credential = jwt(&state, owner);
+    let channel = state.wdb.create_channel("disable", ChannelKind::Text, owner, false).await.unwrap();
+    state.wdb.add_channel_member(&channel, owner, MemberRole::Member).await.unwrap();
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    assert_eq!(
+        request(&app, Method::POST, "/bot/channel-access", &owner_credential,
+            json!({"botUserId":bot, "channelId":channel, "allow":true})).await.0,
+        StatusCode::OK,
+    );
+    let mention = human_post(&app, &owner_credential, &channel, "@disable-bot ping").await;
+    // The enabled bot answering a person's call still posts.
+    assert_eq!(bot_reply(&app, &bot_credential, &channel, "early-post", Some(&mention)).await, StatusCode::OK);
+
+    let blocker = state.membership_gate.clone().write_owned().await;
+    let baseline = Arc::strong_count(&state.membership_gate);
+    let post = {
+        let (app, credential, channel, mention) = (app.clone(), bot_credential.clone(), channel.clone(), mention.clone());
+        tokio::spawn(async move {
+            request(&app, Method::POST, "/bot/send-message", &credential,
+                json!({"channel_id":channel, "content":"late-post", "replyTo":mention})).await
+        })
+    };
+    // read_owned clones the gate before it waits: the post is past its
+    // credential extractor and queued for admission.
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while Arc::strong_count(&state.membership_gate) <= baseline {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the bot post never reached channel admission");
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_secs(1), state.bot_registry.disable(bot))
+            .await
+            .expect("disable must not wait for a post queued on admission")
+            .unwrap()
+    );
+    drop(blocker);
+
+    let (status, body) = post.await.unwrap();
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "a disabled bot's queued post landed: {body}");
+    let (status, history) =
+        request(&app, Method::GET, &format!("/messages/{channel}"), &owner_credential, json!(null)).await;
+    assert_eq!(status, StatusCode::OK, "{history}");
+    let contents: Vec<&str> = history["messages"].as_array().unwrap().iter()
+        .filter_map(|message| message["content"].as_str()).collect();
+    assert!(contents.contains(&"early-post"), "{history}");
+    assert!(!contents.contains(&"late-post"), "a disabled bot's queued post was stored: {history}");
+    let (status, audit) =
+        request(&app, Method::GET, &format!("/bot/audit?botUserId={bot}"), &owner_credential, json!(null)).await;
+    assert_eq!(status, StatusCode::OK, "{audit}");
+    let entries = audit["entries"].as_array().unwrap();
+    assert_eq!(entries.iter().filter(|e| e["event"] == "post").count(), 1, "{audit}");
+    assert!(
+        entries.iter().any(|e| e["event"] == "post_refused"
+            && e["reason"].as_str().is_some_and(|reason| reason.contains("no longer valid"))),
+        "{audit}"
+    );
+}
+
 /// A bot must not pick the name the trigger rule matches on; only its
 /// owner names it. A person can still rename themselves.
 #[tokio::test]

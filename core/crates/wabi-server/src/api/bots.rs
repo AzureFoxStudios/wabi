@@ -386,22 +386,27 @@ async fn handle_send_message(
     // /api/messages does: a revoke takes the writer, so it cannot return
     // while this post is between its check and its commit.
     let membership = state.membership_gate.clone().read_owned().await;
+    // The bot token was checked before the wait above. Recheck it and hold
+    // it to the commit, so a disable or rotation that has returned is never
+    // followed by a post from the old token. Lock order is membership ->
+    // credential -> retention, as for /api/messages.
     // Reuse the same WDB write path as REST /api/messages.
-    let retention_guard = state.retention_policy_lock.lock().await;
-    if let Err(error) = authorize_bot_post(&state, &auth, &req).await {
-        drop(retention_guard);
-        drop(membership);
-        state
-            .bot_policy
-            .record(
-                AuditEvent::new(sender_id, "post_refused")
-                    .channel(&req.channel_id)
-                    .reply_to(req.reply_to.as_deref())
-                    .reason(&error.to_string()),
-            )
-            .await;
-        return Err(error);
-    }
+    let (credential, retention_guard) = match authorize_bot_post(&state, &auth, &req).await {
+        Ok(admitted) => admitted,
+        Err(error) => {
+            drop(membership);
+            state
+                .bot_policy
+                .record(
+                    AuditEvent::new(sender_id, "post_refused")
+                        .channel(&req.channel_id)
+                        .reply_to(req.reply_to.as_deref())
+                        .reason(&error.to_string()),
+                )
+                .await;
+            return Err(error);
+        }
+    };
     let created_at_micros = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_micros() as i64)
@@ -422,6 +427,7 @@ async fn handle_send_message(
         .send_message(&req.channel_id, sender_id, &req.content, is_spoiler, &[])
         .await?;
     drop(retention_guard);
+    drop(credential);
     drop(membership);
     state
         .bot_policy
@@ -518,8 +524,20 @@ pub async fn ensure_hermes_bot(state: &AppState) -> Result<String> {
 }
 
 /// Every check a bot post must pass before it is stored: channel access,
-/// moderation, encryption, retention mode, and the trigger rule.
-async fn authorize_bot_post(state: &AppState, auth: &AuthUser, req: &BotSendMessageRequest) -> Result<()> {
+/// moderation, the current credential, encryption, retention mode, and the
+/// trigger rule. Call under the membership gate. On success the caller holds
+/// the returned credential and retention guards until the commit. Once the
+/// credential is held, nothing here may read the bot registry again (directly
+/// or through `is_admin`/`has_role`): that reader would wait for ever behind a
+/// rotation or disable queued on the held one.
+async fn authorize_bot_post<'a>(
+    state: &'a AppState,
+    auth: &AuthUser,
+    req: &BotSendMessageRequest,
+) -> Result<(
+    crate::auth_extractor::CurrentAuthorizationGuard,
+    tokio::sync::MutexGuard<'a, ()>,
+)> {
     let channel = crate::channel_access::require_participation(state, auth.user_id, &req.channel_id).await?;
     let blacklist = state
         .get_blacklist()
@@ -534,7 +552,9 @@ async fn authorize_bot_post(state: &AppState, auth: &AuthUser, req: &BotSendMess
             "Bot is timed out in this channel".into(),
         ));
     }
-    crate::api::e2ee::require_bot_post_allowed(state, &req.channel_id).await?;
+    let credential = auth.admit_current(state).await?;
+    let retention_guard = state.retention_policy_lock.lock().await;
+    crate::api::e2ee::require_bot_post_allowed(state, &credential, &req.channel_id).await?;
     if state
         .channel_auto_delete_label
         .read()
@@ -546,7 +566,16 @@ async fn authorize_bot_post(state: &AppState, auth: &AuthUser, req: &BotSendMess
             "Bot sends are unavailable in Live rooms because this endpoint stores messages".into(),
         ));
     }
-    require_trigger(state, auth.user_id as u64, &req.channel_id, channel.channel_kind, req.reply_to.as_deref()).await
+    require_trigger(
+        state,
+        &credential,
+        auth.user_id as u64,
+        &req.channel_id,
+        channel.channel_kind,
+        req.reply_to.as_deref(),
+    )
+    .await?;
+    Ok((credential, retention_guard))
 }
 
 /// A bot may post only in reply to a recent message from a person, in the
@@ -557,6 +586,7 @@ async fn authorize_bot_post(state: &AppState, auth: &AuthUser, req: &BotSendMess
 /// route refused it there.
 async fn require_trigger(
     state: &AppState,
+    credential: &crate::auth_extractor::CurrentAuthorizationGuard,
     bot_user_id: u64,
     channel_id: &str,
     kind: wabidb::domain::ChannelKind,
@@ -579,7 +609,7 @@ async fn require_trigger(
     else {
         return refuse("The trigger message is not in this channel");
     };
-    if trigger.author_user_id == bot_user_id || state.bot_registry.is_bot(trigger.author_user_id).await {
+    if trigger.author_user_id == bot_user_id || credential.is_bot_user(state, trigger.author_user_id).await {
         return refuse("Only a person's message can trigger a bot post");
     }
     let age = crate::bot_policy::now_micros() - trigger.created_at_micros;

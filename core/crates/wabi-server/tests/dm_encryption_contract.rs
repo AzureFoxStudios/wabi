@@ -2060,6 +2060,66 @@ async fn bots_post_in_a_new_room_only_after_every_human_member_chose_server_read
     assert_eq!(contents_sorted, vec![call_text.to_string(), "bot after everyone chose".to_string()], "{contents:?}");
 }
 
+/// A bot post holds its rechecked credential until the message is stored, so
+/// a rotation queues behind it. The checks that run under that credential
+/// (the trigger author and every member of the room) must not read the bot
+/// registry again: a second reader would wait behind the queued rotation for
+/// ever while the post holds the first.
+#[tokio::test]
+async fn bot_post_does_not_deadlock_when_rotation_queues_while_it_holds_its_credential() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = router(&state);
+    let a = user(&state, "botlock-a").await;
+    let b = user(&state, "botlock-b").await;
+    let bot = user(&state, "botlock-bot").await;
+    let (bot_token, _) = state.bot_registry.create(bot).await.unwrap();
+    let mut sio_a = Client::connect(&app, &token(&state, a)).await;
+    sio_a
+        .emit("create-group", json!({"requestId":uuid::Uuid::new_v4().to_string(),"groupName":"botlock","userIds":[format!("user-{b}")]}))
+        .await;
+    let group = sio_a.event("group-created").await["channelId"].as_str().unwrap().to_string();
+    state.wdb.add_channel_member(&group, bot, MemberRole::Member).await.unwrap();
+    for uid in [a, b] {
+        let (status, body) =
+            request(&app, Method::POST, &format!("/e2ee/channels/{group}/allow-server-readable"), &bearer(&state, uid), Value::Null)
+                .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let call_text = "@botlock-bot please answer";
+    let (status, call) =
+        request(&app, Method::POST, "/messages", &bearer(&state, a), json!({"channel_id":group,"content":call_text})).await;
+    assert_eq!(status, StatusCode::OK, "{call}");
+    let call = call["id"].as_str().unwrap().to_string();
+
+    let retention = state.retention_policy_lock.lock().await;
+    let post = {
+        let (app, credential, ch, call) = (app.clone(), format!("Bot {bot_token}"), group.clone(), call.clone());
+        tokio::spawn(async move {
+            request(&app, Method::POST, "/bot/send-message", &credential, json!({"channel_id":ch,"content":"bot answer","replyTo":call}))
+                .await
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!post.is_finished(), "the bot post must wait for the retention lock");
+    let rotate = {
+        let registry = state.bot_registry.clone();
+        tokio::spawn(async move { registry.rotate(bot).await })
+    };
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!rotate.is_finished(), "a rotation must wait for the admitted bot post");
+    drop(retention);
+
+    let (post, rotate) = tokio::time::timeout(Duration::from_secs(5), async { (post.await.unwrap(), rotate.await.unwrap()) })
+        .await
+        .expect("the bot post and the queued rotation deadlocked");
+    assert_eq!(post.0, StatusCode::OK, "{}", post.1);
+    assert!(rotate.unwrap().is_some());
+    let mut contents = stored(&state, &group).await;
+    contents.sort();
+    assert_eq!(contents, vec![call_text.to_string(), "bot answer".to_string()], "{contents:?}");
+}
+
 #[tokio::test]
 async fn a_bot_member_cannot_choose_server_readable_for_a_new_room() {
     let dir = tempfile::tempdir().unwrap();
