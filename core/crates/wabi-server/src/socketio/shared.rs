@@ -233,6 +233,22 @@ pub async fn emit_voice_roster(
     emit_to_channel_viewers(io, state, channel_ids, skip_socket, event, payload).await;
 }
 
+/// Emit `event` to the given rooms, and to nobody when the list is empty.
+/// socketioxide treats an io-level emit with no rooms as a broadcast to every
+/// socket, so a recipient list built from data (members left after ban
+/// filtering, for example) must never reach `io.to(..)` empty.
+pub async fn emit_to_rooms_nonempty<T: serde::Serialize + ?Sized>(
+    io: &SocketIo,
+    rooms: Vec<String>,
+    event: &'static str,
+    payload: &T,
+) -> Result<(), socketioxide::BroadcastError> {
+    if rooms.is_empty() {
+        return Ok(());
+    }
+    io.to(rooms).emit(event, payload).await
+}
+
 /// Send a channel event to each device whose account can access at least one
 /// of `channel_ids` (the rule of `discoverable_channels`): ordinary rooms reach
 /// every signed-in account; a role-gated room, or one the account is

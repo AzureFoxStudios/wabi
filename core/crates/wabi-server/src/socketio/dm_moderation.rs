@@ -199,7 +199,7 @@ async fn on_delete_dm(socket: SocketRef, data: Value, state: SioState, io: Socke
 
     let _ = socket.emit("dm-deleted", &json!({ "channelId": channel_id }));
     let recipients: Vec<String> = members.iter().map(|m| format!("user-{}", m.user_id)).collect();
-    let _ = io.to(recipients).emit("dm-deleted", &json!({ "channelId": channel_id })).await;
+    let _ = emit_to_rooms_nonempty(&io, recipients, "dm-deleted", &json!({ "channelId": channel_id })).await;
 }
 
 #[allow(dead_code)]

@@ -5866,3 +5866,48 @@ async fn unacknowledged_outsider_cannot_tell_an_existing_dm_from_a_missing_one_b
     assert_eq!(codes[0], codes[1], "existing vs missing DM answered differently: {codes:?}");
     assert_eq!(codes[0], "access_denied");
 }
+
+/// socketioxide sends an io-level emit with an empty room list to every
+/// socket (a plain `io.to(vec![])` failed this test). A DM whose recipient rooms were all filtered out (for example by a
+/// channel ban that lands while the sender is past its access check) must
+/// reach nobody, not the whole namespace.
+#[tokio::test]
+async fn an_empty_recipient_room_list_reaches_no_socket() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let app = app(&state);
+    let io = state.socket_io().unwrap();
+    let mut outsider = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let mut addressed = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    outsider.barrier().await;
+    addressed.barrier().await;
+    outsider.events.clear();
+    addressed.events.clear();
+
+    let payload = json!({"channelId": "dm-probe", "message": {"text": "nobody"}});
+    wabi_server::socketio::emit_to_rooms_nonempty(&io, Vec::new(), "message", &payload)
+        .await
+        .unwrap();
+    for client in [&mut outsider, &mut addressed] {
+        client.barrier().await;
+        assert!(
+            !client.events.iter().any(|event| event[0] == "message"),
+            "an empty recipient list reached a socket: {:?}",
+            client.events
+        );
+    }
+
+    // Twin: a non-empty list still reaches exactly the addressed account.
+    let payload = json!({"channelId": "dm-probe", "message": {"text": "addressed"}});
+    wabi_server::socketio::emit_to_rooms_nonempty(&io, vec![format!("user-{owner}")], "message", &payload)
+        .await
+        .unwrap();
+    assert_eq!(addressed.event("message").await["message"]["text"], "addressed");
+    outsider.barrier().await;
+    assert!(
+        !outsider.events.iter().any(|event| event[0] == "message"),
+        "an addressed message reached another account: {:?}",
+        outsider.events
+    );
+}

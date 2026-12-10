@@ -356,7 +356,7 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
                     }
                 }
                 let rooms: Vec<_> = members.into_iter().map(|member| format!("user-{}", member.user_id)).collect();
-                if let Err(error) = io.to(rooms).emit("message", &payload).await {
+                if let Err(error) = emit_to_rooms_nonempty(&io, rooms, "message", &payload).await {
                     warn!("Failed to broadcast DM {}: {}", channel_id, error);
                 }
             }
