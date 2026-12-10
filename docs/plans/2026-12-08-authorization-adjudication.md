@@ -227,13 +227,13 @@ One instruction runs through the answers: Wabi is free software run by many kind
 | 42 | Everyone is signed out after an older backup is restored. | as recommended |
 | 43 | Left to the agent's judgement: the experimental copy server does not receive the login key; the operator sets it by hand on a switch-over. | recommendation accepted |
 | 44 | Left to the agent's judgement after an explanation in chat: the emergency console commands get their own local-only door. The build must not leave the owner without a working recovery path, and the owner changes how they run those commands once. | recommendation accepted, needs the owner's hands |
-| 45 | Not decided. After the explanation the owner welcomed private access as making Wabi more of a tool. Whether the tunnel is locked to the Wabi app, left open, or locked by default with a switch still waits. | waiting for the owner |
+| 45 | The tunnel answers only the Wabi app by default. A switch on the person's own computer opens it to other programs for people who want that; the published default stays closed (third reply, 10 December). Other programs then reach the Wabi server only, because the pipe leads nowhere else. It cannot be built or checked in the sandbox: the owner tests it on real desktops. | setting, default closed |
 
 Question 46 (the resumable upload chunk route): the owner put upload reliability first. Require the account that started the upload only if the plan shows that this cannot break or interrupt an upload from any current client; otherwise leave the route as it is and say why.
 
 Deleting a whole community channel: a setting the owner changes, so one owner can keep it to themselves and another can leave it to staff. Agent's reading of the default: owner only, as rank rule 5 implies; the owner can open it to admins.
 
-Ideas the owner raised on 10 December, recorded and not built: an "ask to speak or share" mode for meetings; a group leader; a "stop all calls" emergency button (the owner doubted it); a way to recover an account without email that does not depend on persuading an admin (the owner is looking for a non-invasive one); guardrails so one person's AI allowance is not used up by a group.
+Ideas the owner raised on 10 December, recorded and not built: an "ask to speak or share" mode for meetings; a group leader; a "stop all calls" emergency button (the owner doubted it); a way to recover an account without email that does not depend on persuading an admin (the owner is looking for a non-invasive one); guardrails so one person's AI allowance is not used up by a group. Also recorded: private access carrying other services, such as remote control of other computers, which the owner has a use for. `docs/plans/2026-09-01-tailcat-private-access.md` lists service targets beyond the Wabi server as a rejected direction, so this needs the owner to reverse that and a design of its own (which services, and which key may reach which machine).
 
 ## Rules for this work
 
