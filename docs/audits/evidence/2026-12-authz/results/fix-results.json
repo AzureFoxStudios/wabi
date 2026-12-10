@@ -6315,5 +6315,286 @@
   ],
   "not_on_sandbox_list": [],
   "notes": "The run covered all 81 \"test result\" lines (81 targets including doc-tests) of the full suite, at HEAD 7fe6412 on claude/bold-pasteur-gfch5s, as root, without IPv6, with an empty frontend/build. Totals: 1446 passed, 12 failed, 12 ignored.\n\nFailing targets (4): --lib, --test boot_brand_injection, --test channel_access_contract, --test recovery_peer_operator_contract.\n\nAll 12 failures are on the documented sandbox-only list in .agents/skills/wabi-run-tests/SKILL.md: 9 need a real frontend build (3 in --lib plus 6 in boot_brand_injection), 1 needs IPv6, and 2 need a non-root user.\n\nrealtime_security_contract::concurrent_opposing_parent_changes_cannot_store_a_parent_loop passed this time. That is the test that was not on the list last run. Because no failure fell outside the list, I did not do the 5 solo reruns. Compared with the last run (1443 passed / 13 failed), the only change is that this test now passes; the other 2 extra passes are probably tests added in the newer commits. One pass does not prove the flake is gone: it failed 1 in 9 solo runs before.\n\nI ran cargo with output redirected to the log rather than through tee; the content is the same. Full log: <scratch>/after-7b-tests.log. I changed no files."
+ },
+ "wf_cbd008b5-e9e/fix8a:q28-1-media-room-list-hides-private-calls": {
+  "status": "fixed",
+  "what_changed": "GET /api/media/rooms no longer lists the call room of a DM or group to anyone outside that chat, and that includes the owner. It works in three parts:\n- I added `channel_access::private_chat_hidden_from(state, user_id, channel_id) -> Result<bool>`. A DM or group answers \"hidden\" unless the user is a member of it. Any other kind of channel answers not hidden. An id with no live channel is hidden when it starts with \"dm-\" or \"group-\". A read error is returned as an error. The function calls no rank helper.\n- In `list_rooms`, the guest, bot and admin check is unchanged. After it, only rooms the helper answers Ok(false) for are kept. Any error makes the whole call fail with the new `MediaApiError::RoomCheckUnavailable`, which answers 503 \"media rooms could not be checked\". The answer does not say how many rooms were hidden.\n- GET /api/nodes is unchanged, as the task said.\n\nThe task said to corrupt G's row through `projection.insert(\"channels\", ..)`, but channel rows now live in the SQLite read model, not in the key-value projection. So that line finds no row and changes nothing. The fail-closed test instead overwrites G's row in the read model file with rusqlite (`UPDATE channels SET record = 'corrupt' WHERE key = G`). It then checks that `get_channel` returns an error before it calls the endpoint.\n\nThe whole `helper_resource_security_contract` target passes (15 of 15), including `closing_a_media_room_is_for_the_owner_only` and `ordinary_member_cannot_assign_close_or_list_media_rooms`. No persisted record changed.",
+  "files": [
+   "core/crates/wabi-server/src/channel_access.rs",
+   "core/crates/wabi-server/src/api/media.rs",
+   "core/crates/wabi-server/tests/helper_resource_security_contract.rs"
+  ],
+  "targets_touched": [
+   "helper_resource_security_contract"
+  ],
+  "test": "helper_resource_security_contract.rs: private_chat_media_rooms_are_left_out_of_the_room_list, private_chat_media_room_list_fails_closed",
+  "failed_before_fix": "private_chat_media_rooms_are_left_out_of_the_room_list: \"assertion `left == right` failed: admin list: [...] left: [\\\"D\\\", \\\"G\\\", \\\"H\\\", \\\"group-gone\\\", \\\"voice\\\"] right: [\\\"voice\\\"]\". private_chat_media_room_list_fails_closed: \"assertion `left == right` failed: [...full room list...] left: 200 right: 503\".",
+  "commit": "ba29587",
+  "left_visible": "- Members of a DM or group still see its room in the list. Admins and the owner see rooms for ordinary channels.\n- The room left over from a deleted voice channel (an id not starting with dm- or group-) is still listed to admins, as the task chose.\n- GET /api/nodes still gives per-node room counts, with no chat named.\n- Whoever runs the machine can still read the media registry, the logs and the database directly.\n- When the 503 happens, the read error is written to the server log; it names no room.",
+  "not_done": "- rustfmt is not installed for the pinned 1.93 toolchain here, so formatting was not checked by machine.\n- Only the touched test target was run, not the whole wabi-server suite."
+ },
+ "wf_cbd008b5-e9e/fix8a:q28-2-private-media-room-reads-and-placement-answer-not-found": {
+  "status": "blocked",
+  "what_changed": "Nothing is committed. The working tree is back at ba29587 and git status --short is empty. I built and tested the change, then reverted it because the task contradicts itself. It requires 404 for anyone outside a private chat, but it also says media_room_and_endpoint_reads_require_current_channel_membership (helper_resource_security_contract.rs:397) must pass unchanged. That test's room is a GroupDm channel, and at lines 440-445 and 458-463 it asserts 403 FORBIDDEN for an outsider, for the owner, and for a member after removal. Under the owner's Question 28 decision, all three of those callers must now get 404, so the change cannot pass that test unchanged. I tried to change the three StatusCode::FORBIDDEN expectations in that test to NOT_FOUND. The permission classifier refused the edit, so I stopped rather than work around it.\n\nThe production change I tried: a helper refuse_hidden_private_room in media.rs calls channel_access::private_chat_hidden_from. Ok(true) returns MediaApiError::NotFound and Err returns RoomCheckUnavailable (503). It ran right after the room lookup in get_room, get_endpoint and assign_room, before the AlreadyPlaced check; require_access and the staff/owner checks stayed as they were. With it, the new test and 14 of the other 15 tests in the target passed, including waiting_media_reads_and_bodyless_close_recheck_original_credential and repointing_a_placed_media_room_is_for_the_owner_only. Only the :397 test failed, at line 440, on its expected 403.\n\nTo unblock: someone with authority confirms that this test's 403 expectations should become 404. The refusal stays; it just matches the unknown-room answer. Then the change and the new test can go in as I drafted them.",
+  "files": [
+   "core/crates/wabi-server/src/api/media.rs",
+   "core/crates/wabi-server/tests/helper_resource_security_contract.rs"
+  ],
+  "targets_touched": [
+   "helper_resource_security_contract"
+  ],
+  "test": "private_chat_media_room_reads_and_placement_answer_like_an_unknown_room (written and run, then reverted; not committed)",
+  "failed_before_fix": "panicked at helper_resource_security_contract.rs:2066: assertion `left == right` failed: owner GET /media/rooms/room-9ec6ab62-...: not authorized for media action; left: (403, \"not authorized for media action\") right: (404, \"room not found\")",
+  "left_visible": "Nothing has changed from ba29587. Any non-member of a private DM or group, the owner included, still gets 403 from GET /media/rooms/{id} and from /media/rooms/{id}/endpoint, so they can tell an existing private call room from an unknown id. Any admin can still place a Pending private room, and the owner can still repoint a placed or active one, through POST /media/rooms/{id}/assign.",
+  "not_done": "The production change, the new regression test, the commit and the push. All of them wait on approval to change the 403 expectations in media_room_and_endpoint_reads_require_current_channel_membership to 404.",
+  "commit": ""
+ },
+ "wf_cbd008b5-e9e/fix8a:q28-3-members-close-their-private-media-room": {
+  "status": "fixed",
+  "commit": "5978a50",
+  "what_changed": "close_room in api/media.rs now looks the room up first (unknown id -> 404). If the room's chat is private (a DM or GroupDm channel, or a missing channel whose id starts with dm- or group-), these rules apply in order: a missing channel or a caller who is not a member gets 404; a guest or bot gets 403; in a DM either person may close; in a group only channel_access::group_owner may close, anyone else gets 403. Server rank is not checked on this branch. Ordinary channels keep the existing staff check, then the owner-only check. A channel or member lookup that fails gives 503 \"media rooms could not be checked\". In the adjudication doc (line 146), the clause about the owner keeping the power is replaced with the Answer 28 text.",
+  "files": [
+   "core/crates/wabi-server/src/api/media.rs",
+   "core/crates/wabi-server/tests/helper_resource_security_contract.rs",
+   "docs/plans/2026-12-08-authorization-adjudication.md"
+  ],
+  "targets_touched": [
+   "helper_resource_security_contract"
+  ],
+  "test": "New test private_chat_media_rooms_are_closed_from_inside_the_chat_only. The owner closing G or D gets 404 \"room not found\". y closing G, the owner closing K (where the owner is a plain member) and the admin closing the voice room each get 403. After these refusals the rooms are still open, and media_snapshot and applied_commit_seq are unchanged. Then each of these gets 200 and the room is Closed: y closes D, x closes G, the owner closes H, the owner closes voice. All 16 tests in helper_resource_security_contract pass, including closing_a_media_room_is_for_the_owner_only, ordinary_member_cannot_assign_close_or_list_media_rooms and waiting_media_reads_and_bodyless_close_recheck_original_credential. python3 -m unittest discover -s scripts/tests: 72 OK.",
+  "failed_before_fix": "assertion `left == right` failed: owner closed G: {\"room\":{...\"status\":\"closed\"...}} left: 200 right: 404",
+  "left_visible": "Whoever runs the machine can still read the media registry file (media_rooms.json), the server logs and the database, so that operator can see that a private room exists. Through the app, a caller from outside a private chat now gets 404 on close, the same answer as for an unknown room. For ordinary channels, a non-staff caller who asks to close an unknown room id now gets 404 where it used to get 403.",
+  "not_done": "Only the cases the task named were tested. These cases were not tested: a guest or bot in a private chat, a chat that has been deleted (a dm-/group- id with no channel), and the 503 response when a lookup fails during close."
+ },
+ "wf_cbd008b5-e9e/fix8a:q28-4-media-jobs-of-private-calls-hidden-from-outsiders": {
+  "status": "fixed",
+  "commit": "c07043d",
+  "what_changed": "Added pub(crate) media_job_hidden_from (MediaRelay + string payload.channelId + channel_access::private_chat_hidden_from), plus jobs_visible_to and job_id_hidden_from helpers in api/jobs.rs. list_jobs and list_dead_lettered drop hidden jobs (lookup Err -> 503 \"jobs could not be checked\"); cancel_job and requeue_job look the job up first and answer 404 \"job not found\" for a hidden job with nothing changed (Err -> 503). require_admin, admin_auth, the media-submit refusal and the node-authenticated claim/result routes are unchanged. No persisted record touched.",
+  "files": [
+   "core/crates/wabi-server/src/api/jobs.rs",
+   "core/crates/wabi-server/src/api/admin.rs",
+   "core/crates/wabi-server/tests/helper_resource_security_contract.rs"
+  ],
+  "targets_touched": [
+   "helper_resource_security_contract",
+   "authz_default_deny_contract"
+  ],
+  "test": "media_jobs_of_private_chats_are_hidden_from_staff_outside_them (helper_resource_security_contract): admin and owner (not in G) don't see G jobs in GET /jobs, get 404 cancelling the pending G job (still Pending), don't see G's id in /admin/jobs/dead-lettered, get 404 requeueing the dead G job (still DeadLettered); twins: voice job listed and cancellable by admin; after adding admin to G, G jobs are listed again and the dead-letter list shows G. Also asserts the helper claim still carries the chat id. Whole target: 17 passed; authz_default_deny_contract: 1 passed; job_administration_rejects_anonymous_member_wrong_purpose_and_revoked_tokens unchanged and passing.",
+  "failed_before_fix": "panicked at tests/helper_resource_security_contract.rs:2227:9: admin sees a G job: [{\"assignedNodeId\":\"node-7bf9...\",\"jobId\":\"job-5b58...\",\"kind\":\"media_relay\",\"status\":\"dead_lettered\"},{\"jobId\":\"job-12d2...\",\"kind\":\"media_relay\",\"status\":\"pending\"},...]",
+  "left_visible": "The helper node that claims a job still receives the chat id in its payload. Members of the DM/group who are admins still see, cancel and requeue its jobs. Non-media jobs and media jobs of ordinary channels are unchanged for admins. Whoever runs the machine can still read job_queue.json, and the node page still counts rooms. Jobs whose channelId looks like a deleted private chat (dm-/group- prefix) are hidden from everyone via the API.",
+  "not_done": "The 503 path (failed membership lookup) is implemented but has no dedicated test. rustfmt is not installed in the sandbox, so I formatted by hand and did not run a formatter check."
+ },
+ "wf_cbd008b5-e9e/fix8a:q28-5-pin-private-call-routes-refuse-staff-outsiders": {
+  "status": "not-needed",
+  "what_changed": "Nothing in production code needed changing: the code already blocks staff from these calls. I added two tests that lock this in. Both pass, and I ran each one against a temporary code change to confirm it catches a leak. Committed as 5fe9989 and pushed to claude/bold-pasteur-gfch5s; git status is empty.\n\n1. `private_call_routes_refuse_the_owner_and_admins_outside_the_chat` (call_state_contract.rs). Sets up a real owner (claim_owner plus owner_user_id) and an RBAC Admin; is_owner and is_admin are asserted true. Neither is in the group chat (GroupDm). The host starts a group call, joins it and sends one signal. For both the owner and the admin, all seven saved-call routes return 403: GET the call, its participants and its signals, and POST join, leave, end and signals. Creating the same call also returns 403, and no response contains the signal payload. Afterwards the session, participants and signals are exactly as before; the test compares them with PartialEq. A direct call key between host and peer returns 403 to both. On /ws, subscribe_call returns subscription_error with no session, participants or signals in the reply.\n\n2. `group_call_events_never_reach_staff_outside_the_group` (channel_access_contract.rs). All four sockets connect through the shared connect fixture (within_connect_deadline / read_connect_batch), with no sleeps. Member x calls member y: y receives call-incoming, answers, and receives group-call-participant-joined; y leaves and x receives group-call-participant-left. x then leaves, rings again, and cancels, so y receives call-cancelled. For the barrier, the owner's and the admin's sockets each send \"join\" and wait for their \"init\" reply, which arrives after anything already sent to them. Neither socket has any of the five call events, and neither event list mentions the group's id.\n\nProof that the tests catch a leak:\n- Letting admins into conversations in require_access (channel_access.rs:202) makes test 1 fail: the admin's GET of the group call returns 200 with the session body (quoted in failed_before_fix).\n- That same change does not make test 2 fail. The live call events are sent only to the members' own rooms and never go through require_access, so the suggested mutation cannot catch leaks there.\n- Sending call-incoming to every socket instead of only to the invited member (direct_calls.rs, about line 288) makes test 2 fail with \"owner received call-incoming: [... [\"call-incoming\", {\"channelId\":\"ch_9\",\"channelName\":\"private canary\",...}] ...]\".\n\nBoth temporary changes were undone with git checkout and never committed.\n\nTest runs: call_state_contract 11 of 11 pass. channel_access_contract 76 of 77 pass. The one failure is failed_retention_write_preserves_policy_and_rolls_back_new_channel, which the run-tests skill lists as failing only when tests run as root, as in this sandbox. rustfmt --check shows no changes.\n\nTo get the five events, the test follows the server's actual rules, which differ from the obvious order:\n- group-call-participant-joined reaches y when x calls again into the call y has already answered.\n- call-cancel does nothing once a call has been answered, so x leaves the first call and rings again before cancelling.",
+  "files": [
+   "core/crates/wabi-server/tests/call_state_contract.rs",
+   "core/crates/wabi-server/tests/channel_access_contract.rs"
+  ],
+  "targets_touched": [
+   "call_state_contract",
+   "channel_access_contract"
+  ],
+  "commit": "5fe9989",
+  "test": "CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons --test call_state_contract private_call_routes_refuse_the_owner_and_admins_outside_the_chat; same prefix with --test channel_access_contract group_call_events_never_reach_staff_outside_the_group",
+  "failed_before_fix": "Both tests pass on the current code, as expected for a pin. With admins temporarily let into conversations in require_access: \"panicked at tests/call_state_contract.rs:862:13: assertion `left == right` failed: user 9 : {\"session\":{\"active\":true,\"call_type\":\"audio-call\",\"channel_id\":\"ch_6\",...,\"host_user_id\":3,...}} left: 200 right: 403\". That change does not trip the Socket.IO test, because call events never go through require_access. Sending call-incoming to every socket instead of the invited member does trip it: \"owner received call-incoming: [... [\\\"call-incoming\\\", {\\\"channelId\\\":\\\"ch_9\\\",\\\"channelName\\\":\\\"private canary\\\",...}] ...]\".",
+  "left_visible": "Nothing from a DM or group call reaches the owner or an admin outside the chat: not the saved-call routes, the call WebSocket, a direct call between two other accounts, or the five Socket.IO call events. The chat's own members keep full access, as the tests show. These are app-level checks only. Whoever runs the machine can still read call rows and signals in the database and logs.",
+  "not_done": "No production change was needed. The init voiceState is not counted as covering group calls; it is built only from Voice channels, as the task said. call-ended for direct calls and group-call-stop-ringing were not asserted because the task did not list them; both are sent only to the members' own rooms."
+ },
+ "wf_cbd008b5-e9e/fix8a:q27-1-owner-private-chat-file-removal-confirm-and-log": {
+  "status": "fixed",
+  "commit": "655da31",
+  "what_changed": "New module core/crates/wabi-server/src/private_file_removal.rs, declared in lib.rs. It has two functions. owner_private_chat_gate returns Ok(None) in these cases: there is no registry entry, the file has no channel, the caller uploaded it, the channel is not a conversation, or the caller is a member. It answers 503 \"The file's room could not be checked\" when get_channel or is_member fails. If the file sits in a DM or group the caller is not in, or under a missing dm-/group- id, it answers 409 {error, code: confirm_private_chat_removal, conversationId, conversationName}. The name is the group's name, \"DM between <a> and <b>\" (falling back to \"a direct message\"), or \"a deleted private chat\". It returns Ok(Some) only when confirm equals that chat's id, and it calls no rank helper. append_removal_log creates or appends to <data_dir>/private_file_removals.jsonl (mode 0600) with one write_all of a JSON line {atMicros, actorUserId, action, filename, conversationId, conversationKind, uploaderId}, without the chat name, then calls sync_data and emits tracing::warn. Wiring: admin.rs RevokeUploadRequest gains an optional confirmConversationId. A new owner else-branch runs the gate and then the log before revoke_canonical; if the log fails it answers 503 \"The removal could not be logged, so nothing was removed\". The non-owner block and its outranks check are unchanged. server_center.rs delete_storage_file takes a Query confirmConversationId and runs the gate and then the log (\"delete_bytes\") between the registry check and revoke_canonical, with the same 503. No WabiDB record changed, and instance_sidecars was not touched. Docs: SECURITY-MODEL.md WS-6 describes the confirm and notes that the 409 shows the name even if the owner cancels and that the cancel is not logged. It also covers the log-first line and the 503, that a line is an attempt and not proof the removal finished, and that the gate covers only the chat in the upload registry, because uploads can be unbound and plaintext messages do not check where an attachment came from. INSTANCE_RECOVERY_INVENTORY.md lists the diagnostic private_file_removals.jsonl.",
+  "files": [
+   "core/crates/wabi-server/src/private_file_removal.rs",
+   "core/crates/wabi-server/src/lib.rs",
+   "core/crates/wabi-server/src/api/admin.rs",
+   "core/crates/wabi-server/src/api/server_center.rs",
+   "core/crates/wabi-server/tests/admin_rank_contract.rs",
+   "docs/SECURITY-MODEL.md",
+   "docs/architecture/INSTANCE_RECOVERY_INVENTORY.md"
+  ],
+  "targets_touched": [
+   "admin_rank_contract"
+  ],
+  "test": "admin_rank_contract::owner_removes_a_private_chat_file_only_after_confirming_that_chat and admin_rank_contract::owner_private_chat_removal_is_refused_when_it_cannot_be_logged. After the change, all 5 tests in admin_rank_contract pass, including the unchanged upload_revocation_reaches_only_files_of_lower_rank_outside_conversations. staff_peer_classification_contract passes 7 of 7, and authz_default_deny_contract, first_boot_onboarding, staff_peer_actions_contract and lore_promote_membership_contract also pass. python3 -m unittest discover -s scripts/tests passes all 72.",
+  "failed_before_fix": "owner_removes_a_private_chat_file_only_after_confirming_that_chat panicked at tests/admin_rank_contract.rs:316: \"assertion `left == right` failed: the owner revoked a private chat's file unasked: {\"filename\":\"g.bin\",\"revoked\":true,\"success\":true} left: 200 right: 409\". owner_private_chat_removal_is_refused_when_it_cannot_be_logged panicked at :420: \"an unlogged removal went ahead: {\"filename\":\"g.bin\",\"revoked\":true,\"success\":true} left: 200 right: 503\".",
+  "left_visible": "The 409 shows the owner the chat's name, and for a DM both usernames, even if the owner then cancels, and that answer is not logged. The jsonl log is outside WabiDB, so whoever runs the machine can read or edit it, and a line records a confirmed attempt, not a finished removal. The gate covers only the chat the upload registry recorded for the file, not other chats where its link was posted. Files with no channel, files in public channels, files in chats the owner is in, and the owner's own files are still removed with no confirm and no log line. Admins are still refused for private-chat files, whatever they send as confirm.",
+  "not_done": "No UI: Admin > Storage shows the 409 text but cannot send the confirm (task q27-2). Not covered here: the part of Question 27 about hiding direct person-to-person transfers from staff, and the full wabi-server and frontend suites."
+ },
+ "wf_cbd008b5-e9e/fix8a:q27-2-storage-center-private-chat-confirm": {
+  "status": "fixed",
+  "what_changed": "Added removeWithPrivateChatConfirm(send, ask) to frontend/src/lib/adminRankAffordances.ts. It sends once. If the answer is a 409 with code confirm_private_chat_removal and string conversationId and conversationName, it calls ask(name). A decline returns 'declined'. An accept sends exactly once more with that id. A 2xx answer returns 'done', and any other answer is returned unchanged. StorageCenter.svelte now splits the old api() into call(), which returns {status, body}, and failure(), which builds the same error text as before. api() still throws for refresh. revoke() and deleteBytes() go through the new function using confirm($_('storage_center.confirm_private_chat', {values:{name}})). For revoke, the chat id goes in the JSON body as confirmConversationId; for delete, it goes in ?confirmConversationId=. A decline returns early, so busy is cleared, no error is shown and nothing is removed. Delete still asks the existing confirm_delete first. Added storage_center.confirm_private_chat to en, es and th, using the English text the task gave and the Spanish and Thai text from the first plan. The commit message flags es and th for a native speaker's check. Before writing this I checked the server side in commit 655da31: the 409 body has code, conversationId and conversationName, and confirmConversationId is read from the revoke body and the delete query.",
+  "files": [
+   "frontend/src/lib/adminRankAffordances.ts",
+   "frontend/src/lib/adminRankAffordances.test.ts",
+   "frontend/src/lib/components/admin/StorageCenter.svelte",
+   "frontend/src/lib/i18n/locales/en.json",
+   "frontend/src/lib/i18n/locales/es.json",
+   "frontend/src/lib/i18n/locales/th.json"
+  ],
+  "targets_touched": [
+   "frontend"
+  ],
+  "test": "New bun:test cases in frontend/src/lib/adminRankAffordances.test.ts. Accepting gives two sends, [undefined, 'group-abc'], and 'done'. Declining gives one send and 'declined'. A 403, a 409 with another code, and a 409 missing conversationId or conversationName each come back unchanged after one send, with ask never called. A first-time 200 gives one send and 'done'. A source-text case checks that StorageCenter imports the function, sends confirmConversationId and uses the key, and that en, es and th all have the key, with es and th different from en. Results: adminRankAffordances.test.ts 8 pass, 0 fail, and the existing canOfferUploadRevoke cases are unchanged. Across bun test --isolate src/lib, 3663 pass and 1 fails: fileAdapter.test.ts, which cannot find 'xlsx' in this sandbox, as the wabi-run-tests skill documents. check-i18n reports OK. bun run check shows only the 4 'xlsx' errors that were there before the change.",
+  "failed_before_fix": "SyntaxError: Export named 'removeWithPrivateChatConfirm' not found in module 'frontend/src/lib/adminRankAffordances.ts'.  0 pass  1 fail  1 error",
+  "commit": "1e714e2",
+  "left_visible": "The owner still sees in Storage every file stored on the server, including files in private chats they are not in. The owner can revoke or delete them, but only after a confirm naming the chat, and the server logs each accepted removal in private_file_removals.jsonl. Whoever runs the machine can read that log and the database. Admins are not offered revoke on other people's private-chat files, and the server refuses them. Deleting shows two dialogs, first the existing delete confirm and then the chat confirm.",
+  "not_done": "Not checked in a real browser. The owner should check the click path: revoke a group file, cancel (it stays not revoked), accept (it shows Revoked), then delete a DM file (both dialogs show), and check that data/wabi-server/private_file_removals.jsonl gains one line per accepted removal. The Spanish and Thai text needs a native speaker's check."
+ },
+ "wf_cbd008b5-e9e/fix8a:q27-3-pin-direct-transfers-and-correct-the-docs": {
+  "status": "fixed",
+  "what_changed": "I added a test that pins how direct person-to-person transfers behave today, and I corrected two documents that said a transfer never reaches the server. No production code changed.\n\nThe new test, direct_transfer_offers_reach_only_the_recipient_not_staff in realtime_security_contract.rs, connects sockets for a sender, a recipient, the owner and an admin. It checks four things:\n- Both staff accounts get join-error when they try to join the recipient's room, user-<B>.\n- The recipient gets the offer (file name \"secret-plans.pdf\", size 1234, the sender's account), the answer and the connection candidate.\n- After two barriers, neither staff socket has received any p2p-* event.\n- No file under the data directory or the uploads directory contains \"secret-plans.pdf\". A control step first checks that the file scan finds a name when one is written.\n\nA comment in the test says it covers stored data only, not log output, because tests install no file logger.\n\nIn the docs, row 27 of the adjudication plan now says: the file goes directly between the two people, or through a TURN relay if one is set up, encrypted. The offer passes through the server, and its file name, size, the sender's account and name, and the connection details with network addresses go only to the recipient's connection. The server does not store them, list them, or show them to staff in the app. They are not logged at the default level. With RUST_LOG=trace, the WebSocket library (tungstenite) writes every message it receives, these included, to the daily log file.\n\nThe task named the log file as logs/wabi-server.log. The server actually writes a daily rotated file in WABI_LOG_DIR (./logs by default), so I wrote logs/wabi-server.log.<date>. SECURITY-MODEL.md got the same facts as a short entry under WS-6. It also names the recipient room user-<id>, which staff cannot join, and says a TURN relay sees network addresses and traffic volume, not the file.\n\nI checked every claim against the code first. The three p2p handlers in media_reactions_signaling.rs send only to an active account's user-<id> room and store nothing. socketioxide and engineioxide are built without tracing. tungstenite has a trace-level \"Received message\" line, and tracing-subscriber's default tracing-log bridge passes it to the file logger set up in startup.rs.",
+  "files": [
+   "core/crates/wabi-server/tests/realtime_security_contract.rs",
+   "docs/plans/2026-12-08-authorization-adjudication.md",
+   "docs/SECURITY-MODEL.md"
+  ],
+  "targets_touched": [
+   "realtime_security_contract"
+  ],
+  "commit": "85110c6 (pushed to claude/bold-pasteur-gfch5s)",
+  "test": "direct_transfer_offers_reach_only_the_recipient_not_staff passes. The whole realtime_security_contract target passes (75 passed, 0 failed). python3 -m unittest discover -s scripts/tests passes (72 tests).",
+  "failed_before_fix": "This test pins current behaviour, so it passes on today's code. To check it can catch a leak, I briefly changed on_p2p_offer to send to everyone instead of only the recipient's room. The test then failed: \"transfer signaling reached staff: [Array [String(\\\"p2p-offer\\\"), Object {\\\"fileName\\\": String(\\\"secret-plans.pdf\\\"), \\\"fileSize\\\": Number(1234), ... \\\"senderUsername\\\": String(\\\"member\\\"), \\\"transferId\\\": String(\\\"t-27\\\")}]]\". I restored the file with git checkout and did not commit that change.",
+  "left_visible": "The recipient's connection gets the file name, size, the sender's account and username, and the connection details with network addresses. Whoever runs the machine can see the same offer details if they turn on RUST_LOG=trace, because they are then written to the daily log file in logs/. A TURN relay, when one is used, carries the encrypted traffic and sees network addresses and volume. Staff in the app get nothing, and nothing is written to the data or uploads tree.",
+  "not_done": "The test does not check log output, because tests install no file logger; the trace-logging exposure is written down in the docs instead. Sending over the polling transport does not go through tungstenite, so the trace line covers WebSocket connections only."
+ },
+ "wf_cbd008b5-e9e/fix8a:q29-1-bot-channel-list-counts-private-chats": {
+  "status": "fixed",
+  "what_changed": "handle_list_channel_access in core/crates/wabi-server/src/api/bots.rs now splits the bot's channels with channel_access::is_conversation. \"channels\" keeps only ordinary channels, with the same fields as before. A new \"privateChatCount\" gives the number of DMs and groups. I updated the doc comment. require_owner is unchanged, and set_bot_channel_access, handle_unprompted, handle_audit and handle_rotate were not touched. docs/SECURITY-MODEL.md and docs/features/PROJECT_WORKSPACE.md now say that the list names ordinary channels only and gives DMs and groups as a count. Both also say that the owner holds the bot's token (returned on create and on rotate), can act as the bot with it and see every chat the bot is in, and that the list route does not hide that. No persisted record changed. Commit 3f0a147 is pushed to claude/bold-pasteur-gfch5s, and git status is clean.",
+  "files": [
+   "core/crates/wabi-server/src/api/bots.rs",
+   "core/crates/wabi-server/tests/project_wiki_bot_contract.rs",
+   "docs/SECURITY-MODEL.md",
+   "docs/features/PROJECT_WORKSPACE.md"
+  ],
+  "targets_touched": [
+   "project_wiki_bot_contract"
+  ],
+  "commit": "3f0a147",
+  "test": "project_wiki_bot_contract::bot_channel_list_counts_private_chats_without_naming_them. Setup: a granted text channel with unprompted allowed, plus a Dm and a GroupDm called \"secret circle\", both made by member, with the bot added. The owner's GET returns 200 with channelIds == [granted] and the unprompted flag true. privateChatCount is 2, and the body contains neither \"secret circle\" nor either conversation id. Member and bot credentials get 403. The whole target passes, 17 of 17, including bot_reaches_only_owner_granted_channels_and_cannot_join_others and the unprompted-flag read. scripts/tests unittest also passes, 72 tests.",
+  "failed_before_fix": "assertion `left == right` failed: {\"botUserId\":6,\"channels\":[{\"channelId\":\"ch_7\",\"kind\":\"Text\",\"name\":\"granted\",\"unprompted\":true},{\"channelId\":\"ch_9\",\"kind\":\"Dm\",\"name\":\"dm-count\",\"unprompted\":false},{\"channelId\":\"ch_a\",\"kind\":\"GroupDm\",\"name\":\"secret circle\",\"unprompted\":false}]}\n  left: [\"ch_7\", \"ch_9\", \"ch_a\"]\n right: [\"ch_7\"]",
+  "left_visible": "The owner still sees how many DMs and groups a bot is in, but not their names or ids. The owner holds the bot's token, so acting as the bot they can still list its chats (GET /api/channels) and read them as a member. The docs now say this. Whoever runs the server machine can still read the database and logs. No web, terminal or Tauri code calls this route, so nothing changes on screen.",
+  "not_done": "Nothing the task asked for is left undone. Hiding the bot's chats from the owner who holds its token was outside the task and is not possible on this route."
+ },
+ "wf_cbd008b5-e9e/repair8a:q28-1-media-room-list-hides-private-calls": {
+  "status": "fixed",
+  "what_changed": "The reported problem was real. In core/crates/wabi-server/src/api/media.rs, assign_room only checked whether the caller was an admin. Right after the room lookup, and before the AlreadyPlaced and node checks, it now calls channel_access::private_chat_hidden_from on the room's channel. If the room belongs to a DM or group the caller is not in, the owner included, the answer is the same 404 'room not found' as for an unknown id. If the check cannot be read, it answers 503 'media rooms could not be checked'. The guest/bot/admin check and the owner-only repoint are unchanged, and chat members who are not admins still cannot use the route. I also removed the false \"already_built\" entry for q28-media-room-assign-refuses-staff-outside-private-chats from docs/audits/evidence/2026-12-authz/results/round8-build-order.json; the file lives there, not under docs/plans/ as the reviewers said. No existing test expectation changed.",
+  "files": [
+   "core/crates/wabi-server/src/api/media.rs",
+   "core/crates/wabi-server/tests/helper_resource_security_contract.rs",
+   "docs/audits/evidence/2026-12-authz/results/round8-build-order.json"
+  ],
+  "targets_touched": [
+   "helper_resource_security_contract"
+  ],
+  "test": "helper_resource_security_contract::private_chat_media_rooms_cannot_be_placed_or_moved_by_staff_outside_them. It checks five things:\n- An RBAC admin outside G gets 404 from POST /media/rooms/{id}/assign on G's room, and so does the owner on G, D and 'group-gone'. Each reply body matches the one for an unknown id.\n- The media snapshot and applied_commit_seq do not change.\n- Twin: the admin can still place the voice room.\n- Twin: the owner can place and then repoint the room of H, a group the owner is in.\n- With G's channel row corrupted, assign answers 503 'media rooms could not be checked' and the snapshot does not change.\n\nAll 18 tests in the target pass.",
+  "failed_before_fix": "panicked at helper_resource_security_contract.rs:2167:9: assertion `left == right` failed: a non-owner admin placed G: {\"room\":{\"roomId\":\"room-b9ac7b0d-...\",\"channelId\":\"ch_c\",...,\"assignedNodeId\":\"node-3996...\",\"status\":\"assigned\",\"sfuEndpoint\":\"wss://media.example\",...}}\n  left: 200\n right: 404",
+  "commit": "0c53eb4",
+  "left_visible": "- Admins can still place the rooms of ordinary voice channels. Only the owner can repoint a placed room.\n- Members of a DM or group can find its room through the member-gated find-by-channel route. A member who is also an admin can still place it; the owner, when a member, can also move it.\n- Nobody outside the chat can place, move, close or list a private chat's room, the owner included.\n- A DM or group room whose chat has no admin can now be placed by nobody. No app creates such rooms today.\n- Whoever runs the machine can still read media_rooms.json, the job queue and the database directly.",
+  "not_done": "For the 503 case the test corrupts G's channel row, the same way private_chat_media_room_list_fails_closed does, not its channel_members row as the spec suggested; both readings fail into the same 503 branch. No frontend change was needed: no app calls the assign route. I ran only the helper_resource_security_contract target, not the full crate."
+ },
+ "wf_cbd008b5-e9e/repair8a:q28-3-members-close-their-private-media-room": {
+  "status": "fixed",
+  "what_changed": "The reported problem was only partly true at HEAD. assign_room had already been fixed in 0c53eb4: it returns 404 to anyone outside the chat through private_chat_hidden_from, and the test private_chat_media_rooms_cannot_be_placed_or_moved_by_staff_outside_them covers it. get_room and get_endpoint still returned 403 to an outsider and 404 for an unknown id, so the two could be told apart. That part held.\n\nI added refuse_private_room_outsider in api/media.rs and call it in both handlers after the room lookup and before require_access. A DM or group outsider, the owner included, now gets NotFound, the same as an unknown id. If the chat cannot be read, the handlers return RoomCheckUnavailable (503). Ordinary channels still get require_access and 403.\n\nThe existing test now expects 404 for the same callers: an outsider, the owner, and a removed member. It also checks that the outsider's reply is identical to the reply for an unknown room id. The commit message says the change follows the owner's 2026-12-10 decision.\n\nI did not change the doc sentence at adjudication.md:146. It is now true for all room routes by id: list, get, endpoint, assign and close.",
+  "files": [
+   "core/crates/wabi-server/src/api/media.rs",
+   "core/crates/wabi-server/tests/helper_resource_security_contract.rs"
+  ],
+  "targets_touched": [
+   "helper_resource_security_contract"
+  ],
+  "test": "media_room_and_endpoint_reads_require_current_channel_membership (updated). I ran the whole helper_resource_security_contract target: 18 passed. authz_default_deny_contract also passed.",
+  "failed_before_fix": "thread 'media_room_and_endpoint_reads_require_current_channel_membership' panicked at core/crates/wabi-server/tests/helper_resource_security_contract.rs:453:13: assertion `left == right` failed  left: 403  right: 404",
+  "commit": "f7ca5ca27de4a18f80f6038d7127805a72253aed",
+  "left_visible": "Only members of a DM or group see its media room through list, get, endpoint, assign and close. Everyone outside the chat, the owner included, gets 404 as for an unknown id. GET /media/rooms/by-channel/{channel_id} (find_by_channel) is unchanged. It runs require_access first and returns 403 to non-members. The reviewer did not name it and I did not check what it returns for an unknown channel id. As always, whoever runs the server can read the media registry and the database directly.",
+  "not_done": "cargo fmt could not run because rustfmt is not installed for the pinned 1.93 toolchain, so I checked the formatting by hand. The full workspace test run was not done, only the touched target and authz_default_deny_contract."
+ },
+ "wf_cbd008b5-e9e/repair8a:q28-5-pin-private-call-routes-refuse-staff-outsiders": {
+  "status": "fixed",
+  "commit": "476ae6d",
+  "what_changed": "Problem #1 was real for the REST routes. require_session in core/crates/wabi-server/src/call_access.rs now does the following, in order: it checks the caller is an active account; it reads the direct pair from a dm: key before any lookup; and through the new refuse_private_outsider it refuses anyone outside a DM or group call, the owner and admins included. All three refusals give the same 404 {\"error\":\"Call session not found\"} as a key that was never used. This covers GET session/participants/signals, join, leave, end, emit signal, and subscribe_call on the call WebSocket. create_session's existing-row branch in core/crates/wabi-server/src/api/calls.rs now runs the same check. Ordinary voice channels behave as before, and no persisted record changed.\n\nI rejected the Socket.IO half of #1. require_call_channel runs before the invalid_channel and not_group_member branches. A real group the caller is outside and an unknown id both fail require_access there, and both get the same call-error \"call_access_denied\". The new test now pins that.\n\nProblem #2 (test gap) is fixed. The Socket.IO test now rings, cancels, answers and ends a direct call between x and y while the staff sockets are connected. It checks that no call-* event and no dm: key reaches the owner or admin, and that staff get the same refusal for a real group and an unknown id. The call-state test now compares each staff answer (REST and WebSocket, group and direct key) with the answer for a never-used key, instead of asserting 403.\n\nFollowing the owner's decision, two existing tests now expect 404 instead of 403 for the same callers and still assert a refusal: private_call_rest_rejects_nonmembers_and_preserves_authoritative_state, and the group_revocation fixture's removed member joining the group's call. The commit message says so.",
+  "files": [
+   "core/crates/wabi-server/src/call_access.rs",
+   "core/crates/wabi-server/src/api/calls.rs",
+   "core/crates/wabi-server/tests/call_state_contract.rs",
+   "core/crates/wabi-server/tests/channel_access_contract.rs",
+   "core/crates/wabi-server/tests/fixtures/group_revocation.rs"
+  ],
+  "targets_touched": [
+   "call_state_contract",
+   "channel_access_contract"
+  ],
+  "test": "call_state_contract::private_call_routes_refuse_the_owner_and_admins_outside_the_chat (rewritten) and channel_access_contract::group_call_events_never_reach_staff_outside_the_group (extended). Full run: cargo test --locked -p wabi-server --features addons --no-fail-fast. Every failure was on the sandbox-only list except group_revocation, which needed the 404 expectation update. After that update, both touched targets pass apart from the known root-only failed_retention_write test.",
+  "failed_before_fix": "panicked at tests/call_state_contract.rs:886:17: assertion `left == right` failed: user 9 channel:ch_6: {\"error\":\"Channel access denied\",\"type\":\"Forbidden\"}  left: 403  right: 404",
+  "left_visible": "Members of a DM or group still see and act on its calls as before. Staff outside get the same answer as for a key that was never used, over REST, the call WebSocket and Socket.IO call-initiate. One leak is left: a create with an arbitrary session id that is neither channel:- nor dm:-shaped and collides with an existing private call gets 404 instead of being created, so whoever sends it can tell that id is taken. A collision cannot succeed, so this cannot be made identical. Staff still get 403 \"Channel access denied\" when creating a call in a group they are outside, but a group that exists with no call gives the same answer, so the call's existence stays hidden. Whoever runs the machine can still read the database and logs.",
+  "not_done": "The Socket.IO 'group not found' versus 'not a member' change was not needed (see what_changed). I did not run the frontend checks because no frontend code changed. The frontend's getSession already treats 404 as no session."
+ },
+ "wf_cbd008b5-e9e/repair8a:q27-3-pin-direct-transfers-and-correct-the-docs": {
+  "status": "fixed",
+  "commit": "cc6161bcb9f651516d418c0a8826de68992ad247",
+  "what_changed": "Both reported problems were real, and I fixed both. No production code changed: the server already only relays the transfer offer.\n\nProblem 1 (test strength): I added a helper, decoded_events, to realtime_security_contract.rs. It goes through every .wseg segment under the engine's data dir, finds each record's stream id with stream_id_candidates and stream_id_hash, decrypts the record with the engine's key registry, and decodes the ReplayEnvelope. If a record will not decrypt, the test fails rather than skipping it.\n\ndirect_transfer_offers_reach_only_the_recipient_not_staff now does three things:\n- It asserts that no decoded event type or payload contains \"secret-plans.pdf\" or \"t-27\".\n- It keeps the plain byte scan, now for both strings, over the data tree (read model and other plaintext files) and the uploads directory.\n- It replaces the hand-written control file with a real control. An ordinary message carrying a marker is sent through the socket path. The decoded check finds the marker, and a byte scan of the streams/ segments does not, which shows the encrypted log is a blind spot for byte scans.\n\nThe doc comment now names which stores each check covers.\n\nProblem 2 (wording): I checked that on_p2p_offer and on_p2p_answer forward offer and answer as received. I then added one sentence after the \"encrypted\" claim in row 27 of the adjudication doc, and after \"...not the file.\" in docs/SECURITY-MODEL.md. It says the keys are agreed through the server's own signaling, so the encryption protects against onlookers on the network, not against an operator who alters the offer, and it is not independently verified operator-blind encryption. SECURITY-MODEL.md also now says which stores the test checks.\n\nNo existing expectation was loosened. The whole realtime_security_contract target passes: 75 tests, 0 failed. Pushed to claude/bold-pasteur-gfch5s; git status --short is empty.",
+  "files": [
+   "core/crates/wabi-server/tests/realtime_security_contract.rs",
+   "docs/SECURITY-MODEL.md",
+   "docs/plans/2026-12-08-authorization-adjudication.md"
+  ],
+  "targets_touched": [
+   "realtime_security_contract"
+  ],
+  "test": "realtime_security_contract::direct_transfer_offers_reach_only_the_recipient_not_staff (strengthened). Command: CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons --test realtime_security_contract",
+  "failed_before_fix": "This fix changes only the test, so I proved it with a temporary production probe. In on_p2p_offer, the probe stored the offer's file name as a WabiDB event: stream \"probe:q27\", event type \"probe_offer\", run through engine().run_command. With the probe in place, the previous version of the test (from HEAD) still passed: \"test result: ok. 1 passed; 0 failed\". The new test failed for the right reason: \"panicked at core/crates/wabi-server/tests/realtime_security_contract.rs:1568:13: transfer stored as WabiDB event probe_offer on probe:q27\". I removed the probe with git checkout of media_reactions_signaling.rs and never committed it.",
+  "left_visible": "The file name, size, sender account and name, and connection details still pass through the server to the recipient's user-<id> room only; staff cannot join it and the server stores nothing. If whoever runs the machine turns on RUST_LOG=trace, the WebSocket library writes these messages to the daily log file; the docs already said this. A server operator who deliberately rewrites the offer or answer could sit in the middle of the transfer and read the file; the docs now say so. The test still does not check log output.",
+  "not_done": "No frontend changes; none were needed. I did not run the full wabi-server suite, only the touched target realtime_security_contract, which passed in full."
+ },
+ "wf_cbd008b5-e9e/repair8a:sweep": {
+  "status": "fixed",
+  "what_changed": "sweep#5 (fixed in this round): the owner's bot settings routes POST /api/bot/channel-access, /api/bot/project-access and /api/bot/unprompted (allow=true) answered 404 for a dm- id that does not exist and 400 for one that does. Now a missing dm- id gets the same 400 and body as an existing DM, the way require_access and server_center's channel gate already answer. On project-access, the DM/group check now runs before the Planning/Project kind check, so both routes refuse a DM with the same message (\"Bots cannot be granted DMs or groups; their members decide who joins\"). The owner and is_bot checks are unchanged, and no persisted record changes. Group ids (group-{request}) are not built from account ids, so only dm- needs this.\nsweep#1 and sweep#2 were already fixed on the branch before this step, and I checked both in the code. In commit 476ae6d, call_access.rs require_session checks the direct pair from the key before the lookup. It answers outsiders of a DM or group call with the same 404 \"Call session not found\" as a key that was never used, and call_state_contract.rs:887-906 compares each answer with a never-used key. In commit 0c53eb4, media.rs assign_room calls private_chat_hidden_from and answers 404, or 503 when the chat cannot be read, with a test in helper_resource_security_contract.rs. Both targets pass (11/11 and 18/18), so I made no further change for those two.",
+  "files": [
+   "core/crates/wabi-server/src/api/bots.rs",
+   "core/crates/wabi-server/tests/project_wiki_bot_contract.rs"
+  ],
+  "targets_touched": [
+   "project_wiki_bot_contract"
+  ],
+  "test": "bot_settings_answer_a_missing_dm_like_an_existing_one in core/crates/wabi-server/tests/project_wiki_bot_contract.rs. The whole target now passes 18/18; call_state_contract passes 11/11 and helper_resource_security_contract 18/18.",
+  "failed_before_fix": "assertion `left == right` failed: /bot/channel-access allow=true tells the owner whether the DM exists\n  left: (400, Object {\"error\": String(\"Bots cannot be granted DMs or groups; their members decide who joins\"), \"type\": String(\"BadRequest\")})\n right: (404, Object {\"error\": String(\"Channel not found\"), \"type\": String(\"NotFound\")})",
+  "commit": "99d2eb1 (pushed to claude/bold-pasteur-gfch5s)",
+  "left_visible": "The owner can still tell whether an id exists for ordinary (non-dm-) channel ids, which get 404 when missing. Group ids are not built from account ids, so they cannot be guessed. POST /api/bot/unprompted with allow=false reads no channel and answers 200 for any id, so it reveals nothing. Ordinary voice-channel call sessions still answer 404 when missing and 403 to outsiders when they exist; those are not private chats.",
+  "not_done": "No new change for sweep#1 or sweep#2: both were already fixed and tested on the branch (476ae6d, 0c53eb4). Frontend tests were not run because no frontend code changed."
+ },
+ "wf_cbd008b5-e9e/prove8a:targets-and-suite": {
+  "repeat_runs": [
+   "helper_resource_security_contract: 18 passed / 0 failed in all 3 runs",
+   "authz_default_deny_contract: 1 passed / 0 failed in all 3 runs",
+   "call_state_contract: 11 passed / 0 failed in all 3 runs",
+   "channel_access_contract: 76 passed / 1 failed in all 3 runs. The failure each time was failed_retention_write_preserves_policy_and_rolls_back_new_channel, which is on the sandbox list (non-root user needed)",
+   "admin_rank_contract: 5 passed / 0 failed in all 3 runs",
+   "realtime_security_contract: 75 passed / 0 failed in all 3 runs",
+   "project_wiki_bot_contract: 18 passed / 0 failed in all 3 runs",
+   "frontend: there is no Rust test target named 'frontend' in core/crates/wabi-server, so I ran it as the frontend unit tests (bun test --isolate src/lib) 3 times. All 3 runs gave the same result: 3663 pass, 3 skip, 1 fail, 1 error (3667 tests across 366 files, 62179 expect() calls). The 1 fail and 1 error both come from src/lib/workspaces/sheets/fileAdapter.test.ts ('Cannot find package xlsx'), which the skill file lists as a known environment problem. No test changed result between runs."
+  ],
+  "unstable": [],
+  "passed": 1458,
+  "failed": 12,
+  "ignored": 12,
+  "failing_tests": [
+   "anchor::tests::anchor_serves_embedded_immutable_assets_locally_and_forwards_missing_versions",
+   "app_router::embedded_immutable_tests::only_exact_public_immutable_paths_are_local",
+   "listener::tests::explicit_ipv6_loopback_is_preserved",
+   "rate_limit::tests::cold_boot_assets_do_not_exhaust_the_unmatched_allowance_but_missing_versions_do",
+   "boot_brand_injection::recomposes_when_policy_changes",
+   "boot_brand_injection::publication_with_unchanged_mtime_cannot_pin_stale_branding",
+   "boot_brand_injection::brand_json_cannot_break_out_of_script",
+   "boot_brand_injection::injects_brand_into_index_and_deep_links",
+   "boot_brand_injection::rejects_non_hex_accent",
+   "boot_brand_injection::stock_server_serves_untouched_shell",
+   "channel_access_contract::failed_retention_write_preserves_policy_and_rolls_back_new_channel",
+   "recovery_peer_operator_contract::allocated_cleanup_failure_closes_admission_and_restart_refuses_remnants"
+  ],
+  "not_on_sandbox_list": [],
+  "frontend": "frontend/ changed since 0fa8063: 6 files (adminRankAffordances.ts and its test, StorageCenter.svelte, and the en/es/th locale files). (1) bun test --isolate src/lib: 3663 pass, 3 skip, 1 fail, 1 error. The fail and the error are both the known xlsx environment problem in src/lib/workspaces/sheets/fileAdapter.test.ts; the result was the same in all 3 runs. (2) bun run check: exactly 4 errors, all \"Cannot find module 'xlsx'\" in sheets/fileAdapter.ts (lines 1, 38, 92) and fileAdapter.test.ts (line 2), which is the known environment problem; also 115 warnings, none of them errors. (3) node scripts/check-i18n.mjs: exit 0, es.json OK, th.json OK, all locale files match the base keys.",
+  "tree_clean": true,
+  "notes": "I changed no files. HEAD is 99d2eb1. The full suite was run once with --no-fail-fast; the log is <scratch>/after-8a-tests.log. I counted 81 'test result' lines: 1458 passed, 12 failed, 12 ignored. The last full run had 1446 passed with the same 12 failures and 12 ignored, so there are 12 more passing tests and nothing new failing. All 12 failures are on the sandbox-only list in the skill file: 9 need a real frontend build (frontend/build is empty here), 1 needs IPv6, and 2 need a non-root user. In this run the unit-test failures appeared only once (under --lib), not twice as the skill file describes. The failing targets were --lib, boot_brand_injection, channel_access_contract and recovery_peer_operator_contract. No failure was off the list, so there were no 5x reruns. The logs of the three repeat runs are <scratch>/rep8a-1.log, rep8a-2.log and rep8a-3.log in the same folder, and the frontend logs are fe8a-1.log through fe8a-3.log, fe8a-check.log and fe8a-i18n.log there too. git status --short was empty at the end."
  }
 }

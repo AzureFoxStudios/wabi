@@ -5,7 +5,6 @@
    "name": "8b",
    "title": "Plain refusals",
    "ids": [
-    "q28-private-media-room-reads-and-placement-answer-not-found",
     "q38-blob-download-needs-account-or-helper",
     "q18-own-report-closed-to-its-subject",
     "q20-server-mute-refuses-peer-screen-share",
@@ -148,7 +147,8 @@
   "q27-owner-private-chat-file-removal-confirm-and-log-server": "built in round 8a (655da31)",
   "q27-storage-center-private-chat-confirm-ui": "built in round 8a (1e714e2)",
   "q27-pin-direct-transfers-invisible-to-staff": "built in round 8a (85110c6)",
-  "q29-bot-channel-list-counts-private-chats": "built in round 8a (3f0a147)"
+  "q29-bot-channel-list-counts-private-chats": "built in round 8a (3f0a147)",
+  "q28-private-media-room-reads-and-placement-answer-not-found": "built by round 8a repairs 0c53eb4 and f7ca5ca: the reviewers reported the same gap and the repairs built it, with three old expectations changed from 403 to 404"
  },
  "tasks": {
   "q28-media-room-assign-refuses-staff-outside-private-chats": {
