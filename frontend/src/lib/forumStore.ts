@@ -258,7 +258,7 @@ export function createForumWorkspace() {
 					category,
 				}),
 			});
-			if (!res.ok) throw new Error(`Failed to create thread: ${res.statusText}`);
+			if (!res.ok) throw new Error(await refusalReason(res, `Failed to create thread: ${res.statusText}`));
 			const post: ForumPost = mapForumPost(await res.json());
 			// Keep the server acknowledgement for an existing draft transaction,
 			// but never write the result into a retired view.
@@ -291,7 +291,7 @@ export function createForumWorkspace() {
 					body: JSON.stringify({ body: withForumImages(body, attachments || []), tags }),
 				}
 			);
-			if (!res.ok) throw new Error(`Failed to create post: ${res.statusText}`);
+			if (!res.ok) throw new Error(await refusalReason(res, `Failed to create post: ${res.statusText}`));
 			const post: ForumPost = mapForumPost(await res.json());
 			// Keep the server acknowledgement for an existing draft transaction,
 			// but never write the result into a retired view.
@@ -328,7 +328,7 @@ export function createForumWorkspace() {
 					body: JSON.stringify({ direction }),
 				}
 			);
-			if (!res.ok) throw new Error(`Failed to vote: ${res.statusText}`);
+			if (!res.ok) throw new Error(await refusalReason(res, `Failed to vote: ${res.statusText}`));
 			const post: ForumPost = mapForumPost(await res.json());
 	 if (!isCurrent()) return null;
 			updatePostInStore(threadId, post);

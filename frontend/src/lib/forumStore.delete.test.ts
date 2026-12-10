@@ -38,3 +38,21 @@ test('renaming a category re-sends each thread title and tags',async()=>{
  expect(await w.renameForumCategory('forum','General','Renamed')).toBe(true);
  expect(sent).toEqual([{body:'Body',title:'Title',tags:['kept'],category:'Renamed'}]);w.dispose();
 });
+test('a refused new thread, reply or vote shows the server reason',async()=>{
+ const w=createForumWorkspace();respond=()=>json({threads:[post]});await w.loadThreads('forum');
+ respond=()=>json({error:'You are muted in this channel'},403);
+ expect(await w.createThread('forum','B','T',[])).toBeNull();expect(get(w.forumErrorStore)).toBe('You are muted in this channel');
+ w.forumErrorStore.set(null);
+ expect(await w.createPost('forum','thread','B')).toBeNull();expect(get(w.forumErrorStore)).toBe('You are muted in this channel');
+ w.forumErrorStore.set(null);
+ expect(await w.votePost('forum','thread','starter','up')).toBeNull();expect(get(w.forumErrorStore)).toBe('You are muted in this channel');
+ expect(get(w.forumThreadsStore)).toHaveLength(1);expect(get(w.forumThreadsStore)[0].votes_up).toBe(0);w.dispose();
+});
+test('a refused new thread, reply or vote without a JSON reason keeps the fallback text',async()=>{
+ const w=createForumWorkspace();respond=()=>json({threads:[post]});await w.loadThreads('forum');
+ respond=()=>Promise.resolve(new Response('nope',{status:403,statusText:'Forbidden'}));
+ expect(await w.createThread('forum','B','T',[])).toBeNull();expect(get(w.forumErrorStore)).toBe('Failed to create thread: Forbidden');
+ expect(await w.createPost('forum','thread','B')).toBeNull();expect(get(w.forumErrorStore)).toBe('Failed to create post: Forbidden');
+ expect(await w.votePost('forum','thread','starter','up')).toBeNull();expect(get(w.forumErrorStore)).toBe('Failed to vote: Forbidden');
+ expect(get(w.forumThreadsStore)).toHaveLength(1);w.dispose();
+});
