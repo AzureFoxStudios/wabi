@@ -318,6 +318,11 @@ pub(crate) struct AuthToken(pub String);
 #[derive(Clone, Copy)]
 pub(crate) struct HandshakePresence(pub UserPresence);
 
+/// Outermost connect middleware: it runs before the middleware that installs
+/// every event handler, so a refused connection never has a handler. Handlers
+/// are installed after this authorisation and before the library inserts the
+/// socket; their bodies then wait for the connect gate (see
+/// `connect_gate_open`).
 async fn authorize_socket_connect(
     socket: SocketRef,
     Data(auth): Data<Value>,
@@ -1010,17 +1015,83 @@ tokio::task_local! {
     static SOCKET_EVENT_CREDENTIAL: Arc<tokio::sync::OnceCell<SocketCredentialProof>>;
 }
 
+/// Whether a socket's connect step has finished. Handlers are installed in
+/// connect middleware, before the library inserts the socket and sends the
+/// connect packet; their bodies wait here until the connect handler has run,
+/// so an event sent right after "40" is held rather than dropped.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GateState {
+    Pending,
+    Open,
+    Closed,
+}
+
+#[derive(Clone)]
+struct ConnectGate(tokio::sync::watch::Receiver<GateState>);
+
+/// Kept in the socket's extensions for its whole life, so receivers never
+/// see the sender dropped.
+#[derive(Clone)]
+struct ConnectGateTx(Arc<tokio::sync::watch::Sender<GateState>>);
+
+fn install_connect_gate(socket: &SocketRef) {
+    let (tx, rx) = tokio::sync::watch::channel(GateState::Pending);
+    socket.extensions.insert(ConnectGateTx(Arc::new(tx)));
+    socket.extensions.insert(ConnectGate(rx));
+}
+
+fn settle_connect_gate(socket: &SocketRef, settled: GateState) {
+    if let Some(ConnectGateTx(tx)) = socket.extensions.get::<ConnectGateTx>() {
+        // Only Pending changes: a closed socket stays closed.
+        tx.send_if_modified(|state| {
+            if *state == GateState::Pending {
+                *state = settled;
+                true
+            } else {
+                false
+            }
+        });
+    }
+}
+
+/// Called last in the connect handler, after insertion, the connect packet
+/// and `set_connected`, so a released body can emit.
+fn open_connect_gate(socket: &SocketRef) {
+    settle_connect_gate(socket, GateState::Open);
+}
+
+/// Called on disconnect: held bodies of a socket that never finished its
+/// connect step are discarded.
+fn close_connect_gate(socket: &SocketRef) {
+    settle_connect_gate(socket, GateState::Closed);
+}
+
+/// Wait until the socket's connect step has finished. True when it opened;
+/// false when the socket closed first. A socket without a gate (bare test
+/// fixtures only) counts as open.
+pub(crate) async fn connect_gate_open(socket: &SocketRef) -> bool {
+    let Some(ConnectGate(mut rx)) = socket.extensions.get::<ConnectGate>() else {
+        return true;
+    };
+    let settled = rx.wait_for(|state| *state != GateState::Pending).await.map(|state| *state);
+    matches!(settled, Ok(GateState::Open))
+}
+
 /// Retain a single credential reader through the existing owned callback.
 /// Identity resolution happens after membership admission inside the future;
 /// repeated checks reuse this reader even when a denial writer is queued.
+/// It first waits for the socket's connect gate, before taking any lease or
+/// credential reader, so a held body pins nothing a denial writer needs.
 async fn scoped_socket_event<F>(
     operations: crate::instance_operations::InstanceOperations,
+    socket: SocketRef,
     future: F,
-) -> F::Output
-where
-    F: std::future::Future + Send + 'static,
-    F::Output: Send + 'static,
+) where
+    F: std::future::Future<Output = ()> + Send + 'static,
 {
+    if !connect_gate_open(&socket).await {
+        return;
+    }
     let context = SOCKET_EVENT_CREDENTIAL
         .try_with(Arc::clone)
         .unwrap_or_else(|_| Arc::new(tokio::sync::OnceCell::new()));
@@ -1028,6 +1099,29 @@ where
         SOCKET_EVENT_CREDENTIAL.scope(context, future).await
     })
     .await
+}
+
+/// Test-only stall inside the connect step: (engine sid, entered, release).
+#[cfg(test)]
+pub(crate) static CONNECT_HANDLER_TEST_HOOK: std::sync::Mutex<
+    Option<(String, tokio::sync::oneshot::Sender<()>, std::sync::mpsc::Receiver<()>)>,
+> = std::sync::Mutex::new(None);
+
+#[cfg(test)]
+fn connect_handler_test_hook(socket: &SocketRef) {
+    let armed = {
+        let mut slot = CONNECT_HANDLER_TEST_HOOK.lock().unwrap();
+        match slot.as_ref() {
+            Some((sid, _, _)) if *sid == socket.id.to_string() => slot.take(),
+            _ => None,
+        }
+    };
+    if let Some((_, entered, release)) = armed {
+        let _ = entered.send(());
+        // block_in_place: a plain blocking recv could strand tasks queued in
+        // this worker's LIFO slot.
+        let _ = tokio::task::block_in_place(|| release.recv_timeout(Duration::from_secs(10)));
+    }
 }
 
 async fn socket_credential_reader(app: &AppState) -> Option<SocketCredentialProof> {
@@ -1612,6 +1706,136 @@ mod socket_event_admission_tests {
         );
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn join_sent_right_after_connected_is_handled_while_the_connect_step_is_stalled() {
+        let (_directory, _app_state, app, token, _, _) = fixture_app().await;
+        let open = transport(
+            &app,
+            Method::GET,
+            "/socket.io/?EIO=4&transport=polling",
+            String::new(),
+        )
+        .await;
+        let handshake: Value = serde_json::from_str(open.strip_prefix('0').unwrap()).unwrap();
+        let sid = handshake["sid"].as_str().unwrap().to_string();
+        let path = format!("/socket.io/?EIO=4&transport=polling&sid={sid}");
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        *CONNECT_HANDLER_TEST_HOOK.lock().unwrap() = Some((sid, entered_tx, release_rx));
+        transport(
+            &app,
+            Method::POST,
+            &path,
+            format!("40{}", json!({"token": token})),
+        )
+        .await;
+        // The library sends the connect packet before its connect handler.
+        // The engine's first ping can be queued ahead of it; answer and poll on.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let body = transport(&app, Method::GET, &path, String::new()).await;
+                if body.split('\u{1e}').any(|packet| packet.starts_with("40")) {
+                    return;
+                }
+                assert!(
+                    body.split('\u{1e}').all(|packet| packet == "2"),
+                    "unexpected packets before the connect packet: {body}"
+                );
+                transport(&app, Method::POST, &path, "3".to_string()).await;
+            }
+        })
+        .await
+        .expect("connect packet never arrived");
+        tokio::time::timeout(Duration::from_secs(5), entered_rx)
+            .await
+            .expect("connect handler never reached")
+            .unwrap();
+        // The POST dispatches the event inline before it answers, so it has
+        // been handled or dropped by the time this returns.
+        transport(
+            &app,
+            Method::POST,
+            &path,
+            r#"42["join","event-owner"]"#.to_string(),
+        )
+        .await;
+        release_tx.send(()).unwrap();
+        let init = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let response = app
+                    .clone()
+                    .oneshot(
+                        Request::builder()
+                            .method(Method::GET)
+                            .uri(&path)
+                            .body(Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), StatusCode::OK);
+                let body = String::from_utf8(
+                    to_bytes(response.into_body(), 1024 * 1024).await.unwrap().to_vec(),
+                )
+                .unwrap();
+                if body.contains(r#"42["init""#) {
+                    return;
+                }
+                if body.split('\u{1e}').any(|packet| packet == "2") {
+                    transport(&app, Method::POST, &path, "3".to_string()).await;
+                }
+            }
+        })
+        .await;
+        assert!(init.is_ok(), "join sent after the connect packet was dropped");
+    }
+
+    #[tokio::test]
+    async fn connect_gate_holds_bodies_until_open_and_drops_them_when_closed() {
+        let (_directory, state, socket, _, _, _) = fixture().await;
+        let operations = state.app.instance_operations.clone();
+
+        install_connect_gate(&socket);
+        let ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = ran.clone();
+        let mut held = Box::pin(scoped_socket_event(operations.clone(), socket.clone(), async move {
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        }));
+        assert!(futures::poll!(held.as_mut()).is_pending());
+        assert!(!ran.load(std::sync::atomic::Ordering::SeqCst), "body ran before the gate opened");
+        open_connect_gate(&socket);
+        tokio::time::timeout(Duration::from_secs(5), held).await.unwrap();
+        assert!(ran.load(std::sync::atomic::Ordering::SeqCst), "body never ran after the gate opened");
+
+        install_connect_gate(&socket);
+        let ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = ran.clone();
+        let mut held = Box::pin(scoped_socket_event(operations, socket.clone(), async move {
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        }));
+        assert!(futures::poll!(held.as_mut()).is_pending());
+        close_connect_gate(&socket);
+        tokio::time::timeout(Duration::from_secs(5), held).await.unwrap();
+        assert!(!ran.load(std::sync::atomic::Ordering::SeqCst), "body of a closed socket ran");
+
+        open_connect_gate(&socket);
+        assert!(!connect_gate_open(&socket).await, "a closed gate reopened");
+    }
+
+    #[test]
+    fn every_socket_event_body_waits_for_the_connect_gate() {
+        let wiring = include_str!("wiring.rs");
+        let chunks: Vec<&str> = wiring.split("socket.on(").collect();
+        assert!(chunks.len() - 1 >= 98, "expected every handler, found {}", chunks.len() - 1);
+        for chunk in &chunks[1..] {
+            assert!(
+                chunk.contains("scoped_socket_event(") || chunk.contains("connect_gate_open("),
+                "handler body does not wait for the connect gate: {}",
+                chunk.lines().next().unwrap_or_default()
+            );
+        }
+    }
+
     #[tokio::test]
     async fn recheck_disconnects_an_admitted_socket_whose_token_was_revoked_before_insertion() {
         let (_directory, state, socket, io, _, claims) = fixture().await;
@@ -1697,7 +1921,7 @@ mod socket_event_admission_tests {
         .unwrap();
         assert!(validate_token_sync(&token, &app.config.jwt_secret).is_err());
         socket.extensions.insert(AuthToken(token));
-        scoped_socket_event(app.instance_operations.clone(), async move {
+        scoped_socket_event(app.instance_operations.clone(), socket.clone(), async move {
             let _membership = state.app.membership_gate.clone().read_owned().await;
             assert!(resolve_identity(&socket, &state).await.is_some());
             // The temporary identity above has already dropped; the callback
@@ -1730,7 +1954,7 @@ mod socket_event_admission_tests {
         let (release, release_rx) = tokio::sync::oneshot::channel();
         let message_channel = channel.clone();
         let caller = tokio::spawn(async move {
-            scoped_socket_event(operations, async move {
+            scoped_socket_event(operations, socket.clone(), async move {
                 let _membership = state.app.membership_gate.clone().read_owned().await;
                 assert!(resolve_identity(&socket, &state).await.is_some());
                 started.send(()).unwrap();
