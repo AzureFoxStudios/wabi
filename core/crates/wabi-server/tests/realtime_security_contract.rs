@@ -1384,12 +1384,85 @@ fn files_containing(root: &Path, needle: &[u8]) -> Vec<std::path::PathBuf> {
     found
 }
 
+/// Every committed event in the WabiDB log, decoded through the engine's own
+/// key registry: `(stream id, event type, payload)`. Segments hold only
+/// AES-GCM ciphertext, so a byte scan of them cannot see what an event says;
+/// this reads what the server actually stored. A record that does not
+/// decrypt fails the test rather than being skipped.
+async fn decoded_events(state: &AppState) -> Vec<(String, String, Vec<u8>)> {
+    use wabidb::{
+        crypto::aes_gcm_record::decrypt_record, sequencer::types::ReplayEnvelope,
+        stream_log::segment_reader::SegmentReader,
+    };
+    let engine = state.wdb.engine();
+    let streams = engine.data_dir().join("streams");
+    let mut decoded = Vec::new();
+    let mut segments = 0;
+    for kind in std::fs::read_dir(&streams).unwrap().flatten() {
+        let Ok(stream_dirs) = std::fs::read_dir(kind.path()) else { continue };
+        for stream_dir in stream_dirs.flatten() {
+            let dir_name = stream_dir.file_name().to_string_lossy().into_owned();
+            let candidates = wabidb::sequencer::stream_id_candidates(&dir_name);
+            let Ok(files) = std::fs::read_dir(stream_dir.path().join("events")) else { continue };
+            for file in files.flatten() {
+                let path = file.path();
+                if path.extension() != Some(std::ffi::OsStr::new("wseg")) {
+                    continue;
+                }
+                segments += 1;
+                let records = SegmentReader::open(&path)
+                    .await
+                    .unwrap()
+                    .read_records()
+                    .await
+                    .unwrap();
+                for record in records {
+                    let stream = candidates
+                        .iter()
+                        .find(|id| {
+                            wabidb::stream_identity::stream_id_hash(id)
+                                == record.header.stream_id_hash
+                        })
+                        .unwrap_or_else(|| panic!("no stream id for a record in {path:?}"));
+                    let key = engine
+                        .key_registry()
+                        .lock()
+                        .await
+                        .get_active_key(stream, record.header.commit_seq)
+                        .unwrap()
+                        .key_material;
+                    let plaintext = decrypt_record(
+                        &key,
+                        record.header.commit_seq,
+                        &record.header.encode(),
+                        &record.payload,
+                    )
+                    .unwrap_or_else(|error| panic!("record in {path:?} did not decode: {error}"));
+                    let envelope: ReplayEnvelope = serde_json::from_slice(&plaintext).unwrap();
+                    decoded.push((envelope.stream_id, envelope.event_type, envelope.payload));
+                }
+            }
+        }
+    }
+    assert!(segments > 0, "no event segments found under {streams:?}");
+    decoded
+}
+
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|window| window == needle)
+}
+
 /// A direct person-to-person transfer (question 27): the offer, answer and
 /// connection candidates pass through the server only to the recipient's
-/// account room. Staff cannot join another account's room, receive none of
-/// the signaling, and the server writes the file name nowhere in its data or
-/// uploads tree. This covers stored data only, not log output: tests install
-/// no file logger, so what a trace-level log would hold is not checked here.
+/// account room. Staff cannot join another account's room and receive none of
+/// the signaling. The server stores neither the file name nor the transfer
+/// id: no decoded WabiDB event (the encrypted event log, read through the
+/// engine's keys) holds them, and no file under the data or uploads tree
+/// holds them in plain bytes (the SQLite read model, uploads and any other
+/// plaintext file). A control message shows the decoded check sees what a
+/// byte scan of the encrypted segments cannot. This covers stored data only,
+/// not log output: tests install no file logger, so what a trace-level log
+/// would hold is not checked here.
 #[tokio::test]
 async fn direct_transfer_offers_reach_only_the_recipient_not_staff() {
     let dir = tempfile::tempdir().unwrap();
@@ -1405,7 +1478,7 @@ async fn direct_transfer_offers_reach_only_the_recipient_not_staff() {
     assert!(state.is_owner(owner as i64).await);
     let app = app(&state);
 
-    let sender = SocketClient::connect(&app, &jwt(&state, &claims(sender_id, false))).await;
+    let mut sender = SocketClient::connect(&app, &jwt(&state, &claims(sender_id, false))).await;
     let mut recipient =
         SocketClient::connect(&app, &jwt(&state, &claims(recipient_id, false))).await;
     let mut owner_socket = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
@@ -1456,16 +1529,55 @@ async fn direct_transfer_offers_reach_only_the_recipient_not_staff() {
         assert!(leaked.is_empty(), "transfer signaling reached staff: {leaked:?}");
     }
 
-    // The scan itself finds a name that is written (control).
-    let control = tempfile::tempdir().unwrap();
-    std::fs::create_dir(control.path().join("nested")).unwrap();
-    std::fs::write(control.path().join("nested/x"), b"..secret-plans.pdf..").unwrap();
-    assert_eq!(files_containing(control.path(), b"secret-plans.pdf").len(), 1);
+    // Control: an ordinary message the server does store. The decoded
+    // check finds its text; a byte scan of the encrypted segments does not.
+    let marker = "control-marker-q27-stored-message";
+    let room = state
+        .wdb
+        .create_channel("transfer control", ChannelKind::Text, sender_id, false)
+        .await
+        .unwrap();
+    state
+        .wdb
+        .add_channel_member(&room, sender_id, MemberRole::Member)
+        .await
+        .unwrap();
+    sender
+        .emit(
+            "message",
+            json!({"channelId": room, "text": marker, "clientMessageId": "q27-control"}),
+        )
+        .await;
+    sender.event("message-accepted").await;
+    assert!(
+        decoded_events(&state)
+            .await
+            .iter()
+            .any(|(_, _, payload)| contains(payload, marker.as_bytes())),
+        "the decoded-event check cannot see a stored message"
+    );
+    let segments_dir = state.wdb.engine().data_dir().join("streams");
+    assert!(
+        files_containing(&segments_dir, marker.as_bytes()).is_empty(),
+        "segments hold plain bytes; the byte scan alone would cover them"
+    );
 
+    // The encrypted event log, decoded.
+    for (stream, event_type, payload) in decoded_events(&state).await {
+        for needle in [&b"secret-plans.pdf"[..], &b"t-27"[..]] {
+            assert!(
+                !contains(event_type.as_bytes(), needle) && !contains(&payload, needle),
+                "transfer stored as WabiDB event {event_type} on {stream}"
+            );
+        }
+    }
+    // Plaintext stores: the read model, uploads and every other plain file.
     let uploads = Path::new(&state.config.uploads_dir).to_path_buf();
     for root in [dir.path().to_path_buf(), uploads] {
-        let stored = files_containing(&root, b"secret-plans.pdf");
-        assert!(stored.is_empty(), "transfer file name stored on the server: {stored:?}");
+        for needle in [&b"secret-plans.pdf"[..], &b"t-27"[..]] {
+            let stored = files_containing(&root, needle);
+            assert!(stored.is_empty(), "transfer stored on the server: {stored:?}");
+        }
     }
 }
 

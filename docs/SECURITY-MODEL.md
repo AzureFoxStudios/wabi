@@ -573,13 +573,18 @@ A defensive security review of wabi-server/socket.io/addons/Tauri was conducted
   sender's account and name, and the connection details with network
   addresses go only to the recipient's account room `user-<id>`, which staff
   cannot join. The server does not store them, list them, or show them to
-  staff in the app (`realtime_security_contract.rs`
+  staff in the app; the test reads the decoded WabiDB event log and scans
+  the plaintext read model and uploads (`realtime_security_contract.rs`
   `direct_transfer_offers_reach_only_the_recipient_not_staff`). At the default
   log level they are not logged; if whoever runs the machine turns on trace
   logging (`RUST_LOG=trace`), the WebSocket library (tungstenite's
   "Received message" trace line) writes every message, these included, to the
   daily log file `logs/wabi-server.log.<date>`. A TURN relay, when used, sees
-  network addresses and traffic volume, not the file.
+  network addresses and traffic volume, not the file. The encryption keys
+  are agreed through the server's own signaling (the offer and answer pass
+  through it unchecked), so this protects against onlookers on the network,
+  not against a server operator who deliberately alters the offer; it is not
+  independently verified operator-blind encryption.
 - Whiteboard `serve_whiteboard_file` requires real auth.
 
 ### WS-7 — Tauri hardening
