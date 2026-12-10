@@ -1123,6 +1123,10 @@ struct ClearLoginLockoutRequest {
 #[derive(Debug, Deserialize)]
 struct RevokeUploadRequest {
     filename: String,
+    /// The owner's confirm of the DM or group a file is stored in, when the
+    /// owner is not in it (Question 27). Without it such a revoke answers 409.
+    #[serde(default, rename = "confirmConversationId")]
+    confirm_conversation_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2214,6 +2218,34 @@ async fn revoke_upload(
                         );
                     }
                     Ok(_) => {}
+                }
+            }
+        }
+    } else {
+        let meta = state.upload_registry.get(&req.filename).await;
+        match crate::private_file_removal::owner_private_chat_gate(
+            &state,
+            caller,
+            meta.as_ref(),
+            req.confirm_conversation_id.as_deref(),
+        )
+        .await
+        {
+            Err(response) => return response,
+            Ok(None) => {}
+            Ok(Some(removal)) => {
+                if let Err(error) = crate::private_file_removal::append_removal_log(
+                    &state.config.data_dir,
+                    caller,
+                    "revoke",
+                    &req.filename,
+                    &removal,
+                ) {
+                    tracing::error!(%error, "failed to log a private-chat file removal");
+                    return json_error(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "The removal could not be logged, so nothing was removed",
+                    );
                 }
             }
         }

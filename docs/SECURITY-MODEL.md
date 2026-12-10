@@ -539,6 +539,27 @@ A defensive security review of wabi-server/socket.io/addons/Tauri was conducted
   A non-owner admin revokes only its own files, or files whose recorded
   uploader it strictly outranks and that are not in a DM or group; a file with
   no recorded uploader is the owner's to revoke.
+- Owner removal of a private chat's file (Question 27). When the owner
+  revokes (`POST /api/admin/uploads/revoke`) or deletes the bytes of
+  (`DELETE /api/server-center/storage/{filename}`) another person's file
+  stored in a DM or group the owner is not in, the first request answers 409
+  `confirm_private_chat_removal` with the chat's id and name (a group's name,
+  or "DM between <a> and <b>" from its members' usernames). That answer
+  already shows the name even if the owner then cancels, and the cancel is not
+  logged. The removal runs only on a resend carrying that chat's id
+  (`confirmConversationId` in the body or the query). Before anything is
+  removed, one line (time, actor, action `revoke` or `delete_bytes`, filename,
+  chat id and kind, uploader; no chat name) is appended and synced to
+  `<data_dir>/private_file_removals.jsonl` and a warning is logged; if that
+  line cannot be written the request answers 503 and nothing is removed. A
+  line records a confirmed attempt, not that the removal finished. The file is
+  outside WabiDB: whoever runs the machine can read or edit it. Server rank
+  gives no extra reach: admins remain refused as above. The gate checks the
+  chat the upload registry recorded for the file, not every chat its link was
+  posted in: an upload may be unbound to any chat (`api/upload.rs` init with
+  an empty channel id), and plaintext messages do not check where an
+  attachment came from (`socketio/messages.rs` checks this only for encrypted
+  messages).
 - Whiteboard `serve_whiteboard_file` requires real auth.
 
 ### WS-7 — Tauri hardening

@@ -43,6 +43,7 @@ pub mod media;
 pub mod metrics;
 pub mod nodes;
 pub(crate) mod personal_planner;
+pub mod private_file_removal;
 pub mod push_store;
 pub mod rate_limit;
 pub mod replication_transport;

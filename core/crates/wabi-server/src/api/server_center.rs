@@ -6,7 +6,7 @@
 use std::{collections::HashMap, path::{Path as FsPath, PathBuf}, sync::Arc};
 
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{delete, get, post, put},
@@ -1572,10 +1572,19 @@ async fn list_storage(State(state): State<Arc<AppState>>, headers: HeaderMap) ->
     Json(json!({ "totalBytes": total_bytes, "fileCount": files.len(), "summary": summary, "files": files })).into_response()
 }
 
+#[derive(Debug, Default, Deserialize)]
+struct DeleteStorageQuery {
+    /// The owner's confirm of the DM or group the file is stored in, when the
+    /// owner is not in it (Question 27).
+    #[serde(default, rename = "confirmConversationId")]
+    confirm_conversation_id: Option<String>,
+}
+
 async fn delete_storage_file(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Path(filename): Path<String>,
+    Query(query): Query<DeleteStorageQuery>,
 ) -> Response {
     let caller = match crate::api::admin::admin_auth(&headers, &state).await {
         Ok(id) => id,
@@ -1596,11 +1605,37 @@ async fn delete_storage_file(
         return json_error(StatusCode::BAD_REQUEST, "Invalid upload filename");
     }
     let target = PathBuf::from(&state.config.uploads_dir).join(&filename);
-    if state.upload_registry.get(&filename).await.is_none() {
+    let Some(meta) = state.upload_registry.get(&filename).await else {
         return json_error(
             StatusCode::NOT_FOUND,
             "Upload is not present in the registry",
         );
+    };
+    match crate::private_file_removal::owner_private_chat_gate(
+        &state,
+        caller,
+        Some(&meta),
+        query.confirm_conversation_id.as_deref(),
+    )
+    .await
+    {
+        Err(response) => return response,
+        Ok(None) => {}
+        Ok(Some(removal)) => {
+            if let Err(error) = crate::private_file_removal::append_removal_log(
+                &state.config.data_dir,
+                caller,
+                "delete_bytes",
+                &filename,
+                &removal,
+            ) {
+                tracing::error!(%error, file=%filename, "failed to log a private-chat file removal");
+                return json_error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "The removal could not be logged, so nothing was removed",
+                );
+            }
+        }
     }
     if let Err(error) = state
         .upload_registry
