@@ -6200,5 +6200,120 @@
    }
   ],
   "notes": "I changed no source and made no commit. Full log: <scratch>/after-fixes-tests.log. The cargo command exited 0 because the output went through tee; cargo itself reported 5 failing targets: --lib, boot_brand_injection, channel_access_contract, realtime_security_contract and recovery_peer_operator_contract. Totals are summed from 81 'test result' lines: 1443 passed (last run 1410; recent commits added tests), 13 failed, 12 ignored.\n\n12 of the 13 failures are on the sandbox-only list in .agents/skills/wabi-run-tests/SKILL.md:\n- Nine need a real frontend build: anchor, app_router, rate_limit, and the six boot_brand_injection tests.\n- One needs IPv6: listener::tests::explicit_ipv6_loopback_is_preserved.\n- Two need a non-root user: channel_access_contract::failed_retention_write_preserves_policy_and_rolls_back_new_channel and recovery_peer_operator_contract::allocated_cleanup_failure_closes_admission_and_restart_refuses_remnants.\n\nThis time channel_access_contract::racing_answer_and_cancel_never_leave_a_signalling_link passed.\n\nThe only failure not on the list is realtime_security_contract::concurrent_opposing_parent_changes_cannot_store_a_parent_loop. It is intermittent: rerun alone 9 times, it failed once (a different assert, line 164) and passed 8 times. The cause sits in the test's socket.io polling helper (SocketClient::namespace/connect), at connect time, before any channel-move logic runs. The parent-loop check in 9d6f712 was never reached in the failing run, so this does not look like a regression in that check. It may be a connect-time race in the helper's handling of the first poll, or possibly in the server's connect path changed by b1ad0ef. I did not confirm which."
+ },
+ "wf_b6802e19-da8/fix7b:connection-helper": {
+  "status": "fixed",
+  "what_changed": "The diagnosis is confirmed. The fault is in the test client's connect helper, not the server. About one timer tick after a polling session opens, the engine queues its first heartbeat ping (\"2\"). That ping races the \"40\" connect answer, so the poll after the connect POST can come back as \"2\", \"2\\x1e40{..}\", \"40{..}\\x1e2\" or \"40{..}\". The old helpers treated that poll as a single packet that had to be the connect answer.\n\nNew shared test fixture tests/fixtures/socket_connect.rs:\n- read_connect_batch splits a poll on U+001E. It counts pings, puts every \"42\" event in the client's event queue, and returns the first \"40\" or \"44\" packet. It panics if a poll holds two answers or any other packet.\n- accepted_socket_id parses the sid.\n\nEvery helper that made the one-packet assumption now gets the connect answer from a namespace_answer() method. That method polls up to 20 times, answers each ping with \"3\", keeps events, and returns only the answer packet. The 8 targets are realtime_security_contract, whiteboard_policy_security_contract and helper_resource_security_contract (the namespace/connect helpers), plus the Client::connect in admin_role_contract, dm_encryption_contract, message_delivery_contract (including the anonymous denial check), profile_appearance_contract and staff_peer_actions_contract.\n\nAll existing assertions are unchanged: starts_with(\"40\") for accepted logins, starts_with(\"44\") for refusals, and the \"auth-failed: missing token\" text check. There is no retry around a whole connect and no sleep.\n\nAdded the parser test connect_poll_is_read_packet_by_packet_in_any_order in realtime_security_contract.rs. It covers:\n- the captured poll bodies;\n- the \"44\" refusal with the ping before it and after it;\n- a poll with events before and after the \"40\";\n- that bad packets panic.\n\nCommit 36435a1 is pushed to claude/bold-pasteur-gfch5s. The commit uses this session's attribution trailer ([tool name removed]), which the session's attribution rules require, not the \"[tool name removed]\" line in the task text.",
+  "files": [
+   "core/crates/wabi-server/tests/fixtures/socket_connect.rs",
+   "core/crates/wabi-server/tests/realtime_security_contract.rs",
+   "core/crates/wabi-server/tests/whiteboard_policy_security_contract.rs",
+   "core/crates/wabi-server/tests/helper_resource_security_contract.rs",
+   "core/crates/wabi-server/tests/admin_role_contract.rs",
+   "core/crates/wabi-server/tests/dm_encryption_contract.rs",
+   "core/crates/wabi-server/tests/message_delivery_contract.rs",
+   "core/crates/wabi-server/tests/profile_appearance_contract.rs",
+   "core/crates/wabi-server/tests/staff_peer_actions_contract.rs"
+  ],
+  "touched_src": false,
+  "proof_before": "I added a temporary test, zz_tmp_old_helper_logic, to realtime_security_contract.rs and removed it before committing. It ran the old namespace()/connect() logic verbatim on the same 7 poll bodies, with catch_unwind around each one: strip_prefix(\"40\") then serde_json::from_str(..).unwrap(), then assert starts_with(\"40\"), or starts_with(\"44\") for a refusal.\n\nThe old logic panicked on 5 of the 7:\n- \"2\"\n- \"2\\x1e40{sid}\"\n- \"40{sid}\\x1e2\" (serde \"trailing characters\")\n- \"2\\x1e44{..}\"\n- \"2\\x1e42[..]\\x1e40{..}\\x1e42[..]\"\n\nIt passed only on \"40{sid}\" and \"44{..}\\x1e2\". That run ended with \"test result: FAILED. 1 passed; 1 failed\" (the 1 passed was the new parser test). For comparison, the diagnosis agent measured the real test before the fix failing 5 of 40 runs alone and 13 of 25 under load.",
+  "proof_after": "The new parser test connect_poll_is_read_packet_by_packet_in_any_order passes on the same bodies.\n\nEach of the 8 touched targets was run once with `CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons --no-fail-fast --test ...`. All passed:\n\n| Target | Passed | Ignored | Failed |\n|---|---|---|---|\n| admin_role_contract | 28 | 1 | 0 |\n| dm_encryption_contract | 25 | 1 | 0 |\n| helper_resource_security_contract | 13 | 0 | 0 |\n| message_delivery_contract | 18 | 0 | 0 |\n| profile_appearance_contract | 8 | 1 | 0 |\n| realtime_security_contract | 73 | 0 | 0 |\n| staff_peer_actions_contract | 22 | 0 | 0 |\n| whiteboard_policy_security_contract | 13 | 0 | 0 |\n\nThen I ran concurrent_opposing_parent_changes_cannot_store_a_parent_loop --exact from the built binary: 0 failures in 60 runs alone, and 0 failures in 25 runs with four `yes` CPU hogs running (I killed those afterwards).",
+  "targets_touched": [
+   "realtime_security_contract",
+   "whiteboard_policy_security_contract",
+   "helper_resource_security_contract",
+   "admin_role_contract",
+   "dm_encryption_contract",
+   "message_delivery_contract",
+   "profile_appearance_contract",
+   "staff_peer_actions_contract"
+  ],
+  "commit": "36435a1",
+  "not_done": "The in-crate #[cfg(test)] helper at core/crates/wabi-server/src/socketio/shared.rs:1705-1706 makes the same one-packet assumption (assert connected.starts_with(\"40\") on the first poll). I left it alone because the task forbids changing anything under src/. It can still flake the same way and needs a separate, permitted change.\n\nI also left two compiler warnings that were already there in the touched targets: an unused `mut` at admin_role_contract.rs:676, and SocketClient never constructed in helper_resource_security_contract.\n\nI did not run the full workspace test suite."
+ },
+ "wf_b6802e19-da8/prove7b:repeat-runs": {
+  "runs": [
+   "Build: test binaries for HEAD 36435a1 were already current (cargo said Finished, nothing to recompile). frontend/build exists and is empty. Running as uid 0 on 4 CPUs.",
+   "Step 1a: concurrent_opposing_parent_changes_cannot_store_a_parent_loop alone, --exact --nocapture: 60 of 60 passed.",
+   "Step 1b: the same test with four `yes > /dev/null` load processes (pids 16104-16107): 30 of 30 passed. I killed exactly those pids and confirmed they had stopped.",
+   "Step 2 (full target, 3 runs each, with no load): realtime_security_contract 73/73 x3; whiteboard_policy_security_contract 13/13 x3; helper_resource_security_contract 13/13 x3; admin_role_contract 28 passed, 1 ignored x3; dm_encryption_contract 25 passed, 1 ignored x3; message_delivery_contract 18/18 x3; profile_appearance_contract 8 passed, 1 ignored x3; staff_peer_actions_contract 22/22 x3. All 24 runs passed. The 3 ignored tests were already ignored before 36435a1, which adds no #[ignore]: two are subprocess fixture children and one is the dm_encryption FINDING test about a missing e2ee_state.json.",
+   "Step 3: channel_access_contract in full under the same 4-process load (pids 19523-19526, killed afterwards, no `yes` process left): 15 runs, each 75 passed and 1 failed. The failure is always failed_retention_write_preserves_policy_and_rolls_back_new_channel, which is on the documented non-root list. The call test that used to time out passed in all 15 runs, as did every other test."
+  ],
+  "failures": [
+   "channel_access_contract::failed_retention_write_preserves_policy_and_rolls_back_new_channel, in all 15 of 15 step-3 runs: panicked at core/crates/wabi-server/tests/channel_access_contract.rs:3321:5: assertion `left == right` failed, left: 200, right: 500. The test removes write permission from the data dir and expects a 500. Root ignores the chmod, so the write succeeds. This test is on the documented environment-only list in .agents/skills/wabi-run-tests/SKILL.md ('non-root user'), and the session runs as uid 0. It is not a regression."
+  ],
+  "verdict": "stable",
+  "odds_note": "At the old rate of about 1 in 9 per run, the chance of 90 clean runs in a row (60 alone and 30 under load) is (8/9)^90, about 2.5e-5, or roughly 1 in 40,000. The full realtime_security_contract runs add 3 more clean runs of the same test, giving (8/9)^93, about 1.7e-5. The full runs of the other targets exercise the same connect helpers too, which pushes the odds lower still.",
+  "notes": "The failure is gone. Across 93 runs of concurrent_opposing_parent_changes_cannot_store_a_parent_loop (60 alone, 30 under load, 3 inside the full target), there was no 'trailing characters' panic and no failure of the connect \"40\" assertion. All 8 touched targets passed in full 3 times each. The only failure anywhere is the documented root-only channel_access_contract test. I changed and committed no files. The logs are in <scratch>/logs/: alone_N.log, load_N.log, full_<target>_N.log and cac_N.log."
+ },
+ "wf_b6802e19-da8/repair7b:helper-change": {
+  "status": "fixed",
+  "what_changed": "Review point 1 (should-fix): it holds, but only in part, and I fixed it. Every client's transport() already wraps each request in tokio::time::timeout of 3 s (5 s in dm_encryption). So the reviewer's figure of \"about 8 minutes, 20 x 25 s ping intervals\" is wrong: a GET that gets no packet fails after 3 s and never waits for the next ping. What does hold is that the whole wait was bounded only by 20 polls times the per-request timeout, so a connect answer could arrive several seconds late, behind events, and still pass. fixtures/socket_connect.rs now has CONNECT_ANSWER_DEADLINE (5 s) and within_connect_deadline(), which wraps the whole namespace_answer loop in tokio::time::timeout and panics with \"connect answer took longer than 5s\". It is applied the same way in all 8 namespace_answer copies. It adds no retry and no sleep, and the first answer still ends the wait. A new test, a_stalled_connect_answer_fails_at_the_deadline, checks three things: the deadline is under the 25 s ping interval, a ready future passes through, and a future that never finishes panics at the deadline with that message. Review point 2 (note): applied. The bad-packet list now includes \"1\" and \"\", and there is a catch_unwind check that accepted_socket_id(\"40{bad\") panics. Review point 3 (note): applied. channel_access_contract's handshake_auth now uses socket_connect::read_connect_batch and the same deadline, so two answers in one batch panic instead of overwriting socket_id, and a 44 refusal panics as \"namespace connect refused: ...\". Review point 4 (note): applied. install_from_nothing's connect matcher now fails at once on a 44 packet instead of waiting out the 30 s deadline. Review point 5: nothing to do. Nothing under src/ changed. No assertion was removed or loosened, no persisted record was touched, and events and pings are still handled packet by packet.",
+  "files": [
+   "core/crates/wabi-server/tests/fixtures/socket_connect.rs",
+   "core/crates/wabi-server/tests/realtime_security_contract.rs",
+   "core/crates/wabi-server/tests/whiteboard_policy_security_contract.rs",
+   "core/crates/wabi-server/tests/helper_resource_security_contract.rs",
+   "core/crates/wabi-server/tests/admin_role_contract.rs",
+   "core/crates/wabi-server/tests/dm_encryption_contract.rs",
+   "core/crates/wabi-server/tests/message_delivery_contract.rs",
+   "core/crates/wabi-server/tests/profile_appearance_contract.rs",
+   "core/crates/wabi-server/tests/staff_peer_actions_contract.rs",
+   "core/crates/wabi-server/tests/channel_access_contract.rs",
+   "core/crates/wabi-server/tests/install_from_nothing_contract.rs"
+  ],
+  "touched_src": false,
+  "proof_before": "At 36435a1, namespace_answer was `for _ in 0..20 { GET; read_connect_batch; answer pings; return on 40/44 }`, with only a per-request timeout of 3 s (5 s in dm_encryption) in transport(). Nothing bounded the total wait, so a connect answer that came several seconds late behind other batches was accepted. The original one-packet failure is the case the reviewer reproduced by hand: \"40{\\\"sid\\\":\\\"<16 chars>\\\"}\\u001e2\" passed whole to serde_json gives \"trailing characters at line 1 column 27\". The CAPTURED_CONNECT_POLLS test (unchanged) covers it against the new parser. channel_access_contract's helper overwrote socket_id when two 40 packets arrived in one batch. install_from_nothing skipped a 44 packet and only panicked at its 30 s deadline.",
+  "proof_after": "Ran once each: cargo test --locked -p wabi-server --features addons --no-fail-fast with the 10 touched targets. realtime_security_contract 74 passed (includes concurrent_opposing_parent_changes_cannot_store_a_parent_loop, connect_poll_is_read_packet_by_packet_in_any_order and the new a_stalled_connect_answer_fails_at_the_deadline; it ran again at 74/74 after a comment-only fixture edit). whiteboard_policy_security_contract 13/13, helper_resource_security_contract 13/13, admin_role_contract 28 passed 1 ignored, dm_encryption_contract 25 passed 1 ignored, message_delivery_contract 18/18, profile_appearance_contract 8 passed 1 ignored, staff_peer_actions_contract 22/22, install_from_nothing_contract 1/1. channel_access_contract had 75 passed and 1 failed. The failure is failed_retention_write_preserves_policy_and_rolls_back_new_channel (left 200, right 500 at channel_access_contract.rs:3323), which is on the documented non-root list in SKILL.md; this session runs as uid 0. The ignored tests were ignored before this change. Log: <scratch>/logs/fix_run.log. Pushed 36435a1..1ca43db to claude/bold-pasteur-gfch5s.",
+  "targets_touched": [
+   "realtime_security_contract",
+   "whiteboard_policy_security_contract",
+   "helper_resource_security_contract",
+   "admin_role_contract",
+   "dm_encryption_contract",
+   "message_delivery_contract",
+   "profile_appearance_contract",
+   "staff_peer_actions_contract",
+   "channel_access_contract",
+   "install_from_nothing_contract"
+  ],
+  "commit": "1ca43db",
+  "not_done": "The flaky test was not run again in a long repeat loop after this change; it ran once inside the full target. rustfmt is not installed for the pinned 1.93 toolchain, so the formatting was not machine-checked."
+ },
+ "wf_b6802e19-da8/prove7b:after-repair": {
+  "runs": [
+   "Tested HEAD 1ca43db, not 36435a1. Commit 1ca43db sits on top of the repair: it adds a 5-second deadline to the connect wait, makes channel_access_contract use the shared packet reader, and makes install_from_nothing fail at once on a 44. I built it with CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons --no-run, then ran the built test binaries from core/crates/wabi-server, the same directory cargo test uses.",
+   "concurrent_opposing_parent_changes_cannot_store_a_parent_loop alone (--exact --nocapture), 60 runs: 60 passed, 0 failed (13 s total).",
+   "Same test with four 'yes > /dev/null' processes running, 30 runs: 30 passed, 0 failed. Only those four PIDs (28891-28894) were stopped, and I checked they were gone.",
+   "Every touched target in full, 3 rounds each. All 24 target runs had exit code 0. Per run: realtime_security_contract 74 passed; whiteboard_policy_security_contract 13 passed; helper_resource_security_contract 13 passed; admin_role_contract 28 passed, 1 ignored; dm_encryption_contract 25 passed, 1 ignored; message_delivery_contract 18 passed; profile_appearance_contract 8 passed, 1 ignored; staff_peer_actions_contract 22 passed. The ignored tests are already in the code; I ignored nothing.",
+   "channel_access_contract in full, 15 runs with four 'yes' processes running (PIDs 31907-31910, stopped and checked): every run had 75 passed and 1 failed. The failure was always failed_retention_write_preserves_policy_and_rolls_back_new_channel. All the call tests passed in every run, including direct_call_signalling_reaches_the_callee_only_after_accept, direct_call_rings_invisible_account_and_unrelated_end_does_not_end_it and screen_and_peer_signaling_stay_in_one_call_and_reject_old_membership."
+  ],
+  "failures": [
+   "channel_access_contract::failed_retention_write_preserves_policy_and_rolls_back_new_channel failed in all 15 runs with the same panic: panicked at core/crates/wabi-server/tests/channel_access_contract.rs:3323:5: assertion `left == right` failed, left: 200, right: 500. The sandbox runs as root, and this test is listed in .agents/skills/wabi-run-tests/SKILL.md as a known failure that needs a non-root user. Root ignores the write protection the test relies on, so the write succeeds and returns 200 instead of the expected 500. It is not related to the connect path."
+  ],
+  "verdict": "stable",
+  "odds_note": "The target test ran clean 93 times: 60 alone, 30 under load, and 3 more inside the full realtime_security_contract runs. At the old rate of about 1 in 9, the chance of that by luck is (8/9)^93, about 1.7e-5 (roughly 1 in 57,000). Counting only the 90 dedicated runs, (8/9)^90 is about 2.5e-5. The old rate rests on a single failure in 9 runs, so it is uncertain. Even at a much lower true rate of 1 in 30, 93 clean runs would happen only about 4% of the time ((29/30)^93 ≈ 0.043).",
+  "notes": "No file changed and nothing was committed or pushed. The clean runs prove HEAD 1ca43db (36435a1 plus its follow-up), not 36435a1 on its own. 1ca43db's trailer reads '[tool name removed]', not the session's [tool name removed] attribution that 36435a1 used. I did not run the other 'touched' file in 1ca43db, install_from_nothing_contract, or the rest of the workspace, power-loss or features-full. Logs of the failing runs are in <scratch>/runs (ca-*.log, full-*.log); passing single-test logs were deleted."
+ },
+ "wf_b6802e19-da8/suite7b:after-fix": {
+  "passed": 1446,
+  "failed": 12,
+  "ignored": 12,
+  "failing_tests": [
+   "wabi-server --lib anchor::tests::anchor_serves_embedded_immutable_assets_locally_and_forwards_missing_versions",
+   "wabi-server --lib app_router::embedded_immutable_tests::only_exact_public_immutable_paths_are_local",
+   "wabi-server --lib listener::tests::explicit_ipv6_loopback_is_preserved",
+   "wabi-server --lib rate_limit::tests::cold_boot_assets_do_not_exhaust_the_unmatched_allowance_but_missing_versions_do",
+   "boot_brand_injection::injects_brand_into_index_and_deep_links",
+   "boot_brand_injection::recomposes_when_policy_changes",
+   "boot_brand_injection::brand_json_cannot_break_out_of_script",
+   "boot_brand_injection::publication_with_unchanged_mtime_cannot_pin_stale_branding",
+   "boot_brand_injection::stock_server_serves_untouched_shell",
+   "boot_brand_injection::rejects_non_hex_accent",
+   "channel_access_contract::failed_retention_write_preserves_policy_and_rolls_back_new_channel",
+   "recovery_peer_operator_contract::allocated_cleanup_failure_closes_admission_and_restart_refuses_remnants"
+  ],
+  "not_on_sandbox_list": [],
+  "notes": "The run covered all 81 \"test result\" lines (81 targets including doc-tests) of the full suite, at HEAD 7fe6412 on claude/bold-pasteur-gfch5s, as root, without IPv6, with an empty frontend/build. Totals: 1446 passed, 12 failed, 12 ignored.\n\nFailing targets (4): --lib, --test boot_brand_injection, --test channel_access_contract, --test recovery_peer_operator_contract.\n\nAll 12 failures are on the documented sandbox-only list in .agents/skills/wabi-run-tests/SKILL.md: 9 need a real frontend build (3 in --lib plus 6 in boot_brand_injection), 1 needs IPv6, and 2 need a non-root user.\n\nrealtime_security_contract::concurrent_opposing_parent_changes_cannot_store_a_parent_loop passed this time. That is the test that was not on the list last run. Because no failure fell outside the list, I did not do the 5 solo reruns. Compared with the last run (1443 passed / 13 failed), the only change is that this test now passes; the other 2 extra passes are probably tests added in the newer commits. One pass does not prove the flake is gone: it failed 1 in 9 solo runs before.\n\nI ran cargo with output redirected to the log rather than through tee; the content is the same. Full log: <scratch>/after-7b-tests.log. I changed no files."
  }
 }
