@@ -5,10 +5,35 @@
 //! the session opens, so the poll that follows the connect POST can hold `2`
 //! alone, `2` then `40…`, `40…` then `2`, or `40…` alone. A test client must
 //! read every packet, answer every ping and keep every event.
+//!
+//! Each client's transport already fails a single request after a few seconds,
+//! but the wait reads up to 20 batches and answers every ping, so the total
+//! wait was bounded only by poll count times that timeout.
+//! [`within_connect_deadline`] bounds the whole wait: a connect that stalls (a
+//! lock or the per-socket handler gate held) fails at one fixed deadline in
+//! every client.
 
 #![allow(dead_code)] // each test target uses the parts its client needs
 
+use std::future::Future;
+use std::time::Duration;
+
 use serde_json::Value;
+
+/// How long a test client waits for the namespace answer after its connect
+/// POST. An in-process connect answers in milliseconds; this is far below the
+/// 25 s ping interval, so a stalled connect cannot hide behind heartbeats.
+pub const CONNECT_ANSWER_DEADLINE: Duration = Duration::from_secs(5);
+
+/// Run the wait for the namespace answer, and panic if it takes longer than
+/// [`CONNECT_ANSWER_DEADLINE`]. No retry: the first answer is the answer.
+pub async fn within_connect_deadline<T>(wait: impl Future<Output = T>) -> T {
+    tokio::time::timeout(CONNECT_ANSWER_DEADLINE, wait)
+        .await
+        .unwrap_or_else(|_| {
+            panic!("connect answer took longer than {CONNECT_ANSWER_DEADLINE:?}")
+        })
+}
 
 /// What one polling batch held while a client waited for its namespace answer.
 #[derive(Debug, Default, PartialEq)]

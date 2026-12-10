@@ -2160,26 +2160,26 @@ impl SocketClient {
         )
         .await;
         // The engine queues its first ping as soon as the session opens, so the
-        // namespace reply can arrive after, or in the same batch as, a `2`.
-        for _ in 0..20 {
-            let batch = Self::transport(app, Method::GET, &client.path(), String::new()).await;
-            for packet in batch.split('\u{1e}') {
-                if let Some(payload) = packet.strip_prefix("40") {
-                    let namespace: Value = serde_json::from_str(payload).unwrap();
-                    client.socket_id = namespace["sid"].as_str().unwrap().into();
-                } else if let Some(payload) = packet.strip_prefix("42") {
-                    client.events.push(serde_json::from_str(payload).unwrap());
-                } else if packet == "2" {
+        // namespace reply can arrive after, or in the same batch as, a `2`
+        // (fixtures/socket_connect.rs).
+        let answer = socket_connect::within_connect_deadline(async {
+            for _ in 0..20 {
+                let batch =
+                    Self::transport(app, Method::GET, &client.path(), String::new()).await;
+                let read = socket_connect::read_connect_batch(&batch, &mut client.events);
+                for _ in 0..read.pings {
                     Self::transport(app, Method::POST, &client.path(), "3".into()).await;
-                } else {
-                    panic!("unexpected packet before namespace connect: {batch}");
+                }
+                if let Some(answer) = read.answer {
+                    return answer;
                 }
             }
-            if !client.socket_id.is_empty() {
-                return client;
-            }
-        }
-        panic!("no namespace connect packet");
+            panic!("no namespace connect packet");
+        })
+        .await;
+        client.socket_id = socket_connect::accepted_socket_id(&answer)
+            .unwrap_or_else(|| panic!("namespace connect refused: {answer}"));
+        client
     }
     async fn emit(&self, event: &str, data: Value) {
         Self::transport(
@@ -2933,6 +2933,8 @@ async fn conversation_events_reach_only_participants_and_legacy_changes_do_not_l
 
 #[path = "fixtures/group_revocation.rs"]
 mod group_revocation;
+#[path = "fixtures/socket_connect.rs"]
+mod socket_connect;
 
 #[tokio::test]
 async fn nested_workspace_paths_cannot_alias_another_channels_records() {

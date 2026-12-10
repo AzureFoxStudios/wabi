@@ -164,17 +164,21 @@ impl SocketClient {
     /// The `40…`/`44…` packet answering the connect POST. Pings that share or
     /// precede it are answered and events are kept (fixtures/socket_connect.rs).
     async fn namespace_answer(&mut self) -> String {
-        for _ in 0..20 {
-            let batch = Self::transport(&self.app, Method::GET, &self.path(), String::new()).await;
-            let read = socket_connect::read_connect_batch(&batch, &mut self.events);
-            for _ in 0..read.pings {
-                Self::transport(&self.app, Method::POST, &self.path(), "3".into()).await;
+        socket_connect::within_connect_deadline(async {
+            for _ in 0..20 {
+                let batch =
+                    Self::transport(&self.app, Method::GET, &self.path(), String::new()).await;
+                let read = socket_connect::read_connect_batch(&batch, &mut self.events);
+                for _ in 0..read.pings {
+                    Self::transport(&self.app, Method::POST, &self.path(), "3".into()).await;
+                }
+                if let Some(answer) = read.answer {
+                    return answer;
+                }
             }
-            if let Some(answer) = read.answer {
-                return answer;
-            }
-        }
-        panic!("no namespace answer to the connect packet");
+            panic!("no namespace answer to the connect packet");
+        })
+        .await
     }
 
     async fn connect(app: &Router, token: &str) -> Self {
@@ -256,12 +260,40 @@ fn connect_poll_is_read_packet_by_packet_in_any_order() {
     );
     assert_eq!(socket_connect::accepted_socket_id("44{\"message\":\"x\"}"), None);
     // A packet that is neither a ping, an event nor the answer is a server fault.
-    for bad in ["41", "40{\"sid\":\"a\"}\u{1e}44{\"message\":\"x\"}", "6"] {
+    // An empty body and the Engine.IO close packet `1` are faults too.
+    for bad in ["41", "40{\"sid\":\"a\"}\u{1e}44{\"message\":\"x\"}", "6", "1", ""] {
         assert!(
             std::panic::catch_unwind(|| socket_connect::read_connect_batch(bad, &mut vec![])).is_err(),
             "{bad:?} was accepted"
         );
     }
+    // An accepted answer whose payload is not JSON is a fault, not a refusal.
+    assert!(
+        std::panic::catch_unwind(|| socket_connect::accepted_socket_id("40{bad")).is_err(),
+        "a malformed 40 answer was accepted"
+    );
+}
+
+/// The wait for the namespace answer is bounded by time as a whole, not only
+/// per request and by poll count: a connect that stalls must fail at the
+/// deadline, well inside one ping interval (25 s).
+#[tokio::test]
+async fn a_stalled_connect_answer_fails_at_the_deadline() {
+    assert!(socket_connect::CONNECT_ANSWER_DEADLINE < Duration::from_secs(25));
+    assert_eq!(socket_connect::within_connect_deadline(async { 7 }).await, 7);
+    let started = std::time::Instant::now();
+    let stalled = tokio::spawn(socket_connect::within_connect_deadline(
+        std::future::pending::<()>(),
+    ))
+    .await
+    .expect_err("a connect answer that never came was accepted");
+    assert!(stalled.is_panic());
+    let message = stalled.into_panic();
+    let message = message
+        .downcast_ref::<String>()
+        .expect("panic message");
+    assert!(message.contains("connect answer took longer than"), "{message}");
+    assert!(started.elapsed() < socket_connect::CONNECT_ANSWER_DEADLINE * 2);
 }
 
 #[tokio::test]

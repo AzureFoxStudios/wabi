@@ -280,7 +280,11 @@ impl Socket {
             .post(format!("40{}", json!({ "token": token })))
             .await;
         socket
-            .event("init-or-connect", |packet| packet.starts_with("40"))
+            .event("init-or-connect", |packet| {
+                // A refusal is the answer: fail on it now, not at the deadline.
+                assert!(!packet.starts_with("44"), "socket: namespace connect refused: {packet}");
+                packet.starts_with("40")
+            })
             .await;
         socket.emit("join", json!(username)).await;
         socket.wait("init").await;

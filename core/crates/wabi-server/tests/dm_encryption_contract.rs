@@ -195,17 +195,21 @@ impl Client {
     /// The `40…`/`44…` packet answering the connect POST. Pings that share or
     /// precede it are answered and events are kept (fixtures/socket_connect.rs).
     async fn namespace_answer(&mut self) -> String {
-        for _ in 0..20 {
-            let batch = Self::transport(&self.app, Method::GET, &self.path(), String::new()).await;
-            let read = socket_connect::read_connect_batch(&batch, &mut self.events);
-            for _ in 0..read.pings {
-                Self::transport(&self.app, Method::POST, &self.path(), "3".into()).await;
+        socket_connect::within_connect_deadline(async {
+            for _ in 0..20 {
+                let batch =
+                    Self::transport(&self.app, Method::GET, &self.path(), String::new()).await;
+                let read = socket_connect::read_connect_batch(&batch, &mut self.events);
+                for _ in 0..read.pings {
+                    Self::transport(&self.app, Method::POST, &self.path(), "3".into()).await;
+                }
+                if let Some(answer) = read.answer {
+                    return answer;
+                }
             }
-            if let Some(answer) = read.answer {
-                return answer;
-            }
-        }
-        panic!("no namespace answer to the connect packet");
+            panic!("no namespace answer to the connect packet");
+        })
+        .await
     }
     async fn connect(app: &Router, token: &str) -> Self {
         let open =
