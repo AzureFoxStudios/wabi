@@ -108,6 +108,10 @@ async fn handle_create(
     // Bots have no password: store a random bcrypt hash so password login
     // always fails and the account can never be used as a human login.
     let dummy_password = bcrypt::hash(&uuid::Uuid::new_v4().to_string(), bcrypt::DEFAULT_COST)?;
+    // Claiming a name waits for GRANTS, as registration does. Taken before the
+    // owner operation so the order matches registration: GRANTS, then the
+    // instance gate and owner lock it reaches through claim_ownership.
+    let _grants_guard = super::invites::GRANTS.lock().await;
     state
         .owner_bot_operation(auth, move |state| async move {
             let user_id = state
@@ -509,6 +513,8 @@ pub async fn ensure_hermes_bot(state: &AppState) -> Result<String> {
     // No existing bot — create one via the registry.
     let dummy_password = bcrypt::hash(&uuid::Uuid::new_v4().to_string(), bcrypt::DEFAULT_COST)
         .map_err(|e| AppError::Internal(format!("bcrypt error: {e}")))?;
+    // Claiming a name waits for GRANTS, as registration does.
+    let grants_guard = super::invites::GRANTS.lock().await;
     let user_id = state
         .wdb
         .create_user(
@@ -518,6 +524,7 @@ pub async fn ensure_hermes_bot(state: &AppState) -> Result<String> {
         )
         .await
         .map_err(|e| AppError::Internal(format!("create_user failed: {e}")))?;
+    drop(grants_guard);
     let (_token, _) = state.bot_registry.create(user_id).await?;
     tracing::info!(
         "[bot:hermes] registered hermes-bot account (id={})",

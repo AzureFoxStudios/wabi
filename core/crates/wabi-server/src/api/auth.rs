@@ -321,8 +321,10 @@ async fn handle_register(
     let password_hash = bcrypt::hash(&req.password, bcrypt::DEFAULT_COST)?;
 
     // Every registration, invited or not, holds GRANTS from the name checks
-    // through account creation, so an invitation is never redeemed for a
-    // name another registration takes in between.
+    // through account creation. Guest joins and bot creation take GRANTS
+    // around their own create_user, so no new account can take the name in
+    // between and burn the invitation. Renames of existing accounts do not
+    // take GRANTS.
     let _grants_guard = super::invites::GRANTS.lock().await;
     let existing = state.wdb.get_user_by_username(&username).await?;
     if existing.is_some() {
@@ -709,8 +711,13 @@ async fn handle_guest(
         None => format!("Guest_{}", uuid::Uuid::new_v4()),
     };
 
-    // Guest users: empty password hash, handle = username.
-    let user_id_u64 = state.wdb.create_user(&username, None, "").await?;
+    // Guest users: empty password hash, handle = username. Claiming a name
+    // waits for GRANTS so it cannot land inside an invited registration's
+    // window between its name checks and its account creation.
+    let user_id_u64 = {
+        let _grants_guard = super::invites::GRANTS.lock().await;
+        state.wdb.create_user(&username, None, "").await?
+    };
     let user_id = user_id_u64 as i64;
 
     let (access_token, refresh_token) =
@@ -1149,6 +1156,49 @@ mod tests {
             crate::api::invites::consume(&state.config.data_dir, &token).is_ok(),
             "the refused registration spent the invitation",
         );
+    }
+
+    #[tokio::test]
+    async fn guest_joins_and_bot_creation_wait_for_an_invited_registration_to_claim_its_name() {
+        use tower::ServiceExt;
+        let (_directory, state) = make_test_state().await;
+        let owner = state.wdb.create_user("guest-race-owner", None, "owner-hash").await.unwrap() as i64;
+        state.claim_ownership(owner, "guest-race-owner").await.unwrap();
+        let (owner_token, _) = generate_account_jwts(&state, owner, "guest-race-owner", false, None).await.unwrap();
+        // An invited registration holds GRANTS from its name checks through
+        // create_user; while it does, no other path may claim a name.
+        let grants = crate::api::invites::GRANTS.lock().await;
+        let guest = tokio::spawn({
+            let state = state.clone();
+            async move {
+                handle_guest(State(state), Default::default(),
+                    ConnectInfo("127.0.0.2:12345".parse().unwrap()),
+                    Json(GuestRequest { username: Some("racer3".into()) })).await
+            }
+        });
+        let bot = tokio::spawn({
+            let state = state.clone();
+            async move {
+                crate::api::bots::routes(state.clone()).with_state(state)
+                    .oneshot(axum::http::Request::post("/create")
+                        .header(axum::http::header::AUTHORIZATION, format!("Bearer {owner_token}"))
+                        .header(axum::http::header::CONTENT_TYPE, "application/json")
+                        .body(axum::body::Body::from(r#"{"username":"racer4"}"#)).unwrap())
+                    .await.unwrap()
+            }
+        });
+        let started = std::time::Instant::now();
+        bcrypt::hash("bot-timing", bcrypt::DEFAULT_COST).unwrap();
+        tokio::time::sleep((started.elapsed() * 3).max(std::time::Duration::from_secs(2))).await;
+        assert!(state.wdb.get_user_by_username("racer3").await.unwrap().is_none(),
+            "a guest join claimed a name while an invited registration held GRANTS");
+        assert!(state.wdb.get_user_by_username("racer4").await.unwrap().is_none(),
+            "bot creation claimed a name while an invited registration held GRANTS");
+        drop(grants);
+        assert!(guest.await.unwrap().is_ok());
+        assert_eq!(bot.await.unwrap().status(), axum::http::StatusCode::OK);
+        assert!(state.wdb.get_user_by_username("racer3").await.unwrap().is_some());
+        assert!(state.wdb.get_user_by_username("racer4").await.unwrap().is_some());
     }
 
     #[tokio::test]
