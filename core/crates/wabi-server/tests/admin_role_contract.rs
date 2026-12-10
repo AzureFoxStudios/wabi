@@ -47,6 +47,9 @@ async fn seed(state: &AppState) -> (u64, u64, u64) {
     (owner, member, guest)
 }
 
+#[path = "fixtures/socket_connect.rs"]
+mod socket_connect;
+
 struct Client { app: Router, sid: String, socket_id: String, events: Vec<Value> }
 impl Client {
     async fn transport(app: &Router, method: Method, path: &str, body: String) -> String {
@@ -57,15 +60,29 @@ impl Client {
         String::from_utf8(to_bytes(response.into_body(), 1024 * 1024).await.unwrap().to_vec()).unwrap()
     }
     fn path(&self) -> String { format!("/socket.io/?EIO=4&transport=polling&sid={}", self.sid) }
+    /// The `40…`/`44…` packet answering the connect POST. Pings that share or
+    /// precede it are answered and events are kept (fixtures/socket_connect.rs).
+    async fn namespace_answer(&mut self) -> String {
+        for _ in 0..20 {
+            let batch = Self::transport(&self.app, Method::GET, &self.path(), String::new()).await;
+            let read = socket_connect::read_connect_batch(&batch, &mut self.events);
+            for _ in 0..read.pings {
+                Self::transport(&self.app, Method::POST, &self.path(), "3".into()).await;
+            }
+            if let Some(answer) = read.answer {
+                return answer;
+            }
+        }
+        panic!("no namespace answer to the connect packet");
+    }
     async fn connect(app: &Router, token: &str) -> Self {
         let open = Self::transport(app, Method::GET, "/socket.io/?EIO=4&transport=polling", String::new()).await;
         let handshake: Value = serde_json::from_str(open.strip_prefix('0').unwrap()).unwrap();
         let mut client = Self { app: app.clone(), sid: handshake["sid"].as_str().unwrap().into(), socket_id: String::new(), events: vec![] };
         Self::transport(app, Method::POST, &client.path(), format!("40{}", json!({"token":token}))).await;
-        let connected = Self::transport(app, Method::GET, &client.path(), String::new()).await;
+        let connected = client.namespace_answer().await;
         assert!(connected.starts_with("40"), "{connected}");
-        let namespace: Value = serde_json::from_str(connected.split('\u{1e}').next().unwrap().strip_prefix("40").unwrap()).unwrap();
-        client.socket_id = namespace["sid"].as_str().unwrap().into();
+        client.socket_id = socket_connect::accepted_socket_id(&connected).unwrap();
         // Namespace acceptance is not the application's initialized state.
         // Match the real client: finish join/init before issuing admin commands.
         client.emit("join", json!("test client")).await;

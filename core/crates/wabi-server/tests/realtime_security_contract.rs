@@ -92,6 +92,9 @@ fn app(state: &Arc<AppState>) -> Router {
         .layer(wabi_server::socketio::create_socket_layer(state.clone()))
 }
 
+#[path = "fixtures/socket_connect.rs"]
+mod socket_connect;
+
 struct SocketClient {
     app: Router,
     sid: String,
@@ -151,12 +154,27 @@ impl SocketClient {
             format!("40{}", json!({"token": token})),
         )
         .await;
-        let result = Self::transport(app, Method::GET, &client.path(), String::new()).await;
-        if let Some(payload) = result.strip_prefix("40") {
-            let connected: Value = serde_json::from_str(payload).unwrap();
-            client.socket_id = connected["sid"].as_str().unwrap().into();
+        let result = client.namespace_answer().await;
+        if let Some(socket_id) = socket_connect::accepted_socket_id(&result) {
+            client.socket_id = socket_id;
         }
         (client, result)
+    }
+
+    /// The `40…`/`44…` packet answering the connect POST. Pings that share or
+    /// precede it are answered and events are kept (fixtures/socket_connect.rs).
+    async fn namespace_answer(&mut self) -> String {
+        for _ in 0..20 {
+            let batch = Self::transport(&self.app, Method::GET, &self.path(), String::new()).await;
+            let read = socket_connect::read_connect_batch(&batch, &mut self.events);
+            for _ in 0..read.pings {
+                Self::transport(&self.app, Method::POST, &self.path(), "3".into()).await;
+            }
+            if let Some(answer) = read.answer {
+                return answer;
+            }
+        }
+        panic!("no namespace answer to the connect packet");
     }
 
     async fn connect(app: &Router, token: &str) -> Self {
@@ -199,6 +217,50 @@ impl SocketClient {
     async fn barrier(&mut self) {
         self.emit("get-role-definitions", json!(null)).await;
         self.event("role-definitions-updated").await;
+    }
+}
+
+/// Poll bodies captured after the connect POST (and the other orders). The
+/// engine's first heartbeat ping races the namespace answer, so the helper
+/// must find `40…`/`44…` among the packets rather than read the body whole.
+const CAPTURED_CONNECT_POLLS: [(&str, Option<&str>, usize); 7] = [
+    ("2", None, 1),
+    ("2\u{1e}40{\"sid\":\"Hk2necSSZ2y14WMe\"}", Some("40{\"sid\":\"Hk2necSSZ2y14WMe\"}"), 1),
+    ("40{\"sid\":\"MwHwHJK2fRLb2C0K\"}\u{1e}2", Some("40{\"sid\":\"MwHwHJK2fRLb2C0K\"}"), 1),
+    ("40{\"sid\":\"nTCfpnGtuV7R0FFK\"}", Some("40{\"sid\":\"nTCfpnGtuV7R0FFK\"}"), 0),
+    ("2\u{1e}44{\"message\":\"auth-failed: missing token\"}", Some("44{\"message\":\"auth-failed: missing token\"}"), 1),
+    ("44{\"message\":\"auth-failed: missing token\"}\u{1e}2", Some("44{\"message\":\"auth-failed: missing token\"}"), 1),
+    (
+        "2\u{1e}42[\"emojis-list\",[]]\u{1e}40{\"sid\":\"elvMSjfzV1yeh3A9\"}\u{1e}42[\"user-joined\",{\"id\":1}]",
+        Some("40{\"sid\":\"elvMSjfzV1yeh3A9\"}"),
+        1,
+    ),
+];
+
+#[test]
+fn connect_poll_is_read_packet_by_packet_in_any_order() {
+    for (batch, answer, pings) in CAPTURED_CONNECT_POLLS {
+        let mut events = vec![];
+        let read = socket_connect::read_connect_batch(batch, &mut events);
+        assert_eq!(read.answer.as_deref(), answer, "{batch:?}");
+        assert_eq!(read.pings, pings, "{batch:?}");
+        let expected_events = batch.split('\u{1e}').filter(|p| p.starts_with("42")).count();
+        assert_eq!(events.len(), expected_events, "events lost from {batch:?}");
+    }
+    let mut events = vec![];
+    let read = socket_connect::read_connect_batch(CAPTURED_CONNECT_POLLS[6].0, &mut events);
+    assert_eq!(events, vec![json!(["emojis-list", []]), json!(["user-joined", {"id": 1}])]);
+    assert_eq!(
+        socket_connect::accepted_socket_id(&read.answer.unwrap()).as_deref(),
+        Some("elvMSjfzV1yeh3A9")
+    );
+    assert_eq!(socket_connect::accepted_socket_id("44{\"message\":\"x\"}"), None);
+    // A packet that is neither a ping, an event nor the answer is a server fault.
+    for bad in ["41", "40{\"sid\":\"a\"}\u{1e}44{\"message\":\"x\"}", "6"] {
+        assert!(
+            std::panic::catch_unwind(|| socket_connect::read_connect_batch(bad, &mut vec![])).is_err(),
+            "{bad:?} was accepted"
+        );
     }
 }
 

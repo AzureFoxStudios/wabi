@@ -71,6 +71,9 @@ fn router(state: &Arc<AppState>) -> Router {
         .layer(wabi_server::socketio::create_socket_layer(state.clone()))
 }
 
+#[path = "fixtures/socket_connect.rs"]
+mod socket_connect;
+
 struct Client {
     app: Router,
     sid: String,
@@ -104,6 +107,21 @@ impl Client {
     fn path(&self) -> String {
         format!("/socket.io/?EIO=4&transport=polling&sid={}", self.sid)
     }
+    /// The `40…`/`44…` packet answering the connect POST. Pings that share or
+    /// precede it are answered and events are kept (fixtures/socket_connect.rs).
+    async fn namespace_answer(&mut self) -> String {
+        for _ in 0..20 {
+            let batch = Self::transport(&self.app, Method::GET, &self.path(), String::new()).await;
+            let read = socket_connect::read_connect_batch(&batch, &mut self.events);
+            for _ in 0..read.pings {
+                Self::transport(&self.app, Method::POST, &self.path(), "3".into()).await;
+            }
+            if let Some(answer) = read.answer {
+                return answer;
+            }
+        }
+        panic!("no namespace answer to the connect packet");
+    }
     async fn connect(app: &Router, token: &str) -> Self {
         let open = Self::transport(
             app,
@@ -125,7 +143,7 @@ impl Client {
             format!("40{}", json!({"token":token})),
         )
         .await;
-        let connected = Self::transport(app, Method::GET, &client.path(), String::new()).await;
+        let connected = client.namespace_answer().await;
         assert!(connected.starts_with("40"), "{connected}");
         // Namespace acceptance is not the application's initialized state.
         // Match the real client: finish join/init before issuing profile saves.

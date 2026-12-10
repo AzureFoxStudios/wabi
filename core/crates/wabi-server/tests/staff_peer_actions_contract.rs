@@ -496,6 +496,9 @@ async fn outranks_is_unchanged_with_switch_on() {
     assert!(state.outranks(x.a, x.m).await);
 }
 
+#[path = "fixtures/socket_connect.rs"]
+mod socket_connect;
+
 /// The Socket.IO polling client of admin_role_contract.rs.
 struct Client { app: Router, sid: String, events: Vec<Value> }
 impl Client {
@@ -507,12 +510,27 @@ impl Client {
         String::from_utf8(to_bytes(response.into_body(), 1024 * 1024).await.unwrap().to_vec()).unwrap()
     }
     fn path(&self) -> String { format!("/socket.io/?EIO=4&transport=polling&sid={}", self.sid) }
+    /// The `40…`/`44…` packet answering the connect POST. Pings that share or
+    /// precede it are answered and events are kept (fixtures/socket_connect.rs).
+    async fn namespace_answer(&mut self) -> String {
+        for _ in 0..20 {
+            let batch = Self::transport(&self.app, Method::GET, &self.path(), String::new()).await;
+            let read = socket_connect::read_connect_batch(&batch, &mut self.events);
+            for _ in 0..read.pings {
+                Self::transport(&self.app, Method::POST, &self.path(), "3".into()).await;
+            }
+            if let Some(answer) = read.answer {
+                return answer;
+            }
+        }
+        panic!("no namespace answer to the connect packet");
+    }
     async fn connect(app: &Router, token: &str) -> Self {
         let open = Self::transport(app, Method::GET, "/socket.io/?EIO=4&transport=polling", String::new()).await;
         let handshake: Value = serde_json::from_str(open.strip_prefix('0').unwrap()).unwrap();
         let mut client = Self { app: app.clone(), sid: handshake["sid"].as_str().unwrap().into(), events: vec![] };
         Self::transport(app, Method::POST, &client.path(), format!("40{}", json!({"token":token}))).await;
-        let connected = Self::transport(app, Method::GET, &client.path(), String::new()).await;
+        let connected = client.namespace_answer().await;
         assert!(connected.starts_with("40"), "{connected}");
         client.emit("join", json!("test client")).await;
         client.event("init").await;

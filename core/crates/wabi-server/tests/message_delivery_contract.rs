@@ -103,6 +103,9 @@ async fn seed(state: &AppState) -> (u64, u64, String) {
     (sender, recipient, channel)
 }
 
+#[path = "fixtures/socket_connect.rs"]
+mod socket_connect;
+
 struct Client {
     app: Router,
     sid: String,
@@ -136,6 +139,21 @@ impl Client {
     fn path(&self) -> String {
         format!("/socket.io/?EIO=4&transport=polling&sid={}", self.sid)
     }
+    /// The `40…`/`44…` packet answering the connect POST. Pings that share or
+    /// precede it are answered and events are kept (fixtures/socket_connect.rs).
+    async fn namespace_answer(&mut self) -> String {
+        for _ in 0..20 {
+            let batch = Self::transport(&self.app, Method::GET, &self.path(), String::new()).await;
+            let read = socket_connect::read_connect_batch(&batch, &mut self.events);
+            for _ in 0..read.pings {
+                Self::transport(&self.app, Method::POST, &self.path(), "3".into()).await;
+            }
+            if let Some(answer) = read.answer {
+                return answer;
+            }
+        }
+        panic!("no namespace answer to the connect packet");
+    }
     async fn connect(app: &Router, token: &str) -> Self {
         let open = Self::transport(
             app,
@@ -157,7 +175,7 @@ impl Client {
             format!("40{}", json!({"token":token})),
         )
         .await;
-        let connected = Self::transport(app, Method::GET, &client.path(), String::new()).await;
+        let connected = client.namespace_answer().await;
         assert!(connected.starts_with("40"), "{connected}");
         if !token.is_empty() {
             client.emit("join", json!("test client")).await;
@@ -529,12 +547,13 @@ async fn prewrite_validation_auth_access_and_mute_denials_are_correlated_rejecti
     )
     .await;
     let handshake: Value = serde_json::from_str(open.strip_prefix('0').unwrap()).unwrap();
-    let anonymous_path = format!(
-        "/socket.io/?EIO=4&transport=polling&sid={}",
-        handshake["sid"].as_str().unwrap()
-    );
-    Client::transport(&app, Method::POST, &anonymous_path, "40{}".into()).await;
-    let denied = Client::transport(&app, Method::GET, &anonymous_path, String::new()).await;
+    let mut anonymous = Client {
+        app: app.clone(),
+        sid: handshake["sid"].as_str().unwrap().into(),
+        events: vec![],
+    };
+    Client::transport(&app, Method::POST, &anonymous.path(), "40{}".into()).await;
+    let denied = anonymous.namespace_answer().await;
     assert!(denied.starts_with("44"), "{denied}");
     assert!(denied.contains("auth-failed: missing token"), "{denied}");
     let mut member = Client::connect(&app, &token(&state, member_id)).await;

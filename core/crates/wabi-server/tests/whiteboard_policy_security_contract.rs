@@ -92,6 +92,9 @@ fn app(state: &Arc<AppState>) -> Router {
         .layer(wabi_server::socketio::create_socket_layer(state.clone()))
 }
 
+#[path = "fixtures/socket_connect.rs"]
+mod socket_connect;
+
 struct SocketClient {
     app: Router,
     sid: String,
@@ -151,12 +154,27 @@ impl SocketClient {
             format!("40{}", json!({"token": token})),
         )
         .await;
-        let result = Self::transport(app, Method::GET, &client.path(), String::new()).await;
-        if let Some(payload) = result.strip_prefix("40") {
-            let connected: Value = serde_json::from_str(payload).unwrap();
-            client.socket_id = connected["sid"].as_str().unwrap().into();
+        let result = client.namespace_answer().await;
+        if let Some(socket_id) = socket_connect::accepted_socket_id(&result) {
+            client.socket_id = socket_id;
         }
         (client, result)
+    }
+
+    /// The `40…`/`44…` packet answering the connect POST. Pings that share or
+    /// precede it are answered and events are kept (fixtures/socket_connect.rs).
+    async fn namespace_answer(&mut self) -> String {
+        for _ in 0..20 {
+            let batch = Self::transport(&self.app, Method::GET, &self.path(), String::new()).await;
+            let read = socket_connect::read_connect_batch(&batch, &mut self.events);
+            for _ in 0..read.pings {
+                Self::transport(&self.app, Method::POST, &self.path(), "3".into()).await;
+            }
+            if let Some(answer) = read.answer {
+                return answer;
+            }
+        }
+        panic!("no namespace answer to the connect packet");
     }
 
     async fn connect(app: &Router, token: &str) -> Self {
