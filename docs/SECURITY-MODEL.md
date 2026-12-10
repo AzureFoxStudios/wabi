@@ -329,10 +329,11 @@ and a token signed with the wrong secret. Guests (no password) cannot step up.
 Making an administrator over the socket (`assign-role` with role `admin`)
 needs the caller's own step-up token in the payload as `stepupToken`, minted
 at most 120 seconds earlier and not revoked (`handle_assign_role` in
-`socketio/wiring_handlers.rs`). It is checked after every other refusal, so
-only the server owner reaches it, and under the revocation reader the event
-already holds, so a sign-out either lands first and refuses the grant or
-waits for that one write. A refusal answers `assign-role-error` with
+`socketio/wiring_handlers.rs`). It is checked after every other refusal: for
+another account only the server owner reaches it; an admin re-affirming its
+own Admin role also reaches it and needs its own step-up. It is checked under
+the revocation reader the event already holds, so a sign-out either lands
+first and refuses the grant or waits for that one write. A refusal answers `assign-role-error` with
 `stepupRequired: true` and writes nothing. Granting moderator or member needs
 no step-up. REST, the bot API and the terminal client cannot assign roles.
 The web client (Admin > Users, the member list and a member's popout) asks
