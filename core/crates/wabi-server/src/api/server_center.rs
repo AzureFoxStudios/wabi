@@ -13,7 +13,7 @@ use axum::{
     Extension, Json, Router,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::json;
 use tokio::sync::RwLock;
 
 use crate::{auth_extractor::AuthUser, state::AppState};
@@ -1317,32 +1317,16 @@ async fn list_reports(
     }
     let mut reports = guard.data.reports.clone();
     drop(guard);
+    // A staff member sees nothing of a report (or safety flag) about their
+    // own message: not that it exists, nor its room, reason or reporter. The
+    // owner is exempt. Status and comment routes refuse such a case by id.
+    reports.retain(|report| !is_own_case(report, user_id, is_owner));
     reports.sort_by(|a, b| b.created_at.cmp(&a.created_at));
-    let reports: Vec<Value> = reports.iter().map(|report| report_view_for(report, user_id, is_owner)).collect();
     Json(json!({ "reports": reports })).into_response()
 }
 
-/// A staff member whose own message was reported (or flagged) sees only that
-/// the case exists, its reason and its status: not the quote, the reporter,
-/// the reporter's note, the staff discussion or the actions. The owner is
-/// exempt. The shape stays whole so older clients do not break on it.
-fn report_view_for(report: &ModerationReport, caller: i64, caller_is_owner: bool) -> Value {
-    let mut view = serde_json::to_value(report).unwrap_or_else(|_| json!({}));
-    if caller > 0 && report.author_user_id as i64 == caller && !caller_is_owner {
-        if let Some(fields) = view.as_object_mut() {
-            fields.insert("aboutYou".into(), json!(true));
-            fields.insert("messageSnapshot".into(), json!(""));
-            fields.insert("comment".into(), Value::Null);
-            fields.insert("reporterUserId".into(), json!(0));
-            fields.insert("reporterUsername".into(), json!(""));
-            fields.insert("staffComments".into(), json!([]));
-            fields.insert("actions".into(), json!([]));
-            for key in ["resolution", "assignedToUserId", "assignedToUsername", "evidenceExpiresAt", "evidenceDeletedAt"] {
-                fields.insert(key.into(), Value::Null);
-            }
-        }
-    }
-    view
+fn is_own_case(report: &ModerationReport, caller: i64, caller_is_owner: bool) -> bool {
+    caller > 0 && report.author_user_id as i64 == caller && !caller_is_owner
 }
 
 const OWN_REPORT_REFUSAL: &str = "A report about your own message is handled by someone else";

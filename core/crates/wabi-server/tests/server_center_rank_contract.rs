@@ -530,20 +530,16 @@ fn find(list: &Value, id: &str) -> Value {
         .unwrap_or_else(|| panic!("report {id} missing from {list}"))
 }
 
-fn assert_closed_view(view: &Value, subject: u64, reason: &str, status: &str) {
-    assert_eq!(view["aboutYou"], true, "{view}");
-    assert_eq!(view["reporterUserId"], 0, "{view}");
-    assert_eq!(view["reporterUsername"], "", "{view}");
-    assert_eq!(view["messageSnapshot"], "", "{view}");
-    assert!(view["comment"].is_null(), "{view}");
-    assert_eq!(view["staffComments"], json!([]), "{view}");
-    assert_eq!(view["actions"], json!([]), "{view}");
-    assert!(view["resolution"].is_null() && view["assignedToUserId"].is_null()
-        && view["assignedToUsername"].is_null(), "{view}");
-    assert!(view["evidenceExpiresAt"].is_null() && view["evidenceDeletedAt"].is_null(), "{view}");
-    assert_eq!(view["status"], status, "the subject still sees the real status: {view}");
-    assert_eq!(view["reason"], reason, "{view}");
-    assert_eq!(view["authorUserId"], subject, "{view}");
+/// The record (row 18): a staff member sees nothing of a report about their
+/// own message. The case is absent from their list, and no string tied to it
+/// (its id, room, message, reason, quote, reporter or staff talk) appears.
+fn assert_absent(list: &Value, id: &str, leaks: &[&str]) {
+    let reports = list["reports"].as_array().unwrap();
+    assert!(reports.iter().all(|item| item["id"] != id), "the subject's list shows case {id}: {list}");
+    let text = list.to_string();
+    for leaked in std::iter::once(id).chain(leaks.iter().copied()) {
+        assert!(!text.contains(leaked), "the subject's list leaks {leaked:?}: {text}");
+    }
 }
 
 fn assert_full_view(view: &Value, r: &Ranked, snapshot: &str, staff_comment: &str) {
@@ -579,18 +575,12 @@ async fn a_reported_staff_member_cannot_open_the_report_about_them() {
     };
     wabi_server::api::server_center::record_safety_flag(&state, &r.room, "msg-x", r.mod_n as i64, "mod-n", &rule).await.unwrap();
 
-    // Moderator N sees that both cases exist and their status, nothing else.
+    // Moderator N sees neither case: not the report, not the safety flag.
     let mine = list_as(&state, &app, r.mod_n).await;
-    let reports = mine["reports"].as_array().unwrap();
-    assert_eq!(reports.len(), 2, "{mine}");
-    // Admin A outranks N, so A's comment took the case into review.
-    assert_closed_view(&find(&mine, &about_n), r.mod_n, "spam", "reviewing");
-    let flag = reports.iter().find(|item| item["source"] == "safety_flag").cloned().unwrap();
-    assert_closed_view(&flag, r.mod_n, "flagged words", "open");
-    let text = mine.to_string();
-    for leaked in ["member-u", &format!("account-{}", r.member_u), "secret moderator words", "member_u says this", "Safety rule", "flag words"] {
-        assert!(!text.contains(leaked), "moderator N's list leaks {leaked:?}: {text}");
-    }
+    assert!(mine["reports"].as_array().unwrap().is_empty(), "{mine}");
+    let member_name = format!("account-{}", r.member_u);
+    assert_absent(&mine, &about_n, &["member-u", &member_name, "secret moderator words", "member_u says this",
+        "Safety rule", "flag words", "flagged words", "safety_flag", "msg-x", &r.room]);
 
     // Allowed twins: a peer moderator and an admin see the case whole.
     for viewer in [r.mod_m, r.admin_a] {
@@ -605,11 +595,11 @@ async fn a_reported_staff_member_cannot_open_the_report_about_them() {
     let about_b = report_with_note(&state, &app, &r, r.admin_b, "secret admin words", "from member-u").await;
     comment(r.owner, about_b.clone(), "owner looked").await;
     let b_list = list_as(&state, &app, r.admin_b).await;
-    assert_closed_view(&find(&b_list, &about_b), r.admin_b, "spam", "reviewing");
-    let b_text = find(&b_list, &about_b).to_string();
-    for leaked in ["member-u", &format!("account-{}", r.member_u), "secret admin words", "owner looked"] {
-        assert!(!b_text.contains(leaked), "admin B's view leaks {leaked:?}: {b_text}");
-    }
+    // (B's list holds the case about N, which names member U, so the leak
+    // check here is on what only the case about B carries.)
+    assert_absent(&b_list, &about_b, &["secret admin words", "owner looked"]);
+    // Admin B still sees the case about moderator N, which is not about them.
+    assert_full_view(&find(&b_list, &about_n), &r, "secret moderator words", "member_u says this");
     let a_list = list_as(&state, &app, r.admin_a).await;
     assert_full_view(&find(&a_list, &about_b), &r, "secret admin words", "owner looked");
 
@@ -618,6 +608,38 @@ async fn a_reported_staff_member_cannot_open_the_report_about_them() {
     comment(r.admin_a, about_owner.clone(), "admin a looked").await;
     let o_list = list_as(&state, &app, r.owner).await;
     assert_full_view(&find(&o_list, &about_owner), &r, "owner words", "admin a looked");
+}
+
+#[tokio::test]
+async fn a_report_from_a_dm_does_not_reach_the_staff_member_it_is_about() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let r = ranked(&state).await;
+    let app = app(&state);
+    // Member U reports moderator N's message in the DM between the two of them,
+    // with a free-text reason naming themselves.
+    let dm = state.wdb.create_channel("u and n", ChannelKind::Dm, r.member_u, false).await.unwrap();
+    for id in [r.member_u, r.mod_n] {
+        state.wdb.add_channel_member(&dm, id, MemberRole::Member).await.unwrap();
+    }
+    let message = state.wdb.send_message(&dm, r.mod_n, "dm words", false, &[]).await.unwrap();
+    let (status, body) = request(&app, Method::POST, "/server-center/reports", &jwt(&state, r.member_u),
+        json!({"channelId": dm, "messageId": message, "reason": "from member-u in our dm"})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let id = body["report"]["id"].as_str().unwrap().to_string();
+
+    let n_list = list_as(&state, &app, r.mod_n).await;
+    assert_absent(&n_list, &id, &[&dm, &message, "from member-u in our dm", "dm words", "member-u",
+        &format!("account-{}", r.member_u)]);
+
+    // The twins: a peer moderator, an admin and the owner see it whole.
+    for viewer in [r.mod_m, r.admin_a, r.owner] {
+        let case = find(&list_as(&state, &app, viewer).await, &id);
+        assert_eq!(case["channelId"], dm, "{case}");
+        assert_eq!(case["messageId"], message, "{case}");
+        assert_eq!(case["reason"], "from member-u in our dm", "{case}");
+        assert_eq!(case["reporterUserId"], r.member_u, "{case}");
+    }
 }
 
 #[tokio::test]
