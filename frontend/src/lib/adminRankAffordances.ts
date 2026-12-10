@@ -27,3 +27,28 @@ export function canOfferUploadRevoke(
 export function serviceRoleServicesLocked(roleId: string, actorRole: string | null | undefined): boolean {
 	return (actorRole ?? '').toLowerCase() !== 'owner' && (roleId === 'builtin:owner' || roleId === 'builtin:admin');
 }
+
+type RemovalAnswer = { status: number; body: unknown };
+
+/**
+ * Sends a file removal; when the server answers that the file is in a private chat the owner
+ * is not in (409 confirm_private_chat_removal, api/admin.rs and api/server_center.rs), asks by
+ * the chat's name and resends exactly once with that chat's id. Anything else is returned.
+ */
+export async function removeWithPrivateChatConfirm(
+	send: (confirmId?: string) => Promise<RemovalAnswer>,
+	ask: (name: string) => boolean,
+): Promise<'done' | 'declined' | RemovalAnswer> {
+	let answer = await send();
+	const body = answer.body as { code?: unknown; conversationId?: unknown; conversationName?: unknown } | null;
+	if (
+		answer.status === 409 &&
+		body?.code === 'confirm_private_chat_removal' &&
+		typeof body.conversationId === 'string' &&
+		typeof body.conversationName === 'string'
+	) {
+		if (!ask(body.conversationName)) return 'declined';
+		answer = await send(body.conversationId);
+	}
+	return answer.status >= 200 && answer.status < 300 ? 'done' : answer;
+}

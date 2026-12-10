@@ -4,7 +4,7 @@
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { getAuthToken } from '$lib/authSession';
 	import { currentUser, serverMembers } from '$lib/socket';
-	import { canOfferUploadRevoke } from '$lib/adminRankAffordances';
+	import { canOfferUploadRevoke, removeWithPrivateChatConfirm } from '$lib/adminRankAffordances';
 
 	type StorageFile = { filename:string; originalName:string; channelId:string|null; uploaderId:number|null; kind:string; size:number; createdAt:string; revoked:boolean; onDisk:boolean };
 	type StorageSummary = { kind:string; count:number; bytes:number };
@@ -24,10 +24,14 @@
 
 	function formatBytes(bytes:number){ if(bytes < 1024) return `${bytes} ${$_('storage_center.unit_b')}`; const units=[$_('storage_center.unit_kb'),$_('storage_center.unit_mb'),$_('storage_center.unit_gb'),$_('storage_center.unit_tb')]; let n=bytes/1024,i=0; while(n>=1024&&i<units.length-1){n/=1024;i++;} return `${n >= 10 ? n.toFixed(1) : n.toFixed(2)} ${units[i]}`; }
 	function token(){ return getAuthToken($activeServerUrl); }
-	async function api(path:string, init:RequestInit={}){ const auth=token(); if(!auth) throw new Error($_('storage_center.sign_in')); const res=await fetch(`${$activeServerUrl}${path}`,{...init,credentials:'include',headers:{Authorization:`Bearer ${auth}`,'Content-Type':'application/json',...(init.headers??{})}}); const data=await res.json().catch(()=>({})); if(!res.ok) throw new Error(data.error||$_('storage_center.request_failed', { values: { status: res.status } })); return data; }
+	async function call(path:string, init:RequestInit={}){ const auth=token(); if(!auth) throw new Error($_('storage_center.sign_in')); const res=await fetch(`${$activeServerUrl}${path}`,{...init,credentials:'include',headers:{Authorization:`Bearer ${auth}`,'Content-Type':'application/json',...(init.headers??{})}}); const body=await res.json().catch(()=>({})); return { status: res.status, body }; }
+	function failure(answer:{status:number; body:unknown}){ const message=(answer.body as {error?:unknown}|null)?.error; return new Error(typeof message==='string'&&message?message:$_('storage_center.request_failed', { values: { status: answer.status } })); }
+	async function api(path:string, init:RequestInit={}){ const answer=await call(path,init); if(answer.status<200||answer.status>=300) throw failure(answer); return answer.body as any; }
+	// A file in a private chat the owner is not in is removed only after a confirm naming that chat.
+	const askPrivateChat = (name:string) => confirm($_('storage_center.confirm_private_chat', { values: { name } }));
 	async function refresh(){ loading=true; error=''; try{const data=await api('/api/server-center/storage');files=data.files??[];summary=data.summary??[];totalBytes=data.totalBytes??0;fileCount=data.fileCount??0;}catch(cause){error=cause instanceof Error?cause.message:$_('storage_center.err_read');}finally{loading=false;} }
-	async function revoke(file:StorageFile){ busy=file.filename; error=''; try{await api('/api/admin/uploads/revoke',{method:'POST',body:JSON.stringify({filename:file.filename})}); files=files.map(item=>item.filename===file.filename?{...item,revoked:true}:item);}catch(cause){error=cause instanceof Error?cause.message:$_('storage_center.err_revoke');}finally{busy=null;} }
-	async function deleteBytes(file:StorageFile){ if(!isOwner) return; if(!confirm($_('storage_center.confirm_delete', { values: { name: file.originalName } }))) return; busy=file.filename; error=''; try{await api(`/api/server-center/storage/${encodeURIComponent(file.filename)}`,{method:'DELETE'});files=files.map(item=>item.filename===file.filename?{...item,onDisk:false,revoked:true}:item);await refresh();}catch(cause){error=cause instanceof Error?cause.message:$_('storage_center.err_delete');}finally{busy=null;} }
+	async function revoke(file:StorageFile){ busy=file.filename; error=''; try{const result=await removeWithPrivateChatConfirm(confirmId=>call('/api/admin/uploads/revoke',{method:'POST',body:JSON.stringify(confirmId?{filename:file.filename,confirmConversationId:confirmId}:{filename:file.filename})}),askPrivateChat); if(result==='declined') return; if(result!=='done') throw failure(result); files=files.map(item=>item.filename===file.filename?{...item,revoked:true}:item);}catch(cause){error=cause instanceof Error?cause.message:$_('storage_center.err_revoke');}finally{busy=null;} }
+	async function deleteBytes(file:StorageFile){ if(!isOwner) return; if(!confirm($_('storage_center.confirm_delete', { values: { name: file.originalName } }))) return; busy=file.filename; error=''; try{const result=await removeWithPrivateChatConfirm(confirmId=>call(`/api/server-center/storage/${encodeURIComponent(file.filename)}${confirmId?`?confirmConversationId=${encodeURIComponent(confirmId)}`:''}`,{method:'DELETE'}),askPrivateChat); if(result==='declined') return; if(result!=='done') throw failure(result); files=files.map(item=>item.filename===file.filename?{...item,onDisk:false,revoked:true}:item);await refresh();}catch(cause){error=cause instanceof Error?cause.message:$_('storage_center.err_delete');}finally{busy=null;} }
 	onMount(()=>{void refresh();});
 </script>
 

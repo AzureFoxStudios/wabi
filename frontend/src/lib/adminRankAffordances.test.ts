@@ -1,5 +1,6 @@
 import { test, expect } from 'bun:test';
-import { canOfferUploadRevoke, serviceRoleServicesLocked } from './adminRankAffordances';
+import { readFileSync } from 'node:fs';
+import { canOfferUploadRevoke, removeWithPrivateChatConfirm, serviceRoleServicesLocked } from './adminRankAffordances';
 
 const owner = { dbUserId: 1, highestRole: 'owner' };
 const admin = { dbUserId: 4, highestRole: 'admin' };
@@ -29,4 +30,73 @@ test('only the owner may change the services of the built-in owner and admin rol
 	}
 	expect(serviceRoleServicesLocked('builtin:moderator', 'admin')).toBe(false);
 	expect(serviceRoleServicesLocked('custom-1', 'admin')).toBe(false);
+});
+
+type Answer = { status: number; body: unknown };
+const confirmAnswer: Answer = { status: 409, body: { code: 'confirm_private_chat_removal', conversationId: 'group-abc', conversationName: 'secret group' } };
+function fakeSend(answers: Answer[]) {
+	const sent: (string | undefined)[] = [];
+	const send = async (confirmId?: string) => { sent.push(confirmId); return answers[sent.length - 1] ?? { status: 500, body: {} }; };
+	return { sent, send };
+}
+function fakeAsk(answer: boolean) {
+	const asked: string[] = [];
+	return { asked, ask: (name: string) => { asked.push(name); return answer; } };
+}
+
+test('a private chat removal is resent once with the chat id after the owner accepts', async () => {
+	const { sent, send } = fakeSend([confirmAnswer, { status: 200, body: { ok: true } }]);
+	const { asked, ask } = fakeAsk(true);
+	expect(await removeWithPrivateChatConfirm(send, ask)).toBe('done');
+	expect(sent).toEqual([undefined, 'group-abc']);
+	expect(asked).toEqual(['secret group']);
+});
+
+test('declining the private chat confirm sends nothing more', async () => {
+	const { sent, send } = fakeSend([confirmAnswer, { status: 200, body: {} }]);
+	const { asked, ask } = fakeAsk(false);
+	expect(await removeWithPrivateChatConfirm(send, ask)).toBe('declined');
+	expect(sent).toEqual([undefined]);
+	expect(asked).toEqual(['secret group']);
+});
+
+test('other refusals come back unchanged without asking', async () => {
+	const others: Answer[] = [
+		{ status: 403, body: { error: 'Forbidden' } },
+		{ status: 409, body: { code: 'something_else', conversationId: 'dm-1-2', conversationName: 'x' } },
+		{ status: 409, body: { code: 'confirm_private_chat_removal', conversationName: 'x' } },
+		{ status: 409, body: { code: 'confirm_private_chat_removal', conversationId: 'dm-1-2' } },
+	];
+	for (const answer of others) {
+		const { sent, send } = fakeSend([answer, { status: 200, body: {} }]);
+		const { asked, ask } = fakeAsk(true);
+		expect(await removeWithPrivateChatConfirm(send, ask)).toEqual(answer);
+		expect(sent).toEqual([undefined]);
+		expect(asked).toEqual([]);
+	}
+});
+
+test('a removal that succeeds first time sends once', async () => {
+	const { sent, send } = fakeSend([{ status: 200, body: { ok: true } }]);
+	const { asked, ask } = fakeAsk(true);
+	expect(await removeWithPrivateChatConfirm(send, ask)).toBe('done');
+	expect(sent).toEqual([undefined]);
+	expect(asked).toEqual([]);
+});
+
+test('the storage center asks by chat name and every locale has the question', () => {
+	const source = readFileSync(new URL('./components/admin/StorageCenter.svelte', import.meta.url), 'utf8');
+	expect(source).toContain('removeWithPrivateChatConfirm');
+	expect(source).toMatch(/import \{[^}]*removeWithPrivateChatConfirm[^}]*\} from '\$lib\/adminRankAffordances'/);
+	expect(source).toContain('confirmConversationId');
+	expect(source).toContain("storage_center.confirm_private_chat");
+	const text = (lang: string) => JSON.parse(readFileSync(new URL(`./i18n/locales/${lang}.json`, import.meta.url), 'utf8')).storage_center?.confirm_private_chat;
+	const en = text('en');
+	expect(typeof en).toBe('string');
+	expect(en).toContain('{name}');
+	for (const lang of ['es', 'th']) {
+		expect(typeof text(lang)).toBe('string');
+		expect(text(lang)).toContain('{name}');
+		expect(text(lang)).not.toBe(en);
+	}
 });

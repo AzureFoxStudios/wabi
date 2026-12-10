@@ -2723,6 +2723,7 @@
     "err_read": "No se pudo leer el almacenamiento.",
     "err_revoke": "No se pudo revocar el archivo.",
     "confirm_delete": "¿Eliminar {name} del disco de forma permanente? Los mensajes o enlaces existentes podrían dejar de cargarse.",
+    "confirm_private_chat": "“{name}” es un chat privado en el que no estás. ¿Quitar este archivo para todos en él? Esta eliminación queda registrada en el servidor.",
     "err_delete": "No se pudo eliminar el archivo.",
     "hero_title": "Sepa qué hay realmente en el servidor.",
     "hero_body": "Las subidas se agrupan por finalidad, con su nombre original, metadatos de propietario o canal, estado de revocación y si los bytes siguen existiendo en el disco.",

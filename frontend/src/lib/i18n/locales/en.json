@@ -2723,6 +2723,7 @@
     "err_read": "Could not read storage.",
     "err_revoke": "Could not revoke file.",
     "confirm_delete": "Permanently delete {name} from disk? Existing messages or links may stop loading.",
+    "confirm_private_chat": "“{name}” is a private chat you are not in. Remove this file for everyone in it? This removal is logged on the server.",
     "err_delete": "Could not delete file.",
     "hero_title": "Know what is actually on the server.",
     "hero_body": "Uploads are grouped by purpose, with their original name, owner/channel metadata, revocation state, and whether bytes still exist on disk.",
