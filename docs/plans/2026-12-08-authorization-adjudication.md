@@ -174,6 +174,64 @@ Once an admin is demoted to Moderator or Member, the strict rule treats them as 
 
 Known limit, older than the switch and unchanged by it: any admin can save a server safety rule (`PUT /api/server-center/safety`) whose Timeout or Ban action then applies to other admins who post a matching server-readable message. Only the owner's messages skip the safety rules.
 
+### Answers to the numbered questions (owner, 2026-12-10)
+
+The owner answered the 45 numbered questions on 10 December. The questions are the checked list in `docs/audits/evidence/2026-12-authz/results/owner-questions.json` (`check:questions`). Many answers were sentences, not letters, so each row gives the reading this work builds from. "Agent's reading" marks a reading that goes beyond the owner's literal words; the owner can correct it. Nothing in this table is built yet.
+
+One instruction runs through the answers: Wabi is free software run by many kinds of community, so several rules should be a setting the owner chooses, with a safe default, not one fixed rule.
+
+| No. | Answer as read | Kind |
+|---|---|---|
+| 1 | Guest access is off until the owner switches it on. A server that never saved the setting becomes off. | as recommended |
+| 2 | Both. Whoever closes guest access (or turns on invite-only, closed or raid mode) chooses between signing guests out at once and a gentler notice that tells guests the server is closing to them and asks them to register. Agent's reading: the gentler choice still ends guest logins after a stated grace time. | choice at the moment of closing |
+| 3 | Guests cannot ring a person directly. They can still join voice channels they are allowed into. | as recommended |
+| 4 | No answer given. | waiting for the owner |
+| 5 | Default: guests cannot change Lore files, even when Lore is "open". A setting lets the owner or admins allow it. | setting |
+| 6 | Guest votes on forum posts are blocked. | as recommended |
+| 7 | Guests may link a picture or banner. It is removed when the guest leaves. The owner can switch guest pictures off, and the owner or admins can set the generic guest picture and banner. | setting |
+| 8 | Helper machines and their addresses are shown to registered members only, not guests or bots. | as recommended |
+| 9 | A setting. Agent's reading of the default: refuse look-alike names and list existing clashes for the owner; the owner can relax it to exact copies only. | setting |
+| 10 | Not answered as asked. The owner confirmed that an admin reset stays the recovery path, because Wabi has no email on purpose; that rules out owner-only resets. Whether the member is told, with a record kept, still waits. | waiting for the owner |
+| 11 | Making an admin, and creating, renewing or giving channels to a bot, asks for the password again. | as recommended |
+| 12 | Notifications to that person's devices stop after a ban, password reset or sign-out everywhere. The owner checks it on a real phone. | as recommended |
+| 13 | A channel mute belongs to one channel and stops every kind of posting that channel offers. A timeout is the next step (all channels), then a ban. Agent's reading of an answer phrased as a question. | as recommended |
+| 14 | Only moderators and above post in Announcement channels. | as recommended |
+| 15 | With the admins switch on, admins can also time out and channel-ban each other. This replaces the cautious default recorded on 9 December. A restriction the owner placed on an admin is still lifted only by the owner. | changed from the default |
+| 16 | A setting. Agent's reading of the default, from the owner's view that staff should not fight their own structure: the word filters skip admins as they skip the owner. Stricter choices: block an admin's message only, or apply the full rule as for members. | setting |
+| 17 | Moderators keep seeing every report, as today. A setting chooses who handles reports: moderators and admins (default) or admins only. | setting, default unchanged |
+| 18 | A staff member cannot open a report about their own message: they do not see who reported them and cannot close it. Agent's reading. | as recommended |
+| 19 | The owner had no firm view and leaned toward a breakout clearing a mute or deafen that staff or a room mode placed, while a person's own mute and deafen stay. The agent recommends carrying a moderator's mute or deafen of one person into breakouts and clearing only a room-mode one. | waiting for the owner |
+| 20 | A server-muted person can send nothing: microphone, screen share and camera, on both relays. Idea recorded, not built: an "ask to speak or share" mode for organised meetings. | as recommended |
+| 21 | A setting on the room: who may still speak when it is listen-only. Agent's reading of the default: the owner and admins. | setting |
+| 22 | Left to the agent's judgement: bots get no relay password and its life drops to about two hours. Planning must show that long calls keep working. | recommendation accepted |
+| 23 | Everyone in a private chat or group can pin. Idea: a group leader who controls a group; planning checks whether groups already have a creator who could hold that, otherwise it is recorded only. | as recommended |
+| 24 | Agent's reading: deleting a private chat erases the server's copy, so it never comes back on reopen, and expired messages never return. Nothing reaches into another person's device. It also removes the other person's server history for good, so the owner confirms before it is built. | waiting for the owner |
+| 25 | A per-person setting: who may send me file offers. Anybody, people I share a DM or group with, or nobody. Agent's reading of the default: people I share a DM or group with. | setting |
+| 26 | A toggle. Agent's reading: per chat, off by default, set by the people in the chat; a bot's notes, drawings and album items are logged as bot activity. | setting |
+| 27 | The owner may remove a file stored on the server inside a private chat they are not in, after a confirm that names the chat, with a log entry. A direct person-to-person transfer never reaches the server and must stay invisible to the owner and staff; planning verifies that. | as recommended |
+| 28 | Private calls are hidden from staff outside them, and only their members end them. The owner judged this more serious than its place in the list suggested, so it is built first. A "stop all calls" emergency button was raised and doubted by the owner; recorded, not built. | as recommended, first in order |
+| 29 | The bot settings page shows only how many private chats the bot is in, not their names. | as recommended |
+| 30 | A wiki page is deleted by its author or a moderator and above. | as recommended |
+| 31 | Record who added each album item, so the person who added it can take it out. Stored-data change through the versioned path. | as recommended |
+| 32 | Design first. The owner's direction: members stay free to pick their own bot or harness for their own requests, and nobody's paid AI allowance should be used up by others. Agent's reading of the minimum: only the requester or an admin moves a request to another bot; others may pause or cancel. A guardrail design for AI use returns to the owner before anything is built. | design first |
+| 33 | No change. The owner sees it as a social matter; admins and the owner are never shut out of a project on the server. | no change |
+| 34 | No change: anyone granted the lock right in the project may break a lock. | no change |
+| 35 | Left to "standard GitHub conduct": bringing back an unlinked project, or importing over an empty one, needs Lore admin rights. | recommendation accepted |
+| 36 | No change: a Lore manager the owner appointed keeps that power. | no change |
+| 37 | No change: a bot with the right may approve, reject or merge. Agent's note, not built unless asked: GitHub does not let anyone approve their own change, and the same rule could apply here to people and bots. | no change |
+| 38 | The owner asked for context first. | waiting for the owner |
+| 39 | Signed-in people only. A guest is signed in, so a guest still sees the set-up. Agent's reading. | as recommended |
+| 40 | A setting: show the Reference Desk before sign-in, or only after. Agent's reading of the default: before sign-in, labelled "visible to anyone". | setting |
+| 41 | Both. A room behind a role is hidden from people who cannot open it, unless members can pick that role themselves; the role then says which rooms it opens. | combined |
+| 42 | Everyone is signed out after an older backup is restored. | as recommended |
+| 43 | Left to the agent's judgement: the experimental copy server does not receive the login key; the operator sets it by hand on a switch-over. | recommendation accepted |
+| 44 | Left to the agent's judgement after an explanation in chat: the emergency console commands get their own local-only door. The build must not leave the owner without a working recovery path, and the owner changes how they run those commands once. | recommendation accepted, needs the owner's hands |
+| 45 | The owner asked for context first. | waiting for the owner |
+
+Also still waiting: question 46 (the resumable upload chunk route) and whether deleting a whole community channel becomes owner-only.
+
+Ideas the owner raised on 10 December, recorded and not built: an "ask to speak or share" mode for meetings; a group leader; a "stop all calls" emergency button (the owner doubted it); a way to recover an account without email that does not depend on persuading an admin (the owner is looking for a non-invasive one); guardrails so one person's AI allowance is not used up by a group.
+
 ## Rules for this work
 
 - A finding counts only when it names the attacker, the request and what they gain. "Looks unguarded" is not a finding.
