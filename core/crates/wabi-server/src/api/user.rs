@@ -514,7 +514,7 @@ async fn save_layout(
     Json(body): Json<SaveLayoutRequest>,
 ) -> Result<Json<serde_json::Value>> {
     // Validate JSON before persisting
-    let parsed: serde_json::Value = serde_json::from_str(&body.layout_json)
+    let mut parsed: serde_json::Value = serde_json::from_str(&body.layout_json)
         .map_err(|e| AppError::BadRequest(format!("invalid layout JSON: {e}")))?;
 
     // Only allow known layout keys so users can't stash arbitrary data.
@@ -523,9 +523,33 @@ async fn save_layout(
     // (`profile_media` — written by save_profile_media/presence.rs).
     validate_layout_keys(&parsed)?;
 
+    // `profile_media` is server-owned: only save_profile_media and the socket
+    // update-profile path write it, through profile_image_url. Clients PUT the
+    // container back with that slot unchanged, so keep the stored value and
+    // ignore whatever the body carries there.
+    let layout_json = match parsed.as_object_mut() {
+        Some(object) => {
+            let stored_media = state
+                .wdb
+                .get_user_layout(auth.user_id as u64)
+                .await?
+                .and_then(|record| {
+                    serde_json::from_str::<serde_json::Value>(&record.layout_json).ok()
+                })
+                .and_then(|root| root.get("profile_media").cloned());
+            match stored_media {
+                Some(media) => object.insert("profile_media".into(), media),
+                None => object.remove("profile_media"),
+            };
+            serde_json::to_string(&parsed)
+                .map_err(|error| AppError::BadRequest(error.to_string()))?
+        }
+        None => body.layout_json,
+    };
+
     let _ = state
         .wdb
-        .upsert_user_layout(auth.user_id as u64, &body.layout_json)
+        .upsert_user_layout(auth.user_id as u64, &layout_json)
         .await?;
     Ok(Json(serde_json::json!({ "ok": true })))
 }

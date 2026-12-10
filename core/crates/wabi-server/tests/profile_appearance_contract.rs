@@ -709,3 +709,129 @@ async fn guest_session_cannot_upload_profile_media_picture_or_background() {
         assert_eq!(state.upload_registry.list().await.len(), records_before + 1);
     }
 }
+
+#[tokio::test]
+async fn layout_save_cannot_set_profile_media_urls() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = router(&state);
+    let stored_root = |uid: u64| {
+        let state = state.clone();
+        async move {
+            state
+                .wdb
+                .get_user_layout(uid)
+                .await
+                .unwrap()
+                .map(|record| serde_json::from_str::<Value>(&record.layout_json).unwrap())
+        }
+    };
+    let hostile_media = json!({
+        "banner_url":"http://169.254.169.254/x.png",
+        "overlay_url":"data:image/svg+xml,x"
+    });
+
+    // An account with media saved through the profile media rule.
+    let uid = state
+        .wdb
+        .create_user("artist", None, "registered-test-hash")
+        .await
+        .unwrap();
+    let auth = token(&state, uid);
+    let (status, body) = http(
+        &app,
+        &auth,
+        Method::POST,
+        "/user/profile-media",
+        json!({"banner_url":"/uploads/real.png"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let layout = json!({
+        "layout":{"panels":[]},
+        "theme":{"theme_id":"light"},
+        "railDensity":"cozy",
+        "railSide":"left",
+        "background_image":"/uploads/bg.png",
+        "profile_media":hostile_media,
+    });
+    let (status, body) = http(
+        &app,
+        &auth,
+        Method::PUT,
+        "/user/layout",
+        json!({"layoutJson": layout.to_string()}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({"ok":true}));
+    let (status, media) =
+        http(&app, &auth, Method::GET, "/user/profile-media", json!(null)).await;
+    assert_eq!(status, StatusCode::OK, "{media}");
+    assert_eq!(
+        media["banner_url"], "/uploads/real.png",
+        "layout save replaced the server-owned banner: {media}"
+    );
+    assert!(
+        media.get("overlay_url").is_none_or(Value::is_null),
+        "layout save set an overlay: {media}"
+    );
+    let root = stored_root(uid).await.unwrap();
+    assert_eq!(root["layout"], json!({"panels":[]}));
+    assert_eq!(root["theme"], json!({"theme_id":"light"}));
+    assert_eq!(root["railDensity"], "cozy");
+    assert_eq!(root["railSide"], "left");
+    assert_eq!(root["background_image"], "/uploads/bg.png");
+
+    // The normal web writer: GET the container and PUT it back unchanged.
+    let (_, current) = http(&app, &auth, Method::GET, "/user/layout", json!(null)).await;
+    let (status, body) = http(
+        &app,
+        &auth,
+        Method::PUT,
+        "/user/layout",
+        json!({"layoutJson": current["layoutJson"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        stored_root(uid).await.unwrap()["profile_media"],
+        json!({"banner_url":"/uploads/real.png"})
+    );
+
+    // An account with no stored container cannot seed profile media either.
+    let fresh = state
+        .wdb
+        .create_user("newcomer", None, "registered-test-hash")
+        .await
+        .unwrap();
+    let fresh_auth = token(&state, fresh);
+    let (status, body) = http(
+        &app,
+        &fresh_auth,
+        Method::PUT,
+        "/user/layout",
+        json!({"layoutJson": json!({"layout":{"panels":[]},"profile_media":hostile_media}).to_string()}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let root = stored_root(fresh).await.unwrap();
+    assert_eq!(root["layout"], json!({"panels":[]}));
+    assert!(
+        root.get("profile_media").is_none(),
+        "layout save seeded profile media: {root}"
+    );
+
+    // Unknown keys are still refused and write nothing.
+    let before = stored_root(fresh).await;
+    let (status, _) = http(
+        &app,
+        &fresh_auth,
+        Method::PUT,
+        "/user/layout",
+        json!({"layoutJson": json!({"stash":1}).to_string()}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(stored_root(fresh).await, before);
+}
