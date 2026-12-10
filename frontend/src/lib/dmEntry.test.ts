@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { Channel, User } from './socket-types';
-import { awaitDmDeletion, resolveDmEntry } from './dmEntry';
+import { awaitDmCreation, awaitDmDeletion, resolveDmEntry } from './dmEntry';
 
 function user(id: string, dbUserId?: number): User {
 	return {
@@ -112,6 +112,50 @@ describe('delete DM refusal', () => {
 		const sock = fakeSocket();
 		const result = await awaitDmDeletion(sock, 'dm-user-1-user-2', 5);
 		expect(result.ok).toBe(false);
+		expect(sock.listeners()).toBe(0);
+	});
+});
+
+describe('create DM answers', () => {
+	test('a failed delete of another DM does not abandon the pending create', async () => {
+		const sock = fakeSocket();
+		const pending = awaitDmCreation(sock, 'user-12');
+		expect(sock.emitted).toEqual([['create-dm', { targetUserId: 'user-12' }]]);
+		sock.fire('dm-error', { error: 'Failed to delete DM', channelId: 'dm-user-1-user-3' });
+		sock.fire('dm-error', { error: 'Channel access denied', channelId: 'general' });
+		sock.fire('dm-created', { channelId: 'dm-user-1-user-12', otherUser: { id: 'user-12' } });
+		expect(await pending).toEqual({ ok: true, channelId: 'dm-user-1-user-12', channel: undefined });
+		expect(sock.listeners()).toBe(0);
+	});
+
+	test('an error for a DM whose id only contains the target as a substring is ignored', async () => {
+		const sock = fakeSocket();
+		const pending = awaitDmCreation(sock, 'user-12');
+		sock.fire('dm-error', { error: 'Failed to delete DM', channelId: 'dm-user-1-user-123' });
+		sock.fire('dm-error', { error: 'Failed to delete DM', channelId: 'dm-user-112-user-2' });
+		sock.fire('dm-created', { channelId: 'dm-user-1-user-12', otherUser: { id: 'user-12' } });
+		expect(await pending).toEqual({ ok: true, channelId: 'dm-user-1-user-12', channel: undefined });
+	});
+
+	test('a create refusal without a channel id still settles the request', async () => {
+		const sock = fakeSocket();
+		const pending = awaitDmCreation(sock, 'user-12');
+		sock.fire('dm-error', { error: 'Guests cannot create DMs' });
+		expect(await pending).toEqual({ ok: false, error: 'Guests cannot create DMs', channelId: undefined });
+		expect(sock.listeners()).toBe(0);
+	});
+
+	test("a refusal for this pair's DM settles with that DM id", async () => {
+		const sock = fakeSocket();
+		const pending = awaitDmCreation(sock, '12');
+		sock.fire('dm-error', { error: 'Failed to open DM', channelId: 'dm-user-12-user-3' });
+		expect(await pending).toEqual({ ok: false, error: 'Failed to open DM', channelId: 'dm-user-12-user-3' });
+		expect(sock.listeners()).toBe(0);
+	});
+
+	test('no answer keeps the existing timeout text', async () => {
+		const sock = fakeSocket();
+		expect(await awaitDmCreation(sock, 'user-12', 5)).toEqual({ ok: false, error: 'Timed out starting DM' });
 		expect(sock.listeners()).toBe(0);
 	});
 });

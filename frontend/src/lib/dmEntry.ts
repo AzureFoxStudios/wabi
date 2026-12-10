@@ -71,3 +71,76 @@ export function awaitDmDeletion(
 		sock.emit('delete-dm', { channelId });
 	});
 }
+
+export function normalizeCreateDmTargetId(userId: string): string {
+	const trimmed = String(userId || '').trim();
+	if (!trimmed) return '';
+	return /^\d+$/.test(trimmed) ? `user-${trimmed}` : trimmed;
+}
+
+function dmCreatePayloadMatchesTarget(payload: { channel?: Channel; channelId?: string; otherUser?: User } | undefined, targetUserId: string): boolean {
+	if (!payload || !targetUserId) return false;
+	const normalizedTarget = normalizeCreateDmTargetId(targetUserId);
+	const channel = payload.channel;
+	if (payload.otherUser?.id && normalizeCreateDmTargetId(payload.otherUser.id) === normalizedTarget) return true;
+	if (payload.otherUser?.dbUserId && normalizeCreateDmTargetId(`user-${payload.otherUser.dbUserId}`) === normalizedTarget) return true;
+	if (channel?.otherUser?.id && normalizeCreateDmTargetId(channel.otherUser.id) === normalizedTarget) return true;
+	if (channel?.otherUser?.dbUserId && normalizeCreateDmTargetId(`user-${channel.otherUser.dbUserId}`) === normalizedTarget) return true;
+	if (channel?.members?.some((memberId) => normalizeCreateDmTargetId(memberId) === normalizedTarget)) return true;
+	return Boolean(payload.channelId && payload.channelId.includes(normalizedTarget));
+}
+
+/** True when `channelId` is a `dm-user-{a}-user-{b}` id with the target as a or b. */
+function dmChannelIdIncludesTarget(channelId: string, targetUserId: string): boolean {
+	const pair = /^dm-user-(\d+)-user-(\d+)$/.exec(channelId);
+	const target = /^user-(\d+)$/.exec(normalizeCreateDmTargetId(targetUserId));
+	if (!pair || !target) return false;
+	const targetId = Number(target[1]);
+	return Number(pair[1]) === targetId || Number(pair[2]) === targetId;
+}
+
+/**
+ * Emit `create-dm` and settle on the server's answer for this pair only:
+ * a matching `dm-created` is success; a `dm-error` with no channelId or with
+ * this pair's DM id is the refusal. Errors about other channels are ignored.
+ */
+export function awaitDmCreation(
+	sock: DmDeletionSocket,
+	targetUserId: string,
+	timeoutMs = 8000
+): Promise<CreateDmLikeResult> {
+	return new Promise((resolve) => {
+		let settled = false;
+		const finish = (result: CreateDmLikeResult) => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timeout);
+			sock.off('dm-created', handleCreated);
+			sock.off('dm-error', handleError);
+			resolve(result);
+		};
+		const handleCreated = (payload: { channel?: Channel; channelId?: string; otherUser?: User }) => {
+			if (!dmCreatePayloadMatchesTarget(payload, targetUserId)) return;
+			const channelId = payload.channel?.id || payload.channelId;
+			if (!channelId) return;
+			finish({ ok: true, channelId, channel: payload.channel });
+		};
+		const handleError = (payload: { error?: string; channelId?: string }) => {
+			// Duplicate-DM errors are useful: the server gives us the existing id.
+			// Other create failures do not include a target, so resolve them for the
+			// active request rather than leaving the picker spinning forever. An
+			// error naming some other channel (a failed delete elsewhere) is not
+			// the answer to this request.
+			if (payload?.channelId && !dmChannelIdIncludesTarget(payload.channelId, targetUserId)) return;
+			finish({
+				ok: false,
+				error: payload?.error || 'Failed to create DM',
+				channelId: payload?.channelId
+			});
+		};
+		const timeout = setTimeout(() => finish({ ok: false, error: 'Timed out starting DM' }), timeoutMs);
+		sock.on('dm-created', handleCreated);
+		sock.on('dm-error', handleError);
+		sock.emit('create-dm', { targetUserId });
+	});
+}
