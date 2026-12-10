@@ -201,6 +201,18 @@ does not hide that.
 This bounds what a prompt-injected agent can reach to the channels the owner
 chose; read vs. post scopes within a granted channel are not implemented yet.
 
+On branch `claude/bold-pasteur-gfch5s` (December 2026, not merged) a bot key
+is also refused, with 403, on routes that would tell it about the server's
+call infrastructure: the three TURN credential routes, the helper list and
+LAN route token (`/api/lan/discover`, `/api/lan/route`), and the media room
+routes (`admit_media` in `api/media.rs`). `GET /api/media/runtime` answers a
+bot, like an anonymous caller, without the LiveKit or helper URL. Guests are
+refused the two `/api/lan` routes too. A bot key still counts as an account
+credential for `GET /api/blobs/{hash}` and its `/meta` route, which since the
+same branch need an account credential or a paired blob-cache helper's node
+credential (`x-wabi-node-id`, `x-wabi-node-secret`) and have no per-room
+check; whether bots keep that is an open owner question.
+
 **Bot chat posts must answer a call.** `POST /api/bot/send-message` requires
 `replyTo`: a message in the same channel, not deleted, written by a person (not
 a bot), at most 15 minutes old, that @-mentions the bot's username or handle.
@@ -354,8 +366,12 @@ Removing a grant (`allow: false`), `/api/bot/disable`, `/api/bot/unprompted`
 and the read routes need no step-up. The web client's AI connection screen
 asks for the owner's password beside the consent box, mints a step-up just
 before create and sends it on create and project-access only (not on revoke);
-a refused password creates nothing. Checked against fixture HTTP in a
-headful browser smoke, not against a real server.
+a refused password creates nothing. It renews the sign-in before it asks for
+the step-up, and only a 401 from `/api/auth/stepup` on a fresh sign-in is
+shown as a wrong password; any other 401 asks the owner to sign in again. If
+project-access is refused after create, the new bot is disabled again.
+Checked against fixture HTTP in a headful browser smoke, not against a real
+server.
 
 > Note: other live socketio destructive actions (channel delete / ban via
 > realtime events) remain `is_admin`-gated only; extending step-up there would

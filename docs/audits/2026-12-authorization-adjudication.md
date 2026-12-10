@@ -5,7 +5,7 @@
 | Dates | 8 to 9 December 2026 |
 | Branch | `claude/bold-pasteur-gfch5s` |
 | Code described | commit `d6d4651` (the head of the branch when this report was assembled) |
-| Updated | 10 December 2026, at commit `014efec`. The section [After the report: the round of 10 December](#after-the-report-the-round-of-10-december) describes the later commits `f198aae` to `b1ad0ef`. `014efec` writes your answers to the numbered questions into the plan; nothing from them is built. |
+| Updated | 10 December 2026. The section [After the report: the round of 10 December](#after-the-report-the-round-of-10-december) describes the later commits `f198aae` to `b1ad0ef`. `014efec` wrote your answers to the numbered questions into the plan. The answers built since then are described in [the owner's answers to questions 28, 27 and 29](#after-the-report-the-owners-answers-to-questions-28-27-and-29-10-december) (`ba29587` to `99d2eb1`) and in [build round 8b1](#build-round-8b1-10-december) (`c60fe40` to `8787575`). |
 | State | On a branch. Not merged. Not deployed. |
 | Who did it | AI agents. Suspected holes, fixes and repairs were checked by independent AI second readers. No human security reviewer has checked any of it. |
 | Where tests ran | A sandbox (a closed test machine), not a real server. Nobody has looked at any screen in a real browser or on a real device. |
@@ -25,15 +25,15 @@
 - A guest could publish any file to the server's public uploads through whiteboard routes (guest-reach#1).
 - The bundled TURN call relay (a server that carries call traffic when two devices cannot connect directly) will relay any account to private addresses on your own network (execution-proxy#5). This one is **not fixed**.
 
-**What was fixed, and how it is held in place.** Of the 25 insufficient entry points, 24 are fixed on the branch and 1 is partly fixed. These count entry points, not holes. Counting holes instead: the first pass (the early leads, the 60 groups and the sweeps) is listed in 65 rows. Of those, 55 are fixed on the branch, 4 are partly fixed and 6 are open. The later rounds (sorting the smaller notes, and the extra hunts) confirmed 13 more holes. Of those 13, 5 are not fully fixed. One of them, policy-bypass#2, is also a first-pass row. Each fix came with a regression test: a test meant to fail on the old code and pass on the new. For all but a few, the fix record says it did. Independent reviewers then read the fix commits. They reported 145 problems, and a second reader confirmed 129. Three were rated high by both the reviewer and the second reader (a fourth only by the reviewer). All three were found in fix commits. Two were fixes that left a way round, and one was a new fault a fix added: a lock-order hang (two parts of the server each waiting forever for the other; x-locks-and-awaits#1, repaired in `32b75fc`). 74 repair tasks followed: 68 fixed, 4 partly fixed, 2 changed nothing. A "fence" test now sends a request with no sign-in to every route in the list of 377 production API routes that is switched on in the test build (364 in the full test run). Each must refuse unless it is listed with a reason. The rest are only checked to be absent, and 1 duplicate is skipped. Another test lists every call of the named rank helpers (small functions that compare two people's rank). The last full server test run of the audit itself had 1410 passed and 13 failed: 12 fail only in this sandbox, and 1 timed out. The run after the round of 10 December had 1443 passed and 13 failed: the same 12, and 1 new test that failed by chance while connecting. That failure came from the tests' own connection helper, not from the server, and the helpers were fixed (`36435a1`, `1ca43db`). The next full run, at `7fe6412`, had 1446 passed and 12 failed, all 12 on the sandbox-only list. The latest, at `99d2eb1` after the owner's answers to questions 28, 27 and 29 were built, had 1458 passed and the same 12 failed.
+**What was fixed, and how it is held in place.** Of the 25 insufficient entry points, 24 are fixed on the branch and 1 is partly fixed. These count entry points, not holes. Counting holes instead: the first pass (the early leads, the 60 groups and the sweeps) is listed in 65 rows. Of those, 55 are fixed on the branch, 4 are partly fixed and 6 are open. The later rounds (sorting the smaller notes, and the extra hunts) confirmed 13 more holes. Of those 13, 5 are not fully fixed. One of them, policy-bypass#2, is also a first-pass row. Each fix came with a regression test: a test meant to fail on the old code and pass on the new. For all but a few, the fix record says it did. Independent reviewers then read the fix commits. They reported 145 problems, and a second reader confirmed 129. Three were rated high by both the reviewer and the second reader (a fourth only by the reviewer). All three were found in fix commits. Two were fixes that left a way round, and one was a new fault a fix added: a lock-order hang (two parts of the server each waiting forever for the other; x-locks-and-awaits#1, repaired in `32b75fc`). 74 repair tasks followed: 68 fixed, 4 partly fixed, 2 changed nothing. A "fence" test now sends a request with no sign-in to every route in the list of 377 production API routes that is switched on in the test build (364 in the full test run). Each must refuse unless it is listed with a reason. The rest are only checked to be absent, and 1 duplicate is skipped. Another test lists every call of the named rank helpers (small functions that compare two people's rank). The last full server test run of the audit itself had 1410 passed and 13 failed: 12 fail only in this sandbox, and 1 timed out. The run after the round of 10 December had 1443 passed and 13 failed: the same 12, and 1 new test that failed by chance while connecting. That failure came from the tests' own connection helper, not from the server, and the helpers were fixed (`36435a1`, `1ca43db`). The next full run, at `7fe6412`, had 1446 passed and 12 failed, all 12 on the sandbox-only list. The run at `99d2eb1`, after the owner's answers to questions 28, 27 and 29 were built, had 1458 passed and the same 12 failed. The latest, at `8787575` after build round 8b1, had 1473 passed and 13 failed: the same 12, and one older test that a change in that round broke and that is not fixed yet (`community_voice_never_relays_p2p_call_signaling`; see [build round 8b1](#build-round-8b1-10-december)).
 
 **What you decided.** On 8 December you chose to change seven behaviours, such as making an admin re-enter their own password before resetting a member's. All seven are fixed on the branch. On 9 December you set the rank rule: owner, admin, moderator, member, guest, and staff powers work only on a strictly lower rank. A map made 136 entries for staff powers (things only staff can do to another person or their content; some entries describe the same power twice). 84 broke the rule, and 78 of those were changed on the branch. You also approved one switch, "Admins can act on other admins". It is built on the branch, off by default, and only you can turn it on.
 
-**What happened after the report.** On 10 December more work was done on the branch; see [After the report: the round of 10 December](#after-the-report-the-round-of-10-december). A second AI reader checked the 18 findings and 3 review problems that had none: 11 findings are real (10 still open, mostly waiting for your decisions), 3 findings and the 3 problems were already fixed, and 4 are not a problem. A message the app sends right after connecting could be dropped by the server; a second reader confirmed this, and it is fixed on the branch, together with an older and worse bug found next to it that let any signed-in client freeze sign-outs, bans and credential checks for the whole server. Twelve smaller gaps were fixed too. An AI review of the round confirmed 16 problems, including one new lock hang, and all 16 were recorded as repaired. The repository's private-details check passes again. You also answered most of the numbered questions; nothing from the answers is built yet.
+**What happened after the report.** On 10 December more work was done on the branch; see [After the report: the round of 10 December](#after-the-report-the-round-of-10-december). A second AI reader checked the 18 findings and 3 review problems that had none: 11 findings are real (10 still open, mostly waiting for your decisions), 3 findings and the 3 problems were already fixed, and 4 are not a problem. A message the app sends right after connecting could be dropped by the server; a second reader confirmed this, and it is fixed on the branch, together with an older and worse bug found next to it that let any signed-in client freeze sign-outs, bans and credential checks for the whole server. Twelve smaller gaps were fixed too. An AI review of the round confirmed 16 problems, including one new lock hang, and all 16 were recorded as repaired. The repository's private-details check passes again. You also answered the numbered questions. The answers built so far are questions 28, 27 and 29, and then, in build round 8b1, questions 38, 18, 20, 11, 8 and 4, the bot part of 22 and the server part of 6; see [the owner's answers to questions 28, 27 and 29](#after-the-report-the-owners-answers-to-questions-28-27-and-29-10-december) and [build round 8b1](#build-round-8b1-10-december). The other answers are not built.
 
 **What is still open.**
 
-- 45 questions only you can answer, plus one found at the end (question 46). Each has a recommended answer (a). On 10 December you answered most of them; your answers are written down in the plan (`docs/plans/2026-12-08-authorization-adjudication.md`, commit `014efec`). Questions 4, 10, 19, 24, 38, 45 and 46 still wait for you. Nothing has been built for any answer yet.
+- 45 questions only you could answer, plus one found at the end (question 46). Each has a recommended answer (a). On 10 December you answered them; your answers are written down in the plan (`docs/plans/2026-12-08-authorization-adjudication.md`). Your later replies the same day settled questions 4, 10, 19, 24, 38, 45 and 46 as well. Three small follow-up questions listed in the plan still wait, and build round 8b1 raised four more. Most answers are not built yet; the ones that are built are named in the paragraph above.
 - Six holes from the first pass are open with no fix, including the TURN relay above and phone notifications that outlive a ban or sign-out (push-messages#2). Four more are only partly fixed, and 4 more holes from the later rounds are not fully fixed (see the table at the start of "Known gaps that are not fixed").
 - Any admin can still delete a whole community channel, including channels you created. This breaks the rank rule and was not fixed. What you need to do: confirm that whole-channel delete should become owner-only, as rule 7 of your rank rule suggests. It is filed in the backlog as part of B-22, but no fix is planned yet.
 - A new test, `concurrent_opposing_parent_changes_cannot_store_a_parent_loop`, failed by chance while connecting (once in a full run, and 1 of 9 runs alone). The cause was in the tests' connection helper, not the server: it expected the "connected" reply on its own, but a routine ping can arrive before it or together with it. The helpers in 10 test files were fixed (`36435a1`, `1ca43db`). After that the test passed 90 runs in a row and the next full run had no failure off the sandbox-only list. One helper inside the server's own unit tests (`src/socketio/shared.rs`) has the same flaw and was not changed. The earlier suspected cause of a timeout, a message dropped right after connecting, was confirmed by a second AI reader and is fixed on the branch (`da03c70`).
@@ -43,7 +43,7 @@
 
 **What to do next.**
 
-1. Answer the questions that still wait (4, 10, 19, 24, 38, 45 and 46; see [Decisions waiting for the owner](#decisions-waiting-for-the-owner)), and check the agent's reading of your other answers in the plan.
+1. Answer the small questions that still wait (three in the plan, and the four [new questions from build round 8b1](#new-questions-for-you)), and check the agent's reading of your answers in the plan.
 2. Do the checks in [Before any deploy](#before-any-deploy) on a real browser and real devices. A real two-device call and the admin password reset screen matter most.
 3. Read the switch's warning again and approve it or change it; it differs from the wording you approved. It is shown under Admin › Roles. The English text is in `frontend/src/lib/i18n/locales/en.json`, keys `rnp.peer_warning` (what you see) and `rnp.peer_warning_admin` (what other admins see). Have someone who reads Spanish and Thai check `es.json` and `th.json`.
 4. Before merging, get the automatic checks (CI) to run on the branch.
@@ -63,7 +63,9 @@
 8. [How the fixes are held in place: the tests](#how-the-fixes-are-held-in-place-the-tests)
 9. [Decisions waiting for the owner](#decisions-waiting-for-the-owner)
 10. [After the report: the round of 10 December](#after-the-report-the-round-of-10-december)
-11. [What is still open, and what this audit does not show](#what-is-still-open-and-what-this-audit-does-not-show)
+11. [After the report: the owner's answers to questions 28, 27 and 29](#after-the-report-the-owners-answers-to-questions-28-27-and-29-10-december)
+12. [After the report: building the rest of the owner's answers](#after-the-report-building-the-rest-of-the-owners-answers)
+13. [What is still open, and what this audit does not show](#what-is-still-open-and-what-this-audit-does-not-show)
 
 Appendix: [every entry point with its verdict](2026-12-authorization-adjudication-rows.md), in a separate file.
 
@@ -257,7 +259,7 @@ In short: 24 of the 25 are fixed on the branch, and 1 is partly fixed. None is l
 
 ### The 9 uncertain entry points, and how each was settled
 
-Three are now judged sufficient: the two incident routes after a fix (commit 34b47a2), and `GET /api/lan/route` on a second reading of the code. Six need your decision. Nothing was changed for those six.
+Three are now judged sufficient: the two incident routes after a fix (commit 34b47a2), and `GET /api/lan/route` on a second reading of the code. Six needed your decision, and nothing was changed for those six during the audit. Since then you answered questions 38 and 8, and the two file routes and the helper list were changed on the branch in [build round 8b1](#build-round-8b1-10-december). The three direct-transfer events are unchanged.
 
 | Entry point | Why it was uncertain | How it was settled |
 | --- | --- | --- |
@@ -265,9 +267,9 @@ Three are now judged sufficient: the two incident routes after a fix (commit 34b
 | `GET /api/blobs/{hash}/meta` | The same, and the answer also names the uploader, the channel and the message. | Built on the branch (`bf11fda`), owner question 38: anonymous callers get 401; an account credential or a paired blob-cache helper's node credential is needed. Not merged or deployed; still no per-room check. |
 | `PUT /api/incidents/{channel_id}/{incident_id}` | It was unclear who may change an incident report. | Sufficient after commit 34b47a2: only the reporter, the person assigned, or staff who outrank the reporter may update it. The assigned person may move it along but not rewrite its text. One small gap remains: the assigned person can hand it to any account id, members or not. |
 | `POST /api/incidents/{channel_id}/{incident_id}/resolve` | The same question, for closing a report. | Sufficient after commit 34b47a2. |
-| `GET /api/lan/discover` | Guests and bots can see your helper machines and their home-network addresses. | Waits for you (owner question 8). Unchanged at the head of the branch. |
-| `GET /api/lan/route` | It hands out a short-lived pass for any resource without checking the caller may use that resource. | Sufficient for now, because nothing accepts the pass yet. Before any helper machine starts to trust it, this must check access. |
-| `p2p-offer` (Socket.IO) | Any account, guests included, can push a direct file offer to any other account, even a stranger. | Waits for you (owner question 25). Unchanged at the head of the branch. |
+| `GET /api/lan/discover` | Guests and bots can see your helper machines and their home-network addresses. | Built on the branch (`c977ad1`), owner question 8: a guest or a bot gets 403; registered members still get the list. Not merged or deployed. |
+| `GET /api/lan/route` | It hands out a short-lived pass for any resource without checking the caller may use that resource. | Sufficient for now, because nothing accepts the pass yet. Before any helper machine starts to trust it, this must check access. Since `c977ad1` a guest or a bot gets 403 here too (owner question 8); for registered members the pass is still not tied to the resource. |
+| `p2p-offer` (Socket.IO) | Any account, guests included, can push a direct file offer to any other account, even a stranger. | You answered question 25 on 10 December (a per-person setting; not built). Unchanged at the head of the branch. |
 | `p2p-answer` (Socket.IO) | The server does not tie an answer to an earlier offer between the same two people. | Waits for you. It is filed with question 25, but that question asks only about offers. |
 | `p2p-ice-candidate` (Socket.IO) | The same as the answer: connection details are not tied to an earlier offer. | Waits for you, together with the answer above. |
 
@@ -287,10 +289,11 @@ Three are now judged sufficient: the two incident routes after a fix (commit 34b
 | Live-connection events that only touch the caller's own connection or return a harmless list | 6 | `game:leave`, `retry-message`, `rejoin`, `wabidb-ping`, `get-role-definitions`, `set-role-display-name` |
 | Judged public, but now need sign-in | 2 | `GET /api/payments/donations` and `GET /api/places`. Commit d1cdd52 made both refuse a caller who is not signed in. |
 
-Three notes on this list:
+Four notes on this list:
 
 - The add-on list was judged public by design, but the fence test (below) lists it as waiting for your decision. That is owner question 39. You answered it on 10 December: signed-in people only. That is not built yet, so the route still answers anonymous callers.
-- `GET /api/media/turn-credentials` hands call-relay passwords to guests and bots too, and they last 24 hours. That is owner question 22.
+- `GET /api/media/turn-credentials` handed call-relay passwords to guests and bots too, and they last 24 hours. That is owner question 22. Since build round 8b1 (`8c51bb5`) a bot is refused on all three routes that hand one out. Guests and members still get one, and it still lasts 24 hours.
+- `GET /api/media/runtime` still answers anyone. Since build round 8b1 (`8787575`) it names the LiveKit or helper machine address only to a signed-in caller that is not a bot. Callers who are not signed in still see whether LiveKit is set up, and the call relay's host and port; whether that should stay public is a [new question for you](#new-questions-for-you).
 - `GET /api/server-center/reception` shows the names of rooms that need a role. That is owner question 41.
 
 ### Entry points that never run in a real server
@@ -313,7 +316,7 @@ It works like this:
 4. A route that only exists in some builds must answer "not found" (or "method not allowed") when it is switched off.
 5. A list entry that no longer names a real route makes the test fail too.
 
-The three allow-lists are: 13 routes that are public on purpose; 43 routes that use a different credential (such as a password, a recovery code or a helper machine's secret), or read the body before they check; and 4 routes waiting for your decision. A fourth list names the 4 mount conditions (an optional build feature or a server setting) under which some routes exist only in some builds.
+The three allow-lists are: 13 routes that are public on purpose; 43 routes that use a different credential (such as a password, a recovery code or a helper machine's secret), or read the body before they check; and 2 routes waiting for your decision (4 until build round 8b1 closed the two file routes). A fourth list names the 4 mount conditions (an optional build feature or a server setting) under which some routes exist only in some builds.
 
 Numbers at the head of the branch:
 
@@ -326,7 +329,7 @@ In the last full test run on the branch, this test passed.
 
 It checks only the "no sign-in at all" case. It does not try a signed-in account that should be refused. The original plan asked for that second check too; it was not built.
 
-The list of routes waiting for your decision, exactly as it stands at the head of the branch. The test prints it on every run, and it says plainly that being on this list is not an approval:
+The list of routes waiting for your decision, as it stood when this report was written. The two file routes have since left the test's list (see their rows); the two add-on routes are still on it. The test prints its list on every run, and it says plainly that being on this list is not an approval:
 
 | Method | Route | What a caller who is not signed in gets | Who relies on it being open |
 | --- | --- | --- | --- |
@@ -975,7 +978,7 @@ Two of these need a real check before any deploy: a real two-device call, and th
 
 #### Not decided
 
-These are still open questions: what guests may do, what bots may do in DMs and groups, what admins may see of private conversations, the Lore defaults, and the routes anyone can reach without signing in. All 46 open questions (45 from the checked list plus question 46) have a recommended answer each. You answered most of them on 10 December (see the plan); questions 4, 10, 19, 24, 38, 45 and 46 still wait. Nothing was built for them yet.
+These are still open questions: what guests may do, what bots may do in DMs and groups, what admins may see of private conversations, the Lore defaults, and the routes anyone can reach without signing in. All 46 open questions (45 from the checked list plus question 46) have a recommended answer each. You answered them on 10 December (see the plan); your later replies the same day settled questions 4, 10, 19, 24, 38, 45 and 46 as well. Some answers are built on the branch since then; see [the owner's answers to questions 28, 27 and 29](#after-the-report-the-owners-answers-to-questions-28-27-and-29-10-december) and [build round 8b1](#build-round-8b1-10-december).
 
 #### Ideas you raised that were recorded and not built
 
@@ -1196,7 +1199,7 @@ One case is left open. The resumable upload chunk route, `PUT /upload/resumable/
 
 ### Repeat-run checks
 
-A flaky test passes or fails by chance, usually because of timing. To catch these, the new tests were run three times in a row, and results were compared. This was done four times during the audit, once more after the round of 10 December, and once after the fix of the connection helper:
+A flaky test passes or fails by chance, usually because of timing. To catch these, the new tests were run three times in a row, and results were compared. This was done four times during the audit, once more after the round of 10 December, once after the fix of the connection helper, and again after each round that built your answers (the last row; the round for questions 28, 27 and 29 gives its own figures in its section):
 
 | After | Test files run | Runs each | Result |
 |---|---|---|---|
@@ -1206,10 +1209,11 @@ A flaky test passes or fails by chance, usually because of timing. To catch thes
 | The missing-refusal tests | 21 | 3 | No test changed result. No new fixed waits. |
 | The round of 10 December | not recorded | not recorded | No test changed result, and none failed every time. Three timing risks were noted; the record does not name them. |
 | The fix of the connection helper (`36435a1`, `1ca43db`) | 8, plus `channel_access_contract` | 3 (15 for `channel_access_contract`, under load) | No test changed result. The 8 files passed every time. `channel_access_contract` had 75 passed and 1 failed every time; the failure is on the sandbox-only list (it needs a non-root user). |
+| Build round 8b1, after its repairs | 12 server test targets (the server's unit tests and 11 test files), and the frontend unit suite | 3 | No test changed result. The unit tests had 631 passed and 4 failed every time; the 4 are on the sandbox-only list. The 11 test files passed every time. `channel_access_contract` was not among them; its new failure showed in the full run (see [build round 8b1](#build-round-8b1-10-december)). |
 
 The fourth check ran before that round's repairs. The tests the repairs changed or added (8 commits) were run once in the full run, not three times. The desktop shell's tests were not in any repeat-run check.
 
-In every run the only steady failure was a test on the sandbox-only list below.
+In every repeat run the only steady failures were tests on the sandbox-only list below.
 
 The second check found a real flaky test: `channel_access_contract::racing_answer_and_cancel_never_leave_a_signalling_link`. Run alone, it failed 4 times out of 15. The cause was in the test's own connection helper, not in the server. The helper expected one exact first message, but a routine "are you there" ping could arrive first. Commit 5b92f54 fixed the helper. After that the test passed 20 out of 20 times alone, and in 10 runs of its whole file.
 
@@ -1239,6 +1243,7 @@ A full run here means every test in the `wabi-server` package, with the add-ons 
 | The round of 10 December, after its repairs | 1443 | 13 | 12 | `concurrent_opposing_parent_changes_cannot_store_a_parent_loop`, added in `9d6f712`, failed while connecting, inside the shared test connection helper. Alone, it failed 1 of 9 runs. The cause was found later in the helper, not the server (see the next row). `racing_answer_and_cancel_never_leave_a_signalling_link` passed. |
 | The fix of the test connection helper (`36435a1`, `1ca43db`), at `7fe6412` | 1446 | 12 | 12 | None. `concurrent_opposing_parent_changes_cannot_store_a_parent_loop` passed. |
 | Your answers to questions 28, 27 and 29, after their repairs, at `99d2eb1` | 1458 | 12 | 12 | None. |
+| Build round 8b1, after its repairs, at `8787575` | 1473 | 13 | 12 | `channel_access_contract::community_voice_never_relays_p2p_call_signaling`. It passed in the run before and now fails every time (this run and 5 of 5 runs alone). A real failure, not fixed: the change for your answer 20 (`0b8f9bc`) refuses a message this older test relies on. See [build round 8b1](#build-round-8b1-10-december). |
 
 The passed count rose because tests were added. Nobody matched the rise to individual tests. These runs cover the `wabi-server` package only. They did not include the whole workspace, the desktop shell's own tests in `src-tauri`, the crash-injection ("power-loss") tests, or the frontend.
 
@@ -1285,7 +1290,7 @@ The second is unit tests for the code behind the switch's screens. The records s
 | `frontend/src/lib/components/userPopoutModel.test.ts` | 18 passed, 0 failed |
 | `frontend/src/lib/forumIdentity.test.ts` | 4 passed, 0 failed |
 
-When the switch's screens were first built, the whole frontend unit suite was also run once: 3635 passed, 3 skipped, 1 failed and 1 error. The failure and the error both come from the same missing `xlsx` library; the record says no test itself failed. After that whole-suite run, four more commits changed frontend code. After them only the single test files in the table above were run, not the whole suite. No frontend file has changed since the last of those single-file runs.
+When the switch's screens were first built, the whole frontend unit suite was also run once: 3635 passed, 3 skipped, 1 failed and 1 error. The failure and the error both come from the same missing `xlsx` library; the record says no test itself failed. After that whole-suite run, four more commits changed frontend code. After them only the single test files in the table above were run, not the whole suite. That was the state when this report was written. Later rounds changed frontend files again and ran the whole suite: 3663 passed after your answers to questions 28, 27 and 29, and 3681 passed after build round 8b1, each time with the same one failure and one error from the missing `xlsx` library (see those sections).
 
 ### What was not tested
 
@@ -1301,7 +1306,7 @@ GitHub's API shows no check runs for the branch head when this report was first 
 
 ## Decisions waiting for the owner
 
-These are choices about how your community should work, and the audit could not make them for you. Each one has a recommended answer, marked (a). On 10 December you answered most of them. Your answers, and the agent's reading of each, are written down in the plan (`docs/plans/2026-12-08-authorization-adjudication.md`, commit `014efec`). Questions 4, 10, 19, 24, 38, 45 and 46 still wait for you. Your answers to questions 28, 27 and 29 are built on the branch (not merged, not deployed); see [The owner's answers to questions 28, 27 and 29](#after-the-report-the-owners-answers-to-questions-28-27-and-29-10-december). Nothing has been built for any other answer yet. The questions below are kept as they were asked.
+These are choices about how your community should work, and the audit could not make them for you. Each one has a recommended answer, marked (a). On 10 December you answered them. Your answers, and the agent's reading of each, are written down in the plan (`docs/plans/2026-12-08-authorization-adjudication.md`); your later replies the same day settled questions 4, 10, 19, 24, 38, 45 and 46 as well. Your answers to questions 28, 27 and 29 are built on the branch (not merged, not deployed); see [The owner's answers to questions 28, 27 and 29](#after-the-report-the-owners-answers-to-questions-28-27-and-29-10-december). Build round 8b1 then built your answers to questions 38, 18, 20, 11, 8 and 4, the bot part of 22 and the server part of 6; see [Build round 8b1](#build-round-8b1-10-december). Each question that is built carries an "Answered" line below. Nothing has been built for any other answer yet. The questions below are kept as they were asked.
 
 To answer, reply with one line, for example: "all a except 7b, 23c". That example means (b) for question 7, (c) for question 23 and (a) for every other question.
 
@@ -1346,6 +1351,7 @@ A guest is a visitor who joins without registering an account.
 - (a) No, registered members only. *Recommended:* assistant work costs you money and edits project content, and other members-only tools already refuse guests.
 - (b) Yes, guests may use the assistant.
 - If you choose (a): guests can still see the list of assistant runs. In place of the request form, they see a line telling them to register. Size: small, 1 build task.
+- **Answered 10 December: (a).** Built on the branch in `b5a01bb`: the server refuses a guest's request and a guest's pause, cancel, takeover or resume, and the screen shows guests one line in place of the form. Guests still see the list of runs. No longer waiting. See [build round 8b1](#build-round-8b1-10-december).
 
 **5. When Lore is set to "open", should guests be able to add, change or delete files in a channel's Lore project?** ("Open" is Lore's default setting: every account in the channel gets every Lore right except Lore admin rights. Lore rights can also be handed out through Lore roles.)
 - Today: under open Lore, a guest can upload, change and delete project files, although guests are blocked from every other kind of upload.
@@ -1358,6 +1364,7 @@ A guest is a visitor who joins without registering an account.
 - (a) Yes, block guest votes too. *Recommended:* votes are the forum's reactions, and visitors should not push the rankings.
 - (b) No, let guests vote.
 - If you choose (a): votes that guests have already cast stay in the score, because the score keeps only totals. Size: small, 1 build task.
+- **Answered 10 December: (a).** The server part is built on the branch in `e99b284`: a guest's vote is refused and not counted. The forum screen is not changed yet, so a guest who tries to vote sees the server's refusal. No longer waiting. See [build round 8b1](#build-round-8b1-10-december).
 
 **7. Guests cannot upload a profile picture, but they can link to one on the web. Should guests be allowed a custom picture or banner at all?**
 - Today: a guest can set any image on the web as their picture, banner or overlay, and every member's app then loads that image from the outside site.
@@ -1370,6 +1377,7 @@ A guest is a visitor who joins without registering an account.
 - (a) No, registered members only. *Recommended:* guests and bots do not use the local speed-ups, and the list reveals internal addresses.
 - (b) Yes, everyone signed in.
 - If you choose (a): no Wabi app calls these two routes today, so nobody's app changes. A guest or bot in a call can still learn the address of the one helper that carries that call, because that is how the call connects. Size: small, 1 build task.
+- **Answered 10 December: (a).** Built on the branch in `c977ad1`. The round's sweep then found that the media room routes and `/api/media/runtime` still gave a helper machine's address to bots, and the second also to callers who are not signed in; both were closed in `8787575`. So, unlike the text above, a bot no longer learns the address of the helper that carries a call. A guest still does, as the agent's choice for this answer allows. No longer waiting. See [build round 8b1](#build-round-8b1-10-december).
 
 ### Accounts and sign-in
 
@@ -1392,6 +1400,7 @@ A guest is a visitor who joins without registering an account.
 - (b) Only for bots.
 - (c) No, the signed-in session is enough.
 - If you choose (a): Wabi asks for your password when you make someone an admin and when you connect an AI app to a project. Your own scripts that create bots, renew their keys or give them a channel must first get a password proof (a short-lived token you get by typing your password again) that lasts 10 minutes. One test script in the automatic build checks is updated to match. A configuration-file admin giving itself the admin role is a separate gap, and this answer does not close it. Size: medium, 3 build tasks.
+- **Answered 10 December: (a).** Built on the branch in `f85e8ff` (making an admin), `3b6b648` (bots) and `ae62535` (the web screens), repaired in `b196e9c` and `146706a`. One difference from the text above: for these actions the password proof must be at most 2 minutes old, not 10. The app has no screen for renewing a bot's key. Nobody has tried the password prompts in a real browser. No longer waiting. See [build round 8b1](#build-round-8b1-10-december).
 
 **12. When someone is banned, has their password reset or is signed out everywhere, should phone notifications to their devices stop?**
 - Today: their devices keep getting notifications, showing sender and room names, after a ban or a sign-out.
@@ -1440,6 +1449,7 @@ A guest is a visitor who joins without registering an account.
 - (a) No. Hide the reporter and let someone else handle it. *Recommended:* nobody should judge a complaint about themselves or learn who complained.
 - (b) Yes, as today.
 - If you choose (a): this does not cover you. Nobody outranks you, so you still see and close reports about your own messages, otherwise they could never be closed. The reported staff member still sees the report, its reason and the discussion, and may comment. Size: built in the same large task as question 17.
+- **Answered 10 December: (a), read as: the staff member sees nothing of a report about their own message.** Built on the branch in `b11b269` and repaired in `861a172`, on its own and not together with question 17. One difference from the text above: the reported staff member no longer sees the report, its reason or the discussion, and cannot comment. That follows the agent's choice recorded in the plan, which you can change. No longer waiting. See [build round 8b1](#build-round-8b1-10-december).
 
 ### Voice and calls
 
@@ -1456,6 +1466,7 @@ A guest is a visitor who joins without registering an account.
 - (b) Block voice and screen sound, but allow the picture.
 - (c) Block only the microphone.
 - If you choose (a): a server-muted member who tries to share their screen gets a refusal, in English only. A share that connected before the mute keeps running until it ends. Option (c) would loosen checks that exist today. Size: small, 1 build task.
+- **Answered 10 December: (a).** Built on the branch in `0b8f9bc` for starting a share. A share that connected before the mute still keeps running; ending it is a later task. The change broke an older test, which is not fixed yet. No longer waiting. See [build round 8b1](#build-round-8b1-10-december).
 
 **21. When an admin makes a voice room listen-only, should you and admins still be able to speak there?**
 - Today: any admin can make a room listen-only, and then nobody can speak there, you included.
@@ -1472,6 +1483,7 @@ A guest is a visitor who joins without registering an account.
 - (c) Leave it as it is.
 - If you choose (a): after a ban, the account can keep using the relay for at most 2 hours. The cost: browsers do not yet fetch a fresh relay password during a call. So a direct call, a group call, a voice-room screen share that falls back to browser-to-browser, or a direct file transfer that goes through the relay and lasts longer than about 2 hours may drop. Voice and video in community voice rooms are not affected. Size: small, 1 build task.
 - Needs your devices: checking that cost needs a relayed call kept open for over 2 hours.
+- **Answered 10 December: left to the agent's judgement, read as (a).** The bot part is built on the branch in `8c51bb5`. The password still lasts 24 hours: shortening it waits for a test on a real relay server, which the sandbox does not have. No longer waiting for your answer. See [build round 8b1](#build-round-8b1-10-december).
 
 ### DMs and groups
 
@@ -1588,6 +1600,7 @@ In Lore, rights are separate from server rank. "Commit rights" let someone chang
 - (a) Signed-in people and your helper machines only. *Recommended:* private-chat files and uploader details should not depend only on a hard-to-guess link.
 - (b) Leave it open.
 - If you choose (a): helper machines that copy files must run the updated program first. Any signed-in account, guests and bots included, can still fetch any file whose fingerprint it knows. Chat attachments use a separate path and do not change. Size: small, 1 build task.
+- **Answered 10 December: left to the agent's judgement, read as (a).** Built on the branch in `bf11fda`. Whether a bot's key should keep counting as "signed in" here is a [new question](#new-questions-for-you). No longer waiting. See [build round 8b1](#build-round-8b1-10-december).
 
 **39. Should people who are not signed in be able to see which optional features (Lore, payments, Steam and others) your server has switched on?**
 - Today: anyone on the internet can fetch the list of switched-on optional features without signing in.
@@ -1651,7 +1664,7 @@ In Lore, rights are separate from server rank. "Commit rights" let someone chang
 
 ### Build order if every answer is (a)
 
-The plan for (a) has **51 build tasks**: 28 small, 20 medium and 3 large. Two of them only add tests (questions 15 and 36). One changes stored data (question 31). Question 46 would add one more small task, which is not in the plan. Nothing in the plan is approved or built.
+The plan for (a) has **51 build tasks**: 28 small, 20 medium and 3 large. Two of them only add tests (questions 15 and 36). One changes stored data (question 31). Question 46 would add one more small task, which is not in the plan. This was the plan for (a) before you answered, and nothing was built from it as it stands. Since your answers of 10 December the build follows a newer order, `docs/audits/evidence/2026-12-authz/results/round8-build-order.json`; what is built so far is in the two sections on your answers after this report.
 
 | Steps | Tasks | What | Questions |
 |---|---|---|---|
@@ -1677,7 +1690,7 @@ Many tasks change the same files. The plan lists 33 places where tasks overlap, 
 
 ## After the report: the round of 10 December
 
-This report was assembled at `d6d4651`, and its figures were corrected up to `1f4c802`. After that, more work was done on the same branch on 10 December, in the commits from `f198aae` to `b1ad0ef`. Then `014efec` wrote down your answers to the numbered questions in the plan (`docs/plans/2026-12-08-authorization-adjudication.md`). Nothing from those answers is built yet.
+This report was assembled at `d6d4651`, and its figures were corrected up to `1f4c802`. After that, more work was done on the same branch on 10 December, in the commits from `f198aae` to `b1ad0ef`. Then `014efec` wrote down your answers to the numbered questions in the plan (`docs/plans/2026-12-08-authorization-adjudication.md`). Nothing from those answers was built in this round; what was built later is in the sections after this one.
 
 The same limits apply as everywhere else in this report. Everything is on the branch: not merged and not deployed. AI agents did the work and AI agents checked it. A second reading by an AI agent is not a human review, and no human security reviewer has read any of it. The tests ran in the sandbox. Nobody has looked at any changed screen in a real browser or on a real device.
 
@@ -1866,13 +1879,132 @@ New questions for you, also listed in the plan:
 
 The Spanish and Thai text of the new confirm needs a native speaker's check. Before deploying, try in a real browser: revoke a group file and cancel (it stays), accept (it shows Revoked), then delete a DM file (both dialogs show), and check that the log file gains one line per accepted removal.
 
+## After the report: building the rest of the owner's answers
+
+Your other answers are built in rounds, in the order in `docs/audits/evidence/2026-12-authz/results/round8-build-order.json`. Each round gets a subsection here. The same limits apply as everywhere else in this report. Everything is on the branch: not merged and not deployed. AI agents did the work and AI second readers checked it; no human security reviewer has read it. The tests ran in the sandbox.
+
+### Build round 8b1 (10 December)
+
+Commits `c60fe40` to `8787575`. This is 11 of the 22 tasks of the build order's round 8b, "plain refusals". **Nobody has tried any of this in a real browser, on a phone or on a second device.**
+
+#### What you decided
+
+Your answers as the plan records them (`docs/plans/2026-12-08-authorization-adjudication.md`):
+
+- **38.** Left to the agent's judgement: a file's fingerprint address serves signed-in people and helper machines only.
+- **18.** A staff member cannot open a report about their own message: they do not see who reported them and cannot close it. The agent's choice where your words left room: a fixed rule, and they see nothing of such a report.
+- **20.** A server-muted person can send nothing: microphone, screen share and camera.
+- **11.** Making an admin, and creating, renewing or giving channels to a bot, asks for the password again.
+- **8.** Helper machines and their addresses are shown to registered members only, not guests or bots. The agent's choice: guests still receive the relay addresses they need to join a voice channel.
+- **22.** Left to the agent's judgement: bots get no relay password, and its life drops to about two hours. The agent's choice: bots stop receiving one now, and the shorter life waits, because proving that a long call survives needs a real relay server.
+- **6.** Guest votes on forum posts are blocked.
+- **4.** Registered members only: guests cannot start, pause, cancel or take over a project assistant's work.
+
+One task does not come from your questions. A check of what the server pushes to people (`docs/audits/evidence/2026-12-authz/results/broadcast-check.json`, item bc#5) found that a private message whose recipients had all been filtered out could go to every connected socket. The build order's note for it: "a private message must never fall back to everyone".
+
+#### What was built
+
+| What changed | Commits | Test that holds it |
+|---|---|---|
+| A private message, or a "DM deleted" notice, whose list of recipients ends up empty is now sent to nobody. The live-connection library sends a message with an empty recipient list to every connected socket, so before this a DM whose recipients had all been filtered out by a ban at that moment could reach everyone. Every other place that builds a recipient list from data was read; each already checks for an empty list or always includes the sender. | `c60fe40` | `an_empty_recipient_room_list_reaches_no_socket` (`realtime_security_contract.rs`) |
+| **38.** File download and file details by fingerprint (`GET` and `HEAD /api/blobs/{hash}`, `GET /api/blobs/{hash}/meta`) answer 401, before the fingerprint is looked up, unless the caller has an account credential or is a paired helper machine with the blob-cache ability that sends its node id and secret (`x-wabi-node-id`, `x-wabi-node-secret`). A guest login and a bot's key count as account credentials. A revoked helper, a helper without that ability and a wrong secret are refused. The helper's copy job now sends its node id and secret. | `bf11fda`; status documents corrected in `8aab05b` | `blob_bytes_and_meta_refuse_a_caller_with_no_credential` and `blob_bytes_and_meta_serve_an_account_and_a_blob_cache_helper` (unit tests in `src/api/blobs.rs`); `blob_mirror_job_sends_the_node_credential_and_mirrors_the_blob` (`src/helper_client.rs`); the fence test, whose waiting list lost both routes |
+| **18.** A report or safety flag about a staff member's own message is left out of that staff member's report list. Changing its status or commenting on it answers 403 "A report about your own message is handled by someone else", and nothing is written. Acting on such a case was already refused. You are exempt: you still see and handle reports about your own messages. | `b11b269`; repaired in `861a172` | `a_reported_staff_member_cannot_open_the_report_about_them`, `a_staff_member_cannot_handle_or_comment_on_a_report_about_them` and `a_report_from_a_dm_does_not_reach_the_staff_member_it_is_about` (`server_center_rank_contract.rs`) |
+| **20.** In a voice room, a server-muted member who starts a browser-to-browser screen share gets the error "You are muted in this voice room, so you cannot share your screen here" and no list of viewers, and nobody is told that a share started. Their share offer to another member is dropped, with a warning in the server log. If the mute cannot be read, both are refused too. Answering someone else's share, and stopping one's own, still work. | `0b8f9bc` | `server_muted_member_cannot_start_a_peer_screen_share_in_a_voice_room` (`realtime_security_contract.rs`) |
+| **11.** Making an admin over the live connection needs a password proof (a step-up token): the caller's own, not revoked, and made at most 120 seconds earlier. Without one the server answers `assign-role-error` with `stepupRequired: true` and writes nothing. Moderator and member changes need none. | `f85e8ff`; a sentence in `docs/SECURITY-MODEL.md` corrected in `b196e9c` | `making_an_admin_needs_a_recent_owner_step_up` (`admin_role_contract.rs`) |
+| **11.** Creating a bot, renewing its key, and giving it a channel or a Project need your own password proof in the `X-Stepup-Token` header, made at most 120 seconds earlier. Someone who is not the owner still gets 403 first. A missing proof, someone else's, a plain sign-in token, a revoked proof or an older one answers 401 and changes nothing. Removing a channel, disabling a bot, allowing unprompted posts and the read routes need none. | `3b6b648` | `bot_keys_and_grants_need_the_owner_password_step_up` (`project_wiki_bot_contract.rs`) |
+| **11.** The web app asks for your password before it makes someone an admin (Admin > Users, the member list, a member's popout) and before it connects an AI app to a Project. A wrong password or a cancel sends nothing, and nothing is queued for later. The AI connection screen renews your sign-in first, so a sign-in that has run out is reported as "sign in again", not as a wrong password. New text in English, Spanish and Thai. | `ae62535`; repaired in `146706a` | `frontend/src/lib/serverRoleCommands.test.ts`, `confirm.test.ts` and `projectAIConnectionSetup.test.ts` (unit tests; the three role screens were not drawn); `frontend/scripts/project-ai-connection-browser-smoke.mjs` (a scripted Chrome run in the sandbox against stand-in server answers, not a real server) |
+| **8.** The helper list and the local-network route pass (`GET /api/lan/discover`, `GET /api/lan/route`) answer 403 "Helper machines are visible to registered members only" to a guest or a bot, before the helper list is read. | `c977ad1` | `lan_helper_list_and_route_are_for_registered_members_only` (`lan_access_contract.rs`) |
+| **8, found by the round's sweep.** A bot is refused (403) on the four media room routes that carry the id and address of the helper machine a room runs on: creating a room, reading it, finding it by channel, and reading its connection address. `GET /api/media/runtime` names the LiveKit or helper machine address only to a signed-in caller that is not a bot. Callers who are not signed in, and bots, still get an answer, with the address left out. The web app now sends its sign-in with that request, so members and guests keep the address. | `8787575` | `media_runtime_names_the_livekit_helper_only_to_signed_in_people` and `media_room_routes_refuse_bots_and_keep_members_and_guests` (`media_helper_address_contract.rs`); `frontend/src/lib/mediaRuntime.auth.test.ts` |
+| **22.** A bot is refused a call relay password (403 "Bot accounts do not receive call relay credentials") on all three routes that hand one out. Members and guests still get one. | `8c51bb5` | `bot_accounts_receive_no_turn_credentials_on_any_route` (`turn_configuration_contract.rs`) |
+| **6.** A guest's vote on a forum post answers 403 "Guests cannot vote on forum posts", and nothing is written. | `e99b284` | `guest_forum_vote_is_refused_and_not_counted` (`forum_guest_vote_contract.rs`) |
+| **4.** A guest who asks for assistant work, or tries to pause, cancel, take over or resume a run, gets 403, and nothing is written. The web screen shows guests one line in place of the request form and hides the run controls. New text in English, Spanish and Thai. | `b5a01bb` | `guests_cannot_request_or_control_assistant_runs` (`project_assistant_contract.rs`); no frontend test |
+
+Each code change has a test that its builder saw fail on the old code, and the build records quote each failure. The two repairs that changed only documents (`8aab05b`, `b196e9c`) have no test. No stored record, event or projection changed, and no setting was added.
+
+Existing tests and scripts that were changed, and how:
+
+- The owner's Admin grants in `admin_role_contract.rs` now send a valid password proof. The bot create, renew and grant calls in `project_wiki_bot_contract.rs` and `account_credential_contract.rs`, and in one unit test in `src/api/auth.rs`, now send the owner's. An existing blob test now sends a sign-in. None of these changed an expected answer or an assertion.
+- The fence test lost the two file routes from its waiting list, and its reason for leaving `/media/runtime` public was reworded.
+- `scripts/authority-retention-smoke.mjs`, a script the automatic build checks run, now gets a password proof before it creates a bot and gives it a channel. It was run once against a fresh debug build in the sandbox and passed.
+- One new test changed during repair: `a_reported_staff_member_cannot_open_the_report_about_them` first expected a cut-down view of the case and now expects the case to be absent, following the plan.
+
+One place where the build left the task text on purpose: the admin check does not take the sign-out lock a second time. It uses the lock that the same request already holds, because a second read could hang behind a sign-out that is waiting. A sign-out therefore either lands first and refuses the grant, or waits for that one write.
+
+#### What was blocked, held or left out
+
+- **Blocked:** nothing. All 11 tasks are recorded as fixed.
+- **Held: the life of the relay password (22).** It stays 24 hours. Shortening it needs proof on a real relay server that a long call survives, and the sandbox has none.
+- **Not built yet, later tasks:** the other 11 tasks of round 8b (question 39 in three tasks, 14, 30, 35 in three tasks, 46, 45, and the connection helper inside the server's own unit tests); ending a screen share that was already running when the mute landed (20); the forum screen for guests (6); the report screen (18).
+- **Left out of the empty-recipient fix.** The timing gap behind it is still there: a channel ban can land just after the sender passed the check. Its only effect now is that nobody receives that message live. The message is still saved and the sender is still told it was accepted. Closing the gap at its source means changing the order of two locks, which was not planned. The test proves the guard itself over real connections. It does not drive a real DM into that state, because that timing cannot be produced reliably in a test.
+- **Not checked for real:** an updated server together with an updated blob-cache helper machine.
+- **Formatting:** new server code was formatted by hand, because `rustfmt` is not installed for the pinned toolchain.
+
+#### What review found, and what was repaired
+
+Independent AI reviewers read each commit, and a sweep read the code afresh for other ways to the same data. Nine problems went to a second AI reader. Eight were confirmed and one was judged not a problem.
+
+- **The status documents still said the file routes were open (38).** `docs/PROJECT_STATUS.md`, the plan and this report said four routes answered callers who are not signed in and that question 38 was not built. Corrected in `8aab05b`.
+- **The first build of answer 18 still told the reported staff member too much (three problems).** It kept the case in their list with its room, its source, its reason and its status. For a report made from a DM, the room alone names the reporter, because only two people are in it. The reason is free text the reporter writes, so it could name them too. And the plan's recorded choice is that the staff member sees nothing. Repaired in `861a172`: the case is left out of their list, and a new test covers a report made from a DM.
+- **A sentence in `docs/SECURITY-MODEL.md` said only the owner reaches the new admin check (11).** An admin re-affirming its own Admin role reaches it too and needs its own password proof; it gains nothing new. The sentence was corrected in `b196e9c`. The code was not changed.
+- **The AI connection screen called a run-out sign-in a wrong password (11).** It never renewed the sign-in first, and it turned every 401 into "Your password was not accepted". Repaired in `146706a`: the screen renews the sign-in before it asks for the proof, and a refusal that is not about the password says "Your sign-in has expired or changed. Sign in again; no AI was connected."
+- **Helper machine addresses still reached bots and callers who were not signed in (8, two problems from the sweep).** Repaired in `8787575`; it is the row marked "found by the round's sweep" above.
+- **Judged not a problem (20).** A reviewer reported that a server-muted member running a modified app could attach their own sound or picture when answering someone else's screen share. The second reader agreed that the server passes such an answer on without inspecting it. It found that this media reaches only the sharer's own device, where the standard app plays nothing that arrives on an outgoing share, so nobody else in the room hears or sees it. It was left as it is. Making the sharer's side send-only, so that nothing can flow back at all, was suggested as optional hardening and not built.
+
+The reviewers also left smaller notes that had no second reading and no repair. For answer 20: a second read of the channel inside the new check "can fail open", in the reviewer's words; the app may show its own fixed "call no longer available" message instead of the server's refusal text; and the test misses a few cases. For answer 11: the one other way a bot can come to be in a channel is the copying of members into a breakout room, which is older than this round. For the empty-recipient guard: the test proves the guard, not each place that calls it.
+
+All 5 repair tasks were recorded as fixed. As in earlier rounds, the repairs were not reviewed again.
+
+#### Test results
+
+- **Repeat runs.** The 12 server test targets this round touched ran 3 times each, and no test changed result. The server's unit tests had 631 passed and 4 failed each time; the 4 are on the sandbox-only list. `realtime_security_contract` 77 passed; `admin_role_contract` 29 (1 skipped on purpose); `project_wiki_bot_contract` 19; `project_assistant_contract` 19 (1 skipped on purpose); `server_center_rank_contract` 11; `account_credential_contract` 6; `turn_configuration_contract` 6; `media_helper_address_contract` 2; `authz_default_deny_contract`, `lan_access_contract` and `forum_guest_vote_contract` 1 each.
+- **Full `wabi-server` run at `8787575`: 1473 passed, 13 failed, 12 skipped on purpose.** The run before, at `99d2eb1`, had 1458 passed and 12 failed. There are 16 new tests, and all of them pass. Twelve failures are the sandbox-only list. One is not on it; see the next paragraph.
+- **Frontend.** 23 frontend files changed. `bun test --isolate src/lib`: 3681 passed, 3 skipped, 1 failed and 1 error, the same in 3 runs; the failure and the error both come from the missing `xlsx` library in the sandbox. The four test files changed in this round passed (30 tests). `bun run check`: only the 4 known `xlsx` errors. The locale check passes. The desktop shell was not changed, and its tests were not run.
+- `python3 -m unittest discover -s scripts/tests`: OK.
+
+**One real failure, not fixed.** `channel_access_contract::community_voice_never_relays_p2p_call_signaling` passed in the run before. It now fails every time: in this full run and in 5 of 5 runs alone, each time with "socket transport timed out". The cause was found by reading the code, not by testing commit by commit. The test checks that the server never passes direct-call set-up messages between people in a community voice room. To know when its earlier messages have been handled, it has each sender, a server-muted member among them, send a screen-share offer and waits for that offer to arrive. Since `0b8f9bc` the server drops that offer from a server-muted member on purpose (your answer 20), so the test waits until it times out. The test never reaches its final check, so this run does not show the rule it protects being broken, and it does not show it holding either. The test was not edited in this round. It needs a different marker for the muted sender, one that answer 20 still allows.
+
+Not run: the other packages in the workspace, the full-features build, the crash-injection tests, and anything in a browser or on a device.
+
+#### What is still visible or possible, and to whom
+
+- **Files by fingerprint (38).** Any signed-in account, a guest or a bot's key included, can fetch any stored file whose fingerprint it knows, with its details: the uploader's account id, the channel id, the message id and which machines store it. There is no per-room check. A paired blob-cache helper machine can read every file. A helper that has not been updated fails its copy jobs with "download failed: 401" until it is; its pairing stays valid. The helper's secret is still compared in a way that is not constant-time, and this route is one more place that uses that comparison. Chat attachments under `/uploads/` use a separate path and were not touched.
+- **Reports about staff (18).** The reported staff member sees nothing of the case in their list. If they guess or remember its id, changing it or commenting on it is refused. Every other moderator and admin still sees the whole case, the reporter's name included; who handles reports is question 17, which is not built. You see everything. If the server has no owner set, nobody can close a report about an admin. The reporter still sees their own report.
+- **A server-muted member in a voice room (20).** They keep their place in the room, can watch and answer other people's shares, and can stop their own. A share that connected before the mute keeps running. Deafen, timeout and listen-only are still not checked on the browser-to-browser share path (rest-socket-parity#8 stays open). A mute in a voice room does not affect direct calls outside it. The refusal text is English only, and nobody has seen it in a real browser.
+- **Making admins and bots (11).** Only your browser and the server see the password proof, and for these actions it works for about two minutes. Moderator and member changes, removing a role, removing a bot's channel, disabling a bot, allowing unprompted posts, and the other admin actions listed under [open decisions](#security-relevant) still need no password. An admin named in the server configuration can re-affirm its own Admin role with its own proof. Members of a group chat can still add a bot to it, by design. Your own scripts that create, renew or grant bots get 401 until they fetch a proof from `POST /api/auth/stepup`. The app has no screen for renewing a bot's key. On the AI connection screen, if giving the Project fails after the bot was created, the new bot is disabled again straight away, as before.
+- **Helper machines (8).** Registered members still get the helper list (ids, names, abilities, local network addresses) and route passes. Guests and registered members still get the address of the helper that carries a call, from `/api/media/runtime` and the media room routes. Callers who are not signed in, and bots, still see at `/api/media/runtime` whether LiveKit is set up, and the call relay's host and port, but not its password. After a sign-out the app keeps the last answer of that request until the next call replaces it.
+- **Call relay passwords (22).** Members and guests still get a password that lasts 24 hours. One already handed out stays valid until it runs out, also after a ban.
+- **Forum votes (6).** Guests still see posts and vote counts. Votes they cast before this change stay in the score. The forum screen was not changed, so a guest who tries to vote sees the server's refusal.
+- **Project assistant (4).** A guest who is a member of a project channel can still read the list of runs with their prompts, replies, checkpoints and steps, and still sees the list of computers. A guest can no longer stop a run that has gone wrong; members and admins can.
+- **Whoever runs the machine** can read the stored files and `blob_registry.json`, the reports in the Server Center file, the node records and the server log. The log names the caller's account number on a refused admin grant and has a line for each refused screen-share offer; it never holds the password proof. Assistant prompts and replies are server-readable.
+
+#### New questions for you
+
+The sweep found four places where your words do not settle the answer. Nothing was changed for them. Each is a yes or no, and all four are also listed in the plan:
+
+1. Is the Tailcat private-access address a "helper machine" under answer 8? Today any signed-in guest or bot can register its own device key, which is allowed at once (`POST /api/addons/tailcat/keys`), and then gets that address from `GET /api/addons/tailcat/connect`.
+2. Should people who are not signed in keep seeing the call relay server's host and port at `GET /api/media/runtime`? Today that is public on purpose, and a test pins it.
+3. Answer 38 says "signed-in people and helper machines". Today a bot's key counts as signed in for file download by fingerprint. Should bots keep that?
+4. The choice for 8 lets guests have the relay addresses they need to join a voice channel. Does that cover media rooms in text channels? The server lets a media room be made for any kind of channel.
+
+Before deploying, try with real browsers and machines:
+
+- Make a member an admin from each of the three screens. The password prompt should appear; a wrong password should change nothing; the right one should work.
+- Connect an AI app to a Project against your real server, once with the right password and once with a wrong one.
+- Open a Project's Assistant view as a guest.
+- Share a screen in a voice room while server-muted, and read the message.
+- Update the server and a blob-cache helper machine together, and look for "Mirrored blob" in the helper's log.
+- If you run the experimental LiveKit build: start a call as a member and as a guest. The app now has to send its sign-in to learn the LiveKit address, and nobody has tried that for real.
+- Run your own bot scripts; they need a password proof now.
+
+The Spanish and Thai text added in this round was written by AI agents and needs a native speaker's check.
+
 ## What is still open, and what this audit does not show
 
 This section lists what is left. Everything in this report is on a branch. It is not merged and not deployed. "Fixed on the branch" means a commit and a test exist on that branch, nothing more.
 
 The audit was run by AI agents. Independent AI agents read the fixes a second time. No human security reviewer has checked any of it. The tests ran in a sandbox. In that sandbox 12 tests always fail for known reasons that have nothing to do with this work (see `.agents/skills/wabi-run-tests/SKILL.md`). Nobody has looked at any screen in a real browser or on a real device.
 
-Items that later commits on the branch closed are left out below. Three examples. With the "Admins can act on other admins" switch off (the default), a non-owner admin can no longer demote another admin through the "assign role" event (`6ee22b3`); with it on, that is allowed on purpose. Game moves now reach the other players (`2dfe9f9`). The desktop app no longer trusts the developer web address in release builds (`15f5852`). Items closed on 10 December are described in [After the report: the round of 10 December](#after-the-report-the-round-of-10-december).
+Items that later commits on the branch closed are left out below. Three examples. With the "Admins can act on other admins" switch off (the default), a non-owner admin can no longer demote another admin through the "assign role" event (`6ee22b3`); with it on, that is allowed on purpose. Game moves now reach the other players (`2dfe9f9`). The desktop app no longer trusts the developer web address in release builds (`15f5852`). Items closed on 10 December are described in [After the report: the round of 10 December](#after-the-report-the-round-of-10-december), and what was built for your answers in the two sections after it.
 
 ### Before any deploy
 
@@ -1887,6 +2019,7 @@ These checks need a real browser, a real terminal or real devices. Only you can 
 - [ ] **Web screens changed by the fixes.** The album delete menu in DMs. Which messages count as "your own" for editing. Presence (online status) right after connecting, especially for Invisible accounts. The donation and places requests, which now send your sign-in. Edit and delete undo when the server refuses.
 - [ ] **Web screens changed by the rank rule** (the rule that staff act only on a lower rank). Admin controls hidden on admin rows for non-owners (admin workspace, user list, user popout, user menus). The clear-history button, now owner-only. Messages shown when a pin or an emoji delete is refused. Forum buttons and refusal reasons. Message delete buttons. Go board refusal wording. The Storage Center revoke button. Service-role checkboxes. The error when deleting a DM is refused. Voice kick and drag controls.
 - [ ] **A guest uploading a profile picture** now sees "Guests cannot upload profile pictures" instead of "Internal server error".
+- [ ] **The screens and machines changed by build round 8b1.** The password prompt when making an admin (Admin > Users, the member list, a member's popout); connecting an AI app to a Project against a real server; a Project's Assistant view as a guest; the refusal a server-muted member sees when sharing a screen in a voice room; a server and a blob-cache helper machine updated together; your own bot scripts, which need a password proof now; and, if you run the experimental LiveKit build, a call as a member and as a guest. See the list at the end of [build round 8b1](#build-round-8b1-10-december).
 - [ ] **A real desktop release build.** The test that the release build does not trust `http://localhost:5173` was run only in a debug-style build with debug checks off. CI (the automatic checks that run on every push) runs it only in a debug build, where that address is expected (`.github/workflows/build.yml` line 183).
 
 ### Known gaps that are not fixed
@@ -1899,7 +2032,7 @@ These are the most serious open items. Each was confirmed by a second AI reader.
 |---|---|---|---|
 | TURN relay reaches the private network (execution-proxy#5) | medium | Open, no fix | First pass, hosting |
 | Phone notifications outlive a ban or sign-out (push-messages#2) | medium | Open, no fix; owner question 12 | First pass, accounts |
-| Screen share and peer-to-peer group calls skip timeout and listen-only (rest-socket-parity#8) | medium | Open, no fix | First pass, calls and voice |
+| Screen share and peer-to-peer group calls skip timeout and listen-only (rest-socket-parity#8) | medium | Open, no fix. Since `0b8f9bc` a server-muted member cannot start a screen share in a voice room (your answer 20); timeout, deafen and listen-only are still not checked there | First pass, calls and voice |
 | LiveKit keeps people who lost access (revocation-lifecycle#7) | low | Open, no fix | First pass, calls and voice |
 | Bot storing server-readable Lore files in DMs (bot-reach#8) | low | Open, no fix | First pass, bots |
 | Local-network route ignores what a helper offers (L20) | low | Open, no fix | First pass, hosting |
@@ -2012,6 +2145,7 @@ These are gaps the agents found and left. They are grouped by area. "Recorded in
 | `racing_answer_and_cancel_never_leave_a_signalling_link` was fixed once (`5b92f54`), then timed out once more in a full run under load. A connect-time bug suggested as the cause was confirmed by a second AI reader and fixed on 10 December (`da03c70`). Whether it caused the timeout is not proven. The test passed in the full run after the fix. | Watch it in later runs. | `round6-tests.json`; [After the report: the round of 10 December](#after-the-report-the-round-of-10-december) |
 | `concurrent_opposing_parent_changes_cannot_store_a_parent_loop` (added in `9d6f712`) failed by chance while connecting: once in the full run of 10 December, and 1 of 9 runs alone. The cause was the test connection helper, which read a routine ping and the "connected" answer as one message. The helpers in 10 test files were fixed (`36435a1`, `1ca43db`); the test then passed 90 runs in a row and the next full run. The same one-message helper remains in the server's own unit tests (`src/socketio/shared.rs`, near line 1705). | That helper is under `src/`, which the fix did not touch. | [After the report: the round of 10 December](#after-the-report-the-round-of-10-december) |
 | The orphan-connection test of `b1ad0ef` waits about 5 seconds in real time, and no test covers the guest online count on its own. The job-file test of `231310b` was not run under strict file permissions. | Left by the fixers. | [After the report: the round of 10 December](#after-the-report-the-round-of-10-december) |
+| `channel_access_contract::community_voice_never_relays_p2p_call_signaling` fails every time since build round 8b1. Its marker message, a screen-share offer from a server-muted member in a voice room, is refused on purpose since `0b8f9bc` (your answer 20), so the test times out before its final check. | The test was not edited in that round. It needs a marker that answer 20 still allows. | [Build round 8b1](#build-round-8b1-10-december) |
 | `livekit_refresh_keeps_a_timed_out_participant_unable_to_publish` failed once in 17 runs, probably because tests share one global list of media nodes. | Unrelated to the fixes. | `fix-results.json` |
 | The feedback-deletion part of `gallery_staff_reach_only_works_and_feedback_by_lower_rank` was never shown failing before its fix. | The edited test was not re-run on the old code. | `fix-results.json` |
 | Two refusals rely on existing tests that nobody ran with the check removed: an admin banning another admin, and a non-owner clearing a channel. | Argued from reading the code. | `round6-tests.json` |
@@ -2041,14 +2175,14 @@ You do not need to answer these now. They are filed together as backlog item B-2
 
 | Area | The open choice |
 |---|---|
-| Admin actions without a password re-check | Revoking a session, clearing a login lockout, revoking an upload, payment blocks, saving admin policies, resetting metrics, re-queuing a job and changing service access work with a signed-in session alone. So do live ban, channel delete and role changes. Someone who steals an admin's session can do them. Question 11 covers only making admins and bot keys. |
+| Admin actions without a password re-check | Revoking a session, clearing a login lockout, revoking an upload, payment blocks, saving admin policies, resetting metrics, re-queuing a job and changing service access work with a signed-in session alone. So do live ban, channel delete and role changes. Someone who steals an admin's session can do them. Question 11 covers only making admins and bot keys; that part is built on the branch (build round 8b1). |
 | Member list for guests | The starting member list goes to every signed-in socket, guests included. Question 1 asks only about guest access by default. |
 | Emergency console | Its checkpoint routes have no rate limit, so the operator secret can be guessed without limit from the server machine. There is no minimum secret length. A service-gateway entry pointing at a local port that proxies to the server is not detected. Question 44 covers only a separate local-only door. |
 | Whiteboard "desktop only" | The server checks it only against a label the app sends about itself, which a web browser can fake, and reading the board over the web API ignores it. The label "Web viewing has been disabled by the board owner" promises more than the server enforces. |
 | Bots in rooms with experimental encryption | Bots can no longer choose server-readable mode. They can still record album agreement and enable or rekey a conversation. Consent saved before the fix may list a bot. |
 | Recovery codes | Codes left by older ownership transfers, or kept through an operator reset, keep working until the next transfer. Recovery is not refused for a banned or deactivated account. If someone steals your password re-check and transfers ownership, your codes are spent too (written down in `docs/SECURITY-MODEL.md`). A rare race answers 500 instead of "not allowed". |
 | Direct file transfers | The answer and connection-detail messages of a direct file transfer are not tied to an earlier offer between the same two people. Question 25 covers only offers. |
-| Helper route passes | `GET /api/lan/route` gives a short-lived pass for any resource without checking access. Nothing accepts the pass yet; it must check access before any helper machine trusts it. |
+| Helper route passes | `GET /api/lan/route` gives a short-lived pass for any resource without checking access. Nothing accepts the pass yet; it must check access before any helper machine trusts it. Since `c977ad1` only registered members get one; guests and bots are refused. |
 
 #### Other choices: smaller behaviour, screens and wording
 
@@ -2106,7 +2240,7 @@ In `review.json`, 3 of the 145 problems reported against fix commits have no sec
 
 ### Notes sent to the backlog
 
-`findings.json` has 33 entries with the status "backlog". These are real but small hardening notes. 32 are "hardening" and 1 is a "design question". 27 are low, 5 are informational and 1 is medium. They were sorted against the fixed code and not fixed at that time. Some have since been fixed on the branch. A timed-out member can no longer send whiteboard cursors (sio-whiteboard#1, `eb013de`). On 10 December: saving a layout no longer stores unchecked profile addresses (user#1, `9c7bdc0`, `af0eaec`); the media job file is readable only by the server's account (node-secrets#6, `1722def`, `231310b`); and a booster file lookup no longer tells an unknown upload from one in a channel you cannot open (boosters#1, `103f170`). Revoking a session by its id is owner-only since `0c7e219`, which closes the rank part of admin-2#3; it still needs no password re-check. The statuses in the file were not updated.
+`findings.json` has 33 entries with the status "backlog". These are real but small hardening notes. 32 are "hardening" and 1 is a "design question". 27 are low, 5 are informational and 1 is medium. They were sorted against the fixed code and not fixed at that time. Some have since been fixed on the branch. A timed-out member can no longer send whiteboard cursors (sio-whiteboard#1, `eb013de`). On 10 December: saving a layout no longer stores unchecked profile addresses (user#1, `9c7bdc0`, `af0eaec`); the media job file is readable only by the server's account (node-secrets#6, `1722def`, `231310b`); and a booster file lookup no longer tells an unknown upload from one in a channel you cannot open (boosters#1, `103f170`). Revoking a session by its id is owner-only since `0c7e219`, which closes the rank part of admin-2#3; it still needs no password re-check. In build round 8b1: a bot no longer gets call relay passwords (the relay part of bot-reach#5, `8c51bb5`), and the helper list no longer goes to guests or bots (`c977ad1`; node-secrets#2 itself, an unpaired device on the local network showing up in that list, is unchanged for registered members). The statuses in the file were not updated.
 
 | Group | Count | Two examples |
 |---|---|---|
@@ -2115,7 +2249,7 @@ In `review.json`, 3 of the 145 problems reported against fix commits have no sec
 | Timeouts and checks inside channel features | 7 | Writes to experimental encrypted-room settings skip the channel timeout (e2ee#2). Forum votes are not limited per account (forum-incidents#2). |
 | Uploads and files | 5 | Profile-picture, branding and whiteboard uploads keep the file ending the uploader chose (uploads-files#4). Saving a layout stored profile media addresses without the checks the profile-media route makes (user#1, fixed on 10 December). |
 | Calls, voice and media rooms | 4 | Joining a saved call ignores voice room rules such as listen-only and timeouts (calls#1). Creating a media room checks only read access, not the room type or size (media#1). |
-| Bots, names and records | 3 | A bot with no channel grant can still change server-wide things such as custom emoji and TURN credentials (bot-reach#5). Lifting a payment block records the blocked person, not the admin, as the one who did it (payments-2#1). |
+| Bots, names and records | 3 | A bot with no channel grant can still change server-wide things such as custom emoji and Tailcat device keys (bot-reach#5; its call relay password part was closed in `8c51bb5`). Lifting a payment block records the blocked person, not the admin, as the one who did it (payments-2#1). |
 
 ### What this audit does not show
 
@@ -2127,5 +2261,5 @@ In `review.json`, 3 of the 145 problems reported against fix commits have no sec
 - **The encryption itself.** The audit asked who may call what. It did not review the cryptography. New-room encryption stays experimental and is not independently verified or operator-blind. Plaintext fallbacks are server-readable.
 - **Denial of service and rate limits** were out of scope, except where one gets around a permission check. A few findings touched them anyway. One weakness on the recovery link was made harder to exploit but not removed. Two socket rate-limit findings were set aside; a second reading on 10 December found both real, and they wait for a decision on limits. Password login has no per-account attempt limit (a backlog note).
 - **Dependency advisories** (known holes in third-party libraries) were not checked.
-- **Some owner questions still wait.** You answered most of the 45 on 10 December (written into the plan in `014efec`). Questions 4, 10, 19, 24, 38 and 45, and question 46, still wait. A plan exists for the recommended answer to each of the first 45, but nothing from it or from your answers is built yet.
+- **Most of your answers are not built, and a few questions still wait.** You answered the 45 questions on 10 December (written into the plan), and your later replies the same day settled questions 4, 10, 19, 24, 38, 45 and 46 as well. Built on the branch so far: questions 28, 27 and 29, and in build round 8b1 questions 38, 18, 20, 11, 8 and 4, the bot part of 22 and the server part of 6. The rest is planned in `round8-build-order.json` and not built. Three small follow-up questions in the plan and the four from build round 8b1 still wait for you.
 

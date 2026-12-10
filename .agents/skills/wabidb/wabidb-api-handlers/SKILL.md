@@ -241,6 +241,13 @@ this account boundary. Revoke-user, revoke-all, transfer-ownership, recovery-cod
 and password-reset operations require step-up; revoke-token is owner-only without
 step-up. The web admin reset dialog and the terminal client ask for the acting
 admin's own password and send `X-Stepup-Token` (December 2026 branch, not merged).
+On the same branch, the owner's bot routes need the owner's own step-up, at most
+120 seconds old and not revoked (`owner_bot_operation_stepped_up` in
+`auth_credentials.rs`): `/api/bot/create`, `/api/bot/rotate`, and
+`/api/bot/channel-access` or `/api/bot/project-access` with `allow: true`.
+Removing a grant, disable, unprompted and the read routes do not. The socket
+`assign-role` event asks for the same proof as `stepupToken` when the role is
+Admin (`handle_assign_role`); moderator and member grants do not.
 
 ### Admin user password reset (2026-09-08)
 

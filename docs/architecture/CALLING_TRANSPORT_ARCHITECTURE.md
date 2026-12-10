@@ -154,12 +154,25 @@ scoped to a voice channel (`scoped_call_p2p_consent`, contract test
 keep P2P where their chain allows it; neither has moderator-enforced
 mute/deafen/listen-only. Screen-share signalling (`webrtc-*`) in voice channels
 is still relayed for webviews without WebCodecs; see the open item below. A
-server-muted member sends nothing in a voice room (owner decision Q20,
-2026-12-10): the relay drops every source from her, LiveKit grants her no
-source, and `start-screen-share` (`screen-share-error`) and `webrtc-offer` are
-refused for her in a voice room (contract test
+server-muted member cannot start sending in a voice room (owner decision Q20,
+2026-12-10; on branch `claude/bold-pasteur-gfch5s`, not merged): the relay
+drops every source from her, LiveKit grants her no source, and
+`start-screen-share` (`screen-share-error`) and `webrtc-offer` are refused for
+her in a voice room (contract test
 `server_muted_member_cannot_start_a_peer_screen_share_in_a_voice_room`). She
-may still answer someone else's share and stop her own.
+may still answer someone else's share and stop her own. The server forwards
+that `webrtc-answer` without reading it, and the sharer's offer is built with
+plain `addTrack`, so a modified client could attach its own tracks to the
+answer. They would reach only the sharer's device, where the stock client
+attaches no sink to a `screen-share-outbound` connection, so nobody hears or
+sees them. A review judged this not a problem; send-only transceivers on the
+sharer's side would stop it and are not built.
+
+`community_voice_never_relays_p2p_call_signaling` currently fails on that
+branch (full run at `8787575`): its server-muted sender uses a `webrtc-offer`
+as the marker that earlier emits were handled, and Q20 now refuses that offer,
+so the test times out before its final check. The test needs a different
+marker; it was not changed with Q20.
 
 The relay name does **not** mean that microphone samples are persisted as
 WabiDB events. Call control uses the server's session/API/WebSocket machinery;

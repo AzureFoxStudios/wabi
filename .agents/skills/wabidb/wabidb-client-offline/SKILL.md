@@ -93,6 +93,10 @@ awaits correlated server results and fences socket/realm changes. Enqueue reject
 these actions, and drain permanently fails old queued grants with a role-specific
 explanation; general Retry must not revive them. Do not replay an administrator's
 obsolete intent after reconnect.
+On the December 2026 branch (not merged) an Admin grant also carries a
+`stepupToken` minted from the owner's password just before the emit
+(`adminRoleStepupPrompt.ts`). The server accepts it for an Admin grant only within
+120 seconds of minting, so it is never stored or queued.
 
 `ban-user` is unsupported, not an offline-capable moderation command. Reject
 new enqueue attempts and retain legacy records as permanently failed with

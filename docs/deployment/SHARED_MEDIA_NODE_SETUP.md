@@ -208,6 +208,18 @@ permission. Muted-on-entry, stage speaking policy and stronger binding to the
 exact admitted voice session/device remain to be completed before this is
 called the final voice permission model.
 
+On the same branch (not merged, not deployed), the Media Node's address is no
+longer given to every caller. `GET /api/media/runtime` still tells anyone
+whether LiveKit is configured, but it fills `media.livekit.url` only for a
+signed-in caller that is not a bot. An anonymous `curl` therefore shows
+`"url": null` even when a Media Node is advertised; check with a member's
+`Authorization: Bearer` header instead. The web client now sends the sign-in on
+that probe. The media room routes (`POST /api/media/rooms`,
+`GET /api/media/rooms/{id}`, `GET /api/media/rooms/by-channel/{channel_id}`,
+`GET /api/media/rooms/{id}/endpoint`) answer `403` to a bot key. Guests and
+registered members get the same answers as before. Nobody has tried a LiveKit
+call in a real browser after this change.
+
 ## 8. Simple-setup target
 
 The Compose profile is the first implementation of the one-command rule, not the
