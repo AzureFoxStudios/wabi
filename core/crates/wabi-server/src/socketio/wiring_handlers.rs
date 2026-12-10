@@ -424,6 +424,33 @@ pub async fn handle_assign_role(socket: SocketRef, data: Value, state: &SioState
         }
     }
 
+    // Making an administrator asks for the password again (question 11): the
+    // caller's own step-up token, minted in the last two minutes and not
+    // revoked. It is checked under the revocation reader this event's
+    // identity already holds until the handler returns, so a sign-out that
+    // revokes the step-up either lands first (and refuses here) or waits for
+    // this one grant to be written. A second reader is never taken: a queued
+    // writer would block it for good. Other roles are unchanged.
+    if role == MemberRole::Admin {
+        let proof = match data.get("stepupToken").and_then(|v| v.as_str()) {
+            Some(token) => crate::auth_extractor::decode_token(token, &state.app.config.jwt_secret).await.ok()
+                .filter(|claims| crate::auth_extractor::validate_stepup_claims(claims, caller_id).is_ok()),
+            None => None,
+        };
+        let now = chrono::Utc::now().timestamp();
+        let fresh = match (proof, identity.revocations()) {
+            (Some(claims), Some(revocations)) =>
+                !revocations.is_revoked(&claims.jti, caller_id, claims.iat) && now - claims.iat <= 120,
+            _ => false,
+        };
+        if !fresh {
+            warn!("[sio] assign-role: user {} made no recent step-up to grant Admin", caller_id);
+            let _ = socket.emit("assign-role-error", &json!({ "requestId": request_id, "targetUserId": target_user_id,
+                "error": "Re-enter your password to make an administrator", "stepupRequired": true }));
+            return;
+        }
+    }
+
     // One authoritative RBAC event. A second write to an empty channel's
     // membership is unrelated to server roles and can fail independently.
     if let Err(e) = state.app.wdb.ingest_event("rbac", "assign_role", &json!({

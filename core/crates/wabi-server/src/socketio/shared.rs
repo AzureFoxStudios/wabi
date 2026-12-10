@@ -1015,6 +1015,16 @@ pub struct SocketIdentity {
     credential: Option<SocketCredentialProof>,
 }
 
+impl SocketIdentity {
+    /// The revocation reader this event's identity was checked under. It is
+    /// held for the whole event, so a sign-out that revokes a credential
+    /// waits for the event to finish. Use it instead of taking a second
+    /// reader, which a queued writer would block for good.
+    pub(crate) fn revocations(&self) -> Option<&crate::state::RevocationStore> {
+        self.credential.as_ref().map(|proof| &**proof.reader)
+    }
+}
+
 #[derive(Clone)]
 struct SocketCredentialProof {
     store: Arc<RwLock<crate::state::RevocationStore>>,

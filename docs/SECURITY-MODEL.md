@@ -326,10 +326,21 @@ minted at most 120 seconds earlier; turning it off needs none.
 (`stepup` claim absent/false), a token whose subject differs from the caller,
 and a token signed with the wrong secret. Guests (no password) cannot step up.
 
-> Note: live socketio destructive actions (channel delete / ban via realtime
-> events) remain `is_admin`-gated only; extending step-up there would require
-> threading the token through the socket payload and is intentionally out of
-> scope for now.
+Making an administrator over the socket (`assign-role` with role `admin`)
+needs the caller's own step-up token in the payload as `stepupToken`, minted
+at most 120 seconds earlier and not revoked (`handle_assign_role` in
+`socketio/wiring_handlers.rs`). It is checked after every other refusal, so
+only the server owner reaches it, and under the revocation reader the event
+already holds, so a sign-out either lands first and refuses the grant or
+waits for that one write. A refusal answers `assign-role-error` with
+`stepupRequired: true` and writes nothing. Granting moderator or member needs
+no step-up. REST, the bot API and the terminal client cannot assign roles.
+The web admin screen does not yet send a step-up token with this request.
+
+> Note: other live socketio destructive actions (channel delete / ban via
+> realtime events) remain `is_admin`-gated only; extending step-up there would
+> require threading the token through the socket payload and is out of scope
+> for now.
 
 ---
 

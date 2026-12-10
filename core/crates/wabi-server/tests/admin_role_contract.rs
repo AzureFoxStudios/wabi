@@ -33,6 +33,22 @@ fn token(state: &AppState, uid: u64) -> String {
     }, &jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes())).unwrap()
 }
 
+/// A step-up token as POST /api/auth/stepup mints it, issued `age` seconds ago.
+fn stepup_aged(state: &AppState, uid: u64, age: i64) -> (String, String, i64) {
+    let iat = chrono::Utc::now().timestamp() - age;
+    let jti = uuid::Uuid::new_v4().to_string();
+    let exp = iat + wabi_server::auth_extractor::STEPUP_TTL_SECONDS;
+    let token = jsonwebtoken::encode(&jsonwebtoken::Header::default(), &JwtClaims {
+        sub: uid.to_string(), username: format!("user-{uid}"), is_guest: false,
+        exp, iat, jti: jti.clone(), stepup: true, token_type: "access".into(),
+    }, &jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes())).unwrap();
+    (token, jti, exp)
+}
+
+fn stepup(state: &AppState, uid: u64) -> String {
+    stepup_aged(state, uid, 0).0
+}
+
 fn router(state: &Arc<AppState>) -> Router {
     create_api_router(state.clone()).with_state(state.clone())
         .layer(wabi_server::socketio::create_socket_layer(state.clone()))
@@ -129,9 +145,15 @@ impl Client {
         panic!("missing {names:?} event");
     }
     async fn assign(&mut self, target: u64, role: &str, expected: &str) -> Value {
+        self.assign_with(target, role, None, expected).await
+    }
+    async fn assign_with(&mut self, target: u64, role: &str, stepup: Option<&str>, expected: &str) -> Value {
         let request = uuid::Uuid::new_v4().to_string();
-        self.emit("assign-role", json!({"targetUserId":target,"roleName":role,"requestId":request})).await;
-        let result = self.event(expected).await;
+        let mut payload = json!({"targetUserId":target,"roleName":role,"requestId":request});
+        if let Some(stepup) = stepup { payload["stepupToken"] = json!(stepup); }
+        self.emit("assign-role", payload).await;
+        let (kind, result) = self.event_one_of(&["assign-role-success", "assign-role-error"]).await;
+        assert_eq!(kind, expected, "{role} for {target}: {result}");
         assert_eq!(result["requestId"], request);
         result
     }
@@ -241,7 +263,8 @@ async fn lowercase_assignments_have_one_durable_authority_and_update_live_and_re
     let mut client = Client::connect(&app, &token(&state, owner)).await;
     for (input, stored, display) in [("admin", "Admin", "admin"), ("mod", "Moderator", "mod"), ("member", "Member", "member"), ("MoDeRaToR", "Moderator", "mod")] {
         let before = state.wdb.engine().projection_state().applied_commit_seq();
-        assert_eq!(client.assign(member, input, "assign-role-success").await["role"], stored);
+        let proof = (stored == "Admin").then(|| stepup(&state, owner));
+        assert_eq!(client.assign_with(member, input, proof.as_deref(), "assign-role-success").await["role"], stored);
         assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), before + 1);
         assert_eq!(state.wdb.get_user_role("default-workspace", member).await.unwrap().as_deref(), Some(stored));
         assert_eq!(state.get_user_highest_role(member as i64).await, stored);
@@ -288,7 +311,7 @@ async fn authorization_rechecks_current_role_and_legacy_removal_has_an_honest_re
     let app = router(&state);
     let mut admin = Client::connect(&app, &token(&state, owner)).await;
     let mut future_admin = Client::connect(&app, &token(&state, member)).await;
-    admin.assign(member, "Admin", "assign-role-success").await;
+    admin.assign_with(member, "Admin", Some(&stepup(&state, owner)), "assign-role-success").await;
     future_admin.assign(target, "mod", "assign-role-success").await;
     admin.assign(member, "member", "assign-role-success").await;
     future_admin.assign(target, "admin", "assign-role-error").await;
@@ -352,7 +375,7 @@ async fn write_role_replay_fixture_child() {
     assert_eq!(response.status(), StatusCode::OK);
     let stats: Value = serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap()).unwrap();
     assert_eq!(stats["overview"]["onlineUsers"], 1, "two tabs belong to one online member");
-    client.assign(member, "admin", "assign-role-success").await;
+    client.assign_with(member, "admin", Some(&stepup(&state, owner)), "assign-role-success").await;
 }
 
 #[tokio::test]
@@ -374,7 +397,7 @@ async fn concurrent_admin_replacements_publish_each_committed_role_in_order() {
     let mut first_admin_client = Client::connect(&app, &token(&state, first_admin)).await;
     let before = state.wdb.engine().projection_state().applied_commit_seq();
     tokio::join!(
-        first.emit("assign-role", json!({"targetUserId":target,"roleName":"admin","requestId":"first"})),
+        first.emit("assign-role", json!({"targetUserId":target,"roleName":"admin","requestId":"first","stepupToken":stepup(&state, owner)})),
         second.emit("assign-role", json!({"targetUserId":target,"roleName":"mod","requestId":"second"})),
     );
     assert_eq!(first.event("assign-role-success").await["role"], "Admin");
@@ -991,7 +1014,7 @@ async fn a_non_owner_admin_cannot_change_a_peer_admins_role_or_make_an_admin() {
     // and the owner may make or unmake an admin.
     actor.assign(member, "mod", "assign-role-success").await;
     assert_eq!(state.get_user_highest_role(member as i64).await, "Moderator");
-    owner_client.assign(member, "admin", "assign-role-success").await;
+    owner_client.assign_with(member, "admin", Some(&stepup(&state, owner)), "assign-role-success").await;
     assert_eq!(state.get_user_highest_role(member as i64).await, "Admin");
     owner_client.assign(peer, "member", "assign-role-success").await;
     assert_eq!(state.get_user_highest_role(peer as i64).await, "Member");
@@ -1332,4 +1355,57 @@ async fn ordinary_member_cannot_assign_or_remove_badges() {
     observer.emit("assign-badge", json!({"targetUserId":member,"badgeId":"founder","requestId":"owner"})).await;
     assert_eq!(observer.event("user-badges-updated").await["dbUserId"], member);
     assert_eq!(observer.event("assign-badge-success").await["requestId"], "owner");
+}
+
+/// Question 11: making an administrator asks for the password again. The
+/// owner's grant of Admin needs the owner's own step-up token minted in the
+/// last two minutes and not revoked; every other role change is unchanged.
+#[tokio::test]
+async fn making_an_admin_needs_a_recent_owner_step_up() {
+    let dir = tempfile::tempdir().unwrap(); let state = server(dir.path()).await;
+    let (owner, member, _) = seed(&state).await;
+    let other = state.wdb.create_user("other-member", None, "registered-test-hash").await.unwrap();
+    let app = router(&state);
+    let owner_access = token(&state, owner);
+    let mut client = Client::connect(&app, &owner_access).await;
+
+    let (revoked, revoked_jti, revoked_exp) = stepup_aged(&state, owner, 0);
+    state.revoke_token_with_exp(revoked_jti, revoked_exp).await.unwrap();
+    let stale = stepup_aged(&state, owner, 121).0;
+    let for_member = stepup(&state, member);
+    let before = state.wdb.engine().projection_state().applied_commit_seq();
+    for (label, proof) in [
+        ("no step-up", None),
+        ("the owner's plain access token", Some(owner_access.as_str())),
+        ("a step-up belonging to the member", Some(for_member.as_str())),
+        ("a revoked owner step-up", Some(revoked.as_str())),
+        ("an owner step-up minted 121 s ago", Some(stale.as_str())),
+        ("garbage", Some("not-a-token")),
+    ] {
+        let refused = client.assign_with(member, "admin", proof, "assign-role-error").await;
+        assert_eq!(refused["stepupRequired"], true, "{label}: {refused}");
+        assert_eq!(refused["targetUserId"], member, "{label}");
+        assert_eq!(refused["error"], "Re-enter your password to make an administrator", "{label}");
+        assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), before, "{label}: nothing written");
+        assert_eq!(state.get_user_highest_role(member as i64).await, "Member", "{label}");
+    }
+
+    // Lower roles need no step-up, as before.
+    assert_eq!(client.assign(other, "mod", "assign-role-success").await["role"], "Moderator");
+    assert_eq!(client.assign(other, "member", "assign-role-success").await["role"], "Member");
+
+    // A fresh owner step-up makes the administrator.
+    let granted = client.assign_with(member, "admin", Some(&stepup(&state, owner)), "assign-role-success").await;
+    assert_eq!(granted["role"], "Admin");
+    assert_eq!(state.get_user_highest_role(member as i64).await, "Admin");
+
+    // An admin with its own fresh step-up is still not the owner: the grant
+    // ceiling refuses it before the step-up is looked at.
+    let mut admin = Client::connect(&app, &token(&state, member)).await;
+    let before = state.wdb.engine().projection_state().applied_commit_seq();
+    let refused = admin.assign_with(other, "admin", Some(&stepup(&state, member)), "assign-role-error").await;
+    assert_eq!(refused["error"], "Only the server owner can make an administrator");
+    assert!(refused.get("stepupRequired").is_none());
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), before);
+    assert_eq!(state.get_user_highest_role(other as i64).await, "Member");
 }
