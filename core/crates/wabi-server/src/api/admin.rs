@@ -891,13 +891,17 @@ async fn list_dead_lettered(
     headers: axum::http::HeaderMap,
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<serde_json::Value>, Response> {
-    if let Err(resp) = admin_auth(&headers, &state).await {
-        return Err(resp);
-    }
-    let jobs = state
-        .job_queue
-        .list_jobs(Some(JobStatus::DeadLettered))
-        .await;
+    let caller = admin_auth(&headers, &state).await?;
+    let jobs = crate::api::jobs::jobs_visible_to(
+        &state,
+        caller,
+        state
+            .job_queue
+            .list_jobs(Some(JobStatus::DeadLettered))
+            .await,
+    )
+    .await
+    .map_err(|_| json_error(StatusCode::SERVICE_UNAVAILABLE, "jobs could not be checked"))?;
     let out: Vec<serde_json::Value> = jobs
         .iter()
         .map(|j| {
@@ -925,8 +929,16 @@ async fn requeue_job(
     State(state): State<Arc<AppState>>,
     Path(job_id): Path<String>,
 ) -> Result<Response, Response> {
-    if let Err(resp) = admin_auth(&headers, &state).await {
-        return Err(resp);
+    let caller = admin_auth(&headers, &state).await?;
+    match crate::api::jobs::job_id_hidden_from(&state, caller, &job_id).await {
+        Ok(false) => {}
+        Ok(true) => return Err(json_error(StatusCode::NOT_FOUND, "job not found")),
+        Err(_) => {
+            return Err(json_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "jobs could not be checked",
+            ))
+        }
     }
     match state.job_queue.requeue_job(&job_id).await {
         Ok(job) => Ok(Json(serde_json::json!({

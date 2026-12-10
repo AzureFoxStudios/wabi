@@ -2114,3 +2114,188 @@ async fn private_chat_media_rooms_are_closed_from_inside_the_chat_only() {
         assert!(closed(room).await, "{label} not closed");
     }
 }
+
+/// Question 28: the helper jobs of a DM or group call carry that chat's id.
+/// Staff outside the chat, the owner included, neither see those jobs nor
+/// cancel or requeue them; an outsider gets the same 404 as for an unknown id.
+#[tokio::test]
+async fn media_jobs_of_private_chats_are_hidden_from_staff_outside_them() {
+    use wabi_server::jobs::{
+        ClaimJobRequest, JobKind, JobResultRequest, JobStatus, SubmitJobRequest,
+    };
+    use wabi_server::nodes::{JoinNodeRequest, NodeCapability, NodeReachability};
+    let (_dir, state, owner, admin, rooms) = private_media_room_fixture().await;
+    let channel_of = |label: &str| {
+        let state = state.clone();
+        let room = rooms.iter().find(|(l, _)| *l == label).unwrap().1.clone();
+        async move { state.media_registry.get_room(&room).await.unwrap().channel_id }
+    };
+    let group = channel_of("G").await;
+    let voice = channel_of("voice").await;
+
+    let pairing = state
+        .node_registry
+        .create_pairing_token(
+            "job media".into(),
+            vec![NodeCapability::MediaRelay],
+            std::time::Duration::from_secs(60),
+        )
+        .await
+        .unwrap();
+    let node = state
+        .node_registry
+        .join_with_token(JoinNodeRequest {
+            token: pairing.token,
+            display_name: "job media".into(),
+            public_key: "fixture-key".into(),
+            reachability: NodeReachability::OutboundOnly,
+            endpoint: Some("https://media.example".into()),
+        })
+        .await
+        .unwrap();
+    let node_id = node.node.node_id.clone();
+    let media_job = |channel: &str, max_retries: u32| SubmitJobRequest {
+        kind: JobKind::MediaRelay,
+        payload: json!({"operation":"activate_room", "channelId":channel,
+            "assignedNodeId":node_id}),
+        max_retries,
+    };
+
+    // Dead-letter a G job first, so the claim takes it and nothing else.
+    let dead = state.job_queue.submit(media_job(&group, 0)).await;
+    let claimed = state
+        .job_queue
+        .claim_next(
+            &state.node_registry,
+            ClaimJobRequest {
+                node_id: node_id.clone(),
+                node_secret: node.node_secret.clone(),
+                capabilities: vec![NodeCapability::MediaRelay],
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(claimed.job_id, dead.job_id);
+    assert_eq!(claimed.payload["channelId"], group.as_str(), "the helper gets the chat id");
+    let failed = state
+        .job_queue
+        .report_result(
+            &state.node_registry,
+            &dead.job_id,
+            JobResultRequest {
+                node_id: node_id.clone(),
+                node_secret: node.node_secret.clone(),
+                success: false,
+                result_payload: None,
+                error_message: Some("relay down".into()),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(failed.status, JobStatus::DeadLettered);
+    let pending = state.job_queue.submit(media_job(&group, 3)).await;
+    let voice_job = state.job_queue.submit(media_job(&voice, 3)).await;
+
+    let status_of = |job_id: String| {
+        let state = state.clone();
+        async move {
+            state
+                .job_queue
+                .list_jobs(None)
+                .await
+                .into_iter()
+                .find(|j| j.job_id == job_id)
+                .unwrap()
+                .status
+        }
+    };
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let listed_ids = |listed: &Value| -> Vec<String> {
+        listed
+            .as_array()
+            .expect("job list is an array")
+            .iter()
+            .map(|j| j["jobId"].as_str().unwrap().to_string())
+            .collect()
+    };
+
+    for (who, name) in [(admin, "admin"), (owner, "owner")] {
+        let bearer = token(&state, who, "access", false);
+        let (status, listed) = request(&app, "GET", "/jobs", Some(&bearer), Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "{name} list: {listed}");
+        let ids = listed_ids(&listed);
+        assert!(!ids.contains(&pending.job_id), "{name} sees a G job: {listed}");
+        assert!(!ids.contains(&dead.job_id), "{name} sees a G job: {listed}");
+        assert!(ids.contains(&voice_job.job_id), "{name} list: {listed}");
+
+        let (status, body) = request(
+            &app,
+            "POST",
+            &format!("/jobs/{}/cancel", pending.job_id),
+            Some(&bearer),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{name} cancelled a G job: {body}");
+        assert_eq!(status_of(pending.job_id.clone()).await, JobStatus::Pending);
+
+        let (status, dlq) = request(
+            &app,
+            "GET",
+            "/admin/jobs/dead-lettered",
+            Some(&bearer),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{name} dead-letter list: {dlq}");
+        assert!(
+            !dlq.to_string().contains(group.as_str()),
+            "{name} sees G's id in the dead-letter list: {dlq}"
+        );
+        assert!(!dlq.to_string().contains(&dead.job_id), "{name}: {dlq}");
+
+        let (status, body) = request(
+            &app,
+            "POST",
+            &format!("/admin/jobs/{}/requeue", dead.job_id),
+            Some(&bearer),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{name} requeued a G job: {body}");
+        assert_eq!(body["error"], "job not found", "{name}: {body}");
+        assert_eq!(status_of(dead.job_id.clone()).await, JobStatus::DeadLettered);
+    }
+
+    // Twin: the voice channel's job stays visible and cancellable.
+    let admin_token = token(&state, admin, "access", false);
+    let (status, body) = request(
+        &app,
+        "POST",
+        &format!("/jobs/{}/cancel", voice_job.job_id),
+        Some(&admin_token),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "admin cancel voice job: {body}");
+    assert_eq!(status_of(voice_job.job_id.clone()).await, JobStatus::Cancelled);
+
+    // Twin: once the admin is in G, G's jobs are theirs to see again.
+    state
+        .wdb
+        .add_channel_member(&group, admin, MemberRole::Member)
+        .await
+        .unwrap();
+    let (_, listed) = request(&app, "GET", "/jobs", Some(&admin_token), Value::Null).await;
+    let ids = listed_ids(&listed);
+    assert!(ids.contains(&pending.job_id) && ids.contains(&dead.job_id), "{listed}");
+    let (_, dlq) = request(
+        &app,
+        "GET",
+        "/admin/jobs/dead-lettered",
+        Some(&admin_token),
+        Value::Null,
+    )
+    .await;
+    assert!(dlq.to_string().contains(group.as_str()), "{dlq}");
+}
