@@ -2564,6 +2564,45 @@ async fn recording_stop_and_scope_change_reach_the_audience_that_saw_it_start() 
 }
 
 #[tokio::test]
+async fn recording_reannouncement_keeps_the_audience_told_earlier() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let listener = state.wdb.create_user("listener", None, "registered-test-hash").await.unwrap();
+    let room = state.wdb.create_channel("recorded voice room", ChannelKind::Voice, owner, false).await.unwrap();
+    for uid in [member, listener] {
+        state.wdb.add_channel_member(&room, uid, MemberRole::Member).await.unwrap();
+    }
+    let app = app(&state);
+    let mut recorder = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let mut audience = SocketClient::connect(&app, &jwt(&state, &claims(listener, false))).await;
+    for client in [&mut recorder, &mut audience] {
+        client.emit("voice-channel-join", json!({"channelId": room})).await;
+        assert_eq!(client.event("voice-channel-admitted").await["channelId"], room.as_str());
+    }
+
+    recorder.emit("call-recording-set-active", json!({"active": true, "scope": "channel"})).await;
+    assert_eq!(audience.event("call-recording-presence-changed").await["active"], true);
+
+    // The listener leaves the call relationship, then the recorder re-announces
+    // the same recording: the new audience scan no longer finds the listener,
+    // so only the remembered audience can carry the stop to them.
+    audience.emit("voice-channel-leave", json!({"channelId": room})).await;
+    audience.barrier().await;
+    recorder.emit("call-recording-set-active", json!({"active": true, "scope": "channel"})).await;
+    recorder.barrier().await;
+    audience.barrier().await;
+    audience.events.retain(|event| event[0] != "call-recording-presence-changed");
+
+    recorder.emit("call-recording-set-active", json!({"active": false})).await;
+    recorder.barrier().await;
+    audience.barrier().await;
+    let stopped = audience.event("call-recording-presence-changed").await;
+    assert_eq!((stopped["active"].clone(), stopped["scope"].clone()), (json!(false), json!("channel")), "{stopped}");
+    assert_eq!(stopped["channelIds"], json!([room]));
+}
+
+#[tokio::test]
 async fn ban_broadcast_names_the_account_but_not_the_staff_reason_or_actor() {
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
