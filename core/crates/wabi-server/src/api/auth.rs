@@ -333,19 +333,23 @@ async fn handle_register(
     // Same rule as the WabiDB identity preflight, checked before an invite is
     // redeemed so a predictable name clash cannot burn the grant. The
     // preflight stays the authoritative check against concurrent admission.
-    let taken = |name: &str| {
-        let name = name.to_lowercase();
-        move |user: &wabidb::domain::User| {
-            user.username.to_lowercase() == name
-                || user.handle.as_ref().is_some_and(|other| other.to_lowercase() == name)
-        }
-    };
+    let refuse_lookalikes = state.wdb.lookalike_names_refused();
     let accounts = state.wdb.list_users().await?;
-    if accounts.iter().any(taken(&username)) {
-        return Err(AppError::BadRequest("Username already taken".into()));
-    }
-    if accounts.iter().any(taken(&handle)) {
-        return Err(AppError::BadRequest("Handle already taken".into()));
+    for (name, field) in [(&username, "Username"), (&handle, "Handle")] {
+        use wabidb::projections::users::{names_clash, Clash};
+        let clashes: Vec<Clash> = accounts
+            .iter()
+            .flat_map(|user| std::iter::once(user.username.as_str()).chain(user.handle.as_deref()))
+            .filter_map(|other| names_clash(name, other, refuse_lookalikes))
+            .collect();
+        if clashes.contains(&Clash::Exact) {
+            return Err(AppError::BadRequest(format!("{field} already taken")));
+        }
+        if !clashes.is_empty() {
+            return Err(AppError::BadRequest(format!(
+                "{field} looks too much like another account's name"
+            )));
+        }
     }
 
     // Redeem once before durable account creation. A failure can burn this

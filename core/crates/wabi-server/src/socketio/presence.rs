@@ -434,7 +434,11 @@ async fn on_update_profile(socket: SocketRef, data: Value, state: SioState, io: 
     if has_user_patch {
         if let Err(error) = state.app.wdb.update_user(db_user_id as u64, updates).await {
             warn!("[sio] update-profile failed: {}", error);
-            fail("failed to persist profile");
+            if matches!(&error, wabidb::error::WabiError::Validation { command, .. } if command == "user_identity") {
+                fail("That name is already taken or looks too much like another account's name");
+            } else {
+                fail("failed to persist profile");
+            }
             return;
         }
     }

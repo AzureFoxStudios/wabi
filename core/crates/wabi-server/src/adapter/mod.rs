@@ -332,6 +332,18 @@ impl WdbAdapter {
         &*self.engine
     }
 
+    /// Whether new account names that only look like another account's
+    /// username or handle are refused (question 9). Strict unless set.
+    pub fn lookalike_names_refused(&self) -> bool {
+        self.engine.projection_state().lookalike_names_refused()
+    }
+
+    /// Choose whether look-alike account names are refused; exact copies are
+    /// refused either way.
+    pub fn set_lookalike_names_refused(&self, refuse: bool) {
+        self.engine.projection_state().set_lookalike_names_refused(refuse);
+    }
+
     pub(crate) fn engine_handle(&self) -> Arc<WabiDbEngine> {
         Arc::clone(&self.engine)
     }

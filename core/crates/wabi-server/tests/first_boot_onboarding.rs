@@ -2038,3 +2038,248 @@ async fn login_accepts_the_same_padded_name_registration_trimmed() {
         .unwrap();
     assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
 }
+
+// ---------------------------------------------------------------------------
+// Question 9: a new or changed name that only looks like another account's
+// username or handle is refused on every path that creates or renames an
+// account. Names that look different still pass.
+// ---------------------------------------------------------------------------
+
+#[path = "fixtures/socket_connect.rs"]
+mod socket_connect;
+
+/// Minimal Socket.IO polling client (same protocol as
+/// profile_appearance_contract.rs), enough to send `update-profile`.
+struct SocketClient {
+    app: axum::Router,
+    sid: String,
+    events: Vec<serde_json::Value>,
+}
+
+impl SocketClient {
+    async fn transport(app: &axum::Router, method: axum::http::Method, path: &str, body: String) -> String {
+        let response = tokio::time::timeout(
+            Duration::from_secs(3),
+            app.clone().oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(path)
+                    .header("content-type", "text/plain;charset=UTF-8")
+                    .body(Body::from(body))
+                    .unwrap(),
+            ),
+        )
+        .await
+        .expect("socket timeout")
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        String::from_utf8(axum::body::to_bytes(response.into_body(), 1024 * 1024).await.unwrap().to_vec()).unwrap()
+    }
+    fn path(&self) -> String {
+        format!("/socket.io/?EIO=4&transport=polling&sid={}", self.sid)
+    }
+    async fn namespace_answer(&mut self) -> String {
+        socket_connect::within_connect_deadline(async {
+            for _ in 0..20 {
+                let batch = Self::transport(&self.app, axum::http::Method::GET, &self.path(), String::new()).await;
+                let read = socket_connect::read_connect_batch(&batch, &mut self.events);
+                for _ in 0..read.pings {
+                    Self::transport(&self.app, axum::http::Method::POST, &self.path(), "3".into()).await;
+                }
+                if let Some(answer) = read.answer {
+                    return answer;
+                }
+            }
+            panic!("no namespace answer to the connect packet");
+        })
+        .await
+    }
+    async fn connect(app: &axum::Router, token: &str) -> Self {
+        let open = Self::transport(app, axum::http::Method::GET, "/socket.io/?EIO=4&transport=polling", String::new()).await;
+        let handshake: serde_json::Value = serde_json::from_str(open.strip_prefix('0').unwrap()).unwrap();
+        let mut client = Self { app: app.clone(), sid: handshake["sid"].as_str().unwrap().into(), events: vec![] };
+        Self::transport(app, axum::http::Method::POST, &client.path(), format!("40{}", serde_json::json!({"token":token}))).await;
+        let connected = client.namespace_answer().await;
+        assert!(connected.starts_with("40"), "{connected}");
+        client.emit("join", serde_json::json!("test client")).await;
+        client.event_one_of(&["init"]).await;
+        client
+    }
+    async fn emit(&self, event: &str, payload: serde_json::Value) {
+        Self::transport(&self.app, axum::http::Method::POST, &self.path(), format!("42{}", serde_json::json!([event, payload]))).await;
+    }
+    async fn event_one_of(&mut self, names: &[&str]) -> (String, serde_json::Value) {
+        for _ in 0..20 {
+            if let Some(index) = self.events.iter().position(|event| names.iter().any(|name| event[0] == *name)) {
+                let event = self.events.remove(index);
+                return (event[0].as_str().unwrap().into(), event[1].clone());
+            }
+            let batch = Self::transport(&self.app, axum::http::Method::GET, &self.path(), String::new()).await;
+            for packet in batch.split('\u{1e}') {
+                if let Some(payload) = packet.strip_prefix("42") {
+                    self.events.push(serde_json::from_str(payload).unwrap());
+                } else if packet == "2" {
+                    Self::transport(&self.app, axum::http::Method::POST, &self.path(), "3".into()).await;
+                }
+            }
+        }
+        panic!("missing {names:?} event");
+    }
+}
+
+#[tokio::test]
+async fn lookalike_names_are_refused_on_register_guest_and_rename() {
+    let (tmp, state, _) = identity_server().await;
+    let app = create_api_router(state.clone())
+        .with_state(state.clone())
+        .layer(wabi_server::socketio::create_socket_layer(state.clone()));
+    allow_guests(tmp.path());
+    let mut octet = 0u8;
+    let mut post = |path: &str, body: serde_json::Value, bearer: Option<&str>| {
+        octet += 1;
+        request_from(path, body, bearer, octet)
+    };
+    let refused = |status: StatusCode| matches!(status, StatusCode::BAD_REQUEST | StatusCode::CONFLICT);
+
+    assert_eq!(app.clone().oneshot(register_request("ronin")).await.unwrap().status(), StatusCode::OK);
+    let alice = app
+        .clone()
+        .oneshot(post("/auth/register", serde_json::json!({"username":"alice","password":"password123","handle":"ali"}), None))
+        .await
+        .unwrap();
+    assert_eq!(alice.status(), StatusCode::OK);
+    let alice = json_response(alice).await;
+    let alice_token = alice["accessToken"].as_str().unwrap().to_string();
+    let iris = app
+        .clone()
+        .oneshot(post("/auth/register", serde_json::json!({"username":"Iris","password":"password123"}), None))
+        .await
+        .unwrap();
+    assert_eq!(iris.status(), StatusCode::OK);
+    let before = account_names(&state).await;
+
+    // New accounts whose username or handle only looks like an existing one.
+    let attempts = [
+        ("/auth/register", serde_json::json!({"username":"r\u{043e}nin","password":"password123"})),
+        ("/auth/register", serde_json::json!({"username":"\u{ff52}\u{ff4f}\u{ff4e}\u{ff49}\u{ff4e}","password":"password123"})),
+        ("/auth/register", serde_json::json!({"username":"r0nin","password":"password123"})),
+        ("/auth/register", serde_json::json!({"username":"lris","password":"password123"})),
+        ("/auth/guest", serde_json::json!({"username":"R\u{043e}NIN"})),
+        ("/auth/register", serde_json::json!({"username":"bob","handle":"r0nin","password":"password123"})),
+        ("/auth/register", serde_json::json!({"username":"\u{0430}li","password":"password123"})),
+    ];
+    for (path, body) in attempts {
+        let response = app.clone().oneshot(post(path, body.clone(), None)).await.unwrap();
+        let status = response.status();
+        assert!(refused(status), "{path} admitted a look-alike name {body}: {status}");
+    }
+    assert_eq!(account_names(&state).await, before, "a look-alike join created an account");
+
+    // An existing account renames itself to a look-alike: REST and socket.
+    let put = |body: serde_json::Value| {
+        let mut request = Request::put("/user/settings")
+            .header("content-type", "application/json")
+            .header("authorization", format!("Bearer {alice_token}"))
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        request.extensions_mut().insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 42001))));
+        request
+    };
+    let response = app.clone().oneshot(put(serde_json::json!({"displayName":"r\u{043e}nin"}))).await.unwrap();
+    assert!(refused(response.status()), "a look-alike rename was accepted: {}", response.status());
+
+    let mut socket = SocketClient::connect(&app, &alice_token).await;
+    socket
+        .emit("update-profile", serde_json::json!({"requestId":"lookalike","username":"r\u{043e}nin"}))
+        .await;
+    let (event, payload) = socket.event_one_of(&["profile-update-failed", "profile-updated"]).await;
+    assert_eq!(event, "profile-update-failed", "socket look-alike rename was saved: {payload}");
+    assert_eq!(payload["profileRequestId"], "lookalike");
+    assert_eq!(
+        payload["reason"],
+        "That name is already taken or looks too much like another account's name"
+    );
+    assert_eq!(account_names(&state).await, before, "a refused look-alike rename changed an account");
+
+    // Twins: names that look different still pass.
+    for (path, body) in [
+        ("/auth/register", serde_json::json!({"username":"ronin2","password":"password123"})),
+        ("/auth/register", serde_json::json!({"username":"Bea Two","password":"password123"})),
+        ("/auth/register", serde_json::json!({"username":"Irma","password":"password123"})),
+        ("/auth/guest", serde_json::json!({"username":"visitor"})),
+    ] {
+        let response = app.clone().oneshot(post(path, body.clone(), None)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{path} refused {body}");
+    }
+    for name in ["Alice", "ali"] {
+        let response = app.clone().oneshot(put(serde_json::json!({"displayName":name}))).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "alice could not rename to {name:?}");
+    }
+    let names = account_names(&state).await;
+    assert!(names.contains(&("ronin".into(), Some("ronin".into()))), "{names:?}");
+    assert!(names.contains(&("Iris".into(), Some("iris".into()))), "{names:?}");
+    assert!(names.contains(&("ali".into(), Some("ali".into()))), "{names:?}");
+    assert_eq!(names.len(), 7, "{names:?}");
+}
+
+#[tokio::test]
+async fn lookalike_clash_does_not_burn_an_invite() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, app) = managed_server(dir.path()).await;
+    let owner = managed_owner(&app).await;
+    let owner_token = owner["accessToken"].as_str().unwrap();
+    let invite = || async {
+        let response = app
+            .clone()
+            .oneshot(api_request("/invites", serde_json::json!({"expiresInHours":24}), Some(owner_token)))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        json_response(response).await["token"].as_str().unwrap().to_string()
+    };
+    let first = invite().await;
+    let ronin = app
+        .clone()
+        .oneshot(api_request(
+            "/auth/register",
+            serde_json::json!({"username":"ronin","password":"password123","inviteToken":first}),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(ronin.status(), StatusCode::OK);
+    let second = invite().await;
+    let clash = app
+        .clone()
+        .oneshot(api_request(
+            "/auth/register",
+            serde_json::json!({"username":"r\u{043e}nin","password":"password123","inviteToken":second}),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(clash.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        json_response(clash).await["error"],
+        "Username looks too much like another account's name"
+    );
+    let retry = app
+        .clone()
+        .oneshot(api_request(
+            "/auth/register",
+            serde_json::json!({"username":"carol","password":"password123","inviteToken":second}),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(retry.status(), StatusCode::OK, "the refused look-alike registration burned the invite");
+    drop(state);
+}
+
+#[test]
+fn wabidb_service_bot_name_matches_the_server_bot() {
+    assert_eq!(
+        wabidb::projections::users::SERVICE_BOT_NAME,
+        wabi_server::api::bots::HERMES_BOT_USERNAME
+    );
+}

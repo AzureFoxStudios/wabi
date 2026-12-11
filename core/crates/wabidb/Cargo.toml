@@ -55,6 +55,11 @@ async-trait = "0.1"
 # system library; no rusqlite type is part of this crate's public API.
 rusqlite = { version = "0.41.1", features = ["bundled"] }
 
+# Unicode TR39 confusable skeletons and NFKC, so a new account name that only
+# looks like another account's name is refused at admission (question 9).
+unicode-security = "0.1"
+unicode-normalization = "0.1"
+
 [[bench]]
 name = "commit_throughput"
 harness = false
