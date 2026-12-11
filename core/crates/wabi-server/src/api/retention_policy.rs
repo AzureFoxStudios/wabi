@@ -220,10 +220,13 @@ pub async fn channel_expiry_micros(state: &crate::state::AppState, channel_id: &
 
 /// Delete every message in one channel whose retention ran out by
 /// `now_micros`, in batches of `batch_limit`, until each expired range is
-/// empty. Holds `retention_policy_lock` through selection and deletion.
-/// Any policy, lookup or delete failure is returned, never skipped, so a
-/// caller that must not serve unchecked history can refuse. Returns the
-/// number of messages deleted.
+/// empty. `retention_policy_lock` is taken for each batch (policy selection
+/// and deletion stay together) and released between batches, so message
+/// sends are not held up while a large backlog drains. A message whose delete
+/// fails is skipped for the rest of the sweep and the others are still
+/// deleted; any policy, lookup or delete failure is then returned, never
+/// swallowed, so a caller that must not serve unchecked history can refuse.
+/// Returns the number of messages deleted.
 pub(crate) async fn sweep_expired_channel(
     state: &crate::state::AppState,
     channel_id: &str,
@@ -231,42 +234,84 @@ pub(crate) async fn sweep_expired_channel(
     batch_limit: usize,
 ) -> anyhow::Result<usize> {
     use wabidb::engine::wabi_store::WabiStore;
-    let _policy_guard = state.retention_policy_lock.lock().await;
-    let ranges = match epochs(&state.config.data_dir, channel_id)? {
-        Some(epochs) => expired_ranges(&epochs, now_micros),
-        None => match channel_expiry_micros(state, channel_id).await? {
-            Some(micros) => vec![(0, now_micros.saturating_sub(micros))],
-            None => return Ok(0),
-        },
-    };
+    sweep_expired_channel_with(state, channel_id, now_micros, batch_limit, |message_id: String| async move {
+        state.wdb.delete_message(&message_id, 0).await.map_err(anyhow::Error::from)
+    }).await
+}
+
+async fn sweep_expired_channel_with<F, Fut>(
+    state: &crate::state::AppState,
+    channel_id: &str,
+    now_micros: i64,
+    batch_limit: usize,
+    mut delete: F,
+) -> anyhow::Result<usize>
+where
+    F: FnMut(String) -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<()>>,
+{
+    let batch_limit = batch_limit.max(1);
     let mut deleted = std::collections::HashSet::new();
-    for (from, through) in ranges {
-        loop {
-            let messages = wabidb::projections::messages::MessagesProjection::list_messages_in_time_range(
-                &state.wdb.engine().projection_state(), channel_id, from, through, batch_limit,
+    let mut failed = std::collections::HashSet::new();
+    let mut first_error: Option<anyhow::Error> = None;
+    // Per range start: the range is listed newest first, so every live
+    // message created after this timestamp has already been deleted or has
+    // failed, and later batches skip rescanning those tombstones.
+    let mut resume: std::collections::HashMap<i64, i64> = std::collections::HashMap::new();
+    loop {
+        let policy_guard = state.retention_policy_lock.lock().await;
+        let ranges = match epochs(&state.config.data_dir, channel_id)? {
+            Some(epochs) => expired_ranges(&epochs, now_micros),
+            None => match channel_expiry_micros(state, channel_id).await? {
+                Some(micros) => vec![(0, now_micros.saturating_sub(micros))],
+                None => Vec::new(),
+            },
+        };
+        let mut batch = Vec::new();
+        for (from, through) in ranges {
+            let end = resume.get(&from).map_or(through, |cursor| (*cursor).min(through));
+            // Failed messages are still listed; fetch past them so a full
+            // batch always holds at least one message not yet tried.
+            let limit = batch_limit + failed.len();
+            let listed = wabidb::projections::messages::MessagesProjection::list_messages_in_time_range(
+                &state.wdb.engine().projection_state(), channel_id, from, end, limit,
             )?;
-            let batch_len = messages.len();
-            for message in messages {
-                // A message that is still listed after its delete committed
-                // would make this loop spin; fail instead.
-                anyhow::ensure!(deleted.insert(message.message_id.clone()), "retention sweep made no progress in {channel_id}");
-                state.wdb.delete_message(&message.message_id, 0).await?;
-                state
-                    .session_messages
-                    .write()
-                    .await
-                    .entry(channel_id.to_string())
-                    .or_default()
-                    .retain(|item| {
-                        item.get("id").and_then(|value| value.as_str())
-                            != Some(message.message_id.as_str())
-                    });
-                if let Some(io) = state.socket_io() {
-                    let _ = io.to(channel_id.to_string()).emit("message-deleted", &serde_json::json!({"channelId": channel_id, "messageId": message.message_id})).await;
-                }
-            }
-            if batch_len < batch_limit { break; }
+            if let Some(last) = listed.last() { resume.insert(from, last.created_at_micros); }
+            batch = listed.into_iter().filter(|message| !failed.contains(&message.message_id)).collect();
+            if !batch.is_empty() { break; }
         }
+        if batch.is_empty() { break; }
+        for message in batch {
+            // A message that is still listed after its delete committed
+            // would make this loop spin; fail instead.
+            anyhow::ensure!(deleted.insert(message.message_id.clone()), "retention sweep made no progress in {channel_id}");
+            if let Err(error) = delete(message.message_id.clone()).await {
+                deleted.remove(&message.message_id);
+                failed.insert(message.message_id.clone());
+                first_error.get_or_insert(error);
+                continue;
+            }
+            state
+                .session_messages
+                .write()
+                .await
+                .entry(channel_id.to_string())
+                .or_default()
+                .retain(|item| {
+                    item.get("id").and_then(|value| value.as_str())
+                        != Some(message.message_id.as_str())
+                });
+            if let Some(io) = state.socket_io() {
+                let _ = io.to(channel_id.to_string()).emit("message-deleted", &serde_json::json!({"channelId": channel_id, "messageId": message.message_id})).await;
+            }
+        }
+        drop(policy_guard);
+    }
+    if let Some(error) = first_error {
+        return Err(error.context(format!(
+            "retention sweep of {channel_id} could not delete {} message(s); {} deleted",
+            failed.len(), deleted.len(),
+        )));
     }
     Ok(deleted.len())
 }
@@ -514,6 +559,86 @@ mod tests {
         }
         assert!(!state.wdb.get_message_typed(&kept).await.unwrap().unwrap().is_deleted);
         assert_eq!(sweep_expired_channel(&state, &room, now, 2).await.unwrap(), 0);
+    }
+
+    /// A channel with a 5s policy and `count` messages that are expired at
+    /// the returned `now`, oldest first.
+    async fn expired_room(state: &crate::state::AppState, count: usize) -> (String, Vec<String>, i64) {
+        use wabidb::{domain::{ChannelKind, MemberRole}, engine::wabi_store::WabiStore};
+        let user = state.wdb.create_user("sweeper", None, "registered-test-hash").await.unwrap();
+        let room = state.wdb.create_channel("timed", ChannelKind::Text, user, false).await.unwrap();
+        state.wdb.add_channel_member(&room, user, MemberRole::Member).await.unwrap();
+        set(&state.config.data_dir, &room, "5s").unwrap();
+        let mut expired = Vec::new();
+        for index in 0..count {
+            expired.push(state.wdb.send_message(&room, user, &format!("old {index}"), false, &[]).await.unwrap());
+            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        (room, expired, chrono::Utc::now().timestamp_micros() + 5_000_000)
+    }
+
+    #[tokio::test]
+    async fn one_failing_delete_does_not_stop_the_rest_of_the_channel() {
+        for poison_index in [0, 3] {
+            one_failing_delete_case(poison_index).await;
+        }
+    }
+
+    async fn one_failing_delete_case(poison_index: usize) {
+        use wabidb::engine::wabi_store::WabiStore;
+        let (_dir, state) = sweep_state().await;
+        let (room, expired, now) = expired_room(&state, 4).await;
+        let poison = expired[poison_index].clone();
+        let attempts = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        for _pass in 0..2 {
+            let (poison, attempts, st) = (poison.clone(), attempts.clone(), state.clone());
+            let result = sweep_expired_channel_with(&state, &room, now, 1, move |id: String| {
+                let (poison, attempts, st) = (poison.clone(), attempts.clone(), st.clone());
+                async move {
+                    attempts.lock().unwrap().push(id.clone());
+                    anyhow::ensure!(id != poison, "undecodable record");
+                    st.wdb.delete_message(&id, 0).await.map_err(anyhow::Error::from)
+                }
+            }).await;
+            let error = result.expect_err("a failed delete must still be reported").to_string();
+            assert!(error.contains("1 message"), "{error}");
+        }
+        for id in expired.iter().filter(|id| **id != poison) {
+            assert!(state.wdb.get_message_typed(id).await.unwrap().unwrap().is_deleted, "{id} survived behind the failed one");
+        }
+        assert!(!state.wdb.get_message_typed(&poison).await.unwrap().unwrap().is_deleted);
+        let poison_tries = attempts.lock().unwrap().iter().filter(|id| **id == poison).count();
+        assert_eq!(poison_tries, 2, "each pass tries the failed message once, then skips it");
+    }
+
+    #[tokio::test]
+    async fn a_waiting_sender_gets_the_policy_lock_between_batches() {
+        use wabidb::engine::wabi_store::WabiStore;
+        let (_dir, state) = sweep_state().await;
+        let (room, expired, now) = expired_room(&state, 3).await;
+        let sender_ran = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let seen_at_delete = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (flag, seen, st) = (sender_ran.clone(), seen_at_delete.clone(), state.clone());
+        let deleted = sweep_expired_channel_with(&state, &room, now, 1, move |id: String| {
+            let (flag, seen, st) = (flag.clone(), seen.clone(), st.clone());
+            async move {
+                let first = seen.lock().unwrap().is_empty();
+                seen.lock().unwrap().push(flag.load(std::sync::atomic::Ordering::SeqCst));
+                if first {
+                    // A message send queues for the lock during the first batch.
+                    let (flag, sender) = (flag.clone(), st.clone());
+                    tokio::spawn(async move {
+                        let _guard = sender.retention_policy_lock.lock().await;
+                        flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                    });
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+                st.wdb.delete_message(&id, 0).await.map_err(anyhow::Error::from)
+            }
+        }).await.unwrap();
+        assert_eq!(deleted, expired.len());
+        assert_eq!(*seen_at_delete.lock().unwrap(), [false, true, true], "the sender waited for the whole drain");
     }
 
     #[tokio::test]
