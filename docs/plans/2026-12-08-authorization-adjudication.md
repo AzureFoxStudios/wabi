@@ -306,6 +306,13 @@ A read-only planning round turns these four into build tasks, and a second reade
 
 Ideas the owner raised on 10 December, recorded and not built: an "ask to speak or share" mode for meetings; a group leader; a "stop all calls" emergency button (the owner doubted it); a way to recover an account without email that does not depend on persuading an admin (the owner is looking for a non-invasive one); guardrails so one person's AI allowance is not used up by a group. Also recorded: private access carrying other services, such as remote control of other computers, which the owner has a use for. `docs/plans/2026-09-01-tailcat-private-access.md` lists service targets beyond the Wabi server as a rejected direction, so this needs the owner to reverse that and a design of its own (which services, and which key may reach which machine).
 
+Two directions the owner gave on 11 December. Both are outside this audit and nothing is built for either:
+
+- AI integration: "ai integration kind of sucks where it stands. Half the point of bringing ai into wabi was to help organize BIG projects with multiple people's ai outputs if they consented." The owner also passed on notes from another session on how AI agents work together well (think alone before sharing, different roles, test against real feedback, critics who commit a verdict first, a judge who weighs arguments and not votes); these are leads and were not checked here.
+- Cloudflare: "how to de-cloudflare wabi". Agent's reading: find every place Wabi leans on Cloudflare and what a self-hosted server needs to run well without it.
+
+A read-only round maps where each stands in the code and docs first. Proposals come to the owner before anything is built. The question-32 guardrail tasks stay in the build; the AI map lists the planned tasks it touches so nothing is built twice.
+
 ## Rules for this work
 
 - A finding counts only when it names the attacker, the request and what they gain. "Looks unguarded" is not a finding.
