@@ -1,5 +1,5 @@
 {
- "about": "Build order for the owner's answers of 10 December, composed from round8-plan.json. orchestrator_note on a task and the plan document override the task text where they differ. On 11 December the eleven tasks for the owner's sixth reply (ids starting q13b-, q14b-, q15b-, q16b-; plans in q13-16-plan.json) were added: seven to round 8c, one to 8e and three to 8f. Also on 11 December the 76 tasks of planning round wf_5115a370-d4a (plans in followup-plan.json) were added: the owner's fourth reply (ids q10b-, q11b-, q12b-), the admin dashboard (dash-) and the nine answers of the fifth reply (q32-, f2-, q14-announcement-, f4-, f5-, f6-, f7-, f8-, f9-). Seven older held records (q14-announcement-other-writes and the six q32- ones) were replaced by refreshed plans and released; four new tasks are held for the owner. The four tasks planned for the end of round 8b sit first in 8c, because 8b had already started. The ten tasks of verification round wf_8168e20a-3f6 (ids pl-, plans in planning-leads.json) were added on 11 December too: seven in 8c, two in 8d, and one held for the owner. On 11 December the 26 tasks of planning round wf_4c338c69-2cd (plans in ai-design-and-followup-plans.json) were added for the owner's seventh reply: a banned member's devices leave the private connection (p1-, four tasks), a plain refusal when another account holds a computer's key (p2-, two tasks; the self-service takeover itself is NOT built, because it would let one person take another's key), the pause-all-bots switch (p4-, seven tasks), and a new last round 8h for hosting without Cloudflare and the setup scripts (cf- and p3-, twelve tasks); one cf- task is held for the owner. Round 8h comes after 8g only because it was planned last; it changes no stored record. The AI design from the same round is NOT in this file: nothing of it is built until the owner says yes. On 11 December the 11 tasks of planning round wf_26ea863f-99a (plans in tenth-reply-plans.json) were added for the owner's tenth reply: the owner's single-token sign-out tool asks for the password again and ends the whole sign-in (s2-, two tasks, end of round 8c; the second is the agent's choice), and a ban, a sign-out or closing guest access takes the person out of a call on the experimental LiveKit relay (s1-, nine tasks: the Media Node side, the token-job order and the app's rejoin loop at the end of round 8d, the server side at the end of round 8e after the tasks that edit the same functions, the docs at the end of round 8f). Nothing of the LiveKit work can be tried against a real LiveKit server here. Voice kick and channel ban are not included; that question is with the owner. The owner answered both questions from that round the same day (\"L1a L2a\"): voice kick and channel ban also take the person out of that one LiveKit room (L1 a; its l1- follow-up tasks are planned separately and are not in this file yet), and the machine-only sign-out tools do not ask for the owner's password (L2 a; nothing is built). On 11 December the six l1- tasks of planning round wf_85aed9b0-6c6 (plan in tenth-reply-plans.json) were added for the owner's answer L1 (a): the Media Node's room-scoped removal at the end of round 8d, the server side (the admission time on a token job, the kick, the channel ban with its breakouts, and the lift) at the end of round 8e after the s1- tasks, and the docs at the end of round 8f; s1-docs-livekit-removal was changed so it no longer writes about kick or ban. Other actions with the same gap (a timeout, a room deleted or closed, a role change that hides a room, leaving or being moved) are not included; they are with the owner as questions. On 11 December the tasks of planning round wf_73d73d82-459 (plans in ninth-reply-plans.json) were merged for the owner's ninth reply: the call relay in the setup scripts (f3-), the file-link lifetime setting and the released signed-link tasks (u1-), staff removals stopping and erasing files (u1-), the walkthrough as tabs with rules and roles (ob-), requests waiting while bots are paused (p4-), the guest-access owner switch (g1-), deleting a voice room with the rooms inside it (g3-), and the AI design's build tasks (ai-). Placement follows that round's ordering step, checked so that every dependency is built first. Tasks that wait for an owner's answer are held.",
+ "about": "Build order for the owner's answers of 10 December, composed from round8-plan.json. orchestrator_note on a task and the plan document override the task text where they differ. On 11 December the eleven tasks for the owner's sixth reply (ids starting q13b-, q14b-, q15b-, q16b-; plans in q13-16-plan.json) were added: seven to round 8c, one to 8e and three to 8f. Also on 11 December the 76 tasks of planning round wf_5115a370-d4a (plans in followup-plan.json) were added: the owner's fourth reply (ids q10b-, q11b-, q12b-), the admin dashboard (dash-) and the nine answers of the fifth reply (q32-, f2-, q14-announcement-, f4-, f5-, f6-, f7-, f8-, f9-). Seven older held records (q14-announcement-other-writes and the six q32- ones) were replaced by refreshed plans and released; four new tasks are held for the owner. The four tasks planned for the end of round 8b sit first in 8c, because 8b had already started. The ten tasks of verification round wf_8168e20a-3f6 (ids pl-, plans in planning-leads.json) were added on 11 December too: seven in 8c, two in 8d, and one held for the owner. On 11 December the 26 tasks of planning round wf_4c338c69-2cd (plans in ai-design-and-followup-plans.json) were added for the owner's seventh reply: a banned member's devices leave the private connection (p1-, four tasks), a plain refusal when another account holds a computer's key (p2-, two tasks; the self-service takeover itself is NOT built, because it would let one person take another's key), the pause-all-bots switch (p4-, seven tasks), and a new last round 8h for hosting without Cloudflare and the setup scripts (cf- and p3-, twelve tasks); one cf- task is held for the owner. Round 8h comes after 8g only because it was planned last; it changes no stored record. The AI design from the same round is NOT in this file: nothing of it is built until the owner says yes. On 11 December the 11 tasks of planning round wf_26ea863f-99a (plans in tenth-reply-plans.json) were added for the owner's tenth reply: the owner's single-token sign-out tool asks for the password again and ends the whole sign-in (s2-, two tasks, end of round 8c; the second is the agent's choice), and a ban, a sign-out or closing guest access takes the person out of a call on the experimental LiveKit relay (s1-, nine tasks: the Media Node side, the token-job order and the app's rejoin loop at the end of round 8d, the server side at the end of round 8e after the tasks that edit the same functions, the docs at the end of round 8f). Nothing of the LiveKit work can be tried against a real LiveKit server here. Voice kick and channel ban are not included; that question is with the owner. The owner answered both questions from that round the same day (\"L1a L2a\"): voice kick and channel ban also take the person out of that one LiveKit room (L1 a; its l1- follow-up tasks are planned separately and are not in this file yet), and the machine-only sign-out tools do not ask for the owner's password (L2 a; nothing is built). On 11 December the six l1- tasks of planning round wf_85aed9b0-6c6 (plan in tenth-reply-plans.json) were added for the owner's answer L1 (a): the Media Node's room-scoped removal at the end of round 8d, the server side (the admission time on a token job, the kick, the channel ban with its breakouts, and the lift) at the end of round 8e after the s1- tasks, and the docs at the end of round 8f; s1-docs-livekit-removal was changed so it no longer writes about kick or ban. Other actions with the same gap (a timeout, a room deleted or closed, a role change that hides a room, leaving or being moved) are not included; they are with the owner as questions. On 11 December the tasks of planning round wf_73d73d82-459 (plans in ninth-reply-plans.json) were merged for the owner's ninth reply: the call relay in the setup scripts (f3-), the file-link lifetime setting and the released signed-link tasks (u1-), staff removals stopping and erasing files (u1-), the walkthrough as tabs with rules and roles (ob-), requests waiting while bots are paused (p4-), the guest-access owner switch (g1-), deleting a voice room with the rooms inside it (g3-), and the AI design's build tasks (ai-). Placement follows that round's ordering step, checked so that every dependency is built first. Tasks that wait for an owner's answer are held. On 11 December the settled plans of planning round wf_acefcaf6-49e (r8c3-repair-followup-plans.json) were merged: the operator door without a rate limit, with a loud warning for a short or example secret, plain refusals and a fixed 30-second timeout (r2-, round 8c after q44-bad-port-value-refuses-and-refusal-names-no-port, which moved there from round 8d), and the restore push words, a read-only device-status route (round 8d after the q42 push pin) and the truthful push switch (r3-, round 8f). The r1 plan (the restore sign-out on a machine whose clock is behind) is not merged: its revision added a mechanism no reader had checked, so it is with a second pair of readers (wf_d0fc9aef-a5a).",
  "rounds": [
   {
    "name": "8c",
@@ -16,6 +16,12 @@
     "p2-held-device-key-refusal-says-ask-an-admin",
     "q13b-docs-private-access-members-only",
     "r8c3-docs-restore-step-builds-and-fits-podman",
+    "q44-bad-port-value-refuses-and-refusal-names-no-port",
+    "r2-door-weak-secret-warns-loudly",
+    "r2-door-never-throttles-the-operator",
+    "r2-door-refusals-say-what-happened",
+    "r2-door-timeout-ignores-http-timeout-setting",
+    "r2-docs-operator-door-secret-and-no-throttle",
     "q14b-runtime-turn-address-signed-in",
     "q14b-docs-relay-address-sign-in",
     "q16b-pin-guest-media-room-follows-channel-access",
@@ -33,8 +39,9 @@
    "title": "Staff, voice and private-chat behaviour",
    "ids": [
     "q42-live-checkpoint-activation-writes-new-key",
-    "q44-bad-port-value-refuses-and-refusal-names-no-port",
     "q42-restore-push-cut-off-pinned-and-desktop-key-error-kept",
+    "r3-push-device-status-route",
+    "r3-docs-restore-push-words",
     "q13-mute-stops-every-write",
     "q13-whiteboard-restricted-code",
     "q14-announcement-other-writes",
@@ -186,6 +193,7 @@
     "g3-docs-room-delete-truth",
     "q10-clients-show-staff-reset",
     "f8-web-signout-tells-server",
+    "r3-ui-push-switch-asks-server",
     "f8-docs-single-signout",
     "q15b-ui-bot-blob-download-switch",
     "q13b-admin-key-list-says-not-accepted",
@@ -13300,6 +13308,7 @@
     "core/crates/wabi-server/src/startup.rs",
     "core/crates/wabi-server/src/app_router.rs",
     "core/crates/wabi-server/tests/checkpoint_operator_contract.rs",
+    "core/crates/wabi-server/tests/operator_door_contract.rs",
     "docs/SECURITY-MODEL.md"
    ],
    "failing_test": "(1) A unit test of the door plan: a non-UTF-8 value gives the invalid case; before the change it gives the default port. (2) A router test: the refusal body for /api/operator/status on the main router contains no port number; before the change it contains 3091. Quote both failures.",
@@ -13315,7 +13324,13 @@
    "question": "44",
    "group": "q44 operator door",
    "source": "build round 8c3 review notes (wf_5775abc8-1b0/review8:q44-operator-door-on-its-own-loopback-port #2 and review8:q44-main-listener-refuses-operator-routes #1)",
-   "orchestrator_note": "The record for 44: \"The build must not leave the owner without a working recovery path, and the owner changes how they run those commands once.\" The documented commands (status, reset-owner and revoke-all on 127.0.0.1 and the operator port) must keep working unchanged."
+   "orchestrator_note": "The record for 44: \"The build must not leave the owner without a working recovery path, and the owner changes how they run those commands once.\" The documented commands (status, reset-owner and revoke-all on 127.0.0.1 and the operator port) must keep working unchanged. Moved on 11 December from the front of round 8d to round 8c, ahead of the r2 operator-door tasks, which edit the same router, start-up code and test file (planning round wf_acefcaf6-49e); tests/operator_door_contract.rs was added to its files because it quotes the refusal text this task changes.",
+   "conflicts_with": [
+    "r2-door-weak-secret-warns-loudly",
+    "r2-door-never-throttles-the-operator",
+    "r2-door-refusals-say-what-happened",
+    "r2-docs-operator-door-secret-and-no-throttle"
+   ]
   },
   "q42-restore-push-cut-off-pinned-and-desktop-key-error-kept": {
    "id": "q42-restore-push-cut-off-pinned-and-desktop-key-error-kept",
@@ -13370,6 +13385,309 @@
    "group": "q42 restore signs everyone out",
    "source": "read-only review of build round 8c3's repairs (wf_32152087-7fa/rreview8c3:desktop-key #1, #2, #3; rverify8c3:desktop-key; rreview8c3:marker #2, #3, #7)",
    "orchestrator_note": "The owner's answer 42: \"I think so to just be clean right? If you have to use a backup then it's the safe option right?\" The step is how an operator who restores by copying files gets that. Whether the Docker image should ship the tool is question R5, not answered: do not change the Dockerfile."
+  },
+  "r2-door-weak-secret-warns-loudly": {
+   "id": "r2-door-weak-secret-warns-loudly",
+   "title": "When WABI_OPERATOR_SECRET is set but shorter than 24 characters, or is an example value from the docs, the server still starts with the door open, and it warns loudly at start and in every door status reply, saying exactly what to change without printing the value.",
+   "kind": "behaviour",
+   "today": "Any secret that is set and not empty opens the door (startup.rs:932-940, :398-420). operator_secret_ok (api/operator.rs:52-75) accepts any non-empty value, with no minimum length. The docs' example `<your-local-operator-secret>` (docs/deployment/OPERATOR_CHECKPOINT_CONTROL.md:25) and `<secret>` (docs/SECURITY-MODEL.md:493-499) would work as real secrets, and nothing tells the owner. The status reply (operator.rs:116-131) carries enabled, owner_user_id and loopback_only only.",
+   "change": "1. In api/operator.rs, add a pure function `pub(crate) fn operator_secret_weakness(secret: &str) -> Option<&'static str>`. It returns a short reason when the value is shorter than 24 characters (chars().count()); when it starts with '<' and ends with '>'; when it starts with 'REPLACE_ME' (ignoring case); or when it equals, ignoring ASCII case, an example value the docs show for this variable (`<your-local-operator-secret>`, `<secret>`; the builder greps docs/ for others). An empty value is not handled here: it keeps meaning no door. 2. In startup.rs, right after the door has opened (the Explicit/Defaulted arm, startup.rs:409-419), when the secret is weak, log at warn level once: \"WABI_OPERATOR_SECRET is weak (<reason>). Any program on this machine could guess it and use the emergency commands. Replace it with at least 24 random characters, for example the output of `openssl rand -hex 32`. Bare metal: edit .env and restart the server. Docker: edit .env, then run `docker compose up -d` (a plain restart does not re-read .env).\" Never put the value in the message. Do not refuse the start, and do not close the door. 3. In operator_status, when the secret is weak, add a field \"secretWarning\" with the same text. When it is strong, the reply is unchanged. OperatorStatus is a local struct in api/operator.rs, not a wabi-core protocol type and not a WabiDB record. 4. Do not change operator_door_plan or its unit test (startup.rs:955-975, which uses \"secret\").",
+   "files": [
+    "core/crates/wabi-server/src/api/operator.rs",
+    "core/crates/wabi-server/src/startup.rs",
+    "core/crates/wabi-server/tests/operator_door_contract.rs"
+   ],
+   "failing_test": "First, a subprocess test weak_operator_secret_starts_and_warns in tests/operator_door_contract.rs. It reuses the file's running-server helper, which spawns the real binary, and sets WABI_OPERATOR_SECRET to \"short-secret\", then in a second run to \"<your-local-operator-secret>\". Each run asserts: the server announces its listener and stays up; its log output contains \"WABI_OPERATOR_SECRET is weak\", \"openssl rand -hex 32\" and \"docker compose up -d\"; the output never contains the value itself; and GET /api/operator/status on the door with that secret answers 200 with a \"secretWarning\" field. A third run with a 38-character random value asserts no warning and no secretWarning field. Before the change, no warning appears and the reply has no such field, so the test fails. Second, a unit test in api/operator.rs, operator_secret_weakness_flags_short_and_example_values. It expects Some for \"secret\", a 23-character value, \"<your-local-operator-secret>\", \"<secret>\" and \"REPLACE_ME_operator_secret_value_00\". It expects None for a 24-character value, a 64-character hex value and a 32-character uuid, and for these literal values copied in from the integration tests, because a unit test cannot reach integration-test constants: \"isolated-operator-door-contract-secret\" (tests/operator_door_contract.rs:31) and the constants at tests/checkpoint_operator_contract.rs:30 and tests/recovery_peer_operator_contract.rs:42. Before the change it does not compile. Neither test can prove that owners pick random secrets (24 copies of 'a' passes), or that anyone reads the log.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "default_when_unset": "Unset or empty WABI_OPERATOR_SECRET means no operator door and no warning, as today.",
+   "who_may_change": "Whoever edits the server's settings (.env or the environment) on the machine: the owner or operator. No user or admin in the app can change it.",
+   "risks": [
+    "A weak secret stays guessable at full speed until the owner changes it. It already is today, through the unthrottled checkpoint routes.",
+    "The warning and the reply must never print the value; the tests assert this.",
+    "If the owner chooses 'refuse to start', step 2 becomes anyhow::bail! with the same text, placed before storage opens, and the subprocess test instead asserts a failed exit, no listener, the text in stderr, no value printed, and no data/wabidb created. In Docker the container then restarts in a loop until .env is fixed and `docker compose up -d` is run.",
+    "A script that compares the status JSON exactly would see a new field, but only on weak-secret installs. Searched: the tests read fields by name."
+   ],
+   "owner_hands": "After you update, if you use the emergency commands: run the documented status command once. If the reply has a 'secretWarning', replace the secret with the output of `openssl rand -hex 32` in .env, then run `docker compose up -d` (Docker) or restart the server (bare metal), and use the new value in your commands.",
+   "depends_on": [
+    "q44-bad-port-value-refuses-and-refusal-names-no-port"
+   ],
+   "conflicts_with": [
+    "q44-bad-port-value-refuses-and-refusal-names-no-port",
+    "r2-door-never-throttles-the-operator",
+    "r2-door-refusals-say-what-happened"
+   ],
+   "question": "44",
+   "group": "q44 operator door",
+   "source": "planning round wf_acefcaf6-49e (revise:r2-operator-door-limit; plan, second reader and revision in r8c3-repair-followup-plans.json) for the read-only review of build round 8c3's repairs (wf_32152087-7fa/rreview8c3:door-tests-docs #1, #2 and #3; rverify8c3:door-tests-docs)",
+   "orchestrator_note": "The owner's words for 44: \"A bit greek to me. But whatever makes genuine safe sense.\" The record for 44: \"The build must not leave the owner without a working recovery path, and the owner changes how they run those commands once.\" The owner's standing rule: a safety feature must never lock the owner out of their own server. The documented commands (status, reset-owner and revoke-all on 127.0.0.1 and the operator port, with the x-operator-secret header) must keep working unchanged. Removing the door's rate limit is the orchestrator's judgement call under answer 44, told to the owner in chat on 11 December: every caller of the door is 127.0.0.1, so a limit cannot tell the operator from a guesser, and the checkpoint routes were never limited. No permission check changes: operator_auth and the secret comparison stay exactly as they are, and no test is deleted. Question T2 (a short or example secret: warn, or refuse to start) is with the owner; build the WARN default, which cannot lock anyone out. Never print the secret's value in a log line, a reply or a test failure."
+  },
+  "r2-door-never-throttles-the-operator": {
+   "id": "r2-door-never-throttles-the-operator",
+   "title": "The operator door has no rate limit, so a request with the right secret is never turned away with 429, however many requests other local programs send.",
+   "kind": "behaviour",
+   "today": "build_operator_router puts the per-caller, per-route limiter on status, reset-owner and revoke-all (app_router.rs:1111-1116). It is charged before the secret is checked (rate_limit.rs:233-240; operator.rs:121, :141, :170). Every caller is 127.0.0.1, so any local program can keep those routes answering 429 to the operator. The checkpoint routes (:1120) check the same secret with no limit. The test operator_door_rate_limits_repeated_secret_attempts (tests/operator_door_contract.rs:459-485) pins the 429, including 'even the right secret waits' (:482-484).",
+   "change": "1. In app_router.rs build_operator_router, remove the rate-limit layer and its comment (:1111-1116). In its place, write a comment saying: every caller of the door is 127.0.0.1, so a throttle cannot tell the operator from a guesser; what protects the door is a long random secret, and a weak one is warned about. Leave the nest, the instance_operations layer (:1117), the position of the checkpoint merge and its comment (:1118-1120), and the body limits (:1121-1124) as they are. Leave the main listener's limiter (app_router.rs:1038, :1067-1071) unchanged. 2. Keep the test and rename it operator_door_never_turns_the_right_secret_away. Change its assertions. (a) Old: every status is 403 or 429 (:474-477). New: 30 wrong-secret requests to each of /api/operator/status, /api/operator/checkpoints/ and /api/operator/reset-owner (with a valid body) each get exactly 403. (b) Old: some request got 429 (:478-481). New: no request gets 429. (c) Old: the right secret then gets 429 (:482-484). New: right after the 90 wrong requests, the right secret gets 200 on status, and revoke-all with the right secret gets 200. Why they change: the old assertions pinned the denial the review confirmed (r8c3-door#2). Guessing cannot be bounded by any limit keyed on 127.0.0.1 (see options B and B2). 3. Rewrite the test's doc comment (:455-458) to say this.",
+   "files": [
+    "core/crates/wabi-server/src/app_router.rs",
+    "core/crates/wabi-server/tests/operator_door_contract.rs"
+   ],
+   "failing_test": "The changed test operator_door_never_turns_the_right_secret_away in tests/operator_door_contract.rs. Before the change, wrong-secret requests to status and reset-owner start answering 429 after about 20 each, and the right secret afterwards gets 429, so (b) and (c) fail. It cannot prove anything about a real multi-user machine, or how fast a flood can guess.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "A reader of the diff may call this a weakened check. No permission check changes: operator_auth and the secret comparison stay exactly as they are. The commit message must say so, and must say that the effective guessing rate was already unthrottled through the checkpoint routes.",
+    "For a weak secret, guessing through status, reset-owner and revoke-all becomes as fast as it already is through the checkpoint routes.",
+    "A local program can still flood the door to use up CPU; the server never refuses the operator for it."
+   ],
+   "owner_hands": "None beyond the earlier steps for 44 (restart, check the log line, run status on port 3091).",
+   "depends_on": [
+    "r2-door-weak-secret-warns-loudly"
+   ],
+   "conflicts_with": [
+    "r2-door-weak-secret-warns-loudly",
+    "r2-door-refusals-say-what-happened",
+    "r2-door-timeout-ignores-http-timeout-setting",
+    "q44-bad-port-value-refuses-and-refusal-names-no-port"
+   ],
+   "question": "44",
+   "group": "q44 operator door",
+   "source": "planning round wf_acefcaf6-49e (revise:r2-operator-door-limit; plan, second reader and revision in r8c3-repair-followup-plans.json) for the read-only review of build round 8c3's repairs (wf_32152087-7fa/rreview8c3:door-tests-docs #1, #2 and #3; rverify8c3:door-tests-docs)",
+   "orchestrator_note": "The owner's words for 44: \"A bit greek to me. But whatever makes genuine safe sense.\" The record for 44: \"The build must not leave the owner without a working recovery path, and the owner changes how they run those commands once.\" The owner's standing rule: a safety feature must never lock the owner out of their own server. The documented commands (status, reset-owner and revoke-all on 127.0.0.1 and the operator port, with the x-operator-secret header) must keep working unchanged. Removing the door's rate limit is the orchestrator's judgement call under answer 44, told to the owner in chat on 11 December: every caller of the door is 127.0.0.1, so a limit cannot tell the operator from a guesser, and the checkpoint routes were never limited. No permission check changes: operator_auth and the secret comparison stay exactly as they are, and no test is deleted. Question T2 (a short or example secret: warn, or refuse to start) is with the owner; build the WARN default, which cannot lock anyone out. Never print the secret's value in a log line, a reply or a test failure."
+  },
+  "r2-door-refusals-say-what-happened": {
+   "id": "r2-door-refusals-say-what-happened",
+   "title": "Every refusal on the operator door says in plain words what was wrong, and reset-owner checks the secret before it reads the request body.",
+   "kind": "behaviour",
+   "today": "A wrong or missing secret gets 403 \"Operator secret required (set WABI_OPERATOR_SECRET)\" (operator.rs:107-111), which misleads on the door, where a secret is always set. A forwarded request gets \"Operator endpoints are only available from loopback\" (:101-105). reset_owner takes Json<ResetOwnerInput> as an extractor (:139), so a bad body is refused before operator_auth runs (:141). tests/authz_default_deny_contract.rs:63 pins that order: an anonymous `{}` gets 422, and {\"userId\":1} gets 403. Any other path on the door gets 404 with an empty body, because build_operator_router has no fallback (app_router.rs:1106-1125).",
+   "change": "1. In operator_auth (api/operator.rs), keep 403 and change the texts. Wrong or missing secret: \"Wrong or missing operator secret. Send the value of WABI_OPERATOR_SECRET from this server's settings in the x-operator-secret header.\" Forwarded or not loopback: \"Operator commands must come straight from a program on this machine, not through a proxy, tunnel or forwarder.\" The checkpoint routes get the same texts, because they call operator_auth. 2. In reset_owner, take the body as Result<Json<ResetOwnerInput>, JsonRejection>. Run operator_auth first, then answer a body error with 400 \"reset-owner needs a JSON body such as {\\\"userId\\\": 2}\". 3. Give build_operator_router a fallback that answers 404 with {\"error\":\"This port serves only the operator commands under /api/operator.\"}. 4. In tests/authz_default_deny_contract.rs, remove the reset-owner entry (:63) from NON_ACCOUNT_OR_BODY_FIRST. The route now answers 403 to an anonymous `{}`, so the suite's default rule (401 or 403 required, :358) covers it. That is stricter than the pinned 422. 5. Leave the main listener's refusal text alone; q44-bad-port-value-refuses-and-refusal-names-no-port owns it.",
+   "files": [
+    "core/crates/wabi-server/src/api/operator.rs",
+    "core/crates/wabi-server/src/app_router.rs",
+    "core/crates/wabi-server/tests/operator_door_contract.rs",
+    "core/crates/wabi-server/tests/authz_default_deny_contract.rs"
+   ],
+   "failing_test": "A new test operator_door_refusals_say_what_happened in tests/operator_door_contract.rs. It asserts: a wrong secret on /api/operator/status and on /api/operator/checkpoints/ gets 403 with exactly the new wrong-secret text; a forwarded request gets the new forwarded text; reset-owner with a wrong secret and the body \"not json\" gets 403, not 400 or 422; reset-owner with the right secret and a bad body gets 400 with the new text; /api/channels on the door gets 404 with the fallback text. Before the change, the texts differ, the bad body is refused first, and the 404 body is empty. In authz_default_deny_contract.rs, once the entry is removed, the route must answer 401 or 403 to `{}`. Before the reset-owner change that would fail (422), which shows the stricter rule is real. The existing assertions in operator_door_serves_break_glass_and_checkpoints (:111-139) stay as they are. None of this proves the words read well to a person.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "A script that matches the old texts would stop matching. Searched: nothing in core/, frontend/, scripts/ or docs/ quotes the two old texts except the code itself.",
+    "The messages must say nothing about the secret's length or content.",
+    "docs/audits/authz-routes.json lists reset-owner with gate null and does not call it body-first, and scripts/tests/test_authz_routes.py has no operator entry, so neither needs a change."
+   ],
+   "owner_hands": "None.",
+   "depends_on": [
+    "r2-door-never-throttles-the-operator"
+   ],
+   "conflicts_with": [
+    "r2-door-weak-secret-warns-loudly",
+    "r2-door-never-throttles-the-operator",
+    "r2-door-timeout-ignores-http-timeout-setting"
+   ],
+   "question": "44",
+   "group": "q44 operator door",
+   "source": "planning round wf_acefcaf6-49e (revise:r2-operator-door-limit; plan, second reader and revision in r8c3-repair-followup-plans.json) for the read-only review of build round 8c3's repairs (wf_32152087-7fa/rreview8c3:door-tests-docs #1, #2 and #3; rverify8c3:door-tests-docs)",
+   "orchestrator_note": "The owner's words for 44: \"A bit greek to me. But whatever makes genuine safe sense.\" The record for 44: \"The build must not leave the owner without a working recovery path, and the owner changes how they run those commands once.\" The owner's standing rule: a safety feature must never lock the owner out of their own server. The documented commands (status, reset-owner and revoke-all on 127.0.0.1 and the operator port, with the x-operator-secret header) must keep working unchanged. Removing the door's rate limit is the orchestrator's judgement call under answer 44, told to the owner in chat on 11 December: every caller of the door is 127.0.0.1, so a limit cannot tell the operator from a guesser, and the checkpoint routes were never limited. No permission check changes: operator_auth and the secret comparison stay exactly as they are, and no test is deleted. Question T2 (a short or example secret: warn, or refuse to start) is with the owner; build the WARN default, which cannot lock anyone out. Never print the secret's value in a log line, a reply or a test failure."
+  },
+  "r2-door-timeout-ignores-http-timeout-setting": {
+   "id": "r2-door-timeout-ignores-http-timeout-setting",
+   "title": "The operator door gives status, reset-owner and revoke-all a fixed 30 seconds that no setting changes, so WABI_HTTP_TIMEOUT_SECS=0 cannot make them fail, and a timeout answers in plain words.",
+   "kind": "behaviour",
+   "today": "The door's nest uses api_timeout_layer() (app_router.rs:1109). That layer reads WABI_HTTP_TIMEOUT_SECS and accepts 0 (:1019-1026). tower-http polls its timer before the handler and answers 408 with an empty body (tower-http 0.6.8 src/timeout/service.rs:140-149). So with 0, a door command that takes longer than the timer's first tick answers 408 (review note r8c3-door#3; not run). The checkpoint routes have no general timeout and keep their own deadlines (checkpoint_jobs.rs:961-971).",
+   "change": "1. In app_router.rs, add `pub fn operator_door_timeout() -> Duration` returning a fixed 30 seconds (today's default). It must never read the environment. Add a from_fn middleware that wraps the inner call in tokio::time::timeout(operator_door_timeout(), ...). On expiry it answers 408 with {\"error\":\"The operator command did not finish within 30 seconds. Check the server log before trying again; part of it may already have been done.\"}. 2. Use it in place of api_timeout_layer() on the door's nest only (:1109). 3. Leave api_timeout_layer() and the main listener's /api timeout unchanged. Add no timeout to the checkpoint routes.",
+   "files": [
+    "core/crates/wabi-server/src/app_router.rs",
+    "core/crates/wabi-server/tests/operator_door_timeout_contract.rs"
+   ],
+   "failing_test": "A new integration test file, core/crates/wabi-server/tests/operator_door_timeout_contract.rs. It runs in its own process, so its environment cannot leak into other tests. In a Once, before any AppState is built, it sets WABI_HTTP_TIMEOUT_SECS=0 and WABI_OPERATOR_SECRET to a 38-character value. Stop condition, deterministic: a test asserts operator_door_timeout() == 30 seconds while WABI_HTTP_TIMEOUT_SECS=0 is set. Before the change it does not compile, because the function does not exist. A second test, under #[tokio::test(start_paused = true)], wraps a handler that sleeps 31 seconds in the door's middleware and asserts 408 with the new text, and that a handler sleeping 29 seconds gets 200. Extra assertions, not a stop condition: POST /api/operator/revoke-all and /api/operator/reset-owner on build_operator_router answer 200 and the owner changes. The builder runs these once before the change and reports whether they answered 408. If they did not, the builder records note #3 as reasoned, not reproduced end to end, and still builds, because the reading (0 accepted at :1019-1026; timer polled first) stands. None of this proves how long durable writes take on the owner's disk.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "default_when_unset": "30 seconds, the same as today's default.",
+   "who_may_change": "Nobody, by setting. The 30 seconds is fixed in code for the door. WABI_HTTP_TIMEOUT_SECS still sets the main listener's /api timeout.",
+   "risks": [
+    "An install that set WABI_HTTP_TIMEOUT_SECS below 30 now waits up to 30 seconds on the door; an install that set it above 30 is now cut off at 30 on the door.",
+    "A command cut off at 30 seconds may be half done: reset-owner revokes the old owner, saves the new one, then revokes everyone (operator.rs:146-160). That is already so today; the new message tells the operator to check the log."
+   ],
+   "owner_hands": "None.",
+   "depends_on": [
+    "r2-door-refusals-say-what-happened"
+   ],
+   "conflicts_with": [
+    "r2-door-never-throttles-the-operator",
+    "r2-door-refusals-say-what-happened"
+   ],
+   "question": "44",
+   "group": "q44 operator door",
+   "source": "planning round wf_acefcaf6-49e (revise:r2-operator-door-limit; plan, second reader and revision in r8c3-repair-followup-plans.json) for the read-only review of build round 8c3's repairs (wf_32152087-7fa/rreview8c3:door-tests-docs #1, #2 and #3; rverify8c3:door-tests-docs)",
+   "orchestrator_note": "The owner's words for 44: \"A bit greek to me. But whatever makes genuine safe sense.\" The record for 44: \"The build must not leave the owner without a working recovery path, and the owner changes how they run those commands once.\" The owner's standing rule: a safety feature must never lock the owner out of their own server. The documented commands (status, reset-owner and revoke-all on 127.0.0.1 and the operator port, with the x-operator-secret header) must keep working unchanged. Removing the door's rate limit is the orchestrator's judgement call under answer 44, told to the owner in chat on 11 December: every caller of the door is 127.0.0.1, so a limit cannot tell the operator from a guesser, and the checkpoint routes were never limited. No permission check changes: operator_auth and the secret comparison stay exactly as they are, and no test is deleted. Question T2 (a short or example secret: warn, or refuse to start) is with the owner; build the WARN default, which cannot lock anyone out. Never print the secret's value in a log line, a reply or a test failure."
+  },
+  "r2-docs-operator-door-secret-and-no-throttle": {
+   "id": "r2-docs-operator-door-secret-and-no-throttle",
+   "title": "The docs say the operator secret must be at least 24 random characters (and how to make one), that the server checks only length and warns, that the door has no rate limit and why, and that the door's timeout is a fixed 30 seconds; the documented commands are unchanged.",
+   "kind": "docs",
+   "today": "1. docs/SECURITY-MODEL.md:474-479 says the three routes \"keep the per-peer rate limit ... so a local process cannot guess the secret without limit there. Once the limit trips, the real operator also gets 429 until it refills. The checkpoint routes have no rate limit, as before.\" 2. :470-472 describes the secret check with no minimum. 3. :503-507 says \"always use a long random WABI_OPERATOR_SECRET\" with no length or command. 4. The runbook step (about :575-576) and the table row (about :606) give no minimum (line numbers from the first draft, not re-read). 5. docs/deployment/OPERATOR_CHECKPOINT_CONTROL.md:25 shows `WABI_OPERATOR_SECRET=<your-local-operator-secret>`, which will now trigger the warning. 6. Its :60-71 says nothing about throttling. 7. docs/deployment/INSTALL.md:148 describes WABI_HTTP_TIMEOUT_SECS as the API request timeout (not re-read). 8. .env.example never mentions WABI_OPERATOR_SECRET. 9. docs/deployment/CHECKPOINT_PEER_CANDIDATES.md:51-54 says only \"require the existing loopback/operator-secret checks\"; it has no limit sentence. 10. The module comment at api/operator.rs:1-10 names only loopback and the secret. The code comment at app_router.rs:1111-1112 is removed by r2-door-never-throttles-the-operator.",
+   "change": "1. SECURITY-MODEL.md:474-479: replace the paragraph. The door has no rate limit, because every caller is 127.0.0.1 and a limit would let any local program turn the operator away. What protects the door is a random secret of at least 24 characters, which cannot be guessed in any useful time. The server checks only length and known example values, not randomness: it warns at start and in the status reply, and it still starts. A word, a name or a patterned phrase can be guessed even when it is long. The door's commands get a fixed 30 seconds, whatever WABI_HTTP_TIMEOUT_SECS says. The checkpoint routes keep their own deadlines. 2. :470-472: add the minimum and the warning. 3. :503-507: add \"at least 24 random characters, for example `openssl rand -hex 32`\". Keep the sentence that anyone who can run programs on the machine and read its environment can use these commands. 4. Runbook step and table row: add the minimum. 5. Keep the block \"Commands, before and after this change\" (:489-500) word for word. 6. OPERATOR_CHECKPOINT_CONTROL.md:25: show how to make the value (`openssl rand -hex 32`), state the 24-random-character rule, and add the Docker step (edit .env, then `docker compose up -d`). Near :60-65, add one sentence: the door has no rate limit, and the secret's randomness is what protects it. 7. INSTALL.md WABI_HTTP_TIMEOUT_SECS row: add that the operator door ignores this setting and always allows 30 seconds. 8. .env.example: add a commented-out block, not set by default, saying what WABI_OPERATOR_SECRET opens and how to make one, so the default stays 'no door'. 9. api/operator.rs:1-10: add the strength rule and the warning to the module comment. 10. CHECKPOINT_PEER_CANDIDATES.md: no change; a guard keeps it from claiming a limit.",
+   "files": [
+    "docs/SECURITY-MODEL.md",
+    "docs/deployment/OPERATOR_CHECKPOINT_CONTROL.md",
+    "docs/deployment/INSTALL.md",
+    ".env.example",
+    "core/crates/wabi-server/src/api/operator.rs",
+    "scripts/tests/test_operator_door_docs.py"
+   ],
+   "failing_test": "scripts/tests/test_operator_door_docs.py reads the files' text. Assertions that fail before the change: SECURITY-MODEL.md no longer contains \"per-peer rate\" or \"429 until it refills\"; it contains \"24\", \"random\" and \"openssl rand -hex 32\" in the same paragraph, and a sentence saying that length is checked and randomness is not; OPERATOR_CHECKPOINT_CONTROL.md contains \"openssl rand -hex 32\", \"random\" and \"docker compose up -d\"; INSTALL.md's WABI_HTTP_TIMEOUT_SECS row mentions the operator door; .env.example has at least one comment line (starting with '#') naming WABI_OPERATOR_SECRET. Guards that already pass today and keep later edits honest: no non-comment line in .env.example sets WABI_OPERATOR_SECRET; CHECKPOINT_PEER_CANDIDATES.md contains no 'rate limit', 'throttle' or '429' claim about the door; SECURITY-MODEL.md still contains each command line of the 'Commands, before and after this change' block exactly. The test cannot prove the words are clear to a beginner, or that the commands work on a real machine.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "The docs must not suggest that ordinary Wabi needs a secret: without one there is no door, and that stays the default.",
+    "The docs must not promise that the length rule alone makes a secret safe (rule 13).",
+    "SECURITY-MODEL.md near :453-454 quotes the main listener's refusal, which q44-bad-port-value-refuses-and-refusal-names-no-port changes. Build that first, then edit the nearby lines.",
+    "If the owner chooses 'refuse to start', steps 1-2 say the server refuses to start instead of warning, and step 4 of the old list (the start refusals, :441-448) gains the weak-secret case."
+   ],
+   "owner_hands": "Read the new paragraph in SECURITY-MODEL.md §7 and say whether it is clear.",
+   "depends_on": [
+    "r2-door-weak-secret-warns-loudly",
+    "r2-door-never-throttles-the-operator",
+    "r2-door-refusals-say-what-happened",
+    "r2-door-timeout-ignores-http-timeout-setting"
+   ],
+   "conflicts_with": [
+    "q44-bad-port-value-refuses-and-refusal-names-no-port"
+   ],
+   "question": "44",
+   "group": "q44 operator door",
+   "source": "planning round wf_acefcaf6-49e (revise:r2-operator-door-limit; plan, second reader and revision in r8c3-repair-followup-plans.json) for the read-only review of build round 8c3's repairs (wf_32152087-7fa/rreview8c3:door-tests-docs #1, #2 and #3; rverify8c3:door-tests-docs)",
+   "orchestrator_note": "The owner's words for 44: \"A bit greek to me. But whatever makes genuine safe sense.\" The record for 44: \"The build must not leave the owner without a working recovery path, and the owner changes how they run those commands once.\" The owner's standing rule: a safety feature must never lock the owner out of their own server. The documented commands (status, reset-owner and revoke-all on 127.0.0.1 and the operator port, with the x-operator-secret header) must keep working unchanged. Removing the door's rate limit is the orchestrator's judgement call under answer 44, told to the owner in chat on 11 December: every caller of the door is 127.0.0.1, so a limit cannot tell the operator from a guesser, and the checkpoint routes were never limited. No permission check changes: operator_auth and the secret comparison stay exactly as they are, and no test is deleted. Question T2 (a short or example secret: warn, or refuse to start) is with the owner; build the WARN default, which cannot lock anyone out. Never print the secret's value in a log line, a reply or a test failure."
+  },
+  "r3-docs-restore-push-words": {
+   "id": "r3-docs-restore-push-words",
+   "title": "The restore texts and guides say that no device gets notifications until its person signs in again; that background push then usually comes back by itself where the device still allows notifications; and that otherwise the person turns Notifications off and on again in Settings › Notifications, or tells the server's owner if that does not help.",
+   "kind": "docs",
+   "today": "Desktop restore texts: frontend/src/lib/i18n/locales/en.json:5981 (host_page.confirm_restore, last sentence) and en.json:6004 (host_page.msg_snapshot_restored, third sentence) say notifications stop on, or are off on, every device until each person turns them on again. es.json and th.json say the same at :5981 and :6004.\nGuides: docs/deployment/SELF-HOST-GUIDE.md:151-152 and docs/deployment/DESKTOP_HOSTING.md:119-123 say each person turns notifications on again after signing in. docs/deployment/BACKUP_AND_RECOVERY.md:172 says nothing about push after a plain restore. docs/audits/2026-12-authorization-adjudication.md:2353 repeats 'until its owner signs in and turns notifications on again'.\nWhat really happens: everyone is signed out. autoSubscribePush (frontend/src/lib/pwa/pushClient.ts:329-348) re-registers background push by itself at sign-in (frontend/src/routes/+page.svelte:492-495) and at every load with a saved sign-in (:288-292), unless the browser blocks notifications or the person switched push off on that browser (:335).",
+   "change": "1. en.json host_page.confirm_restore: replace only its last sentence with: \"No device gets notifications until its person signs in again on it. Alerts while the app is closed (background push) then usually come back by themselves on a device that still allows notifications; if they do not, turn Notifications off and on again in Settings › Notifications.\"\n2. en.json host_page.msg_snapshot_restored: replace only its third sentence with: \"Notifications reach a device again once its person signs in on it; if alerts while the app is closed do not return, turn Notifications off and on again in Settings › Notifications.\"\n3. es.json, the same two keys: \"Ningún dispositivo recibe notificaciones hasta que la persona vuelva a iniciar sesión en él. Después, los avisos con la app cerrada (notificaciones push en segundo plano) suelen volver solos en un dispositivo que todavía permite notificaciones; si no vuelven, desactiva y vuelve a activar Notificaciones en Ajustes › Notificaciones.\" and \"Las notificaciones vuelven a un dispositivo cuando la persona inicia sesión de nuevo en él; si los avisos con la app cerrada no vuelven, desactiva y vuelve a activar Notificaciones en Ajustes › Notificaciones.\"\n4. th.json, the same two keys: \"ทุกอุปกรณ์จะไม่ได้รับการแจ้งเตือนจนกว่าผู้ใช้จะเข้าสู่ระบบบนอุปกรณ์นั้นอีกครั้ง จากนั้นการแจ้งเตือนขณะที่แอปปิดอยู่ (พุชเบื้องหลัง) มักจะกลับมาเองบนอุปกรณ์ที่ยังอนุญาตการแจ้งเตือน หากไม่กลับมา ให้ปิดแล้วเปิด การแจ้งเตือน อีกครั้งใน การตั้งค่า › การแจ้งเตือน\" and \"การแจ้งเตือนจะกลับมาบนอุปกรณ์เมื่อผู้ใช้เข้าสู่ระบบบนอุปกรณ์นั้นอีกครั้ง หากการแจ้งเตือนขณะที่แอปปิดอยู่ไม่กลับมา ให้ปิดแล้วเปิด การแจ้งเตือน อีกครั้งใน การตั้งค่า › การแจ้งเตือน\"\nTake the menu names from settings.title and settings.tabs.notifications in each file. Change nothing else in these keys.\n5. SELF-HOST-GUIDE.md:151-152 and DESKTOP_HOSTING.md:119-123: replace only the notification sentences with: \"No device gets notifications until its person signs in again on it. The restore also empties the server's list of web-push devices in `web_push.json`, keeping its server (VAPID) keys and each member's notification settings. Alerts while the app is closed (background web push) usually come back by themselves when the person signs in again on a browser or installed app that still allows notifications and where they had not switched them off. Otherwise they turn Notifications off and on again in Settings › Notifications; if that does not help either, they tell the server's owner. Notifications inside the open app and the desktop app's own notifications return with the new sign-in.\" In DESKTOP_HOSTING, keep the existing technical clause about web_push.json.\n6. BACKUP_AND_RECOVERY.md:172: right after the sentence that ends \"and `wabi-sync` users run `wabi-sync login` again.\", insert: \"Push devices registered before the restore are cut off by that sign-out (they stay in `web_push.json` until the server next tries to notify them, then are dropped). Background push usually returns by itself when a person signs in again on a device that still allows notifications; otherwise they turn Notifications off and on again in Settings › Notifications.\"\n7. adjudication.md:2353: replace 'until its owner signs in and turns notifications on again' with 'until its person signs in again; the app then re-registers it by itself where the browser still allows notifications'.\n8. Add scripts/tests/test_restore_push_wording.py.",
+   "files": [
+    "frontend/src/lib/i18n/locales/en.json",
+    "frontend/src/lib/i18n/locales/es.json",
+    "frontend/src/lib/i18n/locales/th.json",
+    "docs/deployment/SELF-HOST-GUIDE.md",
+    "docs/deployment/DESKTOP_HOSTING.md",
+    "docs/deployment/BACKUP_AND_RECOVERY.md",
+    "docs/audits/2026-12-authorization-adjudication.md",
+    "scripts/tests/test_restore_push_wording.py"
+   ],
+   "failing_test": "scripts/tests/test_restore_push_wording.py (Python unittest; it reads text only):\n(a) host_page.confirm_restore and host_page.msg_snapshot_restored, in en, es and th, contain none of the old phrases: 'Notifications stop on every device', 'Notifications are off on every device', 'turns them on again', 'se detienen en todos los dispositivos', 'quedan desactivadas en todos los dispositivos', 'การแจ้งเตือนจะหยุดในทุกอุปกรณ์', 'การแจ้งเตือนจะปิดอยู่ในทุกอุปกรณ์'.\n(b) Each of those keys contains the path settings.title + ' › ' + settings.tabs.notifications from its own file.\n(c) The th keys do not contain 'เจ้าของจะเข้าสู่ระบบ'.\n(d) SELF-HOST-GUIDE.md and DESKTOP_HOSTING.md contain neither 'turns them on again' nor 'turns notifications on again'. Each of them, and BACKUP_AND_RECOVERY.md, contains 'Settings › Notifications' and 'usually'.\n(e) In BACKUP_AND_RECOVERY.md the new push sentence comes right after 'run `wabi-sync login` again.'\nIt fails today on (a), (b), (d) and (e).\nIt cannot prove that the sentences are true on a real phone, that the Spanish and Thai read naturally (they were written by the agent, not a native speaker), or how the dialog looks.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "Edit only the notification sentences. r8c3-docs-restore-step-builds-and-fits-podman rewrites nearby text in the same guides.",
+    "The BACKUP_AND_RECOVERY sentence states what q42-restore-push-cut-off-pinned-and-desktop-key-error-kept pins. If that pin finds otherwise, this sentence must follow the pin.",
+    "If the VAPID keys a browser subscribed with no longer match the server's (not checked), push does not return even after off and on. The text says 'usually' and points the person to the owner; it does not promise a cure."
+   ],
+   "depends_on": [
+    "r8c3-docs-restore-step-builds-and-fits-podman",
+    "q42-restore-push-cut-off-pinned-and-desktop-key-error-kept"
+   ],
+   "conflicts_with": [
+    "r8c3-docs-restore-step-builds-and-fits-podman (same guides; build it first, in 8c)",
+    "q42-restore-push-cut-off-pinned-and-desktop-key-error-kept (build it first, in 8d; this task follows it in 8d)",
+    "f8-web-signout-tells-server (adds keys to the same three locale files in 8f; different keys, merge carefully)"
+   ],
+   "owner_hands": "On a real phone with the installed app: restore a desktop snapshot, sign in again on the phone, and check that a direct message arrives while the app is closed without touching Settings. On a browser where Notifications had been switched off before the restore, check that turning them off and on again brings push back.",
+   "group": "q42 restore signs everyone out",
+   "who_may_change": "Not a setting.",
+   "default_when_unset": "Not a setting.",
+   "question": "42",
+   "source": "planning round wf_acefcaf6-49e (revise:r3-notification-switch-after-server-side-removal; plan, second reader and revision in r8c3-repair-followup-plans.json) for the read-only review of build round 8c3's repairs (wf_32152087-7fa/rreview8c3:desktop-key #4), which the orchestrator checked in the code",
+   "orchestrator_note": "The owner's words for 12: \"this sounds obvious? If you're banned you are walled out. It makes no sense to keep getting notifications to something you are pushed out of.\" For 42: \"I think so to just be clean right? If you have to use a backup then it's the safe option right?\" Nothing here may end a cut-off without a new sign-in, post a subscription by itself, drop a browser subscription another account on a shared browser holds, or tell one account whether an endpoint is registered to another (AGENTS.md rule 10). Question T3 (on a shared browser, turning push on moves that browser's alerts to the signed-in account, as signing in already does) is with the owner; the recommended answer is today's sign-in behaviour and is the default built. The orchestrator checked on 11 December that turning the master Notifications switch off and on posts the subscription again today (NotificationsSettingsTab.svelte toggleDesktopNotifications calls subscribeWebPush after the permission check, even when the turn-off was refused by the server), so the guides' sentence is true before the screen task is built."
+  },
+  "r3-push-device-status-route": {
+   "id": "r3-push-device-status-route",
+   "title": "A signed-in account can ask whether one push endpoint is listed for its own account and not cut off, and whether its account may use push at all. An unknown endpoint and one listed to someone else get the same 'no', asking changes nothing, and a push service's own refusal is not covered.",
+   "kind": "behaviour",
+   "today": "No route tells a device whether its own endpoint is listed. api/push.rs:51-61 lists the routes. DELETE /api/push/subscribe (push.rs:182-196) answers 403 both for an endpoint that is not listed and for one listed for another account. Subscribe refuses guests and bots (push.rs:112-114). deliverable_subscriptions (push.rs:549-591) decides who gets push: ban enforcement must be available and the account not banned (:553-560), the account must be active (:561-567), and the record must not be cut off (state.rs:377 push_session_cut_off). It then deletes the cut-off records (:583-588).",
+   "change": "1. In push.rs, split deliverable_subscriptions into a read-only part: `async fn judge_subscriptions(state, user_id) -> Option<(Vec<PushSubscriptionRecord>, Vec<PushSubscriptionRecord>)>`.\n- It returns None wherever today's function returns an empty list early.\n- Otherwise it returns (keep, cut), exactly as today's partition does.\n- deliverable_subscriptions calls it, deletes `cut` exactly as now, and returns `keep`. Its behaviour does not change.\n2. Add the route `.route(\"/device-status\", axum::routing::post(device_status))`.\n- The handler takes `auth: AuthUser` before `Json(body)`, like unsubscribe at push.rs:182-185, so an anonymous call gets 401.\n- The body is `{ endpoint: String }`. The answer is `{ \"registered\": bool, \"eligible\": bool }` in camelCase.\n- Trim the endpoint. If it is empty or longer than MAX_ENDPOINT_LEN, answer 400, as subscribe does.\n- Bots and guests get 200 {registered:false, eligible:false}.\n- Otherwise eligible is true, and registered is true when judge_subscriptions returned Some and `keep` holds a record with this endpoint.\n- The handler never deletes or writes anything.\n- Comment on the handler: it answers only about the caller's own account. An endpoint listed for another account gets the same answer as one that is not listed. It cannot see a push service's own refusal (a VAPID mismatch, or an expired endpoint before its Gone answer at push.rs:646-650).\n3. Update the module doc comment (push.rs:4-12) with the route.\n4. Run scripts/security/generate_authz_matrix.py. It rewrites docs/audits/authz-routes.json and docs/audits/2026-11-authorization-matrix.md (generate_authz_matrix.py:22-23, :537-539). scripts/tests/test_authz_routes.py must then pass.\n5. No change to subscribe, unsubscribe or web_push.json.",
+   "files": [
+    "core/crates/wabi-server/src/api/push.rs",
+    "core/crates/wabi-server/tests/push_revocation_contract.rs",
+    "docs/audits/authz-routes.json",
+    "docs/audits/2026-11-authorization-matrix.md"
+   ],
+   "failing_test": "In core/crates/wabi-server/tests/push_revocation_contract.rs, using the file's fixture, sign_in, subscribe, request, deliverable and stored helpers, add `device_status_answers_only_for_the_callers_own_deliverable_device`:\n(a) Account A signs in with sign_in and subscribes device 'a-dev', whose endpoint is https://push.invalid/http/a-dev. A asks about it and gets 200 {registered:true, eligible:true}.\n(b) Account B asks about A's endpoint and about an unknown endpoint. Both answers are 200 with byte-identical bodies {registered:false, eligible:true}.\n(c) f.state.revoke_user(f.a) cuts A off, as revoked_user_devices_get_no_push does at :228, without calling deliverable. A signs in again with sign_in and asks about the endpoint with the new token. The answer is {registered:false, eligible:true}. stored(&f.state, f.a) still holds the record, so asking did not delete it.\n(d) A subscribes 'a-dev' again with the new token. The answer is now {registered:true}.\n(e) An anonymous POST with an empty body gets 401. An empty endpoint gets 400.\n(f) A guest token (built the way the file or a neighbouring contract builds guest tokens; the builder finds the pattern) gets 200 {registered:false, eligible:false}.\nThe existing tests at :219-475 must pass unchanged; they pin that deliverable_subscriptions still deletes cut records.\nThe test fails before the change because the route does not exist (404 or 405).\nIt cannot prove anything about a browser, a phone or a real push service.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "Someone holding a stolen access token learns only whether an endpoint is listed for that same account, and whether that account is a guest or bot. listed-for-another and not-listed answer the same, and the lookup costs the same either way.",
+    "Splitting deliverable_subscriptions must not change its behaviour. The existing contract tests guard it.",
+    "The new POST falls under the general API rate limiter only (not checked)."
+   ],
+   "depends_on": [
+    "q42-restore-push-cut-off-pinned-and-desktop-key-error-kept"
+   ],
+   "conflicts_with": [
+    "q42-restore-push-cut-off-pinned-and-desktop-key-error-kept (touches push.rs; build it first, then this task, both in round 8d)"
+   ],
+   "owner_hands": "None by itself. The route has no visible effect until r3-ui-push-switch-asks-server uses it.",
+   "group": "q12 push follows sign-in",
+   "who_may_change": "Not a setting.",
+   "default_when_unset": "Not a setting.",
+   "question": "12",
+   "source": "planning round wf_acefcaf6-49e (revise:r3-notification-switch-after-server-side-removal; plan, second reader and revision in r8c3-repair-followup-plans.json) for the read-only review of build round 8c3's repairs (wf_32152087-7fa/rreview8c3:desktop-key #4), which the orchestrator checked in the code",
+   "orchestrator_note": "The owner's words for 12: \"this sounds obvious? If you're banned you are walled out. It makes no sense to keep getting notifications to something you are pushed out of.\" For 42: \"I think so to just be clean right? If you have to use a backup then it's the safe option right?\" Nothing here may end a cut-off without a new sign-in, post a subscription by itself, drop a browser subscription another account on a shared browser holds, or tell one account whether an endpoint is registered to another (AGENTS.md rule 10). Question T3 (on a shared browser, turning push on moves that browser's alerts to the signed-in account, as signing in already does) is with the owner; the recommended answer is today's sign-in behaviour and is the default built."
+  },
+  "r3-ui-push-switch-asks-server": {
+   "id": "r3-ui-push-switch-asks-server",
+   "title": "Settings › Notifications shows background push as on only when the browser holds a subscription and the server says this account's device is listed and not cut off. When it is not, a cause-free note says so (never for guests). Push is posted to the server again only when the person turns it on.",
+   "kind": "ui",
+   "today": "getPushSubscriptionState (frontend/src/lib/pwa/pushClient.ts:220-237) reports only whether the browser holds a subscription (:233).\nrefreshPushState (frontend/src/lib/components/settings/NotificationsSettingsTab.svelte:129-137) uses that as pushSubscribed. pushSubscribed drives:\n- the 'While {brand} is closed' switch (:613) and its test button (:612);\n- the direct message and call rows (:618) and the channel list (:640);\n- whether the master switch's turn-off calls unsubscribeWebPush (:459);\n- the branch togglePushSubscription takes (:503).\nWhen the server no longer lists the device, the switch still reads on. Turning it off gets 403. The local subscription is kept by design (pushClient.ts:176-177, :187-190), the opt-out flag is set (:504), and the switch stays on while nothing arrives.",
+   "change": "1. New pure helper frontend/src/lib/pwa/pushSwitch.ts:\n- `readPushDeviceAnswer(status: number, body: unknown): { server: 'registered' | 'not-registered' | 'unknown'; eligible: boolean | null }`. A 200 whose body has boolean registered and eligible maps to 'registered' or 'not-registered' with that eligible. Anything else (404/405 from an older server, 401, 5xx, a malformed body) gives { server: 'unknown', eligible: null }.\n- `backgroundPushView({ browserSubscribed, server, eligible }): { on: boolean; serverDropped: boolean }`. on = browserSubscribed && server !== 'not-registered', so 'unknown' keeps today's behaviour. serverDropped = browserSubscribed && server === 'not-registered' && eligible === true.\n2. pushClient.ts, new fetchPushDeviceState(endpoint):\n- Capture the token and getApiBase() first. With no token, return unknown.\n- POST `${base}/api/push/device-status` with the Bearer token and the JSON body {endpoint}. The endpoint never goes in the URL.\n- On a 401, call tryRefresh(apiBase) once and retry with the renewed token, as subscribeWebPush does at :148-153.\n- Return unknown if the base, or the account behind the token, changed meanwhile (same rule as :157), or if the fetch throws.\n- Map the answer with readPushDeviceAnswer.\n3. getPushSubscriptionState also returns `server` and `eligible`: the result of fetchPushDeviceState(sub.endpoint) when a subscription exists, else unknown/null. It never POSTs to /subscribe. unsubscribeWebPush, subscribeWebPush and autoSubscribePush do not change.\n4. NotificationsSettingsTab.svelte. Follow the component's existing let/$: pattern; it does not use runes, so do not convert it.\n- refreshPushState sets pushSubscribed = view.on and a new pushServerDropped = view.serverDropped.\n- When !isTauriRuntime() && pushServerDropped, show one note under the alerts rows, with the same markup as notif-note. It uses notif.server_dropped_installed when isPwaStandalone and notif.server_dropped_tab otherwise.\n- No new control. Once pushSubscribed is true to the server, the existing switches already do the right thing.\n5. Locale keys, no causes claimed:\n- en notif.server_dropped_installed: \"The server is not sending alerts to this device while {brand} is closed. Switch it on to get them.\"\n- en notif.server_dropped_tab: \"The server is not sending alerts to this browser while {brand} is closed. Turn Notifications off and on again to get them.\"\n- es: \"El servidor no está enviando avisos a este dispositivo mientras {brand} está cerrado. Actívalo para recibirlos.\" and \"El servidor no está enviando avisos a este navegador mientras {brand} está cerrado. Desactiva y vuelve a activar Notificaciones para recibirlos.\"\n- th: \"เซิร์ฟเวอร์ไม่ได้ส่งการแจ้งเตือนมายังอุปกรณ์นี้ขณะที่ {brand} ปิดอยู่ เปิดสวิตช์นี้เพื่อรับการแจ้งเตือน\" and \"เซิร์ฟเวอร์ไม่ได้ส่งการแจ้งเตือนมายังเบราว์เซอร์นี้ขณะที่ {brand} ปิดอยู่ ปิดแล้วเปิด การแจ้งเตือน อีกครั้งเพื่อรับการแจ้งเตือน\"",
+   "files": [
+    "frontend/src/lib/pwa/pushSwitch.ts",
+    "frontend/src/lib/pwa/pushSwitch.test.ts",
+    "frontend/src/lib/pwa/pushClient.ts",
+    "frontend/src/lib/pwa/pushSubscription.test.ts",
+    "frontend/src/lib/components/settings/NotificationsSettingsTab.svelte",
+    "frontend/src/lib/i18n/locales/en.json",
+    "frontend/src/lib/i18n/locales/es.json",
+    "frontend/src/lib/i18n/locales/th.json"
+   ],
+   "failing_test": "New frontend/src/lib/pwa/pushSwitch.test.ts (bun test):\n- readPushDeviceAnswer maps (200,{registered:true,eligible:true}) to registered, (200,{registered:false,eligible:true}) to not-registered, and (200,{registered:false,eligible:false}) to not-registered with eligible false. (404,null), (405,null), (401,{}), (500,{}) and (200,{}) all give unknown.\n- backgroundPushView gives {on:false, serverDropped:true} for a held subscription, not-registered and eligible true. It gives serverDropped:false when eligible is false (a guest). It gives on:true for registered and for unknown, and {on:false, serverDropped:false} when the browser holds no subscription.\nIn pushSubscription.test.ts, with its mocks:\n- getPushSubscriptionState, with a held subscription and a fetch answering 200 {registered:false,eligible:true}, returns not-registered. It makes exactly one POST to https://synthetic.invalid/api/push/device-status, whose body carries the endpoint and whose URL does not, and no request to /api/push/subscribe.\n- A first answer of 401, then a tryRefresh mock that renews the token, then 200: exactly one retry, using the renewed token.\n- A change of server during the fetch gives unknown.\n- unsubscribeWebPush still keeps the local subscription when DELETE answers 403. This pins the rule-10 safeguard.\nThese fail before the change: pushSwitch.ts does not exist, and getPushSubscriptionState has no server field.\nThey cannot prove the note's look or placement, a real browser's PushManager, or delivery on a phone (AGENTS rule 7).",
+   "stored_data_change": false,
+   "needs_ui": true,
+   "sandbox_provable": false,
+   "size": "medium",
+   "risks": [
+    "An older saved server without the route answers 404/405. That maps to unknown and to today's behaviour, so no switch goes falsely off.",
+    "One extra request each time Settings › Notifications opens or refreshes.",
+    "Shared browser: when the person turns the switch on, the existing POST moves the endpoint to the signed-in account (push_store.rs:183-186), just as autoSubscribePush does at every sign-in today. Push for the other account on that browser then stops. See choices. The helper itself never posts.",
+    "While ban enforcement is unavailable the server sends nothing, so the switch reads off. That is true, and it is the agent's choice."
+   ],
+   "depends_on": [
+    "r3-push-device-status-route"
+   ],
+   "conflicts_with": [
+    "f8-web-signout-tells-server (same three locale files in round 8f; it edits handleLogout in +page.svelte, not pushClient.ts; either order, merge the locale keys)"
+   ],
+   "owner_hands": "On a phone with the installed app and in a desktop browser tab, both on a test server:\n(1) Sign in, turn background push on, and check that a test push arrives.\n(2) Remove this device from the server without signing it out. In the browser's developer console on that page, run a DELETE to /api/push/subscribe with only {deviceId} in the body and this sign-in's token (the builder writes the exact one-line snippet into the build notes; where the token is stored was not checked). Reopen Settings › Notifications without reloading: the switch reads off and the note shows.\n(3) Turn the switch on: a test push arrives.\n(4) Repeat (2), then turn the master Notifications switch off and on: push arrives again.\n(5) On one browser profile, account A turns push on and leaves without signing out; account B signs in on the same browser. B's Settings must not turn A's push off by itself. Push moves to B only through B's sign-in or B turning push on.\n(6) As a guest on a browser that holds a subscription, no note shows.",
+   "group": "q12 push follows sign-in",
+   "who_may_change": "Each person, for their own device, as today.",
+   "default_when_unset": "Not a setting. With no answer from the server, the switch behaves as today.",
+   "question": "12",
+   "source": "planning round wf_acefcaf6-49e (revise:r3-notification-switch-after-server-side-removal; plan, second reader and revision in r8c3-repair-followup-plans.json) for the read-only review of build round 8c3's repairs (wf_32152087-7fa/rreview8c3:desktop-key #4), which the orchestrator checked in the code",
+   "orchestrator_note": "The owner's words for 12: \"this sounds obvious? If you're banned you are walled out. It makes no sense to keep getting notifications to something you are pushed out of.\" For 42: \"I think so to just be clean right? If you have to use a backup then it's the safe option right?\" Nothing here may end a cut-off without a new sign-in, post a subscription by itself, drop a browser subscription another account on a shared browser holds, or tell one account whether an endpoint is registered to another (AGENTS.md rule 10). Question T3 (on a shared browser, turning push on moves that browser's alerts to the signed-in account, as signing in already does) is with the owner; the recommended answer is today's sign-in behaviour and is the default built."
   }
  },
  "covered_elsewhere": [
