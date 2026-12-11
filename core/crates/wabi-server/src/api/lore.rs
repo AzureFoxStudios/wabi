@@ -599,6 +599,15 @@ async fn create_repo(
                         "Only a higher rank can take over a repo created by a member of your rank or above".into(),
                     ));
                 }
+            } else if lore.kept_tree_exists(channel_id)
+                && !can_lore(&state, auth.user_id, crate::lore_roles::CAP_ADMIN).await
+            {
+                // A detached repo's files are still on disk and create_repo
+                // would adopt them with their history (owner's answer 35).
+                // Nothing records the old creator, so there is no rank check.
+                return Err(AppError::Forbidden(
+                    "Re-linking a detached Lore repo requires the lore.admin capability".into(),
+                ));
             }
             let repo = lore
                 .create_repo(channel_id, auth.user_id, repo_name)
@@ -661,6 +670,15 @@ async fn link_repo(
                         "Only a higher rank can take over a repo created by a member of your rank or above".into(),
                     ));
                 }
+            } else if lore.kept_tree_exists(channel_id)
+                && !can_lore(&state, auth.user_id, crate::lore_roles::CAP_ADMIN).await
+            {
+                // Linking onto a detached repo's kept files clones over them
+                // and takes them over (owner's answer 35). Answered before
+                // any clone and before another channel's membership is read.
+                return Err(AppError::Forbidden(
+                    "Re-linking a detached Lore repo requires the lore.admin capability".into(),
+                ));
             }
             // Embedded mode runs offline with no server to clone an existing repo from.
             if matches!(lore.mode(), wabi_lore::LoreMode::Embedded) {
@@ -797,7 +815,10 @@ async fn delete_repo(
             if query.mode.as_deref() == Some("detach") {
                 // Drop the channel binding only. The orphaned tree remains on disk;
                 // create_repo adopts an existing working tree, so re-linking the
-                // same channel picks it back up with history intact.
+                // same channel picks it back up with history intact. Bringing
+                // the channel back through POST /repos, /link or /external
+                // picks the kept tree up and needs lore.admin; the creator is
+                // not recorded once a repo is detached.
                 state.wdb.lore_delete_repo(channel_id, auth.user_id).await?;
                 lore.detach_repo(channel_id).await;
                 info!(channel_id, "Lore repo detached via API (working tree kept)");
@@ -1425,6 +1446,17 @@ async fn register_external_mirror(
         ));
     }
     let lore = lore_service(&state).await?;
+    // A mirror over a detached repo's kept files rewrites their state file
+    // and a later delete removes them (owner's answer 35). A live
+    // registration is refused by the service, as before.
+    if lore.get_repo(channel_id).await.is_none()
+        && lore.kept_tree_exists(channel_id)
+        && !can_lore(&state, auth.user_id, crate::lore_roles::CAP_ADMIN).await
+    {
+        return Err(AppError::Forbidden(
+            "Re-linking a detached Lore repo requires the lore.admin capability".into(),
+        ));
+    }
     let repo = lore
         .register_external_mirror(
             channel_id,

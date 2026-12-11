@@ -851,6 +851,13 @@ impl LoreService {
         self.get_repo(channel_id).await.map(|r| r.working_tree)
     }
 
+    /// True when create_repo for this channel would adopt files left on disk
+    /// (a detached repo or a lost registration).
+    pub fn kept_tree_exists(&self, channel_id: i64) -> bool {
+        let working_tree = self.config.lore_data_dir.join(channel_id.to_string());
+        working_tree.join(".lore").exists() || working_tree.join(".wabi-repo.json").exists()
+    }
+
         /// Get or create the ignore filter for a channel's repo.
     fn get_ignore_filter(
         &self,
@@ -3948,6 +3955,26 @@ mod tests {
         assert_ne!(ino("rev1", "changes.txt"), ino("rev2", "changes.txt"));
         assert_eq!(std::fs::read(root.join("rev1/changes.txt")).unwrap(), b"old");
         assert_eq!(std::fs::read(root.join("rev2/changes.txt")).unwrap(), b"new");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn kept_tree_exists_after_detach_but_not_for_a_fresh_channel() {
+        let data = tempfile::tempdir().unwrap();
+        let cli = data.path().join("lore-fixture");
+        install_fixture_cli(&cli, "#!/bin/sh\nexit 0\n");
+        let service = LoreService::new(LoreConfig {
+            mode: LoreMode::Embedded,
+            lore_data_dir: data.path().join("repos"),
+            lore_binary_path: cli,
+            ..LoreConfig::default()
+        });
+        assert!(!service.kept_tree_exists(42));
+        service.create_repo(42, 1, "mine").await.unwrap();
+        service.detach_repo(42).await;
+        assert!(service.get_repo(42).await.is_none());
+        assert!(service.kept_tree_exists(42), "a detached repo's files are kept");
+        assert!(!service.kept_tree_exists(43), "an unused channel has no kept files");
     }
 
     #[cfg(unix)]

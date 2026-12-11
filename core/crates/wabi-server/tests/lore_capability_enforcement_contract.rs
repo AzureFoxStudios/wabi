@@ -693,6 +693,115 @@ async fn linking_a_detached_repo_of_another_channel_is_refused() {
     assert!(lore.get_repo(chat_id).await.is_none());
 }
 
+fn refusal_names_lore_admin(body: &Value) -> bool {
+    body.to_string().contains("lore.admin")
+}
+
+/// Owner's answer 35: bringing back a detached project whose files were kept
+/// needs lore.admin, whether by re-creating it, linking a name onto it or
+/// registering a mirror over it. A project on a fresh channel still needs
+/// only commit rights.
+#[tokio::test]
+async fn recreating_a_detached_repo_needs_lore_admin() {
+    let f = fixture().await;
+    let owner = f.state.owner_user_id.read().await.unwrap() as u64;
+    let service = || async { f.state.lore_service.read().await.as_ref().unwrap().clone() };
+
+    // Part 1: the Embedded fixture, POST /repos and POST /repos/{id}/external.
+    let del = format!("/addons/lore/repos/{}?mode=detach", f.repo);
+    let (status, body) = call(&f, "owner", Method::DELETE, &del, None).await;
+    assert_eq!(status, StatusCode::OK, "owner must detach: {body}");
+    let state_file = f.commit_log.parent().unwrap().join("lore").join(f.repo.to_string()).join(".wabi-repo.json");
+    let kept = std::fs::read(&state_file).expect("detach keeps .wabi-repo.json");
+
+    let assert_untouched = |who: &str, what: &str| {
+        let f = &f;
+        let kept = kept.clone();
+        let state_file = state_file.clone();
+        let label = format!("{who} {what}");
+        async move {
+            assert!(service().await.get_repo(f.repo).await.is_none(), "{label}: repo came back");
+            assert!(
+                f.state.wdb.lore_get_repo(f.repo).await.unwrap().is_none(),
+                "{label}: a binding was recorded"
+            );
+            assert_eq!(std::fs::read(&state_file).unwrap(), kept, "{label}: kept files changed");
+        }
+    };
+
+    let create = json!({ "channelId": f.repo, "repoName": "repo" });
+    for who in ["committer", "almost-admin"] {
+        let (status, body) =
+            call(&f, who, Method::POST, "/addons/lore/repos", Some(create.clone())).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{who} re-created a detached repo: {body}");
+        assert!(refusal_names_lore_admin(&body), "{who}: {body}");
+        assert_untouched(who, "POST /repos").await;
+    }
+
+    let mirror = json!({ "name": "m", "upstream_url": "https://example.invalid/x.git" });
+    let uri = format!("/addons/lore/repos/{}/external", f.repo);
+    let (status, body) = call(&f, "committer", Method::POST, &uri, Some(mirror.clone())).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "committer mirrored over a detached repo: {body}");
+    assert!(refusal_names_lore_admin(&body), "{body}");
+    assert_untouched("committer", "POST /external").await;
+
+    // Allowed: the owner brings it back, adopting the kept tree.
+    let (status, body) = call(&f, "owner", Method::POST, "/addons/lore/repos", Some(create)).await;
+    assert_eq!(status, StatusCode::OK, "the owner may bring it back: {body}");
+    let back = service().await.get_repo(f.repo).await.expect("adopted");
+    assert!(matches!(back.class, wabi_lore::RepoClass::Native), "{:?}", back.class);
+
+    // Allowed: a fresh Lore channel still needs only commit rights.
+    let committer = f.state.wdb.get_user_by_username("committer").await.unwrap().unwrap().user_id;
+    let fresh = f.state.wdb.create_channel("fresh", ChannelKind::Lore, owner, false).await.unwrap();
+    let fresh2 = f.state.wdb.create_channel("fresh2", ChannelKind::Lore, owner, false).await.unwrap();
+    for ch in [&fresh, &fresh2] {
+        f.state.wdb.add_channel_member(ch, owner, MemberRole::Member).await.unwrap();
+        f.state.wdb.add_channel_member(ch, committer, MemberRole::Member).await.unwrap();
+    }
+    let (status, body) = call(
+        &f,
+        "committer",
+        Method::POST,
+        "/addons/lore/repos",
+        Some(json!({ "channelId": numeric(&fresh), "repoName": "fresh" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "a committer may create on a fresh channel: {body}");
+    let uri = format!("/addons/lore/repos/{}/external", numeric(&fresh2));
+    let (status, body) = call(&f, "committer", Method::POST, &uri, Some(mirror)).await;
+    assert!(
+        status != StatusCode::FORBIDDEN && status != StatusCode::UNPROCESSABLE_ENTITY,
+        "a mirror on a fresh channel is not a lore.admin matter: {status} {body}"
+    );
+    assert!(!refusal_names_lore_admin(&body), "{body}");
+
+    // Part 2: a Sidecar service, POST /repos/{id}/link onto a detached channel.
+    let sidecar = sidecar_lore(&f);
+    let chat_id = chat_id(&f).await;
+    sidecar.create_repo(f.repo, owner as i64, "repo").await.unwrap();
+    sidecar.create_repo(chat_id, owner as i64, "chat").await.unwrap();
+    f.state.set_lore_service(sidecar.clone()).await;
+    let del = format!("/addons/lore/repos/{chat_id}?mode=detach");
+    let (status, body) = call(&f, "owner", Method::DELETE, &del, None).await;
+    assert_eq!(status, StatusCode::OK, "owner must detach chat: {body}");
+    let _ = std::fs::remove_file(&f.commit_log);
+
+    let uri = format!("/addons/lore/repos/{chat_id}/link");
+    let link = json!({ "repoName": "repo" });
+    let (status, body) = call(&f, "committer", Method::POST, &uri, Some(link.clone())).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "committer linked onto kept files: {body}");
+    assert!(refusal_names_lore_admin(&body), "{body}");
+    assert!(
+        !std::fs::read_to_string(&f.commit_log).unwrap_or_default().contains("clone"),
+        "a refused link still cloned"
+    );
+    assert!(sidecar.get_repo(chat_id).await.is_none(), "a refused link bound the repo");
+
+    let (status, body) = call(&f, "owner", Method::POST, &uri, Some(link)).await;
+    assert_eq!(status, StatusCode::OK, "the owner may link onto kept files: {body}");
+}
+
 async fn time_out(f: &Fixture, channel: &str, username: &str) {
     let uid = f.state.wdb.get_user_by_username(username).await.unwrap().unwrap().user_id;
     let expires = (chrono::Utc::now().timestamp() + 3600) as u64;
