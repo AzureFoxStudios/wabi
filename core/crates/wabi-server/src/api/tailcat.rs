@@ -43,13 +43,15 @@ pub(crate) enum PrivateAccessStanding {
     Guest,
     Bot,
     NoAccount,
+    /// A member whose account is switched off (`is_active == false`).
+    Inactive,
     Unknown,
 }
 
 /// Read an account's standing for private access. A password-less row is a
 /// guest (as in `auth.rs` and `field.rs`); a lookup error is `Unknown`, which
-/// is refused like every standing other than `Member`. `is_active` is not
-/// read here: `AuthUser` already refuses inactive accounts.
+/// is refused like every standing other than `Member`. A switched-off member
+/// is `Inactive`, read after the bot and guest checks (owner's answer P1).
 pub(crate) async fn private_access_standing(
     wdb: &WdbAdapter,
     bots: &BotRegistry,
@@ -67,6 +69,7 @@ pub(crate) async fn private_access_standing(
         Ok(None) => PrivateAccessStanding::NoAccount,
         Err(_) => PrivateAccessStanding::Unknown,
         Ok(Some(user)) if user.password_hash.is_empty() => PrivateAccessStanding::Guest,
+        Ok(Some(user)) if !user.is_active => PrivateAccessStanding::Inactive,
         Ok(Some(_)) => PrivateAccessStanding::Member,
     }
 }
@@ -132,7 +135,8 @@ fn key_view(record: &wabi_tailcat::MemberKeyRecord, owner_access: &str) -> serde
 }
 
 /// Admin key views: each says whether its holder may use private access
-/// ("member", "guest", "bot", "no_account" or "unknown"); one account read
+/// ("member", "guest", "bot", "no_account", "banned", "inactive" or
+/// "unknown"); one account read
 /// per holder.
 async fn key_views(
     state: &AppState,

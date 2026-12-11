@@ -129,6 +129,13 @@ pub struct TailcatManager {
     key_owner_check: std::sync::OnceLock<KeyOwnerCheck>,
     /// First wait before an unreadable key owner is checked again, in ms.
     owner_recheck_delay_ms: AtomicU64,
+    /// Runs `recheck_key_owners` one at a time and holds the allow list the
+    /// restart it asked for will use, until `spawn_listener` works out its
+    /// list (it does so under this lock and clears it). Lock order: this
+    /// before `inner`.
+    recheck_lock: Mutex<Option<String>>,
+    /// How many times `recheck_key_owners` was called.
+    recheck_requests: AtomicU64,
 }
 
 impl TailcatManager {
@@ -152,6 +159,8 @@ impl TailcatManager {
             forwarder: Mutex::new(None),
             key_owner_check: std::sync::OnceLock::new(),
             owner_recheck_delay_ms: AtomicU64::new(OWNER_RECHECK_FIRST.as_millis() as u64),
+            recheck_lock: Mutex::new(None),
+            recheck_requests: AtomicU64::new(0),
         })
     }
 
@@ -170,7 +179,7 @@ impl TailcatManager {
     }
 
     /// The key owner's standing for the admin view: "member", "guest",
-    /// "bot", "no_account" or "unknown".
+    /// "bot", "no_account", "banned", "inactive" or "unknown".
     pub async fn key_owner_access(&self, user_id: i64) -> &'static str {
         match self.key_owner_verdict(user_id).await {
             KeyOwnerVerdict::Accepted => "member",
@@ -458,7 +467,11 @@ impl TailcatManager {
         // Flags MUST precede positional args (tailcat rejects "--allow=..."
         // after the port — it parses as a service name and exits).
         cmd.arg("serve").arg("--json");
+        // Held until the running list is recorded, so a re-check sees either
+        // the restart it asked for still to come or the list it started with.
+        let mut pending_recheck = self.recheck_lock.lock().await;
         let allow = self.allow_list().await;
+        *pending_recheck = None;
         anyhow::ensure!(
             !allow.keys.is_empty(),
             "No allowed device keys. Register or allow a device before connecting."
@@ -523,6 +536,7 @@ impl TailcatManager {
             }
             inner.listener_generation
         };
+        drop(pending_recheck);
 
         // Wait (bounded) for the address blob so status/`/connect` have it.
         let manager = Arc::downgrade(self);
@@ -802,6 +816,46 @@ impl TailcatManager {
 
     async fn bounce_if_wanted(self: &Arc<Self>) {
         if self.inner.read().await.wanted {
+            self.ensure_tasks().await;
+            self.rebounce.notify_one();
+        }
+    }
+
+    /// How many times `recheck_key_owners` was called.
+    pub fn recheck_requests(&self) -> u64 {
+        self.recheck_requests.load(Ordering::SeqCst)
+    }
+
+    /// Work out the accepted list again now (for example after a server ban
+    /// is saved or lifted) and restart the listener only if it would change.
+    /// Re-checks run one at a time. While a restart one of them asked for
+    /// has not yet worked out its list, a later re-check only records its
+    /// list: that restart reads the accounts afresh, so two quick re-checks
+    /// restart the listener at most once. Never writes keys.json or the
+    /// audit log.
+    pub async fn recheck_key_owners(self: &Arc<Self>) {
+        self.recheck_requests.fetch_add(1, Ordering::SeqCst);
+        let mut pending = self.recheck_lock.lock().await;
+        if !self.inner.read().await.wanted {
+            return;
+        }
+        let allow = self.allow_list().await;
+        if pending.is_some() {
+            // A requested restart has not yet worked out its list; it will
+            // read every account after this point.
+            *pending = Some(allow.keys);
+            return;
+        }
+        let changed = {
+            let inner = self.inner.read().await;
+            match (&inner.running_allow, inner.running) {
+                (Some(running), true) => *running != allow.keys,
+                _ => !allow.keys.is_empty(),
+            }
+        };
+        if changed {
+            info!("[tailcat] key owner re-check changed the allow list; restarting listener");
+            *pending = Some(allow.keys);
             self.ensure_tasks().await;
             self.rebounce.notify_one();
         }

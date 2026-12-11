@@ -505,6 +505,8 @@ impl AppState {
         }
         let blacklist = BlacklistManager::new(config.blacklist_file.clone());
         blacklist.load_from_file().await?;
+        // One manager, shared with the private-access check below.
+        let blacklist = Arc::new(blacklist);
         crate::api::server_center::validate_sidecar(&config.data_dir)?;
         let server_center = Arc::new(RwLock::new(crate::api::server_center::ServerCenterStore::load(
             PathBuf::from(&config.data_dir).join("server_center.json"),
@@ -653,18 +655,35 @@ impl AppState {
         );
         // Owner's answer 13: only registered members' device keys reach the
         // private-access listener, including keys registered before the rule.
-        // Inactive accounts are not refused here (choice 1). The check takes
-        // no AppState lock: only the WabiDB adapter and the bot registry.
+        // Owner's answer P1 (a): a member banned from the server or switched
+        // off is left off too, except the owner. Only server bans count, not
+        // channel bans, timeouts or IP lines. The check takes no AppState
+        // lock: only the WabiDB adapter, the bot registry, the blacklist's own
+        // lock and the owner id.
         {
             let wdb = wdb.clone();
             let bots = bot_registry.clone();
+            let owner = owner_user_id.clone();
+            let bans = blacklist.clone();
             tailcat.set_key_owner_check(Arc::new(move |user_id| {
                 let wdb = wdb.clone();
                 let bots = bots.clone();
+                let owner = owner.clone();
+                let bans = bans.clone();
                 Box::pin(async move {
                     use crate::api::tailcat::PrivateAccessStanding as Standing;
-                    match crate::api::tailcat::private_access_standing(&wdb, &bots, user_id).await {
-                        Standing::Member => wabi_tailcat::KeyOwnerVerdict::Accepted,
+                    let standing =
+                        crate::api::tailcat::private_access_standing(&wdb, &bots, user_id).await;
+                    let is_owner = *owner.read().await == Some(user_id);
+                    match standing {
+                        Standing::Member | Standing::Inactive if is_owner => {
+                            wabi_tailcat::KeyOwnerVerdict::Accepted
+                        }
+                        Standing::Member => match bans.is_user_banned(user_id).await {
+                            Some(_) => wabi_tailcat::KeyOwnerVerdict::Refused("banned"),
+                            None => wabi_tailcat::KeyOwnerVerdict::Accepted,
+                        },
+                        Standing::Inactive => wabi_tailcat::KeyOwnerVerdict::Refused("inactive"),
                         Standing::Guest => wabi_tailcat::KeyOwnerVerdict::Refused("guest"),
                         Standing::Bot => wabi_tailcat::KeyOwnerVerdict::Refused("bot"),
                         Standing::NoAccount => {
@@ -777,7 +796,7 @@ impl AppState {
             connected_users: Arc::new(RwLock::new(HashMap::new())),
             group_call_sessions: std::sync::RwLock::new(None),
             voice_channels: std::sync::RwLock::new(None),
-            blacklist: RwLock::new(Some(Arc::new(blacklist))),
+            blacklist: RwLock::new(Some(blacklist)),
             server_center,
             addon_switches,
             #[cfg(feature = "wabi-lore")]
@@ -806,7 +825,9 @@ impl AppState {
         })
     }
 
-    /// Set the blacklist manager (called during startup)
+    /// Set the blacklist manager (called during startup). The private-access
+    /// key owner check installed in `new` keeps the first manager, so a
+    /// manager set here is not seen by it.
     pub async fn set_blacklist(&self, blacklist: BlacklistManager) {
         let mut guard = self.blacklist.write().await;
         *guard = Some(Arc::new(blacklist));
