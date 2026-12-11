@@ -75,7 +75,8 @@ run it now install it with `tests/fixtures/fake_program.rs`
 (`install_program`), which copies it into place from a child process, so the
 test process never holds it open for writing. Write any new stand-in program
 the same way; `a_fake_program_runs_at_once_while_other_threads_start_processes`
-in `wabi_sync_contract` guards it. A "Text file busy" seen again is real.
+in `wabi_sync_contract` guards it, and `no_test_writes_a_program_with_fs_write`
+there fails if any test file writes a shebang script with `fs::write`. A "Text file busy" seen again is real.
 
 **A failure not on this list is real** until you show otherwise. Read its
 panic message; do not assume it is the environment.

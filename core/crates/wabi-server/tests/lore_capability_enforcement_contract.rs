@@ -1168,8 +1168,8 @@ async fn a_promote_in_flight_when_the_author_is_banned_posts_no_announcement() {
     let dir = f.commit_log.parent().unwrap().to_path_buf();
     let release = dir.join("release-commit");
     // Same protocol fixture, but `commit` waits for the test to release it.
-    std::fs::write(
-        dir.join("lore-fixture"),
+    fake_program::install_program(
+        &dir.join("lore-fixture"),
         format!(
             "#!/bin/sh\n\
              if [ \"$1\" = \"--offline\" ] && [ \"$2\" = \"--local\" ]; then shift 2; fi\n\
@@ -1183,8 +1183,7 @@ async fn a_promote_in_flight_when_the_author_is_banned_posts_no_announcement() {
             log = f.commit_log.display(),
             release = release.display()
         ),
-    )
-    .unwrap();
+    );
     let messages_before = f.state.wdb.list_messages_typed(&chat, 50).await.unwrap().len();
 
     let request = Request::builder()

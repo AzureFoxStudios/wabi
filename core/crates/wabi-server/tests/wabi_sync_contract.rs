@@ -1534,6 +1534,33 @@ fn a_fake_program_runs_at_once_while_other_threads_start_processes() {
     assert!(failures.is_empty(), "{} of 300 runs failed: {failures:?}", failures.len());
 }
 
+/// The race above can come back through any test that writes a script with `std::fs::write`
+/// and then runs it, and it shows only now and then. So no test file in this crate may write a
+/// shebang script that way; each must go through `fake_program::install_program`.
+#[test]
+fn no_test_writes_a_program_with_fs_write() {
+    let needle = concat!("fs::", "write(");
+    let shebang = concat!("#", "!/");
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let mut offenders = Vec::new();
+    for entry in std::fs::read_dir(&tests).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).unwrap();
+        for (at, _) in source.match_indices(needle) {
+            let call = &source[at..];
+            let call = &call[..call.find(';').unwrap_or(call.len())];
+            if call.contains(shebang) {
+                let line = source[..at].lines().count();
+                offenders.push(format!("{}:{line}", path.display()));
+            }
+        }
+    }
+    assert!(offenders.is_empty(), "write these programs with fake_program::install_program: {offenders:?}");
+}
+
 // -- Files over the full-hash limit ------------------------------------------
 
 const BIG: &str = "big.bin";
