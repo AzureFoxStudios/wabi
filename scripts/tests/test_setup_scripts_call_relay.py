@@ -345,5 +345,56 @@ class LaunchShCallRelayTest(unittest.TestCase):
         self.assertIn('static-auth-secret=${TURN_HMAC_KEY}', TEMPLATE.read_text())
 
 
+WINDOWS = ROOT / 'scripts' / 'setup-forWindows.ps1'
+
+
+class WindowsSetupCallRelayTest(unittest.TestCase):
+    """Text checks on scripts/setup-forWindows.ps1.
+
+    PowerShell is not installed in the sandbox, so these read the script only.
+    They cannot prove that the address rule keeps the relay off for loopback,
+    private, carrier-shared or IPv6 addresses when run, that PowerShell renders
+    the here-string as intended, that compose starts coturn with the secret,
+    or that a real call between two networks connects.
+    """
+
+    @staticmethod
+    def script_text() -> str:
+        return WINDOWS.read_text()
+
+    def env_here_string(self) -> str:
+        function = re.search(r'^function Write-WabiEnvFiles \{\n(.*?)^\}$', self.script_text(), re.M | re.S)
+        self.assertIsNotNone(function, 'Write-WabiEnvFiles is not defined')
+        body = re.search(r'\$envContent = @"\n(.*?)\n"@', function.group(1), re.S)
+        self.assertIsNotNone(body, 'the .env here-string is missing')
+        return body.group(1)
+
+    def test_env_uses_the_names_the_server_and_coturn_read(self):
+        body = self.env_here_string()
+        self.assertIn('TURN_HMAC_KEY=$turnSecret', body)
+        self.assertIn('WABI_TURN_ENABLED=', body)
+        self.assertNotRegex(body, r'(?m)^WABI_TURN_ENABLED=\s*$')
+        for name in ['TURN_SHARED_SECRET', 'TURN_CREDENTIAL_TTL_SECONDS', 'WABI_TURN_SECRET']:
+            self.assertNotIn(name, body)
+
+    def test_relay_address_is_parsed_and_checked(self):
+        text = self.script_text()
+        for needle in ['[System.Net.IPAddress]::TryParse', '[System.Net.IPAddress]::IsLoopback',
+                       'IsIPv6LinkLocal', 'GetAddressBytes()']:
+            self.assertIn(needle, text)
+
+    def test_uri_avoids_the_scope_trap(self):
+        text = self.script_text()
+        self.assertNotRegex(text, r'turn:\$\w+:')
+        self.assertIn('"turn:${relayHostText}:3478"', text)
+        self.assertIn('"turn:[${relayHostText}]:3478"', text)
+
+    def test_next_steps_say_whether_the_relay_is_on(self):
+        text = self.script_text()
+        for needle in ['Call relay: on', 'Call relay: off', 'private address']:
+            self.assertIn(needle, text)
+        self.assertNotIn('will not connect', text)
+
+
 if __name__ == '__main__':
     unittest.main()

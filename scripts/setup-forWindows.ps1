@@ -225,6 +225,47 @@ function Write-WabiEnvFiles {
   $viteTurnServer = if ([string]::IsNullOrWhiteSpace($ResolvedPublicIp)) { "127.0.0.1" } else { $ResolvedPublicIp }
   $turnProfileEnabled = if ($EnableTurn) { "true" } else { "false" }
 
+  # The server's call relay (WABI_TURN_ENABLED) is switched on only when the
+  # relay was chosen and the address other devices are given is one they can
+  # reach: not loopback, private, carrier-shared (CGNAT), link-local or multicast.
+  $relayHostText = ($viteTurnServer -split '/', 2)[0].Trim()
+  $relayAddress = $null
+  $relayParsed = [System.Net.IPAddress]::TryParse($relayHostText, [ref]$relayAddress)
+  $relayUsable = $false
+  $relayPrivate = $false
+  $relayIsIPv6 = $false
+  if ($relayParsed) {
+    $relayIsIPv6 = $relayAddress.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetworkV6
+    $relayReserved = [System.Net.IPAddress]::IsLoopback($relayAddress) -or
+      $relayAddress.Equals([System.Net.IPAddress]::Any) -or
+      $relayAddress.Equals([System.Net.IPAddress]::IPv6Any) -or
+      $relayAddress.Equals([System.Net.IPAddress]::None) -or
+      $relayAddress.Equals([System.Net.IPAddress]::Broadcast)
+    $b = $relayAddress.GetAddressBytes()
+    if ($relayIsIPv6) {
+      $relayInternal = $relayAddress.IsIPv6LinkLocal -or $relayAddress.IsIPv6SiteLocal -or
+        (($b[0] -band 0xfe) -eq 0xfc)
+      $relayReserved = $relayReserved -or $relayAddress.IsIPv6Multicast -or $relayAddress.IsIPv4MappedToIPv6
+    } else {
+      $relayInternal = ($b[0] -eq 10) -or
+        ($b[0] -eq 172 -and $b[1] -ge 16 -and $b[1] -le 31) -or
+        ($b[0] -eq 192 -and $b[1] -eq 168) -or
+        ($b[0] -eq 100 -and $b[1] -ge 64 -and $b[1] -le 127) -or
+        ($b[0] -eq 169 -and $b[1] -eq 254)
+      $relayReserved = $relayReserved -or ($b[0] -eq 0) -or ($b[0] -eq 127) -or ($b[0] -ge 224)
+    }
+    $relayUsable = -not ($relayReserved -or $relayInternal)
+    $relayPrivate = $relayInternal -and -not $relayReserved
+  }
+  $serverRelayOn = $EnableTurn -and $relayUsable
+  $serverRelayEnabled = if ($serverRelayOn) { "true" } else { "false" }
+  $turnUri = ""
+  if ($serverRelayOn) {
+    $turnUri = if ($relayIsIPv6) { "turn:[${relayHostText}]:3478" } else { "turn:${relayHostText}:3478" }
+  }
+  # No WABI_TURN_URI line when the relay is off; the server does not read it then.
+  $turnUriLine = if ($serverRelayOn) { "WABI_TURN_URI=$turnUri" } else { "" }
+
   New-Item -ItemType Directory -Force -Path (Join-Path $Root "data") | Out-Null
   New-Item -ItemType Directory -Force -Path (Join-Path $Root "uploads") | Out-Null
   New-Item -ItemType Directory -Force -Path (Join-Path $Root "plugins") | Out-Null
@@ -267,8 +308,9 @@ STATIC_DIR=/app/frontend/build
 
 TURN_EXTERNAL_IP=$viteTurnServer
 TURN_REALM=$turnRealm
-TURN_SHARED_SECRET=$turnSecret
-TURN_CREDENTIAL_TTL_SECONDS=3600
+TURN_HMAC_KEY=$turnSecret
+WABI_TURN_ENABLED=$serverRelayEnabled
+$turnUriLine
 
 MEDIA_LOCAL_ENHANCED_ENABLED=true
 MEDIA_SRT_GATEWAY_ENABLED=false
@@ -351,6 +393,10 @@ gateway.$ResolvedDomain {
     BaseUrl = $baseUrl
     TurnEnabled = $EnableTurn
     HasDomain = $hasDomain
+    RelayOn = $serverRelayOn
+    RelayUri = $turnUri
+    RelayPrivate = $relayPrivate
+    RelayAddress = $relayHostText
   }
 }
 
@@ -438,6 +484,17 @@ if ($result.TurnEnabled) {
   Write-Host "     $($runtimeInfo.ComposeDisplay) --profile turn up -d --build" -ForegroundColor Gray
 } else {
   Write-Host "     $($runtimeInfo.ComposeDisplay) up -d --build" -ForegroundColor Gray
+}
+
+Write-Host ""
+if ($result.RelayOn) {
+  Write-Host "  Call relay: on at $($result.RelayUri). Open UDP and TCP port 3478 and UDP ports 49160-49200 to this PC. A Cloudflare tunnel does not carry these ports. If calls get slower, set WABI_TURN_ENABLED=false in .env." -ForegroundColor White
+} elseif ($result.TurnEnabled -and $result.RelayPrivate) {
+  Write-Host "  Call relay: off. $($result.RelayAddress) is a private address, so only devices on this network could reach the relay. Run this script again with -PublicIp <your public IP>." -ForegroundColor Yellow
+} elseif ($result.TurnEnabled) {
+  Write-Host "  Call relay: off. $($result.RelayAddress) is not an address other devices can reach. Run this script again with -PublicIp <your public IP>." -ForegroundColor Yellow
+} else {
+  Write-Host "  Call relay: off. You chose not to run one. 1:1 calls between different networks fall back to this server after a few seconds; direct-only calls, direct DMs and direct file sends between different home networks may not connect." -ForegroundColor White
 }
 
 Write-Host ""
