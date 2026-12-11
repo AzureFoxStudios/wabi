@@ -396,7 +396,8 @@ impl ReqwestTransport {
                 )
                 .await?;
                 budget -= sent_len;
-            } else if *name != "jwt_secret" && remote.contains_key(*name) {
+            } else if remote.contains_key(*name) {
+                // `jwt_secret` is not in NAMES, so it is never sent or deleted here.
                 Self::checked_response(
                     self.authorized(self.client.delete(endpoint))?,
                     "sidecar deletion",

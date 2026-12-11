@@ -1,5 +1,8 @@
 //! Explicit, bounded file set for experimental Authority sidecar catch-up.
 //! This is not a whole-instance checkpoint or a promotion certificate.
+//! `jwt_secret` (the key that signs every sign-in) is deliberately not a
+//! sidecar: the copy never receives it (owner answer 43); the operator sets it
+//! by hand on a switch-over.
 
 use serde::{Deserialize, Serialize};
 
@@ -18,7 +21,6 @@ pub const NAMES: &[&str] = &[
     "e2ee_state.json",
     "job_queue.json",
     "join-invites-v1.json",
-    "jwt_secret",
     "lore_roles.json",
     "media_nodes.json",
     "media_rooms.json",
@@ -72,6 +74,16 @@ mod tests {
         }
         assert!(!allowed("wabidb/root_key"));
         assert!(!allowed("../jwt_secret"));
+    }
+
+    #[test]
+    fn signing_key_is_never_a_sidecar() {
+        // Owner answer 43: the experimental copy never receives the key that
+        // signs every sign-in; the operator sets it by hand on a switch-over.
+        assert!(!allowed("jwt_secret"));
+        assert!(!NAMES.contains(&"jwt_secret"));
+        assert!(allowed("revocations.json"));
+        assert!(allowed("conversation_notes.json"));
     }
 
     #[test]
