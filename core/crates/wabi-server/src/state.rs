@@ -651,6 +651,32 @@ impl AppState {
             config.port,
             std::path::Path::new(config.data_dir.as_str()),
         );
+        // Owner's answer 13: only registered members' device keys reach the
+        // private-access listener, including keys registered before the rule.
+        // Inactive accounts are not refused here (choice 1). The check takes
+        // no AppState lock: only the WabiDB adapter and the bot registry.
+        {
+            let wdb = wdb.clone();
+            let bots = bot_registry.clone();
+            tailcat.set_key_owner_check(Arc::new(move |user_id| {
+                let wdb = wdb.clone();
+                let bots = bots.clone();
+                Box::pin(async move {
+                    use crate::api::tailcat::PrivateAccessStanding as Standing;
+                    match crate::api::tailcat::private_access_standing(&wdb, &bots, user_id).await {
+                        Standing::Member => wabi_tailcat::KeyOwnerVerdict::Accepted,
+                        Standing::Guest => wabi_tailcat::KeyOwnerVerdict::Refused("guest"),
+                        Standing::Bot => wabi_tailcat::KeyOwnerVerdict::Refused("bot"),
+                        Standing::NoAccount => {
+                            wabi_tailcat::KeyOwnerVerdict::Refused("no_account")
+                        }
+                        Standing::Unknown => wabi_tailcat::KeyOwnerVerdict::Unknown(format!(
+                            "account {user_id} could not be read"
+                        )),
+                    }
+                })
+            }));
+        }
         // User-defined Lore roles: seed `<data_dir>/lore_roles.json` when
         // missing and publish the process-global handle read by the sync
         // `server_role_catalog()`.

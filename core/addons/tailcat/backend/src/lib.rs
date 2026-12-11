@@ -15,9 +15,11 @@
 pub mod forwarder;
 pub mod store;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
+use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::process::Stdio;
 use std::sync::Arc;
 
@@ -41,6 +43,31 @@ pub const DERPMAP_ENV: &str = "WABI_TAILCAT_DERPMAP_URL";
 /// Refusal when the accounts behind a device key changed between a caller's
 /// rank check and the write.
 pub const KEYS_CHANGED: &str = "Device keys changed; reload and try again";
+
+/// Whether the account holding a device key may use private access (owner's
+/// answer 13: registered members only). The server installs the check; the
+/// add-on knows nothing about guests or bots.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyOwnerVerdict {
+    Accepted,
+    /// Refused, with a short reason for the admin view (`guest`, `bot`,
+    /// `no_account`).
+    Refused(&'static str),
+    /// The account could not be read; treated like a refusal.
+    Unknown(String),
+}
+
+/// Answers whether a key owner (by user id) is accepted on the pipe.
+pub type KeyOwnerCheck =
+    Arc<dyn Fn(i64) -> Pin<Box<dyn Future<Output = KeyOwnerVerdict> + Send>> + Send + Sync>;
+
+/// The listener's `--allow` list, and how many otherwise allowed device keys
+/// were left off because their owner's account could not be read.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AllowList {
+    pub keys: String,
+    pub unchecked_keys: usize,
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -84,6 +111,7 @@ pub struct TailcatManager {
     shutdown_done: Notify,
     changes: Mutex<()>,
     forwarder: Mutex<Option<(watch::Sender<bool>, tokio::task::JoinHandle<()>)>>,
+    key_owner_check: std::sync::OnceLock<KeyOwnerCheck>,
 }
 
 impl TailcatManager {
@@ -105,7 +133,32 @@ impl TailcatManager {
             shutdown_done: Notify::new(),
             changes: Mutex::new(()),
             forwarder: Mutex::new(None),
+            key_owner_check: std::sync::OnceLock::new(),
         })
+    }
+
+    /// Install the account check that decides whose device keys reach the
+    /// listener and who gets the address. Set once; later calls are ignored.
+    /// With no check installed every key owner is accepted.
+    pub fn set_key_owner_check(&self, check: KeyOwnerCheck) {
+        let _ = self.key_owner_check.set(check);
+    }
+
+    async fn key_owner_verdict(&self, user_id: i64) -> KeyOwnerVerdict {
+        match self.key_owner_check.get() {
+            Some(check) => check(user_id).await,
+            None => KeyOwnerVerdict::Accepted,
+        }
+    }
+
+    /// The key owner's standing for the admin view: "member", "guest",
+    /// "bot", "no_account" or "unknown".
+    pub async fn key_owner_access(&self, user_id: i64) -> &'static str {
+        match self.key_owner_verdict(user_id).await {
+            KeyOwnerVerdict::Accepted => "member",
+            KeyOwnerVerdict::Refused(reason) => reason,
+            KeyOwnerVerdict::Unknown(_) => "unknown",
+        }
     }
 
     /// Test-only: the in-process forwarder token (never exposed via HTTP).
@@ -378,9 +431,9 @@ impl TailcatManager {
         // Flags MUST precede positional args (tailcat rejects "--allow=..."
         // after the port — it parses as a service name and exits).
         cmd.arg("serve").arg("--json");
-        let allow = self.allow_list();
+        let allow = self.allow_list().await;
         anyhow::ensure!(
-            !allow.is_empty(),
+            !allow.keys.is_empty(),
             "No allowed device keys. Register or allow a device before connecting."
         );
         anyhow::ensure!(
@@ -391,7 +444,7 @@ impl TailcatManager {
                 .is_some_and(|(_, task)| !task.is_finished()),
             "Private-access forwarder is not running"
         );
-        cmd.arg(format!("--allow={allow}"));
+        cmd.arg(format!("--allow={}", allow.keys));
         if let Ok(derpmap) = std::env::var(DERPMAP_ENV) {
             let derpmap = derpmap.trim().to_string();
             if !derpmap.is_empty() {
@@ -428,7 +481,13 @@ impl TailcatManager {
             inner.listener_generation += 1;
             inner.running = true;
             inner.started_at = Some(started);
-            inner.last_error = None;
+            // Owners whose account could not be read are left off; say so.
+            inner.last_error = (allow.unchecked_keys > 0).then(|| {
+                format!(
+                    "Could not check the account for {} device keys",
+                    allow.unchecked_keys
+                )
+            });
             inner.address = None;
             inner.listener_generation
         };
@@ -615,7 +674,12 @@ impl TailcatManager {
 
     /// Connection info for a member: the address blob iff the pipe is
     /// enabled AND that member has at least one registered key.
+    /// The account check runs first, before the state lock is taken; only an
+    /// accepted owner gets the address.
     pub async fn address_for(&self, user_id: i64) -> Option<String> {
+        if self.key_owner_verdict(user_id).await != KeyOwnerVerdict::Accepted {
+            return None;
+        }
         let inner = self.inner.read().await;
         if !inner.wanted {
             return None;
@@ -710,20 +774,49 @@ impl TailcatManager {
         }
     }
 
-    fn allow_list(&self) -> String {
+    /// Blocked devices come from ALL keys, whoever holds them; allowed keys
+    /// reach the list only when their owner is accepted. An owner whose
+    /// account could not be read is left off too (counted in
+    /// `unchecked_keys`). keys.json is never rewritten here.
+    async fn allow_list(&self) -> AllowList {
         let keys = self.store.load_keys();
         let blocked: std::collections::HashSet<_> = keys
             .iter()
             .filter(|k| !k.allowed)
             .map(|k| canonical_key(&k.public_key))
             .collect();
-        let allowed: std::collections::BTreeSet<_> = keys
-            .iter()
-            .filter(|k| k.allowed)
-            .map(|k| canonical_key(&k.public_key))
-            .filter(|k| !blocked.contains(k))
-            .collect();
-        allowed.into_iter().collect::<Vec<_>>().join(",")
+        let mut verdicts: HashMap<i64, KeyOwnerVerdict> = HashMap::new();
+        for key in keys.iter().filter(|k| k.allowed) {
+            if !verdicts.contains_key(&key.user_id) {
+                let verdict = self.key_owner_verdict(key.user_id).await;
+                if let KeyOwnerVerdict::Unknown(reason) = &verdict {
+                    warn!(
+                        "[tailcat] could not check account {} for private access: {reason}",
+                        key.user_id
+                    );
+                }
+                verdicts.insert(key.user_id, verdict);
+            }
+        }
+        let mut unchecked_keys = 0;
+        let mut allowed = BTreeSet::new();
+        for key in keys.iter().filter(|k| k.allowed) {
+            let canonical = canonical_key(&key.public_key);
+            if blocked.contains(&canonical) {
+                continue;
+            }
+            match verdicts.get(&key.user_id) {
+                Some(KeyOwnerVerdict::Accepted) => {
+                    allowed.insert(canonical);
+                }
+                Some(KeyOwnerVerdict::Unknown(_)) => unchecked_keys += 1,
+                _ => {}
+            }
+        }
+        AllowList {
+            keys: allowed.into_iter().collect::<Vec<_>>().join(","),
+            unchecked_keys,
+        }
     }
 
     /// One-time `tailcat version` probe so the admin panel can say whether
@@ -776,6 +869,48 @@ fn canonical_key(key: &str) -> String {
 #[cfg(test)]
 mod lifecycle_tests {
     use super::*;
+
+    fn key(id: &str, user_id: i64, public_key: &str, allowed: bool) -> MemberKeyRecord {
+        MemberKeyRecord {
+            allowed,
+            id: id.into(),
+            user_id,
+            public_key: public_key.into(),
+            label: None,
+            created_at: "2026-12-01T00:00:00Z".into(),
+        }
+    }
+
+    /// With no owner check installed, the allow list is what it was before
+    /// answer 13: every allowed key of any holder, minus blocked devices.
+    #[tokio::test]
+    async fn allow_list_without_an_owner_check_is_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = TailcatManager::new(3001, dir.path());
+        let a = "a".repeat(64);
+        let b = "B".repeat(64);
+        let c = "c".repeat(64);
+        manager
+            .store
+            .save_keys(&[
+                key("1", 7, &format!("nodekey:{a}"), true),
+                key("2", 8, &b, true),
+                key("3", 9, &c, true),
+                // A block on device c by another holder still blocks it.
+                key("4", 10, &format!("nodekey:{}", c.to_uppercase()), false),
+                key("5", -1, &format!("nodekey:{a}"), true),
+            ])
+            .unwrap();
+        let list = manager.allow_list().await;
+        assert_eq!(
+            list,
+            AllowList {
+                keys: format!("nodekey:{a},nodekey:{}", b.to_ascii_lowercase()),
+                unchecked_keys: 0,
+            }
+        );
+        assert_eq!(manager.key_owner_access(-1).await, "member");
+    }
 
     #[tokio::test]
     async fn disabled_listener_rejects_publication_before_monitor_stops() {

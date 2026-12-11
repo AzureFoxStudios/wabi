@@ -124,9 +124,30 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
 }
 
 // Storage keeps its existing snake_case format; HTTP clients use camelCase.
-fn key_view(record: &wabi_tailcat::MemberKeyRecord) -> serde_json::Value {
+// `ownerAccess` is computed for the response only; nothing stored changes.
+fn key_view(record: &wabi_tailcat::MemberKeyRecord, owner_access: &str) -> serde_json::Value {
     json!({"id":record.id,"userId":record.user_id,"publicKey":record.public_key,
-        "label":record.label,"createdAt":record.created_at,"allowed":record.allowed})
+        "label":record.label,"createdAt":record.created_at,"allowed":record.allowed,
+        "ownerAccess":owner_access})
+}
+
+/// Admin key views: each says whether its holder may use private access
+/// ("member", "guest", "bot", "no_account" or "unknown"); one account read
+/// per holder.
+async fn key_views(
+    state: &AppState,
+    keys: &[wabi_tailcat::MemberKeyRecord],
+) -> Vec<serde_json::Value> {
+    let mut access = std::collections::HashMap::new();
+    let mut views = Vec::with_capacity(keys.len());
+    for record in keys {
+        if !access.contains_key(&record.user_id) {
+            let standing = state.tailcat.key_owner_access(record.user_id).await;
+            access.insert(record.user_id, standing);
+        }
+        views.push(key_view(record, access[&record.user_id]));
+    }
+    views
 }
 
 /// GET /api/addons/tailcat/status — admin-only snapshot.
@@ -144,7 +165,7 @@ async fn status(
         "serverPort": snap.server_port,
         "binaryPath": snap.binary_path,
         "binaryVersion": snap.binary_version,
-        "keys": snap.keys.iter().map(key_view).collect::<Vec<_>>(),
+        "keys": key_views(&state, &snap.keys).await,
         "lastError": snap.last_error,
         "startedAt": snap.started_at,
     })))
@@ -207,9 +228,8 @@ async fn list_keys(
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>> {
     admin_auth(&headers, &state).await.map_err(gate)?;
-    Ok(Json(
-        json!({ "keys": state.tailcat.keys().iter().map(key_view).collect::<Vec<_>>() }),
-    ))
+    let keys = state.tailcat.keys();
+    Ok(Json(json!({ "keys": key_views(&state, &keys).await })))
 }
 
 /// POST /api/addons/tailcat/keys — a registered member registers their own
@@ -225,7 +245,8 @@ async fn register_key(
         .register_key(auth.user_id, req.public_key, req.label)
         .await
         .map_err(|e| AppError::BadRequest(e.to_string()))?;
-    Ok(Json(key_view(&record)))
+    let owner_access = state.tailcat.key_owner_access(record.user_id).await;
+    Ok(Json(key_view(&record, owner_access)))
 }
 
 /// DELETE /api/addons/tailcat/keys/{key_id} — admin-only revocation of the
