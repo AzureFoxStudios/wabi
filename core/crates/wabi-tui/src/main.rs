@@ -128,13 +128,7 @@ async fn run_app(
         // End the sign-in on the server before the next key is read, so a
         // quit pressed right after logout cannot cut the request off.
         // logout() gives up after 5 seconds; local logout already happened.
-        if let Some(api) = app.pending_server_logout.take() {
-            match api.logout().await {
-                Ok(()) => app.log("server sign-out done"),
-                Err(e) => app.log(format!("server sign-out failed: {e}")),
-            }
-            app.mark_dirty();
-        }
+        app.finish_pending_server_logout().await;
 
         if app.pending_connect {
             if let Err(e) = app.do_connect().await {

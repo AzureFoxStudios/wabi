@@ -1244,6 +1244,10 @@ impl App {
                     channel_id,
                     message,
                 } => {
+                    // Events still in flight from a socket closed at logout.
+                    if self.config.token.is_none() {
+                        continue;
+                    }
                     let is_active = self.active_channel.as_deref() == Some(channel_id.as_str());
                     let already = self
                         .messages
@@ -1265,6 +1269,9 @@ impl App {
                     channel_id,
                     username,
                 } => {
+                    if self.config.token.is_none() {
+                        continue;
+                    }
                     self.typing_channel = Some(channel_id);
                     self.typing_user = Some(username);
                     self.typing_at_ms = now_ms;
@@ -1308,6 +1315,19 @@ impl App {
     pub fn clear_error(&mut self) {
         self.error = None;
         self.dirty = true;
+    }
+
+    /// Tell the server to end a sign-in left locally (logout or server
+    /// switch). logout() gives up after 5 seconds; the local part already
+    /// happened either way.
+    pub async fn finish_pending_server_logout(&mut self) {
+        if let Some(api) = self.pending_server_logout.take() {
+            match api.logout().await {
+                Ok(()) => self.log("server sign-out done"),
+                Err(e) => self.log(format!("server sign-out failed: {e}")),
+            }
+            self.mark_dirty();
+        }
     }
 
     pub async fn do_connect(&mut self) -> Result<()> {
@@ -1605,6 +1625,27 @@ impl App {
         Ok(true)
     }
 
+    /// Leave the current sign-in on this device: queue the old client (with
+    /// its token and server) so the main loop tells that server to end the
+    /// sign-in, drop the token, close our own live socket and clear what the
+    /// account could see. Works the same when the server cannot be reached.
+    /// The caller saves the config.
+    fn end_sign_in_locally(&mut self) {
+        if self.api.has_token() {
+            self.pending_server_logout = Some(self.api.clone());
+        }
+        self.config.token = None;
+        self.api.clear_token();
+        self.live.disconnect();
+        self.user = None;
+        self.stats = None;
+        self.messages.clear();
+        self.unread.clear();
+        self.users.clear();
+        self.typing_channel = None;
+        self.typing_user = None;
+    }
+
     fn handle_server_keys(&mut self, key: KeyCode) -> Result<bool> {
         match key {
             KeyCode::Char('s') => {
@@ -1612,13 +1653,8 @@ impl App {
                 self.server_input = self.config.server_url.clone();
             }
             KeyCode::Char('o') => {
-                // logout
-                self.pending_server_logout = Some(self.api.clone());
-                self.config.token = None;
+                self.end_sign_in_locally();
                 let _ = self.config.save();
-                self.api.clear_token();
-                self.user = None;
-                self.stats = None;
                 self.status = "Logged out".into();
                 self.log("logout");
             }
@@ -1871,11 +1907,8 @@ impl App {
             "logs" => self.screen = Screen::Logs,
             "refresh" | "r" => self.refresh_current(),
             "logout" => {
-                self.pending_server_logout = Some(self.api.clone());
-                self.config.token = None;
+                self.end_sign_in_locally();
                 let _ = self.config.save();
-                self.api.clear_token();
-                self.user = None;
                 self.log("logout");
             }
             "login" => {
@@ -2043,9 +2076,26 @@ impl App {
                 } else {
                     format!("https://{url}")
                 };
+                let same_server = url.trim_end_matches('/')
+                    == self.config.server_url.trim_end_matches('/');
+                let mut api = ApiClient::new(&url);
+                if same_server {
+                    // Reconnecting to the same server keeps its sign-in.
+                    if let Some(token) = self.config.token.clone() {
+                        api.set_token(token);
+                    }
+                } else if self.config.token.is_some() || self.api.has_token() {
+                    // A sign-in belongs to its own server: end it there and
+                    // never carry its token or username to the new one.
+                    self.end_sign_in_locally();
+                    self.config.username = None;
+                    self.channels.clear();
+                    self.active_channel = None;
+                    self.log("left the previous server's sign-in");
+                }
                 self.config.server_url = url.clone();
                 let _ = self.config.save();
-                self.api = ApiClient::new(&url);
+                self.api = api;
                 self.server_input.clear();
                 self.status = format!("Connecting to {url}…");
                 self.pending_connect = true;
@@ -2429,5 +2479,164 @@ mod tests {
             m.display_text(),
             "[not sent] hello"
         );
+    }
+
+    // App::new reads and writes the real config file under dirs::config_dir(),
+    // which follows XDG_CONFIG_HOME on Linux. These tests point it at a fresh
+    // temp directory and hold one lock so they never race each other.
+    static CONFIG_DIR_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    async fn signed_in_app(tag: &str) -> (App, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "wabi-tui-test-{}-{tag}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp config dir");
+        std::env::set_var("XDG_CONFIG_HOME", &dir);
+        let mut app = App::new().await.expect("app");
+        app.config.server_url = "http://old.example:1".into();
+        app.config.token = Some("OLD-TOKEN".into());
+        app.config.username = Some("avery".into());
+        app.config.save().expect("save");
+        app.api = ApiClient::new("http://old.example:1");
+        app.api.set_token("OLD-TOKEN".into());
+        app.mode = AppMode::Normal;
+        (app, dir.join("wabi").join("config.toml"))
+    }
+
+    fn live_message(id: &str) -> BgMsg {
+        BgMsg::LiveMessage {
+            channel_id: "ch_1".into(),
+            message: Message {
+                id: id.into(),
+                channel_id: "ch_1".into(),
+                sender_id: 9,
+                sender_name: "avery".into(),
+                text: "hello".into(),
+                timestamp: 1,
+                message_type: "text".into(),
+                encrypted: false,
+                failed: false,
+                file_names: Vec::new(),
+            },
+        }
+    }
+
+    fn assert_signed_out_locally(app: &App, cfg: &std::path::Path) {
+        assert!(app.config.token.is_none(), "token must be cleared");
+        assert!(app.api.token_for_test().is_none(), "api must drop the token");
+        let saved = std::fs::read_to_string(cfg).expect("saved config");
+        assert!(!saved.contains("OLD-TOKEN"), "saved config still has the token:\n{saved}");
+        let queued = app
+            .pending_server_logout
+            .as_ref()
+            .expect("the old sign-in must be queued for the server to end");
+        assert_eq!(queued.base_url(), "http://old.example:1");
+        assert_eq!(queued.token_for_test(), Some("OLD-TOKEN"));
+        assert!(!app.live.is_connected(), "own live socket must be closed");
+        assert!(!app.live.holds_socket_for_test(), "own live socket must be dropped");
+    }
+
+    async fn check_logout_entry_point(tag: &str, act: impl FnOnce(&mut App)) {
+        let (mut app, cfg) = signed_in_app(tag).await;
+        let _rx = app.live.fake_connected_for_test();
+        app.messages
+            .entry("ch_1".into())
+            .or_default()
+            .push(match live_message("m0") {
+                BgMsg::LiveMessage { message, .. } => message,
+                _ => unreachable!(),
+            });
+        act(&mut app);
+        assert_signed_out_locally(&app, &cfg);
+        assert!(app.messages.is_empty(), "the account's messages must leave the screen");
+
+        // A live event already in flight from the old socket must not land.
+        app.bg_tx.try_send(live_message("m1")).expect("queue");
+        app.poll_bg();
+        assert!(
+            app.messages.values().all(|v| v.is_empty()),
+            "signed-out screen must not show live messages"
+        );
+    }
+
+    #[tokio::test]
+    async fn logout_key_queues_server_logout_and_closes_live() {
+        let _g = CONFIG_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        check_logout_entry_point("key-o", |app| {
+            app.handle_server_keys(KeyCode::Char('o')).expect("key");
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn logout_command_queues_server_logout_and_closes_live() {
+        let _g = CONFIG_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        check_logout_entry_point("cmd", |app| app.run_command("logout")).await;
+    }
+
+    #[tokio::test]
+    async fn server_switch_drops_token_and_queues_old_server_logout() {
+        let _g = CONFIG_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut app, cfg) = signed_in_app("switch").await;
+        let _rx = app.live.fake_connected_for_test();
+        app.mode = AppMode::ServerSetup;
+        app.server_input = "http://new.example:2".into();
+        app.handle_server_setup_key(KeyCode::Enter).expect("key");
+
+        assert_signed_out_locally(&app, &cfg);
+        assert!(app.config.username.is_none(), "username belongs to the old server");
+        assert_eq!(app.config.server_url, "http://new.example:2");
+        assert_eq!(app.api.base_url(), "http://new.example:2");
+        let saved = std::fs::read_to_string(&cfg).expect("saved config");
+        assert!(saved.contains("http://new.example:2"));
+        assert!(!saved.contains("avery"), "saved config still has the old username");
+    }
+
+    #[tokio::test]
+    async fn re_entering_the_same_server_keeps_the_sign_in() {
+        let _g = CONFIG_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut app, _cfg) = signed_in_app("same").await;
+        app.mode = AppMode::ServerSetup;
+        app.server_input = "http://old.example:1/".into();
+        app.handle_server_setup_key(KeyCode::Enter).expect("key");
+        assert!(app.pending_server_logout.is_none());
+        assert_eq!(app.config.token.as_deref(), Some("OLD-TOKEN"));
+        assert_eq!(app.api.token_for_test(), Some("OLD-TOKEN"));
+    }
+
+    #[tokio::test]
+    async fn queued_server_logout_posts_the_old_token_to_the_old_server() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let _g = CONFIG_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let base = format!("http://{}", listener.local_addr().expect("addr"));
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.expect("accept");
+            let mut buf = vec![0u8; 4096];
+            let n = sock.read(&mut buf).await.expect("read");
+            let _ = sock
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+                .await;
+            String::from_utf8_lossy(&buf[..n]).to_string()
+        });
+
+        let (mut app, _cfg) = signed_in_app("finish").await;
+        app.api = ApiClient::new(&base);
+        app.api.set_token("OLD-TOKEN".into());
+        app.handle_server_keys(KeyCode::Char('o')).expect("key");
+        app.finish_pending_server_logout().await;
+
+        let request = server.await.expect("server task");
+        assert!(request.starts_with("POST /api/auth/logout "), "got: {request}");
+        assert!(
+            request.to_ascii_lowercase().contains("authorization: bearer old-token"),
+            "got: {request}"
+        );
+        assert!(app.pending_server_logout.is_none());
+        assert!(app.logs.iter().any(|l| l.ends_with("server sign-out done")));
     }
 }

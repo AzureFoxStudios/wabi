@@ -400,8 +400,17 @@ impl ApiClient {
         self.token = Some(token);
     }
 
+    pub fn has_token(&self) -> bool {
+        self.token.is_some()
+    }
+
     pub fn clear_token(&mut self) {
         self.token = None;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn token_for_test(&self) -> Option<&str> {
+        self.token.as_deref()
     }
 
     fn auth(&self, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
@@ -977,6 +986,87 @@ mod tests {
             signed_out.logout_request().is_none(),
             "without a token there is no sign-in to end"
         );
+    }
+
+    /// One-shot HTTP server on 127.0.0.1 that answers the first request
+    /// with `reply` (or never answers when None). Returns its base URL.
+    async fn one_shot_server(reply: Option<&'static str>) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.expect("accept");
+            let mut buf = [0u8; 4096];
+            let _ = sock.read(&mut buf).await;
+            match reply {
+                Some(r) => {
+                    let _ = sock.write_all(r.as_bytes()).await;
+                    let _ = sock.shutdown().await;
+                }
+                None => {
+                    // Hold the connection open without answering.
+                    tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                    drop(sock);
+                }
+            }
+        });
+        format!("http://{addr}")
+    }
+
+    fn signed_in(base: &str) -> ApiClient {
+        let mut api = ApiClient::new(base);
+        api.set_token("T".into());
+        api
+    }
+
+    #[tokio::test]
+    async fn logout_succeeds_when_the_server_ends_the_sign_in() {
+        let base =
+            one_shot_server(Some("HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"))
+                .await;
+        signed_in(&base).logout().await.expect("200 ends the sign-in");
+    }
+
+    #[tokio::test]
+    async fn logout_reports_a_401_as_the_sign_in_not_ended() {
+        let base = one_shot_server(Some(
+            "HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+        ))
+        .await;
+        let err = signed_in(&base).logout().await.expect_err("401 is not success");
+        assert!(
+            err.to_string().contains("did not end the sign-in"),
+            "got: {err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn logout_gives_up_on_a_silent_server_within_about_five_seconds() {
+        let base = one_shot_server(None).await;
+        let started = std::time::Instant::now();
+        let res = tokio::time::timeout(
+            std::time::Duration::from_secs(8),
+            signed_in(&base).logout(),
+        )
+        .await
+        .expect("logout() must give up by itself before the outer 8s guard");
+        assert!(res.is_err(), "a silent server is not a finished sign-out");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(7),
+            "took {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[tokio::test]
+    async fn logout_without_a_token_sends_nothing() {
+        let err = ApiClient::new("http://127.0.0.1:9")
+            .logout()
+            .await
+            .expect_err("no token, no sign-in to end");
+        assert!(err.to_string().contains("not signed in"), "got: {err}");
     }
 
     #[test]

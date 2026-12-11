@@ -29,9 +29,11 @@ use tokio::sync::mpsc;
 use crate::app::{BgMsg, Message};
 
 /// Outbound commands sent to the emitter thread (which owns the Client).
-enum LiveCmd {
+pub(crate) enum LiveCmd {
     JoinChannel(String),
     Typing(String),
+    /// Close the socket and end the emitter thread (local logout).
+    Disconnect,
 }
 
 /// Shared connection health, readable cheaply from the render loop.
@@ -217,6 +219,12 @@ impl LiveClient {
                     LiveCmd::Typing(id) => {
                         client.emit("typing", json!({ "channelId": id }))
                     }
+                    LiveCmd::Disconnect => {
+                        if let Err(e) = client.disconnect() {
+                            tracing::warn!("live disconnect failed: {e}");
+                        }
+                        break;
+                    }
                 };
                 if let Err(e) = res {
                     tracing::warn!("live emit failed: {e}");
@@ -229,6 +237,32 @@ impl LiveClient {
 
     pub fn is_connected(&self) -> bool {
         self.health.is_connected()
+    }
+
+    /// Test-only: pretend a socket is up, with an emitter queue the test
+    /// can watch. Returns the receiving end of that queue.
+    #[cfg(test)]
+    pub(crate) fn fake_connected_for_test(&self) -> std::sync::mpsc::Receiver<LiveCmd> {
+        let (tx, rx) = channel::<LiveCmd>();
+        *self.cmd_tx.lock().expect("live lock") = Some(tx);
+        self.health.set_connected(true);
+        rx
+    }
+
+    /// Test-only: whether an emitter queue (and so a socket) is still held.
+    #[cfg(test)]
+    pub(crate) fn holds_socket_for_test(&self) -> bool {
+        self.cmd_tx.lock().expect("live lock").is_some()
+    }
+
+    /// Close our own socket (local logout or server switch), whether or not
+    /// the server has been reached. Never blocks: the emitter thread that
+    /// owns the Client disconnects it and exits.
+    pub fn disconnect(&self) {
+        if let Some(tx) = self.cmd_tx.lock().expect("live lock").take() {
+            let _ = tx.send(LiveCmd::Disconnect);
+        }
+        self.health.set_connected(false);
     }
 
     /// Queue a channel-room join (no-op when offline; never blocks).
@@ -336,6 +370,18 @@ fn now_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disconnect_tells_the_emitter_to_close_and_drops_the_socket() {
+        let live = LiveClient::new();
+        let rx = live.fake_connected_for_test();
+        live.disconnect();
+        assert!(!live.is_connected());
+        assert!(!live.holds_socket_for_test());
+        assert!(matches!(rx.try_recv(), Ok(LiveCmd::Disconnect)));
+        // Without a socket it is a harmless no-op.
+        live.disconnect();
+    }
 
     #[test]
     fn parse_user_num_strips_prefix_and_falls_back_to_guest() {
