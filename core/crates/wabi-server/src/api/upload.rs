@@ -10,6 +10,11 @@
 //! - Completed files: `{uploads_dir}/{uuid}.{ext}`
 //!
 //! The server must also serve static files from uploads_dir via a separate route.
+//!
+//! Credentials: init and complete need the signed-in account that started the
+//! upload (resuming through init too). The chunk route needs only the
+//! `x-upload-token` header, a capability token for that one upload; see
+//! [`upload_chunk`] for why the account is not checked there.
 
 use axum::{
     extract::{Query, State},
@@ -297,7 +302,16 @@ fn complete_size_matches(uploaded_bytes: u64, declared_size: u64, actual_size: u
     uploaded_bytes == declared_size && actual_size == declared_size
 }
 
-/// Upload a chunk
+/// Upload a chunk.
+///
+/// `x-upload-token` is a capability token for one upload: whoever holds it can
+/// append the next bytes at the session's current position, and nothing else.
+/// It is handed out only in the init response to the account that started (or
+/// resumes) the upload. The signed-in account is deliberately not checked here
+/// (owner's answer to question 46: upload reliability first): a 15-minute
+/// access token that lapses during a long upload must not stop it in the
+/// middle. Resuming and completing the upload do check the account. A wrong
+/// token is refused before any byte is staged.
 async fn upload_chunk(
     State(state): State<Arc<AppState>>,
     headers: axum::http::HeaderMap,

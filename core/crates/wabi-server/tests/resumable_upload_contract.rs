@@ -484,3 +484,77 @@ async fn branding_upload_is_admin_only() {
     assert_eq!(branding_call(&app, &token(owner, &secret)).await, StatusCode::OK);
     assert_eq!(uploads_tree(temp.path()).len(), before.len() + 1);
 }
+
+/// Question 46: `x-upload-token` is the chunk route's only credential (a
+/// capability for one upload). A chunk carrying any other token is refused
+/// and the staged bytes and the session's position stay as they were.
+#[tokio::test]
+async fn a_chunk_with_a_wrong_upload_token_is_refused_and_stages_nothing() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = Arc::new(AppState::new(config(temp.path())).await.unwrap());
+    let a = state.wdb.create_user("a", None, "registered-hash").await.unwrap();
+    let a_bearer = token(a, &state.config.jwt_secret);
+    let app = create_api_router(state.clone()).with_state(state.clone());
+
+    let (status, init) = json_call(
+        &app,
+        "/upload/resumable/init",
+        &a_bearer,
+        json!({
+            "fileName": "note.txt",
+            "fileSize": 4,
+            "mimeType": "application/octet-stream",
+            "channelId": ""
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let upload_id = init["uploadId"].as_str().unwrap();
+    let upload_token = init["uploadToken"].as_str().unwrap();
+    assert_eq!(
+        chunk_call(&app, upload_id, upload_token, 0, b"ab").await,
+        StatusCode::OK
+    );
+
+    let staging = temp.path().join("uploads/.tmp").join(upload_id);
+    let wrong_token = uuid::Uuid::new_v4().to_string();
+    assert_ne!(wrong_token, upload_token);
+    let status = chunk_call(&app, upload_id, &wrong_token, 2, b"cd").await;
+    assert!(!status.is_success(), "a wrong upload token was accepted: {status}");
+    assert_eq!(std::fs::read(&staging).unwrap(), b"ab", "staged bytes unchanged");
+    assert_eq!(
+        state
+            .upload_state
+            .sessions
+            .read()
+            .await
+            .get(upload_id)
+            .unwrap()
+            .uploaded_bytes,
+        2,
+        "the session position did not move"
+    );
+
+    // The right token, still with no sign-in, continues the upload.
+    assert_eq!(
+        chunk_call(&app, upload_id, upload_token, 2, b"cd").await,
+        StatusCode::OK
+    );
+    let (status, done) = json_call(
+        &app,
+        "/upload/resumable/complete",
+        &a_bearer,
+        json!({"uploadId": upload_id, "uploadToken": upload_token}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    let filename = done["fileUrl"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("/uploads/")
+        .unwrap();
+    assert_eq!(
+        std::fs::read(temp.path().join("uploads").join(filename)).unwrap(),
+        b"abcd"
+    );
+}
