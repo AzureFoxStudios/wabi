@@ -1201,7 +1201,7 @@ mod publication_operator_tests {
             max_body_size: None, mesh_enabled: false, mesh_peers: vec![],
             lore: LoreAddonConfig::default(),
         }).await.unwrap());
-        let app = crate::app_router::build_app_router(Arc::clone(&state));
+        let app = crate::app_router::build_operator_router(Arc::clone(&state));
         let pause = state.instance_operations.quiesce().await.unwrap();
         for (method, peer, secret) in [("GET", "127.0.0.1:33031", None),
             ("POST", "127.0.0.1:33032", None),

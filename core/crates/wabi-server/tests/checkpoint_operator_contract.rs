@@ -16,7 +16,7 @@ use std::{
 use tower::ServiceExt;
 use wabi_server::{
     adapter::WdbAdapter,
-    app_router::build_app_router,
+    app_router::build_operator_router,
     checkpoint_jobs::{CheckpointJobs, CheckpointPhase, CheckpointPolicy},
     config::{LoreAddonConfig, ServerConfig, ServerRole},
     instance_archive::{restore_inactive, LiveExportLimits},
@@ -135,7 +135,7 @@ async fn finished(state: &AppState) -> wabi_server::checkpoint_jobs::CheckpointJ
 async fn full_router_requires_loopback_and_secret_and_keeps_control_reachable_during_pause() {
     let temp = tempfile::tempdir().unwrap();
     let state = Arc::new(AppState::new(config(temp.path())).await.unwrap());
-    let app = build_app_router(state.clone());
+    let app = build_operator_router(state.clone());
     for method in ["GET", "POST"] {
         assert_eq!(
             call(&app, method, "127.0.0.1:33001", None).await.0,
@@ -168,7 +168,7 @@ async fn full_router_requires_loopback_and_secret_and_keeps_control_reachable_du
 async fn proxied_loopback_request_with_the_secret_is_not_an_operator() {
     let temp = tempfile::tempdir().unwrap();
     let state = Arc::new(AppState::new(config(temp.path())).await.unwrap());
-    let app = build_app_router(state.clone());
+    let app = build_operator_router(state.clone());
     let owner_before = *state.owner_user_id.read().await;
     let send = |method: &str, uri: &str, forwarded: Option<(&str, &str)>, body: &str| {
         let mut request = Request::builder()
@@ -218,7 +218,7 @@ async fn proxied_loopback_request_with_the_secret_is_not_an_operator() {
 async fn tailcat_pipe_tagged_loopback_request_with_the_secret_is_not_an_operator() {
     let temp = tempfile::tempdir().unwrap();
     let state = Arc::new(AppState::new(config(temp.path())).await.unwrap());
-    let app = build_app_router(state.clone());
+    let app = build_operator_router(state.clone());
     let owner_before = *state.owner_user_id.read().await;
     let token = state.tailcat.pipe_auth_token_for_tests().to_owned();
     let send = |method: &str, uri: &str, pipe: &[(&str, &str)], body: &str| {
@@ -298,7 +298,7 @@ async fn accepted_owned_job_drains_without_deadlock_restores_state_and_retains_s
         .send_message(&channel, user, "before snapshot", false, &[])
         .await
         .unwrap();
-    let app = build_app_router(state.clone());
+    let app = build_operator_router(state.clone());
     let held = state.instance_operations.quiesce().await.unwrap();
     let (status, accepted) = call(&app, "POST", "127.0.0.1:33002", Some(SECRET)).await;
     assert_eq!(status, StatusCode::ACCEPTED);
@@ -746,7 +746,7 @@ async fn signed_source_capture(export: Option<&checkpoint_field_export::Output>)
     assert_eq!(lock_before.dev(), lock_after.dev());
     assert_eq!(lock_before.ino(), lock_after.ino());
     let state = Arc::new(restarted);
-    let app = build_app_router(state.clone());
+    let app = build_operator_router(state.clone());
     let (restart_status, restart_body) = context_call(
         &app,
         &job.id,
@@ -849,7 +849,7 @@ async fn signed_source_capture(export: Option<&checkpoint_field_export::Output>)
 async fn source_route_refuses_forwarded_peer_account_token_unknown_jobs_and_default_off() {
     let temp = tempfile::tempdir().unwrap();
     let state = Arc::new(AppState::new(config(temp.path())).await.unwrap());
-    let app = build_app_router(state.clone());
+    let app = build_operator_router(state.clone());
     let id = uuid::Uuid::new_v4().to_string();
     let claims = wabi_server::auth_extractor::JwtClaims {
         sub: "1".into(),

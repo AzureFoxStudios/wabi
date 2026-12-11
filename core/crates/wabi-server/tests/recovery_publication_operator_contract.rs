@@ -10,7 +10,7 @@ use fixture::*;
 use serde_json::{json, Value};
 use std::{fs, path::Path, sync::Arc, time::Duration};
 use wabi_consensus::{runtime::RecoveryRuntime, source_context::SignedSourceContext};
-use wabi_server::{app_router::build_app_router, recovery_node::load, state::AppState};
+use wabi_server::{app_router::build_operator_router, recovery_node::load, state::AppState};
 use wabidb::{domain::{ChannelKind, MemberRole}, engine::wabi_store::WabiStore};
 
 fn historical(job: &Value, capture: &str) -> Value {
@@ -65,7 +65,7 @@ async fn configured_genuine_publication_preserves_original_receipt_and_refuses_u
     ] { env.set(name, value); }
     let config = config(root.path());
     let initial = Arc::new(AppState::new(config.clone()).await.unwrap());
-    let app = build_app_router(initial.clone());
+    let app = build_operator_router(initial.clone());
     let disabled = status(&app, &secret).await;
     assert_eq!(disabled["enabled"], false);
     assert_eq!(disabled["accepting"], false);
@@ -152,7 +152,7 @@ async fn configured_genuine_publication_preserves_original_receipt_and_refuses_u
     assert!(!state.checkpoint_jobs.status().jobs.iter().any(|job| job.id == first.id),
         "configured publication must exercise persisted Ready fallback outside UI history");
     assert!(state.wdb.get_message_typed(&message).await.unwrap().is_some());
-    let app = build_app_router(state.clone());
+    let app = build_operator_router(state.clone());
     leader(&followers, Some(1)).await;
     let enabled = status(&app, &secret).await;
     assert_eq!(enabled["enabled"], true);
@@ -263,7 +263,7 @@ async fn configured_genuine_publication_preserves_original_receipt_and_refuses_u
     policies[0].initialize = false;
     write_policy(&policy_path, &policies[0]);
     let state = Arc::new(AppState::new(config.clone()).await.unwrap());
-    let app = build_app_router(state.clone());
+    let app = build_operator_router(state.clone());
     leader(&followers, Some(successor)).await;
     assert_eq!(status(&app, &secret).await["jobs"], json!([]), "HTTP history must reset on restart");
     assert_eq!(historical(&publish(&app, &secret, &first.id).await, &first.id), receipt);
@@ -283,7 +283,7 @@ async fn configured_genuine_publication_preserves_original_receipt_and_refuses_u
     // Original historical metadata survives without a live majority. A new
     // operation cannot turn that historical receipt into present availability.
     let state = Arc::new(AppState::new(config.clone()).await.unwrap());
-    let app = build_app_router(state.clone());
+    let app = build_operator_router(state.clone());
     assert_eq!(historical(&publish(&app, &secret, &first.id).await, &first.id), receipt);
     refused(&app, &secret, &last.id).await;
     halt(state, app, Some(&policies[0])).await;
@@ -296,7 +296,7 @@ async fn configured_genuine_publication_preserves_original_receipt_and_refuses_u
     policies[0].work_timeout_seconds = 1;
     write_policy(&policy_path, &policies[0]);
     let state = Arc::new(AppState::new(config.clone()).await.unwrap());
-    let app = build_app_router(state.clone());
+    let app = build_operator_router(state.clone());
     let pause = state.instance_operations.quiesce().await.unwrap();
     let submitting_app = app.clone();
     let submitting_secret = secret.clone();
@@ -345,7 +345,7 @@ async fn configured_genuine_publication_preserves_original_receipt_and_refuses_u
     // Genuine writer fence vetoes even historical retry, and remains durable
     // across startup. The fixture never removes a fence to admit a writer.
     let state = Arc::new(AppState::new(config.clone()).await.unwrap());
-    let app = build_app_router(state.clone());
+    let app = build_operator_router(state.clone());
     state.wdb.engine().fence_local_writer().await.unwrap();
     refused(&app, &secret, &first.id).await;
     halt(state, app, Some(&policies[0])).await;

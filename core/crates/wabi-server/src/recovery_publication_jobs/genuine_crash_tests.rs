@@ -2,7 +2,7 @@
 //! encrypted control voters survive in the parent. No replacement writer,
 //! HTTP-202 crash, Manifest/Prepared cut, or full-instance HA is claimed.
 use super::genuine_restart as fixture;
-use crate::{app_router::build_app_router, config::ServerConfig,
+use crate::{app_router::build_operator_router, config::ServerConfig,
     recovery_node::{load, RecoveryNodeConfig}, state::AppState};
 use axum::{body::Body, http::StatusCode};
 use base64::Engine as _;
@@ -316,7 +316,7 @@ async fn seed_original(root: &Path, addresses: &[SocketAddr]) {
     let mut env = install_environment(root, &secret, &recipient);
     let config = fixture::config(root);
     let initial = Arc::new(AppState::new(config.clone()).await.unwrap());
-    let app = build_app_router(initial.clone());
+    let app = build_operator_router(initial.clone());
     let user = initial.wdb.create_user("crash_owner", None, "generated-fixture-hash").await.unwrap();
     initial.claim_ownership(user as i64, "crash_owner").await.unwrap();
     let channel = initial.wdb.create_channel("Original crash", ChannelKind::Text, user, false).await.unwrap();
@@ -411,7 +411,7 @@ async fn reopen_original(root: &Path) {
         assert_eq!(pending[0].stage, PublicationStage::Capture);
         assert!(node.control_state().await.unwrap().checkpoints.is_empty());
     }
-    let app = build_app_router(state.clone());
+    let app = build_operator_router(state.clone());
     let before = fixture::status(&app, &saved.secret).await;
     assert_eq!(before["accepting"], true);
     assert_eq!(before["jobs"], json!([]));

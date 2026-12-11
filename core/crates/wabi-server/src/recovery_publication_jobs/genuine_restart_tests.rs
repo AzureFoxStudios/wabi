@@ -353,7 +353,7 @@ fn full_router_automatically_reconciles_original_genuine_capture_intent() {
 #[ignore = "isolated child, executed only by the owned parent fixture"]
 async fn isolated_genuine_restart_child() {
     assert_eq!(std::env::var("WABI_TEST_GENUINE_RESTART_CHILD").unwrap(), "1");
-    use crate::{app_router::build_app_router, recovery_node::load};
+    use crate::{app_router::build_operator_router, recovery_node::load};
     use wabi_consensus::{runtime::PublicationStage, source_context::SignedSourceContext};
     use wabidb::{domain::ChannelKind, engine::wabi_store::WabiStore};
     let mut env = Environment::new();
@@ -374,7 +374,7 @@ async fn isolated_genuine_restart_child() {
     ] { env.set(name, value); }
     let config = config(root.path());
     let initial = Arc::new(AppState::new(config.clone()).await.unwrap());
-    let app = build_app_router(initial.clone());
+    let app = build_operator_router(initial.clone());
     let user = initial.wdb.create_user("restart_owner", None, "generated-fixture-hash").await.unwrap();
     initial.claim_ownership(user as i64, "restart_owner").await.unwrap();
     let channel = initial.wdb.create_channel("Restart capture", ChannelKind::Text, user, false).await.unwrap();
@@ -431,7 +431,10 @@ async fn isolated_genuine_restart_child() {
     }
     let original_intent = fs::read(&intent).unwrap();
     let intent_inode = inode(&intent);
-    let app = build_app_router(state.clone());
+    // Startup always builds the main router, and that is what attaches the
+    // restart worker; operator requests go through the operator door.
+    drop(crate::app_router::build_app_router(state.clone()));
+    let app = build_operator_router(state.clone());
     {
         let publisher = state.recovery_publication.as_ref().unwrap();
         let original_worker = publisher.inner.restart.lock().unwrap().worker.as_ref().unwrap().id();
