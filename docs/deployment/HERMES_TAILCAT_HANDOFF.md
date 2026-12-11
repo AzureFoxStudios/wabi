@@ -46,7 +46,12 @@
   now requires the sidecar present — run the fetch script once per build machine.**
 - ✅ Webview traffic routing: `tailcat_connect` starts the SOCKS tunnel + a local HTTP/WS
   forwarder and returns `{socksPort, proxyPort}`; the app switches its server URL to
-  `http://127.0.0.1:<proxyPort>` and back on disconnect.
+  `http://127.0.0.1:<proxyPort>` and back on disconnect. The forwarder answers only requests
+  addressed to its exact host and port (`127.0.0.1:<proxyPort>` or `localhost:<proxyPort>`) and
+  refuses, with 403 and before dialling the server, any request carrying another web page's
+  `Origin` (`null` included). Limits: a web page can still send simple requests without an
+  `Origin` that it cannot read the answers to, until the tunnel key lands; and programs on the
+  same computer can reach the tunnel's SOCKS port directly, which this app cannot lock.
 - ✅ Discoverability: dismissible callout on the admin overview (shows only when the tailcat
   binary is present and the feature is off).
 - ✅ Self-hosted DERP: `WABI_TAILCAT_DERPMAP_URL` env → listener `--derpmap-url`; guide at
