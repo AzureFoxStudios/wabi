@@ -485,7 +485,18 @@ async fn delete_channel(
                     .max()
                     .unwrap_or(0)
                     + 1;
+                // Only the deleted room's direct children lose their parent.
+                // Deeper rooms keep theirs: a breakout stays under its voice
+                // room, whose membership and bans still guard it.
                 for channel_id in deleted_ids.iter().skip(1) {
+                    let direct_child = all_channels.iter().any(|channel| {
+                        channel.channel_id == *channel_id
+                            && channel.is_active
+                            && channel.parent_id.as_deref() == Some(id.as_str())
+                    });
+                    if !direct_child {
+                        continue;
+                    }
                     state
                         .wdb
                         .update_channel(

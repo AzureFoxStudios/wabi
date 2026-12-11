@@ -4995,3 +4995,101 @@ async fn group_call_events_never_reach_staff_outside_the_group() {
         assert_eq!(answers[0]["code"], "call_access_denied", "{name}: {}", answers[0]);
     }
 }
+
+/// "Delete folder, keep channels" moves only the rooms directly inside the
+/// folder. A breakout stays under its voice room, so that room's membership
+/// and bans still decide who may open the breakout.
+#[tokio::test]
+async fn keeping_a_deleted_folders_rooms_leaves_breakouts_under_their_voice_room() {
+    for banned_from_voice in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let state = server(dir.path()).await;
+        let (member, _admin, owner) = users(&state).await;
+        let app = create_api_router(state.clone())
+            .with_state(state.clone())
+            .layer(wabi_server::socketio::create_socket_layer(state.clone()));
+        let owner_token = jwt(&state, owner);
+        let make = |name: &'static str, kind: ChannelKind| {
+            let state = state.clone();
+            async move { state.wdb.create_channel(name, kind, owner, false).await.unwrap() }
+        };
+        let set_parent = |child: String, parent: String| {
+            let state = state.clone();
+            async move {
+                state
+                    .wdb
+                    .update_channel(&child, &json!({ "parent_id": parent }), owner)
+                    .await
+                    .unwrap();
+            }
+        };
+        let folder = make("folder", ChannelKind::Category).await;
+        let voice = make("voice", ChannelKind::Voice).await;
+        let inner = make("inner folder", ChannelKind::Category).await;
+        let breakout = make("breakout", ChannelKind::Voice).await;
+        let text = make("text", ChannelKind::Text).await;
+        set_parent(voice.clone(), folder.clone()).await;
+        set_parent(inner.clone(), folder.clone()).await;
+        set_parent(breakout.clone(), voice.clone()).await;
+        set_parent(text.clone(), inner.clone()).await;
+        state
+            .wdb
+            .add_channel_member(&breakout, member, MemberRole::Member)
+            .await
+            .unwrap();
+        if banned_from_voice {
+            state
+                .wdb
+                .add_channel_member(&voice, member, MemberRole::Member)
+                .await
+                .unwrap();
+            state
+                .get_blacklist()
+                .await
+                .unwrap()
+                .restrict_channel(&voice, member as i64, "ban", None)
+                .await
+                .unwrap();
+        }
+        assert!(
+            wabi_server::channel_access::require_access(&state, member as i64, &breakout)
+                .await
+                .is_err(),
+            "voice room policy must keep the member out of its breakout before the delete"
+        );
+
+        let (status, body) = request(
+            &app,
+            Method::DELETE,
+            &format!("/channels/{folder}?preserve_children=true"),
+            &owner_token,
+            json!(null),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+
+        assert!(state.wdb.get_channel(&folder).await.unwrap().is_none());
+        let parent = |id: String| {
+            let state = state.clone();
+            async move { state.wdb.get_channel(&id).await.unwrap().unwrap().parent_id }
+        };
+        assert_eq!(parent(voice.clone()).await, None, "direct child moves to the top level");
+        assert_eq!(parent(inner.clone()).await, None, "direct child moves to the top level");
+        assert_eq!(
+            parent(breakout.clone()).await.as_deref(),
+            Some(voice.as_str()),
+            "breakout stays under its voice room (banned_from_voice={banned_from_voice})"
+        );
+        assert_eq!(
+            parent(text.clone()).await.as_deref(),
+            Some(inner.as_str()),
+            "a nested folder keeps its rooms"
+        );
+        assert!(
+            wabi_server::channel_access::require_access(&state, member as i64, &breakout)
+                .await
+                .is_err(),
+            "deleting the folder opened the breakout (banned_from_voice={banned_from_voice})"
+        );
+    }
+}
