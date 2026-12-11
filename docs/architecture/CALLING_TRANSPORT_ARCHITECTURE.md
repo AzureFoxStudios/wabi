@@ -168,11 +168,12 @@ attaches no sink to a `screen-share-outbound` connection, so nobody hears or
 sees them. A review judged this not a problem; send-only transceivers on the
 sharer's side would stop it and are not built.
 
-`community_voice_never_relays_p2p_call_signaling` currently fails on that
-branch (full run at `8787575`): its server-muted sender uses a `webrtc-offer`
-as the marker that earlier emits were handled, and Q20 now refuses that offer,
-so the test times out before its final check. The test needs a different
-marker; it was not changed with Q20.
+`community_voice_never_relays_p2p_call_signaling` failed on that branch
+after Q20 (full run at `8787575`), because its server-muted sender used a
+`webrtc-offer` as the marker that earlier emits were handled. Since `5735d8c`
+(test only) her marker is a `webrtc-answer` to another member's share, which
+Q20 still allows, and the test also checks that her own share offer is not
+relayed; it passes again.
 
 The relay name does **not** mean that microphone samples are persisted as
 WabiDB events. Call control uses the server's session/API/WebSocket machinery;
