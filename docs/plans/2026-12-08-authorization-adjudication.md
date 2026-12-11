@@ -593,6 +593,27 @@ Eleventh reply (owner, 2026-12-11), on L1 and L2: "L1a L2a"
 | L1: should voice kick and channel ban also take the person out of that one LiveKit room | (a): yes, as a small follow-up to the S1 tasks, using the same removal job limited to that one room. A read-only round plans it and a second reader attacks the plan before anything is built. It keeps the rank rule the kick or channel ban already passed and adds no new staff power. Like the rest of the LiveKit work it cannot be tried against a real LiveKit server in the sandbox. |
 | L2: should the sign-out tools that work only on the machine itself also ask for the owner's password | (a): no. The console door keeps its gate (the machine's secret, and only requests from the machine itself); the signing-key commands keep theirs (a stopped server plus access to its files). Nothing is built for this. |
 
+Planning of the eleventh reply (2026-12-11). A read-only round (run `wf_85aed9b0-6c6`, added to `results/tenth-reply-plans.json`) planned L1 (a). A second reader reported seven problems, two of them important; the planner accepted all seven and revised the plan. Six tasks (`l1-`) joined the build order and `s1-docs-livekit-removal` was changed so it no longer writes about kick or ban. Nothing is built yet.
+
+What the plan builds:
+
+- Voice kick. There is one way to kick, the live event `voice-channel-kick` (`socketio/voice_channels.rs:597`). After the kick's own rank check has passed and the kick has succeeded, the server queues a background job that asks the LiveKit Media Node to take that account's devices out of that one room. A kick is not a ban: the person may rejoin through Wabi straight away, as today. A device that comes back on its own, with a join token it still holds and without going through Wabi, is removed again, for at most one hour. The second reader showed why this matters: a rejoin through Wabi passes the room's user limit and shows on the list, and a silent rejoin skips both.
+- Channel ban on a voice room, placed from a report or by a safety rule. The server asks the Media Node to take the account out of the room and its breakout rooms, including a join token handed out just before the ban, and to keep removing them there for one hour. New join tokens are already refused to a channel-banned person today (`channel_access.rs:186-192`).
+- Lifting a channel ban ends that watch only in rooms where no other ban still covers the person.
+- The kick or ban never waits for LiveKit and never fails because of it. It adds no staff power. DM and group calls are not touched; they never get a LiveKit token (`api/media.rs:564-566`).
+- An older Media Node refuses the new request and removes nobody; the server logs a warning.
+
+Where it goes: the Media Node task at the end of round 8d; the four server tasks at the end of round 8e, after the `s1-` tasks; the docs task at the end of round 8f.
+
+Agent's choices in this plan, open to the owner's correction: a ban also reaches the breakouts under the room; automatic safety-rule bans count as channel bans; the one-hour limits and the other numbers are carried over from the `s1-` tasks; the room-scoped removal is its own operation, not a new field on the account-wide job, so an older node cannot misread it.
+
+Not checked by anyone: anything about a real LiveKit server (join-time units, its answers for a missing participant, whether it refreshes tokens itself, what it does with a duplicate identity); whether a voice admission can exist without a list entry at kick time (the builder reads this first).
+
+The same gap exists elsewhere and is not planned. Asked of the owner in chat on 11 December; nothing is built for either until answered:
+
+- V1. A timeout. As planned (`f2-` tasks), a timed-out person stays in a voice call and can only listen, on the built-in relay and on LiveKit. The owner's answer 19 said "Timeout probably stops them being in call right?", which was read then as "stops them speaking". Should a timeout take the person out of the call instead? Recommended: keep listening only, which matches a timeout in text channels (read, not post), as the owner described it in answer 13: "an all channel post block".
+- V2. Leaving a voice room without a sign-in ending: the person leaves on purpose or is moved to another room; the room is deleted or a breakout closes; a role change hides the room. Wabi takes them off its own list and refuses new join tokens where the room is closed to them, but nothing tells LiveKit, so a modified app could stay connected to that LiveKit room. Whether the others in the room would still see that person was not checked. Recommended: plan one follow-up that makes a LiveKit room follow Wabi's own list for that room, read-only first with a second reader, without ending calls on a short network drop.
+
 ## Rules for this work
 
 - A finding counts only when it names the attacker, the request and what they gain. "Looks unguarded" is not a finding.

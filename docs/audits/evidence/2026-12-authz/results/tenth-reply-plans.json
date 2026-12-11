@@ -1,5 +1,5 @@
 {
- "about": "Read-only round wf_26ea863f-99a (11 December 2026) for the owner's tenth reply. For S1 (a ban, a sign-out or closing guest access takes the person out of a call on the experimental LiveKit relay) and S2 (the owner's single-token sign-out tool): a plan (plan:), a second reader's attack (attack:) and the revised plan (revise:). Every agent result, keyed by run id and label. Plans are claims checked by a second reader, not built code. LiveKit's own documentation could not be reached from the sandbox: what the plans say about LiveKit's API is from memory and is marked so; lines marked 'not checked' were not read by anyone.",
+ "about": "Read-only round wf_26ea863f-99a (11 December 2026) for the owner's tenth reply. For S1 (a ban, a sign-out or closing guest access takes the person out of a call on the experimental LiveKit relay) and S2 (the owner's single-token sign-out tool): a plan (plan:), a second reader's attack (attack:) and the revised plan (revise:). Every agent result, keyed by run id and label. Plans are claims checked by a second reader, not built code. LiveKit's own documentation could not be reached from the sandbox: what the plans say about LiveKit's API is from memory and is marked so; lines marked 'not checked' were not read by anyone. Added later the same day: read-only round wf_85aed9b0-6c6 for the owner's eleventh reply (\"L1a L2a\"), answer L1 (a): a plan, a second reader's attack and the revised plan for taking a person out of one LiveKit room when they are kicked from a voice room or banned from its channel. The same limits apply: nothing was tried against a real LiveKit server.",
  "wf_26ea863f-99a/plan:s1-livekit-removal": {
   "reading": "HOW I READ THE OWNER. \"Livekit needs to be prepared despite not being tested\" means: build the removal now, even though no real LiveKit server can be tried here, and say plainly what was never tried. \"if we know a bug we should fix the bug\" means: a LiveKit bug found while reading for this work gets fixed in the same round if it is small, not just written down. I found three such bugs and planned fixes for them (see 3, 6 and 7 below). The owner's earlier words still bind this work: on bans, \"If you're banned you are walled out\"; closing guest access signs guests out; and the rank rule. This plan adds no new staff power. It only follows cut-offs that already passed their own rank checks.\n\nWHAT THE CODE DOES TODAY (read on branch claude/bold-pasteur-gfch5s at 6078352; the files with local edits are Lore and tests, none of them media files).\n\n1. Who holds the LiveKit key and secret. The Wabi server (the Authority) never holds them. It asks a separate \"Media Node\" program to sign join tokens through its job queue (core/crates/wabi-server/src/api/media.rs:1-6, media.rs:641-656). The Media Node is the Python program scripts/wabi-media-node.py. It reads LIVEKIT_API_KEY and LIVEKIT_API_SECRET (wabi-media-node.py:216-219) and signs the token (wabi-media-node.py:248-313). docker-compose.yml:236-242 gives the secret only to the Media Node and the LiveKit container. One Media Node can serve several separate Wabi servers (wabi-media-node.py:7, the \"sharing\" field, docker-compose.yml:227-229). The Rust helper in helper_client.rs:470-620 treats every media_relay job as \"start a room\". It never reads \"operation\" and never signs tokens. Removal jobs will only go to nodes that advertised provider \"livekit\", as the existing permission updates already do (media_permissions.rs:53-55), and the Rust helper does not advertise (grep found no advertisement code in helper_client.rs).\n\n2. How a join token is made. POST /api/media/livekit/token (media.rs:540) only works in builds with the default-off feature experimental-livekit-broker (media.rs:545-547; Cargo.toml:129). It refuses:\n- bots and empty socket ids (media.rs:548-550);\n- a credential that is no longer current (media.rs:553-556);\n- a person who cannot open the room, or a room that is not a voice room (media.rs:560-566);\n- a socket that is not this account's live Socket.IO socket (media.rs:570-582);\n- a caller with no voice admission (media.rs:583-589).\nThe token's identity is \"user:<id>:device:<16 hex of a hash of the socket id>\" (media_permissions.rs:14-18, media.rs:639). The room name is \"wabi-<tenant>-room-<uuid>\" (media/mod.rs:343-349, 307-313). The display name is the account name (media.rs:637-638). Grants: roomJoin for that one room, plus canPublish, canSubscribe and canPublishData, and publish sources that follow mute, timeout and listen-only (media.rs:620-656; wabi-media-node.py:288-301). Life: the server asks for 60 seconds (media.rs:649). The node never goes below 60 or above 3600 (wabi-media-node.py:38-39, 284-287) and back-dates the token by 5 seconds (wabi-media-node.py:292). So a token stays usable for about 60 seconds after it is signed. After a cut-off, no new token is given out: the credential check (media.rs:553) and the live-socket check (media.rs:570-582) refuse it, and a token that finishes signing after the cut-off is refused again (media.rs:676-683).\n\n3. What each cut-off does today.\n- Every account sign-out goes through one function, update_revocations (state.rs:1112-1144). That covers revoke_user (state.rs:1175), end_sign_in (state.rs:1159-1170), revoke_user_other_sessions (state.rs:1190) and revoke_all_tokens (state.rs:1197). Other paths commit their own sign-out and then publish it: the socket ban (wiring_handlers.rs:550-568), owner transfer (auth_credentials.rs:238-281), reused or rotated refresh tokens (auth_credentials.rs:325-379), password change and staff reset (auth_credentials.rs:499-547), and owner recovery (recovery_codes.rs:280-298). The server-centre ban calls revoke_user and evict_server_user (server_center.rs:1510-1517). Closing guest access calls revoke_user and disconnect_revoked_sockets (guest_departure.rs:106, 137, 161).\n- On the built-in relay, all of these close the person's Socket.IO sockets (shared.rs:304-322 and 290-297). Closing a socket drops its voice admission (presence.rs:584) and takes it out of the relay room. Call-state /ws connections close at their next once-a-second check (state.rs:1153-1156, doc comment).\n- On LiveKit, none of them does anything. No code anywhere asks LiveKit to remove someone. A grep for RemoveParticipant, remove_participant and RoomService found only UpdateParticipant (wabi-media-node.py:316-386) and an unrelated DM helper (wabidb dm_auth.rs:20).\n- Channel ban (evict_channel_user_rooms, shared.rs:84-130) and voice kick (voice_channels.rs:597-700) take the person out of the roster and the relay. They also drop the voice admission and, for a kick, tell the client to leave. They do nothing to LiveKit. If a client ignores the kick, its LiveKit media goes on.\n- Timeout, server mute and server deafen change grants through UpdateParticipant (media_permissions.rs:33-136, called from voice_moderation.rs:133, 225, 301, 404, server_center.rs:1528-1532, socketio/messages.rs:44, api/messages.rs:216). They never remove anyone.\n\n4. The bugs I found by reading.\n(a) No cut-off ends a LiveKit call (above).\n(b) Grant updates and any device-by-device removal only reach identities of sockets that are live right now (media_permissions.rs:83-104). A device whose Socket.IO connection dropped and came back gets a new socket id, but its LiveKit connection keeps the old identity. That LiveKit identity can then no longer be found.\n(c) Probable reconnect loop in the web app. The join token lives 60 seconds and the app's refresh buffer is also 60 seconds (frontend/src/lib/callingTypes.ts:190). The app computes delay = max(0, exp - now - 60000), which comes out as about 0 (callingLivekitTokenRefresh.ts, scheduleLivekitTokenRefresh). The refresh handler then disconnects and reconnects the call (calling_impl_core.ts:572-578), and the reconnect schedules the same thing again (callingLivekit.ts:594-596). I found this by reading only; nothing was run.\n(d) A shared Media Node accepts, from any paired Wabi server, a room name of its choosing for signing tokens and for grant updates. It only checks the node id (wabi-media-node.py:500-503). So one community's server could sign a join token for another community's room on the same node. Adding a remove operation would make this worse.\n\n5. Can one sign-in's devices be told apart? Not today: the identity carries only the user id and a hash of the socket id. I plan to add a stable tag of the sign-in to the identity. The web app already reads only the part after \"user:\" up to the next colon (callingLivekit.ts:120-128), so the longer identity keeps working there. The sign-in id itself comes from the token id (state.rs:295-311).\n\n6. Failure handling. Queuing a job only adds it to a list in memory and to a file (jobs/mod.rs:163-182). It never waits for the node. A failed job goes back to the queue until it passes its retry limit, then it is set aside with its error kept (jobs/mod.rs:248-261; stale running jobs are handled at jobs/mod.rs:317-364). A ban or sign-out therefore never waits on LiveKit or on the node. A pending job waits until its node comes back; I did not check whether it ever expires.\n\n7. LiveKit's own documentation could not be reached (docs.livekit.io does not resolve in this session's network). From memory, not checked:\n- RemoveParticipant is POST /twirp/livekit.RoomService/RemoveParticipant with {room, identity}, signed with a roomAdmin grant for that room. ListParticipants is POST .../ListParticipants with {room}. A participant who is not there gives a not_found error.\n- Removing someone does not cancel their token.\n- LiveKit sends connected clients fresh tokens of its own, which they use to reconnect. How long those last is not checked.\n- A call stays up after the join token expires, because the token is checked only when joining or reconnecting.\nThe existing node already uses the same signing style for UpdateParticipant (wabi-media-node.py:347-356), and its tests use a local stand-in server (scripts/tests/test_wabi_media_node.py:255-300).\n\nWHAT I DECIDED.\n- Removal is triggered from the sign-out itself, not from a socket closing, so a network drop never ends a call.\n- One pure rule maps each sign-out to a scope:\n  - one sign-in ended (sign-out, reused refresh token) → that sign-in's devices;\n  - every sign-in of the account ended (ban, \"sign out this account\", staff password reset, guest closing, owner transfer for the old owner) → every device of the account;\n  - your own password change → every device except the sign-in that made the change;\n  - \"sign out everyone\" and owner recovery → every Wabi identity.\n  - A plain single-token revoke (normal refresh rotation, and the S2 tool as it is today) removes nothing.\n- For each LiveKit room of this server that is assigned or active, the server queues one remove job. The node removes the people who match, treats \"not there\" as done, and keeps watching the identities it removed (plus the tokens signed in the last 75 seconds) for one hour, so they cannot walk back in.\n- The node also learns which community it serves on each pairing and refuses room-admin work for any other community's rooms.\n- The web app stops tearing calls down every minute.\n- Nothing here changes a WabiDB record. The new data lives in the job-queue JSON file, the Media Node's own pairing file, and memory. Voice kick and channel ban are left for the owner (choices).",
   "tasks": [
@@ -1029,5 +1029,743 @@
    "Deploying, restarting or reconfiguring the owner's server or a Media Node."
   ],
   "plain_summary": "Today, a ban, a sign-out or closing guest access cuts a person off from Wabi's own call relay, but leaves them in any call on the experimental LiveKit relay, because nothing ever asks LiveKit to remove anyone. After these tasks, each of those cut-offs queues, in the background, one job per Media Node (the separate program that holds the LiveKit key). The node then takes that person's devices out of that server's live LiveKit rooms and keeps watching for an hour, so they cannot walk back in. Joining a call is never slowed by removals, a removal that runs late cannot throw out someone who rejoined legitimately, and the ban or sign-out never waits for LiveKit. Three small LiveKit bugs found while reading are fixed too: the app rejoining a call over and over, a shared Media Node acting on another community's rooms, and devices that could not be found after a reconnect. No stored data, settings or screens change, nothing has been tried against a real LiveKit server, both the Wabi server and the Media Node must be updated, and voice kick and channel ban are left for the owner to decide."
+ },
+ "wf_85aed9b0-6c6/plan:l1-kick-and-channel-ban-leave-livekit-room": {
+  "reading": "HOW I READ THE OWNER. \"L1a\" answers the question as put: when someone is kicked from a voice room or banned from a channel, Wabi also asks the experimental LiveKit relay to take that person out of that one room, as a small follow-up to the nine s1- tasks. \"L2a\" means nothing is built for L2. The owner's earlier words still bind. On bans: \"If you're banned you are walled out.\" The rank rule also binds, and server rank gives no power inside private DMs and groups. So nothing here adds a new staff power. Each removal is queued only after the kick's or ban's own checks have passed, and only after the kick or ban itself succeeded.\n\nWHAT THE CODE DOES TODAY (HEAD 28bbc97). git status lists four files with local edits: instance_sidecars.rs, replication_transport.rs, db_replica_process_contract.rs and EXPERIMENTAL_DB_REPLICA.md. I read none of them.\n\n(1) VOICE KICK. There is exactly one way to kick: the Socket.IO event \"voice-channel-kick\" (wiring.rs:188, handled by on_voice_channel_kick at voice_channels.rs:597).\n- There is no REST route. A grep for \"kick\" in api/ finds only a comment at media.rs:676.\n- The terminal client has no voice or moderation commands. The grep for kick/voice in wabi-tui/src finds only labels (ui.rs:358-363).\n- A report case action cannot kick. CaseActionKind has no kick (server_center.rs:129).\n- \"kick-group-member\" removes someone from a group's membership (group_members_messages.rs:12), not from a voice room.\n- The \"ban-user\" event is a no-op refusal (dm_moderation.rs:214-238).\nWho may kick:\n- Only in a Voice-kind room (require_call_channel with ChannelKind::Voice, voice_channels.rs:607 and :640). Never in a DM or group.\n- Not guests (:610-616). Only admins or Moderators (:618-626).\n- Only someone of lower rank, or yourself (:627-637, through voice_moderator_outranks at voice_moderation.rs:27-32). With the owner's staff_peer_actions switch on, an admin may also kick another admin (PeerAction::VoiceModeration).\nWhat a kick does:\n- It takes every socket of that account off Wabi's roster for that one room (:643-662).\n- It ends their built-in relay rights by advancing the voice intent, leaving the room \"wabidb-call-channel:<id>\" and dropping the header cache (:653-658).\n- It removes their voice admissions (:671-673) and sends \"voice-self-kicked\" (:675-685).\n- It does nothing to LiveKit.\n- If the person is not on Wabi's roster, the handler returns early and does nothing (:666-668). A modified app that left Wabi's roster but stayed in the LiveKit call is exactly that case.\n- A kick saves nothing. on_voice_channel_join (voice_channels.rs:12-130) checks access, policy, timeout and capacity, but no kick record. So a kicked person may come straight back.\nDecision: a kick removes only that account's devices in that one LiveKit room that joined at or before the moment of the kick, with no watch afterwards. The removal is queued even when the roster had no entry.\n\n(2) CHANNEL BAN. Three places place one today:\n- A report case action \"channel_ban\" (apply_report_action, server_center.rs:1433; restrict_channel at :1503; evict_channel_user at :1524-1526). Callers pass staff_auth (:1436) and the rank checks: the owner cannot be restricted (:1450); only the owner restricts an admin (:1453); the caller must outrank the target (:1456). Channel restrictions are refused in a DM or group (:1463-1465).\n- The automatic safety-rule Ban in a live message (socketio/messages.rs:55-64). The owner is exempt (:216).\n- The same safety-rule Ban in a REST message (api/messages.rs:220-225). The owner is exempt (:199).\n- The planned q15-peer-admin-channel-timeout-and-ban (round 8d) lets a peer admin channel-ban another admin from a report while the switch is on. It changes only the checks in apply_report_action.\n- No live event and no terminal command places a channel ban.\n- Lifting is only the case action \"lift_channel_ban\" (:1506).\nWhat a ban does:\n- evict_channel_user (shared.rs:49-83) removes the account's sockets from the room's chat, media and game rooms, its voice admissions and its roster slots, and takes it out of a group call (shared.rs:86-126).\n- It walks the Voice breakout rooms under the room (shared.rs:67-82). Every breakout then refuses the person, because channel_role_allows checks a ban on each Voice parent (channel_access.rs:118-127).\n- It does nothing to LiveKit and does not refresh LiveKit grants. Only timeouts refresh grants (server_center.rs:1530).\nJoin tokens after a ban:\n- create_livekit_token (media.rs:540) refuses a channel-banned person. require_access refuses a ban (media.rs:561; channel_access.rs:186-192) and refuses breakouts through the parent check.\n- A token is only for Voice rooms (media.rs:564-566). It needs the exact socket's voice admission (media.rs:584-590), and the ban removes that admission. All of this is checked again before the token is returned (media.rs:687-711).\n- The gap: a token handed out shortly before the ban stays valid. The server asks for 60 seconds (media.rs:649), and the node back-dates the token 5 seconds and signs at least 60 (wabi-media-node.py:284-295). A modified app can use it to walk back into LiveKit, which never asks Wabi.\n- Breakout rooms and media rooms: LiveKit rooms exist only for Voice rooms, one per room (media.rs:564; find_by_channel at media/mod.rs:269-276). So the rooms a ban reaches are the banned room, if it is Voice, plus its Voice breakouts. A text-channel ban reaches no LiveKit room. DM and group calls never get a LiveKit token (media.rs:564-566). So a safety-rule ban in a private chat queues nothing, and no rank power enters private chats.\nDecision:\n- A ban removes the account's devices that joined at or before the ban from the room and its breakouts.\n- It also removes, exactly, the account's join tokens handed out in the last 75 seconds for those rooms. This uses the s1 recent-token list.\n- It watches those identities in those rooms for one hour, the same bounded watch as s1.\n- Lifting the ban ends that watch. Without this, a person whose ban was lifted would be thrown out again when they rejoin from the same tab, because the LiveKit identity is built from the socket id (media_permissions.rs:14-18 per the s1 plan; media.rs:536-538 checked).\n- A lift also cancels a pending ban removal for that account and those rooms, so a retried ban job cannot run after the lift.\n\n(3) THE SAME GAP ELSEWHERE. See not_planned. None of these remove anyone from LiveKit today: a timeout (changes grants only), a voice-room delete, breakout closing, a role change, moving someone between rooms. The s1 tasks cover every action that ends a sign-in.\n\n(4) THE JOB. s1-node-removes-livekit-participants defines remove_participants. Its fields are cutoffAt, up to 64 rooms (each checked by _require_own_room), signInTags, accountPrefixes, everyone, identities and keepSignInTags. Exact identities are removed whatever their join time and are watched for an hour. Prefix sweeps use joinedAt <= cutoffAt. s1-cutoffs-queue-livekit-removal sends this job for every live LiveKit room of this server, one job per node. Neither job can say \"only these rooms, and no watch\".\n\nI do not add a field to that job. An s1 node handed a field it does not know might treat it as an account-wide job with a one-hour watch. I add a sibling operation, \"remove_room_participants\", which reuses the node's removal code. Its fields:\n- cutoffAt;\n- rooms: the room and its breakouts;\n- exactly one accountPrefix;\n- identities: only for a ban, and each must start with that prefix;\n- watch: false for a kick, true for a ban;\n- release: true for a lift.\nHow an older node fails safely: both a node from before s1 and an s1-only node answer \"unsupported media operation\" (wabi-media-node.py:585). The job is retried twice and then set aside (jobs/mod.rs:250-255). The s1 warning, extended here, is logged. An older node never removes anyone, from this room or any other.\n\nNUMBERS. All are reused from s1: the one-hour watch, the 75-second recent-token list, the 30-second watch pass, 2 retries, the 120-second rule when LiveKit gives no join time, and 64 rooms per job.\n\nNo stored WabiDB record, settings file or screen changes. Nothing deploys, restarts or reconfigures the owner's server or a Media Node.",
+  "tasks": [
+   {
+    "id": "l1-node-removes-from-one-room",
+    "title": "The Media Node can take one account's devices out of only the named LiveKit rooms of its own Wabi server: for a kick only those that joined at or before the kick and with no watch afterwards, for a channel ban also its recent join tokens with a one-hour watch in those rooms, and a lift ends that watch.",
+    "kind": "behaviour",
+    "today": "Not built yet. After s1-node-removes-livekit-participants (round 8d) the node will know remove_participants, which is account-wide or sign-in-wide. Its exact identities are removed whatever their join time and watched for an hour. Any other operation is refused with ControllerError('unsupported media operation: ...') (wabi-media-node.py:585 today). The node cannot remove someone from one room without a watch, cannot limit a watch to some rooms, and cannot end a watch.",
+    "change": "1. In scripts/wabi-media-node.py add remove_room_participants(payload), run on the same worker thread and queue as remove_participants (the s1 dispatch in run()).\n2. The payload holds only these keys:\n- cutoffAt: int unix seconds;\n- rooms: 1 to 64 entries of {tenantNamespace, roomId, externalRoomName}, each passed through _require_own_room;\n- accountPrefix: one string matching ^user:[0-9]+:$;\n- identities: up to 256 strings, each starting with accountPrefix and at most 256 characters;\n- watch: bool;\n- release: bool.\nrelease true with non-empty identities or watch true is refused. An unknown key, or a missing key or a key of the wrong type, is refused before any request.\n3. release true: drop from the room-ban watch every entry under accountPrefix for those rooms. Record a release mark {(room, accountPrefix): cutoffAt}, kept 3600 seconds. Make no LiveKit request. Return {released: n}.\n4. Otherwise:\n- Skip any room whose release mark for accountPrefix is later than this job's cutoffAt, and count it as skippedReleased.\n- Then reuse the s1 steps: ListRooms once, keeping only the job's rooms; ListParticipants on each.\n- Remove a participant when (i) its identity is in identities, whatever its join time; or (ii) its identity equals accountPrefix without the trailing colon, or starts with accountPrefix, and joinedAt <= cutoffAt.\n- Without joinedAt, rule (ii) applies only while now - cutoffAt <= 120, and the skip is counted.\n- Nothing outside the job's rooms is listed or removed.\n5. Only when watch is true, put every removed identity and every exact identity into a separate in-memory room-ban watch {room: {identity: (accountPrefix, until = now + 3600)}}, at most 1024 per room. The s1 30-second watch pass also checks this map. A release clears only this map, never the s1 account watch.\n6. Return counts only {removed, notPresent, roomsChecked, skippedReleased}. Log counts, never identities.",
+    "files": [
+     "scripts/wabi-media-node.py",
+     "scripts/tests/test_wabi_media_node.py"
+    ],
+    "failing_test": "scripts/tests/test_wabi_media_node.py, new tests using the permission_server stand-in as s1 extends it (ListRooms, ListParticipants with joinedAt, recorded RemoveParticipant, 404 and 500).\n(a) Kick shape: rooms [A] (B is also live), accountPrefix 'user:42:', cutoffAt T, watch false.\n- It removes 'user:42:signin:x:device:a' joined at T-10 in A.\n- It keeps 'user:42:signin:x:device:b' joined at T+5.\n- It keeps 'user:420:...' and 'user:4:...'.\n- It sends no ListParticipants for B.\n- After one watch pass with the clock patched +31 seconds, device a listed again in A is not removed.\n(b) Ban shape: identities ['user:42:signin:x:device:c'] joined at T+20, watch true. c is removed. Listed again after +31 seconds, it is removed again. After +3601 seconds it is not.\n(c) Release for 'user:42:' in A. A re-listed c is not removed by the next pass. An s1 account-watch entry for the same identity, placed by a remove_participants job, still removes it.\n(d) A ban job with cutoffAt T handled after a release with cutoffAt T+50 for A sends no RemoveParticipant and reports skippedReleased 1.\n(e) Each of these is refused before any request: an identity not starting with accountPrefix; prefix 'user:'; 'user:42:x'; an unknown key; release with identities; 65 rooms; a room of another community.\n(f) 404 counts as notPresent; 500 reports the job failed.\nIt fails today because the operation is refused as unsupported.\nIt cannot prove: the real shape of LiveKit's answers (joinedAt units, ListRooms, 404; all from memory); clock skew between the Authority and LiveKit; or that 30 seconds is fast enough.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "medium",
+    "risks": [
+     "A wrong prefix match could remove another account; the trailing-colon rule and the user:4/user:42/user:420 cases guard this.",
+     "Clock skew: a LiveKit clock running behind the Authority's could make a kicked person's quick legitimate rejoin look older and remove it once (no watch follows); one running ahead could miss a device in the prefix sweep.",
+     "The room-ban watch and release marks live in memory and are lost when the node restarts: a channel-banned person with a LiveKit-issued token could walk back in after a node restart within the hour.",
+     "Watch polling adds LiveKit calls on a busy shared node; bounded by the s1 caps and the one-hour expiry."
+    ],
+    "owner_hands": "On a real LiveKit set-up, never the live server: run a kick-shaped job by hand and see only that room's devices dropped and a quick rejoin kept; run a ban-shaped job, rejoin with a saved token within a minute and see it removed within about 30 seconds; run a release and see a rejoin kept.",
+    "depends_on": [
+     "s1-node-room-admin-stays-in-own-community",
+     "s1-node-removes-livekit-participants"
+    ],
+    "conflicts_with": [
+     "s1-node-removes-livekit-participants (same run() dispatch, worker and watch pass in wabi-media-node.py; build it first)"
+    ],
+    "default_when_unset": "",
+    "who_may_change": "",
+    "group": "calls",
+    "question": "eleventh reply, L1 (a)"
+   },
+   {
+    "id": "l1-kick-queues-one-room-livekit-removal",
+    "title": "When a voice kick passes its own rank check, the server queues in the background a request asking the LiveKit Media Node to take that account's devices that were in that one room at the moment of the kick out of it, without watching afterwards; the kick never waits for LiveKit or fails because of it.",
+    "kind": "behaviour",
+    "today": "on_voice_channel_kick (core/crates/wabi-server/src/socketio/voice_channels.rs:597) does several things after its checks:\n- the Voice-only check (:607, :640);\n- refuses guests (:610-616), and anyone below Moderator (:618-626);\n- the rank check, including the admins switch through PeerAction::VoiceModeration (:627-637).\nIt then removes the account from Wabi's roster and built-in relay (:643-662). It returns early when the account was not on the roster (:666-668). It removes admissions and sends voice-self-kicked (:671-685). It touches no LiveKit room. Kicks save nothing, so the kicked person may rejoin at once (on_voice_channel_join, :12-130, has no kick check).",
+    "change": "1. core/crates/wabi-server/src/api/livekit_removal.rs (made by s1-cutoffs-queue-livekit-removal): add pub enum RoomRemovalKind { Kick, Ban, Release }. Add pub fn spawn_room_removal(handle, user_id, channel_ids: Vec<String>, kind, cutoff_at). It is a tokio::spawn that no caller awaits. Inside it:\n- For each channel id, take media_registry.find_by_channel (media/mod.rs:269). Keep rooms that are Assigned or Active on a node whose media_node_catalog record says provider 'livekit', and group them by node (reuse the s1 grouping helper).\n- Per node, submit one MediaRelay job with max_retries 2 and payload {operation 'remove_room_participants', assignedNodeId, cutoffAt, rooms (up to 64 per job; more rooms means more jobs), accountPrefix livekit_account_prefix(user_id), identities [], watch false, release false} for Kick.\n- Before submitting, prune finished jobs of this operation older than one hour, through the s1 prune method widened to this operation.\n- Log the job count only, and never return an error. Ban and Release are filled in by the two ban tasks; in this task they return without queuing.\n2. voice_channels.rs on_voice_channel_kick: right after the roster removal block (:643-662) and before the 'if removed.is_empty()' return (:666), call spawn_room_removal(handle, target id, vec![channel_id], Kick, now). It runs only after every check above has passed. It is queued even when the roster had no entry, because a modified app may have left Wabi's roster and stayed in LiveKit.\n3. core/crates/wabi-server/src/jobs/mod.rs: widen removal_set_aside_warning (added by s1-authority-warns-when-removal-set-aside) to match operation 'remove_room_participants' too, with the same text and no identity.",
+    "files": [
+     "core/crates/wabi-server/src/api/livekit_removal.rs",
+     "core/crates/wabi-server/src/socketio/voice_channels.rs",
+     "core/crates/wabi-server/src/jobs/mod.rs",
+     "core/crates/wabi-server/tests/realtime_security_contract.rs"
+    ],
+    "failing_test": "core/crates/wabi-server/tests/realtime_security_contract.rs, not feature-gated, next to the existing kick rank test (:4318-4343). Use its socket harness. Copy advertised_livekit_node and the assigned-and-active room set-up from helper_resource_security_contract.rs:247 and :1744-1755. Two Voice rooms, R and S, are both on one LiveKit node, and the member is admitted in R. Each case waits up to 2 seconds for a job. Cases:\n(a) A moderator kicks the member in R. Exactly one remove_room_participants job appears: rooms names only R's media room (not S), accountPrefix 'user:<member>:', identities [], watch false, release false, and cutoffAt within 2 seconds of now.\n(b) A kick of a member of lower rank who is not on R's roster still queues that job.\n(c) Each of these queues no job: a moderator kicking an admin (refused for rank), a guest kicking, and an admin kicking another admin with the staff_peer_actions switch off. With the switch on, that kick queues one job.\n(d) A room on a non-LiveKit node, or a Closed media room, gives no job.\n(e) With no node claiming, the kicker's voice-channel-state broadcast arrives within 1 second.\n(f) A jobs/mod.rs unit test: a dead-lettered remove_room_participants job gives a warning containing 'update the Media Node' and no 'user:'.\nIt fails today because a kick queues no job.\nIt proves what is queued, not what LiveKit does with it.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "medium",
+    "risks": [
+     "A moderator who kicks again and again creates one small job per kick; finished ones are pruned after an hour.",
+     "A crash right after a kick may lose the detached job; Wabi's roster and the built-in relay are already updated.",
+     "Clock skew between the Authority and LiveKit can make a very quick legitimate rejoin look older and remove it once."
+    ],
+    "owner_hands": "On a real LiveKit set-up with the experimental build: kick someone from a LiveKit voice room and see them dropped within seconds, see them able to rejoin straight away, and see another room on the same node untouched.",
+    "depends_on": [
+     "s1-cutoffs-queue-livekit-removal",
+     "s1-authority-warns-when-removal-set-aside",
+     "s1-recent-livekit-tokens-removed-too",
+     "l1-node-removes-from-one-room"
+    ],
+    "conflicts_with": [
+     "s1-cutoffs-queue-livekit-removal (creates livekit_removal.rs and the prune method; build first)",
+     "s1-authority-warns-when-removal-set-aside (creates removal_set_aside_warning; build first)",
+     "s1-recent-livekit-tokens-removed-too (edits livekit_removal.rs; build first)",
+     "f2-voice-roster-follows-timeout, q21-listen-only-speakers-server, q7-guest-images-shown-by-setting, f2-timeout-reaches-every-community-channel (edit voice_channels.rs earlier in round 8e; not checked whether they touch on_voice_channel_kick; build them first)"
+    ],
+    "default_when_unset": "",
+    "who_may_change": "",
+    "group": "calls",
+    "question": "eleventh reply, L1 (a)"
+   },
+   {
+    "id": "l1-channel-ban-queues-room-and-breakout-removal",
+    "title": "When a channel ban is placed (from a report or by a safety rule) on a voice room, the server queues in the background a request asking the LiveKit Media Node to take that account out of the room and its breakout rooms, including any join token it was handed in the last 75 seconds, and to keep removing those devices there for one hour; the ban never waits for LiveKit or fails because of it.",
+    "kind": "behaviour",
+    "today": "Three places place a channel ban: the report case action (server_center.rs:1503, eviction :1524-1526), the live safety-rule Ban (socketio/messages.rs:55-64) and the REST safety-rule Ban (api/messages.rs:220-225). Each one writes the blacklist and calls evict_channel_user (shared.rs:49-83), which also clears the Voice breakouts. None touches LiveKit. New tokens are refused (media.rs:561; channel_access.rs:186-192 and :118-127), but a token handed out up to about 65 seconds before the ban still lets a modified app join LiveKit.",
+    "change": "1. livekit_removal.rs spawn_room_removal, Ban arm. Inside the spawned task:\n- If the banned channel is not Voice-kind (wdb.get_channel), queue nothing. This covers text channels, DMs and groups, which never get LiveKit tokens (media.rs:564-566).\n- Otherwise the channel ids are the room plus state.wdb.voice_descendants(room), from q19-breakout-livekit-and-roster-follow-main-room-mute. On Err, log and use the room alone.\n- Group the rooms per LiveKit node as in the kick task.\n- identities = the s1 recent-token entries for those media rooms whose identity starts with livekit_account_prefix(user_id).\n- Payload: watch true, release false.\n2. Call spawn_room_removal(handle, target, vec![channel_id], Ban, now) only after restrict_channel succeeded, at three places:\n- apply_report_action, beside the ChannelBan eviction (server_center.rs:1524-1526 today; after q15 reshapes the checks, still only when result is Ok);\n- socketio/messages.rs safety Ban Ok arm, after evict_channel_user (:58);\n- api/messages.rs safety Ban, after evict_channel_user (:224).\n3. Do not touch evict_channel_user or shared.rs (pl-ban-names-only-breakouts-seen-before and f5- own those). Do not touch the rank checks.",
+    "files": [
+     "core/crates/wabi-server/src/api/livekit_removal.rs",
+     "core/crates/wabi-server/src/api/server_center.rs",
+     "core/crates/wabi-server/src/socketio/messages.rs",
+     "core/crates/wabi-server/src/api/messages.rs",
+     "core/crates/wabi-server/tests/livekit_removal_contract.rs"
+    ],
+    "failing_test": "core/crates/wabi-server/tests/livekit_removal_contract.rs, not feature-gated. Set-up as in helper_resource_security_contract.rs:1729-1770: a Voice room V with a Voice breakout V2 (parent_id V) and an unrelated Voice room U, all assigned and active on one LiveKit node. The s1 test hook records recent-token entries for the member in V2 and U, and for another account in V. Cases:\n(a) An owner's case action 'channel_ban' on the member's report in V queues exactly one remove_room_participants job naming V's and V2's media rooms and not U's. accountPrefix is 'user:<member>:', watch true. identities holds the V2 entry and neither the U entry nor the other account's.\n(b) A refused case action queues no job: a moderator acting on an admin.\n(c) channel_ban on a text channel queues no job.\n(d) A safety Ban rule matched by a member's message in V, sent over Socket.IO and over REST, queues the job.\n(e) A safety Ban in a group DM, with private content automation on, queues no job.\n(f) With no node claiming, the case action answers within 1 second.\nIt fails today because a channel ban queues no job.\nIt proves what is queued, not that LiveKit removes anyone.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "medium",
+    "risks": [
+     "The recent-token list and the watch are in memory: a server restart in the 75 seconds after a ban, or a node restart within the hour, reopens a walk-back-in window.",
+     "A breakout created under the room after the ban is not in the job; the person cannot get a token for it (require_access refuses through the parent ban).",
+     "After a watched identity rejoins with a saved token it can hear and speak until the next watch pass, up to about 30 seconds.",
+     "Until the lift task is built, lifting a ban within the hour leaves the watch running; build both in the same round, one right after the other."
+    ],
+    "owner_hands": "On a real LiveKit set-up with the experimental build: channel-ban someone in a LiveKit voice room that has a breakout and see them dropped from both; save a join token just before the ban, join with it within a minute and see it removed within about 30 seconds; see another room on the same node untouched.",
+    "depends_on": [
+     "l1-kick-queues-one-room-livekit-removal",
+     "s1-recent-livekit-tokens-removed-too",
+     "q19-breakout-livekit-and-roster-follow-main-room-mute",
+     "q15-peer-admin-channel-timeout-and-ban"
+    ],
+    "conflicts_with": [
+     "q15-peer-admin-channel-timeout-and-ban (rewrites the checks and adds CASE_ACTION_GATE in apply_report_action; build first)",
+     "q16-safety-rules-for-admins-setting, f2-safety-timeout-capped-at-seven-days, f2-livekit-grants-follow-timeout-everywhere, f2-timeout-reaches-every-community-channel (edit the safety-rule arms in socketio/messages.rs and api/messages.rs; build first)",
+     "f2-case-lift-clears-every-community-timeout, f2-staff-lift-timeout-without-report, p1-server-ban-and-lift-refresh-private-access, f6-staff-actions-on-named-members-skip-guests, q17-report-handling-setting-server, q2-server-guest-notice-choice (edit apply_report_action in round 8e; build first)",
+     "l1-kick-queues-one-room-livekit-removal (same function in livekit_removal.rs; build first)"
+    ],
+    "default_when_unset": "",
+    "who_may_change": "",
+    "group": "calls",
+    "question": "eleventh reply, L1 (a)"
+   },
+   {
+    "id": "l1-lift-channel-ban-releases-livekit-watch",
+    "title": "When a channel ban is lifted, the server cancels any waiting LiveKit removal for that ban and asks the Media Node to stop watching that account in the room and its breakout rooms, so a person whose ban was lifted can rejoin the call.",
+    "kind": "behaviour",
+    "today": "lift_channel_ban runs only through apply_report_action (server_center.rs:1506). It removes the blacklist entry and nothing else. After l1-channel-ban-queues-room-and-breakout-removal, the Media Node would keep removing that account's devices in those rooms for up to an hour after the ban. A LiveKit identity is fixed per socket (media.rs:536-538), so a rejoin from the same tab is removed again. A failed ban job goes back to Pending in place (jobs/mod.rs:250-262), so a retry could be claimed after the lift.",
+    "change": "1. jobs/mod.rs: add pub async fn cancel_pending_room_removals(&self, account_prefix: &str, room_ids: &HashSet<String>) -> usize. It sets Cancelled on Pending MediaRelay jobs with operation 'remove_room_participants', watch true, the same accountPrefix, and at least one room in room_ids. No other job changes.\n2. livekit_removal.rs spawn_room_removal, Release arm. Resolve the same rooms as the Ban arm (a Voice room plus voice_descendants), then call cancel_pending_room_removals. Per LiveKit node, submit {operation 'remove_room_participants', cutoffAt now, rooms, accountPrefix, identities [], watch false, release true}, max_retries 2.\n3. server_center.rs apply_report_action: call it only when the LiftChannelBan action succeeded and after its rank checks, next to the ChannelBan call.\n4. Nothing else lifts a channel ban: there is no other caller of remove_channel_restriction (grep, server_center.rs:1506-1507 only).",
+    "files": [
+     "core/crates/wabi-server/src/jobs/mod.rs",
+     "core/crates/wabi-server/src/api/livekit_removal.rs",
+     "core/crates/wabi-server/src/api/server_center.rs",
+     "core/crates/wabi-server/tests/livekit_removal_contract.rs"
+    ],
+    "failing_test": "livekit_removal_contract.rs, not feature-gated, with the same set-up as the ban task, and no node claiming jobs.\n(a) channel_ban, then lift_channel_ban, on the member in V: the ban job is now Cancelled, and one release job names V and V2 with release true and accountPrefix 'user:<member>:'.\n(b) A pending ban job for another account in V stays Pending.\n(c) A refused lift queues nothing and cancels nothing: a moderator acting on an admin.\n(d) A jobs/mod.rs unit test: cancel_pending_room_removals leaves Running, Completed and mint_token jobs untouched.\nIt fails today because a lift queues nothing.\nIt cannot prove that a real LiveKit lets the person back in; the node test in l1-node-removes-from-one-room proves the release clears only the room-ban watch.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "small",
+    "risks": [
+     "A ban job already handed to the node when the lift happens is not cancelled; the node's release mark skips it, but only while the node has not restarted.",
+     "Lift then quick re-ban: the re-ban's new job has a later cutoffAt than the release mark, so it runs; the cancelled older job does not."
+    ],
+    "owner_hands": "On a real LiveKit set-up: ban someone in a LiveKit call, lift the ban a minute later, and see them able to rejoin and stay.",
+    "depends_on": [
+     "l1-channel-ban-queues-room-and-breakout-removal"
+    ],
+    "conflicts_with": [
+     "l1-channel-ban-queues-room-and-breakout-removal (same functions; build first, then this task directly after it in the same round)",
+     "s1-media-token-jobs-claimed-first and s1-authority-warns-when-removal-set-aside (edit jobs/mod.rs earlier; build first)"
+    ],
+    "default_when_unset": "",
+    "who_may_change": "",
+    "group": "calls",
+    "question": "eleventh reply, L1 (a)"
+   },
+   {
+    "id": "l1-docs-kick-and-ban-livekit",
+    "title": "The docs say truthfully that a voice kick and a channel ban now ask the experimental LiveKit relay to remove the person from that one room (a ban also from its breakout rooms), that a kicked person may rejoin straight away, that a ban watches for an hour and a lift ends that watch, and that none of it was ever tried against a real LiveKit server.",
+    "kind": "docs",
+    "today": "After s1-docs-livekit-removal (end of round 8f), docs/deployment/SHARED_MEDIA_NODE_SETUP.md will describe remove_participants. As changed in this plan, it says nothing about kick or ban. docs/PROJECT_STATUS.md has no line on kick or ban and LiveKit (not checked line by line). The adjudication plan's eleventh-reply table (docs/plans/2026-12-08-authorization-adjudication.md:591-594) records L1 as planned.",
+    "change": "1. SHARED_MEDIA_NODE_SETUP.md, a short section after the removal section, in plain words:\n- the remove_room_participants job;\n- a voice kick removes that account's devices that were in that one room at the moment of the kick, does not watch, and the person may join again straight away;\n- a channel ban on a voice room removes the account from that room and its breakout rooms, including join tokens handed out in the 75 seconds before, and removes them again within about 30 seconds for one hour while the watch lasts, held in memory and lost on restart;\n- lifting the ban ends that watch;\n- DM and group calls never use LiveKit, so nothing changes there;\n- an older Media Node refuses the job and the server logs a warning, so both programs must be updated;\n- what was never tried against a real LiveKit server.\n2. PROJECT_STATUS.md: add one sentence under the round entry s1-docs adds, keeping 'experimental'.\n3. The adjudication plan: mark L1 built with commit ids.\n4. Never say 'removed instantly', 'cannot rejoin' or 'kicked for good'.",
+    "files": [
+     "docs/deployment/SHARED_MEDIA_NODE_SETUP.md",
+     "docs/PROJECT_STATUS.md",
+     "docs/plans/2026-12-08-authorization-adjudication.md",
+     "scripts/tests/test_livekit_room_removal_docs.py"
+    ],
+    "failing_test": "New scripts/tests/test_livekit_room_removal_docs.py reads the docs as text. It asserts that the setup guide:\n- names 'remove_room_participants';\n- has a paragraph containing 'voice kick' and 'join again';\n- has a paragraph containing 'channel ban', 'breakout' and 'one hour';\n- mentions 'lift';\n- says 'not tried against a real LiveKit server';\n- has 'experimental' in every paragraph that mentions kick or ban with LiveKit.\nIt also asserts that neither doc contains 'removed instantly', 'cannot rejoin' or 'kicked for good', and that PROJECT_STATUS.md mentions kick and LiveKit in one sentence with 'experimental'.\nIt fails today because none of that text exists.\nIt cannot prove the docs match the code beyond these phrases.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "small",
+    "risks": [
+     "Over-claiming: the wording must not suggest removal was seen working on a real LiveKit server."
+    ],
+    "owner_hands": "Read the new section and confirm a beginner operator understands that a kick is not a ban and that the Media Node must be updated.",
+    "depends_on": [
+     "s1-docs-livekit-removal",
+     "l1-node-removes-from-one-room",
+     "l1-kick-queues-one-room-livekit-removal",
+     "l1-channel-ban-queues-room-and-breakout-removal",
+     "l1-lift-channel-ban-releases-livekit-watch"
+    ],
+    "conflicts_with": [
+     "s1-docs-livekit-removal (same section of SHARED_MEDIA_NODE_SETUP.md and the same PROJECT_STATUS round entry; build it first)"
+    ],
+    "default_when_unset": "",
+    "who_may_change": "",
+    "group": "calls",
+    "question": "eleventh reply, L1 (a)"
+   },
+   {
+    "id": "s1-docs-livekit-removal",
+    "title": "The docs say truthfully that a ban, a sign-out or closing guest access now asks the experimental LiveKit relay to remove the person and to keep removing them for an hour, that both the Wabi server and the Media Node must be updated for this, and that none of it was ever tried against a real LiveKit server.",
+    "kind": "docs",
+    "today": "docs/PROJECT_STATUS.md:132 is the dated entry of build round 8c2 and truthfully says none of it ends a LiveKit call. PROJECT_STATUS.md:171 says a media connection on the experimental LiveKit relay is not ended when guests are signed out. docs/deployment/SHARED_MEDIA_NODE_SETUP.md lists mint_token (:127) and grant rules (:199-206) but no removal. The adjudication plan's tenth-reply table (docs/plans/2026-12-08-authorization-adjudication.md:563-566) records S1 as planned. Lines are from the earlier plan; :132 was checked in that round.",
+    "change": "1. SHARED_MEDIA_NODE_SETUP.md, a new section in plain words:\n- the remove_participants job and which cut-offs send it: a single sign-out removes that sign-in's devices; ban and account-wide sign-outs remove all the account's devices that were in the call before the sign-out, plus any device of an ended sign-in;\n- the one-hour watch, the 75-second recent-token list and the 30-second watch pass, all held in memory and lost on restart;\n- that join tokens live 60 seconds;\n- that token jobs go before removals;\n- the community binding on shared nodes and how an operator clears it;\n- that the Wabi server and the Media Node program must both be updated, and the warning an outdated node causes;\n- what was never tried against a real LiveKit server: the 404 answer, joinedAt, ListRooms, tokens LiveKit refreshes itself, removal timing, clock skew.\nWrite nothing about voice kick or channel ban: l1-docs-kick-and-ban-livekit, built right after this task, covers them (owner's eleventh reply, L1 (a)).\n2. PROJECT_STATUS.md: leave :132 as it is. Add a new dated entry for this round, and correct only :171. Keep 'experimental' and 'not tried against a real LiveKit server'.\n3. The adjudication plan: mark S1 built, with commit ids, and list what remains.\n4. Never say 'removed instantly' or 'cannot rejoin'. Say 'asked to remove' and 'removed again within about 30 seconds while the watch lasts'.",
+    "files": [
+     "docs/deployment/SHARED_MEDIA_NODE_SETUP.md",
+     "docs/PROJECT_STATUS.md",
+     "docs/plans/2026-12-08-authorization-adjudication.md",
+     "scripts/tests/test_livekit_removal_docs.py"
+    ],
+    "failing_test": "New scripts/tests/test_livekit_removal_docs.py reads the two docs as text. It asserts:\n- the setup guide names 'remove_participants', '60 seconds', 'one hour', 'Media Node' together with 'update', and 'not tried against a real LiveKit server';\n- PROJECT_STATUS.md no longer contains the :171 sentence 'a media connection on the experimental LiveKit relay is not ended';\n- the round 8c2 entry text is still present unchanged (a fixed phrase copied from :132);\n- every paragraph that mentions LiveKit removal also contains 'experimental';\n- neither doc contains 'removed instantly' or 'cannot rejoin';\n- the setup guide does not say that voice kick or channel ban leave someone in a LiveKit call.\nIt fails today because none of that text exists.\nIt cannot prove the docs match the code beyond these phrases.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "small",
+    "risks": [
+     "Over-claiming: the wording must not suggest removal was seen working."
+    ],
+    "owner_hands": "Read the new section and confirm it tells a beginner operator what they need, including updating the Media Node.",
+    "depends_on": [
+     "s1-node-room-admin-stays-in-own-community",
+     "s1-node-removes-livekit-participants",
+     "s1-livekit-identity-names-sign-in",
+     "s1-media-token-jobs-claimed-first",
+     "s1-cutoffs-queue-livekit-removal",
+     "s1-authority-warns-when-removal-set-aside",
+     "s1-recent-livekit-tokens-removed-too",
+     "s1-app-livekit-call-not-rejoined-in-a-loop"
+    ],
+    "conflicts_with": [
+     "f8-docs-single-signout",
+     "q2-ui-guest-closing-notice",
+     "l1-docs-kick-and-ban-livekit (edits the same section next; build this first)"
+    ],
+    "default_when_unset": "",
+    "who_may_change": "",
+    "group": "calls",
+    "question": "tenth reply, S1 (b) (a ban, a sign-out or closing guest access takes the person out of a call on the experimental LiveKit relay)"
+   }
+  ],
+  "existing_tasks": [
+   {
+    "id": "s1-docs-livekit-removal",
+    "action": "change",
+    "why": "Its step 1 asked for a sentence that voice kick and channel ban do not remove anyone from LiveKit 'unless the owner's choice builds it'. The owner chose L1 (a), so that sentence would be false once the l1 tasks are built. It now writes nothing about kick or ban, and its test checks it does not say they leave someone in a call. l1-docs-kick-and-ban-livekit follows it at the end of round 8f. Nothing else in the record changes."
+   },
+   {
+    "id": "s1-node-removes-livekit-participants",
+    "action": "keep",
+    "why": "l1-node-removes-from-one-room reuses its ListRooms, ListParticipants and RemoveParticipant code, its worker thread and its 30-second watch pass, and adds a sibling operation. Build it first (round 8d)."
+   },
+   {
+    "id": "s1-node-room-admin-stays-in-own-community",
+    "action": "keep",
+    "why": "Its _require_own_room check guards every room in the new operation. Build it first."
+   },
+   {
+    "id": "s1-media-token-jobs-claimed-first",
+    "action": "keep",
+    "why": "Join-token jobs still go before the new removal jobs. It edits jobs/mod.rs before the l1 lift task."
+   },
+   {
+    "id": "s1-cutoffs-queue-livekit-removal",
+    "action": "keep",
+    "why": "It creates livekit_removal.rs, the per-node grouping and the prune of finished jobs that the kick task widens to the new operation. Build it first (round 8e)."
+   },
+   {
+    "id": "s1-authority-warns-when-removal-set-aside",
+    "action": "keep",
+    "why": "The kick task widens its removal_set_aside_warning to the new operation, so an older Media Node that refuses the job is logged."
+   },
+   {
+    "id": "s1-recent-livekit-tokens-removed-too",
+    "action": "keep",
+    "why": "The channel-ban task reads its 75-second recent-token list for the banned rooms. Build it first."
+   },
+   {
+    "id": "s1-livekit-identity-names-sign-in",
+    "action": "keep",
+    "why": "It gives the identity format 'user:<id>:signin:<tag>:device:<hash>' that the account prefix matches. The l1 tasks need no sign-in tag."
+   },
+   {
+    "id": "q19-breakout-livekit-and-roster-follow-main-room-mute",
+    "action": "keep",
+    "why": "It adds wdb.voice_descendants, which the channel-ban task uses to find the breakout rooms. Round 8d, before the l1 tasks."
+   },
+   {
+    "id": "q15-peer-admin-channel-timeout-and-ban",
+    "action": "keep",
+    "why": "It rewrites the checks in apply_report_action. The l1 ban and lift calls sit after a successful action and follow whatever checks it builds. Build it first (round 8d)."
+   },
+   {
+    "id": "pl-ban-names-only-breakouts-seen-before",
+    "action": "keep",
+    "why": "It edits evict_channel_user in shared.rs. The l1 tasks deliberately do not touch shared.rs, so the two do not conflict."
+   },
+   {
+    "id": "q16-safety-rules-for-admins-setting",
+    "action": "keep",
+    "why": "It edits the safety-rule arms in socketio/messages.rs and api/messages.rs, where the ban task adds its call. Build it first (round 8e)."
+   },
+   {
+    "id": "f2-livekit-grants-follow-timeout-everywhere",
+    "action": "keep",
+    "why": "It edits the same safety-rule and case-action functions for timeouts. Build it first. Timeouts stay a grant change, not a removal."
+   }
+  ],
+  "choices": [],
+  "not_planned": [
+   "Timeout. Today a timeout changes LiveKit grants and removes no one: server_center.rs:1528-1532, socketio/messages.rs:44, api/messages.rs:214-216, and media.rs:619-628 at token time. f2-livekit-grants-follow-timeout-everywhere extends that grant change. The owner's answer 19 ('Timeout probably stops them being in call right?') was earlier read as stopping speaking, and the owner asked only about kick and channel ban here. Same kind of gap if the owner means 'out of the call'. Not planned.",
+   "Voice room deleted, and breakout rooms closing. close-breakout-rooms (breakout_ops.rs:478-590) moves people back or sends voice-self-kicked and deletes the channels. A media room is closed only through the REST close_room route (api/media.rs:414-478, the only caller of MediaRoomRegistry::close_room). So the LiveKit room and anyone a modified app keeps in it are not touched. Same gap. Not planned.",
+   "A role or community-role change that hides a room. evict_channel_user is called from assign-role and remove-role (wiring_handlers.rs:470, :716), from member roles (server_center.rs:935), from breakout policy (server_center.rs:330) and from evict_channel_disallowed (shared.rs:131). Grants are not changed, and new tokens are refused by require_access. Same gap. Not planned. This is why the l1 tasks call the queue at the ban sites and not inside evict_channel_user.",
+   "Being moved to another room. move_voice_participant (breakout_ops.rs:152-262) removes the old room's admission (:240), and moves are checked by voice_relocation_allowed (:63-103). The old LiveKit room is not touched. Same gap, but a move is not a punishment. Not planned.",
+   "A group's owner removing a member while the group call runs, and every DM or group call. These calls never get a LiveKit token: create_livekit_token refuses non-Voice rooms (media.rs:564-566). So there is no LiveKit gap there. The built-in relay already ends it (shared.rs:106-125).",
+   "'End presentation'. A grep of the server and frontend lib for end-presentation found no such server action. Not checked further.",
+   "A room being locked. I found no lock flag in voice_policy.rs (grep). The voice entry mode and user limit apply only at join (voice_channels.rs:24-36, :97-113). Not checked further.",
+   "A guest's media-room access. q16b-pin-guest-media-room-follows-channel-access (round 8c, not built) covers who may reach the room. Closing guest access ends guests' sign-ins, which s1-cutoffs-queue-livekit-removal covers.",
+   "Voice mute and deafen. on_voice_mute also takes the person off Wabi's roster (voice_moderation.rs:121-128) but only changes LiveKit grants (:132). That is a mute, which the owner did not ask about here.",
+   "Server ban, every sign-out, password resets, reused refresh tokens and closing guest access are covered by the s1- tasks.",
+   "L2 (a): the machine-only sign-out tools keep their gates. Nothing is built.",
+   "No kick record, and no rule that keeps a kicked person out of the room for a while. The owner did not ask for one. Today a kicked person may rejoin at once (voice_channels.rs:12-130), and the plan keeps that.",
+   "The walk-back-in gap after a kick, using a token handed out before the kick, is not closed. The kicked person may legitimately rejoin and get a fresh token anyway, so closing it would add no protection. Removing them again would break a legitimate rejoin.",
+   "Real LiveKit behaviour (join-time units, 404 answers, tokens LiveKit refreshes itself, clock skew) cannot be tried in the sandbox. It is left to the owner's hands on a real set-up, never the live server."
+  ],
+  "plain_summary": "When a moderator kicks someone from a voice room, Wabi will also ask the experimental LiveKit relay to take that person's devices out of that one room, without stopping them from coming back. When someone is banned from a voice room, from a report or by a safety rule, Wabi will ask LiveKit to take them out of the room and its breakout rooms, including a join token they got just before the ban. LiveKit then keeps removing them there for an hour, and lifting the ban ends that. The kick or ban never waits for LiveKit. The same staff who may kick or ban today are the only ones who set this off, and private DM and group calls are not touched. Nothing here was or can be tried on a real LiveKit server in the sandbox, and an older Media Node simply refuses the request while the server logs a warning. No saved records, settings or screens change."
+ },
+ "wf_85aed9b0-6c6/attack:l1-kick-and-channel-ban-leave-livekit-room": {
+  "verdict": "needs-changes",
+  "problems": [
+   {
+    "task_id": "l1-kick-queues-one-room-livekit-removal",
+    "severity": "important",
+    "problem": "After a kick, a modified app can still walk straight back into the LiveKit call without Wabi knowing. That is the exact abuse L1 was asked to stop. The kick job removes only devices that joined at or before the kick, and it sets no watch. So a modified app that is removed just reconnects with a join token it already holds: the 60-second token, or any token LiveKit refreshed for it (whether LiveKit does this was not checked in code; the s1 plan lists it as untested). It then sits in the call off Wabi's roster. The plan's not_planned says closing this gap 'would add no protection', because the person could rejoin legitimately anyway. That is not true. A legitimate rejoin goes through on_voice_channel_join, which applies the room's user limit (voice_channels.rs:97-113) and puts the person back on the roster. The roster is what the other members see, and screen-share, WebRTC and recording consent read it (comment at shared.rs:161-165). A silent rejoin skips both. The docs task does not mention this hole either.",
+    "evidence": "voice_channels.rs:597-685 (the kick only edits Wabi's roster and admissions), voice_channels.rs:97-113 (capacity is enforced only at a Wabi join), media.rs:536-538 and media_permissions.rs:14-18 (the LiveKit identity is fixed per socket, so a watch cannot tell a legitimate same-tab rejoin from a ghost rejoin), shared.rs:161-165 (roster feeds consent).",
+    "fix": "Pick one and write it into the tasks. (a) The kick also watches the exact identities it removed in that one room, and lifts that watch as soon as Wabi admits that account to that room again. For example, on_voice_channel_join queues a Release for that room when an Authority-side 'kicked recently' map has an entry, before any token is minted. Add node and server tests for this, including that a legitimate rejoin is kept. (b) Keep the one-shot removal, but correct not_planned and make l1-docs-kick-and-ban-livekit say plainly that a modified app holding a recent join token can reconnect after a kick without showing in Wabi's room list until the token runs out. Its test then checks for that sentence. If the orchestrator cannot choose between these, put it to the owner as a choice."
+   },
+   {
+    "task_id": "(all l1 tasks)",
+    "severity": "important",
+    "problem": "The task asked the plan to say where each task goes in the rounds. It gives a round only for the docs task, which is to be built after s1-docs-livekit-removal at the end of 8f. The node, kick, ban and lift tasks have no round. Their dependencies are spread across 8d (q15, q19, s1 node tasks) and 8e (q16, f2-*, s1 server tasks).",
+    "evidence": "round8-build-order.json rounds: s1-node-removes-livekit-participants is in 8d, s1-recent-livekit-tokens-removed-too is the last id of 8e, and s1-docs-livekit-removal is the last id of 8f.",
+    "fix": "State the placement. l1-node-removes-from-one-room goes at the end of 8d, after s1-app-livekit-call-not-rejoined-in-a-loop. l1-kick-queues-one-room-livekit-removal, then l1-channel-ban-queues-room-and-breakout-removal, then l1-lift-channel-ban-releases-livekit-watch go at the end of 8e, after s1-recent-livekit-tokens-removed-too. l1-docs-kick-and-ban-livekit goes at the end of 8f, after s1-docs-livekit-removal."
+   },
+   {
+    "task_id": "l1-lift-channel-ban-releases-livekit-watch",
+    "severity": "medium",
+    "problem": "Lifting one ban can switch off the watch for a ban that still stands. The Release arm works out 'the room plus voice_descendants' and clears every watch entry under that account prefix in those rooms. Two examples. First: a member is banned from V and, separately, from breakout V2. Lifting the V ban releases V2 too, so the V2 ban stops being watched. Second: lifting the V2 ban clears the V2 entries that the still-active V ban placed. In both cases the person is still refused new tokens, because require_access checks the room and every Voice parent (channel_access.rs:118-127, :186-192). But a modified app holding an old or refreshed token can walk back into V2. There is a second side to this: cancel_pending_room_removals cancels any Pending ban job that shares even one room with the lift, so it can cancel a job that belongs to the other, still-active ban.",
+    "evidence": "channel_access.rs:96-131 (a ban on a Voice parent covers its breakouts). blacklist.rs:225-245 (each ban is stored per channel). Lift task change steps 1-2.",
+    "fix": "In the Release arm, release only rooms where the account is no longer channel-banned, neither on that room nor on any Voice ancestor (check this the same way channel_role_allows walks parents). Cancel only pending jobs whose rooms all fall inside that released set. Add contract cases for a separate V2 ban that stays watched after V is lifted, and for a V ban that stays watched in V2 after V2 is lifted."
+   },
+   {
+    "task_id": "l1-node-removes-from-one-room",
+    "severity": "minor",
+    "problem": "The release-mark skip in change step 4 applies to every non-release job, kick jobs included (watch false). So a kick job that is delayed or retried past a later lift for the same account and room is silently skipped and reported as skippedReleased. A lift is meant to end a ban's watch, not to cancel an unrelated kick.",
+    "evidence": "Node task change step 4, first bullet. Retried jobs go back to Pending and can run later (jobs/mod.rs:250-262).",
+    "fix": "Apply the release-mark skip only to jobs with watch true. Add a node test: a kick job with cutoffAt T, handled after a release with cutoffAt T+50, still removes a device that joined at T-10."
+   },
+   {
+    "task_id": "l1-kick-queues-one-room-livekit-removal / l1-channel-ban-queues-room-and-breakout-removal",
+    "severity": "minor",
+    "problem": "The Ban and Release arms call wdb.get_channel and wdb.voice_descendants inside the spawned task. But the s1 handle they reuse is described as a cheap clone of only JobQueue, MediaRoomRegistry and data_dir. A builder must either widen the handle or resolve the rooms in the caller. Resolving in the caller would add an await to the ban path, and the plan says the ban never waits.",
+    "evidence": "s1-cutoffs-queue-livekit-removal change step 1 (the handle's contents). Ban task change step 1.",
+    "fix": "Say that spawn_room_removal's handle also carries a cheap clone of the WabiDB adapter (the Arc), and that every read stays inside the detached task. Add a test case that the ban answers within 1 second even when voice_descendants is slow or fails."
+   },
+   {
+    "task_id": "l1-kick-queues-one-room-livekit-removal",
+    "severity": "minor",
+    "problem": "The plan widens removal_set_aside_warning to cover remove_room_participants 'with the same text'. That text says 'a LiveKit removal was not carried out; the person may still be in a LiveKit call'. For a release job that was set aside, this is wrong: there the risk is that a person whose ban was lifted keeps being removed for up to an hour.",
+    "evidence": "s1-authority-warns-when-removal-set-aside change step 1 (the fixed text). The lift task queues release jobs through the same operation.",
+    "fix": "Give a set-aside release job its own wording, for example 'a lifted channel ban may keep removing this person from that LiveKit room for up to an hour; update the Media Node'. Add a unit test for it, still with no identity in the text."
+   },
+   {
+    "task_id": "(reading)",
+    "severity": "nit",
+    "problem": "The reading justifies a sibling operation by saying an s1 node 'might treat [an unknown field] as an account-wide job with a one-hour watch'. The s1 node task says the opposite: 'Anything else is refused before any request'. The sibling operation is still a sound choice. Separately, the adjudication table records L1 as 'using the same removal job limited to that one room' (2026-12-08-authorization-adjudication.md:593). That is orchestrator wording, not the owner's, but the plan should say it departs from it.",
+    "evidence": "s1-node-removes-livekit-participants change step 2. docs/plans/2026-12-08-authorization-adjudication.md:593.",
+    "fix": "Correct the reasoning: an s1 node would refuse an unknown field. Keep the sibling operation because it is clearer and because both older node kinds answer 'unsupported media operation' (wabi-media-node.py:584-585, checked). Note the departure from the table wording."
+   }
+  ],
+  "owner_words_departures": [
+   "The owner said only 'L1a'. Option (a) was 'remove the person from that one LiveKit room'. The plan also reaches every Voice breakout under a banned room. That follows the owner's 'If you're banned you are walled out', but it is the planner's extension.",
+   "The kick has no watch afterwards and the kicked person may rejoin straight away. This came from the computed task, not from the owner. As planned, it leaves a modified app free to reconnect silently.",
+   "A channel ban gets a one-hour watch, a 75-second recent-token list, a 30-second watch pass, 2 retries and a 120-second fallback. All of these numbers are the planner's (carried over from s1), not the owner's.",
+   "Lifting a ban ends the LiveKit watch and cancels pending ban jobs. The owner did not speak to this; it is the planner's.",
+   "Automatic safety-rule bans (socketio/messages.rs:55-64, api/messages.rs:220-225) are counted as 'channel ban'. This is a reasonable reading, but the owner did not say it.",
+   "The plan uses a separate 'remove_room_participants' operation, where the recorded table says 'the same removal job limited to that one room'. That table wording is the orchestrator's, not the owner's.",
+   "Timeout is left as a grants-only change. Owner answer 19 ('Timeout probably stops them being in call right?') may mean 'out of the call'. The plan correctly does not decide this and lists it in not_planned."
+  ],
+  "notes": "Checked at HEAD (2caa109, which is one commit after the stated 28bbc97; git status lists only instance_archive/mod.rs and install_from_nothing_contract.rs, so none of the files I read had local edits).\n\nConfirmed against the code:\n- There is exactly one kick path: Socket.IO 'voice-channel-kick' (wiring.rs:188, voice_channels.rs:597-685). Its checks are Voice-only, no guests, Moderator or above, and lower rank or the peer switch (voice_moderation.rs:27-32).\n- There is no kick in CaseActionKind (server_center.rs:129).\n- 'ban-user' is a no-op refusal (dm_moderation.rs:214-238).\n- A kick saves nothing, so the kicked person can rejoin at once (voice_channels.rs:12-130).\n- Channel bans are placed at server_center.rs:1503 (rank checks :1447-1465, refused for dm/group), socketio/messages.rs:55-64 and api/messages.rs:220-225.\n- A channel ban is lifted only at server_center.rs:1506. remove_channel_restriction has no other caller.\n- evict_channel_user walks Voice breakouts (shared.rs:49-83).\n- create_livekit_token is Voice-only (media.rs:564), refuses a ban through require_access (channel_access.rs:181-192), and checks again after the token is minted (media.rs:672-711), with a 60-second TTL (around media.rs:649).\n- The LiveKit identity is per socket (media_permissions.rs:14-18).\n- An old node reports 'unsupported media operation' as a job failure (wabi-media-node.py:576-586), the job is retried and then dead-lettered (jobs/mod.rs:250-262), and JobStatus::Cancelled exists (jobs/mod.rs:39).\n- The job queue is a JSON sidecar, not WabiDB (jobs/mod.rs:368-378), so stored_data_change false is right.\n- No planned task in round8-build-order.json touches on_voice_channel_kick (grep of every task record). Every id in depends_on, conflicts_with and existing_tasks exists.\n- The tests in helper_resource_security_contract.rs around :1729 are not feature-gated.\n\nNot checked: LiveKit's real token-refresh behaviour, wabi-media-node.py:284-295 (back-dating), the realtime_security_contract.rs harness's access to media_registry, and whether Voice rooms accept chat messages over Socket.IO (ban test case (d)).\n\nRule 5 (stored records), permission loosening, test weakening and private-chat power all look clean. The kick and ban never wait on LiveKit, because the removal is spawned and detached. An operator who updates only the server gets a logged warning for each kick or ban once the job is set aside after its retries, and no silent change."
+ },
+ "wf_85aed9b0-6c6/revise:l1-kick-and-channel-ban-leave-livekit-room": {
+  "reading": "HOW I READ THE OWNER. The owner wrote \"L1a L2a\". L1 (a) was put as: \"Should they also remove the person from that one LiveKit room? (a) Yes, as a small follow-up.\" The question gave the reason: \"a modified app could stay in the LiveKit call.\" The tenth reply also binds: \"if we know a bug we should fix the bug.\" So the aim is that a modified app cannot stay in, or quietly come back into, the call after a kick or a channel ban. L2 (a) means nothing is built for L2. The rank rule binds, and server rank gives no power inside private DMs and groups. The ban words bind too: \"If you're banned you are walled out.\" Nothing here adds a staff power. Each removal is queued only after the kick's or the ban's own checks have passed and the action itself succeeded.\n\nSTATE OF THE CHECKOUT. HEAD is 2caa109, one commit after 28bbc97. git status lists only instance_archive/mod.rs and install_from_nothing_contract.rs. I read neither, and none of the files below had local edits.\n\n(1) VOICE KICK. There is exactly one way to kick: the Socket.IO event \"voice-channel-kick\", handled by on_voice_channel_kick (voice_channels.rs:597).\n- There is no REST route. The earlier grep of api/ found only a comment at media.rs:676 (not re-checked this round).\n- The terminal client has no kick (earlier grep, ui.rs:358-363 labels only; not re-checked).\n- CaseActionKind has no kick (server_center.rs:129, confirmed by the second reader).\n- \"ban-user\" is a refusal that does nothing (dm_moderation.rs:214-238, confirmed by the second reader).\nWho may kick:\n- Only in a Voice room (voice_channels.rs:607-608, re-checked at :640).\n- Not guests (:610-616), and only admins or Moderators (:618-626).\n- Only someone of lower rank (:627-637). This goes through voice_moderator_outranks with PeerAction::VoiceModeration, so with the owner's admins switch on, an admin may kick another admin.\nWhat a kick does:\n- Under the channel publication gate (:639, held until the function ends), it takes every socket of the account off Wabi's roster and ends its built-in relay rights (:643-662).\n- It returns early if the account had no roster entry (:666-668).\n- Otherwise it removes voice admissions (:671-673) and sends voice-self-kicked (:675-685).\n- It does nothing to LiveKit.\n- Nothing is saved. on_voice_channel_join (:12-130) has no kick check, so the person may rejoin at once. A legitimate rejoin goes through the user limit (:97-113) and puts them back on the roster.\n\n(2) CHANNEL BAN. Three places place one:\n- the report case action ChannelBan (server_center.rs:1503, with eviction at :1524-1526);\n- the live safety-rule Ban (socketio/messages.rs:55-64);\n- the REST safety-rule Ban (api/messages.rs:220-225).\nrestrict_channel with no expiry stores a \"channel_ban\" entry per channel and account (blacklist.rs:224-234). Lifting happens only through LiftChannelBan (server_center.rs:1506). The planned q15-peer-admin-channel-timeout-and-ban (round 8d) changes only the checks in apply_report_action.\nWhat a ban does: evict_channel_user clears Wabi's rooms, admissions and roster, including the Voice breakouts (shared.rs:49-83 per the earlier plan, confirmed by the second reader). Nothing touches LiveKit.\nJoin tokens after a ban:\n- New tokens are refused. require_access checks the ban (channel_access.rs:186-192), and the parent walk covers breakouts (channel_access.rs:96-131).\n- A token handed out shortly before the ban still lets a modified app in. The server asks for a 60-second token (media.rs:649), and the node signs at least 60 seconds with nbf back-dated 5 seconds (wabi-media-node.py:283-295).\n- LiveKit rooms exist only for Voice rooms (media.rs:564-566). DM and group calls never get a LiveKit token.\n\nTHE SECOND READER'S PROBLEMS: what I accept and what I reject.\n\n(P1, accepted.) The plan said that closing the reconnect gap after a kick \"would add no protection\". That was wrong. A rejoin through Wabi passes the user limit and shows on the roster. A silent LiveKit-only rejoin with a held token skips both.\n- I pick the reader's option (a), as my own choice. The owner's L1 question was about a modified app staying in the call, and the tenth reply says to fix a known bug.\n- A kick now watches the removed device identities in that one room.\n- The watch for an identity ends only when Wabi itself lets that exact device back in. The signal is new: the token job for that device carries \"admittedAtMs\". The server takes this time while holding the same channel publication gate the kick holds (media.rs:558 takes the gate; the admission check is at :583-590). So \"admitted after the kick\" is strictly ordered against the kick's own cut-off.\n- The node clears the kick watch for (room, identity) when it mints a token whose admittedAtMs is later than the kick's cutoffAtMs. A kick job that arrives late skips any identity already minted after its cut-off. Token jobs are claimed first (s1-media-token-jobs-claimed-first), which is why that skip is needed.\n- I rejected the reader's other idea, queuing a Release job from on_voice_channel_join. That job would race the token job, which is claimed first, and could remove a legitimate rejoin.\n- The mint_token handler reads fields with payload.get (wabi-media-node.py:254-283), so an older node ignores the new field.\n- A Wabi rejoin from a new tab has a new identity. The old tab's identity stays watched until it is admitted again or the hour runs out.\n\n(P2, accepted.) Placement in the rounds:\n- l1-node-removes-from-one-room goes at the end of 8d, after s1-app-livekit-call-not-rejoined-in-a-loop.\n- At the end of 8e, after s1-recent-livekit-tokens-removed-too, in this order: l1-token-job-carries-admission-time, l1-kick-queues-one-room-livekit-removal, l1-channel-ban-queues-room-and-breakout-removal, l1-lift-channel-ban-releases-livekit-watch.\n- l1-docs-kick-and-ban-livekit goes at the end of 8f, after s1-docs-livekit-removal.\n- q15 and q19 are in 8d; q16 and f2-livekit-grants-follow-timeout-everywhere are in 8e (round8-build-order.json). All of them come earlier.\n\n(P3, accepted.) Bans are stored per channel (blacklist.rs:217-219, :224-234), and a ban on a Voice parent covers its breakouts (channel_access.rs:96-131).\n- The Release arm releases only rooms where the account is no longer channel-banned, neither on the room nor on any Voice ancestor.\n- It cancels only pending ban jobs whose rooms all fall inside that released set.\n- New contract cases cover both of the reader's examples.\n\n(P4, accepted.) The release-mark skip now applies only to ban jobs.\n\n(P5, accepted.) spawn_room_removal now takes a clone of Arc<AppState>. The socket state holds app: Arc<AppState> (socketio/shared.rs:622), and server_center uses Arc<AppState> (:426). Every read stays inside the detached task. spawn_room_removal is a plain, non-async function, so no caller can await it.\n\n(P6, accepted.) A set-aside release job gets its own warning text.\n\n(P7, accepted.) My earlier claim that an s1 node might misread an unknown field was wrong. The s1 node task refuses unknown keys. I keep a separate operation, remove_room_participants, because it is clearer and because both older node kinds answer \"unsupported media operation\" (wabi-media-node.py:584-585). That job fails, is retried, and is then set aside. An older node never removes anyone.\n- The node task now uses a \"mode\" field (kick, ban or release) instead of two booleans.\n- Times are in milliseconds (cutoffAtMs), so a kick and a rejoin in the same second can be told apart. Join times from LiveKit are compared at whole seconds.\n- This departs from the adjudication table's wording \"using the same removal job limited to that one room\" (2026-12-08-authorization-adjudication.md:593). That wording is the orchestrator's, not the owner's.\n\nMY OWN CHOICES, NOT THE OWNER'S WORDS.\n- A ban also reaches the Voice breakouts under the room (from \"walled out\").\n- Automatic safety-rule bans count as channel bans. Both safety paths write the same \"channel_ban\" entry (socketio/messages.rs:56; api/messages.rs:221).\n- A kick watches until Wabi lets the device back in, at most one hour.\n- A ban watches for one hour, and a lift ends that watch.\n- The numbers are carried over from s1: one hour, 75 seconds, 30 seconds, 2 retries, 120 seconds and 64 rooms.\n- Timeout stays a grants-only change (see not_planned).\n\nNOT CHECKED:\n- Real LiveKit behaviour: joinedAt units, 404 answers, whether LiveKit refreshes tokens itself, and what happens to a duplicate identity.\n- Whether an admission can exist without a roster entry at kick time.\n- Whether the publication gate in create_livekit_token is still held when the token job is submitted. The builder keeps the time taken right after the admission check, inside the gate.\n\nNo stored WabiDB record, settings file or screen changes. The job queue is a JSON sidecar (jobs/mod.rs:368-378, per the second reader). Nothing deploys, restarts or reconfigures the owner's server or a Media Node.",
+  "tasks": [
+   {
+    "id": "l1-node-removes-from-one-room",
+    "title": "The Media Node can take one account's devices out of only the named LiveKit rooms of its own Wabi server. A kick also watches those devices until Wabi lets that exact device back in. A channel ban watches them for one hour, until a lift releases the watch.",
+    "kind": "behaviour",
+    "today": "Not built yet. After s1-node-removes-livekit-participants (round 8d), the node handles remove_participants on a worker thread, with a one-hour watch per account. mint_token, update_participant_permissions and activate_room stay on the main loop (s1 change step 4). Any other operation is refused with 'unsupported media operation' (wabi-media-node.py:584-585 today). mint_token reads its fields with payload.get and ignores unknown keys (wabi-media-node.py:254-283).",
+    "change": "1. In scripts/wabi-media-node.py add remove_room_participants(payload). It runs on the s1 worker thread and queue.\n\n2. The payload holds exactly these keys. A missing key, a key of the wrong type, or an unknown key is refused before any request.\n- mode: 'kick', 'ban' or 'release';\n- cutoffAtMs: int, unix milliseconds;\n- rooms: 1 to 64 entries of {tenantNamespace, roomId, externalRoomName}, each passed through _require_own_room;\n- accountPrefix: matches ^user:[0-9]+:$;\n- identities: up to 256 strings, each starting with accountPrefix and at most 256 characters long. It must be empty for 'release'.\n\n3. Shared in-memory state, guarded by one lock because the main loop and the worker both use it. Each map holds at most 1024 entries per room; the oldest go first.\n- kickWatch {externalRoomName: {identity: (cutoffAtMs, until)}};\n- banWatch {externalRoomName: {identity: (accountPrefix, until)}};\n- releaseMarks {(externalRoomName, accountPrefix): cutoffAtMs}, kept 3600 s;\n- mintMarks {(externalRoomName, identity): admittedAtMs}, kept 3600 s.\n\n4. Choosing who to remove in a room (kick and ban):\n- (i) identities listed in the job are removed whatever their join time;\n- (ii) an identity equal to the prefix without its trailing colon, or starting with the prefix, is removed when joinedAt <= cutoffAtMs // 1000;\n- if LiveKit gives no joinedAt, rule (ii) applies only while now - cutoff <= 120 s, and each skip is counted.\nThe node reuses the s1 steps: one ListRooms call, keeping only the job's rooms, then ListParticipants and RemoveParticipant. Nothing outside the job's rooms is listed or removed.\n\n5. Mode 'kick':\n- Skip any identity whose mintMark for that room is greater than cutoffAtMs, and count it as skippedAdmitted.\n- Release marks do not apply.\n- Every removed identity, and every exact identity that was not skipped, goes into kickWatch with until = now + 3600.\n\n6. Mode 'ban':\n- Skip any room whose releaseMark for the prefix is greater than cutoffAtMs, and count it as skippedReleased.\n- Mint marks do not apply.\n- Removed and exact identities go into banWatch for 3600 s.\n\n7. Mode 'release':\n- Drop every banWatch entry under the prefix in the job's rooms.\n- Set releaseMark = cutoffAtMs.\n- Make no LiveKit request, and never touch kickWatch or the s1 account watch.\n\n8. The s1 30-second watch pass also removes any kickWatch or banWatch identity it finds, and drops expired entries.\n\n9. mint_token, on the main loop, after a token is signed: if payload.admittedAtMs is an int, set the mintMark. Delete the kickWatch entry for (externalRoomName, identity) only when admittedAtMs > the entry's cutoffAtMs. A missing admittedAtMs clears nothing. The mint result does not change.\n\n10. The job returns counts only: {removed, notPresent, roomsChecked, skippedReleased, skippedAdmitted}. Logs never contain identities.",
+    "files": [
+     "scripts/wabi-media-node.py",
+     "scripts/tests/test_wabi_media_node.py"
+    ],
+    "failing_test": "scripts/tests/test_wabi_media_node.py. New tests use the permission_server stand-in as s1 extends it: ListRooms, ListParticipants with joinedAt, a recorded RemoveParticipant, and 404 and 500 answers.\n\n(a) Kick, rooms [A], with B also live, prefix 'user:42:', cutoff T.\n- It removes device a (joined T-10 s).\n- It keeps device b (joined T+5 s), and keeps 'user:420:...' and 'user:4:...'.\n- It sends no ListParticipants for B.\n- With the clock patched +31 s, a re-listed a is removed again by the watch pass.\n- A mint_token for a in A with admittedAtMs = T+1000 clears the watch: re-listed a is kept.\n- A mint with admittedAtMs = T-1, or with no admittedAtMs, does not clear it.\n\n(b) Late kick. A mint for a in A with admittedAtMs = T+2000 is handled before a kick job with cutoff T that lists a in identities. a is not removed, and skippedAdmitted is 1.\n\n(c) Kick after a release. A release for 'user:42:' in A at T+50000 does not stop a kick with cutoff T from removing device a (joined T-10 s). This is the second reader's case.\n\n(d) Ban with identities [c], c joined at T+20 s.\n- c is removed.\n- Re-listed after +31 s, c is removed again.\n- After +3601 s, c is kept.\n- A mint for c with a late admittedAtMs does not clear the ban watch.\n\n(e) Release for 'user:42:' in A.\n- A re-listed c is kept by the next pass.\n- An s1 account-watch entry for c still removes it.\n- A kickWatch entry in A survives.\n\n(f) A ban with cutoff T, handled after a release at T+50000 in A, sends no RemoveParticipant and reports skippedReleased 1.\n\n(g) Each of these is refused before any request:\n- an identity that does not start with the prefix;\n- the prefix 'user:' or 'user:42:x';\n- an unknown key;\n- mode 'release' with identities;\n- 65 rooms;\n- a room of another community;\n- a mode not in the list.\n\n(h) A 404 counts as notPresent. A 500 fails the job.\n\nThese fail today because the operation is refused as unsupported, and mint_token records nothing.\n\nWhat they cannot prove: LiveKit's real answers (joinedAt units, ListRooms, 404); what LiveKit does with a duplicate identity; clock skew; whether 30 seconds is fast enough.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "medium",
+    "risks": [
+     "A wrong prefix match could remove another account. The trailing-colon rule and the user:4 / user:42 / user:420 cases guard against this.",
+     "Every map lives in memory. After a node restart, a kicked or banned device holding a still-valid token can reconnect until that token runs out. Whether LiveKit refreshes tokens on its own is not checked.",
+     "If the Authority's clock steps backwards between a kick and a rejoin, a legitimate same-tab rejoin may not clear the kick watch and is removed once. s1-app-livekit-call-not-rejoined-in-a-loop keeps the app from looping.",
+     "Watch passes add LiveKit calls on a busy shared node. This is bounded by the caps and the one-hour expiry.",
+     "The lock is now shared between the main loop and the worker. A slow LiveKit call must not be made while holding it."
+    ],
+    "owner_hands": "On a real LiveKit set-up, never the live server, run these jobs by hand:\n- a kick job: only that room's devices drop, and a rejoin through Wabi stays;\n- a kick job, then reconnect with a saved token without going through Wabi: it is removed again within about 30 seconds;\n- a ban job: reconnecting with a saved token is removed within about 30 seconds;\n- a release job: a rejoin is kept.",
+    "depends_on": [
+     "s1-node-room-admin-stays-in-own-community",
+     "s1-node-removes-livekit-participants"
+    ],
+    "conflicts_with": [
+     "s1-node-removes-livekit-participants (same dispatch, worker and watch pass; build it first)",
+     "s1-node-room-admin-stays-in-own-community (edits the room checks next to mint_token; build it first)"
+    ],
+    "default_when_unset": "",
+    "who_may_change": "",
+    "group": "calls",
+    "question": "eleventh reply, L1 (a); placed at the end of round 8d, after s1-app-livekit-call-not-rejoined-in-a-loop"
+   },
+   {
+    "id": "l1-token-job-carries-admission-time",
+    "title": "Every LiveKit join-token job tells the Media Node the moment Wabi admitted that device. The node uses this to tell a device Wabi let back in after a kick from one that came back on its own.",
+    "kind": "behaviour",
+    "today": "create_livekit_token (media.rs:540):\n- takes the channel publication gate (media.rs:558);\n- checks access (media.rs:561);\n- checks the exact socket's voice admission (media.rs:583-590);\n- submits a mint_token job with ttlSeconds 60 (media.rs:642-649).\nThe payload carries no admission time. The kick takes the same publication gate (voice_channels.rs:639), so a token request and a kick never overlap.",
+    "change": "1. In create_livekit_token, right after the voice-admission check passes (media.rs:583-590) and while the publication gate is still held, take admitted_at_ms = the current unix time in milliseconds.\n2. Add \"admittedAtMs\": admitted_at_ms to the mint_token payload (media.rs:646-649).\n3. Change nothing else. If the gate turns out to be dropped before this point, take the time before dropping it; the builder checks this first.",
+    "files": [
+     "core/crates/wabi-server/src/api/media.rs",
+     "core/crates/wabi-server/tests/livekit_removal_contract.rs"
+    ],
+    "failing_test": "core/crates/wabi-server/tests/livekit_removal_contract.rs, not feature-gated in the same way as the s1 token cases there. Use an advertised LiveKit node set-up that claims no jobs (as in helper_resource_security_contract.rs:247 and :1744-1755).\n- Start a token request for an admitted member in a Voice room, and read the queued mint_token job's payload while the request waits.\n- Assert that admittedAtMs is an integer within 2 seconds of now.\n- Assert that it is greater than a time taken in the test just before the request.\n- Then abort the request.\nIt fails today because the payload has no admittedAtMs.\nIt cannot prove what a real node does with the field.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "small",
+    "risks": [
+     "An older Media Node ignores the extra field: mint_token uses payload.get (wabi-media-node.py:254-283). No other effect.",
+     "The field reveals only a time to the operator's own node."
+    ],
+    "owner_hands": "None beyond the kick check in l1-kick-queues-one-room-livekit-removal.",
+    "depends_on": [
+     "s1-recent-livekit-tokens-removed-too",
+     "s1-livekit-identity-names-sign-in"
+    ],
+    "conflicts_with": [
+     "s1-recent-livekit-tokens-removed-too and s1-livekit-identity-names-sign-in (both edit create_livekit_token in media.rs; build them first)"
+    ],
+    "default_when_unset": "",
+    "who_may_change": "",
+    "group": "calls",
+    "question": "eleventh reply, L1 (a); end of round 8e, right after s1-recent-livekit-tokens-removed-too"
+   },
+   {
+    "id": "l1-kick-queues-one-room-livekit-removal",
+    "title": "When a voice kick passes its own rank check, the server queues a background job. It asks the LiveKit Media Node to take that account's devices out of that one room and to keep them out until Wabi lets a device back in. The kick never waits for LiveKit and never fails because of it.",
+    "kind": "behaviour",
+    "today": "on_voice_channel_kick (voice_channels.rs:597) runs its checks first: Voice only (:607), no guests (:610-616), Moderator or above (:618-626), and rank, including the admins switch (:627-637). Then, under the publication gate (:639), it:\n- clears the roster and built-in relay rights (:643-662);\n- returns early if the account had no roster entry (:666-668);\n- otherwise removes admissions (:671-673) and sends voice-self-kicked (:675-685).\nIt touches no LiveKit room, and a kicked person may rejoin straight away.",
+    "change": "1. In core/crates/wabi-server/src/api/livekit_removal.rs (created by s1-cutoffs-queue-livekit-removal), add:\n- pub enum RoomRemovalKind { Kick, Ban, Release };\n- pub fn spawn_room_removal(state: Arc<AppState>, user_id: i64, channel_id: String, kind, cutoff_at_ms: i64).\nspawn_room_removal is a plain, non-async function. It runs tokio::spawn, and nothing awaits the result. Every read happens inside the spawned task.\n\n2. Kick arm, inside the task:\n- Find the channel's media room with media_registry.find_by_channel (media/mod.rs:269). Keep it only if it is Assigned or Active on a node whose media_node_catalog record says provider 'livekit'.\n- identities = the s1 recent-token entries for that media room whose identity starts with livekit_account_prefix(user_id).\n- Submit one MediaRelay job with max_retries 2 and payload {operation 'remove_room_participants', assignedNodeId, mode 'kick', cutoffAtMs, rooms [that room], accountPrefix, identities}.\n- First, prune finished jobs of this operation older than one hour, using the s1 prune method widened to this operation.\n- Log only the job count. Never return an error.\n- The Ban and Release arms return without queuing in this task.\n\n3. In voice_channels.rs on_voice_channel_kick, call spawn_room_removal(state.app.clone(), target, channel_id, Kick, now_ms):\n- after the admission-removal loop (:671-673) when the roster had entries;\n- and in the early-return branch (:666-668) before returning, because a modified app may have left Wabi's roster and stayed in LiveKit.\nBoth calls are inside the publication gate and after every check above. now_ms is taken at the call.\n\n4. In jobs/mod.rs, widen removal_set_aside_warning (from s1-authority-warns-when-removal-set-aside) to cover 'remove_room_participants' jobs with mode kick or ban. Use the same text with 'that LiveKit room', and no identity.",
+    "files": [
+     "core/crates/wabi-server/src/api/livekit_removal.rs",
+     "core/crates/wabi-server/src/socketio/voice_channels.rs",
+     "core/crates/wabi-server/src/jobs/mod.rs",
+     "core/crates/wabi-server/tests/realtime_security_contract.rs"
+    ],
+    "failing_test": "core/crates/wabi-server/tests/realtime_security_contract.rs, not feature-gated, next to the existing kick rank test (:4318-4343). Use its socket harness, plus the LiveKit node and room set-up copied from helper_resource_security_contract.rs:247 and :1744-1755. Whether that harness reaches media_registry is not checked; if not, the builder puts these cases in livekit_removal_contract.rs. Two Voice rooms, R and S, are on one LiveKit node. The member is admitted in R, and the s1 test hook records recent-token entries for the member in R and in S. Each case waits up to 2 seconds for a job.\n\n(a) A moderator kicks the member in R. Exactly one remove_room_participants job appears:\n- mode 'kick';\n- rooms names only R;\n- accountPrefix 'user:<member>:';\n- identities holds the R entry, not the S entry;\n- cutoffAtMs is within 2 seconds of now.\n\n(b) The member rejoins R through voice-channel-join and requests a token. The queued mint_token job's admittedAtMs is greater than the kick job's cutoffAtMs.\n\n(c) Kicking a lower-ranked member who is not on R's roster still queues the job.\n\n(d) Each of these queues no job: a moderator kicking an admin; a guest kicking; an admin kicking an admin with staff_peer_actions off. With the switch on, that last kick queues one job.\n\n(e) A room on a non-LiveKit node, or a Closed media room, gives no job.\n\n(f) With no node claiming jobs, the kicker's voice-channel-state broadcast arrives within 1 second.\n\n(g) A jobs/mod.rs unit test: a set-aside kick job gives a warning that contains 'update the Media Node' and no 'user:'.\n\nIt fails today because a kick queues no job.\nIt proves what is queued, not what LiveKit does.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "medium",
+    "risks": [
+     "Repeated kicks make one small job each. Finished jobs are pruned after an hour.",
+     "If the server crashes right after a kick, the detached job may be lost. Wabi's roster and the built-in relay are already updated.",
+     "A legitimate rejoin from a new tab is unaffected. A same-tab rejoin through Wabi clears the watch at token time, so it is kept. A same-tab device that reconnects without Wabi is removed again within about 30 seconds while the watch lasts."
+    ],
+    "owner_hands": "On a real LiveKit set-up with the experimental build, never the live server:\n- kick someone from a LiveKit voice room and see them dropped within seconds;\n- see them able to rejoin through Wabi straight away and stay;\n- see a reconnect with a saved token, without going through Wabi, removed again;\n- see another room on the same node untouched.",
+    "depends_on": [
+     "s1-cutoffs-queue-livekit-removal",
+     "s1-authority-warns-when-removal-set-aside",
+     "s1-recent-livekit-tokens-removed-too",
+     "l1-node-removes-from-one-room",
+     "l1-token-job-carries-admission-time"
+    ],
+    "conflicts_with": [
+     "s1-cutoffs-queue-livekit-removal (creates livekit_removal.rs and the prune method; build first)",
+     "s1-authority-warns-when-removal-set-aside (creates removal_set_aside_warning; build first)",
+     "s1-recent-livekit-tokens-removed-too (edits livekit_removal.rs; build first)",
+     "f2-voice-roster-follows-timeout, q21-listen-only-speakers-server, q7-guest-images-shown-by-setting, f2-timeout-reaches-every-community-channel (edit voice_channels.rs earlier; the second reader found that none touches on_voice_channel_kick; build them first)"
+    ],
+    "default_when_unset": "",
+    "who_may_change": "",
+    "group": "calls",
+    "question": "eleventh reply, L1 (a); end of round 8e, after l1-token-job-carries-admission-time"
+   },
+   {
+    "id": "l1-channel-ban-queues-room-and-breakout-removal",
+    "title": "When a channel ban is placed on a voice room, from a report or by a safety rule, the server queues a background job. It asks the LiveKit Media Node to take that account out of the room and its breakout rooms, including any join token handed out in the last 75 seconds, and to keep removing them there for one hour. The ban never waits for LiveKit and never fails because of it.",
+    "kind": "behaviour",
+    "today": "Three places place a channel ban:\n- the report case action (server_center.rs:1503, eviction at :1524-1526);\n- the live safety-rule Ban (socketio/messages.rs:55-64);\n- the REST safety-rule Ban (api/messages.rs:220-225).\nEach writes a 'channel_ban' entry (blacklist.rs:224-234) and calls evict_channel_user. None touches LiveKit. New tokens are refused (channel_access.rs:186-192, :96-131), but a token handed out up to about 65 seconds before the ban still lets a modified app join.",
+    "change": "1. In livekit_removal.rs spawn_room_removal, fill in the Ban arm. Inside the spawned task:\n- Read the channel with state.wdb.get_channel. If it is not Voice-kind, queue nothing. This covers text channels, DMs and groups, which never get LiveKit tokens (media.rs:564-566).\n- Otherwise the rooms are the room plus state.wdb.voice_descendants(room), which comes from q19-breakout-livekit-and-roster-follow-main-room-mute. If that fails, log it and use the room alone.\n- Group the rooms by LiveKit node, as in the kick task.\n- identities = the s1 recent-token entries for those media rooms that start with the account prefix.\n- The payload has mode 'ban'.\n\n2. Call spawn_room_removal(state.clone(), target, channel_id, Ban, now_ms) only after restrict_channel succeeded, at three places:\n- apply_report_action, beside the ChannelBan eviction (server_center.rs:1524-1526), inside its result.is_ok() check, after whatever checks q15 builds;\n- the socketio/messages.rs safety Ban Ok arm, after evict_channel_user (:58);\n- the api/messages.rs safety Ban, after evict_channel_user (:224).\n\n3. Do not touch evict_channel_user, shared.rs or any rank check.",
+    "files": [
+     "core/crates/wabi-server/src/api/livekit_removal.rs",
+     "core/crates/wabi-server/src/api/server_center.rs",
+     "core/crates/wabi-server/src/socketio/messages.rs",
+     "core/crates/wabi-server/src/api/messages.rs",
+     "core/crates/wabi-server/tests/livekit_removal_contract.rs"
+    ],
+    "failing_test": "core/crates/wabi-server/tests/livekit_removal_contract.rs, not feature-gated. Set-up as in helper_resource_security_contract.rs:1729-1770: a Voice room V with a Voice breakout V2, and an unrelated Voice room U, all on one LiveKit node. The s1 hook records recent-token entries for the member in V2 and in U, and for another account in V.\n\n(a) The owner's 'channel_ban' case action on the member in V queues exactly one job:\n- mode 'ban';\n- rooms V and V2, not U;\n- accountPrefix 'user:<member>:';\n- identities holds only the V2 entry.\n\n(b) A refused case action (a moderator acting on an admin) queues nothing.\n\n(c) channel_ban on a text channel queues nothing.\n\n(d) A safety Ban rule matched by a member's message in V, over Socket.IO and over REST, queues the job. I found no Voice-kind refusal in either send path (grep of socketio/messages.rs and api/messages.rs), but did not run it. If Voice rooms refuse messages, the builder records that and drops this case.\n\n(e) A safety Ban in a group DM, with private content automation on, queues nothing.\n\n(f) With no node claiming jobs, the case action answers within 1 second. spawn_room_removal is non-async, so no call site can await it.\n\nIt fails today because a ban queues no job.\nIt proves what is queued, not that LiveKit removes anyone.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "medium",
+    "risks": [
+     "The recent-token list and the watch are in memory. A server restart within 75 seconds of a ban, or a node restart within the hour, reopens the walk-back-in window.",
+     "A breakout created after the ban is not in the job. The person cannot get a token for it, because require_access refuses through the parent ban.",
+     "A watched identity that rejoins with a saved token can hear and speak until the next pass, up to about 30 seconds.",
+     "Lifting a ban needs l1-lift-channel-ban-releases-livekit-watch; build it directly after this task, in the same round."
+    ],
+    "owner_hands": "On a real LiveKit set-up with the experimental build:\n- channel-ban someone in a LiveKit voice room that has a breakout, and see them dropped from both;\n- save a join token just before the ban, use it within a minute, and see it removed within about 30 seconds;\n- see another room on the same node untouched.",
+    "depends_on": [
+     "l1-kick-queues-one-room-livekit-removal",
+     "s1-recent-livekit-tokens-removed-too",
+     "q19-breakout-livekit-and-roster-follow-main-room-mute",
+     "q15-peer-admin-channel-timeout-and-ban"
+    ],
+    "conflicts_with": [
+     "q15-peer-admin-channel-timeout-and-ban (rewrites the checks in apply_report_action; build first)",
+     "q16-safety-rules-for-admins-setting, f2-safety-timeout-capped-at-seven-days, f2-livekit-grants-follow-timeout-everywhere, f2-timeout-reaches-every-community-channel (edit the safety-rule arms; build first)",
+     "f2-case-lift-clears-every-community-timeout, f2-staff-lift-timeout-without-report, p1-server-ban-and-lift-refresh-private-access, f6-staff-actions-on-named-members-skip-guests, q17-report-handling-setting-server, q2-server-guest-notice-choice (edit apply_report_action; build first)",
+     "l1-kick-queues-one-room-livekit-removal (same function; build first)"
+    ],
+    "default_when_unset": "",
+    "who_may_change": "",
+    "group": "calls",
+    "question": "eleventh reply, L1 (a); end of round 8e, after l1-kick-queues-one-room-livekit-removal"
+   },
+   {
+    "id": "l1-lift-channel-ban-releases-livekit-watch",
+    "title": "When a channel ban is lifted, the server stops LiveKit watching that account only in the rooms where no other ban still covers them. It cancels only the waiting removals that belong wholly to those rooms, so a person whose ban was lifted can rejoin while any other ban stays enforced.",
+    "kind": "behaviour",
+    "today": "LiftChannelBan runs only through apply_report_action (server_center.rs:1506). It removes one 'channel_ban' entry (blacklist.rs:236-244). Bans are stored per channel, and a ban on a Voice parent covers its breakouts (channel_access.rs:96-131). After the ban task, the node would keep removing the account for up to an hour. A failed job goes back to Pending (jobs/mod.rs:250-262), and JobStatus::Cancelled exists (jobs/mod.rs:39).",
+    "change": "1. In livekit_removal.rs add async fn still_banned(state, user_id, room) -> bool. It returns true if blacklist.is_channel_banned(room) is set, or if it is set on any Voice ancestor reached by walking parent_id while the parent is Voice. This mirrors channel_access.rs:96-131, and channel_access.rs is not edited. A read error counts as true: the strict side, so nothing is released.\n\n2. jobs/mod.rs: add cancel_pending_room_removals(account_prefix, released: &HashSet<String>) -> usize. It sets Cancelled only on Pending MediaRelay jobs with operation 'remove_room_participants', mode 'ban', the same accountPrefix, and every room inside released.\n\n3. Release arm, inside the task:\n- rooms = the Voice room plus voice_descendants, keeping only rooms where still_banned is false;\n- if none are left, do nothing;\n- call cancel_pending_room_removals;\n- per LiveKit node, submit {operation 'remove_room_participants', mode 'release', cutoffAtMs now, rooms, accountPrefix, identities []} with max_retries 2.\n\n4. server_center.rs apply_report_action: call spawn_room_removal(..., Release, now_ms) only when LiftChannelBan succeeded, next to the ChannelBan call.\n\n5. jobs/mod.rs removal_set_aside_warning: a release job gets its own text: 'a lifted channel ban may keep removing this person from that LiveKit room for up to an hour; update the Media Node program (scripts/wabi-media-node.py) to match this Wabi server.' It contains no identity.",
+    "files": [
+     "core/crates/wabi-server/src/jobs/mod.rs",
+     "core/crates/wabi-server/src/api/livekit_removal.rs",
+     "core/crates/wabi-server/src/api/server_center.rs",
+     "core/crates/wabi-server/tests/livekit_removal_contract.rs"
+    ],
+    "failing_test": "livekit_removal_contract.rs, not feature-gated, with the ban task's set-up and no node claiming jobs.\n\n(a) channel_ban then lift_channel_ban on the member in V: the ban job is Cancelled, and one release job names V and V2.\n\n(b) The member is banned in V and, separately, in V2. Lifting V gives a release naming only V. The pending V2 ban job stays Pending.\n\n(c) The member is banned in V and in V2. Lifting V2 queues nothing and cancels nothing, because V still covers V2.\n\n(d) A pending ban job for another account in V stays Pending.\n\n(e) A refused lift (a moderator acting on an admin) queues nothing and cancels nothing.\n\n(f) jobs/mod.rs unit tests:\n- cancel_pending_room_removals leaves Running, Completed, kick-mode and mint_token jobs untouched, and leaves a ban job with one room outside the released set untouched;\n- a set-aside release job's warning says 'lifted channel ban' and has no 'user:'.\n\nIt fails today because a lift queues nothing.\nIt cannot prove that a real LiveKit lets the person back in.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "small",
+    "risks": [
+     "A ban job already handed to the node when the lift happens is not cancelled. The node's release mark skips it, but only while the node has not restarted.",
+     "Lift, then a quick re-ban: the re-ban's job has a later cutoff than the release mark, so it runs.",
+     "If a lift happens while blacklist reads fail, nothing is released, and the person may be removed from LiveKit for up to an hour after a real lift. Wabi itself lets them back in."
+    ],
+    "owner_hands": "On a real LiveKit set-up: ban someone in a LiveKit call, lift the ban a minute later, and see them rejoin and stay.",
+    "depends_on": [
+     "l1-channel-ban-queues-room-and-breakout-removal"
+    ],
+    "conflicts_with": [
+     "l1-channel-ban-queues-room-and-breakout-removal (same functions; build directly after it)",
+     "s1-media-token-jobs-claimed-first and s1-authority-warns-when-removal-set-aside (edit jobs/mod.rs earlier; build first)"
+    ],
+    "default_when_unset": "",
+    "who_may_change": "",
+    "group": "calls",
+    "question": "eleventh reply, L1 (a); end of round 8e, directly after l1-channel-ban-queues-room-and-breakout-removal"
+   },
+   {
+    "id": "l1-docs-kick-and-ban-livekit",
+    "title": "The docs say truthfully what a voice kick and a channel ban now ask the experimental LiveKit relay to do, what it does not stop, and that none of it was ever tried against a real LiveKit server.",
+    "kind": "docs",
+    "today": "After s1-docs-livekit-removal (end of 8f), SHARED_MEDIA_NODE_SETUP.md describes remove_participants and says nothing about kick or ban. PROJECT_STATUS.md has no line on kick or ban with LiveKit (not checked line by line). The adjudication plan's eleventh-reply table (2026-12-08-authorization-adjudication.md:591-594) records L1 as planned.",
+    "change": "1. In SHARED_MEDIA_NODE_SETUP.md, add a short section in plain words after the removal section. It says:\n- the remove_room_participants job and its three modes;\n- a voice kick asks the node to remove that account's devices in that one room, and to remove them again within about 30 seconds if they come back without Wabi;\n- the watch for a device ends when Wabi lets that same device back in, or after one hour;\n- the person may join again through Wabi straight away;\n- a join token handed out in the 75 seconds before the kick is included;\n- everything is held in memory, so after a Media Node restart a device holding a still-valid token can reconnect without showing in Wabi's room list;\n- a channel ban on a voice room covers the room and its breakout rooms, with tokens from the 75 seconds before, and removes them again for one hour;\n- lifting a ban ends that watch only where no other ban still covers the person;\n- DM and group calls never use LiveKit;\n- an older Media Node refuses the job and the server logs a warning, so both programs must be updated;\n- what was never tried against a real LiveKit server.\n\n2. PROJECT_STATUS.md: add one sentence under the round entry that s1-docs adds, keeping 'experimental'.\n\n3. The adjudication plan:\n- mark L1 built, with commit ids;\n- note that it uses a separate operation, not the remove_participants job, and why.\n\n4. Never say 'removed instantly', 'cannot rejoin' or 'kicked for good'.",
+    "files": [
+     "docs/deployment/SHARED_MEDIA_NODE_SETUP.md",
+     "docs/PROJECT_STATUS.md",
+     "docs/plans/2026-12-08-authorization-adjudication.md",
+     "scripts/tests/test_livekit_room_removal_docs.py"
+    ],
+    "failing_test": "A new scripts/tests/test_livekit_room_removal_docs.py reads the docs as text. It asserts that the setup guide:\n- names 'remove_room_participants';\n- has a paragraph containing 'voice kick' and 'join again';\n- has a sentence containing 'restart' and 'reconnect';\n- has a paragraph containing 'channel ban', 'breakout' and 'one hour';\n- mentions 'lift';\n- says 'not tried against a real LiveKit server';\n- has 'experimental' in every paragraph that mentions kick or ban with LiveKit.\nIt also asserts that neither doc contains 'removed instantly', 'cannot rejoin' or 'kicked for good', and that PROJECT_STATUS.md has 'kick', 'LiveKit' and 'experimental' in one sentence.\nIt fails today because none of that text exists.\nIt cannot prove the docs match the code beyond these phrases.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "small",
+    "risks": [
+     "Over-claiming: the wording must not suggest removal was seen working on a real LiveKit server."
+    ],
+    "owner_hands": "Read the new section and confirm that a beginner operator understands that a kick is not a ban and that the Media Node must be updated.",
+    "depends_on": [
+     "s1-docs-livekit-removal",
+     "l1-node-removes-from-one-room",
+     "l1-token-job-carries-admission-time",
+     "l1-kick-queues-one-room-livekit-removal",
+     "l1-channel-ban-queues-room-and-breakout-removal",
+     "l1-lift-channel-ban-releases-livekit-watch"
+    ],
+    "conflicts_with": [
+     "s1-docs-livekit-removal (same section and the same PROJECT_STATUS entry; build it first)"
+    ],
+    "default_when_unset": "",
+    "who_may_change": "",
+    "group": "calls",
+    "question": "eleventh reply, L1 (a); end of round 8f, directly after s1-docs-livekit-removal"
+   },
+   {
+    "id": "s1-docs-livekit-removal",
+    "title": "The docs say truthfully that a ban, a sign-out or closing guest access now asks the experimental LiveKit relay to remove the person and to keep removing them for an hour, that both the Wabi server and the Media Node must be updated for this, and that none of it was ever tried against a real LiveKit server.",
+    "kind": "docs",
+    "today": "docs/PROJECT_STATUS.md:132 is the dated entry for build round 8c2. It truthfully says none of that work ends a LiveKit call. PROJECT_STATUS.md:171 says a media connection on the experimental LiveKit relay is not ended when guests are signed out. docs/deployment/SHARED_MEDIA_NODE_SETUP.md lists mint_token (:127) and grant rules (:199-206) but no removal. The adjudication plan's tenth-reply table (docs/plans/2026-12-08-authorization-adjudication.md:563-566) records S1 as planned. These lines come from the earlier plan; :132 was checked in that round.",
+    "change": "1. SHARED_MEDIA_NODE_SETUP.md, a new section in plain words:\n- the remove_participants job and which cut-offs send it: a single sign-out removes that sign-in's devices; a ban or an account-wide sign-out removes all the account's devices that were in the call before the cut-off, plus any device of an ended sign-in;\n- the one-hour watch, the 75-second recent-token list and the 30-second watch pass, all held in memory and lost on restart;\n- that join tokens live 60 seconds;\n- that token jobs go before removals;\n- the community binding on shared nodes and how an operator clears it;\n- that the Wabi server and the Media Node program must both be updated, and the warning an outdated node causes;\n- what was never tried against a real LiveKit server: the 404 answer, joinedAt, ListRooms, tokens LiveKit refreshes itself, removal timing, clock skew.\nWrite nothing about voice kick or channel ban. l1-docs-kick-and-ban-livekit, built right after this task, covers them (owner's eleventh reply, L1 (a)).\n\n2. PROJECT_STATUS.md: leave :132 as it is. Add a new dated entry for this round, and correct only :171. Keep 'experimental' and 'not tried against a real LiveKit server'.\n\n3. The adjudication plan: mark S1 built, with commit ids, and list what remains.\n\n4. Never say 'removed instantly' or 'cannot rejoin'. Say 'asked to remove' and 'removed again within about 30 seconds while the watch lasts'.",
+    "files": [
+     "docs/deployment/SHARED_MEDIA_NODE_SETUP.md",
+     "docs/PROJECT_STATUS.md",
+     "docs/plans/2026-12-08-authorization-adjudication.md",
+     "scripts/tests/test_livekit_removal_docs.py"
+    ],
+    "failing_test": "A new scripts/tests/test_livekit_removal_docs.py reads the two docs as text. It asserts:\n- the setup guide names 'remove_participants', '60 seconds', 'one hour', 'Media Node' together with 'update', and 'not tried against a real LiveKit server';\n- PROJECT_STATUS.md no longer contains the :171 sentence 'a media connection on the experimental LiveKit relay is not ended';\n- the round 8c2 entry is still present unchanged (a fixed phrase copied from :132);\n- every paragraph that mentions LiveKit removal also contains 'experimental';\n- neither doc contains 'removed instantly' or 'cannot rejoin';\n- the setup guide does not say that a voice kick or a channel ban leaves someone in a LiveKit call.\nIt fails today because none of that text exists.\nIt cannot prove the docs match the code beyond these phrases.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "small",
+    "risks": [
+     "Over-claiming: the wording must not suggest removal was seen working."
+    ],
+    "owner_hands": "Read the new section and confirm it tells a beginner operator what they need, including updating the Media Node.",
+    "depends_on": [
+     "s1-node-room-admin-stays-in-own-community",
+     "s1-node-removes-livekit-participants",
+     "s1-livekit-identity-names-sign-in",
+     "s1-media-token-jobs-claimed-first",
+     "s1-cutoffs-queue-livekit-removal",
+     "s1-authority-warns-when-removal-set-aside",
+     "s1-recent-livekit-tokens-removed-too",
+     "s1-app-livekit-call-not-rejoined-in-a-loop"
+    ],
+    "conflicts_with": [
+     "f8-docs-single-signout",
+     "q2-ui-guest-closing-notice",
+     "l1-docs-kick-and-ban-livekit (edits the same section next; build this first)"
+    ],
+    "default_when_unset": "",
+    "who_may_change": "",
+    "group": "calls",
+    "question": "tenth reply, S1 (b) (a ban, a sign-out or closing guest access takes the person out of a call on the experimental LiveKit relay)"
+   }
+  ],
+  "existing_tasks": [
+   {
+    "id": "s1-docs-livekit-removal",
+    "action": "change",
+    "why": "Its step 1 asked for a sentence saying that voice kick and channel ban do not remove anyone from LiveKit 'unless the owner's choice builds it'. The owner chose L1 (a), so that sentence would be false once the l1 tasks are built. It now writes nothing about kick or ban, and its test checks it does not say they leave someone in a call. l1-docs-kick-and-ban-livekit follows it at the end of round 8f. Nothing else in the record changes."
+   },
+   {
+    "id": "s1-node-removes-livekit-participants",
+    "action": "keep",
+    "why": "l1-node-removes-from-one-room reuses its LiveKit calls, worker thread and 30-second watch pass, and adds a separate operation. Build it first (8d)."
+   },
+   {
+    "id": "s1-node-room-admin-stays-in-own-community",
+    "action": "keep",
+    "why": "Its _require_own_room check guards every room in the new operation. Build it first (8d)."
+   },
+   {
+    "id": "s1-app-livekit-call-not-rejoined-in-a-loop",
+    "action": "keep",
+    "why": "It limits the harm if a legitimate rejoin is removed once (for example after a clock step). l1-node-removes-from-one-room is placed right after it, at the end of 8d."
+   },
+   {
+    "id": "s1-media-token-jobs-claimed-first",
+    "action": "keep",
+    "why": "Token jobs still go first. This is why the node skips identities minted after a kick's cut-off. It edits jobs/mod.rs before the l1 lift task."
+   },
+   {
+    "id": "s1-livekit-identity-names-sign-in",
+    "action": "keep",
+    "why": "It sets the identity format that the account prefix matches, and edits create_livekit_token before l1-token-job-carries-admission-time."
+   },
+   {
+    "id": "s1-cutoffs-queue-livekit-removal",
+    "action": "keep",
+    "why": "It creates livekit_removal.rs, the per-node grouping and the prune of finished jobs that the kick task widens. Build it first (8e)."
+   },
+   {
+    "id": "s1-authority-warns-when-removal-set-aside",
+    "action": "keep",
+    "why": "The kick and lift tasks widen its warning. A set-aside release job gets its own wording."
+   },
+   {
+    "id": "s1-recent-livekit-tokens-removed-too",
+    "action": "keep",
+    "why": "The kick and ban tasks read its 75-second recent-token list. It is the last s1 task in 8e; the l1 server tasks follow it."
+   },
+   {
+    "id": "q19-breakout-livekit-and-roster-follow-main-room-mute",
+    "action": "keep",
+    "why": "It adds wdb.voice_descendants, which the ban and lift tasks use. Round 8d."
+   },
+   {
+    "id": "q15-peer-admin-channel-timeout-and-ban",
+    "action": "keep",
+    "why": "It rewrites the checks in apply_report_action. The l1 calls sit after a successful action and follow whatever checks it builds. Round 8d."
+   },
+   {
+    "id": "pl-ban-names-only-breakouts-seen-before",
+    "action": "keep",
+    "why": "It edits evict_channel_user in shared.rs, which the l1 tasks do not touch."
+   },
+   {
+    "id": "q16-safety-rules-for-admins-setting",
+    "action": "keep",
+    "why": "It edits the safety-rule arms where the ban task adds its call. Build it first (8e)."
+   },
+   {
+    "id": "f2-livekit-grants-follow-timeout-everywhere",
+    "action": "keep",
+    "why": "It edits the same safety-rule and case-action functions for timeouts. Build it first. Timeouts stay a grant change."
+   }
+  ],
+  "choices": [],
+  "not_planned": [
+   "Timeout. It changes LiveKit grants and removes no one: server_center.rs:1528-1532, socketio/messages.rs:41-46, api/messages.rs:214-219. The owner's answer 19 ('Timeout probably stops them being in call right?') was earlier read as stopping speaking. The owner asked only about kick and channel ban here. If the owner means 'out of the call', this is the same kind of gap. Not planned.",
+   "Voice room deleted, and breakout rooms closing. close-breakout-rooms (breakout_ops.rs:478-590, from the earlier plan, not re-checked) does not touch the LiveKit room. The same gap. Not planned.",
+   "A role or community-role change that hides a room. evict_channel_user is called from several places (wiring_handlers.rs:470, :716; server_center.rs:935, :330; shared.rs:131, from the earlier plan). Grants are not changed, but new tokens are refused. The same gap. Not planned. This is why the l1 calls sit at the ban sites and not inside evict_channel_user.",
+   "Leaving a voice room on purpose while a modified app stays in LiveKit, and being moved to another room (move_voice_participant, breakout_ops.rs:152-262, from the earlier plan). Neither touches LiveKit. The same gap, but neither is a punishment. Not planned.",
+   "A group's owner removing a member while the group call runs, and every DM or group call. These calls never get a LiveKit token (media.rs:564-566). So there is no LiveKit gap there.",
+   "'End presentation' and room locks. The earlier grep found no such server action and no lock flag. Not checked further.",
+   "A guest's media-room access. q16b-pin-guest-media-room-follows-channel-access covers who may reach the room. Closing guest access ends sign-ins, which s1 covers.",
+   "A moderator's voice mute. It only changes LiveKit grants (voice_moderation.rs:132, from the earlier plan). The owner did not ask about it here.",
+   "Server ban, every sign-out, password resets, reused refresh tokens and closing guest access are covered by the s1- tasks.",
+   "L2 (a): the machine-only sign-out tools keep their gates. Nothing is built.",
+   "No kick record. Nothing keeps a kicked person out of the room through Wabi. The owner did not ask for that, and a rejoin through Wabi stays allowed.",
+   "Real LiveKit behaviour (join-time units, 404 answers, duplicate identities, tokens LiveKit refreshes itself, clock skew) cannot be tried in the sandbox. It is left to the owner's hands on a real set-up, never the live server."
+  ],
+  "plain_summary": "When a moderator kicks someone from a voice room, Wabi will also ask the experimental LiveKit relay to take that person's devices out of that one room. A device that comes back on its own, without going through Wabi, is removed again. Rejoining through Wabi still works straight away. When someone is banned from a voice room, whether from a report or by a safety rule, LiveKit is asked to take them out of the room and its breakout rooms, including a join token they got just before the ban. It keeps removing them there for an hour, and lifting the ban ends this only where no other ban still applies. The kick or ban never waits for LiveKit. Only the staff who may kick or ban today can set this off, and private DM and group calls are not touched. Nothing here was tried on a real LiveKit server. An older Media Node refuses the request and the server logs a warning. No saved records, settings or screens change."
  }
 }
