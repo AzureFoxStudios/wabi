@@ -1189,6 +1189,12 @@ mod tests {
     async fn guest_joins_and_bot_creation_wait_for_an_invited_registration_to_claim_its_name() {
         use tower::ServiceExt;
         let (_directory, state) = make_test_state().await;
+        // Guest access is off until the owner turns it on (question 1), so
+        // save an open policy that allows guests before racing a guest join.
+        std::fs::write(
+            std::path::Path::new(&state.config.data_dir).join("admin_policies.json"),
+            br#"{"auth_policy":{"mode":"open","allowGuest":true,"allowRegister":true,"emailVerifyRequired":false}}"#,
+        ).unwrap();
         let owner = state.wdb.create_user("guest-race-owner", None, "owner-hash").await.unwrap() as i64;
         state.claim_ownership(owner, "guest-race-owner").await.unwrap();
         let (owner_token, _) = generate_account_jwts(&state, owner, "guest-race-owner", false, None).await.unwrap();
