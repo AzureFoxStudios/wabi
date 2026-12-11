@@ -1002,6 +1002,29 @@ async fn json_body_budget_middleware(
     next.run(request).await
 }
 
+/// Rate limiting (configurable via env, default: 10 req/s, burst 20).
+fn rate_limit_state_from_env() -> crate::rate_limit::RateLimitState {
+    let rate_limit_rps = std::env::var("WABI_RATE_LIMIT_RPS")
+        .ok()
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(10);
+    let rate_limit_burst = std::env::var("WABI_RATE_LIMIT_BURST")
+        .ok()
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(20);
+    crate::rate_limit::RateLimitState::new(rate_limit_rps, rate_limit_burst).with_trusted_proxies()
+}
+
+/// The `/api` request timeout (`WABI_HTTP_TIMEOUT_SECS`, default 30).
+fn api_timeout_layer() -> TimeoutLayer {
+    TimeoutLayer::new(Duration::from_secs(
+        std::env::var("WABI_HTTP_TIMEOUT_SECS")
+            .ok()
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(30),
+    ))
+}
+
 /// Build the full application router. Extracted from `main()` so tests can
 /// reach the fallback (`serve_static`).
 pub fn build_app_router(state: Arc<AppState>) -> Router {
@@ -1012,16 +1035,7 @@ pub fn build_app_router(state: Arc<AppState>) -> Router {
         .max_body_size
         .unwrap_or(50 * 1024 * 1024 * 1024);
 
-    // Rate limiting (configurable via env, default: 10 req/s, burst 20)
-    let rate_limit_rps = std::env::var("WABI_RATE_LIMIT_RPS")
-        .ok()
-        .and_then(|s| s.parse::<u32>().ok())
-        .unwrap_or(10);
-    let rate_limit_burst = std::env::var("WABI_RATE_LIMIT_BURST")
-        .ok()
-        .and_then(|s| s.parse::<u32>().ok())
-        .unwrap_or(20);
-    let rate_limit_state = crate::rate_limit::RateLimitState::new(rate_limit_rps, rate_limit_burst).with_trusted_proxies();
+    let rate_limit_state = rate_limit_state_from_env();
 
     Router::new()
         // Health checks (no rate limit)
@@ -1042,12 +1056,7 @@ pub fn build_app_router(state: Arc<AppState>) -> Router {
             "/api",
             crate::api::routes::create_api_router(state.clone())
                 .layer(axum::middleware::from_fn(metrics_middleware))
-                .layer(TimeoutLayer::new(Duration::from_secs(
-                    std::env::var("WABI_HTTP_TIMEOUT_SECS")
-                        .ok()
-                        .and_then(|s| s.parse::<u64>().ok())
-                        .unwrap_or(30),
-                ))),
+                .layer(api_timeout_layer()),
         )
         // WebSocket endpoint (plain WS, kept for future use)
         .nest("/ws", crate::websocket::ws_router(state.clone()))
@@ -1095,7 +1104,16 @@ pub fn build_operator_router(state: Arc<AppState>) -> Router {
         .max_body_size
         .unwrap_or(50 * 1024 * 1024 * 1024);
     Router::new()
-        .nest("/api/operator", crate::api::operator::routes(state.clone()))
+        .nest(
+            "/api/operator",
+            crate::api::operator::routes(state.clone()).layer(api_timeout_layer()),
+        )
+        // The same per-peer, per-route throttle these routes had on the main
+        // listener, so the secret cannot be guessed without limit locally.
+        .layer(axum::middleware::from_fn_with_state(
+            rate_limit_state_from_env(),
+            crate::rate_limit::rate_limit_middleware,
+        ))
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::instance_operations::middleware))
         // Checkpoint control must remain outside operation admission: it drains
         // that gate, and status must remain reachable while it owns the pause.

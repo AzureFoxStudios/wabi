@@ -455,3 +455,31 @@ async fn operator_door_opens_on_its_own_loopback_port() {
     }
     drop(server);
 }
+
+/// Before answer 44 moved them, the operator routes were throttled by the main
+/// router's per-peer, per-route rate limit (default 10/s, burst 20), loopback
+/// included. The door keeps that throttle, so a local process cannot try
+/// `WABI_OPERATOR_SECRET` values without limit.
+#[tokio::test]
+async fn operator_door_rate_limits_repeated_secret_attempts() {
+    let root = tempfile::tempdir().unwrap();
+    let state = Arc::new(AppState::new(config(root.path())).await.unwrap());
+    let door = build_operator_router(state.clone());
+
+    let mut statuses = Vec::new();
+    for _ in 0..30 {
+        let (status, _) = call(&door, "GET", "/api/operator/status", Some("guess"), false, "").await;
+        statuses.push(status);
+    }
+    assert!(
+        statuses.iter().all(|s| *s == StatusCode::FORBIDDEN || *s == StatusCode::TOO_MANY_REQUESTS),
+        "{statuses:?}"
+    );
+    assert!(
+        statuses.contains(&StatusCode::TOO_MANY_REQUESTS),
+        "30 rapid wrong-secret attempts on the door were never throttled: {statuses:?}"
+    );
+    // Once throttled, even the right secret waits.
+    let (status, _) = call(&door, "GET", "/api/operator/status", Some(SECRET), false, "").await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+}
