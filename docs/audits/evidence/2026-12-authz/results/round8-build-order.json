@@ -43,6 +43,7 @@
     "q9-lookalike-names-refused",
     "q10-staff-reset-recorded-and-told",
     "pl-password-change-returns-fresh-sign-in",
+    "pl-reused-refresh-ends-only-its-sign-in",
     "q42-q43-cli-restore-signing-key",
     "q43-sidecar-lane-never-carries-signing-key",
     "q42-rotate-signing-key-command",
@@ -117,7 +118,8 @@
     "f9-lore-roles-full-settings-to-admins-only",
     "f9-role-catalog-hides-lore-settings-from-non-admins",
     "q17-report-handling-setting-server",
-    "f2-case-lift-reports-remaining",
+    "f2-case-lift-clears-every-community-timeout",
+    "f2-staff-lift-timeout-without-report",
     "q7-guest-images-setting-server",
     "q7-guest-images-shown-by-setting",
     "f7-guest-visible-set-and-first-snapshot",
@@ -215,11 +217,8 @@
   "q46-require-uploader-account": "would interrupt long uploads; the owner put reliability first",
   "q45-app-reaches-tunnel-through-a-per-connection-key": "the desktop app cannot be built or checked in the sandbox",
   "q45-tunnel-closed-by-default-with-a-local-switch": "the desktop app cannot be built or checked in the sandbox",
-  "f2-case-lift-clears-every-community-timeout": "waits for the owner: should lifting a timeout from one report end every community timeout on that member (it would replace the rule f2-case-lift-reports-remaining builds)",
-  "f2-staff-lift-timeout-without-report": "waits for the owner: may staff who outrank a member end a word-filter timeout early without a report; a screen task for it is not planned yet",
   "f9-own-lore-access-route": "waits for the owner: should each person's Lore buttons follow the Lore rights the server enforces for them (a new own-access route)",
-  "f9-lore-buttons-follow-own-access": "waits for the owner (same choice as f9-own-lore-access-route); its screen also cannot be checked in the sandbox",
-  "pl-reused-refresh-ends-only-its-sign-in": "waits for the owner: when a used refresh token comes back, sign out only that sign-in or every device (it narrows a theft response the owner has not been asked to narrow)"
+  "f9-lore-buttons-follow-own-access": "waits for the owner (same choice as f9-own-lore-access-route); its screen also cannot be checked in the sandbox"
  },
  "already_built": {
   "q28-media-jobs-of-private-chats-hidden-from-staff": "built in round 8a (c07043d)",
@@ -4972,7 +4971,7 @@
   },
   "f2-case-lift-clears-every-community-timeout": {
    "id": "f2-case-lift-clears-every-community-timeout",
-   "title": "If the owner chooses it: lifting a timeout from a report ends every community timeout on that member in one saved step, and each affected report's history records the lift.",
+   "title": "Lifting a timeout from a report ends every community timeout on that member in one saved step, and each affected report's history records the lift.",
    "kind": "behaviour",
    "question": "fifth reply, 2",
    "today": "LiftChannelTimeout removes only report.channel_id's line (server_center.rs:1501). The journal entry is pushed only to that report (server_center.rs:1476-1478).",
@@ -4993,16 +4992,17 @@
    ],
    "owner_hands": "none",
    "depends_on": [
-    "f2-case-lift-reports-remaining",
-    "q15-peer-admin-channel-timeout-and-ban"
+    "q15-peer-admin-channel-timeout-and-ban",
+    "f2-timeout-reaches-every-community-channel"
    ],
    "group": "safety",
-   "blocked_on_owner": true,
-   "source": "docs/audits/evidence/2026-12-authz/results/followup-plan.json : wf_5115a370-d4a/fu-revise:timeouts"
+   "blocked_on_owner": false,
+   "source": "docs/audits/evidence/2026-12-authz/results/followup-plan.json : wf_5115a370-d4a/fu-revise:timeouts",
+   "orchestrator_note": "The owner chose D3 (a) on 11 December 2026 (\"D3a\"): lifting a timeout ends every community timeout on that member. Read 'Only if the owner answers yes' as answered yes. f2-case-lift-reports-remaining is NOT built: do not add remainingCommunityTimeouts or remainingUntil, and do not expect its test to exist. The lift is all or nothing: where q15's placer check refuses one entry, nothing is removed."
   },
   "f2-staff-lift-timeout-without-report": {
    "id": "f2-staff-lift-timeout-without-report",
-   "title": "If the owner chooses it: staff who outrank a member can see and lift that member's community timeouts without a report, including word-filter ones.",
+   "title": "Staff who outrank a member can see and lift that member's community timeouts without a report, including word-filter ones.",
    "kind": "behaviour",
    "question": "fifth reply, 2",
    "today": "The only code that removes a timeout is the report route (server_center.rs:1500-1501, the only callers of remove_channel_restriction). The routes list has no lift without a report (server_center.rs:373-395). A word-filter timeout has no report, so it lasts until it expires (at most 7 days after f2-safety-timeout-capped-at-seven-days).",
@@ -5023,11 +5023,13 @@
    "owner_hands": "none",
    "depends_on": [
     "f2-timeout-reaches-every-community-channel",
-    "f2-livekit-grants-follow-timeout-everywhere"
+    "f2-livekit-grants-follow-timeout-everywhere",
+    "f2-case-lift-clears-every-community-timeout"
    ],
    "group": "safety",
-   "blocked_on_owner": true,
-   "source": "docs/audits/evidence/2026-12-authz/results/followup-plan.json : wf_5115a370-d4a/fu-revise:timeouts"
+   "blocked_on_owner": false,
+   "source": "docs/audits/evidence/2026-12-authz/results/followup-plan.json : wf_5115a370-d4a/fu-revise:timeouts",
+   "orchestrator_note": "The owner chose D3 (a) on 11 December 2026: staff above the member can end a word-filter timeout early, and a lift ends every community timeout on that member. Read 'Only if the owner answers yes' as answered yes. The lift here removes all of the member's community timeouts in one saved step, reusing remove_channel_timeouts and the same all-or-nothing q15 refusal that f2-case-lift-clears-every-community-timeout built; do not write a second removal path. The screen for it is a separate task planned later; build no screen here."
   },
   "f2-ui-timeout-scope-wording": {
    "id": "f2-ui-timeout-scope-wording",
@@ -5056,13 +5058,14 @@
    "owner_hands": "On a real device, desktop and narrow: in Admin > Moderation, choose Timeout and read the hint. In Admin > Safety, choose Timeout and read the hint. Lift a timeout while a second one exists, and see the remaining count.",
    "depends_on": [
     "f2-timeout-reaches-every-community-channel",
-    "f2-case-lift-reports-remaining",
+    "f2-case-lift-clears-every-community-timeout",
     "q16-safety-rules-for-admins-control"
    ],
    "question": "fifth reply, 2",
    "group": "safety",
    "blocked_on_owner": false,
-   "source": "docs/audits/evidence/2026-12-authz/results/followup-plan.json : wf_5115a370-d4a/fu-revise:timeouts"
+   "source": "docs/audits/evidence/2026-12-authz/results/followup-plan.json : wf_5115a370-d4a/fu-revise:timeouts",
+   "orchestrator_note": "The owner chose D3 (a) on 11 December 2026: one lift ends every community timeout on the member, and f2-case-lift-reports-remaining was not built. The answer carries liftedCount, not remainingCommunityTimeouts. Where this task's text shows or documents a count of timeouts still remaining after a lift, show or document instead how many were lifted, and that a lift is all or nothing."
   },
   "f2-docs-timeout-everywhere": {
    "id": "f2-docs-timeout-everywhere",
@@ -5088,13 +5091,14 @@
     "f2-timeout-reaches-every-community-channel",
     "f2-livekit-grants-follow-timeout-everywhere",
     "f2-voice-roster-follows-timeout",
-    "f2-case-lift-reports-remaining",
+    "f2-case-lift-clears-every-community-timeout",
     "f2-ui-timeout-scope-wording"
    ],
    "question": "fifth reply, 2",
    "group": "safety",
    "blocked_on_owner": false,
-   "source": "docs/audits/evidence/2026-12-authz/results/followup-plan.json : wf_5115a370-d4a/fu-revise:timeouts"
+   "source": "docs/audits/evidence/2026-12-authz/results/followup-plan.json : wf_5115a370-d4a/fu-revise:timeouts",
+   "orchestrator_note": "The owner chose D3 (a) on 11 December 2026: one lift ends every community timeout on the member, and f2-case-lift-reports-remaining was not built. The answer carries liftedCount, not remainingCommunityTimeouts. Where this task's text shows or documents a count of timeouts still remaining after a lift, show or document instead how many were lifted, and that a lift is all or nothing."
   },
   "q14-announcement-boards-games-shares": {
    "id": "q14-announcement-boards-games-shares",
@@ -6627,7 +6631,7 @@
   },
   "pl-reused-refresh-ends-only-its-sign-in": {
    "id": "pl-reused-refresh-ends-only-its-sign-in",
-   "title": "HELD: when a refresh token that was already used comes back (for example from a duplicated browser tab), the server ends only that one sign-in (every tab sharing it) instead of signing the person out on all their devices; tokens from before sign-in ids keep today's account-wide response.",
+   "title": "When a refresh token that was already used comes back (for example from a duplicated browser tab), the server ends only that one sign-in (every tab sharing it) instead of signing the person out on all their devices; tokens from before sign-in ids keep today's account-wide response.",
    "kind": "behaviour",
    "today": "The reused branch of consume_refresh (core/crates/wabi-server/src/auth_credentials.rs:312-318) writes an account-wide UserFloor with no exemption, so every device of the person is signed out. In the web client without 'remember me', the refresh token lives only in sessionStorage (frontend/src/lib/api/authRefresh.ts:22-52), which 'Duplicate tab' copies. getRememberedWebAuthPair returns null without a remembered token (frontend/src/lib/authSession.ts:140-157), so the second tab cannot see the first tab's rotation and sends the used token (authRefresh.ts:99-114). Any registered member or guest who duplicates a tab is signed out on every device within about 15 minutes. pl-refresh-stale-token-plain-refusal does not change this, because the token really was used.",
    "change": "Build only after the owner answers (a). Server only, no stored record change.\n1. core/crates/wabi-server/src/auth_credentials.rs, consume_refresh, reused branch: if `RevocationStore::sign_in_of(&jti)` (from f8-sign-in-id-in-token-id) is Some(sign_in), write `Operation::Token { jti: sign_in_revocation_key(sign_in), expires_at: now + 30 days + 15 minutes }` (the same entry and lifetime f8-logout-ends-the-sign-in's end_sign_in writes) instead of the UserFloor, and answer Unauthorized(\"token reuse detected; this sign-in was ended\"). If sign_in_of is None (an old-style id minted before sign-in ids), keep today's account-wide UserFloor and message exactly.\n2. Sockets: keep the existing disconnect_revoked_sockets call after the commit; with f8-sign-in-id's is_revoked arm it closes only that sign-in's sockets.\n3. Keep refresh_reuse_detects_theft_and_revokes_family passing by giving it an old-style token, or rename it to the old-style case and add the new case below.",
@@ -6657,10 +6661,11 @@
     "f8-logout-ends-the-sign-in (edits consume_refresh at the same spot; build this after it)",
     "pl-refresh-stale-token-plain-refusal (same function; build this after it)"
    ],
-   "blocked_on_owner": true,
+   "blocked_on_owner": false,
    "question": "found while planning (11 December)",
    "group": "planning-leads",
-   "source": "docs/audits/evidence/2026-12-authz/results/planning-leads.json : wf_8168e20a-3f6/plan:refresh-token-replay-signs-out-everywhere"
+   "source": "docs/audits/evidence/2026-12-authz/results/planning-leads.json : wf_8168e20a-3f6/plan:refresh-token-replay-signs-out-everywhere",
+   "orchestrator_note": "Released on 11 December 2026. The owner asked what the standard practice is (\"U2 what is basic security protocol? I like discord because I can have different tabs/machines/app open at the same time\"); the common practice is to end the one sign-in a used token belongs to, which is this task. Ignore the word HELD anywhere in this record. Keep today's account-wide response for tokens from before sign-in ids, as the title says."
   }
  },
  "covered_elsewhere": [
@@ -6673,6 +6678,11 @@
    "id": "bc-guest-refresh-respects-admission",
    "covered_by": "q2-server-guests-signed-out-when-guest-access-closes",
    "why": "same task refuses guest refresh while guest access is closed"
+  },
+  {
+   "id": "f2-case-lift-reports-remaining",
+   "covered_by": "f2-case-lift-clears-every-community-timeout",
+   "why": "the owner chose D3 (a) on 11 December: one lift ends every community timeout on the member, so nothing remains to report; the record stays in tasks for reference and is not built"
   }
  ]
 }
