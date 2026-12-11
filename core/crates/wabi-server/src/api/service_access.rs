@@ -74,11 +74,15 @@ async fn registry(state: &AppState) -> ApiResult<Vec<RegisteredService>> {
         .trim_end_matches(']')
         .parse::<std::net::IpAddr>()
         .ok();
+    // The operator door (owner's answer 44) listens on loopback only, on its
+    // own port; a tunnel into it is refused the same way.
+    let operator_port = state.operator_port.get().copied();
     let is_self = |address: &SocketAddr| {
         let ip = address.ip().to_canonical();
-        address.port() == state.config.port
+        (address.port() == state.config.port
             && (ip.is_loopback()
-                || bound.is_none_or(|b| b.is_unspecified() || b.to_canonical() == ip))
+                || bound.is_none_or(|b| b.is_unspecified() || b.to_canonical() == ip)))
+            || (ip.is_loopback() && Some(address.port()) == operator_port)
     };
     let mut ids = HashSet::new();
     if rows.len() > 128

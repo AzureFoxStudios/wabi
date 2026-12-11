@@ -208,6 +208,10 @@ pub struct AppState {
     /// mtime — admin rebrands are picked up on the next request without
     /// explicit invalidation.
     pub composed_index: tokio::sync::RwLock<Option<ComposedIndexCache>>,
+    /// Port of the loopback-only operator door (owner's answer 44), set once
+    /// by startup when that listener is bound. Runtime-only: never a
+    /// ServerConfig field and never persisted.
+    pub operator_port: std::sync::OnceLock<u16>,
 }
 
 /// Channel manager for broadcast channels
@@ -769,6 +773,7 @@ impl AppState {
             lore_roles,
             profile_media_cache: Arc::new(RwLock::new(HashMap::new())),
             composed_index: tokio::sync::RwLock::new(None),
+            operator_port: std::sync::OnceLock::new(),
         })
     }
 

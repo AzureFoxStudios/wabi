@@ -1,0 +1,323 @@
+//! The operator door (owner's answer 44): when `WABI_OPERATOR_SECRET` is set,
+//! the break-glass and checkpoint routes are served on a second listener bound
+//! only to 127.0.0.1 (`WABI_OPERATOR_PORT`, default 3091). The loopback and
+//! secret checks of `operator_auth` still apply there, the door serves nothing
+//! else, and when it cannot open on its port the server refuses to start and
+//! names that port and `WABI_OPERATOR_PORT`.
+use axum::{
+    body::{to_bytes, Body},
+    extract::ConnectInfo,
+    http::{Request, StatusCode},
+    Router,
+};
+use serde_json::Value;
+use std::{
+    io::{BufRead, BufReader},
+    net::SocketAddr,
+    path::Path,
+    process::{Child, Command, Stdio},
+    sync::{Arc, Once},
+    time::{Duration, Instant},
+};
+use tower::ServiceExt;
+use wabi_server::{
+    app_router::build_operator_router,
+    config::{LoreAddonConfig, ServerConfig, ServerRole},
+    state::AppState,
+};
+use wabidb::engine::wabi_store::WabiStore;
+
+const SECRET: &str = "isolated-operator-door-contract-secret";
+
+fn config(root: &Path) -> ServerConfig {
+    assert!(std::env::var_os("WABIDB_ROOT_KEY").is_none());
+    static INIT: Once = Once::new();
+    INIT.call_once(|| std::env::set_var("WABI_OPERATOR_SECRET", SECRET));
+    std::fs::create_dir_all(root.join("uploads")).unwrap();
+    let data = root.join("data");
+    ServerConfig {
+        host: "127.0.0.1".into(),
+        port: 0,
+        data_dir: data.to_string_lossy().into(),
+        uploads_dir: root.join("uploads").to_string_lossy().into(),
+        jwt_secret: "isolated-operator-door-contract-key".into(),
+        turn_enabled: false,
+        turn_uri: None,
+        turn_secret: None,
+        node_id: "operator-door-fixture".into(),
+        is_primary: true,
+        server_role: ServerRole::Authority,
+        authority_url: None,
+        admin_user_ids: vec![],
+        blacklist_file: data.join("blacklist.txt").to_string_lossy().into(),
+        max_body_size: None,
+        mesh_enabled: false,
+        mesh_peers: vec![],
+        lore: LoreAddonConfig::default(),
+    }
+}
+
+async fn call(
+    app: &Router,
+    method: &str,
+    path: &str,
+    secret: Option<&str>,
+    forwarded: bool,
+    body: &str,
+) -> (StatusCode, Value) {
+    let mut request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("content-type", "application/json");
+    if let Some(secret) = secret {
+        request = request.header("x-operator-secret", secret);
+    }
+    if forwarded {
+        request = request.header("x-forwarded-for", "203.0.113.7");
+    }
+    let mut request = request.body(Body::from(body.to_string())).unwrap();
+    request
+        .extensions_mut()
+        .insert(ConnectInfo("127.0.0.1:33001".parse::<SocketAddr>().unwrap()));
+    let response = tokio::time::timeout(Duration::from_secs(5), app.clone().oneshot(request))
+        .await
+        .expect("operator door answered")
+        .unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+#[tokio::test]
+async fn operator_door_serves_break_glass_and_checkpoints() {
+    let root = tempfile::tempdir().unwrap();
+    let state = Arc::new(AppState::new(config(root.path())).await.unwrap());
+    let owner = state
+        .wdb
+        .create_user("door_owner", None, "generated-fixture-hash")
+        .await
+        .unwrap();
+    let other = state
+        .wdb
+        .create_user("door_other", None, "generated-fixture-hash")
+        .await
+        .unwrap();
+    state.claim_ownership(owner as i64, "door_owner").await.unwrap();
+    let door = build_operator_router(state.clone());
+
+    for path in ["/api/operator/status", "/api/operator/checkpoints/"] {
+        let (status, body) = call(&door, "GET", path, Some(SECRET), false, "").await;
+        assert_eq!(status, StatusCode::OK, "{path} with the secret: {body}");
+        let (status, _) = call(&door, "GET", path, Some(SECRET), true, "").await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path} forwarded");
+        let (status, _) = call(&door, "GET", path, None, false, "").await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path} without the secret");
+        let (status, _) = call(&door, "GET", path, Some("wrong"), false, "").await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path} with a wrong secret");
+    }
+
+    let reset = format!(r#"{{"userId":{other}}}"#);
+    let (status, _) = call(
+        &door,
+        "POST",
+        "/api/operator/reset-owner",
+        Some(SECRET),
+        true,
+        &reset,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(*state.owner_user_id.read().await, Some(owner as i64));
+
+    // The door serves only the operator routes: no community API, no app.
+    for path in ["/api/channels", "/api/setup/status", "/", "/readyz", "/socket.io/"] {
+        let (status, _) = call(&door, "GET", path, Some(SECRET), false, "").await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path} on the operator door");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The real binary
+// ---------------------------------------------------------------------------
+
+struct Server {
+    child: Child,
+    _root: tempfile::TempDir,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        if self.child.try_wait().ok().flatten().is_none() {
+            let _ = self.child.kill();
+        }
+        let _ = self.child.wait();
+    }
+}
+
+fn command(root: &Path, operator_port: Option<&str>) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_wabi-server"));
+    command
+        .env_clear()
+        .env("WABI_OPERATOR_SECRET", SECRET)
+        .env("WABI_LOG_DIR", root.join("logs"))
+        .current_dir(root)
+        .args(["--data-dir", "./data", "--host", "127.0.0.1", "--port", "0"])
+        .arg("--print-bound-address")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(path) = std::env::var_os("PATH") {
+        command.env("PATH", path);
+    }
+    if let Some(port) = operator_port {
+        command.env("WABI_OPERATOR_PORT", port);
+    }
+    command
+}
+
+/// The process must exit on its own, unsuccessfully; returns its stderr.
+fn refused_start(root: &Path, operator_port: Option<&str>) -> String {
+    let mut child = command(root, operator_port).spawn().unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let reader = std::thread::spawn(move || std::io::read_to_string(stderr).unwrap_or_default());
+    let stdout = child.stdout.take().unwrap();
+    let bound = std::thread::spawn(move || {
+        BufReader::new(stdout)
+            .lines()
+            .map_while(Result::ok)
+            .any(|line| line.contains("wabi-listener-bound"))
+    });
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("wabi-server kept running although its operator door could not open");
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert!(!status.success(), "wabi-server exited successfully");
+    assert!(
+        !bound.join().unwrap(),
+        "wabi-server announced its listener before refusing"
+    );
+    reader.join().unwrap()
+}
+
+#[test]
+fn explicit_operator_port_that_cannot_open_refuses_to_start() {
+    let occupied = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = occupied.local_addr().unwrap().port().to_string();
+    let root = tempfile::tempdir().unwrap();
+    let stderr = refused_start(root.path(), Some(&port));
+    assert!(stderr.contains("WABI_OPERATOR_PORT"), "{stderr}");
+    assert!(stderr.contains(&format!("127.0.0.1:{port}")), "{stderr}");
+    drop(occupied);
+}
+
+#[test]
+fn malformed_operator_port_refuses_to_start() {
+    let root = tempfile::tempdir().unwrap();
+    let stderr = refused_start(root.path(), Some("not-a-port"));
+    assert!(stderr.contains("WABI_OPERATOR_PORT"), "{stderr}");
+}
+
+#[test]
+fn defaulted_operator_port_that_cannot_open_refuses_to_start() {
+    // Owner's choice for 44: the emergency commands are never silently
+    // missing. Hold 3091 if it is free; if something else holds it, the door
+    // cannot open there either, which is the same case.
+    let _held = std::net::TcpListener::bind("127.0.0.1:3091");
+    let root = tempfile::tempdir().unwrap();
+    let stderr = refused_start(root.path(), None);
+    assert!(stderr.contains("WABI_OPERATOR_PORT"), "{stderr}");
+    assert!(stderr.contains("127.0.0.1:3091"), "{stderr}");
+}
+
+#[tokio::test]
+async fn operator_door_opens_on_its_own_loopback_port() {
+    let port = {
+        let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        probe.local_addr().unwrap().port()
+    };
+    let root = tempfile::tempdir().unwrap();
+    let mut child = command(root.path(), Some(&port.to_string()))
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut sender = Some(sender);
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if let Ok(record) = serde_json::from_str::<Value>(&line) {
+                if record["event"] == "wabi-listener-bound" {
+                    if let Some(sender) = sender.take() {
+                        let _ = sender.send(record["address"].as_str().unwrap().to_string());
+                    }
+                }
+            }
+        }
+    });
+    let server = Server {
+        child,
+        _root: root,
+    };
+    let main = receiver
+        .recv_timeout(Duration::from_secs(120))
+        .expect("listener address");
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        if let Ok(response) = client.get(format!("http://{main}/readyz")).send().await {
+            if response.status() == reqwest::StatusCode::OK {
+                break;
+            }
+        }
+        assert!(Instant::now() < deadline, "main listener never became ready");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    let door = format!("http://127.0.0.1:{port}");
+    let status = client
+        .get(format!("{door}/api/operator/status"))
+        .header("x-operator-secret", SECRET)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(status.status(), reqwest::StatusCode::OK);
+    let refused = client
+        .get(format!("{door}/api/operator/status"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), reqwest::StatusCode::FORBIDDEN);
+    let community = client
+        .get(format!("{door}/api/setup/status"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(community.status(), reqwest::StatusCode::NOT_FOUND);
+    // Ctrl+C stops both listeners and the process exits cleanly.
+    let mut server = server;
+    #[cfg(unix)]
+    {
+        unsafe { libc::kill(server.child.id() as libc::pid_t, libc::SIGINT) };
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let status = loop {
+            if let Some(status) = server.child.try_wait().unwrap() {
+                break status;
+            }
+            assert!(Instant::now() < deadline, "wabi-server did not stop on SIGINT");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        };
+        assert!(status.success(), "{status}");
+        assert!(
+            std::net::TcpStream::connect(("127.0.0.1", port)).is_err(),
+            "the operator door is closed after shutdown"
+        );
+    }
+    drop(server);
+}

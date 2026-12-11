@@ -1063,3 +1063,25 @@ pub fn build_app_router(state: Arc<AppState>) -> Router {
         .layer(DefaultBodyLimit::max(max_body_bytes))
         .with_state(state)
 }
+
+/// The operator door (owner's answer 44): the break-glass and checkpoint
+/// routes alone, for the second listener startup binds to 127.0.0.1 only when
+/// `WABI_OPERATOR_SECRET` is set. No app, community API, Socket.IO, uploads or
+/// CORS; any other path is 404. `operator_auth` still guards every route.
+pub fn build_operator_router(state: Arc<AppState>) -> Router {
+    let max_body_bytes = state
+        .config
+        .max_body_size
+        .unwrap_or(50 * 1024 * 1024 * 1024);
+    Router::new()
+        .nest("/api/operator", crate::api::operator::routes(state.clone()))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), crate::instance_operations::middleware))
+        // Checkpoint control must remain outside operation admission: it drains
+        // that gate, and status must remain reachable while it owns the pause.
+        .merge(crate::checkpoint_jobs::routes())
+        .layer(axum::middleware::from_fn(json_body_budget_middleware))
+        .layer(RequestBodyLimitLayer::new(max_body_bytes))
+        .layer(TraceLayer::new_for_http())
+        .layer(DefaultBodyLimit::max(max_body_bytes))
+        .with_state(state)
+}

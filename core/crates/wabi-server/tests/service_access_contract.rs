@@ -314,6 +314,41 @@ async fn ws_connect(
         .map(|(socket, _)| socket)
 }
 #[tokio::test]
+async fn registry_refuses_the_operator_port() {
+    // Owner's answer 44: the operator door is its own loopback listener. A
+    // tunnel into it arrives as a loopback peer with no forwarding header, the
+    // console caller operator_auth admits, so the registry fails closed.
+    let dir = tempfile::tempdir().unwrap();
+    let state = listening_server(dir.path(), vec![], "127.0.0.1", 39001).await;
+    let operator_port: u16 = 39091;
+    state.operator_port.set(operator_port).unwrap();
+    let (owner, member, _) = seed(&state).await;
+    let app = router(&state);
+    let admin = token(&state, owner);
+    let ordinary = token(&state, member);
+    register(dir.path(), "127.0.0.1:9100".parse().unwrap(), true);
+    let mut data = catalog(&app, &admin).await;
+    custom(&mut data, member);
+    assert_eq!(save(&app, &admin, &data).await.0, StatusCode::OK);
+    let (status, body) =
+        request(&app, Method::GET, "/services", Some(&ordinary), Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "another loopback port stays usable: {body}");
+    for target in [
+        format!("127.0.0.1:{operator_port}"),
+        format!("[::1]:{operator_port}"),
+        format!("[::ffff:127.0.0.1]:{operator_port}"),
+    ] {
+        register(dir.path(), target.parse().unwrap(), true);
+        let (status, body) =
+            request(&app, Method::GET, "/services", Some(&ordinary), Value::Null).await;
+        assert_eq!(
+            status,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{target} is the operator door: {body}"
+        );
+    }
+}
+#[tokio::test]
 async fn registry_refuses_the_authoritys_own_listener() {
     // A tunnel into the Authority's own listener would arrive as a loopback
     // peer with no forwarding header, which the operator guard reads as a

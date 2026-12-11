@@ -8,6 +8,7 @@ use crate::{api, helper_client, listener, personal_planner, state};
 use crate::nodes::NodeCapability;
 use crate::state::AppState;
 use clap::Parser;
+use std::future::IntoFuture;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::net::TcpListener;
@@ -388,6 +389,35 @@ pub async fn run_with_modules(
     // Port zero remains reserved; every helper sees the allocated port.
     let listener = TcpListener::from_std(listener::bind_configured(&args.host, args.port)?)?;
     let bound_addr = listener.local_addr()?;
+
+    // Owner's answer 44: the break-glass and checkpoint routes get their own
+    // door, bound to 127.0.0.1 only. When a secret is set and the door cannot
+    // open on its port, refuse to start: the emergency commands are never
+    // silently missing. Bound here, beside the main listener and before
+    // storage opens, so a refusal leaves the data untouched.
+    let operator_door = match operator_door_plan(
+        std::env::var("WABI_OPERATOR_SECRET").ok().as_deref(),
+        std::env::var("WABI_OPERATOR_PORT").ok().as_deref(),
+        bound_addr.port(),
+    ) {
+        OperatorDoor::Closed => None,
+        OperatorDoor::Invalid(message) => anyhow::bail!(message),
+        OperatorDoor::DefaultedConflict => anyhow::bail!(
+            "Operator break-glass door cannot open on 127.0.0.1:{DEFAULT_OPERATOR_PORT}: it is the main port. \
+             Set WABI_OPERATOR_PORT to a free port other than the main port, or unset WABI_OPERATOR_SECRET."
+        ),
+        OperatorDoor::Explicit(port) | OperatorDoor::Defaulted(port) => {
+            let door = listener::bind_configured("127.0.0.1", port).map_err(|error| {
+                anyhow::anyhow!(
+                    "Operator break-glass door cannot open on 127.0.0.1:{port} ({error}). \
+                     Set WABI_OPERATOR_PORT to a free port, or unset WABI_OPERATOR_SECRET."
+                )
+            })?;
+            let door = TcpListener::from_std(door)?;
+            let port = door.local_addr()?.port();
+            Some((door, port))
+        }
+    };
 
     // Compute uploads_dir and blacklist_file before data_dir is consumed.
     // Accept both the legacy UPLOADS_DIR name and the WABI_-prefixed alias so
@@ -788,6 +818,10 @@ pub async fn run_with_modules(
     // created there too — it must be added before the router is finalised.
     let app = crate::app_router::build_app_router(state.clone());
 
+    if let Some((_, port)) = &operator_door {
+        let _ = state.operator_port.set(*port);
+    }
+
     // This record is address discovery only; supervisors must still check
     // /readyz and /api/setup/status while observing child liveness.
     if args.print_bound_address {
@@ -797,7 +831,27 @@ pub async fn run_with_modules(
     info!("✅ Server ready on {}", bound_addr);
     info!("🌐 Frontend: http://localhost:{}", config.port);
     info!("🔌 API: http://localhost:{}/api", config.port);
-    info!("🔧 Operator break-glass available on loopback (set WABI_OPERATOR_SECRET)");
+    let (door_stop, door_stopped) = tokio::sync::watch::channel(());
+    let door_task = match operator_door {
+        Some((door, port)) => {
+            info!("🔧 Operator break-glass on 127.0.0.1:{port} (loopback only)");
+            let router = crate::app_router::build_operator_router(state.clone());
+            let mut stopped = door_stopped;
+            Some(tokio::spawn(
+                axum::serve(door, router.into_make_service_with_connect_info::<SocketAddr>())
+                    .with_graceful_shutdown(async move {
+                        // Fires when the main listener starts its graceful
+                        // shutdown, or when that future is dropped.
+                        let _ = stopped.changed().await;
+                    })
+                    .into_future(),
+            ))
+        }
+        None => {
+            info!("🔧 Operator break-glass is off: set WABI_OPERATOR_SECRET to serve it on 127.0.0.1 only");
+            None
+        }
+    };
 
     let shutdown_state = state.clone();
     let server_result = axum::serve(
@@ -806,6 +860,7 @@ pub async fn run_with_modules(
     )
     .with_graceful_shutdown(async move {
         wait_for_shutdown(args.shutdown_on_stdin_close).await;
+        let _ = door_stop.send(());
         #[cfg(target_os = "linux")]
         if let Some(publisher) = &shutdown_state.recovery_publication {
             if let Err(error) = publisher.shutdown().await {
@@ -832,6 +887,11 @@ pub async fn run_with_modules(
         shutdown_state.tailcat.shutdown().await;
     })
     .await;
+    // The door's stop signal was sent, or its sender dropped with the future.
+    let door_result = match door_task {
+        Some(task) => task.await.map_err(anyhow::Error::from).and_then(|r| r.map_err(anyhow::Error::from)),
+        None => Ok(()),
+    };
 
     // Also drain after an unexpected serve error or a cancelled graceful
     // waiter. Retained supervision returns the actual repeated terminal
@@ -842,11 +902,76 @@ pub async fn run_with_modules(
         None => Ok(()),
     };
     server_result?;
+    door_result?;
     #[cfg(target_os = "linux")]
     publication_result?;
 
     info!("Server shut down gracefully");
     Ok(())
+}
+
+/// Default port of the operator door when `WABI_OPERATOR_PORT` is unset.
+pub const DEFAULT_OPERATOR_PORT: u16 = 3091;
+
+/// Where the operator door opens (owner's answer 44). Pure, so every case is
+/// testable without binding anything.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OperatorDoor {
+    /// No operator secret: no door.
+    Closed,
+    /// `WABI_OPERATOR_PORT` names the port.
+    Explicit(u16),
+    /// No `WABI_OPERATOR_PORT`: the default port.
+    Defaulted(u16),
+    /// No `WABI_OPERATOR_PORT`, and the default is the main port.
+    DefaultedConflict,
+    /// `WABI_OPERATOR_PORT` is malformed or the main port.
+    Invalid(String),
+}
+
+pub fn operator_door_plan(secret: Option<&str>, port: Option<&str>, main_port: u16) -> OperatorDoor {
+    let port = port.map(str::trim).filter(|p| !p.is_empty());
+    if secret.is_none_or(str::is_empty) {
+        if port.is_some() {
+            tracing::warn!(
+                "WABI_OPERATOR_PORT is set but WABI_OPERATOR_SECRET is not; the operator door stays closed"
+            );
+        }
+        return OperatorDoor::Closed;
+    }
+    match port {
+        None if main_port == DEFAULT_OPERATOR_PORT => OperatorDoor::DefaultedConflict,
+        None => OperatorDoor::Defaulted(DEFAULT_OPERATOR_PORT),
+        Some(value) => match value.parse::<u16>() {
+            Ok(p) if p != 0 && p != main_port => OperatorDoor::Explicit(p),
+            _ => OperatorDoor::Invalid(format!(
+                "WABI_OPERATOR_PORT must be a free port other than the main port (got {value:?})"
+            )),
+        },
+    }
+}
+
+#[cfg(test)]
+mod operator_door_tests {
+    use super::{operator_door_plan, OperatorDoor};
+
+    #[test]
+    fn operator_door_plan_follows_answer_44() {
+        let s = Some("secret");
+        assert_eq!(operator_door_plan(None, None, 3001), OperatorDoor::Closed);
+        assert_eq!(operator_door_plan(None, Some("4000"), 3001), OperatorDoor::Closed);
+        assert_eq!(operator_door_plan(Some(""), Some("4000"), 3001), OperatorDoor::Closed);
+        assert_eq!(operator_door_plan(s, None, 3001), OperatorDoor::Defaulted(3091));
+        assert_eq!(operator_door_plan(s, Some(""), 3001), OperatorDoor::Defaulted(3091));
+        assert_eq!(operator_door_plan(s, None, 3091), OperatorDoor::DefaultedConflict);
+        assert_eq!(operator_door_plan(s, Some("4001"), 3001), OperatorDoor::Explicit(4001));
+        for bad in ["abc", "3001", "0", "65536", "-1"] {
+            assert!(
+                matches!(operator_door_plan(s, Some(bad), 3001), OperatorDoor::Invalid(ref m) if m.contains("WABI_OPERATOR_PORT")),
+                "{bad}"
+            );
+        }
+    }
 }
 
 fn print_bound_address(address: SocketAddr) -> std::io::Result<()> {
