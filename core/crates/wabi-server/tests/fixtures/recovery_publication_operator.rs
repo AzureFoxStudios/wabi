@@ -8,7 +8,8 @@ use std::{collections::BTreeMap, ffi::OsString, fs::{self, File, OpenOptions}, i
 use tower::ServiceExt;
 use wabi_consensus::{model::{RecoveryPeer, StoreBinding, CONTROL_PROTOCOL},
     runtime::RecoveryRuntime, transport::Identity};
-use wabi_server::{config::{LoreAddonConfig, ServerConfig, ServerRole},
+use wabi_server::{app_router::{build_app_router, build_operator_router},
+    config::{LoreAddonConfig, ServerConfig, ServerRole},
     recovery_node::RecoveryNodeConfig, state::AppState};
 
 pub const PUBLICATIONS: &str = "/api/operator/checkpoints/publications";
@@ -232,6 +233,13 @@ pub async fn stopped_lock(path: &Path) -> File {
     }).await.expect("actual owned writers did not release original advisory lock");
     assert_eq!(inode(path), original);
     file
+}
+/// The operator door as production has it: startup always builds the main
+/// router first, and that is what attaches the publisher's restart worker, so
+/// a configured publisher is never tested without its worker.
+pub fn operator_app(state: &Arc<AppState>) -> Router {
+    drop(build_app_router(state.clone()));
+    build_operator_router(state.clone())
 }
 pub async fn halt(state: Arc<AppState>, app: Router, policy: Option<&RecoveryNodeConfig>) {
     let engine = Path::new(&state.config.data_dir).join("wabidb/.lock");

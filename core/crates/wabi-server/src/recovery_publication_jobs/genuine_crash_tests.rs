@@ -411,7 +411,13 @@ async fn reopen_original(root: &Path) {
         assert_eq!(pending[0].stage, PublicationStage::Capture);
         assert!(node.control_state().await.unwrap().checkpoints.is_empty());
     }
+    // Startup always builds the main router, and that is what attaches the
+    // restart worker; operator requests go through the operator door.
+    drop(crate::app_router::build_app_router(state.clone()));
     let app = build_operator_router(state.clone());
+    // The follower must stay idle with the restart worker production attaches.
+    assert!(publisher.inner.restart.lock().unwrap().worker.is_some(),
+        "restart worker not attached as startup attaches it");
     let before = fixture::status(&app, &saved.secret).await;
     assert_eq!(before["accepting"], true);
     assert_eq!(before["jobs"], json!([]));
