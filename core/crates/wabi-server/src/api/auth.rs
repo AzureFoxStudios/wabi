@@ -418,7 +418,7 @@ async fn handle_register(
     }
 
     let (access_token, refresh_token) =
-        generate_account_jwts(&state, user_id, &username, false, None).await?;
+        generate_account_jwts(&state, user_id, &username, false, None, None).await?;
 
     Ok(Json(AuthResponse::new(
         access_token,
@@ -522,7 +522,7 @@ async fn handle_login(
     state.clear_legacy_user_revocation(user_id).await?;
 
     let (access_token, refresh_token) =
-        generate_account_jwts(&state, user_id, &username, false, Some(authenticated_at)).await?;
+        generate_account_jwts(&state, user_id, &username, false, Some(authenticated_at), None).await?;
 
     Ok(Json(AuthResponse::new(
         access_token,
@@ -606,6 +606,9 @@ async fn handle_refresh(
         }
     }
 
+    // A refresh stays in the sign-in it came from; an older token without
+    // one starts a new sign-in.
+    let sign_in = crate::state::RevocationStore::sign_in_of(&claims.jti).map(str::to_owned);
     // Single-use burn and theft response share a durable write boundary.
     let authenticated_at = state.consume_refresh(user_id, claims.jti, claims.iat, claims.exp).await?;
 
@@ -634,7 +637,7 @@ async fn handle_refresh(
 
     // Mint fresh access + refresh pair
     let (access_token, refresh_token) =
-        generate_account_jwts(&state, user_id, &username, is_guest, Some(authenticated_at)).await?;
+        generate_account_jwts(&state, user_id, &username, is_guest, Some(authenticated_at), sign_in.as_deref()).await?;
 
     Ok(Json(AuthResponse::new(
         access_token,
@@ -751,7 +754,7 @@ async fn handle_guest(
     crate::guest_departure::guest_admitted(&state).await;
 
     let (access_token, refresh_token) =
-        generate_account_jwts(&state, user_id, &username, true, None).await?;
+        generate_account_jwts(&state, user_id, &username, true, None, None).await?;
 
     Ok(Json(AuthResponse::new(
         access_token,
@@ -823,8 +826,12 @@ async fn generate_account_jwts(
     username: &str,
     is_guest: bool,
     authenticated_at: Option<(u64, u64)>,
+    sign_in: Option<&str>,
 ) -> Result<(String, String)> {
     let now = Utc::now();
+    // Every token of one sign-in carries its id as `<sign-in>.<token>`; a
+    // refresh passes the id on, a new sign-in starts one.
+    let sign_in = sign_in.map_or_else(|| uuid::Uuid::new_v4().to_string(), str::to_owned);
     let revocations = state.revocations.read().await;
     crate::auth_extractor::ensure_human_principal(state, user_id).await?;
     let issued_at =
@@ -838,7 +845,7 @@ async fn generate_account_jwts(
                 is_guest,
                 exp: (now + ttl).timestamp(),
                 iat: issued_at,
-                jti: uuid::Uuid::new_v4().to_string(),
+                jti: format!("{sign_in}.{}", uuid::Uuid::new_v4()),
                 stepup: false,
                 token_type: kind.into(),
             },
@@ -1153,7 +1160,7 @@ mod tests {
         let (_directory, state) = make_test_state().await;
         let owner = state.wdb.create_user("invite-race-owner", None, "owner-hash").await.unwrap() as i64;
         state.claim_ownership(owner, "invite-race-owner").await.unwrap();
-        let (owner_token, _) = generate_account_jwts(&state, owner, "invite-race-owner", false, None).await.unwrap();
+        let (owner_token, _) = generate_account_jwts(&state, owner, "invite-race-owner", false, None, None).await.unwrap();
         let created = crate::api::invites::routes(state.clone()).with_state(state.clone())
             .oneshot(axum::http::Request::post("/")
                 .header(axum::http::header::AUTHORIZATION, format!("Bearer {owner_token}"))
@@ -1209,7 +1216,7 @@ mod tests {
         ).unwrap();
         let owner = state.wdb.create_user("guest-race-owner", None, "owner-hash").await.unwrap() as i64;
         state.claim_ownership(owner, "guest-race-owner").await.unwrap();
-        let (owner_token, _) = generate_account_jwts(&state, owner, "guest-race-owner", false, None).await.unwrap();
+        let (owner_token, _) = generate_account_jwts(&state, owner, "guest-race-owner", false, None, None).await.unwrap();
         // Creating a bot needs the owner's recent password step-up (question 11).
         let watermark = state.revocations.read().await.account_watermark(owner);
         let owner_stepup = generate_stepup_jwt(&state, owner, "guest-race-owner", watermark).await.unwrap();
@@ -1251,26 +1258,59 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn one_sign_in_shares_an_id_across_its_tokens_and_refreshes() {
+        use crate::state::RevocationStore;
+        let (_directory, state) = make_test_state().await;
+        let hash = bcrypt::hash("sign-in-id-password", 4).unwrap();
+        let uid = state.wdb.create_user("sign-in-id-user", None, &hash).await.unwrap() as i64;
+        let mut sign_ins = Vec::new();
+        let mut first_refresh = None;
+        for _ in 0..2 {
+            let response = handle_login(State(state.clone()), Json(LoginRequest {
+                username: "sign-in-id-user".into(), password: "sign-in-id-password".into(),
+            })).await.expect("login");
+            let access = decode_token(&response.0.access_token, &state.config.jwt_secret).await.unwrap();
+            let refresh = decode_token(&response.0.refresh_token, &state.config.jwt_secret).await.unwrap();
+            let sign_in = RevocationStore::sign_in_of(&access.jti).map(str::to_owned);
+            assert!(sign_in.is_some(), "access token carries a sign-in id: {}", access.jti);
+            assert_ne!(access.jti, refresh.jti);
+            assert_eq!(sign_in.as_deref(), RevocationStore::sign_in_of(&refresh.jti));
+            if first_refresh.is_none() {
+                first_refresh = Some(response.0.refresh_token.clone());
+            }
+            sign_ins.push(sign_in.unwrap());
+        }
+        assert_ne!(sign_ins[0], sign_ins[1], "each login is its own sign-in");
+        let renewed = handle_refresh(State(state.clone()), Json(RefreshRequest {
+            refresh_token: first_refresh.unwrap(),
+        })).await.expect("refresh");
+        for token in [&renewed.0.access_token, &renewed.0.refresh_token] {
+            let claims = decode_token(token, &state.config.jwt_secret).await.unwrap();
+            assert_eq!(RevocationStore::sign_in_of(&claims.jti), Some(sign_ins[0].as_str()));
+        }
+    }
+
+    #[tokio::test]
     async fn registered_bot_cannot_login_or_refresh_as_a_human() {
         let (_directory, state) = make_test_state().await;
         let password = "historical-bot-reset-password";
         let hash = bcrypt::hash(password, 4).unwrap();
         let uid = state.wdb.create_user("registered-service-bot", None, &hash).await.unwrap() as i64;
-        let (_, refresh) = generate_account_jwts(&state, uid, "registered-service-bot", false, None).await.unwrap();
+        let (_, refresh) = generate_account_jwts(&state, uid, "registered-service-bot", false, None, None).await.unwrap();
         state.bot_registry.create(uid as u64).await.unwrap();
         assert!(matches!(handle_login(State(state.clone()), Json(LoginRequest {
             username: "registered-service-bot".into(), password: password.into(),
         })).await, Err(AppError::Unauthorized(_))));
         assert!(matches!(handle_refresh(State(state.clone()), Json(RefreshRequest { refresh_token: refresh })).await,
             Err(AppError::Unauthorized(_))));
-        assert!(generate_account_jwts(&state, uid, "registered-service-bot", false, None).await.is_err());
+        assert!(generate_account_jwts(&state, uid, "registered-service-bot", false, None, None).await.is_err());
     }
 
     #[tokio::test]
     async fn concurrent_refresh_copies_cannot_both_mint_and_reuse_kills_the_account() {
         let (_directory, state) = make_test_state().await;
         let uid = state.wdb.create_user("refresh-race", None, "fixture-password-hash").await.unwrap() as i64;
-        let (_, token) = generate_account_jwts(&state, uid, "refresh-race", false, None).await.unwrap();
+        let (_, token) = generate_account_jwts(&state, uid, "refresh-race", false, None, None).await.unwrap();
         let claims = decode_token(&token, &state.config.jwt_secret).await.unwrap();
         // Both handlers can perform their preliminary reads, but neither can
         // publish a burn while this guard is held. Wait for both owned writes.
@@ -1325,12 +1365,12 @@ mod tests {
             revocations.user_iat_revoked.insert(uid, (now + 120) as u64);
         }
         assert!(matches!(
-            generate_account_jwts(&state, uid, "mint-test", false, Some(old_proof)).await,
+            generate_account_jwts(&state, uid, "mint-test", false, Some(old_proof), None).await,
             Err(AppError::Unauthorized(_))
         ));
         let current_proof = state.revocations.read().await.account_watermark(uid);
         let (access, refresh) =
-            generate_account_jwts(&state, uid, "mint-test", false, Some(current_proof))
+            generate_account_jwts(&state, uid, "mint-test", false, Some(current_proof), None)
                 .await
                 .unwrap();
         let access_claims = decode_token(&access, &state.config.jwt_secret)
@@ -1363,7 +1403,7 @@ mod tests {
             "a repeated cutoff must move beyond freshly clamped tokens"
         );
         let proof = state.revocations.read().await.account_watermark(uid);
-        let (access, _) = generate_account_jwts(&state, uid, "mint-test", false, Some(proof))
+        let (access, _) = generate_account_jwts(&state, uid, "mint-test", false, Some(proof), None)
             .await
             .unwrap();
         assert!(

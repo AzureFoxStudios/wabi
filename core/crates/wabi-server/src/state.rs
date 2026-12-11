@@ -292,6 +292,35 @@ impl RevocationStore {
             .max(floor.saturating_add(1))
     }
 
+    /// The sign-in a token id belongs to: the part before the `.` of an id
+    /// minted as `<sign-in>.<token>`. Only an id with exactly one `.`, both
+    /// parts non-empty and a first part of 1-64 characters of `[0-9a-f-]`
+    /// names a sign-in. Older ids (bare UUIDs), `lore-token:` ids and bot
+    /// fingerprints return `None` and are judged exactly as before.
+    pub(crate) fn sign_in_of(jti: &str) -> Option<&str> {
+        let (sign_in, rest) = jti.split_once('.')?;
+        if sign_in.is_empty()
+            || sign_in.len() > 64
+            || rest.is_empty()
+            || rest.contains('.')
+            || !sign_in.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f' | b'-'))
+        {
+            return None;
+        }
+        Some(sign_in)
+    }
+
+    /// The revoked-token entry that ends every token of one sign-in.
+    pub(crate) fn sign_in_revocation_key(sign_in: &str) -> String {
+        format!("signin:{sign_in}")
+    }
+
+    /// Whether the sign-in this token id belongs to has been ended.
+    pub(crate) fn sign_in_ended(&self, jti: &str) -> bool {
+        Self::sign_in_of(jti)
+            .is_some_and(|sign_in| self.jtis.contains_key(&Self::sign_in_revocation_key(sign_in)))
+    }
+
     /// Pure revocation decision used by `AppState::is_token_revoked`.
     /// `sub` is the user id, `iat` the token's issued-at timestamp.
     pub fn is_revoked(&self, jti: &str, sub: i64, iat: i64) -> bool {
@@ -301,6 +330,11 @@ impl RevocationStore {
         }
         // Whole-user revocation (admin/operator/recovery) wins over any jti.
         if self.users.contains(&sub) {
+            return true;
+        }
+        // An ended sign-in refuses every token it issued; the password-change
+        // exemption below does not keep such a token alive.
+        if self.sign_in_ended(jti) {
             return true;
         }
         // Per-user watermark from a password change: pre-watermark tokens are
@@ -1217,6 +1251,28 @@ impl AppState {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_sign_in_entry_refuses_only_that_sign_in() {
+        let mut store = RevocationStore::default();
+        store.jtis.insert(RevocationStore::sign_in_revocation_key("aaa"), u64::MAX);
+        assert_eq!(RevocationStore::sign_in_revocation_key("aaa"), "signin:aaa");
+        store.user_iat_revoked.insert(7, 100);
+        store.user_jti_exemptions.insert(7, ["aaa.x1".to_string()].into_iter().collect());
+        assert!(store.sign_in_ended("aaa.x1"));
+        assert!(store.is_revoked("aaa.x1", 7, 50), "exemption does not bypass a sign-in entry");
+        assert!(store.is_revoked("aaa.x1", 7, 200));
+        assert!(store.is_revoked("aaa.x2", 7, 200));
+        assert!(!store.is_revoked("bbb.x1", 7, 200));
+        let plain = uuid::Uuid::new_v4().to_string();
+        assert!(!store.is_revoked(&plain, 7, 200));
+        assert!(!store.sign_in_ended(&plain));
+        assert_eq!(RevocationStore::sign_in_of("aaa.x1"), Some("aaa"));
+        for id in ["lore-token:abc", &"ab".repeat(32), "a.b.c", ".x", "x.", "", "AAA.x", "zz.x", &format!("{}.x", "a".repeat(65))] {
+            assert_eq!(RevocationStore::sign_in_of(id), None, "{id}");
+        }
+        assert_eq!(RevocationStore::sign_in_of(&format!("{}.x", "a".repeat(64))).map(str::len), Some(64));
+    }
 
     #[test]
     fn test_reap_live_channel_ttl_expired() {
