@@ -1,0 +1,1033 @@
+{
+ "about": "Read-only round wf_26ea863f-99a (11 December 2026) for the owner's tenth reply. For S1 (a ban, a sign-out or closing guest access takes the person out of a call on the experimental LiveKit relay) and S2 (the owner's single-token sign-out tool): a plan (plan:), a second reader's attack (attack:) and the revised plan (revise:). Every agent result, keyed by run id and label. Plans are claims checked by a second reader, not built code. LiveKit's own documentation could not be reached from the sandbox: what the plans say about LiveKit's API is from memory and is marked so; lines marked 'not checked' were not read by anyone.",
+ "wf_26ea863f-99a/plan:s1-livekit-removal": {
+  "reading": "HOW I READ THE OWNER. \"Livekit needs to be prepared despite not being tested\" means: build the removal now, even though no real LiveKit server can be tried here, and say plainly what was never tried. \"if we know a bug we should fix the bug\" means: a LiveKit bug found while reading for this work gets fixed in the same round if it is small, not just written down. I found three such bugs and planned fixes for them (see 3, 6 and 7 below). The owner's earlier words still bind this work: on bans, \"If you're banned you are walled out\"; closing guest access signs guests out; and the rank rule. This plan adds no new staff power. It only follows cut-offs that already passed their own rank checks.\n\nWHAT THE CODE DOES TODAY (read on branch claude/bold-pasteur-gfch5s at 6078352; the files with local edits are Lore and tests, none of them media files).\n\n1. Who holds the LiveKit key and secret. The Wabi server (the Authority) never holds them. It asks a separate \"Media Node\" program to sign join tokens through its job queue (core/crates/wabi-server/src/api/media.rs:1-6, media.rs:641-656). The Media Node is the Python program scripts/wabi-media-node.py. It reads LIVEKIT_API_KEY and LIVEKIT_API_SECRET (wabi-media-node.py:216-219) and signs the token (wabi-media-node.py:248-313). docker-compose.yml:236-242 gives the secret only to the Media Node and the LiveKit container. One Media Node can serve several separate Wabi servers (wabi-media-node.py:7, the \"sharing\" field, docker-compose.yml:227-229). The Rust helper in helper_client.rs:470-620 treats every media_relay job as \"start a room\". It never reads \"operation\" and never signs tokens. Removal jobs will only go to nodes that advertised provider \"livekit\", as the existing permission updates already do (media_permissions.rs:53-55), and the Rust helper does not advertise (grep found no advertisement code in helper_client.rs).\n\n2. How a join token is made. POST /api/media/livekit/token (media.rs:540) only works in builds with the default-off feature experimental-livekit-broker (media.rs:545-547; Cargo.toml:129). It refuses:\n- bots and empty socket ids (media.rs:548-550);\n- a credential that is no longer current (media.rs:553-556);\n- a person who cannot open the room, or a room that is not a voice room (media.rs:560-566);\n- a socket that is not this account's live Socket.IO socket (media.rs:570-582);\n- a caller with no voice admission (media.rs:583-589).\nThe token's identity is \"user:<id>:device:<16 hex of a hash of the socket id>\" (media_permissions.rs:14-18, media.rs:639). The room name is \"wabi-<tenant>-room-<uuid>\" (media/mod.rs:343-349, 307-313). The display name is the account name (media.rs:637-638). Grants: roomJoin for that one room, plus canPublish, canSubscribe and canPublishData, and publish sources that follow mute, timeout and listen-only (media.rs:620-656; wabi-media-node.py:288-301). Life: the server asks for 60 seconds (media.rs:649). The node never goes below 60 or above 3600 (wabi-media-node.py:38-39, 284-287) and back-dates the token by 5 seconds (wabi-media-node.py:292). So a token stays usable for about 60 seconds after it is signed. After a cut-off, no new token is given out: the credential check (media.rs:553) and the live-socket check (media.rs:570-582) refuse it, and a token that finishes signing after the cut-off is refused again (media.rs:676-683).\n\n3. What each cut-off does today.\n- Every account sign-out goes through one function, update_revocations (state.rs:1112-1144). That covers revoke_user (state.rs:1175), end_sign_in (state.rs:1159-1170), revoke_user_other_sessions (state.rs:1190) and revoke_all_tokens (state.rs:1197). Other paths commit their own sign-out and then publish it: the socket ban (wiring_handlers.rs:550-568), owner transfer (auth_credentials.rs:238-281), reused or rotated refresh tokens (auth_credentials.rs:325-379), password change and staff reset (auth_credentials.rs:499-547), and owner recovery (recovery_codes.rs:280-298). The server-centre ban calls revoke_user and evict_server_user (server_center.rs:1510-1517). Closing guest access calls revoke_user and disconnect_revoked_sockets (guest_departure.rs:106, 137, 161).\n- On the built-in relay, all of these close the person's Socket.IO sockets (shared.rs:304-322 and 290-297). Closing a socket drops its voice admission (presence.rs:584) and takes it out of the relay room. Call-state /ws connections close at their next once-a-second check (state.rs:1153-1156, doc comment).\n- On LiveKit, none of them does anything. No code anywhere asks LiveKit to remove someone. A grep for RemoveParticipant, remove_participant and RoomService found only UpdateParticipant (wabi-media-node.py:316-386) and an unrelated DM helper (wabidb dm_auth.rs:20).\n- Channel ban (evict_channel_user_rooms, shared.rs:84-130) and voice kick (voice_channels.rs:597-700) take the person out of the roster and the relay. They also drop the voice admission and, for a kick, tell the client to leave. They do nothing to LiveKit. If a client ignores the kick, its LiveKit media goes on.\n- Timeout, server mute and server deafen change grants through UpdateParticipant (media_permissions.rs:33-136, called from voice_moderation.rs:133, 225, 301, 404, server_center.rs:1528-1532, socketio/messages.rs:44, api/messages.rs:216). They never remove anyone.\n\n4. The bugs I found by reading.\n(a) No cut-off ends a LiveKit call (above).\n(b) Grant updates and any device-by-device removal only reach identities of sockets that are live right now (media_permissions.rs:83-104). A device whose Socket.IO connection dropped and came back gets a new socket id, but its LiveKit connection keeps the old identity. That LiveKit identity can then no longer be found.\n(c) Probable reconnect loop in the web app. The join token lives 60 seconds and the app's refresh buffer is also 60 seconds (frontend/src/lib/callingTypes.ts:190). The app computes delay = max(0, exp - now - 60000), which comes out as about 0 (callingLivekitTokenRefresh.ts, scheduleLivekitTokenRefresh). The refresh handler then disconnects and reconnects the call (calling_impl_core.ts:572-578), and the reconnect schedules the same thing again (callingLivekit.ts:594-596). I found this by reading only; nothing was run.\n(d) A shared Media Node accepts, from any paired Wabi server, a room name of its choosing for signing tokens and for grant updates. It only checks the node id (wabi-media-node.py:500-503). So one community's server could sign a join token for another community's room on the same node. Adding a remove operation would make this worse.\n\n5. Can one sign-in's devices be told apart? Not today: the identity carries only the user id and a hash of the socket id. I plan to add a stable tag of the sign-in to the identity. The web app already reads only the part after \"user:\" up to the next colon (callingLivekit.ts:120-128), so the longer identity keeps working there. The sign-in id itself comes from the token id (state.rs:295-311).\n\n6. Failure handling. Queuing a job only adds it to a list in memory and to a file (jobs/mod.rs:163-182). It never waits for the node. A failed job goes back to the queue until it passes its retry limit, then it is set aside with its error kept (jobs/mod.rs:248-261; stale running jobs are handled at jobs/mod.rs:317-364). A ban or sign-out therefore never waits on LiveKit or on the node. A pending job waits until its node comes back; I did not check whether it ever expires.\n\n7. LiveKit's own documentation could not be reached (docs.livekit.io does not resolve in this session's network). From memory, not checked:\n- RemoveParticipant is POST /twirp/livekit.RoomService/RemoveParticipant with {room, identity}, signed with a roomAdmin grant for that room. ListParticipants is POST .../ListParticipants with {room}. A participant who is not there gives a not_found error.\n- Removing someone does not cancel their token.\n- LiveKit sends connected clients fresh tokens of its own, which they use to reconnect. How long those last is not checked.\n- A call stays up after the join token expires, because the token is checked only when joining or reconnecting.\nThe existing node already uses the same signing style for UpdateParticipant (wabi-media-node.py:347-356), and its tests use a local stand-in server (scripts/tests/test_wabi_media_node.py:255-300).\n\nWHAT I DECIDED.\n- Removal is triggered from the sign-out itself, not from a socket closing, so a network drop never ends a call.\n- One pure rule maps each sign-out to a scope:\n  - one sign-in ended (sign-out, reused refresh token) → that sign-in's devices;\n  - every sign-in of the account ended (ban, \"sign out this account\", staff password reset, guest closing, owner transfer for the old owner) → every device of the account;\n  - your own password change → every device except the sign-in that made the change;\n  - \"sign out everyone\" and owner recovery → every Wabi identity.\n  - A plain single-token revoke (normal refresh rotation, and the S2 tool as it is today) removes nothing.\n- For each LiveKit room of this server that is assigned or active, the server queues one remove job. The node removes the people who match, treats \"not there\" as done, and keeps watching the identities it removed (plus the tokens signed in the last 75 seconds) for one hour, so they cannot walk back in.\n- The node also learns which community it serves on each pairing and refuses room-admin work for any other community's rooms.\n- The web app stops tearing calls down every minute.\n- Nothing here changes a WabiDB record. The new data lives in the job-queue JSON file, the Media Node's own pairing file, and memory. Voice kick and channel ban are left for the owner (choices).",
+  "tasks": [
+   {
+    "id": "s1-node-room-admin-stays-in-own-community",
+    "title": "A shared Media Node signs join tokens, changes grants and (later) removes people only in rooms that belong to the Wabi server asking, and refuses every other room name.",
+    "kind": "behaviour",
+    "today": "wabi-media-node.py:500-503 (_validate_target) checks only that the job names this node. mint_livekit_token (wabi-media-node.py:248-313) and update_livekit_permissions (wabi-media-node.py:316-386) accept any externalRoomName in the payload. Any Wabi server paired with a shared node can therefore sign a join token for, or change grants in, another community's room on that node. Room names are built as wabi-<normalized tenant>-<roomId> (core/crates/wabi-server/src/media/mod.rs:343-349, normalization at media/mod.rs:318-337). activate_room still has a legacy fallback where the room name equals the room id (wabi-media-node.py:519-522).",
+    "change": "1. In scripts/wabi-media-node.py add normalize_tenant_namespace(value), ported exactly from media/mod.rs:318-337: trim; ASCII letters and digits lowercased; '-' and '_' kept; anything else becomes '-'; keep the first 48 characters; strip '-' from both ends; an empty result becomes 'tenant'. Add expected_room_name(tenant, room_id) = 'wabi-' + normalize(tenant) + '-' + room_id.\n2. Add AuthoritySession._require_own_room(payload): require tenantNamespace and roomId to be non-empty strings and externalRoomName == expected_room_name(tenantNamespace, roomId). Otherwise raise ControllerError('room does not belong to this Authority').\n3. Bind the community on first use. If this pairing has no 'tenantNamespace' saved, save payload tenantNamespace into the pairing through PairingStore.put (the node's own JSON file, not WabiDB). If one is saved and differs, raise ControllerError.\n4. Call _require_own_room before mint_token and update_participant_permissions, and in activate_room when externalRoomName is given. Keep the legacy room-id fallback in activate_room only for the acknowledgement, and never use it for room-admin work.\n5. Log a refusal with the Authority label only, never the room name.",
+    "files": [
+     "scripts/wabi-media-node.py",
+     "scripts/tests/test_wabi_media_node.py"
+    ],
+    "failing_test": "scripts/tests/test_wabi_media_node.py: new test_room_admin_refuses_other_community_rooms. It uses the existing permission_session/permission_server stand-in (test_wabi_media_node.py:255-300).\n(a) A mint_token job with tenantNamespace 'tenant-a', roomId 'room-1' and externalRoomName 'wabi-tenant-b-room-1' is reported failed, and no token is in the result.\n(b) An update_participant_permissions job naming another community's room sends no request to the stand-in.\n(c) After a first good job for 'tenant-a', a job with matching names for 'tenant-b' is refused.\n(d) normalize_tenant_namespace gives the same results as the Rust test tenant_room_names_strip_unsafe_punctuation (media/mod.rs:432), with the cases copied as literals.\nIt fails today because both jobs succeed. It cannot prove that a real LiveKit server enforces room scoping, or that the first-use binding holds against a Wabi server that learned another community's tenant id before its own first job.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "medium",
+    "risks": [
+     "Trust on first use: a Wabi server whose first job ever named someone else's tenant would bind to it. Tenant ids are random (media/mod.rs:311-313), but a member of both communities can see the room name in a token answer (media.rs:708-716 returns roomName).",
+     "A Wabi server whose saved tenant id was regenerated (for example a lost media_rooms.json) is refused until the node operator clears that pairing's tenantNamespace. The refusal message must say so.",
+     "If the Python port of normalize differs from the Rust one, every token is refused; the literal-copied test cases guard this."
+    ],
+    "owner_hands": "On a real shared Media Node with two Wabi servers: confirm that calls on both still start, and that a hand-made job naming the other server's room is refused in the node log.",
+    "depends_on": [],
+    "conflicts_with": []
+   },
+   {
+    "id": "s1-node-removes-livekit-participants",
+    "title": "The Media Node can take named people out of a LiveKit room, treats someone already gone as done, and removes those people again if they come back within an hour.",
+    "kind": "behaviour",
+    "today": "The node knows three operations: activate_room, mint_token and update_participant_permissions (wabi-media-node.py:576-585). Anything else is refused as unsupported (wabi-media-node.py:586-587). It cannot remove or list participants.",
+    "change": "1. Add MediaProfile.livekit_room_admin(room, method, body) by moving the signing and request code out of update_livekit_permissions (wabi-media-node.py:340-385). It keeps the clean-URL check, the roomAdmin token for that one room with a 60-second life, no proxy, no credential-carrying redirects, a bounded response and DEFAULT_TIMEOUT_SECONDS. A twirp not_found answer (HTTP 404) comes back as None. Any other error raises ControllerError. update_livekit_permissions then uses it.\n2. Add remove_livekit_participants(payload). Payload: externalRoomName; identities (a list of exact identities, at most 256, each starting with 'user:' and at most 256 characters); identityPrefixes (at most 8, each 'user:' or matching ^user:[0-9]+:(signin:[0-9a-f]{16}:)?$); keepPrefixes (same shape).\n- With prefixes, call ListParticipants({room}) and pick every identity that starts with a prefix and with no keep prefix.\n- Add every exact identity that has no keep prefix.\n- Call RemoveParticipant({room, identity}) for each.\n- Return {roomName, removed:[...], notPresent:[...]}.\n- If the room itself is not found, everything counts as notPresent.\n3. In AuthoritySession add the operation 'remove_participants'. Run s1-node-room-admin-stays-in-own-community's _require_own_room first.\n4. Watch list kept in memory per session: {room: {identity: until}}. Every removed identity and every exact identity in the job is kept until now + REMOVAL_WATCH_SECONDS. That constant is 3600, equal to MAX_MEDIA_TOKEN_TTL_SECONDS (wabi-media-node.py:39), the longest token this node ever signs. At most 1024 identities per room; the oldest go first.\n- In run(), at most every 30 seconds, list each watched room and remove any watched identity found there, then drop expired entries.\n- Watch failures are logged and never stop the loop.\n5. Log counts only, never identities.",
+    "files": [
+     "scripts/wabi-media-node.py",
+     "scripts/tests/test_wabi_media_node.py"
+    ],
+    "failing_test": "scripts/tests/test_wabi_media_node.py: new tests. The local stand-in from permission_server is extended to answer ListParticipants with a fixed participant list and to record RemoveParticipant calls; some names answer 404 and one case answers 500.\n- A job with identityPrefixes ['user:42:'] removes 'user:42:signin:…:device:…' and 'user:42:device:…'. It does not remove 'user:4:…' or 'user:420:…'.\n- A keepPrefixes entry is left in place.\n- A 404 lands in notPresent and the job is reported successful.\n- A 500 reports the job failed, so the Wabi server's queue retries it.\n- The roomAdmin token claims name exactly that room and live 60 seconds.\n- A prefix like 'user:' plus junk, or an identity without 'user:', is refused before any request.\n- The watch: after a removal, the stand-in lists the same identity again; one watch pass (the clock patched to +31 seconds) removes it again. After +3601 seconds it does not.\nToday the job is refused as an unsupported operation. These tests cannot prove what a real LiveKit server answers (404 versus another code, or the ListParticipants body shape, both from memory), whether a removed client can rejoin with a token LiveKit itself handed out, or that 30-second polling is fast enough.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "medium",
+    "risks": [
+     "A wrong prefix rule could remove other accounts. The trailing-colon rule and the user:4 / user:42 test guard this.",
+     "A watch entry is lost when the node restarts, which opens a window of up to one hour for someone holding a still-valid LiveKit-issued token.",
+     "Polling ListParticipants every 30 seconds per watched room adds load on a busy shared node; bounded by the 1024 cap and the one-hour expiry.",
+     "Only a Wabi server can queue jobs, and only for its own community's rooms (previous task); staff gain no new control."
+    ],
+    "owner_hands": "On a real LiveKit set-up: (1) run a remove job by hand and see the person dropped from the call; (2) capture the token LiveKit gives the client during a call, remove the person, then try to rejoin with that token: does LiveKit accept it, and for how long; (3) confirm the 404 answer for someone already gone.",
+    "depends_on": [
+     "s1-node-room-admin-stays-in-own-community"
+    ],
+    "conflicts_with": []
+   },
+   {
+    "id": "s1-livekit-identity-names-sign-in",
+    "title": "Every LiveKit identity Wabi signs names its account, a short stable tag of the sign-in it came from, and its device, so one sign-in's calls can be found even after its connection to Wabi has dropped and come back.",
+    "kind": "behaviour",
+    "today": "livekit_device_identity(user_id, socket_id) = 'user:<id>:device:<16 hex DefaultHasher(socket_id)>' (media_permissions.rs:14-18). It is used when signing a token (media.rs:536-538, 639) and in grant refreshes (media_permissions.rs:99-104). SioIdentity holds only user_id, username and is_guest (shared.rs:380-384). The sign-in id is the first part of the token id (state.rs:295-311).",
+    "change": "1. In core/crates/wabi-server/src/api/media_permissions.rs make these pub so the contract tests can use them:\n- livekit_sign_in_tag(sign_in: Option<&str>) -> String: the first 8 bytes, in hex, of sha256('wabi-livekit-sign-in:' + sign_in), using the sha2 crate already in Cargo.toml:69; 'none' when absent. The tag is stable across Rust releases, unlike DefaultHasher.\n- livekit_account_prefix(user_id) = 'user:<id>:'.\n- livekit_sign_in_prefix(user_id, sign_in) = 'user:<id>:signin:<tag>:'.\n- livekit_device_identity(user_id, sign_in, socket_id) = sign-in prefix + 'device:' + the existing socket hash.\n2. Add sign_in: Option<String> to SioIdentity (shared.rs:380). Fill it in validate_token_sync (shared.rs:394-) from the decoded jti via RevocationStore::sign_in_of. It is held in memory only. Fix every place that builds a SioIdentity literal (builder greps the crate and the tests).\n3. In create_livekit_token, capture the matched socket's SioIdentity.sign_in in the socket check (media.rs:570-582) and pass it to livekit_device_identity (media.rs:639). The identity check on the node's answer (media.rs:757-784) stays.\n4. In refresh_participant_permissions, collect socket_id -> sign_in from the live sockets (media_permissions.rs:83-96) and build each device identity with it. Keep the legacy exact 'user:<id>' entry.\n5. Update the doc comment at callingLivekit.ts:120 to the new shape. Its parser (callingLivekit.ts:123-128) already takes only the account id.",
+    "files": [
+     "core/crates/wabi-server/src/api/media_permissions.rs",
+     "core/crates/wabi-server/src/api/media.rs",
+     "core/crates/wabi-server/src/socketio/shared.rs",
+     "core/crates/wabi-server/tests/livekit_removal_contract.rs",
+     "core/crates/wabi-server/tests/helper_resource_security_contract.rs",
+     "frontend/src/lib/callingLivekit.ts"
+    ],
+    "failing_test": "New core/crates/wabi-server/tests/livekit_removal_contract.rs, test livekit_identity_names_account_sign_in_and_device. It checks that livekit_device_identity(7, Some(s), 'a'):\n- starts with livekit_sign_in_prefix(7, Some(s)), which starts with livekit_account_prefix(7) == 'user:7:';\n- differs for another sign-in and for another socket;\n- never contains the raw sign-in id;\n- has a tag matching a golden hex value written into the test;\nand that 'user:4:' is not a prefix of an identity for user 42.\nIn helper_resource_security_contract.rs, the feature-gated mint test (the experimental-livekit-broker test near :746) gains one assertion: the mint_token job's identity starts with the sign-in prefix of the access token's sign-in. Run with cargo test -p wabi-server --features experimental-livekit-broker. Whether CI runs that feature was not checked.\nThe tests fail today because these functions do not exist and the identity has no ':signin:'. They cannot prove how a real LiveKit server or the web app shows the longer identity.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "medium",
+    "risks": [
+     "People already in a call when the new build starts keep their old-format identity until they rejoin. Only an account-wide or everyone sweep (prefix 'user:<id>:') reaches them, not a single-sign-in sweep.",
+     "Other callers see the identity. The tag is a one-way hash of a random id, but it does show which tiles come from the same sign-in.",
+     "Any code that compares identities as strings must use the same function. The builder greps for ':device:' and 'user:'."
+    ],
+    "owner_hands": "In a real LiveKit call from two devices of one account, confirm both tiles show the account name and that mute and grant changes still reach both.",
+    "depends_on": [],
+    "conflicts_with": [
+     "q19-breakout-livekit-and-roster-follow-main-room-mute",
+     "f2-livekit-grants-follow-timeout-everywhere",
+     "f2-timeout-reaches-every-community-channel"
+    ]
+   },
+   {
+    "id": "s1-cutoffs-queue-livekit-removal",
+    "title": "When a ban, a sign-out, a password reset, \"sign out this account\", \"sign out everyone\", a reused refresh token or closing guest access ends someone's sign-ins, the server at once queues a job asking LiveKit to take those sign-ins' devices out of every LiveKit room of this server; the cut-off never waits on LiveKit or fails because of it.",
+    "kind": "behaviour",
+    "today": "Every sign-out is published through publish_operation (auth_credentials.rs:29-57). It is called from update_revocations (state.rs:1132), the socket ban (wiring_handlers.rs:566), owner transfer (auth_credentials.rs:272), refresh (auth_credentials.rs:370) and password change or reset (auth_credentials.rs:537). Owner recovery sets the global epoch directly (recovery_codes.rs:280-298). None of them touches LiveKit. The socket ban's failure branch (wiring_handlers.rs:555-562), where the ban is saved but the sign-out is not, only evicts sockets.",
+    "change": "1. New module core/crates/wabi-server/src/api/livekit_removal.rs:\n- pub enum RemovalScope { SignIn{user_id, sign_in}, Account{user_id, keep_sign_ins: Vec<String>}, Everyone }.\n- pub fn scope_for(operation: &Operation) -> Option<RemovalScope>, a pure function:\n  - Token{jti} whose jti starts 'signin:' → SignIn.\n  - Any other Token → None (normal refresh rotation, the single-token tool).\n  - UserFloor with no exempt ids → Account with keep empty.\n  - UserFloor with exempt ids → Account, keeping the sign-ins of those ids; if any exempt id has no sign-in, return None and log, so the person's own call is never cut.\n  - GlobalFloor → Everyone.\n  - Anything else → None.\n- pub async fn queue(state: &AppState, scope).\n  - Prefixes per scope: SignIn → [sign-in prefix]; Account → [account prefix] plus exact 'user:<id>', with keep → the kept sign-in prefixes; Everyone → ['user:'].\n  - For each room in state.media_registry.list_rooms() with status Assigned or Active and an assigned node whose media_node_catalog record says provider 'livekit', submit one MediaRelay job with max_retries 2. It carries the same base fields as submit_media_operation (media.rs:236-270) plus operation 'remove_participants', identityPrefixes, identities and keepPrefixes.\n  - Never returns an error. It logs at info how many rooms got a job.\n2. Call it right after each publish at the sites above. In update_revocations, run it in the spawned task after publishing, which needs a cheap handle: JobQueue and MediaRoomRegistry are Clone (jobs/mod.rs:103-107; media/mod.rs, Clone per q11b notes), plus the data_dir string. For owner recovery, queue Everyone.\n3. In the socket ban failure branch (wiring_handlers.rs:555-562) and after a successful ServerBan in server_center.rs:1510-1517, also queue Account{keep: []}. A double job for the same scope is harmless.\n4. Nothing here waits on a job or reads its result.",
+    "files": [
+     "core/crates/wabi-server/src/api/livekit_removal.rs",
+     "core/crates/wabi-server/src/api/mod.rs",
+     "core/crates/wabi-server/src/state.rs",
+     "core/crates/wabi-server/src/auth_credentials.rs",
+     "core/crates/wabi-server/src/recovery_codes.rs",
+     "core/crates/wabi-server/src/socketio/wiring_handlers.rs",
+     "core/crates/wabi-server/src/api/server_center.rs",
+     "core/crates/wabi-server/tests/livekit_removal_contract.rs"
+    ],
+    "failing_test": "core/crates/wabi-server/tests/livekit_removal_contract.rs. The set-up copies server() and advertised_livekit_node from helper_resource_security_contract.rs:247 and makes a voice room that is assigned and active on that node (the pattern at helper_resource_security_contract.rs:1551-1569). Cases:\n(a) state.revoke_user(u): the job queue holds one MediaRelay job with operation 'remove_participants' for that room's externalRoomName, identityPrefixes ['user:<u>:'] and identities containing 'user:<u>'.\n(b) state.end_sign_in(s): the prefix is livekit_sign_in_prefix(u, s).\n(c) revoke_all_tokens: the prefix is 'user:'.\n(d) a ban through the server-centre case action, and through the socket ban with a revocation commit forced to fail, both queue the account job.\n(e) the guest-closing path queues it for each guest.\n(f) revoke_token_with_exp with an ordinary token id queues no remove job.\n(g) a password change by the person themself has keepPrefixes equal to their own sign-in's prefix; a staff reset has none.\n(h) a room on a non-LiveKit node, a Closed room, or no node at all gives no job, and the cut-off still returns Ok within one second with no node claiming anything.\nPlus unit tests of scope_for for every Operation variant.\nThe tests fail today because no remove job is ever queued. They prove what is queued, not what LiveKit does with it.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "large",
+    "risks": [
+     "Owner transfer and owner recovery also remove the affected people from calls, because they end every sign-in of those accounts. This is the same rule, but those paths were not named by the owner; listed so the reviewer checks it.",
+     "Admins who can list jobs can see that 'user:<id>' was cut off. Who can read /api/jobs, and whether q28 hides these, was not checked.",
+     "Sign-out of a token made before sign-in ids has no sign-in to name and removes nothing (the old-style logout at api/auth.rs:613-617).",
+     "A blocked or slow job-file write (jobs/mod.rs:179) delays the cut-off by that write only; it was already on these paths for other jobs."
+    ],
+    "owner_hands": "On a real LiveKit set-up with the experimental build: ban someone who is in a LiveKit call and see them dropped within seconds; repeat with \"sign out this account\", one-device sign-out (from the terminal client until f8-web-signout-tells-server is built), closing guest access with a guest in a call, and \"sign out everyone\".",
+    "depends_on": [
+     "s1-livekit-identity-names-sign-in",
+     "s1-node-removes-livekit-participants"
+    ],
+    "conflicts_with": [
+     "f6-staff-actions-on-named-members-skip-guests",
+     "q2-server-guest-notice-choice"
+    ]
+   },
+   {
+    "id": "s1-recent-livekit-tokens-removed-too",
+    "title": "A LiveKit join token handed out in the last 75 seconds is named in the removal job for its sign-in, so the Media Node removes it on sight even if the person joins with it after the cut-off.",
+    "kind": "behaviour",
+    "today": "The server's join token lives 60 seconds and is back-dated 5 seconds (media.rs:649; wabi-media-node.py:284-292). A prefix sweep at cut-off time only finds people already in the room. A token signed just before the cut-off but not yet used can still be used to join until it expires. The server keeps no list of tokens it handed out.",
+    "change": "1. In livekit_removal.rs add an in-memory list keyed by data_dir, following the global pattern in voice_policy.rs:81-90: (identity, room_id, until). Entries live 75 seconds: 60-second life + 5-second back-dating + 10 seconds of margin.\n2. In create_livekit_token, just before the successful return (media.rs:716), record the identity and room.\n3. queue() adds to each job's identities the live entries for that room that match the scope's prefixes and no keep prefix. The node puts exact identities on its one-hour watch (s1-node-removes-livekit-participants step 4), so a late join is removed at the next 30-second watch pass.\n4. Expired entries are dropped on every record and every queue.",
+    "files": [
+     "core/crates/wabi-server/src/api/livekit_removal.rs",
+     "core/crates/wabi-server/src/api/media.rs",
+     "core/crates/wabi-server/tests/livekit_removal_contract.rs",
+     "core/crates/wabi-server/tests/helper_resource_security_contract.rs"
+    ],
+    "failing_test": "livekit_removal_contract.rs:\n(a) a pub test hook records an identity for user u, sign-in s and the room; end_sign_in(s) queues a job whose identities include it.\n(b) an entry recorded for another sign-in of u is not included in a SignIn job but is included in an Account job.\n(c) an entry recorded with an injected clock 76 seconds in the past is not included.\nIn helper_resource_security_contract.rs, the feature-gated mint test (near :746) checks that a completed mint leaves an entry.\nIt fails today because no list exists. It cannot prove that the node removes a late join quickly enough on a real LiveKit server.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "small",
+    "risks": [
+     "The list is lost on a server restart, which leaves a window of up to 75 seconds.",
+     "For up to 30 seconds after a late join (the watch interval) the person can hear and speak."
+    ],
+    "owner_hands": "On real LiveKit: get a join token, sign that device out before joining, then join with the saved token within a minute; the person should be removed within about 30 seconds.",
+    "depends_on": [
+     "s1-cutoffs-queue-livekit-removal"
+    ],
+    "conflicts_with": [
+     "f2-timeout-reaches-every-community-channel"
+    ]
+   },
+   {
+    "id": "s1-app-livekit-call-not-rejoined-every-minute",
+    "title": "The web and desktop app no longer drops and rejoins a LiveKit call when its 60-second join token nears expiry; a rejoin is planned only when the token has more than the one-minute buffer left.",
+    "kind": "behaviour",
+    "today": "The server's tokens live 60 seconds (media.rs:649). The app's buffer is 60 seconds (frontend/src/lib/callingTypes.ts:190). scheduleLivekitTokenRefresh (frontend/src/lib/callingLivekitTokenRefresh.ts) computes delay = max(0, exp - now - 60000), about 0. The handler (calling_impl_core.ts:572-578) disconnects and reconnects (callingLivekit.ts:438-482, 594-596), and the reconnect schedules it again, so the call drops and rejoins continuously. I found this by reading; it was never run.",
+    "change": "1. In callingLivekitTokenRefresh.ts export a pure function nextLivekitRejoinDelayMs(expMs: number, nowMs: number, bufferMs: number): number | null. It returns null when expMs - nowMs <= bufferMs (rejoining now would loop) and expMs - nowMs - bufferMs otherwise.\n2. scheduleLivekitTokenRefresh uses it and schedules nothing on null. A call then stays on its LiveKit connection; LiveKit keeps the session past the join token's expiry (from memory, not checked).\n3. No change to Disconnected handling: a removed participant already goes through disconnectLivekitSfu (callingLivekit.ts:578-580) and does not rejoin by itself.",
+    "files": [
+     "frontend/src/lib/callingLivekitTokenRefresh.ts",
+     "frontend/src/lib/callingLivekitTokenRefresh.test.ts"
+    ],
+    "failing_test": "New frontend/src/lib/callingLivekitTokenRefresh.test.ts (bun):\n- a token with exp = now + 60000 and buffer 60000 gives null;\n- exp = now + 58000 gives null;\n- exp = now + 600000 gives 540000.\nIt fails today because the function does not exist and the current code would compute 0. It cannot prove that a real LiveKit call survives past the 60-second token, or that the loop really happened in a browser.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "small",
+    "risks": [
+     "If LiveKit or the client library did need a fresh Wabi token to stay connected, calls would now end after a reconnect instead of looping. This must be checked on a real set-up.",
+     "A token signed with a longer life (the node allows up to 3600 seconds) still gets the planned rejoin."
+    ],
+    "owner_hands": "On real LiveKit, in a browser: stay in a call for 10 minutes and confirm it never drops, then switch the network off and on and confirm it reconnects. Before this change, watch whether the call visibly reconnects every few seconds.",
+    "depends_on": [],
+    "conflicts_with": []
+   },
+   {
+    "id": "s1-docs-livekit-removal",
+    "title": "The docs say truthfully that a ban, a sign-out or closing guest access now asks the experimental LiveKit relay to remove the person and to keep removing them for an hour, that a shared Media Node keeps each community to its own rooms, and that none of this was ever tried against a real LiveKit server.",
+    "kind": "docs",
+    "today": "docs/PROJECT_STATUS.md:132 says none of round 8c2 ends a LiveKit call. docs/PROJECT_STATUS.md:171 says a media connection on the experimental LiveKit relay is not ended when guests are signed out. docs/PROJECT_STATUS.md:84-88 calls LiveKit brokering a default-off experimental feature. docs/deployment/SHARED_MEDIA_NODE_SETUP.md lists mint_token (:127) and grant rules (:199-206) but no removal. The adjudication plan's tenth-reply table (docs/plans/2026-12-08-authorization-adjudication.md:563-566) records S1 as planned.",
+    "change": "1. SHARED_MEDIA_NODE_SETUP.md: add a section that says, in plain words:\n- the new remove_participants job, which cut-offs send it, and that a single sign-out removes only that sign-in's devices while ban and account-wide sign-outs remove all;\n- the one-hour watch, the 75-second recent-token list, and that both live in memory and are lost on restart;\n- that join tokens live 60 seconds;\n- the community binding on shared nodes and how an operator clears it;\n- what was never tried against a real LiveKit server (the 404 answer, tokens LiveKit refreshes itself, removal timing);\n- that voice kick and channel ban do not remove anyone from LiveKit unless the owner's choice builds it.\n2. PROJECT_STATUS.md: correct :132 and :171. Keep 'experimental' and 'not tried against a real LiveKit server'.\n3. The adjudication plan: mark S1 built, with commit ids, and list what remains.\n4. Never say 'removed instantly' or 'cannot rejoin': say 'asked to remove' and 'removed again within about 30 seconds while the watch lasts'.",
+    "files": [
+     "docs/deployment/SHARED_MEDIA_NODE_SETUP.md",
+     "docs/PROJECT_STATUS.md",
+     "docs/plans/2026-12-08-authorization-adjudication.md",
+     "scripts/tests/test_livekit_removal_docs.py"
+    ],
+    "failing_test": "New scripts/tests/test_livekit_removal_docs.py reads SHARED_MEDIA_NODE_SETUP.md and PROJECT_STATUS.md as text. It asserts:\n- the setup guide names 'remove_participants', '60 seconds', 'one hour' and 'not tried against a real LiveKit server';\n- PROJECT_STATUS.md no longer contains 'a media connection on the experimental LiveKit relay is not ended';\n- every paragraph that mentions LiveKit removal also contains 'experimental'.\nIt fails today because none of that text exists. It cannot prove the docs match the code beyond these phrases.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "small",
+    "risks": [
+     "Over-claiming: the wording must not suggest removal was seen working."
+    ],
+    "owner_hands": "Read the new section and confirm it says what you expect a beginner operator to know.",
+    "depends_on": [
+     "s1-node-room-admin-stays-in-own-community",
+     "s1-node-removes-livekit-participants",
+     "s1-livekit-identity-names-sign-in",
+     "s1-cutoffs-queue-livekit-removal",
+     "s1-recent-livekit-tokens-removed-too",
+     "s1-app-livekit-call-not-rejoined-every-minute"
+    ],
+    "conflicts_with": [
+     "f8-docs-single-signout",
+     "q2-ui-guest-closing-notice"
+    ]
+   }
+  ],
+  "existing_tasks": [
+   {
+    "id": "q19-breakout-livekit-and-roster-follow-main-room-mute",
+    "action": "keep",
+    "why": "It edits refresh_participant_permissions in media_permissions.rs, the same loop s1-livekit-identity-names-sign-in changes (media_permissions.rs:95-104). Build it first (round 8d); the s1 task then puts the new identity into its result."
+   },
+   {
+    "id": "f2-livekit-grants-follow-timeout-everywhere",
+    "action": "keep",
+    "why": "It edits media_permissions.rs and server_center.rs near the code the s1 tasks change. Build it first (round 8e); s1-livekit-identity-names-sign-in follows."
+   },
+   {
+    "id": "f2-timeout-reaches-every-community-channel",
+    "action": "keep",
+    "why": "It edits create_livekit_token in media.rs (the timeout check at media.rs:612-619), next to the identity line (media.rs:639) and the success return (media.rs:716) the s1 tasks touch. Build it first."
+   },
+   {
+    "id": "f6-staff-actions-on-named-members-skip-guests",
+    "action": "keep",
+    "why": "It edits the ban code in wiring_handlers.rs and server_center.rs where s1-cutoffs-queue-livekit-removal adds removal calls. Build it first (round 8d)."
+   },
+   {
+    "id": "q2-server-guest-notice-choice",
+    "action": "keep",
+    "why": "With a notice period, guests are signed out later through revoke_user. The s1 hook sits in update_revocations, so LiveKit removal follows whenever the sign-out really happens. No edit is needed, only build order (this one first)."
+   },
+   {
+    "id": "f8-web-signout-tells-server",
+    "action": "keep",
+    "why": "Until it is built, sign-out in the web and desktop app ends nothing on the server, so it removes nobody from LiveKit either. The s1 docs task says so."
+   },
+   {
+    "id": "q22-turn-credentials-last-two-hours",
+    "action": "keep",
+    "why": "It is still held. The relay (TURN) password is a separate way back into calls and is not changed by this plan."
+   }
+  ],
+  "choices": [
+   {
+    "question": "Voice kick and channel ban: should they also take the person out of a LiveKit room? Today both remove the person from Wabi's own list and from the built-in relay. For a voice kick, the server only asks the app to leave. Neither one stops LiveKit media (voice_channels.rs:597-700, shared.rs:84-130). A modified app could stay in the LiveKit call after a kick.",
+    "recommended": "Yes. Use the same remove job, limited to that one room and that account's devices. It would be a small follow-up task after the s1 tasks are built.",
+    "alternatives": [
+     "No. Leave kick and channel ban as they are and say so in the docs."
+    ],
+    "why": "You named ban, sign-out and guest closing; kick and channel ban are the same kind of known gap, but you did not name them, so I did not plan them without asking."
+   }
+  ],
+  "not_planned": [
+   "Voice kick and channel ban removal from LiveKit: not named by the owner; asked as a choice.",
+   "Timeout, server mute and deafen: they already change LiveKit grants through UpdateParticipant (media_permissions.rs:33-136) and do not need removal. One known gap is not planned here: those grant updates only reach devices whose socket is live right now (media_permissions.rs:83-104). A device whose connection dropped and came back keeps its old grants on LiveKit. After s1-livekit-identity-names-sign-in a later task could update by prefix.",
+   "Removing someone from LiveKit whenever their Socket.IO connection drops for any reason: that would end calls on every network blip, which the owner did not ask for.",
+   "The S2 single-token tool: planned separately. As built today, an ordinary single-token revoke removes nobody from LiveKit (scope_for returns None). If S2 makes the tool end the whole sign-in, removal follows by itself.",
+   "Sign-outs of tokens made before sign-in ids existed (the old-style logout at api/auth.rs:613-617): there is no sign-in to name. Account-wide cut-offs still reach those devices by account prefix.",
+   "The relay (TURN) password: still held as q22-turn-credentials-last-two-hours.",
+   "Direct browser-to-browser (P2P) calls after a cut-off: I did not check what happens to an open peer connection once the socket closes.",
+   "Any change to the LiveKit server's own settings, or to how long LiveKit's self-refreshed tokens last: those need a real LiveKit server, and the docs could not be read here (docs.livekit.io did not resolve).",
+   "Any WabiDB stored-record change, settings file or screen: none is needed.",
+   "Deploying, restarting or reconfiguring the owner's server or a Media Node."
+  ],
+  "plain_summary": "Today, a ban, a sign-out or closing guest access cuts a person off from Wabi's own call relay but leaves them in a call on the experimental LiveKit relay, because no code ever asks LiveKit to remove anyone. After these tasks, each of those cut-offs queues a job, and the Media Node (the separate program that holds the LiveKit key) uses it to take that person's devices out of every LiveKit room of that server. It then keeps watching for an hour so they cannot walk back in. Three LiveKit bugs found while reading are fixed in the same round: the app probably drops and rejoins a call about every minute; a shared Media Node lets one community's server act on another community's rooms; and a device whose connection blipped could not be found by its LiveKit name. The ban or sign-out never waits for LiveKit, and no stored data, settings or screens change. None of this has been tried against a real LiveKit server, so the owner must test it on a real set-up; voice kick and channel ban are left for the owner to decide."
+ },
+ "wf_26ea863f-99a/plan:s2-single-token-sign-out-tool": {
+  "reading": "How I read the owner. The owner said: \"S2-- honestly unsure because it's a tool, if someone wants to use it offline we need to make sure they are pass-screen-gated\". I take two things from this. First, a fixed rule: whoever uses this tool must type the owner's password again. Second, the owner did not choose between \"end one token\" and \"end the whole sign-in\". I read \"offline\" as \"used outside the app\": someone sends the request by hand, or uses the terminal client or the machine's console. That reading is mine.\n\nWhat the code does today (branch at 6078352; the files I read are not in \"git status --short\"):\n- POST /api/admin/revoke/token is handled by revoke_token (core/crates/wabi-server/src/api/admin.rs:2121-2148). It checks only admin_auth (admin.rs:2126), then refuses anyone who is not the owner with 403 (admin.rs:2131-2137). It never asks for the password again.\n- Its two sibling routes do ask: revoke_user (admin.rs:2071-2097) and revoke_all (admin.rs:2100-2118) both call admin_auth_stepup (admin.rs:1191-1214). That function needs a valid admin token plus an X-Stepup-Token header. The step-up token comes from POST /api/auth/stepup after the person types their password (api/auth.rs:1063-1098). It is checked by verify_stepup_token (auth_extractor.rs:394-428): its subject must be the caller and it must not be revoked. It lasts 10 minutes (docs/SECURITY-MODEL.md:351).\n- revoke_token marks that one token id as revoked (state.rs:1146-1152). That also closes Socket.IO sockets opened with that exact token, through update_revocations -> disconnect_revoked_sockets (state.rs:1138-1140). It also deletes push devices registered with that exact token id (push_store.rs:262-273, called at admin.rs:2144).\n- It does not touch the token's sign-in. The same device's refresh token still works, so the device signs straight back in.\n\nSince build round 8c2, token ids look like \"<sign-in id>.<token id>\", two lowercase UUIDs joined by a dot (api/auth.rs:963 and :977, commit 45f1d69). A refresh keeps the sign-in id (auth.rs:701 and :730). The code that signing out uses already exists:\n- RevocationStore::sign_in_of (state.rs:295-310) reads the sign-in id out of a token id. It returns nothing for older bare-UUID ids, lore-token ids and bot fingerprints.\n- AppState::end_sign_in (state.rs:1153-1173) writes one \"signin:<id>\" entry in the existing revoked-token list. That entry refuses every token of the sign-in, its refresh token included (state.rs:337-340). It closes the sign-in's sockets before it returns, and call-state /ws connections close at their once-a-second check (state.rs:1154-1157).\n- PushStore::remove_for_sign_in (push_store.rs:279-292) deletes the sign-in's push devices.\n- Logout puts these together (api/auth.rs:590-628). A token with no sign-in id keeps the old rule there: it revokes only itself (auth.rs:613-617).\n- Nothing here changes a stored record's shape. The sign-in id lives inside the signed token, and \"signin:<id>\" is an ordinary entry in the existing list.\n\nThe step-up token itself has a bare UUID id and no sign-in id (auth.rs:1036-1045). Ending a sign-in therefore never ends a step-up token.\n\nWho calls the tool today. I searched frontend/src, core/crates/wabi-tui, src-tauri/src and scripts for \"revoke/\" and found no caller. The terminal client steps up only for the password reset (wabi-tui/src/api.rs:652-702). I found no route that lists token ids to the owner (searched api/*.rs for jti fields). The only push record of a token id is session_jti (api/push.rs:148). Three tests call the route without a step-up:\n- admin_rank_contract.rs:171-208 (only_the_owner_revokes_a_session_by_jti);\n- push_revocation_contract.rs:283-301 (owner_revoking_the_token_that_registered_a_device_removes_that_device);\n- authz_default_deny_contract.rs:72, a row labelled \"admin_auth after Json\". It expects 401 with no account, which stays 401.\n\ndocs/audits/authz-routes.json:446-452 lists the route with gate null and handler revoke_token. Neither changes, so the fence test scripts/tests/test_authz_routes.py is unaffected. docs/SECURITY-MODEL.md describes the route at :296-297, :309-310, :345-361 (the step-up list, which says \"five\") and :509.\n\nEvery way to sign someone out from outside the web app, and what gates it today:\n1. A direct request to POST /api/admin/revoke/token: owner's token only, no password. This is the one missing gate; task 1 adds it.\n2. A direct request to /api/admin/revoke/user and /revoke/all: admin or owner token plus a password step-up (admin.rs:2076 and :2105).\n3. A direct request to /api/admin/users/reset-password, which signs the member out: step-up (SECURITY-MODEL.md:513).\n4. POST /api/auth/logout: ends only the caller's own sign-in, with the caller's own token (auth.rs:590-628). It is not a tool against other people, so I plan no password for it.\n5. POST /api/auth/recover: a one-time recovery code signs everyone out (SECURITY-MODEL.md:322-326). The code is the gate.\n6. The machine's console, /api/operator/revoke-all and /reset-owner (operator.rs:131-177): loopback only, no forwarding headers, plus the WABI_OPERATOR_SECRET header (operator.rs:97-115). No password. The planned q44 tasks (round 8c, not built) move these routes to a second listener on 127.0.0.1 (default 3091) and keep the same secret. They add no password, and there is no single-token tool on that door.\n7. The terminal client and the desktop app have no sign-out-someone-else tool (search above).\n8. Bans (server_center.rs:1511) and closing guest access (guest_departure.rs:106, :137) sign people out as moderation. They are not this tool, and I leave them alone.\n\nSo the only gate missing is on the route itself. Giving the console door a password is beyond the route, so I put it to the owner as a choice. My recommendation is no: that door exists for when the owner cannot sign in.\n\nWhat I decided:\n- Task 1 is the owner's condition. revoke_token uses admin_auth_stepup exactly as revoke_all does: step-up first, then the owner-only check, which stays unchanged.\n- Task 2 is my choice, because the owner was unsure, and it is marked open to correction. A token id that carries a sign-in id ends that whole sign-in by calling the same end_sign_in and remove_for_sign_in that logout uses. An older id without a sign-in id keeps exactly today's path. The answer says which of the two happened.\n- The owner cannot lock themselves out. end_sign_in writes no account cut-off (state.rs:1162-1173), so password login still works. The owner's other sign-ins, recovery codes and the console door are untouched. Task 2's tests prove the password-login part.\n\nNot checked: whether a parallel S1 (LiveKit) plan edits the same lines of SECURITY-MODEL.md. Also not checked: the full text of every planned task that edits admin.rs. I only searched the build order for \"revoke_token\" and \"revoke/token\".",
+  "tasks": [
+   {
+    "id": "s2-revoke-token-needs-password-again",
+    "title": "Signing out a single token by its id (POST /api/admin/revoke/token) needs the owner's password again through a step-up token, exactly as 'sign out this account' and 'sign out everyone' do, and stays owner-only.",
+    "kind": "refusal",
+    "today": "core/crates/wabi-server/src/api/admin.rs:2126 checks only admin_auth. The owner-only check follows (admin.rs:2131-2137), then the write (admin.rs:2138-2147). The sibling routes call admin_auth_stepup (admin.rs:2076 and :2105), which needs an X-Stepup-Token from POST /api/auth/stepup (admin.rs:1191-1214; auth_extractor.rs:394-428). No app screen or terminal-client command calls revoke/token (searched frontend/src, core/crates/wabi-tui, src-tauri/src and scripts). Three tests call it without a step-up: admin_rank_contract.rs:171-208, push_revocation_contract.rs:283-301 and authz_default_deny_contract.rs:72. docs/SECURITY-MODEL.md:309-310 and :509 list the route as owner-only with no step-up. The step-up list at :345-361 says 'five' actions and does not name it.",
+    "change": "1) admin.rs revoke_token: replace admin_auth(&headers, &state) with admin_auth_stepup(&headers, &state), the same order as revoke_all (admin.rs:2100-2113). The step-up is checked first, then the unchanged is_owner check and its unchanged 403 message. Nothing else changes. Without a step-up the answer is 401 with the existing message 'Step-up authentication required: ...' and nothing is written.\n2) Fix the comment above the function: a step-up is needed because a jti names no account and the tool acts on any session.\n3) tests/admin_rank_contract.rs only_the_owner_revokes_a_session_by_jti: the owner's request sends token(&state, owner, \"owner-stepup\", true) as the step-up. In the non-owner loop, admin_a sends its own valid step-up (token(&state, admin_a, \"admin-a-stepup\", true)) and is still refused 403 with nothing written. This proves the owner-only rule with a password proof present, which is stronger than today. All assertions keep their meaning.\n4) tests/push_revocation_contract.rs owner_revoking_the_token_that_registered_a_device_removes_that_device: send the owner step-up (its token helper already takes stepup: true). The assertions are unchanged.\n5) tests/authz_default_deny_contract.rs:72: change only the label from \"admin_auth after Json\" to \"admin_auth_stepup after Json\". Both statuses stay 422 and 401.\n6) docs/SECURITY-MODEL.md: at :309-310 say '(owner + step-up: a jti names no account, so no rank comparison is possible)'; add the route to the 'Gated endpoints' list at :358-364 and change 'five' at :345 to 'six'; at :509 write 'owner + **step-up**'. Change no other sentence.",
+    "files": [
+     "core/crates/wabi-server/src/api/admin.rs",
+     "core/crates/wabi-server/tests/admin_rank_contract.rs",
+     "core/crates/wabi-server/tests/push_revocation_contract.rs",
+     "core/crates/wabi-server/tests/authz_default_deny_contract.rs",
+     "docs/SECURITY-MODEL.md"
+    ],
+    "failing_test": "Write first, in core/crates/wabi-server/tests/admin_rank_contract.rs, a test named the_owner_types_the_password_again_to_revoke_a_session_by_jti, using the file's seed/token/request/applied/me helpers. It checks four things.\n(a) The owner's bearer with no X-Stepup-Token gets 401, applied(&state) is unchanged, and the member's token still answers 200 on me().\n(b) The owner's bearer with a step-up token whose subject is the member gets 401, nothing is written, and the member's token still works.\n(c) The owner's bearer with the owner's own non-step-up access token in the step-up header gets 401.\n(d) The owner's bearer with the owner's own step-up gets 200, and the member's token gets 401.\nIt fails today because (a) gets 200 and revokes the member's token.\nWhat it cannot prove: that a real person typed the password. The test makes step-up tokens directly. That handle_stepup checks the password is already covered by the existing step-up tests and is not retested here.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "small",
+    "default_when_unset": "n/a (fixed rule the owner set: the tool is password-gated)",
+    "who_may_change": "n/a (fixed rule)",
+    "risks": [
+     "Anyone who scripted this route without a step-up now gets 401. No caller exists in the repository, so only a hand-written owner script breaks, and it must call POST /api/auth/stepup first.",
+     "The order (step-up first, owner check second) means a non-owner admin without a step-up now gets 401 instead of 403. Both refuse and write nothing. The existing test is updated to send a step-up so it still proves the 403.",
+     "Do not loosen the is_owner check or merge it into admin_auth_stepup_user. It must stay a separate refusal."
+    ],
+    "owner_hands": "None needed to prove the rule. If the owner ever uses the tool by hand, they first call POST /api/auth/stepup with their password and send the returned token as X-Stepup-Token.",
+    "depends_on": [],
+    "conflicts_with": [
+     "s2-revoke-token-ends-its-sign-in (same function and the same SECURITY-MODEL.md lines; build this one first)",
+     "f8-docs-single-signout (edits SECURITY-MODEL.md section 4 around :286-311 and the table at :504-510; build the s2 tasks first, and its builder reads the text as it is then)"
+    ],
+    "group": "accounts",
+    "question": "tenth reply, S2 (owner's condition)"
+   },
+   {
+    "id": "s2-revoke-token-ends-its-sign-in",
+    "title": "When the owner signs out a token by its id and that id carries a sign-in id, the whole sign-in ends: its refresh token, every token and live connection it opened, and its push devices. A token made before sign-in ids existed is still signed out on its own exactly as today, and the answer says which of the two happened (agent's choice, because the owner was unsure; open to correction).",
+    "kind": "behaviour",
+    "today": "core/crates/wabi-server/src/api/admin.rs:2138-2147 calls state.revoke_token_with_exp(jti, exp or i64::MAX) (state.rs:1146-1152) and push_store.remove_for_session_jti(jti) (push_store.rs:262-273). It answers {success, jti}. The device's refresh token, which shares the sign-in id (api/auth.rs:701, :730), is still accepted, so the device gets a new pair at once. Sockets opened with other tokens of the same sign-in stay open, and push devices registered with those tokens keep getting push. Token ids since 45f1d69 are '<sign-in uuid>.<token uuid>' (auth.rs:963, :977). RevocationStore::sign_in_of (state.rs:295-310) returns None for bare UUIDs, 'lore-token:' ids and bot fingerprints. Logout already ends a sign-in with end_sign_in (state.rs:1162-1173) and remove_for_sign_in (push_store.rs:279-292) at auth.rs:613-627.",
+    "change": "1) In admin.rs revoke_token, after the unchanged step-up and owner checks:\n- If let Some(sign_in) = crate::state::RevocationStore::sign_in_of(&input.jti) (it is pub(crate), and admin.rs is in the same crate): call state.end_sign_in(sign_in.to_owned()). On error, return the existing 500 'Failed to durably revoke sessions'. Then call state.push_store.remove_for_sign_in(sign_in); on error, log a warning as today. Answer {\"success\": true, \"jti\": ..., \"ended\": \"sign-in\"}. The caller's 'exp' is ignored on this path, because end_sign_in sets its own expiry (30 days plus 15 minutes).\n- Else: today's code, unchanged (revoke_token_with_exp plus remove_for_session_jti), with \"ended\": \"token\" added to the answer.\n2) Doc comment on revoke_token: say both paths, say that the sign-in path reuses the logout code, and say that it never writes an account cut-off, so the person (the owner included) can sign in again with their password.\n3) docs/SECURITY-MODEL.md:296-297. Replace 'removes only a device registered with that exact jti and does not end the sign-in' with this: for a token id that carries a sign-in id, the route ends that whole sign-in (its refresh token, its Socket.IO connections before the answer, its /ws call-state connections at their next once-a-second check, its push devices); for an older token id it revokes only that token and the devices registered with it, as before. Add the same to the list item at :309-310. Keep saying that it does not end a media connection on the experimental LiveKit relay, Lore connect tokens or bot keys, and does not stop the person from signing in again.",
+    "files": [
+     "core/crates/wabi-server/src/api/admin.rs",
+     "core/crates/wabi-server/tests/owner_revokes_a_sign_in_contract.rs",
+     "docs/SECURITY-MODEL.md"
+    ],
+    "failing_test": "New file core/crates/wabi-server/tests/owner_revokes_a_sign_in_contract.rs. Copy the fixture helpers from single_device_signout_contract.rs (server, app with create_socket_layer, call, login, refresh, me, claims_of, sign, seq, socket_open). Make the first account the owner with wdb.claim_owner plus *state.owner_user_id.write(), as admin_rank_contract.rs:55-61 does. All tokens come from real POST /auth/login, so they carry sign-in ids. The owner's step-up comes from a real POST /auth/stepup with the owner's password.\nTests:\n(1) revoking_one_token_ends_its_whole_sign_in_only: a member logs in twice (sign-ins A and B) and refreshes A once (giving A1 and A2). Register push records for A1, A2 and B through the push store, as push_revocation_contract.rs does. The owner revokes A1's access jti with the step-up. Expect 200 and ended == \"sign-in\". Then A's refresh token gets 401, A2's access token gets 401 on me(), a socket opened with A2 is closed when the answer arrives, B's access gets 200 and B's refresh gets 200, and only B's push device remains. Today it fails: A's refresh gets 200 (the device signs back in), A2 still works, ended is missing, and A2's device remains.\n(2) a_token_from_before_sign_in_ids_is_revoked_alone_as_before: sign two access tokens for the member with bare UUID jtis, P and Q. Revoke P. Expect 200 and ended == \"token\". P gets 401, Q gets 200, P's push device is removed and Q's is kept. This passes today apart from the new field, and it guards the old path.\n(3) the_owner_cannot_lock_themself_out: the owner logs in twice (O1, O2) and revokes O1's own access jti with a step-up minted from O1. Expect 200. Then O1 gets 401, O2 still gets 200, and POST /auth/login with the owner's password gets 200 with a token that answers 200 on me().\n(4) a_non_owner_admin_with_a_step_up_is_refused_and_writes_nothing: expect 403, seq(&state) unchanged, and the target sign-in's refresh still works.\nWhat these tests cannot prove: push on a real phone; that a call on the experimental LiveKit relay ends (it does not, S1 is separate); behaviour on a real deployment behind a proxy.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "small",
+    "default_when_unset": "n/a (fixed rule; the owner may reverse this choice)",
+    "who_may_change": "n/a (fixed rule; owner-only tool)",
+    "risks": [
+     "Whoever holds the owner's password and token can now cut off a whole sign-in, not one token. That is less than they can already do with revoke/user and revoke/all, which need the same password step-up.",
+     "If the owner pastes the id of their own current token, their own device signs out. They can sign in again with the password (proven by test 3), and other sign-ins and recovery codes are untouched.",
+     "A crafted id that only looks like '<hex>.<x>' ends any sign-in with that id. Only the owner can send it, and sign-in ids are random UUIDs.",
+     "Passing 'signin:<id>' directly already works today through the old path, with an entry that never expires (exp i64::MAX). Unchanged here and not asked for.",
+     "Does not end LiveKit media, Lore connect tokens or bot keys. The docs must keep saying so.",
+     "Same function and doc lines as s2-revoke-token-needs-password-again: build that first."
+    ],
+    "owner_hands": "Optionally, on a real phone: sign in, register for push, have the owner revoke that device's token id with the step-up, and check that the phone is asked to sign in again and push stops. Nobody has tried this on a real phone.",
+    "depends_on": [
+     "s2-revoke-token-needs-password-again"
+    ],
+    "conflicts_with": [
+     "s2-revoke-token-needs-password-again (build first)",
+     "f8-docs-single-signout (SECURITY-MODEL.md section 4; build the s2 tasks first)"
+    ],
+    "group": "accounts",
+    "question": "tenth reply, S2 (agent's choice, open to correction)"
+   }
+  ],
+  "existing_tasks": [
+   {
+    "id": "f8-docs-single-signout",
+    "action": "keep",
+    "why": "It edits the same part of docs/SECURITY-MODEL.md (section 4, about :286-311, and the table at :504-510) in round 8f. Its 'today' cites old line numbers (:274, :456) from before round 8c2 rewrote that text. Build the two s2 tasks first, and its builder must work from the text as it is then."
+   },
+   {
+    "id": "q44-operator-door-on-its-own-loopback-port",
+    "action": "keep",
+    "why": "It moves the console sign-out tools (/api/operator/revoke-all, /reset-owner) to 127.0.0.1 and keeps the WABI_OPERATOR_SECRET gate. It has no single-token tool. Adding the owner's password to that door is put to the owner as a choice, and the recommendation is not to, so this task needs no change."
+   },
+   {
+    "id": "q44-main-listener-refuses-operator-routes",
+    "action": "keep",
+    "why": "It only narrows where the console tools can be reached. It does not touch revoke/token."
+   },
+   {
+    "id": "q44-operator-tests-use-the-door-router",
+    "action": "keep",
+    "why": "Test plumbing for the console door. It does not touch revoke/token."
+   },
+   {
+    "id": "f8-web-signout-tells-server",
+    "action": "keep",
+    "why": "The web app's own sign-out calls /api/auth/logout, not revoke/token. Nothing here changes it."
+   }
+  ],
+  "choices": [
+   {
+    "question": "You were unsure about this, so I chose. When you sign out one token by its id, should that end the whole sign-in on that device, including its refresh token, its live connections and its notifications? Or should it stay as today, where only that one token stops and the device signs straight back in?",
+    "recommended": "End the whole sign-in. A token made before sign-in ids existed is still signed out on its own, as today. You can never lock yourself out this way: password sign-in still works.",
+    "alternatives": [
+     "Leave it as today: only that one token stops, and the device signs back in by itself a moment later."
+    ],
+    "why": "A sign-out tool that the device undoes by itself a moment later does not do what its name says. The code that ending a sign-in needs already exists and is tested for logout."
+   },
+   {
+    "question": "The machine's console door (the 'operator' tools that sign everyone out or reset the owner) is protected by a secret only the person running the machine has, and only works from the machine itself. Should it also ask for the owner's password?",
+    "recommended": "No. Keep the console door gated by the machine secret and 'only from this machine', with no owner password.",
+    "alternatives": [
+     "Yes, also require the owner's password on the console door."
+    ],
+    "why": "That door exists for when the owner cannot sign in, for example a lost password or a hijacked owner account. Asking for the owner's password would close the way back in. The ordinary sign-out tools reached by direct request will all ask for the password once task 1 is built."
+   }
+  ],
+  "not_planned": [
+   "No new screen in the web app, desktop app or terminal client for this tool. None calls it today, and the owner asked only that whoever uses it passes a password screen. Any future screen must step up first, as the reset-password dialog does.",
+   "No password on POST /api/auth/logout. It signs out only the caller's own sign-in, so it is not a tool against other people.",
+   "No change to the console door (/api/operator/*) or to the planned q44 tasks. That is put to the owner as choice 2.",
+   "No password on bans or on closing guest access. Those are moderation actions with their own rank rules (server_center.rs:1511, guest_departure.rs:106), not this tool.",
+   "Recovery codes (/api/auth/recover) are not touched. The code is the gate, and the route exists for a lost password.",
+   "No route that lists token ids to the owner. None exists today, and none was asked for.",
+   "No change to the old path's answer when someone passes 'signin:<id>' directly: today that writes a sign-in entry that never expires (exp i64::MAX). It is harmless and was not asked about.",
+   "Calls on the experimental LiveKit relay are not ended by this tool. That is the separate S1 plan, and the docs keep saying so.",
+   "No requirement that the step-up be fresh (minted within 120 seconds), unlike the bot-key routes. The owner's words and the task ask for 'exactly as its two sibling routes do', and those take the normal 10-minute step-up.",
+   "No edit to the dated audit docs/audits/2026-11-authorization-matrix.md or to docs/audits/authz-routes.json. The route's handler and gate column do not change.",
+   "No entry in docs/plans/2026-12-08-authorization-adjudication.md. Recording what was built is left to the round's record-keeping step.",
+   "No stored-record change: sign-in ids live inside the signed token, and 'signin:<id>' is an ordinary entry in the existing revoked-token list."
+  ],
+  "plain_summary": "Today the owner can sign out one token by its id without typing their password again, and the device then signs straight back in. Task 1 makes that tool ask for the owner's password again, exactly as \"sign out this account\" and \"sign out everyone\" already do. It stays owner-only. Task 2 is my choice, because you were unsure, and you can reverse it: the tool ends that device's whole sign-in, so the device cannot sign itself back in and stops getting notifications. A token made before sign-in ids existed is still signed out on its own, as today. Neither task changes stored data, touches the machine's console door or adds a screen, and the owner can always sign in again with the password."
+ },
+ "wf_26ea863f-99a/attack:s2-single-token-sign-out-tool": {
+  "verdict": "needs-changes",
+  "problems": [
+   {
+    "task_id": "s2-revoke-token-ends-its-sign-in",
+    "severity": "medium",
+    "problem": "The plan treats LiveKit as 'S1 is separate' and has the docs keep saying this route 'does not end a media connection on the experimental LiveKit relay'. But the owner chose S1b: 'a ban, a sign-out or closing guest access' must take the person out of a LiveKit call, and task 2 makes this route a sign-out. If the S1 builder hooks the logout handler (api/auth.rs:590-628) instead of the shared end_sign_in (state.rs:1162-1173), this admin sign-out will be the one sign-out that leaves the person in the call. If S1 hooks end_sign_in, the docs sentence task 2 writes becomes false. The plan admits it did not check the S1 plan.",
+    "evidence": "docs/plans/2026-12-08-authorization-adjudication.md:565 (S1 (b) covers 'a sign-out'); task 2 change step 3 ('Keep saying that it does not end a media connection on the experimental LiveKit relay'); the reading's own 'Not checked' note.",
+    "fix": "Add the S1 task ids to conflicts_with, and set an order. Write the LiveKit sentence in SECURITY-MODEL.md to match whatever is built at that time: if S1 is built first and removes LiveKit participants in end_sign_in, say so ('experimental, not tried against a real LiveKit server'). Ask the S1 plan to put the removal in end_sign_in, or in a helper that both logout and revoke_token call, so that every sign-out behaves the same way."
+   },
+   {
+    "task_id": "s2-revoke-token-ends-its-sign-in",
+    "severity": "medium",
+    "problem": "Test (1) says 'A's refresh token gets 401' but does not say which refresh token. Sign-in A refreshed once, so it has an old refresh token (a1.refresh, already used) and a new one (a2.refresh). If the builder presents a1.refresh, it counts as a reused refresh token, and since round 8c2 that already ends sign-in A on its own (pl-reused-refresh-ends-only-its-sign-in, already built). Sign-in A would then be cut off by the reuse rule and not by the route, so the assertions can pass for the wrong reason. The test would not prove the change.",
+    "evidence": "single_device_signout_contract.rs:250-288 shows the pattern, which checks a2.refresh before a1.refresh. round8-build-order.json already_built lists pl-reused-refresh-ends-only-its-sign-in.",
+    "fix": "Say exactly what to check, in order: right after the revoke, assert a2.refresh -> 401, A2's access -> 401 on me(), the socket is closed, and push is gone. Never present a1.refresh before those checks, or leave it out. Also add SocketClient to the list of helpers to copy (socket_open alone cannot open a socket; see single_device_signout_contract.rs:262-264)."
+   },
+   {
+    "task_id": "s2-revoke-token-needs-password-again",
+    "severity": "low",
+    "problem": "The list of 'every way to sign someone out from outside the web app' leaves out the machine-side commands that sign everyone out by replacing the signing key. They are planned in this same round 8c: q42-rotate-signing-key-command ('wabi-instance-snapshot rotate-signing-key --data-dir'), q42-q43-cli-restore-signing-key (a plain restore writes a new key) and q42-desktop-restore-writes-new-signing-key. Each is a tool used 'offline' in the most literal sense. Today their gate is: the server must be stopped (advisory lock) and you need access to the data folder. They have no owner password. The owner's words 'if someone wants to use it offline' may point at exactly these, so they belong in the inventory and in the choice put to the owner.",
+    "evidence": "round8-build-order.json tasks q42-rotate-signing-key-command, q42-q43-cli-restore-signing-key and q42-desktop-restore-writes-new-signing-key (round 8c ids, rounds[0]); none appears in the plan's list of 8 ways.",
+    "fix": "Add these commands to the inventory with their real gate (the server is stopped, plus access to the data folder; no password). Add them to choice 2, recommending no owner password there for the same reason as the console door: they exist for when the server is down or the owner cannot sign in. Plan no gate change."
+   },
+   {
+    "task_id": "s2-revoke-token-ends-its-sign-in",
+    "severity": "low",
+    "problem": "The SECURITY-MODEL.md text in task 2 says this route closes the sign-in's /ws call-state connections at their next once-a-second check. None of task 2's four tests checks a /ws connection. The claim rests only on the logout test signing_out_closes_the_sign_ins_call_state_connections_only, which exercises the shared end_sign_in through a different route.",
+    "evidence": "single_device_signout_contract.rs:556; task 2 failing_test lists no /ws assertion.",
+    "fix": "Either add one /ws assertion to test (1), using the call_state_socket and listen helpers (single_device_signout_contract.rs:509-556), or word the docs as 'through the same end-of-sign-in code that logout uses' and name the logout test as the proof."
+   }
+  ],
+  "owner_words_departures": [
+   "Reading 'offline' as 'used outside the app' (a direct request, the terminal client, the console) is the plan's own reading. The owner did not say this, and the plan says so.",
+   "Task 2 (end the whole sign-in and its push devices and live connections) is the agent's choice. The owner said 'honestly unsure'. It is marked open to correction.",
+   "The added answer field \"ended\": \"sign-in\" | \"token\" is the plan's design. The task asked that the answer say which happened, but the owner did not.",
+   "Choice 2 recommends no owner password on the console door (/api/operator/*). This is a recommendation put to the owner, not the owner's words.",
+   "Step-up checked before the owner check, so a non-owner admin without a step-up now gets 401 instead of 403. This is a design decision the owner did not state; it matches revoke_all (admin.rs:2104-2113).",
+   "Using the normal 10-minute step-up and not the 120-second fresh step-up the bot routes use: the plan follows the task's 'exactly as its two sibling routes do'. The owner only said 'pass-screen-gated'.",
+   "Leaving the 'signin:<id>' old-path quirk (an entry that never expires) unchanged is the plan's decision, and the plan says so."
+  ],
+  "notes": "Checked against the code at HEAD 6078352. \"git status --short\" lists only core/crates/wabi-server/src/instance_archive/mod.rs, which the plan does not rely on.\n\nConfirmed:\n- revoke_token uses admin_auth, then is_owner (admin.rs:2121-2148). revoke_user and revoke_all use admin_auth_stepup (admin.rs:2076, :2104). admin_auth_stepup is at admin.rs:1191-1214.\n- verify_stepup_token and validate_stepup_claims refuse a step-up token for another account, a plain access token, and a revoked step-up token (auth_extractor.rs:394-428). A step-up token cannot be used as a normal bearer (auth_extractor.rs:220).\n- Step-up tokens have a bare UUID id (auth.rs:1036-1045), so ending a sign-in never ends one.\n- New token ids look like \"<sign-in>.<token>\" (auth.rs:963-977). sign_in_of returns None for \"signin:...\" and for bare ids (state.rs:295-310).\n- end_sign_in writes only a \"signin:\" entry and no account cut-off (state.rs:1153-1173), so password sign-in still works afterwards; the owner cannot be locked out this way.\n- Logout's fallback for old token ids is at auth.rs:613-617. remove_for_session_jti and remove_for_sign_in are at push_store.rs:262-292.\n- The three existing callers are tests: admin_rank_contract.rs:171-208, push_revocation_contract.rs:283-301 and authz_default_deny_contract.rs:72. Their helpers take a stepup flag (admin_rank_contract.rs:85, push_revocation_contract.rs:83). With no account, the deny row still gets 401.\n- No caller of /admin/revoke/ in frontend/src, wabi-tui, src-tauri or scripts. LoreConnectPanel.svelte revokes Lore connect tokens, a different route.\n- No Socket.IO event revokes a token.\n- The operator routes (operator.rs:97-115, 179-183) have no single-token tool.\n- SECURITY-MODEL.md :296-297, :309-310, :345 ('five') and :509 are as the plan quotes. The step-up list at :358-363 is the list of five, and the other step-up routes are described separately (:382, :515-517), so 'six' plus the new list entry stays consistent.\n- Every existing_tasks id is real. q44 and f8 are not yet built (absent from already_built).\n\nNot checked:\n- Whether the Anchor proxy forwards X-Stepup-Token. The sibling routes already depend on this, so it is not new.\n- The S1 plan's content.\n- Whether login rate limits affect test (3)."
+ },
+ "wf_26ea863f-99a/revise:s2-single-token-sign-out-tool": {
+  "reading": "How I read the owner. The owner said: \"S2-- honestly unsure because it's a tool, if someone wants to use it offline we need to make sure they are pass-screen-gated\". I take two things from this. First, a fixed rule: whoever uses this tool must type the owner's password again. Second, the owner did not choose between \"end one token\" and \"end the whole sign-in\". I read \"offline\" as \"used outside the app\": someone sends the request by hand, uses the terminal client, the machine's console door, or a command run on the machine itself. That reading is mine, not the owner's.\n\nWhat the code does today. The branch is at 6078352. \"git status --short\" lists only core/crates/wabi-server/src/instance_archive/mod.rs, which I read with \"git show HEAD:\".\n- POST /api/admin/revoke/token is handled by revoke_token (core/crates/wabi-server/src/api/admin.rs:2120-2148). It checks only admin_auth (admin.rs:2126). Then it refuses anyone who is not the owner with 403 (admin.rs:2131-2137). It never asks for the password again.\n- Its two sibling routes do ask. revoke_user (admin.rs:2071-2097) and revoke_all (admin.rs:2100-2118) both call admin_auth_stepup (admin.rs:1191-1214). That function needs a valid admin token plus an X-Stepup-Token header. The step-up token comes from POST /api/auth/stepup after the person types their password (api/auth.rs:1063-1098). verify_stepup_token checks it (auth_extractor.rs:394-428): its subject must be the caller, and it must not be revoked. It lasts 10 minutes (docs/SECURITY-MODEL.md:351).\n- revoke_token marks that one token id as revoked (admin.rs:2138-2141; state.rs:1146-1152). That also closes Socket.IO sockets opened with that exact token. It deletes push devices registered with that exact id (admin.rs:2144; push_store.rs:262-273).\n- It does not touch the token's sign-in. The same device's refresh token still works, so the device signs straight back in.\n\nWhat a token id looks like now. Since build round 8c2, a token id is \"<sign-in id>.<token id>\": two lowercase UUIDs joined by a dot (api/auth.rs:963 and :977, commit 45f1d69). A refresh keeps the sign-in id (auth.rs:701 and :730). The code that signing out uses already exists:\n- RevocationStore::sign_in_of (state.rs:295-310) reads the sign-in id out of a token id. It returns nothing for older bare-UUID ids, \"lore-token:\" ids, bot fingerprints and \"signin:\" entries.\n- AppState::end_sign_in (state.rs:1153-1173) writes one \"signin:<id>\" entry in the existing revoked-token list. That entry refuses every token of the sign-in, its refresh token included (state.rs:337-340). It closes the sign-in's sockets before it returns. Call-state /ws connections close at their once-a-second check (state.rs:1154-1157).\n- PushStore::remove_for_sign_in (push_store.rs:279-292) deletes the sign-in's push devices.\n- Logout puts these together (api/auth.rs:590-628). A token with no sign-in id keeps the old rule there: it revokes only itself (auth.rs:613-617).\n- No stored record changes shape. The sign-in id lives inside the signed token, and \"signin:<id>\" is an ordinary entry in the existing list.\n- The step-up token has a bare UUID id and no sign-in id (auth.rs:1036-1045). Ending a sign-in therefore never ends a step-up token.\n\nWho calls the tool today. I searched frontend/src, core/crates/wabi-tui, src-tauri/src and scripts for \"revoke/\" and found no caller. LoreConnectPanel.svelte revokes Lore connect tokens, which is a different route. The terminal client steps up only for the password reset (wabi-tui/src/api.rs:652-702). No route lists token ids to the owner. Three tests call the route without a step-up:\n- admin_rank_contract.rs:171-208;\n- push_revocation_contract.rs:283-301;\n- authz_default_deny_contract.rs:72. This row expects 401 with no account, and it stays 401.\ndocs/audits/authz-routes.json lists the route with gate null and handler revoke_token. Neither field changes, so scripts/tests/test_authz_routes.py is unaffected. docs/SECURITY-MODEL.md describes the route at :296-297, :309-310, :345-361 (the step-up list, which says \"five\") and :509.\n\nEvery way to sign someone out from outside the web app, and what gates it today:\n1. A direct request to POST /api/admin/revoke/token. Gate: the owner's token only, with no password. This is the one missing gate, and task 1 adds it.\n2. A direct request to /api/admin/revoke/user or /revoke/all. Gate: an admin or owner token plus a password step-up (admin.rs:2076 and :2105).\n3. A direct request to /api/admin/users/reset-password, which signs the member out. Gate: a step-up (SECURITY-MODEL.md:513).\n4. POST /api/auth/logout. It ends only the caller's own sign-in, using the caller's own token (auth.rs:590-628). It is not a tool against other people, so I plan no password for it.\n5. POST /api/auth/recover. A one-time recovery code signs everyone out (SECURITY-MODEL.md:322-326). The code is the gate.\n6. The machine's console door, /api/operator/revoke-all and /reset-owner (operator.rs:131-177). Gate: loopback only, no forwarding headers, plus the WABI_OPERATOR_SECRET header (operator.rs:97-115). No password. The planned q44 tasks (round 8c, not built) move these routes to a second listener on 127.0.0.1 (default 3091) and keep the same secret. They add no password. There is no single-token tool on that door.\n7. Commands run on the machine that sign everyone out by writing a new signing key. These are planned in round 8c and not built: q42-rotate-signing-key-command (\"wabi-instance-snapshot rotate-signing-key --data-dir\"), q42-q43-cli-restore-signing-key (a plain restore of a stopped backup writes a new key) and q42-desktop-restore-writes-new-signing-key (round8-build-order.json; none is in already_built; HEAD's instance_archive/mod.rs has no RotateSigningKey). Their gate is that the server must be stopped (ensure_stopped takes the advisory lock, instance_archive/mod.rs:1081 at HEAD) and you need access to the data folder. There is no password. Anyone with that access can already replace jwt_secret by hand today, so the real gate is access to the machine's files. These are the most literal \"offline\" tools.\n8. The terminal client and the desktop app have no tool that signs someone else out (searched as above).\n9. Bans (server_center.rs:1511) and closing guest access (guest_departure.rs:106, :137) sign people out as moderation. They are not this tool, and I leave them alone.\nSo the only missing gate is on the route itself. Gates beyond the route (items 6 and 7) go to the owner as choice 2. I recommend no password there, because those tools exist for when the owner cannot sign in or the server is down.\n\nWhat I decided:\n- Task 1 is the owner's condition. revoke_token uses admin_auth_stepup exactly as revoke_all does: the step-up is checked first, then the owner-only check, which does not change.\n- Task 2 is my choice, because the owner was unsure. It is marked open to correction. A token id that carries a sign-in id ends that whole sign-in, using the same end_sign_in and remove_for_sign_in calls that logout uses. An older id without a sign-in id keeps exactly today's path. The answer says which of the two happened (\"ended\": \"sign-in\" or \"token\"). That field is my design: the task asked for it, the owner did not.\n- The owner cannot lock themselves out. end_sign_in writes no account cut-off (state.rs:1162-1173), so password login still works. The owner's other sign-ins, recovery codes and the console door are untouched. Task 2's test 3 proves the password-login part.\n\nThe second reader's problems. I checked each one against the code.\n1. Accepted (LiveKit, medium). The owner chose S1b, which covers \"a sign-out\". No S1 task id is in round8-build-order.json yet (I searched the task ids for s1 and livekit). The codebase has no code that removes a LiveKit participant: grep for remove_participant, RemoveParticipant and RoomService in wabi-server/src found nothing. Fix: task 2 now calls only the shared end_sign_in, never logout-specific code. Its conflicts_with names the S1 tasks, whose ids are not known yet, and asks that S1 hook the removal into end_sign_in (or a helper that both logout and revoke_token call), so that every sign-out behaves the same way. Its docs step no longer fixes the LiveKit sentence in advance. The builder writes it to match the code at build time: either \"does not end a media connection on the experimental LiveKit relay\", or, if S1 is built first and removes the person in end_sign_in, that it does so, \"experimental, not tried against a real LiveKit server\". I recommend building task 2 before S1, so the S1 builder sees one shared sign-out path.\n2. Accepted (which refresh token, medium). single_device_signout_contract.rs:250-288 confirms the pattern, and pl-reused-refresh-ends-only-its-sign-in is in already_built. Test 1 now names a2.refresh and checks it, the A2 access token, the socket, the /ws connection and push right after the revoke. It never presents a1.refresh in that test. SocketClient (single_device_signout_contract.rs:144-237) is added to the helpers to copy.\n3. Accepted (q42 commands, low). They are added to the list above as item 7 and to choice 2. No gate change is planned.\n4. Accepted (/ws, low). Test 1 now opens a /ws call-state connection for sign-in A and one for sign-in B with listen and call_state_socket (single_device_signout_contract.rs:509-556). It asserts that A's connection gets authentication_error and close 4401, and that B's stays open.\nI rejected none.\n\nDepartures from the owner's words, stated as mine: reading \"offline\" as \"used outside the app\"; task 2 as a whole; the \"ended\" field; checking the step-up before the owner check, so a non-owner admin without a step-up gets 401 instead of 403 (this matches revoke_all, admin.rs:2104-2113); using the normal 10-minute step-up rather than the 120-second fresh one, because the task said \"exactly as its two sibling routes do\"; leaving the \"signin:<id>\" old-path quirk alone. The recommendation on the console door and the machine commands is put to the owner as choice 2.\n\nNot checked: whether the Anchor proxy forwards X-Stepup-Token (the sibling routes already depend on it); whether login rate limits affect test 3; the content of any S1 plan, since none is in the build order yet; the full text of every planned task that edits admin.rs (I only searched the build order for \"revoke_token\" and \"revoke/token\").",
+  "tasks": [
+   {
+    "id": "s2-revoke-token-needs-password-again",
+    "title": "Signing out a single token by its id (POST /api/admin/revoke/token) needs the owner's password again through a step-up token, exactly as 'sign out this account' and 'sign out everyone' do, and stays owner-only.",
+    "kind": "refusal",
+    "today": "core/crates/wabi-server/src/api/admin.rs:2126 checks only admin_auth. The owner-only check follows (admin.rs:2131-2137), then the write (admin.rs:2138-2147). The sibling routes call admin_auth_stepup (admin.rs:2076 and :2105). It needs an X-Stepup-Token from POST /api/auth/stepup (admin.rs:1191-1214; auth_extractor.rs:394-428). No app screen and no terminal-client command calls revoke/token (searched frontend/src, core/crates/wabi-tui, src-tauri/src and scripts). Three tests call it without a step-up: admin_rank_contract.rs:171-208, push_revocation_contract.rs:283-301 and authz_default_deny_contract.rs:72. docs/SECURITY-MODEL.md:309-310 and :509 list the route as owner-only with no step-up. The step-up list at :345-361 says 'five' actions and does not name it.",
+    "change": "1) admin.rs revoke_token: replace admin_auth(&headers, &state) with admin_auth_stepup(&headers, &state), in the same order as revoke_all (admin.rs:2100-2113). The step-up is checked first. Then comes the unchanged is_owner check with its unchanged 403 message. Nothing else changes. Without a step-up, the answer is 401 with the existing message 'Step-up authentication required: ...', and nothing is written.\n2) Fix the comment above the function: a step-up is needed because a jti names no account and the tool acts on any session.\n3) tests/admin_rank_contract.rs only_the_owner_revokes_a_session_by_jti: the owner's request sends token(&state, owner, \"owner-stepup\", true) as the step-up. In the non-owner loop, admin_a sends its own valid step-up (token(&state, admin_a, \"admin-a-stepup\", true)) and is still refused with 403, with nothing written. This proves the owner-only rule even when a password proof is present, which is stronger than today. Every assertion keeps its meaning.\n4) tests/push_revocation_contract.rs owner_revoking_the_token_that_registered_a_device_removes_that_device: send the owner's step-up (its token helper already takes stepup: true). The assertions do not change.\n5) tests/authz_default_deny_contract.rs:72: change only the label, from \"admin_auth after Json\" to \"admin_auth_stepup after Json\". Both statuses stay 422 and 401.\n6) docs/SECURITY-MODEL.md: at :309-310 write '(owner + step-up: a jti names no account, so no rank comparison is possible)'. Add the route to the step-up list at about :358-363 and change 'five' at :345 to 'six'. At :509 write 'owner + **step-up**'. Change no other sentence.",
+    "files": [
+     "core/crates/wabi-server/src/api/admin.rs",
+     "core/crates/wabi-server/tests/admin_rank_contract.rs",
+     "core/crates/wabi-server/tests/push_revocation_contract.rs",
+     "core/crates/wabi-server/tests/authz_default_deny_contract.rs",
+     "docs/SECURITY-MODEL.md"
+    ],
+    "failing_test": "Write this first, in core/crates/wabi-server/tests/admin_rank_contract.rs: a test named the_owner_types_the_password_again_to_revoke_a_session_by_jti. It uses the file's seed, token, request, applied and me helpers and checks four things.\n(a) The owner's bearer with no X-Stepup-Token gets 401. applied(&state) is unchanged, and the member's token still answers 200 on me().\n(b) The owner's bearer with a step-up token whose subject is the member gets 401. Nothing is written, and the member's token still works.\n(c) The owner's bearer with the owner's own ordinary (not step-up) access token in the step-up header gets 401.\n(d) The owner's bearer with the owner's own step-up gets 200, and the member's token then gets 401.\nIt fails today because (a) gets 200 and revokes the member's token.\nWhat it cannot prove: that a real person typed the password, because the test makes step-up tokens directly. The existing step-up tests already cover that handle_stepup checks the password, so this test does not retest it.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "small",
+    "default_when_unset": "n/a (fixed rule the owner set: the tool is password-gated)",
+    "who_may_change": "n/a (fixed rule)",
+    "risks": [
+     "Anyone who scripted this route without a step-up now gets 401. No caller exists in the repository, so only a hand-written owner script breaks. Such a script must call POST /api/auth/stepup first.",
+     "Because the step-up is checked before the owner check, a non-owner admin without a step-up now gets 401 instead of 403. Both answers refuse and write nothing. The existing test is updated to send a step-up, so it still proves the 403.",
+     "Do not loosen the is_owner check, and do not merge it into admin_auth_stepup_user. It must stay a separate refusal."
+    ],
+    "owner_hands": "Nothing is needed to prove the rule. If the owner ever uses the tool by hand, they first call POST /api/auth/stepup with their password and send the token it returns as X-Stepup-Token.",
+    "depends_on": [],
+    "conflicts_with": [
+     "s2-revoke-token-ends-its-sign-in (same function and the same SECURITY-MODEL.md lines; build this task first)",
+     "f8-docs-single-signout (edits SECURITY-MODEL.md section 4 around :286-311 and the table at :504-510; build the s2 tasks first, and its builder works from the text as it is then)"
+    ],
+    "group": "accounts",
+    "question": "tenth reply, S2 (owner's condition)"
+   },
+   {
+    "id": "s2-revoke-token-ends-its-sign-in",
+    "title": "When the owner signs out a token by its id and that id carries a sign-in id, the whole sign-in ends through the same end-of-sign-in code that logout uses: its refresh token, every token and live connection it opened, and its push devices. A token made before sign-in ids existed is still signed out on its own, exactly as today, and the answer says which of the two happened. This is the agent's choice, because the owner was unsure, and the owner may correct it.",
+    "kind": "behaviour",
+    "today": "core/crates/wabi-server/src/api/admin.rs:2138-2147 calls state.revoke_token_with_exp(jti, exp or i64::MAX) (state.rs:1146-1152) and push_store.remove_for_session_jti(jti) (push_store.rs:262-273). It answers {success, jti}. The device's refresh token shares the sign-in id (api/auth.rs:701, :730) and is still accepted, so the device gets a new pair at once. Sockets and /ws connections opened with other tokens of the same sign-in stay open. Push devices registered with those tokens keep getting push. Since 45f1d69, token ids are '<sign-in uuid>.<token uuid>' (auth.rs:963, :977). RevocationStore::sign_in_of (state.rs:295-310) returns None for bare UUIDs, 'lore-token:' ids, bot fingerprints and 'signin:' entries. Logout already ends a sign-in with end_sign_in (state.rs:1153-1173) and remove_for_sign_in (push_store.rs:279-292), at auth.rs:613-627. Nothing in wabi-server/src removes a participant from a LiveKit room today (grep for remove_participant, RemoveParticipant and RoomService found nothing).",
+    "change": "1) In admin.rs revoke_token, after the unchanged step-up and owner checks:\n- If let Some(sign_in) = crate::state::RevocationStore::sign_in_of(&input.jti): call state.end_sign_in(sign_in.to_owned()). sign_in_of is pub(crate), and admin.rs is in the same crate. On error, return the existing 500 'Failed to durably revoke sessions'. Then call state.push_store.remove_for_sign_in(sign_in), and on error log a warning as today. Answer {\"success\": true, \"jti\": ..., \"ended\": \"sign-in\"}. The caller's 'exp' is ignored on this path, because end_sign_in sets its own expiry (30 days plus 15 minutes). Call only end_sign_in and remove_for_sign_in. Do not copy logout-specific code, so that whatever S1 adds to end_sign_in also applies here.\n- Otherwise: today's code, unchanged (revoke_token_with_exp plus remove_for_session_jti), with \"ended\": \"token\" added to the answer.\n2) The doc comment on revoke_token: name both paths. Say that the sign-in path reuses the shared end-of-sign-in code that logout uses. Say that it never writes an account cut-off, so the person, the owner included, can sign in again with their password.\n3) docs/SECURITY-MODEL.md:296-297. Replace 'removes only a device registered with that exact jti and does not end the sign-in' with this: for a token id that carries a sign-in id, the route ends that whole sign-in through the same end-of-sign-in code as logout. That covers its refresh token, its Socket.IO connections (closed before the answer), its /ws call-state connections (closed at their next once-a-second check) and its push devices. For an older token id, it revokes only that token and the devices registered with it, as before. Add the same to the list item at :309-310. Keep saying that it does not end Lore connect tokens or bot keys, and does not stop the person from signing in again. The LiveKit sentence must match the code at build time. If end_sign_in does not remove LiveKit participants then, write 'does not end a media connection on the experimental LiveKit relay', as the logout line at :303-305 does. If an S1 task built earlier makes end_sign_in remove them, say so in the same words S1 uses for logout, marked 'experimental, not tried against a real LiveKit server'. Whichever is written, keep the logout line and this line in agreement.",
+    "files": [
+     "core/crates/wabi-server/src/api/admin.rs",
+     "core/crates/wabi-server/tests/owner_revokes_a_sign_in_contract.rs",
+     "docs/SECURITY-MODEL.md"
+    ],
+    "failing_test": "New file: core/crates/wabi-server/tests/owner_revokes_a_sign_in_contract.rs. Copy these fixture helpers from single_device_signout_contract.rs: server, app (with create_socket_layer), call, login, refresh, me, claims_of, sign, seq, socket_open, the SocketClient struct and its methods (:144-237), and listen, RunningServer, ws_next and call_state_socket (:489-555). Make the first account the owner with wdb.claim_owner plus *state.owner_user_id.write(), as admin_rank_contract.rs:55-61 does. All tokens come from real POST /auth/login calls, so they carry sign-in ids. The owner's step-up comes from a real POST /auth/stepup with the owner's password.\nTests:\n(1) revoking_one_token_ends_its_whole_sign_in_only. A member logs in twice, giving sign-ins A (pair a1) and B (pair b). Refresh a1.refresh once to get pair a2. Open a SocketClient with a2.access and one with b.access. Start listen() and open a /ws call-state connection with a2.access and one with b.access. Register push records for a1's, a2's and b's access jtis through the push store, as push_revocation_contract.rs does. The owner revokes a1's access jti with the step-up. Expect 200 and ended == \"sign-in\". Then check, in this order: refresh(a2.refresh) gets 401; me(a2.access) gets 401; the a2 socket is closed (socket_open is false and it gets 'auth-revoked'); the a2 /ws connection gets an 'authentication_error' message and then close code 4401 within 2 seconds; only b's push device remains; me(b.access) gets 200; the b socket and the b /ws connection stay open; refresh(b.refresh) gets 200. Never present a1.refresh in this test. a1.refresh has already been used, so the reused-refresh rule (pl-reused-refresh-ends-only-its-sign-in, already built) would end sign-in A by itself and hide whether the route did. Today the test fails: a2.refresh gets 200, a2.access gets 200, its socket and /ws stay open, 'ended' is missing, and a2's push device remains.\n(2) a_token_from_before_sign_in_ids_is_revoked_alone_as_before. Sign two access tokens for the member with bare UUID jtis, P and Q, using sign(). Register a push device for each. Revoke P. Expect 200 and ended == \"token\". P gets 401 and Q gets 200. P's push device is removed and Q's is kept. This passes today except for the new field, and it guards the old path.\n(3) the_owner_cannot_lock_themself_out. The owner logs in twice (O1, O2) and revokes O1's own access jti with a step-up made from O1. Expect 200. Then O1 gets 401 and O2 still gets 200. POST /auth/login with the owner's password gets 200, and its token answers 200 on me().\n(4) a_non_owner_admin_with_a_step_up_is_refused_and_writes_nothing. Expect 403, with seq(&state) unchanged. The target sign-in's latest refresh token still works.\nWhat these tests cannot prove: push on a real phone; what happens to a call on the experimental LiveKit relay (that is S1); behaviour on a real deployment behind a proxy.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "small",
+    "default_when_unset": "n/a (fixed rule; the owner may reverse this choice)",
+    "who_may_change": "n/a (fixed rule; owner-only tool)",
+    "risks": [
+     "Whoever holds the owner's password and token can now cut off a whole sign-in, not just one token. That is less than they can already do with revoke/user and revoke/all, which need the same password step-up.",
+     "If the owner pastes the id of their own current token, their own device signs out. They can sign in again with the password (test 3 proves this). Their other sign-ins and their recovery codes are untouched.",
+     "A crafted id that only looks like '<x>.<y>' ends any sign-in with that id. Only the owner can send it, and sign-in ids are random UUIDs.",
+     "Passing 'signin:<id>' directly already works today through the old path, with an entry that never expires (exp i64::MAX). This task leaves that unchanged, and nobody asked for a change.",
+     "LiveKit: the owner chose S1b, so a sign-out must also take the person out of a LiveKit call. This route reaches LiveKit only if S1 puts the removal into end_sign_in, or into a helper that both logout and this route call. If S1 hooks only the logout handler, this admin sign-out would be the one sign-out that leaves the person in the call. The S1 plan must be told this. The docs sentence must match whatever is built.",
+     "It does not end Lore connect tokens or bot keys. The docs must keep saying so.",
+     "It edits the same function and doc lines as s2-revoke-token-needs-password-again, so build that task first."
+    ],
+    "owner_hands": "Optional, on a real phone: sign in and register for push. The owner then revokes that device's token id with the step-up. Check that the phone is asked to sign in again and that push stops. Nobody has tried this on a real phone.",
+    "depends_on": [
+     "s2-revoke-token-needs-password-again"
+    ],
+    "conflicts_with": [
+     "s2-revoke-token-needs-password-again (build that first)",
+     "the S1 LiveKit-removal tasks (not yet in round8-build-order.json; ids not known). Build this task first, and have S1 put the removal into end_sign_in so both logout and this route get it. If S1 is built first, this task's builder writes the LiveKit sentence to match it.",
+     "f8-docs-single-signout (SECURITY-MODEL.md section 4; build the s2 tasks first)"
+    ],
+    "group": "accounts",
+    "question": "tenth reply, S2 (agent's choice, open to correction)"
+   }
+  ],
+  "existing_tasks": [
+   {
+    "id": "f8-docs-single-signout",
+    "action": "keep",
+    "why": "It edits the same part of docs/SECURITY-MODEL.md (section 4, about :286-311, and the table at :504-510) in round 8f. Its 'today' cites line numbers from before round 8c2 rewrote that text (:274, :456). Build the two s2 tasks first. Its builder must work from the text as it is then."
+   },
+   {
+    "id": "q44-operator-door-on-its-own-loopback-port",
+    "action": "keep",
+    "why": "It moves the console sign-out tools (/api/operator/revoke-all and /reset-owner) to 127.0.0.1 and keeps the WABI_OPERATOR_SECRET gate. It has no single-token tool. Whether to add the owner's password to that door is choice 2, and I recommend against it, so this task needs no change."
+   },
+   {
+    "id": "q44-main-listener-refuses-operator-routes",
+    "action": "keep",
+    "why": "It only narrows where the console tools can be reached. It does not touch revoke/token."
+   },
+   {
+    "id": "q44-operator-tests-use-the-door-router",
+    "action": "keep",
+    "why": "This is test plumbing for the console door. It does not touch revoke/token."
+   },
+   {
+    "id": "q42-rotate-signing-key-command",
+    "action": "keep",
+    "why": "A command run on the machine that signs everyone out. Its gate is a stopped server plus access to the data folder, with no password. It is now in the list of ways to reach a sign-out and in choice 2. I recommend no change."
+   },
+   {
+    "id": "q42-q43-cli-restore-signing-key",
+    "action": "keep",
+    "why": "A plain restore of a stopped backup writes a new signing key, which signs everyone out. Same gate as above. It is in the list and in choice 2, with no change recommended."
+   },
+   {
+    "id": "q42-desktop-restore-writes-new-signing-key",
+    "action": "keep",
+    "why": "A desktop restore writes a new signing key. It runs on the hosting machine's own app. It is in the list and in choice 2, with no change recommended."
+   },
+   {
+    "id": "f8-web-signout-tells-server",
+    "action": "keep",
+    "why": "The web app's own sign-out calls /api/auth/logout, not revoke/token. Nothing here changes it."
+   }
+  ],
+  "choices": [
+   {
+    "question": "You were unsure, so I chose. When you sign out one token by its id, should that end the whole sign-in on that device, including its refresh token, its live connections and its notifications? Or should it stay as today, where only that one token stops and the device signs straight back in?",
+    "recommended": "End the whole sign-in. A token made before sign-in ids existed is still signed out on its own, as today. You can never lock yourself out this way: signing in with your password still works.",
+    "alternatives": [
+     "Leave it as today: only that one token stops, and the device signs itself back in a moment later."
+    ],
+    "why": "A sign-out tool that the device undoes by itself a moment later does not do what its name says. The code needed to end a sign-in already exists, and logout already uses it and tests it."
+   },
+   {
+    "question": "Some sign-out tools work only on the machine itself. One is the console door: the 'operator' tools that sign everyone out or reset the owner. It needs a secret that only whoever runs the machine has, and it answers only requests from the machine itself. The others are planned commands that sign everyone out by writing a new signing key: 'rotate-signing-key', and the restore commands in the terminal and the desktop app. They need the server to be stopped and access to the server's files. Should any of these also ask for the owner's password?",
+    "recommended": "No. Keep the console door gated by the machine secret and 'only from this machine'. Keep the signing-key commands gated by 'server stopped' plus access to the files. Neither asks for the owner's password.",
+    "alternatives": [
+     "Yes, require the owner's password on the console door too.",
+     "Yes, require the owner's password on the console door and on the signing-key commands."
+    ],
+    "why": "These tools exist for when the owner cannot sign in, for example after a lost password or a hijacked owner account, or when the server is down. A password check would close that way back in. The signing-key commands could not check a password anyway without the server running. Anyone with access to the server's files can already replace the signing key by hand. Once task 1 is built, every sign-out tool reached over the network by direct request asks for the password."
+   }
+  ],
+  "not_planned": [
+   "No new screen in the web app, desktop app or terminal client for this tool. None calls it today, and the owner asked only that whoever uses it passes a password screen. Any future screen must step up first, as the reset-password dialog does.",
+   "No password on POST /api/auth/logout. It signs out only the caller's own sign-in, so it is not a tool against other people.",
+   "No change to the console door (/api/operator/*), the planned q44 tasks, or the planned q42 signing-key commands. That question goes to the owner as choice 2.",
+   "No password on bans or on closing guest access. Those are moderation actions with their own rank rules (server_center.rs:1511, guest_departure.rs:106), not this tool.",
+   "Recovery codes (/api/auth/recover) are not touched. The code is the gate, and the route exists for a lost password.",
+   "No route that lists token ids to the owner. None exists today, and none was asked for.",
+   "No change to the old path's answer when someone passes 'signin:<id>' directly. Today that writes a sign-in entry that never expires (exp i64::MAX). It does no harm and nobody asked about it.",
+   "No LiveKit removal is built here. That is the S1 plan. Task 2 only makes sure this route goes through the shared end_sign_in, where S1 is asked to hook in, and that the docs match whatever is built.",
+   "No requirement that the step-up be fresh (made within 120 seconds), unlike the bot-key routes. The task asked for 'exactly as its two sibling routes do', and those accept the normal 10-minute step-up.",
+   "No edit to the dated audit docs/audits/2026-11-authorization-matrix.md or to docs/audits/authz-routes.json. The route's handler and gate column do not change.",
+   "No entry in docs/plans/2026-12-08-authorization-adjudication.md. Recording what was built is left to the round's record-keeping step.",
+   "No stored-record change. Sign-in ids live inside the signed token, and 'signin:<id>' is an ordinary entry in the existing revoked-token list."
+  ],
+  "plain_summary": "Today the owner can sign out one token by its id without typing their password again, and the device then signs straight back in. Task 1 makes that tool ask for the owner's password again, exactly as \"sign out this account\" and \"sign out everyone\" already do, and it stays owner-only. Task 2 is my choice, because you were unsure, and you can reverse it: the tool ends that device's whole sign-in, using the same code that normal sign-out uses, so the device cannot sign itself back in and stops getting notifications. A token made before sign-in ids existed is still signed out on its own, as today, and you can always sign in again with your password. Neither task changes stored data, adds a screen, or adds a password to the tools that work only on the machine itself; that last part is your choice."
+ },
+ "wf_26ea863f-99a/attack:s1-livekit-removal": {
+  "verdict": "needs-changes",
+  "problems": [
+   {
+    "task_id": "s1-cutoffs-queue-livekit-removal",
+    "severity": "high",
+    "problem": "Removal jobs will block people from joining calls, and any member can cause this on purpose. The plan queues one job for every LiveKit room of the server that is Assigned or Active, on every cut-off, including an ordinary sign-out. Rooms are only closed through close_room (media/mod.rs:250), so every voice channel ever used stays in the list (list_rooms, media/mod.rs:278-286). The node takes jobs oldest first (jobs/mod.rs:201-205). It handles one job and then waits poll_seconds, 5 seconds by default (wabi-media-node.py run(), DEFAULT_POLL_SECONDS at :36). Each LiveKit call it makes can take up to 20 seconds (DEFAULT_TIMEOUT_SECONDS). A join token request gives up after 15 seconds (MEDIA_TOKEN_WAIT, media.rs:31). So with 3 or more such rooms, a single sign-out makes everyone's call joins fail for a while. Any member can repeat it by signing in and out. Closing guest access calls revoke_user once per guest (guest_departure.rs:137), which multiplies the jobs again. The planned 30-second watch runs on the same thread and adds more blocking calls.",
+    "evidence": "media/mod.rs:250-286; jobs/mod.rs:201-205; wabi-media-node.py:36-37 and run()/handle_job; media.rs:31, 663-753; guest_departure.rs:137",
+    "fix": "Queue one removal job per node, not per room, and let the node find the rooms itself (from memory, not checked: LiveKit can list rooms), or limit the job to rooms the account holds an admission or a recent token in. Merge jobs for the same scope. On the node, run removals and the watch without the poll wait, or on their own thread, and never let them delay mint_token jobs (for example, claim mint jobs first). Add a contract test: with N rooms and a pending removal job, a mint_token job is still claimed first."
+   },
+   {
+    "task_id": "s1-cutoffs-queue-livekit-removal / s1-node-removes-livekit-participants",
+    "severity": "high",
+    "problem": "A removal job that runs late will remove the wrong people. A pending job never expires; the plan admits it did not check this, and jobs/mod.rs has no pruning or expiry. Retries can also run a job late. The Account prefix 'user:<id>:' and the Everyone prefix 'user:' match the person's NEW sign-ins too. Example: a staff password reset or a ban that is later lifted, while the node is offline. When the node comes back, the job removes the person from a call they legitimately rejoined. After 'sign out everyone', a late job ends every call on the server. This takes away calls people should keep.",
+    "evidence": "jobs/mod.rs:163-182 (no expiry); jobs/mod.rs function list shows no pruning; plan step 'identityPrefixes' for Account and Everyone",
+    "fix": "Give every removal job a cut-off time. The node removes only participants who joined at or before it (from memory, not checked: ListParticipants reports a join time), or the node refuses jobs older than a bound. Add a node test: a participant whose join time is after the cut-off is not removed. Add an Authority test: a job past its bound is dropped or refused."
+   },
+   {
+    "task_id": "s1-cutoffs-queue-livekit-removal",
+    "severity": "medium",
+    "problem": "scope_for(&Operation) cannot build the one-sign-in scope. Operation::Token carries only jti = 'signin:<id>' and no user id (state.rs:1159-1170, auth_credentials.rs:331-340). The planned prefix is 'user:<id>:signin:<tag>:', and the node's prefix pattern requires the user id. As written, test (b) cannot pass from a pure function of the Operation.",
+    "evidence": "state.rs:1159-1170; auth_credentials.rs:325-345",
+    "fix": "Pass the user id from the call sites, which have it: logout at api/auth.rs:622 has the caller, and the refresh path has user_id. Or let the node match the segment ':signin:<tag>:' on its own, since the tag is unique."
+   },
+   {
+    "task_id": "s1-cutoffs-queue-livekit-removal",
+    "severity": "medium",
+    "problem": "The queue work slows the cut-off and can stall every sign-in check. update_revocations awaits its spawned task (state.rs:1116-1143), so N job submits delay the ban or sign-out answer. Each submit rewrites the whole job file, which is never pruned (jobs/mod.rs:163-182). If queue() runs before drop(guard), the revocation write lock stays held through all those writes, and every token check waits. The plan says 'after publishing' but does not say 'after drop(guard)'. The planned 1-second test only covers zero rooms. Every sign-out also grows the job file and the job list that list_jobs clones every 75 ms while a token is being minted (media.rs:663-753).",
+    "evidence": "state.rs:1116-1143; jobs/mod.rs:163-182, 269; media.rs:32, 663-753",
+    "fix": "Run queue() after drop(guard), as a detached task the cut-off does not await, with one job per node (see the first problem). Make test (h) use several assigned LiveKit rooms. Record the growth of the job file as a risk, or prune finished removal jobs."
+   },
+   {
+    "task_id": "s1-cutoffs-queue-livekit-removal",
+    "severity": "low",
+    "problem": "Step 3 queues a second job after a server-centre ban. That ban already calls revoke_user (server_center.rs:1510-1511), which reaches update_revocations, where the hook sits. The extra job doubles the flood described in the first problem. It is needed only in the socket ban's failure branch (wiring_handlers.rs:555-562) and the socket ban's success path (wiring_handlers.rs:566), which do not go through update_revocations.",
+    "evidence": "server_center.rs:1510-1511; wiring_handlers.rs:550-568",
+    "fix": "Drop the extra queue call in server_center.rs. Keep the two in wiring_handlers.rs."
+   },
+   {
+    "task_id": "s1-node-room-admin-stays-in-own-community",
+    "severity": "medium",
+    "problem": "The steps leave out work the builder must do. (1) AuthoritySession is built without a PairingStore (AuthoritySession.__init__ takes authority_config, pairing, profile, stop), so 'save through PairingStore.put' needs the store passed in, and every existing construction in the tests changes. (2) The existing fixture permission_payload has no tenantNamespace (test_wabi_media_node.py:268-273), so existing tests fail once the check exists. The plan must say the fixture gains the field and that no assertion is weakened.",
+    "evidence": "wabi-media-node.py AuthoritySession.__init__; test_wabi_media_node.py:255-273",
+    "fix": "Name both steps in 'change', and list the fixture update in failing_test."
+   },
+   {
+    "task_id": "s1-node-removes-livekit-participants / s1-docs-livekit-removal",
+    "severity": "medium",
+    "problem": "An existing install fails silently. The Media Node is a separate program the operator updates by hand. An operator who updates the Wabi server but not the node gets 'unsupported media operation: remove_participants' for every job (wabi-media-node.py handle_job). Each job is retried and then set aside (jobs/mod.rs:248-261). Nothing tells the server's admins, so bans quietly stop removing people from LiveKit calls.",
+    "evidence": "wabi-media-node.py handle_job else-branch; jobs/mod.rs:248-261",
+    "fix": "Have the Authority log a clear warning when a remove_participants job is set aside, naming 'update the Media Node'. The docs task must say both programs need updating. Add a test that a set-aside removal job produces the warning."
+   },
+   {
+    "task_id": "s1-livekit-identity-names-sign-in / s1-recent-livekit-tokens-removed-too",
+    "severity": "low",
+    "problem": "CI never runs the feature-gated assertions. No workflow under .github/workflows mentions livekit or experimental-livekit-broker. The assertions added to the mint test near helper_resource_security_contract.rs:746 (#[cfg(feature = \"experimental-livekit-broker\")]) will never run in CI. The plan says only 'not checked'.",
+    "evidence": "grep -rn livekit .github returned nothing; helper_resource_security_contract.rs:482, 746",
+    "fix": "State it plainly. Keep the main proof in tests without the feature gate, as the queue tests are. Optionally add a CI step that runs with the feature."
+   },
+   {
+    "task_id": "s1-docs-livekit-removal",
+    "severity": "low",
+    "problem": "PROJECT_STATUS.md:132 is the dated record of build round 8c2. It truthfully says none of that round ends a LiveKit call. 'Correct :132' would rewrite history.",
+    "evidence": "docs/PROJECT_STATUS.md:132",
+    "fix": "Leave :132 as it is. Add a new entry for this round, and correct only :171."
+   },
+   {
+    "task_id": "s1-app-livekit-call-not-rejoined-every-minute",
+    "severity": "low",
+    "problem": "The title's wording is inaccurate. By reading, the delay comes out at about 0, not about a minute. callingLivekitTokenRefresh.ts computes max(0, exp - now - 60000) with LIVEKIT_TOKEN_REFRESH_BUFFER_MS = 60000 (callingTypes.ts:190). The handler (calling_impl_core.ts:572-578) disconnects and reconnects, and the reconnect schedules again (callingLivekit.ts:594-596). So the loop runs as fast as tokens can be signed, not once a minute.",
+    "evidence": "callingLivekitTokenRefresh.ts scheduleLivekitTokenRefresh; callingTypes.ts:190; calling_impl_core.ts:572-578; callingLivekit.ts:594-596",
+    "fix": "Reword the title and today to 'repeatedly, about as fast as a new token can be signed'. The fix itself is right."
+   }
+  ],
+  "owner_words_departures": [
+   "The owner said 'if we know a bug we should fix the bug'. The plan decides on its own that three more fixes count as such bugs and belong in this round: a shared Media Node acting on other communities' rooms, the LiveKit identity format, and the app's reconnect loop. The owner did not name any of them.",
+   "The plan decides that owner transfer (the old owner's own calls), owner recovery, 'sign out other devices' (revoke_user_other_sessions) and a person's own password change also remove people from LiveKit calls. The owner named ban, sign-out, password reset, sign out this account, sign out everyone, a reused token and guest closing.",
+   "The plan picks numbers the owner never gave: a one-hour watch, a 75-second recent-token list, 30-second watch polling, 2 retries, and caps of 1024, 256 and 8.",
+   "The plan decides that the first job after the update binds a shared Media Node to a community (trust on first use), and that the node operator must clear the binding by hand.",
+   "The plan decides that LiveKit join tokens keep their 60-second life, and that the app stops asking for new Wabi tokens during a call.",
+   "The plan decides that a server ban or sign-out also removes the person from private DM and group call rooms on LiveKit. This matches what the built-in relay already does when the socket closes, but the owner did not say it for LiveKit.",
+   "The plan decides that the single-token tool (S2, still undecided by the owner) removes nobody from LiveKit. That is consistent with leaving S2 open, but it is still a choice."
+  ],
+  "notes": "I read the code at HEAD 6078352. The only file with local edits is core/crates/wabi-server/src/instance_archive/mod.rs, which is not part of this plan. Every task id named in existing_tasks, depends_on and conflicts_with exists in round8-build-order.json. f8-web-signout-tells-server is listed as held, and f8-logout-ends-the-sign-in is already built.\n\nThese claims in the plan match the code:\n- The server asks for a 60-second token (media.rs:649); the node never goes below 60 seconds and back-dates by 5 (wabi-media-node.py:284-292).\n- The node checks only the node id (_validate_target) and accepts any externalRoomName.\n- No code asks LiveKit to remove anyone; the node knows only activate_room, mint_token and update_participant_permissions.\n- The identity is user:<id>:device:<DefaultHasher of the socket id> (media_permissions.rs:14-18).\n- Grant updates reach only devices whose socket is live right now (media_permissions.rs:83-104).\n- The web app's parser reads only the account id (callingLivekit.ts:120-128).\n- Owner recovery sets the global epoch directly (recovery_codes.rs:280-298).\n- Password change exempts the caller's jti (auth_credentials.rs:499-509).\n- /api/jobs is for admins only and does not show payloads (api/jobs.rs:126-147).\n\nNot checked:\n- LiveKit's own API (no network).\n- Whether guest tokens carry sign-in ids.\n- Whether the Rust helper ever advertises provider livekit.\n- Whether existing rooms can carry an external name other than tenant_room_name.\n\nNo WabiDB stored record is changed, and no permission check is loosened."
+ },
+ "wf_26ea863f-99a/revise:s1-livekit-removal": {
+  "reading": "HOW I READ THE OWNER. \"Livekit needs to be prepared despite not being tested\" means: build the removal now, even though no real LiveKit server can be tried here, and say plainly what was never tried. \"if we know a bug we should fix the bug\" means: a LiveKit bug found while reading for this work gets fixed in this round when it is small, not just written down. The owner's earlier words still bind: on bans, \"If you're banned you are walled out\"; closing guest access signs guests out; the rank rule. This plan adds no new staff power. It only follows cut-offs that already passed their own rank checks.\n\nWHAT THE CODE DOES TODAY (branch claude/bold-pasteur-gfch5s; HEAD is now e14a7d5, one commit after 6078352, about stand-in lore and tailcat programs. Files with local edits: instance_archive/mod.rs and three scripts/ files. None is a file this plan reads or touches).\n\n1. Who holds the LiveKit key. The Wabi server never holds it. It asks a separate Media Node program (scripts/wabi-media-node.py) to sign join tokens through its job queue (core/crates/wabi-server/src/api/media.rs:236-268 submit_media_operation; the node reads LIVEKIT_API_KEY/SECRET near wabi-media-node.py:216-219, as the earlier plan said; I did not re-read those lines). One Media Node can serve several Wabi servers. The Rust helper in helper_client.rs never signs tokens (earlier plan, not re-checked this round). Grant updates go only to nodes whose catalog record says provider \"livekit\" (media_permissions.rs:47-55, checked).\n\n2. Join tokens. The server asks for 60 seconds (media.rs:649, from the earlier plan, confirmed by the second reader). The node back-dates by 5 seconds and never signs less than 60 or more than 3600 seconds (wabi-media-node.py:284-292, same source). The server waits at most 15 seconds for a token job (media.rs:31 MEDIA_TOKEN_WAIT, checked) and checks the queue every 75 ms (media.rs:32, checked). The identity is \"user:<id>:device:<hash of socket id>\" (media_permissions.rs:14-18, from the earlier plan).\n\n3. What each cut-off does today. Every account sign-out made through update_revocations (state.rs:1112-1144, checked) commits, publishes, calls drop(guard), and closes the person's sockets, and the caller waits for that whole task (state.rs:1116 spawn ... .await). Reused refresh tokens (auth_credentials.rs:325-379, checked), owner transfer (:272), password change and reset (:537), and the socket ban (wiring_handlers.rs:550-568, checked) publish on their own. The server-centre ban calls revoke_user (server_center.rs:1511, checked), so it already goes through update_revocations. Closing guest access calls revoke_user once per guest (guest_departure.rs:106, 137, checked). On the built-in relay, closing the sockets ends the call. On LiveKit nothing happens: the node knows only activate_room, mint_token and update_participant_permissions (wabi-media-node.py:576-585, checked). Voice kick and channel ban do not touch LiveKit. Timeout, server mute and deafen change grants and remove no one (earlier plan; the second reader agreed).\n\n4. LiveKit's own documentation: not reachable from this session. From memory, not checked: RoomService RemoveParticipant {room, identity}, ListParticipants {room}, ListRooms {} (active rooms only), signed with a roomAdmin grant (ListRooms needs roomList). A participant record carries joined_at in seconds. Someone not there gives not_found. Removing someone does not cancel their token. A call stays up after the join token expires. LiveKit hands connected clients its own fresh tokens for reconnecting.\n\nTHE SECOND READER'S PROBLEMS, CHECKED.\n- Removal jobs block call joins (high): RIGHT. The node handles one job, then waits poll_seconds (wabi-media-node.py:36 and run() :537-564, with stop.wait at :564, checked). Each LiveKit call may take up to 20 seconds (:37). claim_next takes the oldest matching pending job (jobs/mod.rs:201-205, checked). list_rooms keeps every room that is not Closed (media/mod.rs:278-286, checked). Fixes: one job per LiveKit node per cut-off, not one per room. The node asks LiveKit which rooms are live (ListRooms) and lists participants only there. The node never sleeps after a job it claimed. Removal and watch run on their own worker thread. The Authority hands out a pending mint_token job before any other job for that node (new task s1-media-token-jobs-claimed-first).\n- A late job removes the wrong people (high): RIGHT. A pending job never expires (claim_next has no age check at jobs/mod.rs:201-205; reap_stale_jobs touches only Running jobs, :317-364, checked). Fix: every removal job carries cutoffAt, the second the sign-out was published. An account-wide or everyone sweep removes only participants LiveKit reports as joined at or before cutoffAt. Two kinds of identity are removed whatever their join time: an identity of an ended sign-in (that sign-in can never sign a new token), and the exact identities in the job. If LiveKit gives no join time, a prefix sweep runs only while the job is under 120 seconds old, and the skip is logged.\n- scope_for cannot build the one-sign-in scope (medium): RIGHT. Operation::Token carries only the jti (state.rs:1166-1167; auth_credentials.rs:329-336, checked). Fix: the sign-in tag is a hash of the sign-in id alone, so the job names signInTags. The node matches identities of the form ^user:[0-9]+:signin:<tag>:. No user id is needed. Chance of two sign-ins sharing a tag: 1 in 2^64 (stated as a risk).\n- The queue work slows the cut-off and holds the lock (medium): RIGHT about the wait. update_revocations awaits its task (state.rs:1116, 1139). Fix: queuing runs after drop(guard), in a separate tokio task the cut-off never waits for. It is the same at every other publish site. Finished removal jobs older than one hour are pruned when a new removal job is queued. Test (h) uses three LiveKit rooms.\n- Double job after a server-centre ban (low): RIGHT (server_center.rs:1511 reaches update_revocations). That call is dropped. The two socket-ban calls in wiring_handlers.rs stay: the failure branch at :555-562 and the success path at :566.\n- AuthoritySession has no PairingStore, and the fixture has no tenantNamespace (medium): RIGHT. __init__ takes (authority_config, pairing, profile, stop) (wabi-media-node.py:421-436, checked). It is built at :730 and in the tests at test_wabi_media_node.py:150, 177 and 263 (checked). Both steps are now written into the task. The fixture gains the field; no assertion is weakened.\n- An outdated node fails silently (medium): RIGHT. The else branch raises \"unsupported media operation\" (wabi-media-node.py:584-585). The job is retried, then dead-lettered (jobs/mod.rs:250-255, checked; reap path :354-357). New task s1-authority-warns-when-removal-set-aside. The docs say both programs must be updated.\n- CI never runs the feature-gated assertions (low): RIGHT. grep -rn livekit .github found nothing (checked). The main proof for every server rule now sits in tests without the feature gate. The gated assertions are extra and are labelled \"not run in CI\".\n- PROJECT_STATUS.md:132 is history (low): RIGHT. :132 is the dated build round 8c2 entry (checked). It stays. A new round entry is added and only :171 is corrected.\n- \"Every minute\" is wrong (low): RIGHT. delay = Math.max(0, exp - Date.now() - LIVEKIT_TOKEN_REFRESH_BUFFER_MS) (callingLivekitTokenRefresh.ts:40, checked) with a buffer of 60000 (callingTypes.ts:190, checked). So the loop repeats about as fast as a token can be signed. The task is renamed s1-app-livekit-call-not-rejoined-in-a-loop.\nI rejected none of the problems.\n\nDEPARTURES FROM THE OWNER'S WORDS, AND WHO DECIDES.\n- Three bug fixes the owner did not name: (1) a shared node acting on another community's rooms; (2) the identity format; (3) the app's rejoin loop. My choice, under \"if we know a bug we should fix the bug\". (1) is also a precondition: a remove operation without it would let one community's server throw people out of another community's calls. (2) is needed to tell one sign-in's devices apart, which a single sign-out needs. (3) is a known LiveKit bug in this exact path.\n- More cut-offs than the owner named also remove people from LiveKit: \"sign out other devices\", a person's own password change (their own sign-in is kept), owner transfer (the old owner's sign-ins) and owner recovery. My choice. All of them end sign-ins, and on the built-in relay they already end those calls when the sockets close. The rule stays \"when a sign-in ends, its LiveKit calls end\".\n- Private DM and group call rooms on LiveKit are included. My choice, for the same reason: the built-in relay already ends them when the sockets close. This uses no server rank inside a private chat. It follows the person's own sign-in ending. Whether DM and group calls ever get LiveKit rooms in media_registry: not checked.\n- Numbers the owner never gave, all my choice and all stated in the docs:\n  - the one-hour watch, equal to the longest token the node signs;\n  - the 75-second recent-token list (60 + 5 + 10);\n  - a 30-second watch pass;\n  - 2 retries, as in submit_media_operation (media.rs:265);\n  - the 120-second fallback when there is no join time;\n  - caps of 1024 watched identities per room, 256 identities per job, 8 sign-in tags, 64 rooms per job.\n- Trust on first use for the community binding of a shared node, with the operator clearing it by hand: my choice, stated as a risk.\n- Join tokens keep their 60-second life: my choice. That life is already the floor the node allows. The walk-back-in gap is closed by the recent-token list and the watch, not by a shorter token.\n- The single-token tool (S2) removes nobody: the owner left S2 undecided, so it stays as built.\n\nNOTHING HERE changes a WabiDB record. New state lives in the job-queue JSON file, the Media Node's own pairings.json, and memory.",
+  "tasks": [
+   {
+    "id": "s1-node-room-admin-stays-in-own-community",
+    "title": "A shared Media Node signs join tokens, changes grants and removes people only in rooms that belong to the Wabi server asking, and refuses every other room name.",
+    "kind": "behaviour",
+    "today": "_validate_target (wabi-media-node.py:500-503) checks only that the job names this node. mint_token (:529) and update_participant_permissions (:533) accept any externalRoomName. A Wabi server paired with a shared node can therefore sign tokens for, or change grants in, another community's room. Room names are built as wabi-<normalized tenant>-<roomId> (core/crates/wabi-server/src/media/mod.rs:318-349, from the earlier plan). AuthoritySession.__init__ takes (authority_config, pairing, profile, stop) and has no PairingStore (wabi-media-node.py:421-436). It is built at :730 and in the tests at test_wabi_media_node.py:150, 177 and 263. The test fixture permission_payload has no tenantNamespace (test_wabi_media_node.py:268-273, per the second reader).",
+    "change": "1. In scripts/wabi-media-node.py add normalize_tenant_namespace(value), ported exactly from media/mod.rs:318-337, and expected_room_name(tenant, room_id).\n2. Give AuthoritySession.__init__ a new argument store: PairingStore | None = None. Pass it at :730 (the store made at :702).\n3. Add AuthoritySession._require_own_room(room): require tenantNamespace and roomId to be non-empty strings, and externalRoomName == expected_room_name(tenantNamespace, roomId). Otherwise raise ControllerError('room does not belong to this Authority').\n4. Bind the community on first use. If the pairing has no 'tenantNamespace', save the room's tenantNamespace into the pairing through self.store.put (the node's own JSON file). If one is saved and differs, refuse with ControllerError('this pairing is bound to another community; the node operator clears tenantNamespace in pairings.json if the Wabi server was reset'). With store None (tests only), bind in memory.\n5. Call _require_own_room in mint_token and update_participant_permissions, and in activate_room when externalRoomName is given. The legacy room-id fallback in activate_room stays for the acknowledgement only.\n6. Log refusals with the Authority label only, never the room name.\n7. In scripts/tests/test_wabi_media_node.py add tenantNamespace and roomId to the permission_payload fixture so its externalRoomName matches. Pass store where a test needs the saved binding. No existing assertion is removed or weakened.",
+    "files": [
+     "scripts/wabi-media-node.py",
+     "scripts/tests/test_wabi_media_node.py"
+    ],
+    "failing_test": "scripts/tests/test_wabi_media_node.py, new test_room_admin_refuses_other_community_rooms, using the existing permission_session/permission_server stand-in (test_wabi_media_node.py:255-300).\n(a) mint_token with tenantNamespace 'tenant-a', roomId 'room-1' and externalRoomName 'wabi-tenant-b-room-1' is reported failed with no token.\n(b) update_participant_permissions naming another community's room sends no request to the stand-in.\n(c) After a good job for 'tenant-a', a matching job for 'tenant-b' is refused, and the PairingStore file still says 'tenant-a'.\n(d) normalize_tenant_namespace matches the cases of the Rust test tenant_room_names_strip_unsafe_punctuation (media/mod.rs:432), copied as literals.\nIt fails today because both jobs succeed. The existing tests keep passing with the updated fixture.\nIt cannot prove that a real LiveKit server scopes rooms, or that first-use binding holds against a Wabi server that learned another community's tenant id before its own first job.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "medium",
+    "risks": [
+     "Trust on first use: a Wabi server whose first job named someone else's tenant would bind to it. Tenant ids are random, but a member of two communities can see a room name in a token answer.",
+     "A Wabi server whose tenant id was regenerated (for example a lost media_rooms.json) is refused until the node operator clears the binding; the refusal message says how.",
+     "A wrong Python port of normalize refuses every token; the literal test cases guard this."
+    ],
+    "owner_hands": "On a real shared Media Node with two Wabi servers: calls on both still start, and a hand-made job naming the other server's room is refused in the node log.",
+    "depends_on": [],
+    "conflicts_with": []
+   },
+   {
+    "id": "s1-node-removes-livekit-participants",
+    "title": "The Media Node can take a Wabi server's people out of its live LiveKit rooms, on its own worker so join tokens are never delayed, removes only people who were there before the sign-out (or whose sign-in has ended), and removes them again if they come back within an hour.",
+    "kind": "behaviour",
+    "today": "The node knows only activate_room, mint_token and update_participant_permissions (wabi-media-node.py:576-585). Anything else is refused. run() handles one claimed job and then always waits poll_seconds, 5 seconds by default (:36, :564). Each LiveKit call may take up to DEFAULT_TIMEOUT_SECONDS = 20 (:37).",
+    "change": "1. Add MediaProfile.livekit_room_service(method, body, grant) by moving the signing and request code out of update_livekit_permissions (wabi-media-node.py:340-385). It keeps:\n- the clean-URL check;\n- a 60-second admin token: roomAdmin for one named room, or roomList for ListRooms;\n- no proxy and no credential-carrying redirects;\n- a bounded response;\n- a timeout of 10 seconds per call.\nA twirp not_found (HTTP 404) comes back as None. Any other error raises ControllerError. update_livekit_permissions then uses it.\n2. Add remove_livekit_participants(payload). The payload holds:\n- cutoffAt (unix seconds);\n- rooms: up to 64 of {tenantNamespace, roomId, externalRoomName}, each passed through _require_own_room;\n- signInTags: up to 8 strings of 16 hex;\n- accountPrefixes: up to 8, each ^user:[0-9]+:$;\n- everyone: bool;\n- identities: up to 256 exact identities, each starting 'user:' and at most 256 characters;\n- keepSignInTags: up to 8.\nAnything else is refused before any request.\n3. The removal steps:\n- Call ListRooms once and keep only the job's rooms LiveKit reports as live. If ListRooms fails, fall back to every room in the job.\n- For each live room, call ListParticipants and choose who to remove:\n  - (i) every identity in identities;\n  - (ii) every identity whose ':signin:<tag>:' segment is in signInTags, whatever its join time;\n  - (iii) for accountPrefixes and everyone ('user:'), only participants whose joinedAt <= cutoffAt.\n- If a participant has no joinedAt, rule (iii) applies only while now - cutoffAt <= 120, and the skip is logged as a count.\n- A participant whose sign-in tag is in keepSignInTags is never removed.\n- Call RemoveParticipant for each. Return {removed: n, notPresent: n, roomsChecked: n}, with counts only.\n4. Concurrency:\n- run() hands remove_participants jobs to one worker thread per session through a queue of 32. A full queue reports the job failed, so the Authority retries it.\n- After any claimed job, run() goes straight back to claiming, without stop.wait. It waits only when no job was found.\n- The worker reports the job result itself.\n- mint_token, update_participant_permissions and activate_room stay on the main loop.\n5. Watch on the worker thread, in memory per session: {room: {identity: until}}. It holds every removed identity and every exact identity from a job, until now + 3600 seconds, the longest token this node signs. At most 1024 per room; the oldest go first.\n- At most every 30 seconds, ListParticipants on each watched room and remove any watched identity found.\n- Drop expired entries. Failures are logged and never stop the worker.\n6. Log counts only, never identities.",
+    "files": [
+     "scripts/wabi-media-node.py",
+     "scripts/tests/test_wabi_media_node.py"
+    ],
+    "failing_test": "scripts/tests/test_wabi_media_node.py, new tests. The permission_server stand-in is extended to answer ListRooms and ListParticipants (with joinedAt) from fixed lists, to record RemoveParticipant calls, to answer 404 for some names and 500 for one case, and optionally to sleep.\n- accountPrefixes ['user:42:'] with cutoffAt T removes user:42 participants that joined at T-10. It does not remove one that joined at T+10. It never removes 'user:4:…' or 'user:420:…'.\n- signInTags [tag] removes 'user:42:signin:<tag>:device:x' even with joinedAt T+10.\n- keepSignInTags protects that tag.\n- everyone with cutoffAt T removes only participants that joined at or before T.\n- No joinedAt, with the job 121 seconds old: the prefix sweep removes nothing; signInTags still applies.\n- A room LiveKit does not list as live gets no ListParticipants call.\n- 404 counts as notPresent and the job is reported successful. 500 reports the job failed.\n- The admin token names that one room and lives 60 seconds.\n- Bad shapes are refused before any request: a prefix 'user:' plus junk, an identity without 'user:', 65 rooms, or a room of another community.\n- Concurrency: with the stand-in sleeping 3 seconds on ListParticipants, a mint_token job claimed after a remove_participants job is reported within 1 second, and no stop.wait runs between two claimed jobs.\n- Watch: a removed identity listed again is removed by one pass with the clock patched +31 seconds, and not after +3601 seconds.\nToday the job is refused as unsupported.\nThese tests cannot prove: the real shape of LiveKit's answers (joinedAt units, the ListRooms body, 404 versus another code; all from memory); whether a removed client can rejoin with a token LiveKit itself handed out; whether 30 seconds is fast enough; clock skew between the Authority and the LiveKit server.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "large",
+    "risks": [
+     "A wrong prefix rule could remove other accounts; the trailing-colon rule and the user:4/user:42 tests guard this.",
+     "Clock skew: if the LiveKit server's clock runs behind the Authority's, someone who legitimately rejoined just after an account-wide cut-off may look earlier and be removed; if it runs ahead, someone who joined just before may be missed by the prefix sweep (their exact recent token and ended sign-in tag still catch them).",
+     "The watch is lost when the node restarts, which reopens up to one hour for anyone holding a LiveKit-issued token.",
+     "Watch polling adds LiveKit calls on a busy shared node; bounded by the caps and the one-hour expiry.",
+     "A 64-bit sign-in tag could in theory match another sign-in (1 in 2^64)."
+    ],
+    "owner_hands": "On a real LiveKit set-up: (1) run a removal by hand and see the person dropped; (2) check the joinedAt field and its units in a real ListParticipants answer; (3) capture the token LiveKit gives a client during a call, remove the person, try to rejoin with it, and note how long LiveKit accepts it; (4) start a call join while a removal is running and confirm the join is not slowed.",
+    "depends_on": [
+     "s1-node-room-admin-stays-in-own-community"
+    ],
+    "conflicts_with": []
+   },
+   {
+    "id": "s1-livekit-identity-names-sign-in",
+    "title": "Every LiveKit identity Wabi signs names its account, a short stable tag of the sign-in it came from, and its device, so one sign-in's calls can be found even after its connection to Wabi dropped and came back.",
+    "kind": "behaviour",
+    "today": "livekit_device_identity(user_id, socket_id) = 'user:<id>:device:<16 hex DefaultHasher(socket_id)>' (media_permissions.rs:14-18). It is used when signing (media.rs:536-538, 639) and in grant refreshes (media_permissions.rs:83-104). SioIdentity holds only user_id, username and is_guest (shared.rs:380-384). The sign-in id is part of the token id (state.rs:295-311). Lines are from the earlier plan; the second reader confirmed the identity and grant-refresh lines.",
+    "change": "1. In core/crates/wabi-server/src/api/media_permissions.rs add, as pub:\n- livekit_sign_in_tag(sign_in: Option<&str>) -> String: the first 8 bytes of sha256('wabi-livekit-sign-in:' + sign_in) in hex, using sha2 (already a dependency); 'none' when absent;\n- livekit_account_prefix(user_id) = 'user:<id>:';\n- livekit_sign_in_prefix(user_id, sign_in) = 'user:<id>:signin:<tag>:';\n- livekit_device_identity(user_id, sign_in, socket_id) = sign-in prefix + 'device:' + the existing socket hash.\n2. Add sign_in: Option<String> to SioIdentity (shared.rs:380), filled in validate_token_sync from the decoded jti via RevocationStore::sign_in_of. It is held in memory only. Fix every SioIdentity literal (the builder greps the crate and the tests).\n3. In create_livekit_token, take the matched socket's sign_in (media.rs:570-582) and pass it to livekit_device_identity (media.rs:639).\n4. In refresh_participant_permissions, build each live device identity with its socket's sign_in. Keep the legacy exact 'user:<id>' entry.\n5. Update the doc comment at callingLivekit.ts:120. Its parser (:123-128) already reads only the account id.",
+    "files": [
+     "core/crates/wabi-server/src/api/media_permissions.rs",
+     "core/crates/wabi-server/src/api/media.rs",
+     "core/crates/wabi-server/src/socketio/shared.rs",
+     "core/crates/wabi-server/tests/livekit_removal_contract.rs",
+     "core/crates/wabi-server/tests/helper_resource_security_contract.rs",
+     "frontend/src/lib/callingLivekit.ts"
+    ],
+    "failing_test": "New core/crates/wabi-server/tests/livekit_removal_contract.rs (not feature-gated, so CI runs it), test livekit_identity_names_account_sign_in_and_device. It checks that livekit_device_identity(7, Some(s), 'a'):\n- starts with livekit_sign_in_prefix(7, Some(s)), which starts with 'user:7:';\n- differs for another sign-in and for another socket;\n- never contains the raw sign-in id;\n- has a tag equal to a golden hex written into the test;\nand that 'user:4:' is not a prefix of an identity of user 42.\nThe test fails today because the functions do not exist.\nOne extra assertion goes into the feature-gated mint test near helper_resource_security_contract.rs:746: the mint job's identity starts with the access token's sign-in prefix. That test is gated behind experimental-livekit-broker, and no CI workflow mentions livekit (grep -rn livekit .github found nothing), so CI never runs it. The builder runs it by hand with --features experimental-livekit-broker.\nThese tests cannot prove how a real LiveKit server or the web app shows the longer identity.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "medium",
+    "risks": [
+     "People already in a call when the new build starts keep an old-format identity. Only account-wide or everyone sweeps (with the join-time rule) reach them; a single sign-out does not.",
+     "Other callers can see which tiles come from the same sign-in (the tag is a one-way hash).",
+     "Whether guest tokens carry a sign-in id: not checked. If not, guests get tag 'none' and only account-wide sweeps reach them (guest closing is account-wide)."
+    ],
+    "owner_hands": "In a real LiveKit call from two devices of one account: both tiles show the account name, and mute changes reach both.",
+    "depends_on": [],
+    "conflicts_with": [
+     "q19-breakout-livekit-and-roster-follow-main-room-mute",
+     "f2-livekit-grants-follow-timeout-everywhere",
+     "f2-timeout-reaches-every-community-channel"
+    ]
+   },
+   {
+    "id": "s1-media-token-jobs-claimed-first",
+    "title": "When a Media Node asks for work, the Wabi server hands it a waiting join-token job before any older job for that node, so queued removals never make a call join time out.",
+    "kind": "behaviour",
+    "today": "claim_next picks the first pending job that targets the node and matches its capabilities, oldest first (core/crates/wabi-server/src/jobs/mod.rs:201-205). A token request gives up after 15 seconds (media.rs:31).",
+    "change": "1. In JobQueue::claim_next, look first for a matching pending job whose payload 'operation' is 'mint_token'. If there is none, use the existing oldest-first choice. Node authentication, the targeting rule and the capability check are unchanged and run for both choices.",
+    "files": [
+     "core/crates/wabi-server/src/jobs/mod.rs"
+    ],
+    "failing_test": "A new unit test in the jobs/mod.rs test module (beside claim_matches_registered_capabilities_and_transitions_to_running, :506). It submits three MediaRelay jobs targeted at one node, each with operation 'remove_participants', then one with operation 'mint_token'. The first claim returns the mint_token job, and the next three return the removals in order. A second test: a mint_token job targeted at another node is not returned.\nIt fails today because the oldest removal is returned first.\nIt cannot prove real-world join latency.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "small",
+    "risks": [
+     "A steady stream of token requests could keep delaying a removal; tokens are rate-limited only by people joining, and the node no longer sleeps between jobs.",
+     "Changes the order for every media job kind; only mint_token is moved forward."
+    ],
+    "owner_hands": "None beyond the removal checks.",
+    "depends_on": [],
+    "conflicts_with": [
+     "s1-authority-warns-when-removal-set-aside"
+    ]
+   },
+   {
+    "id": "s1-cutoffs-queue-livekit-removal",
+    "title": "When a ban, a sign-out, a password reset, \"sign out this account\", \"sign out everyone\", a reused refresh token or closing guest access ends someone's sign-ins, the server queues, in the background, one job per LiveKit Media Node asking it to take those sign-ins' devices out of this server's LiveKit rooms; the cut-off never waits on this or fails because of it.",
+    "kind": "behaviour",
+    "today": "update_revocations commits, publishes, calls drop(guard) and closes sockets, and its caller waits for that whole task (state.rs:1116-1143). Reused refresh tokens (auth_credentials.rs:325-379), owner transfer (:272) and password change or reset (:537) publish on their own. The socket ban publishes at wiring_handlers.rs:566; its failure branch (:555-562) only evicts sockets. Owner recovery sets the global epoch directly (recovery_codes.rs:280-298, per both earlier readers). The server-centre ban calls revoke_user (server_center.rs:1511), which goes through update_revocations. Nothing touches LiveKit.",
+    "change": "1. New module core/crates/wabi-server/src/api/livekit_removal.rs:\n- pub enum RemovalScope { SignIns{tags}, Account{user_id, keep_tags}, Everyone }.\n- pub fn scope_for(operation, sign_in_of_exempt) -> Option<RemovalScope>, a pure function:\n  - Token{jti} that is a sign-in revocation key (RevocationStore::sign_in_revocation_key form) → SignIns{[livekit_sign_in_tag(sign_in)]}.\n  - Any other Token → None (normal refresh rotation; the single-token tool).\n  - UserFloor, no exempt ids → Account{keep: []}.\n  - UserFloor with exempt ids → Account with keep_tags = the tags of the exempt ids' sign-ins; if any exempt id has no sign-in, return None and log, so the person's own call is never cut.\n  - GlobalFloor → Everyone.\n  - Anything else → None.\n- pub fn spawn_queue(handle, scope, cutoff_at): handle is a cheap clone of JobQueue, MediaRoomRegistry and data_dir. It is a tokio::spawn that no caller awaits. Inside:\n  - group this server's rooms that are Assigned or Active by assigned node, keeping only nodes whose media_node_catalog record says provider 'livekit';\n  - for each node, submit one MediaRelay job with max_retries 2 and payload {operation 'remove_participants', assignedNodeId, cutoffAt, rooms (up to 64, the most recently assigned first; more rooms means more jobs), signInTags | accountPrefixes ['user:<id>:'] plus identities ['user:<id>'] | everyone, keepSignInTags};\n  - before submitting, remove from the queue any Completed or DeadLettered remove_participants job older than one hour, through a new JobQueue method limited to that operation;\n  - log at info the number of jobs; never return an error.\n2. Call sites, each after the guard is dropped:\n- update_revocations, after drop(guard) at state.rs:1135 and before the socket sweep (which still runs as today);\n- auth_credentials.rs after :272, :370 and :537;\n- wiring_handlers.rs :566 and the failure branch :555-562 (Account, keep none);\n- recovery_codes.rs (Everyone).\nThe server-centre ban gets no extra call.\n3. cutoff_at is the time the operation was published.\n4. Nothing waits on a job or reads its result.",
+    "files": [
+     "core/crates/wabi-server/src/api/livekit_removal.rs",
+     "core/crates/wabi-server/src/api/mod.rs",
+     "core/crates/wabi-server/src/jobs/mod.rs",
+     "core/crates/wabi-server/src/state.rs",
+     "core/crates/wabi-server/src/auth_credentials.rs",
+     "core/crates/wabi-server/src/recovery_codes.rs",
+     "core/crates/wabi-server/src/socketio/wiring_handlers.rs",
+     "core/crates/wabi-server/tests/livekit_removal_contract.rs"
+    ],
+    "failing_test": "core/crates/wabi-server/tests/livekit_removal_contract.rs, not feature-gated. The set-up copies server() and advertised_livekit_node from helper_resource_security_contract.rs:247 and makes three voice rooms assigned and active on one LiveKit node (the pattern at :1551-1569). Each case waits up to 2 seconds for the background job to appear. Cases:\n(a) revoke_user(u): exactly one remove_participants job for that node, naming all three rooms, accountPrefixes ['user:<u>:'], identities ['user:<u>'] and a cutoffAt within 2 seconds of now.\n(b) end_sign_in(s): signInTags [livekit_sign_in_tag(s)] and no accountPrefixes.\n(c) revoke_all_tokens: everyone true.\n(d) a socket ban with the revocation commit forced to fail queues the account job. A server-centre ban queues exactly one job, not two.\n(e) guest closing with two guests queues one job per guest per node.\n(f) revoke_token_with_exp with an ordinary jti queues nothing.\n(g) a person's own password change: keepSignInTags is their own sign-in's tag. A staff reset: none.\n(h) a room on a non-LiveKit node, a Closed room or no node gives no job. With the three rooms, revoke_user returns Ok in under 1 second while no node claims anything.\n(i) an old finished removal job (created_at set back 2 hours) is gone after a new one is queued; other job kinds stay.\nPlus unit tests of scope_for for every Operation variant.\nIt fails today because no remove job is ever queued.\nIt proves what is queued, not what LiveKit does with it.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "large",
+    "risks": [
+     "Owner transfer, owner recovery, 'sign out other devices' and your own password change also remove calls; this was not named by the owner (see reading).",
+     "Because the work is detached, a server crash right after a cut-off may lose the job; the built-in relay is unaffected and the person is already signed out of Wabi.",
+     "The job file still grows with pending removal jobs while a node is offline; a pending job has no age limit, and the node's join-time rule keeps a late job from removing people who legitimately rejoined.",
+     "Admins who list jobs can see that a job was queued; /api/jobs is admin-only and does not show payloads (api/jobs.rs:126-147, per the second reader).",
+     "Sign-outs of tokens made before sign-in ids remove nothing for that one sign-in (no tag to name)."
+    ],
+    "owner_hands": "On a real LiveKit set-up with the experimental build: ban someone in a LiveKit call and see them dropped within seconds; repeat with \"sign out this account\", a one-device sign-out (from the terminal client until f8-web-signout-tells-server is built), closing guest access with a guest in a call, and \"sign out everyone\"; while doing so, have someone else join a call and confirm the join is not slowed.",
+    "depends_on": [
+     "s1-livekit-identity-names-sign-in",
+     "s1-node-removes-livekit-participants",
+     "s1-media-token-jobs-claimed-first"
+    ],
+    "conflicts_with": [
+     "f6-staff-actions-on-named-members-skip-guests",
+     "q2-server-guest-notice-choice",
+     "s1-authority-warns-when-removal-set-aside"
+    ]
+   },
+   {
+    "id": "s1-authority-warns-when-removal-set-aside",
+    "title": "When a LiveKit removal job is set aside after its retries, the Wabi server logs a clear warning saying the person may still be in a LiveKit call and that the Media Node may need updating.",
+    "kind": "behaviour",
+    "today": "A failed job is retried, then dead-lettered with its error kept (jobs/mod.rs:250-255). A running job whose node vanished is dead-lettered by reap_stale_jobs (:354-357). Nothing is logged. A Media Node older than this round answers 'unsupported media operation: remove_participants' (wabi-media-node.py:584-585).",
+    "change": "1. In jobs/mod.rs add a pure fn removal_set_aside_warning(job: &Job) -> Option<String>. For a DeadLettered MediaRelay job whose payload operation is 'remove_participants', it returns text naming the job id and the node id. It says: 'a LiveKit removal was not carried out; the person may still be in a LiveKit call. If the error says unsupported media operation, update the Media Node program (scripts/wabi-media-node.py) to match this Wabi server.' It contains no identity.\n2. Call it, and warn! the result, at both dead-letter points (report_result and reap_stale_jobs).",
+    "files": [
+     "core/crates/wabi-server/src/jobs/mod.rs"
+    ],
+    "failing_test": "Unit tests in the jobs/mod.rs test module:\n- a remove_participants job reported failed three times with 'unsupported media operation: remove_participants' ends DeadLettered, and removal_set_aside_warning returns text containing 'update the Media Node' and no 'user:';\n- a mint_token job gives None;\n- a Pending job gives None.\nIt fails today because the function does not exist.\nIt cannot prove that an operator reads the log; there is no admin screen for it.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "small",
+    "risks": [
+     "Log noise on a server with a long-offline node: one line per set-aside job."
+    ],
+    "owner_hands": "On a real set-up, run a new Wabi server against an old Media Node, ban someone, and see the warning in the server log.",
+    "depends_on": [
+     "s1-media-token-jobs-claimed-first"
+    ],
+    "conflicts_with": [
+     "s1-media-token-jobs-claimed-first",
+     "s1-cutoffs-queue-livekit-removal"
+    ]
+   },
+   {
+    "id": "s1-recent-livekit-tokens-removed-too",
+    "title": "A LiveKit join token handed out in the last 75 seconds is named exactly in the removal job for its sign-in or account, so the Media Node removes that device on sight, even if it joins after the cut-off.",
+    "kind": "behaviour",
+    "today": "A join token lives 60 seconds and is back-dated 5 seconds. A token signed just before the cut-off but not yet used can still join until it expires. The server keeps no list of tokens it handed out. With the node's join-time rule, an account-wide sweep would not remove a device that joins after the cut-off with an older token.",
+    "change": "1. In livekit_removal.rs add an in-memory list keyed by data_dir, following the global pattern in voice_policy.rs:81-90. Each entry is (identity, room_id, until), kept 75 seconds: 60 + 5 + 10 of margin. At most 4096 entries; the oldest go first.\n2. In create_livekit_token, just before the successful return (media.rs:716), record the identity and room.\n3. spawn_queue adds to each job's identities the live entries for its rooms that match the scope:\n- SignIns: the tag segment;\n- Account: the account prefix;\n- Everyone: all;\nin each case without a keep tag. The node removes exact identities whatever their join time and watches them for an hour.\n4. Expired entries are dropped on every record and every queue.",
+    "files": [
+     "core/crates/wabi-server/src/api/livekit_removal.rs",
+     "core/crates/wabi-server/src/api/media.rs",
+     "core/crates/wabi-server/tests/livekit_removal_contract.rs",
+     "core/crates/wabi-server/tests/helper_resource_security_contract.rs"
+    ],
+    "failing_test": "livekit_removal_contract.rs, not feature-gated, using a pub test hook to record entries:\n(a) an entry for user u, sign-in s and a room; end_sign_in(s) queues a job whose identities include it.\n(b) an entry for another sign-in of u is not in that job, but is in a revoke_user(u) job.\n(c) an entry recorded 76 seconds in the past (injected clock) is not included.\nOne extra assertion in the feature-gated mint test near helper_resource_security_contract.rs:746 (not run in CI): a completed mint leaves an entry.\nIt fails today because no list exists.\nIt cannot prove that a late join is removed quickly on a real LiveKit server.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "small",
+    "risks": [
+     "The list is lost on a server restart: a window of up to 75 seconds.",
+     "After a late join the person can hear and speak until the next watch pass, up to 30 seconds."
+    ],
+    "owner_hands": "On real LiveKit: get a join token, sign that device out before joining, then join with the saved token within a minute; the person should be removed within about 30 seconds.",
+    "depends_on": [
+     "s1-cutoffs-queue-livekit-removal"
+    ],
+    "conflicts_with": [
+     "f2-timeout-reaches-every-community-channel"
+    ]
+   },
+   {
+    "id": "s1-app-livekit-call-not-rejoined-in-a-loop",
+    "title": "The web and desktop app no longer drops and rejoins a LiveKit call over and over (about as fast as a new token can be signed) because its join token has less than the one-minute buffer left; a rejoin is planned only when the token has more than the buffer left.",
+    "kind": "behaviour",
+    "today": "The server's tokens live 60 seconds. The app's buffer is 60000 ms (frontend/src/lib/callingTypes.ts:190). scheduleLivekitTokenRefresh computes delay = Math.max(0, exp - Date.now() - LIVEKIT_TOKEN_REFRESH_BUFFER_MS) (callingLivekitTokenRefresh.ts:40), which comes out at about 0. The handler disconnects and reconnects (calling_impl_core.ts:572-578; callingLivekit.ts:438-482), and the reconnect schedules it again (callingLivekit.ts:594-596). So the call drops and rejoins repeatedly, about as fast as a token can be signed. Found by reading; never run.",
+    "change": "1. In callingLivekitTokenRefresh.ts export a pure nextLivekitRejoinDelayMs(expMs, nowMs, bufferMs): number | null. It returns null when expMs - nowMs <= bufferMs, and expMs - nowMs - bufferMs otherwise.\n2. scheduleLivekitTokenRefresh uses it and schedules nothing on null. A call then stays on its LiveKit connection (from memory, not checked: LiveKit keeps a session past the join token's expiry).\n3. No change to Disconnected handling: a removed participant already goes through disconnectLivekitSfu (callingLivekit.ts:578-580) and does not rejoin by itself.",
+    "files": [
+     "frontend/src/lib/callingLivekitTokenRefresh.ts",
+     "frontend/src/lib/callingLivekitTokenRefresh.test.ts"
+    ],
+    "failing_test": "New frontend/src/lib/callingLivekitTokenRefresh.test.ts (bun):\n- exp = now + 60000 with buffer 60000 gives null;\n- exp = now + 58000 gives null;\n- exp = now + 600000 gives 540000.\nIt fails today because the function does not exist.\nIt cannot prove that a real LiveKit call survives past 60 seconds, or that the loop happened in a browser.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "small",
+    "risks": [
+     "If LiveKit or its client library did need a fresh Wabi token to stay connected, calls would now end instead of looping; this must be checked on a real set-up.",
+     "A token signed with a longer life still gets its planned rejoin."
+    ],
+    "owner_hands": "On real LiveKit, in a browser: before the change, watch whether the call visibly reconnects over and over. After it, stay in a call for 10 minutes and confirm it never drops, then switch the network off and on and confirm it reconnects.",
+    "depends_on": [],
+    "conflicts_with": []
+   },
+   {
+    "id": "s1-docs-livekit-removal",
+    "title": "The docs say truthfully that a ban, a sign-out or closing guest access now asks the experimental LiveKit relay to remove the person and to keep removing them for an hour, that both the Wabi server and the Media Node must be updated for this, and that none of it was ever tried against a real LiveKit server.",
+    "kind": "docs",
+    "today": "docs/PROJECT_STATUS.md:132 is the dated entry of build round 8c2 and truthfully says none of it ends a LiveKit call. PROJECT_STATUS.md:171 says a media connection on the experimental LiveKit relay is not ended when guests are signed out. docs/deployment/SHARED_MEDIA_NODE_SETUP.md lists mint_token (:127) and grant rules (:199-206) but no removal. The adjudication plan's tenth-reply table (docs/plans/2026-12-08-authorization-adjudication.md:563-566) records S1 as planned. Lines are from the earlier plan; :132 was checked this round.",
+    "change": "1. SHARED_MEDIA_NODE_SETUP.md, a new section in plain words:\n- the remove_participants job and which cut-offs send it: a single sign-out removes that sign-in's devices; ban and account-wide sign-outs remove all the account's devices that were in the call before the sign-out, plus any device of an ended sign-in;\n- the one-hour watch, the 75-second recent-token list and the 30-second watch pass, all held in memory and lost on restart;\n- that join tokens live 60 seconds;\n- that token jobs go before removals;\n- the community binding on shared nodes and how an operator clears it;\n- that the Wabi server and the Media Node program must both be updated, and the warning an outdated node causes;\n- what was never tried against a real LiveKit server: the 404 answer, joinedAt, ListRooms, tokens LiveKit refreshes itself, removal timing, clock skew;\n- that voice kick and channel ban do not remove anyone from LiveKit unless the owner's choice builds it.\n2. PROJECT_STATUS.md: leave :132 as it is. Add a new dated entry for this round, and correct only :171. Keep 'experimental' and 'not tried against a real LiveKit server'.\n3. The adjudication plan: mark S1 built, with commit ids, and list what remains.\n4. Never say 'removed instantly' or 'cannot rejoin'. Say 'asked to remove' and 'removed again within about 30 seconds while the watch lasts'.",
+    "files": [
+     "docs/deployment/SHARED_MEDIA_NODE_SETUP.md",
+     "docs/PROJECT_STATUS.md",
+     "docs/plans/2026-12-08-authorization-adjudication.md",
+     "scripts/tests/test_livekit_removal_docs.py"
+    ],
+    "failing_test": "New scripts/tests/test_livekit_removal_docs.py reads the two docs as text. It asserts:\n- the setup guide names 'remove_participants', '60 seconds', 'one hour', 'Media Node' together with 'update', and 'not tried against a real LiveKit server';\n- PROJECT_STATUS.md no longer contains the :171 sentence 'a media connection on the experimental LiveKit relay is not ended';\n- the round 8c2 entry text is still present unchanged (a fixed phrase copied from :132);\n- every paragraph that mentions LiveKit removal also contains 'experimental';\n- neither doc contains 'removed instantly' or 'cannot rejoin'.\nIt fails today because none of that text exists.\nIt cannot prove the docs match the code beyond these phrases.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "small",
+    "risks": [
+     "Over-claiming: the wording must not suggest removal was seen working."
+    ],
+    "owner_hands": "Read the new section and confirm it tells a beginner operator what they need, including updating the Media Node.",
+    "depends_on": [
+     "s1-node-room-admin-stays-in-own-community",
+     "s1-node-removes-livekit-participants",
+     "s1-livekit-identity-names-sign-in",
+     "s1-media-token-jobs-claimed-first",
+     "s1-cutoffs-queue-livekit-removal",
+     "s1-authority-warns-when-removal-set-aside",
+     "s1-recent-livekit-tokens-removed-too",
+     "s1-app-livekit-call-not-rejoined-in-a-loop"
+    ],
+    "conflicts_with": [
+     "f8-docs-single-signout",
+     "q2-ui-guest-closing-notice"
+    ]
+   }
+  ],
+  "existing_tasks": [
+   {
+    "id": "q19-breakout-livekit-and-roster-follow-main-room-mute",
+    "action": "keep",
+    "why": "It edits refresh_participant_permissions in media_permissions.rs, the loop s1-livekit-identity-names-sign-in changes. Build it first; the s1 task then puts the new identity into its result."
+   },
+   {
+    "id": "f2-livekit-grants-follow-timeout-everywhere",
+    "action": "keep",
+    "why": "It edits media_permissions.rs and server_center.rs near the code the s1 tasks change. Build it first."
+   },
+   {
+    "id": "f2-timeout-reaches-every-community-channel",
+    "action": "keep",
+    "why": "It edits create_livekit_token in media.rs next to the identity line (:639) and the success return (:716) that the s1 tasks touch. Build it first."
+   },
+   {
+    "id": "f6-staff-actions-on-named-members-skip-guests",
+    "action": "keep",
+    "why": "It edits the ban code in wiring_handlers.rs, where s1-cutoffs-queue-livekit-removal adds two queue calls. Build it first. server_center.rs no longer gets an s1 edit."
+   },
+   {
+    "id": "q2-server-guest-notice-choice",
+    "action": "keep",
+    "why": "With a notice period, guests are signed out later through revoke_user. The s1 hook sits in update_revocations, so LiveKit removal follows whenever the sign-out really happens. Build order only (this one first)."
+   },
+   {
+    "id": "f8-web-signout-tells-server",
+    "action": "keep",
+    "why": "Still held. Until it is built, sign-out in the web and desktop app ends nothing on the server, so it removes nobody from LiveKit either. The s1 docs task says so."
+   },
+   {
+    "id": "f8-docs-single-signout",
+    "action": "keep",
+    "why": "It edits the same docs as s1-docs-livekit-removal; build it first."
+   },
+   {
+    "id": "q2-ui-guest-closing-notice",
+    "action": "keep",
+    "why": "It edits PROJECT_STATUS.md near :171; build it first, then the s1 docs task."
+   },
+   {
+    "id": "q22-turn-credentials-last-two-hours",
+    "action": "keep",
+    "why": "Still held. The relay (TURN) password is a separate way back into calls and is not changed by this plan."
+   }
+  ],
+  "choices": [
+   {
+    "question": "Voice kick and channel ban: should they also take the person out of a LiveKit room? Today both take the person off Wabi's own list and off the built-in relay. A voice kick only asks the app to leave, and neither stops LiveKit media (voice_channels.rs:597-700, shared.rs:84-130, per the earlier plan). A modified app could stay in the LiveKit call after a kick.",
+    "recommended": "Yes, in a small follow-up. Use the same removal job, limited to that one room and that account's devices that joined before the kick.",
+    "alternatives": [
+     "No. Leave kick and channel ban as they are, and say so in the docs."
+    ],
+    "why": "You named ban, sign-out and guest closing. Kick and channel ban are the same kind of known gap, but you did not name them, so they are not planned without asking."
+   }
+  ],
+  "not_planned": [
+   "Voice kick and channel ban removal from LiveKit: not named by the owner; asked as a choice.",
+   "Timeout, server mute and deafen: they already change LiveKit grants and need no removal. Known gap, not planned: grant updates reach only devices whose socket is live right now (media_permissions.rs:83-104). A later task could update by the new sign-in prefix.",
+   "Removing someone from LiveKit whenever their Socket.IO connection drops: that would end calls on every network blip, which the owner did not ask for.",
+   "The S2 single-token tool: still undecided by the owner. As built, an ordinary single-token revoke removes nobody from LiveKit (scope_for returns None). If S2 makes the tool end the whole sign-in, removal follows by itself.",
+   "Sign-outs of tokens made before sign-in ids existed: there is no sign-in to name. Account-wide cut-offs still reach those devices.",
+   "A shorter life for join tokens: 60 seconds is already the node's floor. The gap is closed by the recent-token list and the watch instead.",
+   "An age limit on pending jobs in the general job queue: the node's join-time rule keeps a late removal from hitting people who legitimately rejoined. A general change to the job queue was not asked for.",
+   "The relay (TURN) password: still held as q22-turn-credentials-last-two-hours.",
+   "Direct browser-to-browser (P2P) calls after a cut-off: not checked.",
+   "An admin screen for set-aside removal jobs: only a server log warning is planned.",
+   "A CI step that builds with experimental-livekit-broker: not planned. The main proofs sit in tests without the feature gate.",
+   "Any change to the LiveKit server's own settings, or to how long LiveKit's self-refreshed tokens last: these need a real LiveKit server, and its docs could not be read here.",
+   "Any WabiDB stored-record change, settings file or screen.",
+   "Deploying, restarting or reconfiguring the owner's server or a Media Node."
+  ],
+  "plain_summary": "Today, a ban, a sign-out or closing guest access cuts a person off from Wabi's own call relay, but leaves them in any call on the experimental LiveKit relay, because nothing ever asks LiveKit to remove anyone. After these tasks, each of those cut-offs queues, in the background, one job per Media Node (the separate program that holds the LiveKit key). The node then takes that person's devices out of that server's live LiveKit rooms and keeps watching for an hour, so they cannot walk back in. Joining a call is never slowed by removals, a removal that runs late cannot throw out someone who rejoined legitimately, and the ban or sign-out never waits for LiveKit. Three small LiveKit bugs found while reading are fixed too: the app rejoining a call over and over, a shared Media Node acting on another community's rooms, and devices that could not be found after a reconnect. No stored data, settings or screens change, nothing has been tried against a real LiveKit server, both the Wabi server and the Media Node must be updated, and voice kick and channel ban are left for the owner to decide."
+ }
+}
