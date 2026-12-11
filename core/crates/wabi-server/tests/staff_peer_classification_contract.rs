@@ -74,7 +74,8 @@ const TABLE: &[(&str, &str, &str, Class)] = &[
     ("api/incidents.rs", "update_incident", "require_author_or_moderator(", Strict),
     ("api/lore.rs", "create_repo", "lore_rank_refuses(", Strict),
     ("api/lore.rs", "delete_repo", "lore_rank_refuses(", Strict),
-    ("api/lore.rs", "import_repo", "lore_rank_refuses(", Strict),
+    // Moved out of import_repo (3ed3e3c), unchanged: strict rank against the repo creator.
+    ("api/lore.rs", "import_adoption_allowed", "lore_rank_refuses(", Strict),
     ("api/lore.rs", "link_repo", "lore_rank_refuses(", Strict),
     ("api/lore.rs", "lore_rank_refuses", ".outranks(", Strict),
     ("api/lore.rs", "lore_rank_refuses", ".staff_rank(", Strict),
@@ -113,7 +114,9 @@ const TABLE: &[(&str, &str, &str, Class)] = &[
     ("api/workspace_present.rs", "control", ".outranks(", Peer("CommunityContent")),
     ("api/workspace_present.rs", "control", ".outranks_or_peer(", Peer("CommunityContent")),
     ("api/workspace_present.rs", "control", ".outranks_or_peer(", Peer("CommunityContent")),
-    ("channel_access.rs", "require_announcement_poster", ".staff_rank(", Strict),
+    // Moved out of require_announcement_poster (564a1ad), unchanged: a rank >= 1
+    // threshold, no peer switch; a held bot credential ranks 0 without this call.
+    ("channel_access.rs", "announcement_poster", ".staff_rank(", Strict),
     ("socketio/badges_ops.rs", "handle_assign_badge", ".outranks(", Strict),
     ("socketio/badges_ops.rs", "handle_remove_badge", ".outranks(", Strict),
     ("socketio/breakout_ops.rs", "on_close_breakout_rooms", ".outranks_or_peer(", Peer("VoiceModeration")),
