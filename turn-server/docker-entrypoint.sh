@@ -43,6 +43,46 @@ values = {
     "TURN_HMAC_KEY": scalar("TURN_HMAC_KEY"),
 }
 
+# The template refuses private and internal peers. The operator may reopen
+# chosen private addresses only; anything else stops coturn before the last
+# good file is overwritten.
+PEER_MESSAGE = ("TURN_ALLOWED_PEER_IPS may list only private addresses or ranges "
+                "(10.x, 172.16-31.x, 192.168.x, 100.64-127.x, fc00::/7), separated by commas")
+PRIVATE_PEER_NETWORKS = [ipaddress.ip_network(n) for n in (
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7")]
+
+def peer_address(text):
+    if not text or not re.fullmatch(r"[0-9A-Fa-f.:]+", text):
+        fail(PEER_MESSAGE)
+    try:
+        return ipaddress.ip_address(text)
+    except ValueError:
+        fail(PEER_MESSAGE)
+
+def private_network(address):
+    for network in PRIVATE_PEER_NETWORKS:
+        if address.version == network.version and address in network:
+            return network
+    fail(PEER_MESSAGE)
+
+allowed_peers = []
+raw_peers = os.environ.get("TURN_ALLOWED_PEER_IPS", "")
+if any(ord(c) < 32 or ord(c) > 126 for c in raw_peers):
+    fail(PEER_MESSAGE)
+if raw_peers.strip():
+    for item in raw_peers.split(","):
+        item = item.strip()
+        ends = item.split("-")
+        if len(ends) not in (1, 2):
+            fail(PEER_MESSAGE)
+        addresses = [peer_address(end) for end in ends]
+        if len({a.version for a in addresses}) != 1 or addresses[0] > addresses[-1]:
+            fail(PEER_MESSAGE)
+        # Both ends in the same private range, so every address between is too.
+        if len({private_network(a) for a in addresses}) != 1:
+            fail(PEER_MESSAGE)
+        allowed_peers.append("-".join(str(a) for a in addresses))
+
 with open(sys.argv[1]) as template:
     text = template.read()
 
@@ -53,6 +93,10 @@ def repl(m):
     return values[name]
 
 rendered = re.sub(r"\$\{(\w+)(?::-[^}]*)?\}", repl, text)
+if allowed_peers:
+    if not rendered.endswith("\n"):
+        rendered += "\n"
+    rendered += "".join("allowed-peer-ip=" + peer + "\n" for peer in allowed_peers)
 with open(sys.argv[2], "w") as output:
     output.write(rendered)
 PYCODE

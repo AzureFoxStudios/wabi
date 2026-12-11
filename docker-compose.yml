@@ -167,6 +167,8 @@ services:
       - TURN_REALM=${TURN_REALM:-localhost}
       # TURN remains fail-closed until a secret is deliberately configured.
       - TURN_HMAC_KEY=${TURN_HMAC_KEY:-}
+      # Private ranges the relay may reach anyway (empty: none).
+      - TURN_ALLOWED_PEER_IPS=${TURN_ALLOWED_PEER_IPS:-}
       - WABI_AUTOGEN_PATH=/wabi-data/.wabi-autogen
     restart: unless-stopped
 

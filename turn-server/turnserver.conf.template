@@ -4,6 +4,26 @@ relay-threads=8
 # Allocating outside this range can succeed while every relayed packet fails.
 min-port=49160
 max-port=49200
+# Anyone holding a relay password could otherwise use this relay to reach this
+# machine's own network, Docker's internal network or cloud metadata. Refuse
+# private, internal, loopback and multicast peers, and do no TCP relaying
+# (browsers relay calls over UDP). The operator may open chosen private ranges
+# with TURN_ALLOWED_PEER_IPS; the entrypoint appends those as allowed-peer-ip.
+no-multicast-peers
+no-tcp-relay
+denied-peer-ip=0.0.0.0-0.255.255.255
+denied-peer-ip=10.0.0.0-10.255.255.255
+denied-peer-ip=100.64.0.0-100.127.255.255
+denied-peer-ip=127.0.0.0-127.255.255.255
+denied-peer-ip=169.254.0.0-169.254.255.255
+denied-peer-ip=172.16.0.0-172.31.255.255
+denied-peer-ip=192.0.0.0-192.0.0.255
+denied-peer-ip=192.168.0.0-192.168.255.255
+denied-peer-ip=198.18.0.0-198.19.255.255
+denied-peer-ip=224.0.0.0-255.255.255.255
+denied-peer-ip=::1
+denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff
 external-ip=${TURN_EXTERNAL_IP}
 realm=${TURN_REALM}
 use-auth-secret

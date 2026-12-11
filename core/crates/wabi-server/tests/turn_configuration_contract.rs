@@ -339,6 +339,158 @@ fn coturn_renderer_requires_an_explicit_ip_and_rejects_config_injection_before_o
     }
 }
 
+/// The bundled relay must not carry a relay password holder's traffic into
+/// the machine's own network, Docker's network or cloud metadata. Only the
+/// person running the machine may open chosen private ranges, through
+/// TURN_ALLOWED_PEER_IPS, and a bad value keeps the last good file.
+#[test]
+fn coturn_relay_refuses_private_and_internal_peers_unless_listed() {
+    const DENIED: [&str; 8] = [
+        "denied-peer-ip=10.0.0.0-10.255.255.255",
+        "denied-peer-ip=172.16.0.0-172.31.255.255",
+        "denied-peer-ip=192.168.0.0-192.168.255.255",
+        "denied-peer-ip=100.64.0.0-100.127.255.255",
+        "denied-peer-ip=169.254.0.0-169.254.255.255",
+        "denied-peer-ip=127.0.0.0-127.255.255.255",
+        "denied-peer-ip=::1",
+        "denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+    ];
+    fn directives(text: &str) -> Vec<String> {
+        text.lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .map(str::to_owned)
+            .collect()
+    }
+    fn assert_refusing(lines: &[String]) {
+        for required in ["no-tcp-relay", "no-multicast-peers"]
+            .into_iter()
+            .chain(DENIED)
+        {
+            assert!(
+                lines.iter().any(|line| line == required),
+                "missing `{required}`"
+            );
+        }
+    }
+    fn allowed(lines: &[String]) -> Vec<String> {
+        lines
+            .iter()
+            .filter(|line| line.starts_with("allowed-peer-ip"))
+            .cloned()
+            .collect()
+    }
+
+    let template = include_str!("../../../../turn-server/turnserver.conf.template");
+    let template_lines = directives(template);
+    assert_refusing(&template_lines);
+    assert!(allowed(&template_lines).is_empty());
+
+    let entrypoint = include_str!("../../../../turn-server/docker-entrypoint.sh");
+    let script = entrypoint
+        .split_once("<<'PYCODE'\n")
+        .unwrap()
+        .1
+        .split_once("\nPYCODE")
+        .unwrap()
+        .0;
+    let dir = tempfile::tempdir().unwrap();
+    let template_path = dir.path().join("template");
+    let output = dir.path().join("output");
+    std::fs::write(&template_path, template).unwrap();
+    let run = |allowed_peers: Option<&str>| {
+        std::fs::write(&output, "retained-config").unwrap();
+        let mut command = std::process::Command::new("python3");
+        command
+            .arg("-c")
+            .arg(script)
+            .arg(&template_path)
+            .arg(&output)
+            .env_clear()
+            .env("TURN_EXTERNAL_IP", "192.0.2.5")
+            .env("TURN_REALM", "turn.example")
+            .env("TURN_HMAC_KEY", TURN_SECRET);
+        if let Some(value) = allowed_peers {
+            command.env("TURN_ALLOWED_PEER_IPS", value);
+        }
+        let result = command
+            .output()
+            .expect("python3 is required to verify the coturn image's renderer");
+        assert!(result.stdout.is_empty(), "renderer prints nothing to stdout");
+        (result, std::fs::read_to_string(&output).unwrap())
+    };
+
+    // Unset or empty: nothing is opened.
+    for value in [None, Some(""), Some("   ")] {
+        let (result, rendered) = run(value);
+        assert!(result.status.success(), "{value:?}: {result:?}");
+        let lines = directives(&rendered);
+        assert_refusing(&lines);
+        assert!(allowed(&lines).is_empty(), "{value:?}");
+    }
+
+    // Chosen private addresses are appended, trimmed, one line each.
+    for (value, expected) in [
+        ("192.168.1.20", vec!["allowed-peer-ip=192.168.1.20"]),
+        (
+            " 10.0.0.0-10.0.0.255 , fd00::5",
+            vec!["allowed-peer-ip=10.0.0.0-10.0.0.255", "allowed-peer-ip=fd00::5"],
+        ),
+    ] {
+        let (result, rendered) = run(Some(value));
+        assert!(result.status.success(), "{value:?}: {result:?}");
+        let lines = directives(&rendered);
+        assert_refusing(&lines);
+        assert_eq!(allowed(&lines), expected, "{value:?}");
+    }
+
+    // Anything public, internal-but-not-private, malformed, backwards,
+    // mixed-family, spanning outside one private range or injecting a
+    // directive is refused before the file is touched.
+    for value in [
+        "8.8.8.8",
+        "192.0.2.20",
+        "127.0.0.1",
+        "169.254.169.254",
+        "0.0.0.0",
+        "turn.example",
+        "10.0.0.9-10.0.0.1",
+        "10.0.0.1-fd00::1",
+        "10.0.0.1-192.168.0.1",
+        "10.0.0.0-11.0.0.0",
+        "10.0.0.1,",
+        "fd00::1%eth0",
+        "10.0.0.1\nno-auth",
+        "10.0.0.1 no-auth",
+    ] {
+        let (result, rendered) = run(Some(value));
+        assert!(!result.status.success(), "{value:?} must be refused");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("TURN_ALLOWED_PEER_IPS"),
+            "{value:?}: {result:?}"
+        );
+        assert_eq!(
+            rendered, "retained-config",
+            "{value:?}: a refused value must not overwrite the last generated file"
+        );
+    }
+
+    let compose = include_str!("../../../../docker-compose.yml");
+    let coturn = compose
+        .split_once("\n  coturn:\n")
+        .expect("coturn service")
+        .1;
+    let coturn_block: String = coturn
+        .lines()
+        .take_while(|line| line.is_empty() || line.starts_with("    "))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        coturn_block.contains("- TURN_ALLOWED_PEER_IPS=${TURN_ALLOWED_PEER_IPS:-}"),
+        "docker-compose.yml passes TURN_ALLOWED_PEER_IPS to coturn"
+    );
+}
+
 const TURN_ROUTES: [(&str, &str); 3] = [
     ("POST", "/api/auth/turn-credentials"),
     ("GET", "/api/media-turn/turn-credentials"),
