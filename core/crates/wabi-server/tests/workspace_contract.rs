@@ -459,7 +459,7 @@ async fn optional_workspace_inventory_keeps_sharing_separate_from_compilation() 
     let state = server(dir.path()).await;
     let owner = state.wdb.create_user("workspace-inventory", None, "hash").await.unwrap();
     let app = create_api_router(state.clone()).with_state(state.clone());
-    let (status, before) = request(&app, Method::GET, "/addons", "", Value::Null).await;
+    let (status, before) = request(&app, Method::GET, "/addons", &jwt(&state, owner), Value::Null).await;
     assert_eq!(status, StatusCode::OK);
     for id in ["sheets", "present"] {
         let addon = before["addons"].as_array().unwrap().iter().find(|a| a["id"] == id).unwrap();
@@ -470,7 +470,7 @@ async fn optional_workspace_inventory_keeps_sharing_separate_from_compilation() 
         assert_eq!(addon["runtimeEnv"], Value::Null);
     }
     state.wdb.workspace_put(owner, "settings", 0, owner, json!({"sheets":true,"present":false})).await.unwrap();
-    let (status, after) = request(&app, Method::GET, "/addons", "", Value::Null).await;
+    let (status, after) = request(&app, Method::GET, "/addons", &jwt(&state, owner), Value::Null).await;
     assert_eq!(status, StatusCode::OK);
     let addons = after["addons"].as_array().unwrap();
     assert_eq!(addons.iter().find(|a| a["id"] == "sheets").unwrap()["enabled"], true);
@@ -491,6 +491,47 @@ async fn place_registry_is_read_only_with_an_account_credential() {
     let (status, body) = request(&app, Method::GET, "/places", &jwt(&state, member), Value::Null).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["places"], json!([]));
+}
+
+/// Owner answer 39: the add-on inventory is read only from inside the signed-in
+/// app. A caller with no credential gets 401 for the list, for a configured
+/// add-on and for an unknown id alike; a member and a guest still read it.
+#[tokio::test]
+async fn addon_inventory_is_read_only_with_an_account_credential() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let member = state.wdb.create_user("addon-reader", None, "hash").await.unwrap();
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    for path in ["/addons", "/addons/sheets", "/addons/does-not-exist"] {
+        let (status, body) = request(&app, Method::GET, path, "", Value::Null).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "GET {path} must refuse a caller with no credential: {body}");
+        assert!(!body.to_string().contains("sheets"), "GET {path} leaked the inventory: {body}");
+    }
+    let token = jwt(&state, member);
+    let (status, body) = request(&app, Method::GET, "/addons", &token, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["addons"].as_array().unwrap().iter().any(|a| a["id"] == "sheets"), "{body}");
+    let (status, body) = request(&app, Method::GET, "/addons/sheets", &token, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["id"], "sheets");
+    let now = chrono::Utc::now().timestamp();
+    let guest = jsonwebtoken::encode(
+        &jsonwebtoken::Header::default(),
+        &JwtClaims {
+            sub: member.to_string(),
+            username: format!("user-{member}"),
+            is_guest: true,
+            exp: now + 3600,
+            iat: now,
+            jti: uuid::Uuid::new_v4().to_string(),
+            stepup: false,
+            token_type: "access".into(),
+        },
+        &jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes()),
+    )
+    .unwrap();
+    let (status, body) = request(&app, Method::GET, "/addons", &guest, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "a guest is signed in and still reads the list: {body}");
 }
 
 /// Starts a presentation by `presenter` in a fresh text channel shared with

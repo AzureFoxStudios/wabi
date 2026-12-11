@@ -9,6 +9,7 @@ import type { AddonManifest, AddonInstance, AddonState } from './registry';
 import { addonRegistry, addAddon, updateAddonState } from './registry';
 import { getAddonConfig, saveAddonConfig } from './settings';
 import { getAuthToken } from '$lib/authSession';
+import { ensureFreshAccessToken } from '$lib/api/authRefresh';
 import { getServerUrl } from '../serverUrl';
 
 const loadedAddons = new Map<string, AddonInstance>();
@@ -264,8 +265,12 @@ async function fetchAddonManifest(addonId: string): Promise<AddonManifest | null
 	// Try server first
 	try {
 		// Finding 9: use scoped authSession token, not dead localStorage 'auth_token'
-		const token = getAuthToken(getServerUrl());
-		const response = await fetch(`${getServerUrl()}/api/addons/${addonId}`, {
+		// Owner answer 39: the record needs an account credential. Renew a stale
+		// access token first, then read it.
+		const base = getServerUrl();
+		await ensureFreshAccessToken(base);
+		const token = getAuthToken(base);
+		const response = await fetch(`${base}/api/addons/${addonId}`, {
 			headers: token ? { Authorization: `Bearer ${token}` } : undefined
 		});
 		if (response.ok) {

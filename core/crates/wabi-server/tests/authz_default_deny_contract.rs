@@ -107,14 +107,7 @@ const NON_ACCOUNT_OR_BODY_FIRST: &[Listed] = &[
 /// them but prints them on every run, and fails if an entry no longer names a
 /// route or the route starts refusing the anonymous caller (then move it out of
 /// this list: delete it, or into PUBLIC_ROUTES once the owner says it is public).
-const OPEN_PENDING_OWNER_DECISION: &[(&str, &str, &str, &str)] = &[
-    ("GET", "/addons",
-     "the add-on inventory: ids, names, versions, enabled/compiled flags, runtime env names and frontend contributions of every enabled add-on (F-08)",
-     "no anonymous caller found: frontend addonInventory.ts/addonDetection.ts run signed in and send a bearer when they have one; tests/workspace_contract.rs reads it anonymously; kept open because the adjudication plan reserves F-08 for the owner"),
-    ("GET", "/addons/{id}",
-     "one add-on's capability record, or 404 naming the id when it is not enabled (F-08)",
-     "no anonymous caller found: frontend addons/loader.ts fetchAddonManifest runs signed in and sends a bearer when it has one; kept open with GET /addons (F-08)"),
-];
+const OPEN_PENDING_OWNER_DECISION: &[(&str, &str, &str, &str)] = &[];
 
 /// Mount conditions (the `gate` column of the table). A route whose gate is
 /// not active in this build/environment must not be mounted: the suite
