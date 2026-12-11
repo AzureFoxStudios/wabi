@@ -312,7 +312,7 @@ New questions from build round 8c3, found by its sweep (2026-12-11). The first t
 - Remove the legacy `scripts/state-plane-restore.mjs`, which copies an old `data/` folder and `.env` back?
 - Should the Docker image ship `wabi-instance-snapshot`, so an operator who restores by copying files can run `rotate-signing-key` without building the tool? Today the image holds only `/wabi-server` and the docs say how to build the tool (repair `c89f490`). Not built; added by the orchestrator when the round was recorded.
 
-These five were put to the owner in chat on 11 December at about 22:50 UTC as R1 to R5, in this order.
+These five were put to the owner in chat on 11 December at about 22:20 UTC as R1 to R5, in this order.
 
 Added to the build order when the round was recorded, first in round 8d and not built: `q42-live-checkpoint-activation-writes-new-key` (any future activation or promotion of a live checkpoint writes a new key before the server starts, the amended choice for 42); `q44-bad-port-value-refuses-and-refusal-names-no-port` (two reviewer notes: a `WABI_OPERATOR_PORT` value that is not readable text counts as unset today, and the main listener's refusal names port 3091 to anyone, even when the door is on another port or does not exist); `q42-restore-push-cut-off-pinned-and-desktop-key-error-kept` (a test for the claim, so far from reading the code only, that push stops after a command-line restore, and the desktop restore keeps the cause when it cannot write the key). The repairs of this round were not themselves reviewed; `4922d76` added behaviour nobody planned (the marker and the sign-out at the first start), so a read-only review of the round's repair commits runs before the next part's results are recorded.
 
