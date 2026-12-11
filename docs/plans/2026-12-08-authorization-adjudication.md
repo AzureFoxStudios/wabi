@@ -558,6 +558,13 @@ Ninth reply (owner, 2026-12-11), on the upload-link and walkthrough questions (W
 
 The AI design. The owner answered K1 to K4 and raised no objection to the design. The agent reads that as the go-ahead and told the owner so in chat: a read-only round revises the design for these answers and turns its slices into build tasks, each attacked by a second reader, and the tasks join the build order after that. The owner can still say no before any of it is built.
 
+Tenth reply (owner, 2026-12-11), on the two questions from build round 8c2 (S1 and S2): "S1b Livekit needs to be prepared despite not being tested, if we know a bug we should fix the bug. S2-- honestly unsure because it's a tool, if someone wants to use it offline we need to make sure they are pass-screen-gated"
+
+| Question | Answer and the agent's reading |
+|---|---|
+| S1: should a ban, a sign-out or closing guest access also take that person out of a call on the experimental LiveKit relay | (b): build it now, although it cannot be tried against a real LiveKit server in the sandbox. "if we know a bug we should fix the bug". A read-only round plans it first and a second reader attacks the plan. What was read on 11 December: the server makes LiveKit sign-in tokens (`core/crates/wabi-server/src/api/media.rs:540`) and has no code that asks LiveKit to remove someone from a room. |
+| S2: should the owner's single-token sign-out end the whole sign-in | The owner was unsure, and set one condition: whoever uses the tool must pass a password screen. What was read on 11 December: `POST /api/admin/revoke/token` is owner-only but does not ask for the password again (`api/admin.rs:2121-2147` uses `admin_auth`), while "sign out this account" and "sign out everyone" do (`admin_auth_stepup`, `api/admin.rs:2071-2119`); no screen in the web app or the terminal client calls it, so it is used by sending the request directly. Agent's reading: the tool asks for the owner's password again, like the other two (the owner's condition). Agent's choice where the owner was unsure, open to correction: it ends the whole sign-in the token belongs to and that sign-in's push devices, because a sign-out tool that the device undoes by itself a moment later does not do what its name says. |
+
 ## Rules for this work
 
 - A finding counts only when it names the attacker, the request and what they gain. "Looks unguarded" is not a finding.
