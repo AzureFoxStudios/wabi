@@ -1662,6 +1662,121 @@ mod tests {
         assert!(!resp.0.access_token.is_empty());
     }
 
+    async fn register_for_refresh(state: &Arc<AppState>, name: &str) -> (i64, String, String) {
+        let resp = handle_register(
+            State(state.clone()),
+            axum::http::HeaderMap::new(),
+            ConnectInfo("127.0.0.1:12345".parse().unwrap()),
+            Json(RegisterRequest {
+                username: name.into(),
+                email: None,
+                password: "password123".into(),
+                handle: Some(name.into()),
+                invite_token: None,
+                community_name: None,
+                starter_channels: None,
+            }),
+        )
+        .await
+        .unwrap();
+        (resp.0.user.id, resp.0.access_token.clone(), resp.0.refresh_token.clone())
+    }
+
+    async fn login_for_refresh(state: &Arc<AppState>, name: &str, password: &str) -> (String, String) {
+        let resp = handle_login(
+            State(state.clone()),
+            Json(LoginRequest { username: name.into(), password: password.into() }),
+        )
+        .await
+        .unwrap();
+        (resp.0.access_token.clone(), resp.0.refresh_token.clone())
+    }
+
+    async fn access_revoked(state: &Arc<AppState>, token: &str) -> bool {
+        let claims = decode_token(token, &state.config.jwt_secret).await.unwrap();
+        state.is_token_revoked(&claims.jti, claims.sub.parse().unwrap(), claims.iat).await
+    }
+
+    async fn refresh_jti(state: &Arc<AppState>, token: &str) -> String {
+        decode_token(token, &state.config.jwt_secret).await.unwrap().jti
+    }
+
+    #[tokio::test]
+    async fn refresh_after_own_password_change_does_not_sign_out_everywhere() {
+        let (_dir, state) = make_test_state().await;
+        let (uid, access1, refresh1) = register_for_refresh(&state, "pwchange").await;
+        let auth = AuthUser::from_claims(decode_token(&access1, &state.config.jwt_secret).await.unwrap()).unwrap();
+        handle_change_password(State(state.clone()), auth, Json(ChangePasswordRequest {
+            current_password: "password123".into(),
+            new_password: "password456".into(),
+        }))
+        .await
+        .unwrap();
+        // A device signed in after the change.
+        let (access2, refresh2) = login_for_refresh(&state, "pwchange", "password456").await;
+        let watermark = state.revocations.read().await.account_watermark(uid);
+        let refresh1_jti = refresh_jti(&state, &refresh1).await;
+
+        match handle_refresh(State(state.clone()), Json(RefreshRequest { refresh_token: refresh1 })).await {
+            Err(AppError::Unauthorized(msg)) => assert!(
+                !msg.contains("reuse detected"),
+                "an out-of-date refresh token is not theft: {msg}"
+            ),
+            Err(other) => panic!("expected Unauthorized, got {other:?}"),
+            Ok(_) => panic!("refresh token older than the password change must be refused"),
+        }
+        assert_eq!(state.revocations.read().await.account_watermark(uid), watermark);
+        assert!(!state.revocations.read().await.jtis.contains_key(&refresh1_jti));
+        assert!(!access_revoked(&state, &access2).await, "the device signed in after the change stays signed in");
+        handle_refresh(State(state.clone()), Json(RefreshRequest { refresh_token: refresh2 }))
+            .await
+            .expect("the newer device can still refresh");
+    }
+
+    #[tokio::test]
+    async fn refresh_after_sign_everyone_out_is_refused_without_a_new_cut_off() {
+        let (_dir, state) = make_test_state().await;
+        let (uid, _access1, refresh1) = register_for_refresh(&state, "globalout").await;
+        state.revoke_all_tokens().await.unwrap();
+        let (access2, _refresh2) = login_for_refresh(&state, "globalout", "password123").await;
+        let floor = state.revocations.read().await.account_watermark(uid).1;
+
+        match handle_refresh(State(state.clone()), Json(RefreshRequest { refresh_token: refresh1 })).await {
+            Err(AppError::Unauthorized(msg)) => assert!(
+                !msg.contains("reuse detected"),
+                "a refresh token below the global cut-off is not theft: {msg}"
+            ),
+            Err(other) => panic!("expected Unauthorized, got {other:?}"),
+            Ok(_) => panic!("refresh token older than sign-everyone-out must be refused"),
+        }
+        assert_eq!(state.revocations.read().await.account_watermark(uid).1, floor, "no user floor is written");
+        assert!(!access_revoked(&state, &access2).await);
+    }
+
+    #[tokio::test]
+    async fn reused_refresh_token_below_a_password_cut_off_still_signs_out_everywhere() {
+        let (_dir, state) = make_test_state().await;
+        let (_uid, _access1, refresh1) = register_for_refresh(&state, "reusedpw").await;
+        let resp = handle_refresh(State(state.clone()), Json(RefreshRequest { refresh_token: refresh1.clone() }))
+            .await
+            .unwrap();
+        let auth = AuthUser::from_claims(decode_token(&resp.0.access_token, &state.config.jwt_secret).await.unwrap()).unwrap();
+        handle_change_password(State(state.clone()), auth, Json(ChangePasswordRequest {
+            current_password: "password123".into(),
+            new_password: "password456".into(),
+        }))
+        .await
+        .unwrap();
+        let (access3, _refresh3) = login_for_refresh(&state, "reusedpw", "password456").await;
+
+        match handle_refresh(State(state.clone()), Json(RefreshRequest { refresh_token: refresh1 })).await {
+            Err(AppError::Unauthorized(msg)) => assert!(msg.contains("reuse detected"), "{msg}"),
+            Err(other) => panic!("expected Unauthorized, got {other:?}"),
+            Ok(_) => panic!("a reused refresh token must be refused"),
+        }
+        assert!(access_revoked(&state, &access3).await, "reuse still signs the person out everywhere");
+    }
+
     #[tokio::test]
     async fn refresh_expired_token_rejected() {
         let (_dir, state) = make_test_state().await;

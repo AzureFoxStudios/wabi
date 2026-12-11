@@ -312,7 +312,13 @@ impl AppState {
                 if guard.sign_in_ended(&jti) {
                     return Err(denied());
                 }
-                let reused = guard.is_revoked(&jti, user_id, iat);
+                // Only a refresh token that was already exchanged is evidence of theft.
+                // One refused for any other reason (a password change, a global or
+                // account cut-off) is simply refused and changes nothing.
+                let reused = guard.jtis.contains_key(&jti);
+                if !reused && guard.is_revoked(&jti, user_id, iat) {
+                    return Err(denied());
+                }
                 let watermark = guard.account_watermark(user_id);
                 let operation = if reused {
                     Operation::UserFloor {
