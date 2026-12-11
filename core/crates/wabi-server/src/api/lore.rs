@@ -1544,6 +1544,11 @@ async fn import_repo(
     // Importing adopts this channel's empty repo and resets created_by to the
     // caller, the same takeover as re-creating it. Refused before any clone.
     if let Some(existing) = lore.get_repo(payload.channel_id).await {
+        if !can_lore(&state, auth.user_id, crate::lore_roles::CAP_ADMIN).await {
+            return Err(AppError::Forbidden(
+                "Importing over an existing Lore repo requires the lore.admin capability".into(),
+            ));
+        }
         let created_by = match state.wdb.lore_get_repo(payload.channel_id).await? {
             Some(record) => record.created_by,
             None => existing.created_by,

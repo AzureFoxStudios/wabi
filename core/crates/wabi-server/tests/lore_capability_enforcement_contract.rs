@@ -802,6 +802,68 @@ async fn recreating_a_detached_repo_needs_lore_admin() {
     assert_eq!(status, StatusCode::OK, "the owner may link onto kept files: {body}");
 }
 
+/// Owner's answer 35: importing from git over a channel's existing (empty)
+/// repo adopts it and makes the caller its creator, so it needs lore.admin,
+/// the same as re-creating it. The refusal comes before any clone.
+#[tokio::test]
+async fn importing_over_an_existing_repo_needs_lore_admin() {
+    let f = fixture().await;
+    let owner = f.state.owner_user_id.read().await.unwrap() as u64;
+    let user_id = |name: &'static str| {
+        let f = &f;
+        async move { f.state.wdb.get_user_by_username(name).await.unwrap().unwrap().user_id }
+    };
+    let committer = user_id("committer").await;
+    let almost_admin = user_id("almost-admin").await;
+    let channel = f.state.wdb.create_channel("plain", ChannelKind::Lore, owner, false).await.unwrap();
+    for uid in [owner, committer, almost_admin] {
+        f.state.wdb.add_channel_member(&channel, uid, MemberRole::Member).await.unwrap();
+    }
+    let p = numeric(&channel);
+
+    let (status, body) = call(
+        &f,
+        "committer",
+        Method::POST,
+        "/addons/lore/repos",
+        Some(json!({ "channelId": p, "repoName": "plain" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "a committer creates a project: {body}");
+
+    let unchanged = |who: &'static str| {
+        let f = &f;
+        async move {
+            let lore = f.state.lore_service.read().await.as_ref().unwrap().clone();
+            let repo = lore.get_repo(p).await.unwrap_or_else(|| panic!("{who}: repo removed"));
+            assert_eq!(repo.created_by, committer as i64, "{who} took the project over");
+            assert_eq!(repo.repo_name, "plain", "{who} renamed the project");
+            let record = f.state.wdb.lore_get_repo(p).await.unwrap().expect("binding kept");
+            assert_eq!(record.created_by, committer as i64, "{who} rewrote the binding");
+            assert_eq!(record.repo_name, "plain", "{who} renamed the binding");
+        }
+    };
+
+    let import = json!({
+        "channel_id": p,
+        "upstream_url": "https://example.invalid/x.git",
+        "name": "x",
+    });
+    for who in ["almost-admin", "committer"] {
+        let (status, body) =
+            call(&f, who, Method::POST, "/addons/lore/repos/import", Some(import.clone())).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{who} imported over an existing repo: {body}");
+        assert!(refusal_names_lore_admin(&body), "{who}: {body}");
+        unchanged(who).await;
+    }
+
+    // Allowed: the owner holds lore.admin and outranks the committer. The
+    // clone itself may fail offline.
+    let (status, body) =
+        call(&f, "owner", Method::POST, "/addons/lore/repos/import", Some(import)).await;
+    assert_ne!(status, StatusCode::FORBIDDEN, "the owner may import over the project: {body}");
+}
+
 async fn time_out(f: &Fixture, channel: &str, username: &str) {
     let uid = f.state.wdb.get_user_by_username(username).await.unwrap().unwrap().user_id;
     let expires = (chrono::Utc::now().timestamp() + 3600) as u64;
