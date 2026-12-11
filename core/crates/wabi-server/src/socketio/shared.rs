@@ -1577,6 +1577,58 @@ mod socket_event_admission_tests {
     use tower::ServiceExt;
     use wabidb::domain::{ChannelKind, MemberRole};
 
+    /// Read one Engine.IO v4 polling body while waiting for the namespace
+    /// answer: packets separated by U+001E, in any order. The engine's first
+    /// ping can arrive alone, before or after "40". Returns the `40…`/`44…`
+    /// packet if present and the number of pings to answer; events are kept.
+    /// Copied from tests/fixtures/socket_connect.rs, which src cannot include.
+    fn connect_answer_in(body: &str, events: &mut Vec<Value>) -> (Option<String>, usize) {
+        let mut answer = None;
+        let mut pings = 0;
+        for packet in body.split('\u{1e}') {
+            if packet == "2" {
+                pings += 1;
+            } else if let Some(event) = packet.strip_prefix("42") {
+                events.push(
+                    serde_json::from_str(event)
+                        .unwrap_or_else(|error| panic!("bad event {packet:?} in {body:?}: {error}")),
+                );
+            } else if packet.starts_with("40") || packet.starts_with("44") {
+                assert!(answer.is_none(), "two namespace answers in one poll: {body:?}");
+                answer = Some(packet.to_string());
+            } else {
+                panic!("unexpected packet {packet:?} while connecting: {body:?}");
+            }
+        }
+        (answer, pings)
+    }
+
+    #[test]
+    fn connect_answer_is_read_from_any_packet_of_a_poll() {
+        let answer = r#"40{"sid":"abc"}"#;
+        let event = r#"42["hello",1]"#;
+        let cases = [
+            ("2".to_string(), None, 1, 0),
+            (format!("2\u{1e}{answer}"), Some(answer), 1, 0),
+            (format!("{answer}\u{1e}2"), Some(answer), 1, 0),
+            (answer.to_string(), Some(answer), 0, 0),
+            (format!("{event}\u{1e}2\u{1e}{answer}"), Some(answer), 1, 1),
+        ];
+        let mut wrong = Vec::new();
+        for (body, expected, pings, kept) in cases {
+            let mut events = Vec::new();
+            let (got, seen_pings) = connect_answer_in(&body, &mut events);
+            if (got.as_deref(), seen_pings, events.len()) != (expected, pings, kept) {
+                wrong.push(format!(
+                    "{body:?}: answer {got:?} pings {seen_pings} events {}, \
+                     want answer {expected:?} pings {pings} events {kept}",
+                    events.len()
+                ));
+            }
+        }
+        assert!(wrong.is_empty(), "misread polls:\n{}", wrong.join("\n"));
+    }
+
     async fn transport(app: &Router, method: Method, path: &str, body: String) -> String {
         let response = tokio::time::timeout(
             Duration::from_secs(5),
@@ -1728,7 +1780,23 @@ mod socket_event_admission_tests {
             format!("40{}", json!({"token": token})),
         )
         .await;
-        let connected = transport(&app, Method::GET, &path, String::new()).await;
+        // Same bound as tests/fixtures/socket_connect.rs: the whole wait for
+        // the answer, pings included, fails at one deadline.
+        let connected = tokio::time::timeout(Duration::from_secs(5), async {
+            let mut events = Vec::new();
+            loop {
+                let body = transport(&app, Method::GET, &path, String::new()).await;
+                let (answer, pings) = connect_answer_in(&body, &mut events);
+                for _ in 0..pings {
+                    transport(&app, Method::POST, &path, "3".to_string()).await;
+                }
+                if let Some(answer) = answer {
+                    return answer;
+                }
+            }
+        })
+        .await
+        .expect("connect answer took longer than 5s");
         assert!(connected.starts_with("40"), "{connected}");
         let io = app_state.socket_io().unwrap();
         let socket = io.sockets().into_iter().next().unwrap();
