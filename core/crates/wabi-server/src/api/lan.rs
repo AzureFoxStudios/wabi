@@ -100,11 +100,17 @@ async fn get_lan_route(
         .parse()
         .map_err(|e: String| LanRouteError::BadRequest(e))?;
 
-    // 1.  Find an online LAN-reachable helper
+    // 1.  Find an online LAN-reachable helper. A media room is only ever
+    //     routed to a helper paired with the call (media relay) power, so a
+    //     worker-only helper cannot be named for calls.
     let nodes = state.node_registry.list_nodes().await;
-    let candidate = nodes
-        .iter()
-        .find(|n| n.status == crate::nodes::NodeStatus::Online && n.lan_reachable_at.is_some());
+    let needs_media_relay = capability == LocalCapability::MediaRoom;
+    let candidate = nodes.iter().find(|n| {
+        n.status == crate::nodes::NodeStatus::Online
+            && n.lan_reachable_at.is_some()
+            && (!needs_media_relay
+                || n.capabilities.contains(&crate::nodes::NodeCapability::MediaRelay))
+    });
 
     let Some(node) = candidate else {
         return Err(LanRouteError::NoLanHelper);

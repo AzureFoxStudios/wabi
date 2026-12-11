@@ -165,3 +165,95 @@ async fn lan_helper_list_and_route_are_for_registered_members_only() {
     assert_eq!(status, StatusCode::OK, "member route: {body}");
     assert!(body.contains(LAN_ADDRESS), "member route: {body}");
 }
+
+/// Like `online_lan_helper`, but paired with the given powers and name.
+async fn online_lan_helper_with(
+    state: &AppState,
+    name: &str,
+    capabilities: Vec<NodeCapability>,
+    lan_address: &str,
+) -> String {
+    let pairing = state
+        .node_registry
+        .create_pairing_token(name.into(), capabilities, std::time::Duration::from_secs(60))
+        .await
+        .unwrap();
+    let node = state
+        .node_registry
+        .join_with_token(JoinNodeRequest {
+            token: pairing.token,
+            display_name: name.into(),
+            public_key: format!("fixture-key-{name}"),
+            reachability: NodeReachability::OutboundOnly,
+            endpoint: None,
+        })
+        .await
+        .unwrap();
+    state
+        .node_registry
+        .record_heartbeat(
+            &node.node.node_id,
+            &node.node_secret,
+            NodeHeartbeatRequest {
+                lan_reachable_at: Some(format!("http://{lan_address}:8080")),
+                ..NodeHeartbeatRequest::default()
+            },
+        )
+        .await
+        .unwrap();
+    node.node.node_id
+}
+
+/// Review of the plan for question 12: a same-network route for a media room
+/// is only given to a helper that has the call (media relay) power, so a
+/// worker-only helper cannot be named for calls. Other kinds are unchanged.
+#[tokio::test]
+async fn a_media_room_route_is_only_given_to_a_call_helper() {
+    const WORKER_ADDRESS: &str = "192.0.2.7";
+    const CALL_ADDRESS: &str = "192.0.2.9";
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let member = state
+        .wdb
+        .create_user("member", None, "registered-hash")
+        .await
+        .unwrap();
+    let worker_id = online_lan_helper_with(
+        &state,
+        "worker helper",
+        vec![NodeCapability::CpuWorker],
+        WORKER_ADDRESS,
+    )
+    .await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let credential = format!("Bearer {}", account_token(&state, member, false));
+    let media = "/lan/route?capability=media_room&resource_id=room-1";
+    let blob = "/lan/route?capability=blob_download&resource_id=blob-1";
+
+    let (status, body) = get(&app, media, &credential).await;
+    assert_eq!(
+        status,
+        StatusCode::NO_CONTENT,
+        "worker-only helper named for a media room: {body}"
+    );
+    assert!(!body.contains(&worker_id), "media room named worker: {body}");
+    assert!(!body.contains(WORKER_ADDRESS), "media room named worker: {body}");
+
+    // Pins today: other kinds still pick the worker-only helper.
+    let (status, body) = get(&app, blob, &credential).await;
+    assert_eq!(status, StatusCode::OK, "blob route: {body}");
+    assert!(body.contains(&worker_id), "blob route: {body}");
+
+    let call_id = online_lan_helper_with(
+        &state,
+        "call helper",
+        vec![NodeCapability::MediaRelay],
+        CALL_ADDRESS,
+    )
+    .await;
+    let (status, body) = get(&app, media, &credential).await;
+    assert_eq!(status, StatusCode::OK, "media room with call helper: {body}");
+    assert!(body.contains(&call_id), "media room route: {body}");
+    assert!(body.contains(CALL_ADDRESS), "media room route: {body}");
+    assert!(!body.contains(&worker_id), "media room named worker: {body}");
+}
