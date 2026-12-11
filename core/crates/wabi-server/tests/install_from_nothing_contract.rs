@@ -11,8 +11,10 @@
 //! 4. both exchange a message in the starter `general` channel and in a DM;
 //! 5. stop the server, copy the data directory (BACKUP_AND_RECOVERY.md,
 //!    "stop, copy, start"), copy that backup into a new empty directory
-//!    ("Restore onto a clean Authority"), start a server on it and read the
-//!    channel message back;
+//!    ("Restore onto a clean Authority"), write a new sign-in key into the
+//!    copy with `wabi-instance-snapshot rotate-signing-key`, start a server
+//!    on it, check that a sign-in from before the copy is refused, and read
+//!    the channel message back;
 //! 6. the number of environment variables and files the operator has to
 //!    provide stays within the budget below.
 //!
@@ -367,6 +369,31 @@ fn cp_a(source: &Path, destination: &Path) {
     );
 }
 
+/// `wabi-instance-snapshot rotate-signing-key --data-dir DIR`, the step
+/// BACKUP_AND_RECOVERY.md runs on a copied data directory before starting it.
+fn rotate_signing_key(data_dir: &Path) {
+    let old_key = std::fs::read(data_dir.join("jwt_secret")).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_wabi-instance-snapshot"))
+        .env_clear()
+        .arg("rotate-signing-key")
+        .arg("--data-dir")
+        .arg(data_dir)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "rotate-signing-key {}: {stdout} {}",
+        data_dir.display(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        stdout.contains("every sign-in made before is invalid"),
+        "{stdout}"
+    );
+    assert_ne!(std::fs::read(data_dir.join("jwt_secret")).unwrap(), old_key);
+}
+
 // ---------------------------------------------------------------------------
 // The journey
 // ---------------------------------------------------------------------------
@@ -606,6 +633,9 @@ async fn a_blank_machine_reaches_two_people_talking_and_a_restored_backup() {
     let restored_install = root.path().join("restored");
     std::fs::create_dir_all(restored_install.join("data")).unwrap();
     cp_a(&backup.join("wabi-server"), &restored_install.join("data"));
+    // Before starting, write a new sign-in key into the copy so every sign-in
+    // made before the backup stops working (owner decision, question 42).
+    rotate_signing_key(&restored_install.join(DATA_DIR));
     let restored = Server::start(&restored_install).await;
     let livez = Client::new()
         .get(format!("{}/livez", restored.origin))
@@ -613,6 +643,14 @@ async fn a_blank_machine_reaches_two_people_talking_and_a_restored_backup() {
         .await
         .unwrap();
     assert!(livez.status().is_success());
+
+    // A sign-in made before the copy no longer works on the restored server.
+    let (status, body) = call(&restored, Method::GET, "/user/me", Some(&owner_token), None).await;
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "an access token from before the restore is refused: {body}"
+    );
 
     // The owner signs in with a password (no token carried over) and reads
     // the channel message; the invited person can still sign in too.

@@ -143,6 +143,12 @@ enum Command {
         #[arg(long)]
         external_state_reviewed: bool,
     },
+    /// Write a new sign-in key into a stopped data directory (for example one
+    /// restored by copying files), so every earlier sign-in stops working.
+    RotateSigningKey {
+        #[arg(long)]
+        data_dir: PathBuf,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -283,7 +289,37 @@ pub fn run_cli() -> Result<()> {
             receipt,
             external_state_reviewed,
         } => activate_passive(&target_root, &receipt, external_state_reviewed),
+        Command::RotateSigningKey { data_dir } => {
+            let path = rotate_signing_key(&data_dir)?;
+            if let Some(warning) = env_key_warning(
+                std::env::var_os("WABI_JWT_KEY").as_deref(),
+                std::env::var_os("JWT_SECRET").as_deref(),
+            ) {
+                println!("{warning}");
+            }
+            println!("A new sign-in key was written to {}; every sign-in made before is invalid. Bans, password and role changes, revoked bot keys, revoked invites and used recovery codes are as they were in the copy; repeat them.", path.display());
+            Ok(())
+        }
     }
+}
+
+/// Replace the sign-in key of a stopped, unfenced Authority data directory.
+/// A fenced old Authority keeps its key: a passive copy is activated with it.
+fn rotate_signing_key(data: &Path) -> Result<PathBuf> {
+    let data = canonical_directory(data)?;
+    let stopped = ensure_stopped(&data)?;
+    ensure_persisted_keys(&data)?;
+    match fs::symlink_metadata(data.join("wabidb").join(WRITER_FENCE_MARKER)) {
+        Ok(_) => bail!(
+            "this Authority is writer-fenced; a fenced old Authority keeps its sign-in key for the passive move, so it is not replaced"
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    stopped.verify()?;
+    replace_signing_key(&data)?;
+    stopped.verify()?;
+    Ok(data.join("jwt_secret"))
 }
 
 fn archive_sha256(path: &Path) -> Result<[u8; 32]> {
@@ -1408,6 +1444,10 @@ mod tests {
         let _fork_gate = crate::fork_gate::acquire();
         super::ensure_stopped(data)
     }
+    fn rotate_signing_key(data: &Path) -> Result<PathBuf> {
+        let _fork_gate = crate::fork_gate::acquire();
+        super::rotate_signing_key(data)
+    }
 
     fn fixture() -> (tempfile::TempDir, PathBuf, PathBuf, String, PathBuf) {
         let temp = tempfile::tempdir().unwrap();
@@ -2073,6 +2113,74 @@ mod tests {
         fs::copy(data.join("jwt_secret"), target.join("data/jwt_secret")).unwrap();
         activate_passive(&target, &receipt, true).unwrap();
         assert!(!target.join("data/wabidb/writer-fenced-v1").exists());
+    }
+
+    #[test]
+    fn rotate_signing_key_replaces_only_the_key() {
+        let (temp, data, _uploads, _recipient, _) = fixture();
+        let written = rotate_signing_key(&data).unwrap();
+        assert_eq!(written, fs::canonicalize(&data).unwrap().join("jwt_secret"));
+        // The fixture's data dir is <temp>/source-data; assert_new_signing_key
+        // reads <root>/data/jwt_secret, so give it a root whose data is ours.
+        let root = temp.path().join("rotated-root");
+        fs::create_dir(&root).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&data, root.join("data")).unwrap();
+        #[cfg(not(unix))]
+        {
+            fs::create_dir(root.join("data")).unwrap();
+            fs::copy(&written, root.join("data/jwt_secret")).unwrap();
+        }
+        assert_new_signing_key(&root);
+        assert_eq!(
+            fs::read(data.join("wabidb/root_key")).unwrap(),
+            b"fixture-root-key"
+        );
+        assert_eq!(
+            fs::read(data.join("conversation_notes.json")).unwrap(),
+            b"fixture notes"
+        );
+        assert!(!data.join("wabidb/writer-fenced-v1").exists());
+    }
+
+    #[test]
+    fn rotate_signing_key_refuses_a_live_writer() {
+        use fs4::fs_std::FileExt;
+
+        let (_temp, data, _uploads, _recipient, _) = fixture();
+        let path = data.join("wabidb/.lock");
+        let held = {
+            let _fork_gate = crate::fork_gate::acquire();
+            let held = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .open(&path)
+                .unwrap();
+            assert!(FileExt::try_lock_exclusive(&held).unwrap());
+            held
+        };
+        let refused = rotate_signing_key(&data).unwrap_err();
+        assert!(refused.to_string().contains("Authority is running"), "{refused:#}");
+        assert_eq!(fs::read(data.join("jwt_secret")).unwrap(), b"fixture-jwt-secret");
+        drop(held);
+    }
+
+    #[test]
+    fn rotate_signing_key_refuses_a_fenced_tree() {
+        let (_temp, data, _uploads, _recipient, _) = fixture();
+        fence_stopped(&data).unwrap();
+        let refused = rotate_signing_key(&data).unwrap_err();
+        assert!(refused.to_string().contains("writer-fenced"), "{refused:#}");
+        assert_eq!(fs::read(data.join("jwt_secret")).unwrap(), b"fixture-jwt-secret");
+    }
+
+    #[test]
+    fn rotate_signing_key_refuses_a_tree_without_its_keys() {
+        let (_temp, data, _uploads, _recipient, _) = fixture();
+        fs::remove_file(data.join("jwt_secret")).unwrap();
+        assert!(rotate_signing_key(&data).is_err());
+        assert!(!data.join("jwt_secret").exists());
     }
 
     #[test]

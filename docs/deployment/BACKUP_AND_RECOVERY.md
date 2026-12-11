@@ -240,23 +240,25 @@ A [disposable real-process loopback check](../testing/CONTROLLED_PASSIVE_MOVE_20
 4. Restore the backed-up `data/wabi-server/`, `uploads/`, and required configuration/secrets as complete units.
 5. Restore appropriate file ownership/permissions for the service account/container.
 6. Leave a copied `data/wabi-server/wabidb/.lock` in place. The current engine reacquires its OS advisory lock; stale PID text is not ownership. If a legacy `data/wabi-server/.lock` exists, remove only that legacy file after confirming **every old Wabi process is stopped**. Never unlink the engine lock to bypass a live writer.
-7. Start only the Authority first.
-8. Verify `/livez` and `/readyz`.
-9. Log in and verify representative data: owner account, channels, messages/content, uploads, and any critical workspace state.
-10. Only then re-enable optional ingress, TURN/SFU, tunnels, plugins, or other helpers.
+7. Run `wabi-instance-snapshot rotate-signing-key --data-dir <restored data dir>` so every old sign-in stops working; everyone signs in again. The command refuses a running Authority (it takes the engine lock) and a writer-fenced tree. Bans, password and role changes, revoked bot keys, revoked invites and used recovery codes made after the backup are not in the copy; repeat them. If `.env` or the service environment sets `WABI_JWT_KEY` (or `JWT_SECRET`), the server uses that instead of `data/jwt_secret`: set a new value there too, or old sign-ins stay valid.
+8. Start only the Authority first.
+9. Verify `/livez` and `/readyz`.
+10. Log in and verify representative data: owner account, channels, messages/content, uploads, and any critical workspace state.
+11. Only then re-enable optional ingress, TURN/SFU, tunnels, plugins, or other helpers.
 
 For the binary path, restoring the example backup above into a new, empty directory is (the restored server must not run alongside the original on the same port):
 
 ```bash
 mkdir -p /srv/wabi-restored/data
 cp -a ../wabi-backups/2026-09-14/wabi-server /srv/wabi-restored/data/
+/path/to/wabi-instance-snapshot rotate-signing-key --data-dir /srv/wabi-restored/data/wabi-server
 cd /srv/wabi-restored
 /path/to/wabi-server --data-dir ./data/wabi-server --host 0.0.0.0 --port 3000
 # second terminal:
 curl -f http://127.0.0.1:3000/livez && curl -f http://127.0.0.1:3000/readyz
 ```
 
-Then sign in and check representative content (step 9). `core/crates/wabi-server/tests/install_from_nothing_contract.rs` runs this sequence in CI: stop, `cp -a` of the data directory, `cp -a` into an empty directory, start, sign in with a password, read the channel and DM messages back.
+Then sign in and check representative content (step 10). `core/crates/wabi-server/tests/install_from_nothing_contract.rs` runs this sequence in CI: stop, `cp -a` of the data directory, `cp -a` into an empty directory, `rotate-signing-key` on the copy, start, check that an access token from before the copy is refused, sign in with a password, read the channel and DM messages back.
 
 Do not restore by copying selected `.wseg`/`.widx` files into an unrelated live data directory. WabiDB state has ordering, encryption, projection, and checkpoint relationships that should be recovered as one data set.
 
