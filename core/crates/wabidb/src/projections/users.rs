@@ -227,7 +227,10 @@ pub fn preflight_command(
                 .ok_or_else(|| crate::error::WabiError::Validation {
                     command: "user_identity".into(), reason: "account no longer exists".into(),
                 })?;
-            if record.username.is_empty() || record.username.to_lowercase() == current.username.to_lowercase() {
+            // Only a byte-identical re-save skips the check: name_keys depends
+            // on letter case (capital I is drawn like small l), so a case
+            // change alone can make a look-alike.
+            if record.username.is_empty() || record.username == current.username {
                 continue;
             }
         }
@@ -713,6 +716,30 @@ mod tests {
         preflight_command(&[write("user_registered", &user("r0nin", None))], &state).unwrap();
         refused(preflight_command(&[write("user_registered", &user("RONIN", None))], &state));
         refused(preflight_command(&[write("user_registered", &user("\u{ff52}\u{ff4f}\u{ff4e}\u{ff49}\u{ff4e}", None))], &state));
+    }
+
+    #[test]
+    fn preflight_checks_a_case_only_rename_that_makes_a_lookalike() {
+        let (user, write) = identity_fixtures();
+        let state = ProjectionState::new();
+        stored(&state, 1, &user("lena", None));
+        stored(&state, 2, &user("iena", None));
+        // Capital I is drawn like small l: "Iena" looks like "lena".
+        let mut rename = user("Iena", None);
+        rename.user_id = 2;
+        refused(preflight_command(&[write("user_updated", &rename)], &state));
+        // A re-save of the exact stored name and a credential-only patch pass.
+        let mut same = user("iena", None);
+        same.user_id = 2;
+        preflight_command(&[write("user_updated", &same)], &state).unwrap();
+        let mut credential_only = user("", None);
+        credential_only.user_id = 2;
+        preflight_command(&[write("user_updated", &credential_only)], &state).unwrap();
+        // A case change that looks like nobody else still passes.
+        stored(&state, 3, &user("mara", None));
+        let mut recased = user("MARA", None);
+        recased.user_id = 3;
+        preflight_command(&[write("user_updated", &recased)], &state).unwrap();
     }
 
     #[test]

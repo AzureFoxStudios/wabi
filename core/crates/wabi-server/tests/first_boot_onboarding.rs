@@ -2223,6 +2223,42 @@ async fn lookalike_names_are_refused_on_register_guest_and_rename() {
 }
 
 #[tokio::test]
+async fn case_only_rename_into_a_lookalike_is_refused() {
+    let (_tmp, state, app) = identity_server().await;
+    assert_eq!(app.clone().oneshot(register_request("lena")).await.unwrap().status(), StatusCode::OK);
+    let iena = app
+        .clone()
+        .oneshot(request_from("/auth/register", serde_json::json!({"username":"iena","password":"password123"}), None, 1))
+        .await
+        .unwrap();
+    assert_eq!(iena.status(), StatusCode::OK, "iena does not look like lena");
+    let token = json_response(iena).await["accessToken"].as_str().unwrap().to_string();
+    let before = account_names(&state).await;
+    let put = |name: &str| {
+        let mut request = Request::put("/user/settings")
+            .header("content-type", "application/json")
+            .header("authorization", format!("Bearer {token}"))
+            .body(Body::from(serde_json::json!({"displayName":name}).to_string()))
+            .unwrap();
+        request.extensions_mut().insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 42001))));
+        request
+    };
+
+    // Capital I is drawn like small l, so "Iena" looks like "lena".
+    let response = app.clone().oneshot(put("Iena")).await.unwrap();
+    assert!(
+        matches!(response.status(), StatusCode::BAD_REQUEST | StatusCode::CONFLICT),
+        "a case-only rename into a look-alike was accepted: {}",
+        response.status()
+    );
+    assert_eq!(account_names(&state).await, before, "the refused rename changed an account");
+
+    // A re-save of the exact stored name still passes.
+    assert_eq!(app.clone().oneshot(put("iena")).await.unwrap().status(), StatusCode::OK);
+    assert_eq!(account_names(&state).await, before);
+}
+
+#[tokio::test]
 async fn lookalike_clash_does_not_burn_an_invite() {
     let dir = tempfile::tempdir().unwrap();
     let (state, app) = managed_server(dir.path()).await;
