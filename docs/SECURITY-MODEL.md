@@ -271,9 +271,40 @@ Revocation kinds:
   user (cannot target the owner; another administrator only by the owner).
 - **all tokens (epoch bump)** — `revoke_all_tokens()` raises an epoch; any token
   issued before it is rejected.
+- **one sign-in** (branch `claude/bold-pasteur-gfch5s`, build round 8c2; not
+  merged or deployed) — since `45f1d69` the access and refresh tokens of one
+  login, registration or guest join carry one sign-in id in their `jti`
+  (`<sign-in>.<token>`), kept across refreshes and across the device's own
+  password change. `end_sign_in` writes one `signin:<id>` entry in the existing
+  token list (no new stored record); every token of that sign-in is then refused.
+  Older tokens with a plain `jti` have no sign-in id and are handled as before.
+
+Refresh tokens (same branch): a refresh token that was already used and comes
+back ends only the sign-in it belongs to ("token reuse detected; this sign-in was
+ended"); one from before sign-in ids still signs the account out everywhere
+("token reuse detected; all sessions revoked"). A refresh token refused only
+because it is older than a password change, a sign-everyone-out or an account
+cut-off gets a plain 401 and writes nothing. Changing one's own password answers
+with a new token pair that continues the caller's sign-in; every other session is
+still cut off. When guest access closes, every guest account gets the account
+cut-off and a guest refresh answers 401.
+
+Push (same branch): a Web Push record in `web_push.json` remembers the session
+that registered it. Nothing is sent while the account is banned, switched off or
+missing, and a record whose session was cut off (account sign-out, staff reset,
+ban, sign-everyone-out, a password change elsewhere, or the end of its sign-in) is
+deleted at the next push. `POST /api/admin/revoke/token` removes only a device
+registered with that exact `jti` and does not end the sign-in.
 
 HTTP endpoints:
-- `POST /api/auth/logout` — revokes the caller's own `jti`.
+- `POST /api/auth/logout` — with a token that carries a sign-in id (an access
+  token, even one expired up to 31 days), ends that whole sign-in: its tokens,
+  its refresh token, its Socket.IO connections (closed before the answer), its
+  `/ws` call-state connections (closed at their next once-a-second check) and its
+  push devices. A plain-`jti` token revokes only itself, as before. A valid bot key gets
+  403. It does not end Lore connect tokens, bot keys or a media connection on the
+  experimental LiveKit relay. On the branch the web and desktop app do not call
+  it yet; the terminal client does.
 - `POST /api/admin/revoke/user`  `{ "userId": <id> }` (admin + step-up; only the owner may target another administrator)
 - `POST /api/admin/revoke/token` `{ "jti": "<id>" }` (owner only: a `jti`
   names no account, so no rank comparison is possible)
@@ -471,7 +502,7 @@ and `has_role` O(1) and live, instead of a hardcoded constant.
 |--------|------|------|-------|
 | POST | `/api/auth/register` | none | first registrant becomes owner |
 | POST | `/api/auth/login` | password | bcrypt verify |
-| POST | `/api/auth/logout` | bearer | revokes own `jti` |
+| POST | `/api/auth/logout` | bearer | ends the caller's sign-in (plain-`jti` tokens: revokes own `jti`) |
 | POST | `/api/auth/recover` | none | one-time recovery code → reassert owner |
 | POST | `/api/auth/stepup` | bearer | password → 10-min step-up token |
 | POST | `/api/admin/revoke/user` | admin + **step-up** | cannot target the owner; only the owner can revoke another administrator's sessions |

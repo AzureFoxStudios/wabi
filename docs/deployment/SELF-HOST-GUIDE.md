@@ -76,8 +76,9 @@ them on in Settings › Admin › Who can join, and a server that never saved th
 setting stops admitting new guests after the update; a guest then gets 403
 "Guest access is disabled on this server". A server whose saved setting already
 says guests are allowed keeps admitting them (older setup screens ticked that
-box by default), so check the switch after updating. Guests already signed in
-are not signed out by this change.
+box by default), so check the switch after updating. On the same branch, closing
+guest access also signs out guests already inside, so a server that never saved
+the setting signs out every guest at its first start after the update.
 
 Phone browsers require a secure context for geolocation, camera/microphone and
 service workers; a plain LAN HTTP address does not provide one. Text connectivity

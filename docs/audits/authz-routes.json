@@ -514,6 +514,13 @@
    "gate": null
   },
   {
+   "method": "GET",
+   "path": "/admin/users/password-resets",
+   "handler": "super::staff_resets::list",
+   "source": "core/crates/wabi-server/src/api/admin.rs",
+   "gate": null
+  },
+  {
    "method": "POST",
    "path": "/admin/users/reset-password",
    "handler": "reset_user_password",

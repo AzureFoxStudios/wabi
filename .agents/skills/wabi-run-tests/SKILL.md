@@ -63,6 +63,13 @@ Measured on `main` (2026-11-13) as root, without IPv6, with an empty
 | non-root user | `channel_access_contract::failed_retention_write_preserves_policy_and_rolls_back_new_channel` |
 | non-root user | `recovery_peer_operator_contract::allocated_cleanup_failure_closes_admission_and_restart_refuses_remnants` |
 
+Seen once, not on the list (2026-12-11, branch `claude/bold-pasteur-gfch5s`):
+`wabi_sync_contract::health_probe_answers` failed in 1 of 3 full runs with
+"Text file busy (os error 26)" while starting a stand-in `lore` program the test
+had just written, and passed 5 of 5 runs alone. It looks like a write-then-exec
+race with other tests forking in the same process; that is not proven, so rerun
+it alone and read the panic before calling it environmental.
+
 **A failure not on this list is real** until you show otherwise. Read its
 panic message; do not assume it is the environment.
 

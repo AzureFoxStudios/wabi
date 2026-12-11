@@ -50,6 +50,13 @@ Crate: `core/crates/wabi-tui` (workspace member). Target: admins and power users
 - `POST /api/admin/users/reset-password` — `targetUserId`, `newPassword`, `temporary: false`, header `X-Stepup-Token` from `POST /api/auth/stepup`
 - `POST /api/admin/users/clear-login-lockout` — `targetUserId` (currently a no-op that returns success; `api/admin.rs`)
 
+### Sign-out (branch `claude/bold-pasteur-gfch5s`, not merged)
+
+- `o`, `:logout` and switching to a different server URL all go through `App::end_sign_in_locally`: it queues a clone of the old `ApiClient` (old URL and token) in `pending_server_logout`, clears `config.token`/`config.username` before saving, closes the live socket (`LiveClient::disconnect`) and clears messages, unread and users. Re-entering the same URL keeps the sign-in.
+- The main loop calls `App::finish_pending_server_logout`, which sends `POST /api/auth/logout` with the old bearer (5-second limit) before the next key; failure is only logged, and a 401 reads "server did not end the sign-in". On the server that ends the whole sign-in.
+- Live messages and typing are ignored while `config.token` is `None`.
+- App-level tests build a real `App` with `XDG_CONFIG_HOME` pointed at a temp dir, serialised by a static mutex; keep new App tests on that pattern so they never touch the real config file.
+
 ## Build
 
 ```bash

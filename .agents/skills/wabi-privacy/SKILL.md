@@ -87,6 +87,7 @@ This is a **soft delete**. The message content stays in the commit log forever, 
 - Per-channel retention policy (default: 1 day)
 - Calls `delete_message()` — same soft delete
 - Does NOT purge the commit log
+- On branch `claude/bold-pasteur-gfch5s` (not merged): the per-channel body is `api::retention_policy::sweep_expired_channel`, which takes the retention lock one batch at a time and skips a message that will not delete. The full pass also visits every channel in `channel_retention.json`, deleted ones included; `create-dm` sweeps a deleted DM's expired messages before re-creating it and refuses if it cannot. A deleted DM or group on the default policy (no entry of its own) is still not swept in the background, so its expired messages stay readable in the database until it is reopened.
 
 ### The honest "under oath" statement
 
