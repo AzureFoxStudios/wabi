@@ -5978,7 +5978,7 @@
     "modal_restore": "¿Restaurar esta copia?",
     "modal_pause": "¿Pausar las conexiones de la comunidad?",
     "confirm_lan": "Esto abre un receptor HTTP sin cifrar en este ordenador. Continúa solo en una red privada de confianza. Las personas de esa red pueden llegar a la página de inicio de sesión; aun así necesitan una cuenta o una invitación. El reenvío del router, HTTPS y las llamadas son aparte.",
-    "confirm_restore": "Los miembros actuales se desconectarán. La copia seleccionada pasa a ser la comunidad activa; los datos anteriores se conservan para recuperación. Los cambios hechos después de la copia solo permanecen en esa copia conservada.",
+    "confirm_restore": "Los miembros actuales se desconectarán. La copia seleccionada pasa a ser la comunidad activa; los datos anteriores se conservan para recuperación. Los cambios hechos después de la copia solo permanecen en esa copia conservada. Todas las personas, incluido tú, cierran sesión y deben volver a iniciarla con la contraseña que tenían cuando se hizo la copia. Esto vuelve tal como estaba en la copia: expulsiones, cambios de rol y de contraseña, claves de bot revocadas desde entonces (vuelven a funcionar), invitaciones revocadas desde entonces y códigos de recuperación usados desde entonces. Repite esos cambios después de restaurar: expulsa de nuevo, vuelve a revocar las claves de bot y entrega nuevos códigos de recuperación.",
     "confirm_backup": "Los miembros se desconectarán brevemente mientras se copia y verifica una copia de seguridad completa. El alojamiento se reanuda después si estaba en marcha.",
     "confirm_stop": "Los miembros se desconectarán hasta que vuelvas a iniciar el alojamiento. Tu comunidad guardada permanece en este ordenador.",
     "confirm_restart": "Los miembros se desconectarán brevemente mientras el servidor se reinicia. Los datos guardados permanecen en su sitio.",
@@ -6001,7 +6001,7 @@
     "err_clipboard": "Se denegó el acceso al portapapeles. Selecciona y copia la invitación de abajo.",
     "busy_updating": "Actualizando tu comunidad",
     "msg_snapshot_saved": "Copia guardada. Para protegerte de un fallo del disco, detén el alojamiento y copia toda la carpeta de alojamiento a otra unidad.",
-    "msg_snapshot_restored": "Copia restaurada. Los datos anteriores se conservaron en la carpeta de recuperación.",
+    "msg_snapshot_restored": "Copia restaurada. Se cerró la sesión de todas las personas; vuelve a iniciar sesión con tu contraseña. Las claves de bot funcionan como en la copia. Los datos anteriores se conservaron en la carpeta de recuperación.",
     "community_ph": "Nuestro rinconcito"
   },
   "msg_item": {

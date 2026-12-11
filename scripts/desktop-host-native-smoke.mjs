@@ -164,6 +164,11 @@ try {
   assert.equal(restored.serverId, first.serverId); assert.equal(restored.ready, true);
   const account = await invoke('host_account', { ...credentials, register: false });
   assert.ok(account.accessToken, 'owner signs in after native restore');
+  // A restore writes a new signing key (owner's answer 42): the window's stored
+  // sign-in no longer works, so sign in again through the hosting page's form.
+  await waitFor(() => execute('return Boolean(document.getElementById("signin-password"))'), 'owner sign-in form after restore');
+  await execute(`for(const [id,value] of Object.entries(arguments[0])){const input=document.getElementById(id);input.value=value;input.dispatchEvent(new Event('input',{bubbles:true}));} document.getElementById('signin-password').form.requestSubmit();`, [{ 'signin-name': credentials.username, 'signin-password': credentials.password }]);
+  await waitFor(() => execute('return document.body.innerText.includes("Signed in. You can now create an invitation")'), 'owner signs in again in the window after restore');
   await click('Stop'); await click('Continue');
   await waitFor(async () => !(await invoke('host_status')).running, 'native stop');
   await click('Start & open');

@@ -102,6 +102,18 @@ keeps `before-restore-…`. Startup failure retains the failed copy and restores
 the prior tree when it can safely acquire the required leases. A live CLI store
 cannot be renamed by the restore helper.
 
+A restore signs every person out, the owner included: before publishing the
+staged tree, the restore replaces its `jwt_secret` with a new random key (64 hex
+characters, mode 0600), so access and refresh tokens issued before the restore
+get 401. The snapshot and the `before-restore-…` copy keep their own keys;
+`wabidb/root_key`, and so the community identity, is unchanged, and rolling
+back a failed restore puts the old tree back with its old key. These come back
+as they were in the snapshot and do not depend on the key: bans, role and
+password changes, bot keys revoked since (bot keys are not signed with
+`jwt_secret`; they work again), invites revoked since and recovery codes used
+since. Repeat those changes after restoring. Copying the data folder back by
+hand bypasses this and keeps every old sign-in valid.
+
 Stopped operations verify that the held lock still names the same regular file.
 Unix verification compares device and inode, including after relocation; the
 integration's runtime gate uses Linux. Windows uses the canonical stopped-tool

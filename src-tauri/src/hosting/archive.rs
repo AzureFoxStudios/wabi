@@ -388,6 +388,24 @@ pub fn restore_copy(snapshot: &Path, staging: &Path) -> Result<()> {
     copy_verified(snapshot, staging, &manifest)
 }
 
+/// Replace the restored tree's token signing key with a new random one, so
+/// every sign-in issued before the restore (including ones revoked since the
+/// snapshot) stops working. The community identity (wabidb/root_key) stays.
+fn replace_signing_key(tree: &Path) -> Result<()> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes)
+        .map_err(|e| format!("Cannot obtain secure randomness for the sign-in key: {e}"))?;
+    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    let path = tree.join("jwt_secret");
+    fs::remove_file(&path).map_err(|e| e.to_string())?;
+    write_private(&path, hex.as_bytes())?;
+    #[cfg(unix)]
+    fs::File::open(tree)
+        .and_then(|dir| dir.sync_all())
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 /// Keep current and replacement advisory leases held through tree publication.
 /// A restore never renames a possibly live community or removes its original.
 pub fn install_restore(
@@ -406,6 +424,15 @@ pub fn install_restore(
         None
     };
     restore_copy(snapshot, staging)?;
+    // Owner's answer 42: a restore signs everyone out. The snapshot and the
+    // preserved before-restore copy keep their own keys.
+    if replace_signing_key(staging).is_err() {
+        let _ = fs::remove_dir_all(staging);
+        return Err(
+            "Could not write a new sign-in key for the restored community; nothing was replaced"
+                .into(),
+        );
+    }
     // Hold the replacement's own inode before publishing it at the live path.
     let mut staged_lease = SnapshotLease::acquire(staging)?;
     if had_data {
@@ -815,6 +842,53 @@ mod tests {
         assert!(data.join("keep-original").is_file());
         assert!(failed.join("jwt_secret").is_file());
         assert!(data.join("wabidb/.lock").is_file());
+    }
+    #[test]
+    fn install_restore_writes_a_new_signing_key_and_keeps_the_snapshot() {
+        let t = Temporary::new();
+        let data = t.data();
+        let backup = t.0.join("1");
+        snapshot(&data, &backup).unwrap();
+        let original = t.0.join("original");
+        assert!(install_restore(&backup, &data, &t.0.join("staging"), &original).unwrap());
+        let key = fs::read(data.join("jwt_secret")).unwrap();
+        assert_ne!(key, b"jwt-identity");
+        assert_eq!(key.len(), 64);
+        assert!(key
+            .iter()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b)));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(data.join("jwt_secret"))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        // The snapshot and the before-restore copy keep their own key.
+        assert_eq!(
+            fs::read(backup.join("data/jwt_secret")).unwrap(),
+            b"jwt-identity"
+        );
+        validate(&backup).unwrap();
+        assert_eq!(
+            fs::read(original.join("jwt_secret")).unwrap(),
+            b"jwt-identity"
+        );
+        // The community identity does not change.
+        assert_eq!(
+            fs::read(data.join("wabidb/root_key")).unwrap(),
+            fs::read(original.join("wabidb/root_key")).unwrap()
+        );
+        // A second restore of the same snapshot writes yet another key.
+        let second = t.0.join("second");
+        let (staging2, original2) = (t.0.join("staging2"), t.0.join("original2"));
+        assert!(!install_restore(&backup, &second, &staging2, &original2).unwrap());
+        let second_key = fs::read(second.join("jwt_secret")).unwrap();
+        assert_ne!(second_key, key);
+        assert_ne!(second_key, b"jwt-identity");
+        assert_eq!(second_key.len(), 64);
     }
     #[test]
     fn restore_does_not_move_live_data_even_after_backup_validation() {

@@ -129,12 +129,25 @@ Snapshots appear in the hosting folder's `backups` directory. After stopping
 hosting, copy the entire hosting folder, including `host.json` and the snapshots,
 to another disk using your file manager. A copy on the same disk
 protects against some mistakes, but not disk loss. Backups contain community
-secrets and server-readable content; keep them private.
+secrets and server-readable content; keep them private. To restore from a
+copied hosting folder, put the folder back, then choose the snapshot in hosting
+settings and **Restore**; copying the data folder back by hand keeps every old
+sign-in valid.
 
 To restore an available snapshot, choose it in hosting settings and confirm.
 Wabi validates the snapshot, stops hosting, restores through a staging folder
 and keeps the previous data in `before-restore-…`. A failed startup retains
 recovery files. It does not merge communities or delete the previous tree.
+
+A restore signs every person out, the owner included. The restored community
+gets a newly generated sign-in key (`jwt_secret`), so every sign-in made before
+the restore stops working; the snapshot and the `before-restore-…` copy keep
+their own keys, and the community identity stays the same. Everyone signs in
+again with the password they had when the snapshot was taken. These come back
+as they were in the snapshot: bans, role and password changes, bot keys revoked
+since (they work again), invites revoked since and recovery codes used since.
+Repeat those changes after restoring: ban again, revoke the bot keys again and
+give out new recovery codes.
 Keep the saved `host.json` with a full hosting-folder backup: it records the
 community identity, local port and data location. Restoring on a different
 machine currently needs an operator migration; see
