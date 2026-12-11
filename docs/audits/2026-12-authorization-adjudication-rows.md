@@ -575,7 +575,7 @@ Each heading names the area of the app first and, in brackets, the short name of
 | DELETE /api/addons/lore/binding/{channel_id} | SUFFICIENT | ensure_channel_member lore.rs:795; can_lore manage-binding lore.rs:796 |
 | POST /api/addons/lore/promote/from-message | INSUFFICIENT | Membership ties are correct, but it posts a chat message using only require_access: channel timeout and rules-ack are skipped (channel_access.rs:252-266), an... |
 | GET /api/addons/lore/promotes/{message_id} | SUFFICIENT | None→401 lore.rs:1179; ensure_channel_member(first.channel_id) lore.rs:1185 |
-| GET /api/addons/lore/health | PUBLIC_BY_DESIGN | Returns only status; error detail logged, not returned (lore.rs:2887). Operator runbooks use it unauthenticated: .agents/skills/wabi-deploy-debug/SKILL.md:36... |
+| GET /api/addons/lore/health | PUBLIC_BY_DESIGN | Returns only status; error detail logged, not returned (lore.rs:2887). Operator runbooks use it unauthenticated: .agents/skills/wabi-deploy-debug/SKILL.md:36... Update 2026-12-11: now needs a credential (account sign-in incl. guest, bot key, or a Lore connect token still good for its repository); none, made-up or expired gets 401 (owner answer 39, 16a2aed). |
 | POST /api/addons/lore/recordings | SUFFICIENT | admit_recording_upload twice (pre-body and under write admission) lore.rs:2132,2149: ensure_channel_member lore.rs:2081, can_asset_write_lore lore.rs:2083, f... |
 
 ## Projects and bots (unit project-runs)
@@ -654,7 +654,7 @@ Each heading names the area of the app first and, in brackets, the short name of
 
 | Entry point | Verdict | Guard or reason |
 | --- | --- | --- |
-| GET /api/payments/access | PUBLIC_BY_DESIGN | Anonymous/invalid credential returns policy with authenticated:false; asserted public in payment_access_contract.rs:170-174 and :627-629. Non-admin reads nev... |
+| GET /api/payments/access | PUBLIC_BY_DESIGN | Anonymous/invalid credential returns policy with authenticated:false; asserted public in payment_access_contract.rs:170-174 and :627-629. Non-admin reads nev... Update 2026-12-11: now needs an account credential (a guest login included); an anonymous or invalid credential gets 401 with no policy (owner answer 39, b0b93d9; payment_access_contract.rs::payment_access_needs_an_account_credential). |
 | POST /api/payments/access | SUFFICIENT | admit_payment_admin access.rs:95-105 (authenticate_account Bearer-only + admit_current + !is_guest && admin calc access.rs:53-56); write inside admission.run |
 | GET /api/payments/account-links | SUFFICIENT | authenticate_account handlers.rs:111 + admit_payment; list_payment_account_links(auth.user_id) handlers.rs:127, projection prefix-scan by user_id (wabidb pro... |
 | POST /api/payments/account-links | SUFFICIENT | authenticate_account handlers.rs:146 + admit_payment; record user_id = auth.user_id handlers.rs:177; key (user_id,plugin_id) payments.rs:231-236 |
@@ -704,8 +704,8 @@ Each heading names the area of the app first and, in brackets, the short name of
 | GET /api/invites/ | SUFFICIENT | owner(): admin_auth (admin.rs:1129-1138: Bearer-only, !is_guest, is_admin) + owner_user_id == actor, invites.rs:133-143 |
 | POST /api/invites/ | SUFFICIENT | owner() invites.rs:155 -> invites.rs:133-143 (admin_auth + owner singleton equality) |
 | DELETE /api/invites/{id} | SUFFICIENT | owner() invites.rs:201 -> invites.rs:133-143 |
-| GET /api/addons/ | PUBLIC_BY_DESIGN | No extractor, no layer (routes.rs:94). Open intent is unconfirmed: docs/audits/2026-11-backend-security-audit.md F-08 lists it OPEN 'flagged for owner decisi... |
-| GET /api/addons/{id} | PUBLIC_BY_DESIGN | Same data as list_addons; same F-08 owner-decision status. /addons/lore and /addons/tailcat nested routers are distinct (multi-segment). |
+| GET /api/addons/ | PUBLIC_BY_DESIGN | No extractor, no layer (routes.rs:94). Open intent is unconfirmed: docs/audits/2026-11-backend-security-audit.md F-08 lists it OPEN 'flagged for owner decisi... Update 2026-12-11: now needs an account credential (member, guest, admin or bot); none, bad or expired gets 401 (owner answer 39, 9f574d5). |
+| GET /api/addons/{id} | PUBLIC_BY_DESIGN | Same data as list_addons; same F-08 owner-decision status. /addons/lore and /addons/tailcat nested routers are distinct (multi-segment). Update 2026-12-11: now needs an account credential; none, bad or expired gets 401 (owner answer 39, 9f574d5). |
 | POST /api/addons/{id}/switch | SUFFICIENT | admin_auth addons.rs:390 -> admin.rs:1129-1138 (Bearer-only, !is_guest, is_admin) |
 
 ## Helper machines, backups, Anchor proxy, operator tools, Tailcat and the field pilot (unit nodes)
