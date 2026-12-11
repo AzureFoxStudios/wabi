@@ -19,7 +19,21 @@ use wabidb::{
     engine::wabi_store::WabiStore,
 };
 
+/// These fixtures put guest accounts on the server. With no saved join
+/// setting guest access is closed (owner's answer 1), and a server whose guest
+/// access is closed signs its guests out (answer 2), so the fixture saves
+/// guest access open, as a server that has guests would.
+fn admit_guests(path: &Path) {
+    std::fs::create_dir_all(path).unwrap();
+    std::fs::write(
+        path.join("admin_policies.json"),
+        r#"{"auth_policy":{"mode":"open","allowGuest":true}}"#,
+    )
+    .unwrap();
+}
+
 async fn server(path: &Path) -> Arc<AppState> {
+    admit_guests(path);
     Arc::new(
         AppState::new(ServerConfig {
             host: "127.0.0.1".into(),
@@ -5254,6 +5268,7 @@ async fn nobody_can_ban_the_server_owner() {
 
 /// A server whose config names `admins` as configured admins.
 async fn server_with_admins(path: &Path, admins: Vec<i64>) -> Arc<AppState> {
+    admit_guests(path);
     Arc::new(
         AppState::new(ServerConfig {
             host: "127.0.0.1".into(),

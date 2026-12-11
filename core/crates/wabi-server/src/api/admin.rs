@@ -1420,6 +1420,9 @@ async fn save_policy(
         if !matches!(policy.mode.as_str(), "open" | "invite" | "closed") || policy.email_verify_required {
             return json_error(StatusCode::BAD_REQUEST, "Email verification is not implemented; choose open, invite, or closed admission");
         }
+        // Note whether guest access was open before this save, so a closing
+        // is seen as one (question 2).
+        crate::guest_departure::evaluate_at(&state, crate::guest_departure::now_micros()).await;
     }
     {
         let mut guard: tokio::sync::RwLockWriteGuard<'_, PolicyStore> = store.write().await;
@@ -1438,6 +1441,10 @@ async fn save_policy(
         if let Err(error) = guard.set(key.clone(), merged.clone()) {
             return policy_unavailable(&error);
         }
+    }
+    if key == "auth_policy" {
+        // Closing guest access signs out the guests already inside.
+        crate::guest_departure::enforce_guest_admission(&state).await;
     }
     Json(json!({ "config": merged })).into_response()
 }

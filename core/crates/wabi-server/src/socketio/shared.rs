@@ -798,7 +798,20 @@ impl SweepState {
 
 async fn run_boot_sweep(owner: &SweepState) -> bool {
     let Some(state) = owner.upgrade() else { return false; };
-    state.app.instance_operations.run(reap_disconnected_guests(&state)).await;
+    state.app.instance_operations.run(async {
+        crate::guest_departure::enforce_guest_admission(&state.app).await;
+        reap_disconnected_guests(&state).await;
+    }).await;
+    true
+}
+
+/// Sign guests out at once if guest access is closed when the server starts
+/// (question 2): a restart while closed must not let guests back in until
+/// the first sweep, 60 s later.
+async fn run_startup_guest_enforcement(owner: &SweepState) -> bool {
+    let Some(state) = owner.upgrade() else { return false; };
+    state.app.instance_operations.run(
+        crate::guest_departure::enforce_guest_admission(&state.app)).await;
     true
 }
 
@@ -809,6 +822,7 @@ async fn run_boot_sweep(owner: &SweepState) -> bool {
 pub fn spawn_sweep_loop(state: SioState) -> tokio::task::JoinHandle<()> {
     let owner = SweepState::new(state);
     tokio::spawn(async move {
+        if !run_startup_guest_enforcement(&owner).await { return; }
         // Boot sweep: wait one interval so sockets reconnecting after a
         // restart land in connected_users first, then clear every guest
         // row left over from the previous process.
@@ -838,6 +852,9 @@ pub fn spawn_sweep_loop(state: SioState) -> tokio::task::JoinHandle<()> {
                 if u > 0 || v > 0 || g > 0 {
                     tracing::info!("[sweep] removed {} stale connected users, {} empty voice channels, {} empty group call sessions", u, v, g);
                 }
+                // Guest access closed by a hand-edited file, raid mode
+                // running out the other way, or a damaged setting.
+                crate::guest_departure::enforce_guest_admission(&state.app).await;
                 // Guest reconciliation: catches disconnects on_disconnect
                 // missed and guests whose stale socket entry was just swept.
                 reap_disconnected_guests(&state).await;

@@ -182,6 +182,10 @@ pub struct AppState {
     pub steam_http: crate::api::steam::SharedHttpClient,
     /// Guest creation rate limiter (IP → count). WS-5b.
     pub guest_rate_limiter: Arc<RwLock<HashMap<String, (u32, i64)>>>,
+    /// Whether guest access was last seen open or closed, and whether this
+    /// process already signed the guests out for the current closing. In
+    /// memory only; see guest_departure.rs.
+    pub guest_departure_clock: Arc<tokio::sync::Mutex<crate::guest_departure::DepartureClock>>,
     pub registration_rate_limiter: Arc<RwLock<HashMap<String, (u32, i64)>>>,
     /// Web Push subscriptions, VAPID keys and per-account delivery preferences
     /// (`<data_dir>/web_push.json`). See api/push.rs.
@@ -681,6 +685,9 @@ impl AppState {
             steam_cache: Arc::new(Mutex::new(Default::default())),
             steam_http: crate::api::steam::shared_http_client(),
             guest_rate_limiter: Arc::new(RwLock::new(HashMap::new())),
+            guest_departure_clock: Arc::new(tokio::sync::Mutex::new(
+                crate::guest_departure::DepartureClock::Unknown,
+            )),
             registration_rate_limiter: Arc::new(RwLock::new(HashMap::new())),
             push_store,
             tailcat,

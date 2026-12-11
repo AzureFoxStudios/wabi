@@ -1,0 +1,434 @@
+//! Owner's answer to question 2: when guest access closes (guest switch off,
+//! invite only, closed, raid mode, an unreadable setting), every guest account
+//! is signed out. Its tokens are revoked durably, its sockets are cut and its
+//! refresh is refused, whether or not it had a socket open. Registered members
+//! are not touched.
+use std::{net::SocketAddr, path::Path, sync::Arc, time::Duration};
+
+use axum::{
+    body::{to_bytes, Body},
+    extract::ConnectInfo,
+    http::{Method, Request, StatusCode},
+    Router,
+};
+use serde_json::{json, Value};
+use tower::ServiceExt;
+use wabi_server::{
+    api::routes::create_api_router,
+    auth_extractor::JwtClaims,
+    config::{LoreAddonConfig, ServerConfig, ServerRole},
+    state::AppState,
+};
+use wabidb::engine::wabi_store::WabiStore;
+
+#[path = "fixtures/socket_connect.rs"]
+mod socket_connect;
+
+fn config(path: &Path) -> ServerConfig {
+    ServerConfig {
+        host: "127.0.0.1".into(),
+        port: 0,
+        data_dir: path.to_string_lossy().into_owned(),
+        uploads_dir: path.join("uploads").to_string_lossy().into_owned(),
+        jwt_secret: "guest-shutoff-test-only".into(),
+        turn_enabled: false,
+        turn_uri: None,
+        turn_secret: None,
+        node_id: "test".into(),
+        is_primary: true,
+        server_role: ServerRole::Authority,
+        authority_url: None,
+        admin_user_ids: vec![],
+        blacklist_file: path.join("blacklist").to_string_lossy().into_owned(),
+        max_body_size: None,
+        mesh_enabled: false,
+        mesh_peers: vec![],
+        lore: LoreAddonConfig::default(),
+    }
+}
+
+async fn server(path: &Path) -> Arc<AppState> {
+    Arc::new(AppState::new(config(path)).await.unwrap())
+}
+
+/// Store owners can finish before their disk workers release the advisory
+/// lock; retry only that bounded drain (never unlink the lock file).
+async fn reopen_server(path: &Path) -> Arc<AppState> {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        match AppState::new(config(path)).await {
+            Ok(state) => return Arc::new(state),
+            Err(error)
+                if error
+                    .downcast_ref::<wabidb::error::WabiError>()
+                    .is_some_and(|error| matches!(error, wabidb::error::WabiError::AlreadyRunning))
+                    && tokio::time::Instant::now() < deadline =>
+            {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            Err(error) => panic!("reopen failed: {error:?}"),
+        }
+    }
+}
+
+/// A registered member and the owner.
+async fn accounts(state: &AppState) -> (u64, u64) {
+    let member = state.wdb.create_user("member", None, "registered-test-hash").await.unwrap();
+    let owner = state.wdb.create_user("owner", None, "registered-test-hash").await.unwrap();
+    state.wdb.claim_owner(owner).await.unwrap();
+    *state.owner_user_id.write().await = Some(owner as i64);
+    (member, owner)
+}
+
+fn token(state: &AppState, uid: u64, kind: &str) -> String {
+    let now = chrono::Utc::now().timestamp();
+    let claims = JwtClaims {
+        sub: uid.to_string(),
+        username: format!("account-{uid}"),
+        is_guest: false,
+        exp: now + 3600,
+        iat: now,
+        jti: uuid::Uuid::new_v4().to_string(),
+        stepup: false,
+        token_type: kind.into(),
+    };
+    jsonwebtoken::encode(
+        &jsonwebtoken::Header::default(),
+        &claims,
+        &jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes()),
+    )
+    .unwrap()
+}
+
+fn write_auth_policy(dir: &Path, policy: Value) {
+    std::fs::write(
+        dir.join("admin_policies.json"),
+        serde_json::to_vec_pretty(&json!({ "auth_policy": policy })).unwrap(),
+    )
+    .unwrap();
+}
+
+fn open_policy() -> Value {
+    json!({"mode": "open", "allowGuest": true, "allowRegister": true, "emailVerifyRequired": false})
+}
+
+fn app(state: &Arc<AppState>) -> Router {
+    create_api_router(state.clone())
+        .with_state(state.clone())
+        .layer(wabi_server::socketio::create_socket_layer(state.clone()))
+}
+
+async fn request(app: &Router, method: Method, path: &str, bearer: &str, body: Value) -> (StatusCode, Value) {
+    let mut req = Request::builder().method(method).uri(path).header("content-type", "application/json");
+    if !bearer.is_empty() {
+        req = req.header("authorization", format!("Bearer {bearer}"));
+    }
+    let mut req = req.body(Body::from(body.to_string())).unwrap();
+    req.extensions_mut()
+        .insert(ConnectInfo("127.0.0.1:41000".parse::<SocketAddr>().unwrap()));
+    let res = app.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let bytes = to_bytes(res.into_body(), 1024 * 1024).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or_else(|_| json!(String::from_utf8_lossy(&bytes))))
+}
+
+/// A guest made through the real guest route: (user id, access, refresh).
+async fn new_guest(app: &Router, name: &str) -> (u64, String, String) {
+    let (status, body) = request(app, Method::POST, "/auth/guest", "", json!({"username": name})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    (
+        body["user"]["id"].as_u64().unwrap(),
+        body["accessToken"].as_str().unwrap().into(),
+        body["refreshToken"].as_str().unwrap().into(),
+    )
+}
+
+async fn refresh(app: &Router, refresh_token: &str) -> (StatusCode, Value) {
+    request(app, Method::POST, "/auth/refresh", "", json!({"refreshToken": refresh_token})).await
+}
+
+fn claims_of(state: &AppState, token: &str) -> JwtClaims {
+    let mut validation = jsonwebtoken::Validation::default();
+    validation.validate_exp = false;
+    jsonwebtoken::decode::<JwtClaims>(
+        token,
+        &jsonwebtoken::DecodingKey::from_secret(state.config.jwt_secret.as_bytes()),
+        &validation,
+    )
+    .unwrap()
+    .claims
+}
+
+async fn token_revoked(state: &AppState, token: &str) -> bool {
+    let claims = claims_of(state, token);
+    state.is_token_revoked(&claims.jti, claims.sub.parse().unwrap(), claims.iat).await
+}
+
+fn now_micros() -> i64 {
+    chrono::Utc::now().timestamp_micros()
+}
+
+struct SocketClient {
+    app: Router,
+    sid: String,
+    socket_id: String,
+    events: Vec<Value>,
+}
+
+impl SocketClient {
+    async fn transport(app: &Router, method: Method, path: &str, body: String) -> String {
+        let response = tokio::time::timeout(
+            Duration::from_secs(3),
+            app.clone().oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(path)
+                    .header("content-type", "text/plain;charset=UTF-8")
+                    .body(Body::from(body))
+                    .unwrap(),
+            ),
+        )
+        .await
+        .expect("socket transport timed out")
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        String::from_utf8(to_bytes(response.into_body(), 1024 * 1024).await.unwrap().to_vec()).unwrap()
+    }
+
+    fn path(&self) -> String {
+        format!("/socket.io/?EIO=4&transport=polling&sid={}", self.sid)
+    }
+
+    async fn connect(app: &Router, token: &str) -> Self {
+        let open = Self::transport(app, Method::GET, "/socket.io/?EIO=4&transport=polling", String::new()).await;
+        let open: Value = serde_json::from_str(open.strip_prefix('0').unwrap()).unwrap();
+        let mut client = Self {
+            app: app.clone(),
+            sid: open["sid"].as_str().unwrap().into(),
+            socket_id: String::new(),
+            events: vec![],
+        };
+        Self::transport(app, Method::POST, &client.path(), format!("40{}", json!({"token": token}))).await;
+        let answer = socket_connect::within_connect_deadline(async {
+            for _ in 0..20 {
+                let batch = Self::transport(&client.app, Method::GET, &client.path(), String::new()).await;
+                let read = socket_connect::read_connect_batch(&batch, &mut client.events);
+                for _ in 0..read.pings {
+                    Self::transport(&client.app, Method::POST, &client.path(), "3".into()).await;
+                }
+                if let Some(answer) = read.answer {
+                    return answer;
+                }
+            }
+            panic!("no namespace answer to the connect packet");
+        })
+        .await;
+        assert!(answer.starts_with("40"), "{answer}");
+        client.socket_id = socket_connect::accepted_socket_id(&answer).unwrap();
+        client.emit("join", json!("client-supplied identity is ignored")).await;
+        client.event("init").await;
+        client
+    }
+
+    async fn emit(&self, name: &str, payload: Value) {
+        Self::transport(&self.app, Method::POST, &self.path(), format!("42{}", json!([name, payload]))).await;
+    }
+
+    async fn event(&mut self, name: &str) -> Value {
+        for _ in 0..20 {
+            if let Some(index) = self.events.iter().position(|event| event[0] == name) {
+                return self.events.remove(index)[1].clone();
+            }
+            let result = Self::transport(&self.app, Method::GET, &self.path(), String::new()).await;
+            for packet in result.split('\u{1e}') {
+                if let Some(event) = packet.strip_prefix("42") {
+                    self.events.push(serde_json::from_str(event).unwrap());
+                } else if packet == "2" {
+                    Self::transport(&self.app, Method::POST, &self.path(), "3".into()).await;
+                }
+            }
+        }
+        panic!("no {name} event");
+    }
+
+    async fn barrier(&mut self) {
+        self.emit("get-role-definitions", json!(null)).await;
+        self.event("role-definitions-updated").await;
+    }
+}
+
+fn socket_live(state: &AppState, client: &SocketClient) -> bool {
+    state
+        .socket_io()
+        .unwrap()
+        .sockets()
+        .iter()
+        .any(|socket| socket.id.to_string() == client.socket_id)
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn closing_guest_access_signs_out_guests_with_or_without_a_socket() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner) = accounts(&state).await;
+    let app = app(&state);
+    write_auth_policy(dir.path(), open_policy());
+    let owner_token = token(&state, owner, "access");
+
+    let (_a, a_access, a_refresh) = new_guest(&app, "guest-a").await;
+    let (_b, b_access, _b_refresh) = new_guest(&app, "guest-b").await;
+    let mut b_socket = SocketClient::connect(&app, &b_access).await;
+    let member_access = token(&state, member, "access");
+    let mut member_socket = SocketClient::connect(&app, &member_access).await;
+    // Both guests are signed in before the change.
+    assert_eq!(request(&app, Method::GET, "/user/me", &a_access, json!(null)).await.0, StatusCode::OK);
+
+    let (status, body) = request(
+        &app,
+        Method::POST,
+        "/admin/policies/auth_policy",
+        &owner_token,
+        json!({"mode": "open", "allowGuest": false, "allowRegister": true, "emailVerifyRequired": false}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // The guest with a socket is told and cut, without any sweep running.
+    b_socket.event("auth-revoked").await;
+    assert!(!socket_live(&state, &b_socket), "guest socket survived the close");
+    // The guest without a socket is signed out too.
+    let (status, body) = request(&app, Method::GET, "/user/me", &a_access, json!(null)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    let (status, body) = refresh(&app, &a_refresh).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    assert!(token_revoked(&state, &a_access).await);
+    assert!(token_revoked(&state, &b_access).await);
+
+    // The member is untouched.
+    member_socket.barrier().await;
+    assert!(socket_live(&state, &member_socket));
+    assert!(!token_revoked(&state, &member_access).await);
+    let (status, body) = refresh(&app, &token(&state, member, "refresh")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // Opening again does not bring the old guest session back: it was
+    // revoked, not only refused while closed.
+    write_auth_policy(dir.path(), open_policy());
+    let (status, body) = refresh(&app, &a_refresh).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    assert_eq!(request(&app, Method::GET, "/user/me", &a_access, json!(null)).await.0, StatusCode::UNAUTHORIZED);
+}
+
+/// Every way guest access closes signs guests out; members keep refreshing.
+#[tokio::test(flavor = "current_thread")]
+async fn every_closed_variant_closes() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner) = accounts(&state).await;
+    let app = app(&state);
+    let owner_token = token(&state, owner, "access");
+    let variants: [(&str, Box<dyn Fn()>); 4] = [
+        ("invite", Box::new(|| write_auth_policy(dir.path(),
+            json!({"mode": "invite", "allowGuest": true, "allowRegister": true, "emailVerifyRequired": false})))),
+        ("closed", Box::new(|| write_auth_policy(dir.path(),
+            json!({"mode": "closed", "allowGuest": true, "allowRegister": true, "emailVerifyRequired": false})))),
+        ("raid", Box::new(|| {})),
+        ("not json", Box::new(|| std::fs::write(dir.path().join("admin_policies.json"), b"not json").unwrap())),
+    ];
+    for (index, (label, close)) in variants.iter().enumerate() {
+        write_auth_policy(dir.path(), open_policy());
+        let mut req = Request::builder().method(Method::POST).uri("/auth/guest")
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"username": format!("variant-{index}")}).to_string())).unwrap();
+        // A distinct address per guest keeps the hourly guest limit out of it.
+        req.extensions_mut().insert(ConnectInfo(format!("127.0.1.{index}:41000").parse::<SocketAddr>().unwrap()));
+        let res = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK, "{label}");
+        let body: Value = serde_json::from_slice(&to_bytes(res.into_body(), 1 << 20).await.unwrap()).unwrap();
+        let guest_refresh = body["refreshToken"].as_str().unwrap().to_owned();
+        let guest_access = body["accessToken"].as_str().unwrap().to_owned();
+
+        if *label == "raid" {
+            let (status, reply) = request(&app, Method::PUT, "/server-center/raid-mode", &owner_token, json!({"minutes": 30})).await;
+            assert_eq!(status, StatusCode::OK, "{reply}");
+        } else {
+            close();
+        }
+        wabi_server::guest_departure::enforce_guest_admission_at(&state, now_micros()).await;
+        assert!(token_revoked(&state, &guest_access).await, "{label}: guest not signed out");
+        let (status, reply) = refresh(&app, &guest_refresh).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{label}: {reply}");
+        let (status, reply) = refresh(&app, &token(&state, member, "refresh")).await;
+        assert_eq!(status, StatusCode::OK, "{label}: member refresh {reply}");
+        if *label == "raid" {
+            let (status, reply) = request(&app, Method::PUT, "/server-center/raid-mode", &owner_token, json!({"minutes": 0})).await;
+            assert_eq!(status, StatusCode::OK, "{reply}");
+        }
+    }
+}
+
+/// While closed, a guest whose refresh token was never revoked is still
+/// refused with the closing reason: the refresh route reads the setting.
+#[tokio::test(flavor = "current_thread")]
+async fn a_guest_refresh_names_the_closing() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, _owner) = accounts(&state).await;
+    let app = app(&state);
+    write_auth_policy(dir.path(), open_policy());
+    let (_guest, _access, guest_refresh) = new_guest(&app, "unrevoked").await;
+    // Closed by hand, before any pass has signed the guest out.
+    write_auth_policy(dir.path(),
+        json!({"mode": "invite", "allowGuest": true, "allowRegister": true, "emailVerifyRequired": false}));
+    let (status, reply) = refresh(&app, &guest_refresh).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{reply}");
+    assert_eq!(reply["error"], "Guest access is closed on this server", "{reply}");
+    let (status, reply) = refresh(&app, &token(&state, member, "refresh")).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+}
+
+/// A server restarted while closed signs its guests out on the first pass.
+#[tokio::test(flavor = "current_thread")]
+async fn a_restart_while_closed_signs_out_at_boot() {
+    let dir = tempfile::tempdir().unwrap();
+    let (guest_access, member_access) = {
+        let state = server(dir.path()).await;
+        let (member, _owner) = accounts(&state).await;
+        // No socket layer: nothing runs a pass in this process.
+        let app = create_api_router(state.clone()).with_state(state.clone());
+        write_auth_policy(dir.path(), open_policy());
+        let (_guest, access, _refresh) = new_guest(&app, "restart").await;
+        (access, token(&state, member, "access"))
+    };
+    write_auth_policy(dir.path(),
+        json!({"mode": "open", "allowGuest": false, "allowRegister": true, "emailVerifyRequired": false}));
+    let state = reopen_server(dir.path()).await;
+    assert!(!token_revoked(&state, &guest_access).await, "precondition: still valid after restart");
+    assert_eq!(wabi_server::guest_departure::enforce_guest_admission_at(&state, now_micros()).await, 1);
+    assert!(token_revoked(&state, &guest_access).await);
+    assert!(!token_revoked(&state, &member_access).await);
+    // The revocation is durable: it survives another restart.
+    drop(state);
+    let state = reopen_server(dir.path()).await;
+    assert!(token_revoked(&state, &guest_access).await);
+}
+
+/// Allowed twin: with guest access open nothing is touched.
+#[tokio::test(flavor = "current_thread")]
+async fn open_guest_access_touches_nobody() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, _owner) = accounts(&state).await;
+    let app = app(&state);
+    write_auth_policy(dir.path(), open_policy());
+    let (_guest, access, guest_refresh) = new_guest(&app, "stays").await;
+    let mut socket = SocketClient::connect(&app, &access).await;
+    assert_eq!(wabi_server::guest_departure::enforce_guest_admission_at(&state, now_micros()).await, 0);
+    socket.barrier().await;
+    assert!(socket_live(&state, &socket));
+    assert!(!token_revoked(&state, &access).await);
+    let (status, reply) = refresh(&app, &guest_refresh).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    let (status, reply) = refresh(&app, &token(&state, member, "refresh")).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+}

@@ -19,7 +19,7 @@ The Authority writes blacklist changes with a temporary file and rename. Active 
 
 An `ip` entry denies HTTP and Socket.IO requests from the resolved client address. Without `WABI_TRUSTED_PROXIES`, the address is the direct socket peer and forwarding headers are ignored. When that setting names trusted proxy CIDRs, Wabi uses the rightmost untrusted address in `X-Forwarded-For`; configure only proxies you control. A tunnel or reverse proxy can make many people share one observed address. Check the address before adding an IP restriction; an IP address is a weak, shared signal and does not prove account identity.
 
-Account bans are local to this server. Temporary raid controls require invitations for new accounts and pause guest creation without retaining additional messages. Neither mechanism prevents determined evasion through another address or independently hosted Wabi server.
+Account bans are local to this server. Temporary raid controls require invitations for new accounts and pause guest creation without retaining additional messages. Closing guest access, by turning guests off, choosing invite-only or closed admission, or starting raid controls, also signs out guests already inside: their sessions are revoked durably, their live connections are cut and their sign-in is not renewed. A server restarted while guest access is closed does the same at startup. A join setting that cannot be read counts as closed, so a damaged `admin_policies.json` signs every guest out. A relay (TURN) password already handed out stays valid until it runs out. Neither mechanism prevents determined evasion through another address or independently hosted Wabi server.
 
 ## Case evidence
 

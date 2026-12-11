@@ -621,6 +621,16 @@ async fn handle_refresh(
     let handle = user_row.handle.clone();
     let color = user_row.color.clone();
     let is_guest = user_row.password_hash.is_empty();
+    // A guest is not renewed while guest access is closed (question 2). The
+    // refresh token above is already spent, so the session ends here.
+    if is_guest
+        && crate::guest_departure::evaluate_at(&state, crate::guest_departure::now_micros()).await
+            == crate::guest_departure::GuestStanding::Closed
+    {
+        return Err(AppError::Unauthorized(
+            "Guest access is closed on this server".into(),
+        ));
+    }
 
     // Mint fresh access + refresh pair
     let (access_token, refresh_token) =
@@ -737,6 +747,8 @@ async fn handle_guest(
         state.wdb.create_user(&username, None, "").await?
     };
     let user_id = user_id_u64 as i64;
+    // A later closing of guest access must sign this guest out (question 2).
+    crate::guest_departure::guest_admitted(&state).await;
 
     let (access_token, refresh_token) =
         generate_account_jwts(&state, user_id, &username, true, None).await?;

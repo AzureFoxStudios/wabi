@@ -1152,14 +1152,20 @@ async fn put_raid_mode(
     let until = if input.minutes == 0 { None } else {
         Some((chrono::Utc::now() + chrono::Duration::minutes(input.minutes as i64)).to_rfc3339())
     };
-    let mut guard = store.write().await;
-    let before = guard.data.clone();
-    guard.data.raid_mode.until = until.clone();
-    if let Err(error) = guard.persist() {
-        guard.data = before;
-        tracing::error!(%error, "failed to persist raid posture");
-        return json_error(StatusCode::SERVICE_UNAVAILABLE, "Raid posture could not be saved");
+    // Note whether guest access was open before raid mode (question 2).
+    crate::guest_departure::evaluate_at(&state, crate::guest_departure::now_micros()).await;
+    {
+        let mut guard = store.write().await;
+        let before = guard.data.clone();
+        guard.data.raid_mode.until = until.clone();
+        if let Err(error) = guard.persist() {
+            guard.data = before;
+            tracing::error!(%error, "failed to persist raid posture");
+            return json_error(StatusCode::SERVICE_UNAVAILABLE, "Raid posture could not be saved");
+        }
     }
+    // Raid mode closes guest access: sign out the guests already inside.
+    crate::guest_departure::enforce_guest_admission(&state).await;
     Json(json!({ "active": until.is_some(), "until": until })).into_response()
 }
 
