@@ -81,7 +81,7 @@ Updated 2026-12-10, at `014efec`; rows for later work name their own commits, th
 | Extra hunts | Done. Six areas the earlier passes missed gave 23 findings. All 5 vulnerabilities were confirmed. The other 18 had no second reading until 10 December: then 11 were found real, 3 already fixed and 4 not a problem. `findings.json` still says "unverified" for them. |
 | Rank rule | Done on the branch. A map made 136 entries for staff powers; 84 broke the rule and 78 of those were changed. The round ran 32 tasks: 31 fixed, 1 blocked because the sandbox cannot build the desktop shell (a later task did it). Any admin can still delete a whole community channel; that was not fixed. |
 | Admins-on-admins switch | Built on the branch in 6 tasks: 5 fixed, 1 partly fixed. Off by default; only the owner can change it. Its warning text changed after the owner approved the wording. |
-| Missing refusal tests | Done. 24 tasks: 22 added tests for refusals that already worked, 1 found a case that is not refused (owner question 46), 1 closed a remaining hole. |
+| Missing refusal tests | Done. 24 tasks: 22 added tests for refusals that already worked, 1 found a case that is not refused (owner question 46; the owner chose to leave it as is, see the outcome under the answers), 1 closed a remaining hole. |
 | Reviews, all four rounds | Done. 145 problems reported; 129 confirmed, 13 not a problem, 3 not second-read until 10 December, when all 3 were judged already fixed. 3 confirmed problems were rated high by both the reviewer and the second reader, all found in fix commits: two fixes that left a way round, and one new fault a fix added. 74 repair tasks: 68 fixed, 4 partly fixed, 2 changed nothing. |
 | Findings overall | 259 findings: 56 confirmed, 18 unverified. `results/findings.json` |
 | Repeat-run checks | Four checks during the audit, new tests run three times each, and one after the round of 10 December (no test changed result; three timing risks noted, not named). One found a flaky test; its connection helper was fixed in `5b92f54`. After the connect-helper fix (`36435a1`, `1ca43db`), the 8 changed test files ran 3 times each and `channel_access_contract` 15 times; no test changed result. After build round 8b1, the 12 server test targets it touched and the frontend unit suite ran 3 times each; no test changed result. |
@@ -237,6 +237,8 @@ One instruction runs through the answers: Wabi is free software run by many kind
 
 Question 46 (the resumable upload chunk route): the owner put upload reliability first. Require the account that started the upload only if the plan shows that this cannot break or interrupt an upload from any current client; otherwise leave the route as it is and say why.
 
+Outcome for question 46 (build round 8b2): left as is, and why. The chunk route keeps the per-upload token (`x-upload-token`) as its only credential; the server now documents it as a capability token for one upload, so whoever holds it can append the next bytes. Requiring the account would interrupt uploads that run today: a sign-in pass lasts 15 minutes, the web app renews it on a 60-second timer that fails silently when offline or when the tab is throttled, the web app's chunk loop gives up after a few quick retries on 401, and installed desktop apps carry that same loop until they are updated. So a long upload would stop in the middle at the first chunk after a lapse. The token is handed out only to the account that started the upload; resuming and completing an upload still need that account. A test (`a_chunk_with_a_wrong_upload_token_is_refused_and_stages_nothing`) shows that a chunk with a wrong token is refused and leaves the staged bytes and the upload position unchanged. Still possible: anyone who obtains a live upload token (for example from the uploader's device or from a proxy that logs headers) can append the next bytes of that upload until it completes; they cannot complete it or publish it.
+
 Deleting a whole community channel: a setting the owner changes, so one owner can keep it to themselves and another can leave it to staff. Agent's reading of the default: owner only, as rank rule 5 implies; the owner can open it to admins.
 
 #### Choices the agent took where the owner's words left room (2026-12-10)
@@ -261,7 +263,7 @@ The planning round's checker compared every plan with the owner's own words and 
 
 Small questions still open with the owner: whether a group can be set so only its leader pins (recorded with the group-leader idea); how long the gentler guest notice waits before guests are signed out (ten minutes suggested); what a server ban placed from a report does when its target is a guest.
 
-New questions from build round 8b1, found by the sweep that followed the build. Each is a yes or no, and nothing was changed for any of them:
+New questions from build round 8b1, found by the sweep that followed the build. Nothing was changed for any of them when they were found; the owner answered all four on 11 December (sixth reply, below), where they are numbered 13 to 16:
 
 - Is the Tailcat private-access address a "helper machine" under answer 8? Today any signed-in guest or bot can register its own device key, which is allowed at once (`POST /api/addons/tailcat/keys`), and then gets that address from `GET /api/addons/tailcat/connect`.
 - Should people who are not signed in keep seeing the call relay server's host and port at `GET /api/media/runtime`? Today that is public on purpose and a test pins it; the relay password is not shown there.
@@ -290,6 +292,17 @@ Fifth reply (owner, 2026-12-10): "1a 2a 3a 4a5a 6unsure, open to either. 7a 8a 9
 | 9 | Are the Lore role settings pushed to everyone when they change | "github protocol". Agent's reading: on GitHub a project's access settings are shown to its admins only and everyone else sees their own access, so admins receive the settings and everyone else receives only a signal that something changed. |
 
 These release the held question-32 tasks and the held Announcement task. A read-only planning round re-checks those against the current code and plans the rest before anything is built.
+
+Sixth reply (owner, 2026-12-11): "13a 14a 15 make a setup decision so servers can be anti-bots. 16 a bit greek to me, please make a judgement call", on the four questions from build round 8b1 above. Option (a) was the agent's recommendation each time.
+
+| # | Question | Answer |
+|---|---|---|
+| 13 | May a guest or a bot register a private-access (Tailcat) device key, which is accepted at once and gives them the private-access address | (a): no, registered members only. |
+| 14 | Is the call relay's host and port shown to people who are not signed in (`GET /api/media/runtime`) | (a): no, hidden until sign-in. The test that pins today's public answer changes with the rule. Agent's note: anything the sign-in screen itself needs from that route stays public; the planning round checks what that is. |
+| 15 | May a bot download a file by its fingerprint | "make a setup decision so servers can be anti-bots". A setting the owner changes. Agent's reading: when nothing is saved bots keep the download, which is what the server does today and what the agent had recommended; a settings file that cannot be read refuses bots. A wider "no bots on this server" switch is recorded as an idea and not built. |
+| 16 | Does the choice for 8 (a guest gets the relay addresses needed to join a voice channel) also cover media rooms in text channels | Left to the agent. Agent's choice: yes, the same as voice channels, the recommended answer: a guest receives relay addresses only for a media room in a channel that guest can open. Whether a guest may start such a room follows answer 3 (guests do not ring members), if starting one alerts anybody; the planning round checks that in the code. It can be reversed. |
+
+A read-only planning round turns these four into build tasks, and a second reader attacks each plan, before anything is built.
 
 Ideas the owner raised on 10 December, recorded and not built: an "ask to speak or share" mode for meetings; a group leader; a "stop all calls" emergency button (the owner doubted it); a way to recover an account without email that does not depend on persuading an admin (the owner is looking for a non-invasive one); guardrails so one person's AI allowance is not used up by a group. Also recorded: private access carrying other services, such as remote control of other computers, which the owner has a use for. `docs/plans/2026-09-01-tailcat-private-access.md` lists service targets beyond the Wabi server as a rejected direction, so this needs the owner to reverse that and a design of its own (which services, and which key may reach which machine).
 
