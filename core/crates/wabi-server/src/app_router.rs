@@ -904,6 +904,24 @@ async fn ip_deny_middleware(
     next.run(request).await
 }
 
+/// The main listener answers 403 to every `/api/operator` path, whatever the
+/// peer and headers, before any route runs (owner's answer 44). The routes are
+/// served by `build_operator_router` on the loopback-only operator door.
+async fn refuse_operator_paths(request: Request, next: axum::middleware::Next) -> Response {
+    let path = request.uri().path();
+    if path == "/api/operator" || path.starts_with("/api/operator/") {
+        return (
+            StatusCode::FORBIDDEN,
+            [(CACHE_CONTROL, "no-store, private")],
+            axum::Json(serde_json::json!({
+                "error": "Operator commands are served only on the local operator port (WABI_OPERATOR_PORT, default 3091)"
+            })),
+        )
+            .into_response();
+    }
+    next.run(request).await
+}
+
 const MAX_JSON_BODY_BYTES: usize = 2 * 1024 * 1024;
 
 /// Raw file routes must accept JSON files under the file/transport budget.
@@ -1048,6 +1066,9 @@ pub fn build_app_router(state: Arc<AppState>) -> Router {
         // Checkpoint control must remain outside operation admission: it drains
         // that gate, and status must remain reachable while it owns the pause.
         .merge(crate::checkpoint_jobs::routes())
+        // Owner's answer 44: break-glass and checkpoint commands are served
+        // only on the local operator door, never on this listener.
+        .layer(axum::middleware::from_fn(refuse_operator_paths))
         .layer(axum::middleware::from_fn_with_state(state.clone(), ip_deny_middleware))
         .layer(axum::middleware::from_fn(json_body_budget_middleware))
         // Also bound direct Body readers (including Socket.IO polling), not

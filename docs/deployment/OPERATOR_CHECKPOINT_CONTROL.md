@@ -23,6 +23,7 @@ Configure the running Authority:
 
 ```sh
 WABI_OPERATOR_SECRET=<your-local-operator-secret>
+WABI_OPERATOR_PORT=3091   # optional; 3091 is the default
 WABI_CHECKPOINT_DIR=/path/to/checkpoints
 WABI_CHECKPOINT_RECIPIENT=age1...
 ```
@@ -56,10 +57,17 @@ headroom check, and synchronous filesystem calls cannot be preempted.
 
 `POST /api/operator/checkpoints/` starts a job and returns HTTP 202 with its ID.
 `GET /api/operator/checkpoints/` returns enabled state, the active ID and recent
-job records. Both require the **actual socket peer** to be loopback and the
-`x-operator-secret` header to match `WABI_OPERATOR_SECRET`. A member token or a
-forwarded loopback header is insufficient. Use the local console or SSH to run
-the request on the Authority computer. Protect the secret from shell history
+job records. These routes are served only on the operator port, which the
+Authority opens on `127.0.0.1` alone when `WABI_OPERATOR_SECRET` is set
+(`WABI_OPERATOR_PORT`, default 3091); the main port answers 403 to every
+`/api/operator` path. They also require the **actual socket peer** to be
+loopback and the `x-operator-secret` header to match `WABI_OPERATOR_SECRET`. A
+member token or a forwarded loopback header is insufficient. Use the local
+console or SSH to run the request on the Authority computer (inside the
+container with Docker), for example
+`curl -X POST -H 'x-operator-secret: <secret>' http://127.0.0.1:3091/api/operator/checkpoints/`
+(before this change the same request went to the main port, 3001 by default,
+which now answers 403). Protect the secret from shell history
 and command arguments by supplying it through a private client configuration.
 
 A second creation request while a job runs returns HTTP 409. These routes are
@@ -97,8 +105,9 @@ ciphertext/inventory digest and size, using the community P256 key and a
 separate signature domain. It contains no private key, server configuration
 or operator path. Allocation knowledge remains `unknown`.
 
-`GET /api/operator/checkpoints/<id>/source-context` uses the same actual
-loopback socket peer plus operator secret as checkpoint creation; account
+`GET /api/operator/checkpoints/<id>/source-context` is served on the same
+operator port and uses the same actual loopback socket peer plus operator
+secret as checkpoint creation; account
 JWTs, step-up tokens and forwarded loopback headers do not admit it. Retrieval
 requires a Ready job whose bounded private persisted record still matches,
 valid signed context, and unchanged archive bytes. Missing, corrupted,

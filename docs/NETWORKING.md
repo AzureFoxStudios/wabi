@@ -64,7 +64,7 @@ Caddy is the repository's boring reverse-proxy/TLS option, not a mandatory compo
 
 When using a reverse proxy, preserve the HTTP and realtime upgrade behavior Wabi requires and keep the origin private where practical.
 
-A proxy on the same host as Wabi must set `X-Forwarded-For` (or `X-Real-IP`). Caddy does by default; nginx needs `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`. A loopback request with no forwarding header is treated as a console caller by the break-glass `/api/operator` routes, which then rely on `WABI_OPERATOR_SECRET` alone (`docs/SECURITY-MODEL.md` §7).
+A proxy on the same host as Wabi should set `X-Forwarded-For` (or `X-Real-IP`) so rate limiting and address bans see the real client. Caddy does by default; nginx needs `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`. The break-glass `/api/operator` routes do not depend on it: the main port answers 403 to every `/api/operator` request whatever the proxy sends, and those routes are served only on the separate operator port on `127.0.0.1` (`WABI_OPERATOR_PORT`, default 3091). Never forward that port (`docs/SECURITY-MODEL.md` §7).
 
 ## 4. Calls and media
 

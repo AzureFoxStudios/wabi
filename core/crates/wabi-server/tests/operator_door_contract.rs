@@ -21,13 +21,16 @@ use std::{
 };
 use tower::ServiceExt;
 use wabi_server::{
-    app_router::build_operator_router,
+    app_router::{build_app_router, build_operator_router},
+    auth_extractor::JwtClaims,
     config::{LoreAddonConfig, ServerConfig, ServerRole},
     state::AppState,
 };
 use wabidb::engine::wabi_store::WabiStore;
 
 const SECRET: &str = "isolated-operator-door-contract-secret";
+const REFUSAL: &str =
+    "Operator commands are served only on the local operator port (WABI_OPERATOR_PORT, default 3091)";
 
 fn config(root: &Path) -> ServerConfig {
     assert!(std::env::var_os("WABIDB_ROOT_KEY").is_none());
@@ -136,6 +139,107 @@ async fn operator_door_serves_break_glass_and_checkpoints() {
     }
 }
 
+fn token(state: &AppState, uid: u64) -> String {
+    let now = chrono::Utc::now().timestamp();
+    jsonwebtoken::encode(
+        &jsonwebtoken::Header::default(),
+        &JwtClaims {
+            sub: uid.to_string(),
+            username: format!("user-{uid}"),
+            is_guest: false,
+            exp: now + 3600,
+            iat: now - 60,
+            jti: uuid::Uuid::new_v4().to_string(),
+            stepup: false,
+            token_type: "access".into(),
+        },
+        &jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes()),
+    )
+    .unwrap()
+}
+
+async fn me(app: &Router, bearer: &str) -> StatusCode {
+    let mut request = Request::get("/api/user/me")
+        .header("authorization", format!("Bearer {bearer}"))
+        .body(Body::empty())
+        .unwrap();
+    request
+        .extensions_mut()
+        .insert(ConnectInfo("127.0.0.1:33001".parse::<SocketAddr>().unwrap()));
+    app.clone().oneshot(request).await.unwrap().status()
+}
+
+/// Owner's answer 44: the main listener refuses every /api/operator path,
+/// even for the request that operator_auth admits (loopback peer, no
+/// forwarding header, the right secret), so break-glass and checkpoint
+/// commands work only through the local operator door.
+#[tokio::test]
+async fn main_router_refuses_operator_paths_even_for_a_console_caller() {
+    let root = tempfile::tempdir().unwrap();
+    let state = Arc::new(AppState::new(config(root.path())).await.unwrap());
+    let owner = state
+        .wdb
+        .create_user("main_owner", None, "generated-fixture-hash")
+        .await
+        .unwrap();
+    let other = state
+        .wdb
+        .create_user("main_other", None, "generated-fixture-hash")
+        .await
+        .unwrap();
+    state.claim_ownership(owner as i64, "main_owner").await.unwrap();
+    let bearer = token(&state, owner);
+    let main = build_app_router(state.clone());
+    assert_eq!(me(&main, &bearer).await, StatusCode::OK, "token works before");
+
+    let reset_missing = r#"{"userId":424242}"#.to_string();
+    let reset_other = format!(r#"{{"userId":{other}}}"#);
+    let requests: [(&str, &str, &str); 7] = [
+        ("GET", "/api/operator/status", ""),
+        ("POST", "/api/operator/revoke-all", ""),
+        ("POST", "/api/operator/reset-owner", &reset_missing),
+        ("POST", "/api/operator/reset-owner", &reset_other),
+        ("GET", "/api/operator/checkpoints/", ""),
+        ("GET", "/api/operator/checkpoints", ""),
+        ("GET", "/api/operator/checkpoints/peer-verifications", ""),
+    ];
+    for (method, path, body) in requests {
+        let (status, answer) = call(&main, method, path, Some(SECRET), false, body).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path} on the main listener: {answer}");
+        assert_eq!(answer["error"], REFUSAL, "{method} {path}");
+    }
+    // Unrouted paths under the prefix get the same answer, not the app.
+    for path in ["/api/operator", "/api/operator/", "/api/operator/unknown"] {
+        let (status, answer) = call(&main, "GET", path, Some(SECRET), false, "").await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {answer}");
+        assert_eq!(answer["error"], REFUSAL, "{path}");
+    }
+    assert_eq!(*state.owner_user_id.read().await, Some(owner as i64), "owner unchanged");
+    assert_eq!(me(&main, &bearer).await, StatusCode::OK, "no revoke-all happened");
+    // Neighbouring paths are not swallowed by the refusal.
+    let (status, _) = call(&main, "GET", "/api/operators", None, false, "").await;
+    assert_ne!(status, StatusCode::FORBIDDEN, "/api/operators is not an operator path");
+
+    // Twin: the same requests through the operator door are served.
+    let door = build_operator_router(state.clone());
+    for (method, path) in [
+        ("GET", "/api/operator/status"),
+        ("GET", "/api/operator/checkpoints/"),
+        ("GET", "/api/operator/checkpoints/peer-verifications"),
+    ] {
+        let (status, answer) = call(&door, method, path, Some(SECRET), false, "").await;
+        assert_eq!(status, StatusCode::OK, "{method} {path} on the door: {answer}");
+    }
+    let (status, answer) =
+        call(&door, "POST", "/api/operator/reset-owner", Some(SECRET), false, &reset_other).await;
+    assert_eq!(status, StatusCode::OK, "reset-owner on the door: {answer}");
+    assert_eq!(*state.owner_user_id.read().await, Some(other as i64));
+    let (status, answer) =
+        call(&door, "POST", "/api/operator/revoke-all", Some(SECRET), false, "").await;
+    assert_eq!(status, StatusCode::OK, "revoke-all on the door: {answer}");
+    assert_eq!(me(&main, &bearer).await, StatusCode::UNAUTHORIZED, "revoke-all on the door ends the token");
+}
+
 // ---------------------------------------------------------------------------
 // The real binary
 // ---------------------------------------------------------------------------
@@ -237,8 +341,9 @@ fn defaulted_operator_port_that_cannot_open_refuses_to_start() {
     assert!(stderr.contains("127.0.0.1:3091"), "{stderr}");
 }
 
-#[tokio::test]
-async fn operator_door_opens_on_its_own_loopback_port() {
+/// Starts the binary with its operator door on a free port; returns the
+/// server, the main listener's address and the door's port once ready.
+async fn start_with_door() -> (Server, String, u16, reqwest::Client) {
     let port = {
         let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         probe.local_addr().unwrap().port()
@@ -280,6 +385,35 @@ async fn operator_door_opens_on_its_own_loopback_port() {
         assert!(Instant::now() < deadline, "main listener never became ready");
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
+    (server, main, port, client)
+}
+
+#[tokio::test]
+async fn operator_port_serves_and_main_port_refuses() {
+    let (server, main, port, client) = start_with_door().await;
+    let door = client
+        .get(format!("http://127.0.0.1:{port}/api/operator/status"))
+        .header("x-operator-secret", SECRET)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(door.status(), reqwest::StatusCode::OK);
+    let refused = client
+        .get(format!("http://{main}/api/operator/status"))
+        .header("x-operator-secret", SECRET)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), reqwest::StatusCode::FORBIDDEN);
+    assert_eq!(refused.headers()["cache-control"], "no-store, private");
+    let body: Value = refused.json().await.unwrap();
+    assert_eq!(body["error"], REFUSAL);
+    drop(server);
+}
+
+#[tokio::test]
+async fn operator_door_opens_on_its_own_loopback_port() {
+    let (server, _main, port, client) = start_with_door().await;
     let door = format!("http://127.0.0.1:{port}");
     let status = client
         .get(format!("{door}/api/operator/status"))

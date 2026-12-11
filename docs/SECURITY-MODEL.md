@@ -166,7 +166,7 @@ unmanageable. The hardening below defends against both:
 | 0 | Real `is_admin` / `has_role` | `state.rs:342`, `:362` | Authorization is actually enforced |
 | 1 | Token revocation (`jti`) | `state.rs:120` `RevocationStore`, `auth_extractor.rs` | Kill a token/user/all without rotating secret |
 | 2 | Hybrid governance | `admin.rs` transfer-ownership, recovery-codes | Ownership can move; owner can re-assert via codes |
-| 3 | Break-glass operator | `api/operator.rs`, `routes.rs:54` | Loopback-only recovery when locked out |
+| 3 | Break-glass operator | `api/operator.rs`, `app_router.rs` `build_operator_router`, `startup.rs` `operator_door_plan` | Recovery when locked out, served only on a separate 127.0.0.1 port |
 | 4 | Step-up authentication | `auth.rs:366` `handle_stepup`, `admin.rs:648` `admin_auth_stepup` | Destructive actions need a fresh password proof |
 | 5 | `jwt_secret` hardening | `main.rs:211` `resolve_jwt_secret` | No weak built-in default secret |
 | 6 | wabiDB `rbac_roles` index | `projections/audit.rs:130` `get_role`, `engine/wabi_store.rs:144` `get_user_role` | Live role lookup backing `is_admin` |
@@ -431,41 +431,72 @@ server.
 
 ## 7. Break-glass operator (loopback only)
 
-`/api/operator/*` (`api/operator.rs`) is for the "person with console access to
-the machine" scenario: the owner is compromised/locked out **and** recovery
-codes are unavailable.
+`/api/operator/*` (`api/operator.rs`) and the checkpoint routes under
+`/api/operator/checkpoints` (`checkpoint_jobs.rs`) are for the "person with
+console access to the machine" scenario: the owner is compromised/locked out
+**and** recovery codes are unavailable.
 
-Both guards must pass or the request is rejected:
+**Where they are served (owner's answer 44).** Only on the operator door, a
+second listener the Authority binds to `127.0.0.1` alone, on
+`WABI_OPERATOR_PORT` (default `3091`), and only when `WABI_OPERATOR_SECRET` is
+set (`startup.rs` `operator_door_plan`, `app_router.rs`
+`build_operator_router`). The door serves these routes and nothing else; any
+other path there is 404. Without a secret there is no door. When the secret is
+set and the door cannot open (the port is taken, `WABI_OPERATOR_PORT` is
+malformed, or it is the main port, including the default 3091 when the main
+port is 3091), the server refuses to start and the message names the port and
+`WABI_OPERATOR_PORT`, so the emergency commands are never silently missing.
+Desktop-hosted servers run without an operator secret, so they have no door.
+
+The main listener answers **403** to every `/api/operator` path before any
+route runs, whatever the peer address, the headers or the secret
+(`app_router.rs` `refuse_operator_paths`): `{"error":"Operator commands are
+served only on the local operator port (WABI_OPERATOR_PORT, default 3091)"}`.
+A reverse proxy, tunnel, Anchor relay or the Tailcat pipe forwarder all reach
+the main listener, so none of them can reach these routes, however it is
+configured. The built-in service gateway refuses a `service_endpoints.json`
+entry that points at the Authority's own listener or at a loopback address on
+the operator port (`service_access.rs`, `registry`), so it cannot tunnel a
+member into the door either.
+
+On the door, both guards must still pass or the request is rejected:
 1. **Loopback only** — `is_loopback` checks `ConnectInfo` source IP
-   (`operator.rs:47`). Routed via `into_make_service_with_connect_info` in
-   `main.rs`. A request that carries a forwarding header (`Forwarded`,
+   (`operator.rs:47`). A request that carries a forwarding header (`Forwarded`,
    `X-Forwarded-For`, `X-Forwarded-Host`, `X-Real-IP`, `CF-Connecting-IP`) or a
    Tailcat pipe tag (`x-wabi-pipe-auth`, `x-wabi-pipe-client`) is refused even
-   from a loopback peer (`FORWARDING_HEADERS`, `operator.rs:80`). A same-host
-   Caddy, cloudflared or Anchor relays internet clients from `127.0.0.1`, and
-   the in-process Tailcat forwarder relays Tailcat members and enrolled guests
-   from `127.0.0.1` marked only by those pipe tags.
-   The guard can only see relays that add one of these headers. A same-host
-   proxy that adds none (a bare nginx `proxy_pass` sets no `X-Forwarded-For`
-   or `X-Real-IP`) makes every client it relays look like a console caller,
-   leaving only the secret. Such a proxy must set `X-Forwarded-For` or
-   `X-Real-IP`, or must not proxy `/api/operator`. The built-in service
-   gateway refuses a `service_endpoints.json` entry that points at the
-   Authority's own listener (`service_access.rs`, `registry`), so it cannot
-   tunnel a member into these routes.
+   from a loopback peer (`FORWARDING_HEADERS`, `operator.rs:80`). Because the
+   door listens on `127.0.0.1` only, a caller must be a program on the server
+   machine itself (inside the container, with Docker).
 2. **Operator secret** — `x-operator-secret` header must equal `WABI_OPERATOR_SECRET`
    (compared as SHA-256 digests in constant time, so the length does not leak,
-   `operator.rs:52`). If the env var is unset/empty the endpoints are disabled.
+   `operator.rs:52`).
 
-Endpoints:
+Endpoints (on `127.0.0.1:<WABI_OPERATOR_PORT>` only):
 - `GET  /api/operator/status` — shows current owner + whether enabled.
 - `POST /api/operator/reset-owner` `{ "userId": <id> }` — reassigns ownership,
   revokes old owner's tokens, force-revokes all.
 - `POST /api/operator/revoke-all` — global token revocation.
+- `/api/operator/checkpoints/*` — checkpoint jobs
+  (`docs/deployment/OPERATOR_CHECKPOINT_CONTROL.md`).
 
-These bypass normal JWT auth by design; the loopback + secret dual control is the
-only thing standing between the network and full takeover, so never expose the
-operator port off-machine and always set `WABI_OPERATOR_SECRET` in production.
+Commands, before and after this change (only the port changes):
+
+```bash
+# Before: the main port (3001), now answered with 403.
+curl -H 'x-operator-secret: <secret>' http://127.0.0.1:3001/api/operator/status
+# After, bare metal: the operator port (3091, or WABI_OPERATOR_PORT).
+curl -H 'x-operator-secret: <secret>' http://127.0.0.1:3091/api/operator/status
+curl -X POST -H 'x-operator-secret: <secret>' -H 'content-type: application/json' \
+  -d '{"userId":<id>}' http://127.0.0.1:3091/api/operator/reset-owner
+# After, Docker: run it inside the container; the door listens on its loopback.
+docker exec wabi-server sh -c 'wget -qO- --header "x-operator-secret: $WABI_OPERATOR_SECRET" http://127.0.0.1:3091/api/operator/status'
+```
+
+These bypass normal JWT auth by design; the separate loopback door plus the
+secret is the only thing standing between the network and full takeover, so
+never publish or forward the operator port off-machine and always use a long
+random `WABI_OPERATOR_SECRET`. Anyone who can run programs on the server machine
+and read its environment can use these commands.
 
 ---
 
@@ -516,7 +547,7 @@ and `has_role` O(1) and live, instead of a hardcoded constant.
 | POST | `/api/bot/create`, `/api/bot/rotate` | owner + **step-up** (minted within 120 s) | returns the bot's key |
 | POST | `/api/bot/channel-access`, `/api/bot/project-access` | owner; **step-up** (minted within 120 s) only with `allow: true` | DMs and groups refused |
 | POST | `/api/bot/disable`, `/api/bot/unprompted` | owner | no step-up |
-| GET/POST | `/api/operator/*` | loopback + `WABI_OPERATOR_SECRET` | break-glass only |
+| GET/POST | `/api/operator/*` | operator door only (`127.0.0.1:WABI_OPERATOR_PORT`, default 3091) + loopback peer without forwarding headers + `WABI_OPERATOR_SECRET`; the main port answers 403 | break-glass and checkpoint jobs only |
 
 ---
 
@@ -531,10 +562,13 @@ Codes issued before a transfer of ownership no longer work, whoever holds
 them: the transfer spends them. After a transfer, only the new owner's codes recover the server.
 
 **Lost password AND no recovery codes, but have machine console:**
-1. Ensure `WABI_OPERATOR_SECRET` is set and you're hitting the server from
-   localhost.
-2. `POST /api/operator/reset-owner` with the new owner `userId` → ownership
-   reassigned, global tokens revoked.
+1. Ensure `WABI_OPERATOR_SECRET` is set (restart after setting it) and the
+   log shows `Operator break-glass on 127.0.0.1:<port> (loopback only)`.
+2. On the server machine (inside the container with Docker), `POST
+   http://127.0.0.1:<port>/api/operator/reset-owner` (port 3091 unless
+   `WABI_OPERATOR_PORT` is set) with the new owner `userId` → ownership
+   reassigned, global tokens revoked. The same request on the main port gets
+   403.
 3. Log in as the new owner.
 
 **Suspected bearer-token theft:**
@@ -553,7 +587,8 @@ and restart; all existing tokens become invalid and users re-auth.
 | Variable | Purpose |
 |----------|---------|
 | `WABI_ADMIN_USER_IDS` | Comma-separated user IDs granted admin (in addition to owner/role). |
-| `WABI_OPERATOR_SECRET` | Enables loopback break-glass operator; send via `x-operator-secret`. Leave unset to disable. |
+| `WABI_OPERATOR_SECRET` | Opens the break-glass operator door on `127.0.0.1`; send via `x-operator-secret`. Leave unset to disable (no door). |
+| `WABI_OPERATOR_PORT` | Port of the operator door (default `3091`); ignored without `WABI_OPERATOR_SECRET`. If it is malformed, the main port or cannot be bound, or the default cannot be bound, the server refuses to start. |
 | `JWT_SECRET` | Override the persisted `jwt_secret`. |
 | `<data_dir>/jwt_secret` | Auto-generated, persisted signing secret. |
 
@@ -570,7 +605,9 @@ and restart; all existing tokens become invalid and users re-auth.
 - `core/crates/wabi-server/src/api/admin.rs` — `admin_auth`, `admin_auth_stepup`,
   revoke/transfer/recovery endpoints.
 - `core/crates/wabi-server/src/api/operator.rs` — break-glass operator.
-- `core/crates/wabi-server/src/api/routes.rs` — operator nest (loopback).
+- `core/crates/wabi-server/src/api/routes.rs` — operator nest inside the API router; the main
+  listener refuses it in `app_router.rs` (`refuse_operator_paths`), and
+  `build_operator_router` serves it on the operator door.
 - `core/crates/wabi-server/src/main.rs` — `resolve_jwt_secret`,
   `into_make_service_with_connect_info`, operator status log.
 - `core/crates/wabi-server/src/socketio/wiring_handlers.rs`,
