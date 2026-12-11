@@ -21,7 +21,9 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use rand::RngCore;
 use serde::Serialize;
@@ -43,6 +45,15 @@ pub const DERPMAP_ENV: &str = "WABI_TAILCAT_DERPMAP_URL";
 /// Refusal when the accounts behind a device key changed between a caller's
 /// rank check and the write.
 pub const KEYS_CHANGED: &str = "Device keys changed; reload and try again";
+
+/// First wait before a key owner whose account could not be read while the
+/// listener started is checked again; each later wait doubles, up to
+/// `OWNER_RECHECK_MAX`.
+const OWNER_RECHECK_FIRST: Duration = Duration::from_secs(30);
+const OWNER_RECHECK_MAX: Duration = Duration::from_secs(300);
+
+/// Start of the `lastError` text when key owners could not be checked.
+const UNCHECKED_OWNERS_PREFIX: &str = "Could not check the account for";
 
 /// Whether the account holding a device key may use private access (owner's
 /// answer 13: registered members only). The server installs the check; the
@@ -95,6 +106,10 @@ struct Inner {
     started_at: Option<String>,
     binary_version: Option<String>,
     binary_version_checked: bool,
+    /// The `--allow` list the running listener was started with.
+    running_allow: Option<String>,
+    /// A re-check of unreadable key owners is scheduled (at most one).
+    owner_recheck_active: bool,
 }
 
 pub struct TailcatManager {
@@ -112,6 +127,8 @@ pub struct TailcatManager {
     changes: Mutex<()>,
     forwarder: Mutex<Option<(watch::Sender<bool>, tokio::task::JoinHandle<()>)>>,
     key_owner_check: std::sync::OnceLock<KeyOwnerCheck>,
+    /// First wait before an unreadable key owner is checked again, in ms.
+    owner_recheck_delay_ms: AtomicU64,
 }
 
 impl TailcatManager {
@@ -134,6 +151,7 @@ impl TailcatManager {
             changes: Mutex::new(()),
             forwarder: Mutex::new(None),
             key_owner_check: std::sync::OnceLock::new(),
+            owner_recheck_delay_ms: AtomicU64::new(OWNER_RECHECK_FIRST.as_millis() as u64),
         })
     }
 
@@ -159,6 +177,15 @@ impl TailcatManager {
             KeyOwnerVerdict::Refused(reason) => reason,
             KeyOwnerVerdict::Unknown(_) => "unknown",
         }
+    }
+
+    /// Test-only: shorten the first wait before an unreadable key owner is
+    /// checked again (30 seconds otherwise). Later waits still double up to
+    /// five minutes.
+    #[doc(hidden)]
+    pub fn set_owner_recheck_delay_for_tests(&self, delay: Duration) {
+        self.owner_recheck_delay_ms
+            .store(delay.as_millis().max(1) as u64, Ordering::Relaxed);
     }
 
     /// Test-only: the in-process forwarder token (never exposed via HTTP).
@@ -484,11 +511,16 @@ impl TailcatManager {
             // Owners whose account could not be read are left off; say so.
             inner.last_error = (allow.unchecked_keys > 0).then(|| {
                 format!(
-                    "Could not check the account for {} device keys",
+                    "{UNCHECKED_OWNERS_PREFIX} {} device keys",
                     allow.unchecked_keys
                 )
             });
             inner.address = None;
+            inner.running_allow = Some(allow.keys.clone());
+            if allow.unchecked_keys > 0 && !inner.owner_recheck_active {
+                inner.owner_recheck_active = true;
+                tokio::spawn(Self::owner_recheck_task(Arc::downgrade(self)));
+            }
             inner.listener_generation
         };
 
@@ -761,6 +793,7 @@ impl TailcatManager {
         if !running {
             inner.address = None;
             inner.started_at = None;
+            inner.running_allow = None;
         }
         if err.is_some() {
             inner.last_error = err;
@@ -771,6 +804,71 @@ impl TailcatManager {
         if self.inner.read().await.wanted {
             self.ensure_tasks().await;
             self.rebounce.notify_one();
+        }
+    }
+
+    /// Checks again, after a wait that starts at `owner_recheck_delay_ms` and
+    /// doubles up to `OWNER_RECHECK_MAX`, whether key owners whose account
+    /// could not be read when the listener started can be read now. The
+    /// listener restarts only when the allow list would change, so a re-check
+    /// never drops connected members for nothing. Stops once every owner
+    /// resolves, or when the listener stops, is disabled or shuts down.
+    /// Started only from `spawn_listener`, which keeps it to one at a time.
+    async fn owner_recheck_task(manager: std::sync::Weak<Self>) {
+        let (mut delay, mut shutdown) = match manager.upgrade() {
+            Some(m) => (
+                Duration::from_millis(m.owner_recheck_delay_ms.load(Ordering::Relaxed)),
+                m.shutdown_tx.get().map(|tx| tx.subscribe()),
+            ),
+            None => return,
+        };
+        loop {
+            let stopping = match shutdown.as_mut() {
+                Some(rx) => tokio::select! {
+                    _ = tokio::time::sleep(delay) => *rx.borrow(),
+                    _ = rx.changed() => true,
+                },
+                None => {
+                    tokio::time::sleep(delay).await;
+                    false
+                }
+            };
+            let Some(m) = manager.upgrade() else { return };
+            {
+                let inner = m.inner.read().await;
+                if stopping || !inner.wanted || !inner.running {
+                    drop(inner);
+                    m.inner.write().await.owner_recheck_active = false;
+                    return;
+                }
+            }
+            let allow = m.allow_list().await;
+            let mut inner = m.inner.write().await;
+            if !inner.wanted || !inner.running {
+                inner.owner_recheck_active = false;
+                return;
+            }
+            let changed = inner.running_allow.as_deref() != Some(allow.keys.as_str());
+            if changed {
+                info!("[tailcat] key owner re-check changed the allow list; restarting listener");
+                m.rebounce.notify_one();
+            }
+            if allow.unchecked_keys == 0 {
+                // A restart sets lastError afresh; otherwise clear only the
+                // failed-check message, never an unrelated error.
+                if !changed
+                    && inner
+                        .last_error
+                        .as_deref()
+                        .is_some_and(|e| e.starts_with(UNCHECKED_OWNERS_PREFIX))
+                {
+                    inner.last_error = None;
+                }
+                inner.owner_recheck_active = false;
+                return;
+            }
+            drop(inner);
+            delay = (delay * 2).min(OWNER_RECHECK_MAX);
         }
     }
 

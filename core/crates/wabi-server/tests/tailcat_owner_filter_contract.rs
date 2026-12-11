@@ -368,3 +368,167 @@ async fn connect_refuses_address_to_filtered_owner() {
     state.tailcat.shutdown().await;
     std::env::remove_var("WABI_TAILCAT_BINARY");
 }
+
+/// A manager of its own (not `AppState`'s, whose account check is already
+/// installed) with a check the test controls: member A's account cannot be
+/// read while `a_unreadable` is true; every other owner is accepted.
+fn manager_with_check(
+    data_dir: &Path,
+    a: i64,
+    a_unreadable: Arc<std::sync::atomic::AtomicBool>,
+) -> Arc<wabi_tailcat::TailcatManager> {
+    let tc_dir = data_dir.join("tailcat");
+    std::fs::create_dir_all(&tc_dir).unwrap();
+    std::fs::write(
+        tc_dir.join("settings.json"),
+        r#"{"enabled": false, "pipe_port": 0}"#,
+    )
+    .unwrap();
+    let manager = wabi_tailcat::TailcatManager::new(45456, data_dir);
+    manager.set_key_owner_check(Arc::new(move |user_id| {
+        let unreadable = a_unreadable.load(std::sync::atomic::Ordering::SeqCst);
+        Box::pin(async move {
+            if user_id == a && unreadable {
+                wabi_tailcat::KeyOwnerVerdict::Unknown("store down".into())
+            } else {
+                wabi_tailcat::KeyOwnerVerdict::Accepted
+            }
+        })
+    }));
+    manager.set_owner_recheck_delay_for_tests(Duration::from_millis(50));
+    manager
+}
+
+async fn wait_manager<F: Fn(&wabi_tailcat::StatusSnapshot) -> bool>(
+    manager: &Arc<wabi_tailcat::TailcatManager>,
+    cond: F,
+    what: &str,
+) -> wabi_tailcat::StatusSnapshot {
+    for _ in 0..100 {
+        let snap = manager.status().await;
+        if cond(&snap) {
+            return snap;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!(
+        "condition not met in time: {what}; last status {:?}",
+        manager.status().await
+    );
+}
+
+/// Owner's answer 13 (agent's choice): a key whose owner's account could not
+/// be read while the listener started is left off, and the server checks
+/// again after a bounded delay. The listener restarts only when the allow
+/// list would change, so re-checks never drop connected members needlessly.
+#[tokio::test]
+async fn failed_owner_check_is_retried() {
+    let _env = ENV_LOCK.lock().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let args_log = tmp.path().join("spawn-args.log");
+    let mock = write_mock_binary(tmp.path(), &args_log);
+    std::env::set_var("WABI_TAILCAT_BINARY", &mock);
+    let (member_a, member_b) = (101, 102);
+
+    // Run 1: A's account cannot be read when the listener starts.
+    let data_dir = tmp.path().join("data-retry");
+    let a_unreadable = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let manager = manager_with_check(&data_dir, member_a, a_unreadable.clone());
+    write_keys(
+        &data_dir,
+        &[
+            record("a-key", member_a, 'a', true),
+            record("b-key", member_b, 'b', true),
+        ],
+    );
+    manager.set_enabled(true, 1).await.unwrap();
+    let snap = wait_manager(
+        &manager,
+        |s| s.running && s.address.is_some() && spawn_count(&args_log) > 0,
+        "listener running",
+    )
+    .await;
+    let args = last_spawn_args(&args_log);
+    assert!(args.contains(&nodekey('b')), "B's key missing: {args}");
+    assert!(!args.contains(&nodekey('a')), "unchecked A key reached the listener: {args}");
+    assert!(
+        snap.last_error
+            .as_deref()
+            .is_some_and(|e| e.contains("Could not check the account")),
+        "lastError must name the failed check: {snap:?}"
+    );
+
+    // The account becomes readable: a re-check restarts the listener with A.
+    a_unreadable.store(false, std::sync::atomic::Ordering::SeqCst);
+    let snap = wait_manager(
+        &manager,
+        |s| s.running && s.last_error.is_none() && last_spawn_args(&args_log).contains(&nodekey('a')),
+        "re-check adds A's key and clears lastError",
+    )
+    .await;
+    let args = last_spawn_args(&args_log);
+    assert!(args.contains(&nodekey('b')), "B's key dropped: {args}: {snap:?}");
+    // The re-check stops once every owner resolves: no further restarts.
+    let settled = spawn_count(&args_log);
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(spawn_count(&args_log), settled, "listener restarted after every owner resolved");
+    manager.set_enabled(false, 1).await.unwrap();
+    manager.shutdown().await;
+
+    // Run 2: every check succeeds; one start and no restarts over many delays.
+    let log_before = spawn_count(&args_log);
+    let data_dir = tmp.path().join("data-ok");
+    let manager = manager_with_check(
+        &data_dir,
+        member_a,
+        Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    );
+    write_keys(
+        &data_dir,
+        &[
+            record("a-key", member_a, 'a', true),
+            record("b-key", member_b, 'b', true),
+        ],
+    );
+    manager.set_enabled(true, 1).await.unwrap();
+    wait_manager(
+        &manager,
+        |s| s.running && s.address.is_some() && spawn_count(&args_log) > log_before,
+        "listener running",
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(spawn_count(&args_log) - log_before, 1, "needless listener restart");
+    manager.set_enabled(false, 1).await.unwrap();
+    manager.shutdown().await;
+
+    // Run 3: A stays unreadable; re-checks find the same list and never
+    // restart the listener, so B's connection is not dropped.
+    let log_before = spawn_count(&args_log);
+    let data_dir = tmp.path().join("data-still-down");
+    let manager = manager_with_check(
+        &data_dir,
+        member_a,
+        Arc::new(std::sync::atomic::AtomicBool::new(true)),
+    );
+    write_keys(
+        &data_dir,
+        &[
+            record("a-key", member_a, 'a', true),
+            record("b-key", member_b, 'b', true),
+        ],
+    );
+    manager.set_enabled(true, 1).await.unwrap();
+    wait_manager(
+        &manager,
+        |s| s.running && s.address.is_some() && spawn_count(&args_log) > log_before,
+        "listener running",
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    assert_eq!(spawn_count(&args_log) - log_before, 1, "unchanged re-check restarted the listener");
+    assert!(manager.status().await.last_error.is_some(), "the failure is still reported");
+    manager.set_enabled(false, 1).await.unwrap();
+    manager.shutdown().await;
+    std::env::remove_var("WABI_TAILCAT_BINARY");
+}
