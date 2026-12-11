@@ -406,6 +406,28 @@ fn replace_signing_key(tree: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The file `wabi-server` looks for at start (`RESTORE_SIGN_OUT_MARKER` in
+/// its `instance_archive`): it signs every account out through its revocation
+/// list before serving, then removes the file. The new key alone does not end
+/// Lore connect tokens (`wabi-sync` logins), which are not signed with it.
+const SIGN_OUT_MARKER: &str = "signed-out-on-restore";
+
+fn write_sign_out_marker(tree: &Path) -> Result<()> {
+    let path = tree.join(SIGN_OUT_MARKER);
+    match fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => return Ok(()),
+        Ok(_) => return Err("The restored community holds an unexpected sign-out marker".into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.to_string()),
+    }
+    write_private(&path, b"sign everyone out at the next start\n")?;
+    #[cfg(unix)]
+    fs::File::open(tree)
+        .and_then(|dir| dir.sync_all())
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 /// Cut off push for every device registered before the restore (owner's
 /// answers 12 and 42): the snapshot's `web_push.json` keeps its server (VAPID)
 /// keys and members' settings, and loses its device list, so a device signed
@@ -460,7 +482,7 @@ pub fn install_restore(
     restore_copy(snapshot, staging)?;
     // Owner's answer 42: a restore signs everyone out. The snapshot and the
     // preserved before-restore copy keep their own keys.
-    if replace_signing_key(staging).is_err() {
+    if write_sign_out_marker(staging).is_err() || replace_signing_key(staging).is_err() {
         let _ = fs::remove_dir_all(staging);
         return Err(
             "Could not write a new sign-in key for the restored community; nothing was replaced"
@@ -922,6 +944,13 @@ mod tests {
             fs::read(data.join("wabidb/root_key")).unwrap(),
             fs::read(original.join("wabidb/root_key")).unwrap()
         );
+        // The server also signs everyone out at its first start (Lore connect
+        // tokens are not signed with jwt_secret); the snapshot and the
+        // before-restore copy carry no such marker.
+        let marker = fs::symlink_metadata(data.join("signed-out-on-restore")).unwrap();
+        assert!(marker.is_file() && !marker.file_type().is_symlink());
+        assert!(!backup.join("data/signed-out-on-restore").exists());
+        assert!(!original.join("signed-out-on-restore").exists());
         // A second restore of the same snapshot writes yet another key.
         let second = t.0.join("second");
         let (staging2, original2) = (t.0.join("staging2"), t.0.join("original2"));

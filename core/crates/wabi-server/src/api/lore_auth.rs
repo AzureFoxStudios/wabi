@@ -480,4 +480,53 @@ mod tests {
             .unwrap()
             .unwrap();
     }
+    /// Owner's answer 42: the first start after a restore signs everyone out,
+    /// and a `wabi-sync` connect token made before it is part of "everyone":
+    /// it is not signed with the sign-in key, so only the revocation floor the
+    /// marker applies can end it.
+    #[tokio::test]
+    async fn the_restore_sign_out_marker_ends_connect_tokens_made_before_it() {
+        let (directory, state, auth, record) = fixture().await;
+        let token = format!("wblore_{}", "d2".repeat(32));
+        let config = state.config.clone();
+        drop(auth);
+        drop(state);
+        let marker = directory
+            .path()
+            .join(crate::instance_archive::RESTORE_SIGN_OUT_MARKER);
+        std::fs::write(&marker, b"restored\n").unwrap();
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        let reopened = loop {
+            match AppState::new(config.clone()).await {
+                Ok(state) => break state,
+                Err(error)
+                    if error
+                        .downcast_ref::<wabidb::error::WabiError>()
+                        .is_some_and(|error| {
+                            matches!(error, wabidb::error::WabiError::AlreadyRunning)
+                        })
+                        && tokio::time::Instant::now() < deadline =>
+                {
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+                Err(error) => panic!("could not reopen the connect-token fixture: {error:#}"),
+            }
+        };
+        assert!(
+            matches!(
+                authenticate(&reopened, &token, record.channel_id, false).await,
+                Err(AppError::Unauthorized(_))
+            ),
+            "a connect token made before the restore still works"
+        );
+        assert!(
+            fs_absent(&marker),
+            "the marker is removed once the sign-out is durable"
+        );
+    }
+
+    fn fs_absent(path: &std::path::Path) -> bool {
+        matches!(std::fs::symlink_metadata(path),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+    }
 }

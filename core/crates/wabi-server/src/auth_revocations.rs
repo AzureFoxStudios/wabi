@@ -62,6 +62,70 @@ pub(crate) async fn commit_with_events(
     Ok(())
 }
 
+/// The sign-everyone-out floor: after every earlier global and per-account
+/// cutoff, so every token issued before now is refused.
+pub(crate) fn global_floor(store: &RevocationStore) -> Operation {
+    Operation::GlobalFloor {
+        epoch: (chrono::Utc::now().timestamp().max(0) as u64)
+            .saturating_add(1)
+            .max(store.epoch.saturating_add(1))
+            .max(
+                store
+                    .user_iat_revoked
+                    .values()
+                    .copied()
+                    .max()
+                    .unwrap_or(0)
+                    .saturating_add(1),
+            ),
+    }
+}
+
+/// Owner's answer 42. A plain restore and `rotate-signing-key` leave
+/// `RESTORE_SIGN_OUT_MARKER` in the data directory; before this Authority
+/// serves anything, it signs every account out with the existing global
+/// floor (sign-in tokens, refresh tokens and Lore connect tokens made before
+/// now), and only once that is durable removes the marker. Whatever is at
+/// that path counts: a symlink or odd file is never skipped, and one that
+/// cannot be removed refuses the start rather than being applied again and
+/// again or ignored.
+pub(crate) async fn apply_restore_sign_out(
+    data_dir: &str,
+    engine: &WabiDbEngine,
+    store: &mut RevocationStore,
+) -> anyhow::Result<()> {
+    let marker = Path::new(data_dir).join(crate::instance_archive::RESTORE_SIGN_OUT_MARKER);
+    match std::fs::symlink_metadata(&marker) {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(error).with_context(|| {
+                format!("inspect {}; refusing to start", marker.display())
+            })
+        }
+    }
+    let operation = global_floor(store);
+    commit(engine, false, vec![operation.clone()])
+        .await
+        .with_context(|| format!("sign everyone out for {}; refusing to start", marker.display()))?;
+    crate::auth_credentials::publish_operation(store, operation);
+    std::fs::remove_file(&marker).with_context(|| {
+        format!(
+            "everyone was signed out, but {} could not be removed; remove it by hand and start again",
+            marker.display()
+        )
+    })?;
+    #[cfg(unix)]
+    std::fs::File::open(data_dir)
+        .and_then(|directory| directory.sync_all())
+        .with_context(|| format!("sync {} after removing the sign-out marker", data_dir))?;
+    tracing::warn!(
+        "[auth] {} found: every account was signed out after a restore or sign-in key rotation",
+        marker.display()
+    );
+    Ok(())
+}
+
 pub(crate) fn read(engine: &WabiDbEngine) -> Result<RevocationStore> {
     let state = engine.projection_state();
     let mut result = RevocationStore::default();

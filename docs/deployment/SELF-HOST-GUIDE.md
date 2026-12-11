@@ -141,7 +141,8 @@ recovery files. It does not merge communities or delete the previous tree.
 
 A restore signs every person out, the owner included. The restored community
 gets a newly generated sign-in key (`jwt_secret`), so every sign-in made before
-the restore stops working; the snapshot and the `before-restore-…` copy keep
+the restore stops working, Lore connect tokens (`wabi-sync` logins) made before
+it included; the snapshot and the `before-restore-…` copy keep
 their own keys, and the community identity stays the same. Everyone signs in
 again with the password they had when the snapshot was taken. These come back
 as they were in the snapshot: bans, role and password changes, bot keys revoked

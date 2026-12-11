@@ -1,0 +1,267 @@
+//! Owner's answer 42: everyone is signed out after an older backup is
+//! restored, wherever the server takes its sign-in key from.
+//!
+//! The standard deployment (`scripts/launch.sh` writes `JWT_SECRET` into
+//! `.env`, and docker-compose loads it) signs tokens with the environment key,
+//! not `data/jwt_secret`. A new file key alone therefore changes nothing there.
+//! These tests run the real `wabi-server` and `wabi-instance-snapshot`
+//! binaries with `WABI_JWT_KEY` set and unchanged across the restore, and
+//! check that access and refresh tokens from before the backup get 401 on the
+//! restored server, that people can sign in again, and that the sign-out
+//! happens once, not at every start.
+#![cfg(unix)]
+
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use reqwest::{Client, Method, StatusCode};
+use serde_json::{json, Value};
+use wabi_server::instance_archive::RESTORE_SIGN_OUT_MARKER;
+
+/// The environment key, the same before and after every restore here.
+const ENV_KEY: &str = "restore-sign-out-fixture-environment-key-0123456789abcdef";
+const OWNER: (&str, &str) = ("restore_owner", "Owner-Passphrase-2026");
+
+struct Server {
+    child: Child,
+    origin: String,
+    log: PathBuf,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        if self.child.try_wait().ok().flatten().is_none() {
+            let _ = self.child.kill();
+        }
+        let _ = self.child.wait();
+    }
+}
+
+impl Server {
+    async fn start(data: &Path) -> Server {
+        let log = data.with_extension(format!("{}.stderr.log", uuid::Uuid::new_v4().simple()));
+        let stderr = std::fs::File::create(&log).unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_wabi-server"))
+            .env_clear()
+            .env("WABI_JWT_KEY", ENV_KEY)
+            .current_dir(data.parent().unwrap())
+            .arg("--data-dir")
+            .arg(data)
+            .args(["--host", "127.0.0.1", "--port", "0", "--print-bound-address"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::from(stderr))
+            .spawn()
+            .expect("start wabi-server");
+        let stdout = child.stdout.take().unwrap();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut sender = Some(sender);
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if let Ok(record) = serde_json::from_str::<Value>(&line) {
+                    if record["event"] == "wabi-listener-bound" {
+                        if let Some(sender) = sender.take() {
+                            let _ = sender.send(record["address"].as_str().unwrap().to_string());
+                        }
+                    }
+                }
+            }
+        });
+        let address = receiver
+            .recv_timeout(Duration::from_secs(60))
+            .unwrap_or_else(|_| {
+                panic!("no listener address: {}", std::fs::read_to_string(&log).unwrap_or_default())
+            });
+        let mut server = Server { child, origin: format!("http://{address}"), log };
+        server.wait_ready().await;
+        server
+    }
+
+    async fn wait_ready(&mut self) {
+        let client = Client::new();
+        let deadline = Instant::now() + Duration::from_secs(120);
+        while Instant::now() < deadline {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                panic!(
+                    "wabi-server exited before readiness ({status}): {}",
+                    std::fs::read_to_string(&self.log).unwrap_or_default()
+                );
+            }
+            if let Ok(response) = client.get(format!("{}/readyz", self.origin)).send().await {
+                if response.status().is_success() {
+                    return;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("wabi-server did not become ready");
+    }
+
+    fn stop(mut self) {
+        unsafe { libc::kill(self.child.id() as libc::pid_t, libc::SIGINT) };
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                assert!(status.success(), "wabi-server did not stop cleanly: {status}");
+                return;
+            }
+            assert!(Instant::now() < deadline, "wabi-server did not stop after Ctrl+C");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    async fn call(&self, method: Method, path: &str, token: Option<&str>, body: Option<Value>) -> (StatusCode, Value) {
+        let mut request = Client::new().request(method, format!("{}/api{path}", self.origin));
+        if let Some(token) = token {
+            request = request.bearer_auth(token);
+        }
+        if let Some(body) = body {
+            request = request.json(&body);
+        }
+        let response = request.send().await.unwrap();
+        let status = response.status();
+        let text = response.text().await.unwrap();
+        (status, serde_json::from_str(&text).unwrap_or(Value::String(text)))
+    }
+}
+
+struct Tokens {
+    access: String,
+    refresh: String,
+}
+
+fn tokens(auth: &Value) -> Tokens {
+    Tokens {
+        access: auth["accessToken"].as_str().expect("access token").to_string(),
+        refresh: auth["refreshToken"].as_str().expect("refresh token").to_string(),
+    }
+}
+
+fn snapshot(args: &[&std::ffi::OsStr]) -> String {
+    let output = Command::new(env!("CARGO_BIN_EXE_wabi-instance-snapshot"))
+        .env_clear()
+        // The restoring shell can see the same key; that changes nothing.
+        .env("WABI_JWT_KEY", ENV_KEY)
+        .args(args)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    assert!(
+        output.status.success(),
+        "wabi-instance-snapshot {args:?}: {stdout} {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    stdout
+}
+
+fn cp_a(source: &Path, destination: &Path) {
+    let status = Command::new("cp").arg("-a").arg(source).arg(destination).status().unwrap();
+    assert!(status.success());
+}
+
+/// A running Authority with an owner whose sign-in predates the backup.
+async fn original(root: &Path) -> (PathBuf, Tokens) {
+    let data = root.join("original/data");
+    std::fs::create_dir_all(&data).unwrap();
+    // An older file key from before the operator set WABI_JWT_KEY; the
+    // snapshot tool needs the file, the server ignores it while the
+    // environment key is set.
+    std::fs::write(data.join("jwt_secret"), "a".repeat(64)).unwrap();
+    let server = Server::start(&data).await;
+    let (status, auth) = server
+        .call(Method::POST, "/auth/register", None,
+            Some(json!({ "username": OWNER.0, "password": OWNER.1 })))
+        .await;
+    assert!(status.is_success(), "register: {status} {auth}");
+    let before = tokens(&auth);
+    let (status, me) = server.call(Method::GET, "/user/me", Some(&before.access), None).await;
+    assert_eq!(status, StatusCode::OK, "{me}");
+    server.stop();
+    (data, before)
+}
+
+/// On the restored data: the old access and refresh tokens get 401, the
+/// marker is gone once the server serves, the owner signs in again, and a
+/// later restart does not sign them out a second time.
+async fn assert_signed_out_once(data: &Path, before: &Tokens) {
+    assert_eq!(std::fs::read_to_string(data.join("jwt_secret")).unwrap().len(), 64);
+    let server = Server::start(data).await;
+    assert!(
+        std::fs::symlink_metadata(data.join(RESTORE_SIGN_OUT_MARKER)).is_err(),
+        "the sign-out marker is removed once it was applied"
+    );
+    let (status, body) = server.call(Method::GET, "/user/me", Some(&before.access), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED,
+        "an access token from before the backup still works on the restored server: {body}");
+    let (status, body) = server
+        .call(Method::POST, "/auth/refresh", None, Some(json!({ "refreshToken": before.refresh })))
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED,
+        "a refresh token from before the backup still works on the restored server: {body}");
+    let (status, auth) = server
+        .call(Method::POST, "/auth/login", None,
+            Some(json!({ "username": OWNER.0, "password": OWNER.1 })))
+        .await;
+    assert!(status.is_success(), "login after restore: {status} {auth}");
+    let after = tokens(&auth);
+    let (status, me) = server.call(Method::GET, "/user/me", Some(&after.access), None).await;
+    assert_eq!(status, StatusCode::OK, "{me}");
+    server.stop();
+    let again = Server::start(data).await;
+    let (status, me) = again.call(Method::GET, "/user/me", Some(&after.access), None).await;
+    assert_eq!(status, StatusCode::OK, "a later restart must not sign everyone out again: {me}");
+    let (status, refreshed) = again
+        .call(Method::POST, "/auth/refresh", None, Some(json!({ "refreshToken": after.refresh })))
+        .await;
+    assert!(status.is_success(), "{status} {refreshed}");
+    again.stop();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plain_restore_signs_everyone_out_with_an_unchanged_environment_key() {
+    let root = tempfile::tempdir().unwrap();
+    let (data, before) = original(root.path()).await;
+    let identity = root.path().join("recovery.agekey");
+    let keygen = snapshot(&["keygen".as_ref(), "--identity-file".as_ref(), identity.as_os_str()]);
+    let recipient = keygen
+        .lines()
+        .find_map(|line| line.strip_prefix("Recipient: ").map(str::to_string))
+        .unwrap();
+    let archive = root.path().join("backup.age");
+    snapshot(&[
+        "export".as_ref(), "--data-dir".as_ref(), data.as_os_str(),
+        "--uploads-dir".as_ref(), data.join("uploads").as_os_str(),
+        "--recipient".as_ref(), recipient.as_ref(), "--output".as_ref(), archive.as_os_str(),
+    ]);
+    let target = root.path().join("restored");
+    snapshot(&[
+        "restore".as_ref(), "--input".as_ref(), archive.as_os_str(),
+        "--identity-file".as_ref(), identity.as_os_str(), "--target-root".as_ref(), target.as_os_str(),
+    ]);
+    assert_signed_out_once(&target.join("data"), &before).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copied_backup_with_a_rotated_key_signs_everyone_out_with_an_unchanged_environment_key() {
+    let root = tempfile::tempdir().unwrap();
+    let (data, before) = original(root.path()).await;
+    let restored = root.path().join("copied");
+    std::fs::create_dir_all(&restored).unwrap();
+    cp_a(&data, &restored);
+    let copy = restored.join("data");
+    snapshot(&["rotate-signing-key".as_ref(), "--data-dir".as_ref(), copy.as_os_str()]);
+    assert_signed_out_once(&copy, &before).await;
+}
+
+/// A plain restart, with no restore, signs nobody out.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restart_without_a_restore_keeps_every_sign_in() {
+    let root = tempfile::tempdir().unwrap();
+    let (data, before) = original(root.path()).await;
+    let server = Server::start(&data).await;
+    let (status, me) = server.call(Method::GET, "/user/me", Some(&before.access), None).await;
+    assert_eq!(status, StatusCode::OK, "{me}");
+    server.stop();
+}

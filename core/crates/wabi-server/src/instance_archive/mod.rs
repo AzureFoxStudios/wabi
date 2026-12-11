@@ -30,6 +30,12 @@ const MAX_ENTRIES: u64 = 10_000_000;
 const MAX_PATH_BYTES: usize = 4096;
 const WRITER_FENCE_MARKER: &str = "writer-fenced-v1";
 const ACTIVATION_PENDING_MARKER: &str = "activation-pending-v1";
+/// Owner's answer 42: a private file in the data directory, written by a plain
+/// restore and by `rotate-signing-key`. The next Authority start signs every
+/// account out (the existing global revocation floor) before it serves, then
+/// removes it, so the sign-out holds even when the server takes its key from
+/// `WABI_JWT_KEY` or `JWT_SECRET` instead of `data/jwt_secret`.
+pub const RESTORE_SIGN_OUT_MARKER: &str = "signed-out-on-restore";
 const MOVE_PROOF_CONTEXT: &[u8] = b"wabi/controlled-move/fence-receipt/v1\0";
 const PASSIVE_MOVE_PROOF_CONTEXT: &[u8] = b"wabi/controlled-passive-move/v1\0";
 
@@ -297,7 +303,7 @@ pub fn run_cli() -> Result<()> {
             ) {
                 println!("{warning}");
             }
-            println!("A new sign-in key was written to {}; every sign-in made before is invalid. Bans, password and role changes, revoked bot keys, revoked invites and used recovery codes are as they were in the copy; repeat them.", path.display());
+            println!("A new sign-in key was written to {}; every sign-in made before is invalid, and the next start signs everyone out (Lore connect tokens too, also when the key comes from WABI_JWT_KEY or JWT_SECRET). Bans, password and role changes, revoked bot keys, revoked invites and used recovery codes are as they were in the copy; repeat them.", path.display());
             Ok(())
         }
     }
@@ -317,6 +323,7 @@ fn rotate_signing_key(data: &Path) -> Result<PathBuf> {
         Err(error) => return Err(error.into()),
     }
     stopped.verify()?;
+    write_sign_out_marker(&data)?;
     replace_signing_key(&data)?;
     stopped.verify()?;
     Ok(data.join("jwt_secret"))
@@ -994,7 +1001,9 @@ fn restore_bounded(
             }
         }
         if live_metadata.is_none() && !controlled_move && !passive_replica {
-            // Restoring an older stopped backup signs everyone out.
+            // Restoring an older stopped backup signs everyone out, even when
+            // the server takes its key from the environment (the marker).
+            write_sign_out_marker(&stage.join("data"))?;
             replace_signing_key(&stage.join("data"))?;
         }
         sync_tree_directories(&stage)?;
@@ -1040,7 +1049,7 @@ fn restore_bounded(
         ) {
             println!("{warning}");
         }
-        println!("A new sign-in key was written to data/jwt_secret: every sign-in made before this backup was restored is invalid and people sign in again. Bans, password and role changes, bot keys revoked, invites revoked and recovery codes used after the backup are not in it; repeat them. If this server takes its key from WABI_JWT_KEY or JWT_SECRET (for example in .env), set a new value there too, or old sign-ins stay valid.");
+        println!("A new sign-in key was written to data/jwt_secret, and the first start of this copy signs everyone out (sign-ins and Lore connect tokens made before it stop working, also when the key comes from WABI_JWT_KEY or JWT_SECRET); people sign in again. Bans, password and role changes, bot keys revoked, invites revoked and recovery codes used after the backup are not in it; repeat them. Bot keys revoked since work again.");
     }
     Ok(())
 }
@@ -1104,6 +1113,27 @@ fn replace_signing_key_with(
     result
 }
 
+/// Leave `RESTORE_SIGN_OUT_MARKER` (mode 0600) in a data directory, so the
+/// next Authority start signs everyone out whatever key source it uses. An
+/// existing marker from an earlier run that has not been applied yet is kept.
+fn write_sign_out_marker(data: &Path) -> Result<()> {
+    let marker = data.join(RESTORE_SIGN_OUT_MARKER);
+    match fs::symlink_metadata(&marker) {
+        Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => return Ok(()),
+        Ok(_) => bail!(
+            "{} exists and is not a regular file; remove it and run again",
+            marker.display()
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    let mut file = private_new_file(&marker)?;
+    file.write_all(b"sign everyone out at the next start\n")?;
+    file.sync_all()?;
+    drop(file);
+    sync_parent(&marker)
+}
+
 /// The warning printed when the restoring process can see a signing key in
 /// its environment: the server prefers it over `data/jwt_secret`.
 fn env_key_warning(
@@ -1117,7 +1147,7 @@ fn env_key_warning(
     } else {
         return None;
     };
-    Some(format!("WARNING: {name} is set in this environment; the server will keep using it and old sign-ins stay valid until you change it"))
+    Some(format!("WARNING: {name} is set in this environment; the server keeps signing with it instead of data/jwt_secret. Everyone is still signed out at the next start, but whoever has that key can make new sign-ins; set a new value if it may have leaked"))
 }
 
 fn refuse_live_activation(data: &Path) -> Result<()> {
@@ -2061,6 +2091,42 @@ mod tests {
         }
     }
 
+    /// Owner's answer 42 must not depend on where the server takes its key:
+    /// the plain restore and rotate-signing-key leave a private marker that
+    /// makes the next Authority start sign everyone out.
+    fn assert_sign_out_marker(data: &Path) {
+        let marker = data.join(RESTORE_SIGN_OUT_MARKER);
+        let metadata = fs::symlink_metadata(&marker)
+            .unwrap_or_else(|error| panic!("no sign-out marker at {}: {error}", marker.display()));
+        assert!(metadata.is_file() && !metadata.file_type().is_symlink());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
+        }
+    }
+
+    fn assert_no_sign_out_marker(data: &Path) {
+        assert!(fs::symlink_metadata(data.join(RESTORE_SIGN_OUT_MARKER)).is_err());
+    }
+
+    #[test]
+    fn plain_restore_and_key_rotation_leave_the_sign_out_marker() {
+        let (temp, data, uploads, recipient, identity) = fixture();
+        let archive = temp.path().join("snapshot.age");
+        let target = temp.path().join("restored");
+        export(&data, &uploads, &recipient, &archive).unwrap();
+        restore(&archive, &identity, &target, false, false).unwrap();
+        assert_sign_out_marker(&target.join("data"));
+        // The source tree is not touched until someone rotates its key.
+        assert_no_sign_out_marker(&data);
+        rotate_signing_key(&data).unwrap();
+        assert_sign_out_marker(&data);
+        // A second rotation before the server started keeps one marker.
+        rotate_signing_key(&data).unwrap();
+        assert_sign_out_marker(&data);
+    }
+
     #[test]
     fn plain_restore_writes_a_new_signing_key() {
         let (temp, data, uploads, recipient, identity) = fixture();
@@ -2100,6 +2166,7 @@ mod tests {
             fs::read(target.join("data/jwt_secret")).unwrap(),
             b"fixture-jwt-secret"
         );
+        assert_no_sign_out_marker(&target.join("data"));
     }
 
     #[test]
@@ -2112,6 +2179,7 @@ mod tests {
         export(&data, &uploads, &recipient, &archive).unwrap();
         restore(&archive, &identity, &target, false, true).unwrap();
         assert!(fs::symlink_metadata(target.join("data/jwt_secret")).is_err());
+        assert_no_sign_out_marker(&target.join("data"));
         assert_eq!(
             fs::read(target.join("data/wabidb/writer-fenced-v1")).unwrap(),
             b"fenced\n"

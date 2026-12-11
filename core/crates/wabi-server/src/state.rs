@@ -638,7 +638,10 @@ impl AppState {
 
         // Load persisted token-revocation state.
         let revocation_file = Self::revocation_file_path(&config.data_dir);
-        let revocations = Arc::new(RwLock::new(crate::auth_revocations::open(&config.data_dir, wdb.engine()).await?));
+        let mut revocation_store = crate::auth_revocations::open(&config.data_dir, wdb.engine()).await?;
+        // Owner's answer 42: sign everyone out after a restore, before serving.
+        crate::auth_revocations::apply_restore_sign_out(&config.data_dir, wdb.engine(), &mut revocation_store).await?;
+        let revocations = Arc::new(RwLock::new(revocation_store));
 
         // Load persisted recovery codes.
         let recovery_file = Self::recovery_file_path(&config.data_dir);
@@ -1202,12 +1205,7 @@ impl AppState {
     }
 
     pub async fn revoke_all_tokens(&self) -> wabidb::error::Result<()> {
-        use wabidb::projections::auth_revocations::Operation;
-        self.update_revocations(|guard| Some(Operation::GlobalFloor {
-            epoch: (chrono::Utc::now().timestamp().max(0) as u64).saturating_add(1)
-                .max(guard.epoch.saturating_add(1))
-                .max(guard.user_iat_revoked.values().copied().max().unwrap_or(0).saturating_add(1)),
-        })).await
+        self.update_revocations(|guard| Some(crate::auth_revocations::global_floor(guard))).await
     }
 
     pub async fn is_token_revoked(&self, jti: &str, sub: i64, iat: i64) -> bool {

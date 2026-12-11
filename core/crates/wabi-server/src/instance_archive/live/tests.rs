@@ -202,7 +202,9 @@ fn live_restore_keeps_the_checkpoint_signing_key_and_stays_fenced() {
     );
     assert!(data.join("wabidb").join(LIVE_MARKER).is_file());
     assert!(data.join("wabidb").join(WRITER_FENCE_MARKER).is_file());
+    assert!(fs::symlink_metadata(data.join(super::super::RESTORE_SIGN_OUT_MARKER)).is_err());
     assert!(super::super::rotate_signing_key(&data).is_err());
+    assert!(fs::symlink_metadata(data.join(super::super::RESTORE_SIGN_OUT_MARKER)).is_err());
     assert_eq!(
         fs::read_to_string(data.join("jwt_secret")).unwrap(),
         "fixture-active-key"
