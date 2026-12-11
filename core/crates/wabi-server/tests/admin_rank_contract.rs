@@ -421,3 +421,121 @@ async fn owner_private_chat_removal_is_refused_when_it_cannot_be_logged() {
     assert!(!state.upload_registry.is_revoked("g.bin").await, "nothing was removed");
     assert_eq!(applied(&state), before, "nothing was written");
 }
+
+/// The raw answer bytes, so two answers can be compared byte for byte and
+/// searched for names that must not appear anywhere in them.
+async fn raw_get(app: &Router, path: &str, bearer: &str) -> (StatusCode, String) {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(path)
+                .header("authorization", format!("Bearer {bearer}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    (status, String::from_utf8(bytes.to_vec()).unwrap())
+}
+
+fn filenames(rows: &Value) -> std::collections::BTreeSet<String> {
+    rows.as_array()
+        .unwrap_or_else(|| panic!("files is not a list: {rows}"))
+        .iter()
+        .map(|row| row["filename"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn admins_are_not_listed_files_stored_in_private_chats_they_are_not_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (owner, admin_a, admin_b, member) = seed(&state).await;
+    let app = app(&state);
+    let g = private_chat(&state, "secret group", ChannelKind::GroupDm, &[member, admin_b]).await;
+    let d = private_chat(&state, "dm canary", ChannelKind::Dm, &[member, admin_b]).await;
+    let h = private_chat(&state, "shared group", ChannelKind::GroupDm, &[admin_a, member]).await;
+    let t = state.wdb.create_channel("general", ChannelKind::Text, owner, false).await.unwrap();
+    let records: [(&str, &str, Option<String>, i64, UploadKind); 7] = [
+        ("g.bin", "g-canary.pdf", Some(g.clone()), member as i64, UploadKind::Attachment),
+        ("d.bin", "d-canary.pdf", Some(d.clone()), member as i64, UploadKind::Attachment),
+        ("gone.bin", "gone-canary.pdf", Some("dm-gone-123".into()), member as i64, UploadKind::Attachment),
+        ("h.bin", "h-shared.pdf", Some(h.clone()), member as i64, UploadKind::Attachment),
+        ("t.bin", "t-public.pdf", Some(t.clone()), member as i64, UploadKind::Attachment),
+        ("mine.bin", "mine-own.pdf", Some(g.clone()), admin_a as i64, UploadKind::Attachment),
+        ("avatar.bin", "avatar-pic.png", None, owner as i64, UploadKind::Avatar),
+    ];
+    for (name, original, channel, uploader, kind) in records {
+        state.upload_registry.record(name, original, channel, Some(uploader), kind, 4).await.unwrap();
+    }
+    let admin_a_token = token(&state, admin_a, "admin-a-session", false);
+    let admin_b_token = token(&state, admin_b, "admin-b-session", false);
+    let owner_token = token(&state, owner, "owner-session", false);
+    let before = applied(&state);
+    let visible: std::collections::BTreeSet<String> =
+        ["h.bin", "t.bin", "mine.bin", "avatar.bin"].into_iter().map(String::from).collect();
+
+    // (1) Admin > Storage for an admin outside g, d and the gone DM.
+    let (status, raw) = raw_get(&app, "/server-center/storage", &admin_a_token).await;
+    assert_eq!(status, StatusCode::OK, "{raw}");
+    let body: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(filenames(&body["files"]), visible, "{body}");
+    let d_quoted = format!("\"{d}\"");
+    for hidden in ["g.bin", "g-canary", "d.bin", "d-canary", "gone.bin", "dm-gone-123", d_quoted.as_str()] {
+        assert!(!raw.contains(hidden), "the storage list names {hidden}: {raw}");
+    }
+    for row in body["files"].as_array().unwrap() {
+        let name = row["filename"].as_str().unwrap();
+        if row["channelId"] == g.as_str() {
+            assert_eq!(name, "mine.bin", "g's id is shown only on the admin's own upload: {row}");
+        }
+        if row["uploaderId"] == member as i64 {
+            assert!(name == "h.bin" || name == "t.bin", "member is named as uploader of {name}: {row}");
+        }
+    }
+    assert_eq!(raw.matches(&format!("\"{g}\"")).count(), 1, "g's id appears once: {raw}");
+    assert_eq!(body["totalBytes"], 28, "{body}");
+    assert_eq!(body["fileCount"], 7, "{body}");
+    assert_eq!(body["hiddenPrivateFiles"], 3, "{body}");
+    let attachments = body["summary"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["kind"] == "attachment")
+        .unwrap_or_else(|| panic!("no attachment summary: {body}"))
+        .clone();
+    assert_eq!(attachments["count"], 6, "{body}");
+    assert_eq!(attachments["bytes"], 24, "{body}");
+
+    // (2) The owner still sees every row.
+    let (status, body) = request(&app, "GET", "/server-center/storage", &owner_token, None, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["files"].as_array().unwrap().len(), 7, "{body}");
+    assert_eq!(body["hiddenPrivateFiles"], 0, "{body}");
+    assert_eq!(body["fileCount"], 7, "{body}");
+
+    // (3) GET /admin/uploads follows the same rule.
+    let (status, raw) = raw_get(&app, "/admin/uploads", &admin_a_token).await;
+    assert_eq!(status, StatusCode::OK, "{raw}");
+    let body: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(filenames(&body["files"]), visible, "{body}");
+    for hidden in ["g.bin", "g-canary", "d.bin", "gone.bin", "dm-gone-123", d_quoted.as_str()] {
+        assert!(!raw.contains(hidden), "the uploads list names {hidden}: {raw}");
+    }
+    let (status, hidden_chat) = raw_get(&app, &format!("/admin/uploads?channel_id={d}"), &admin_a_token).await;
+    assert_eq!(status, StatusCode::OK, "{hidden_chat}");
+    let (status, unknown) = raw_get(&app, "/admin/uploads?channel_id=no-such-channel", &admin_a_token).await;
+    assert_eq!(status, StatusCode::OK, "{unknown}");
+    assert_eq!(hidden_chat, unknown, "a hidden chat answers like an unknown id");
+    let (status, body) =
+        request(&app, "GET", &format!("/admin/uploads?channel_id={d}"), &admin_b_token, None, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(filenames(&body["files"]), ["d.bin".to_string()].into_iter().collect(), "{body}");
+
+    // (4) Listing writes nothing.
+    assert_eq!(applied(&state), before, "a list wrote to the store");
+}

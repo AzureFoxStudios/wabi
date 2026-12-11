@@ -2265,18 +2265,60 @@ async fn revoke_upload(
         .into_response()
 }
 
-/// List uploaded files (WS-6b). Optionally filter by channel.
+/// List uploaded files (WS-6b). Optionally filter by channel. A non-owner
+/// admin is not listed a file recorded as stored in a DM or group they are not
+/// in, unless they uploaded it (fifth reply, answer 4); `?channel_id=` for
+/// such a chat answers exactly as an unknown id does.
 async fn list_uploads(
     State(state): State<Arc<AppState>>,
     headers: axum::http::HeaderMap,
     Query(query): Query<ListUploadsQuery>,
 ) -> Response {
-    if let Err(resp) = admin_auth(&headers, &state).await {
-        return resp;
-    }
-    let files = match query.channel_id {
-        Some(ch) => state.upload_registry.by_channel(&ch).await,
+    let caller = match admin_auth(&headers, &state).await {
+        Ok(caller) => caller,
+        Err(resp) => return resp,
+    };
+    let is_owner = state.is_owner(caller).await;
+    let mut hidden_cache: HashMap<String, bool> = HashMap::new();
+    let unavailable = |error: crate::error::AppError| {
+        tracing::error!(%error, "failed to check upload rows against private chats");
+        json_error(StatusCode::SERVICE_UNAVAILABLE, "Storage could not be checked")
+    };
+    let rows = match query.channel_id {
+        Some(ch) => {
+            match crate::private_file_removal::storage_row_hidden_from(
+                &state,
+                caller,
+                is_owner,
+                Some(&ch),
+                false,
+                &mut hidden_cache,
+            )
+            .await
+            {
+                Ok(false) => state.upload_registry.by_channel(&ch).await,
+                Ok(true) => Vec::new(),
+                Err(error) => return unavailable(error),
+            }
+        }
         None => state.upload_registry.list().await,
     };
+    let mut files = Vec::with_capacity(rows.len());
+    for row in rows {
+        match crate::private_file_removal::storage_row_hidden_from(
+            &state,
+            caller,
+            is_owner,
+            row.channel_id.as_deref(),
+            row.uploader_id == Some(caller),
+            &mut hidden_cache,
+        )
+        .await
+        {
+            Ok(false) => files.push(row),
+            Ok(true) => {}
+            Err(error) => return unavailable(error),
+        }
+    }
     Json(json!({ "success": true, "files": files })).into_response()
 }

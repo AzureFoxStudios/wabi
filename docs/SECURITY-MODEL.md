@@ -594,6 +594,22 @@ A defensive security review of wabi-server/socket.io/addons/Tauri was conducted
   A non-owner admin revokes only its own files, or files whose recorded
   uploader it strictly outranks and that are not in a DM or group; a file with
   no recorded uploader is the owner's to revoke.
+- Admin file lists and private chats (fifth reply, answer 4). Admin >
+  Storage (`GET /api/server-center/storage`) and `GET /api/admin/uploads` do
+  not list, to an admin who is not the owner, a file the upload registry
+  recorded as stored in a DM or group that admin is not in, unless the admin
+  uploaded it; a recorded `dm-`/`group-` chat id with no live chat counts as
+  hidden. Members of the chat and the owner still see it. The storage totals
+  (`totalBytes`, `fileCount`) and the per-kind summary still count those
+  files, and `hiddenPrivateFiles` gives the number of rows left out (always 0
+  for the owner); it names no chat, file or uploader. `?channel_id=` for a
+  hidden chat answers exactly as an unknown id does. If a membership check
+  cannot be read, either list answers 503 with no rows and no totals. Rows are
+  hidden by the chat recorded at upload, not by every chat the link was later
+  posted in (see the caveat below). This hides rows in the app and its API
+  only: whoever runs the machine can read `upload_registry.json` and the
+  uploads folder, and `/uploads/{filename}` still serves the file to anyone
+  who holds its name.
 - Owner removal of a private chat's file (Question 27). When the owner
   revokes (`POST /api/admin/uploads/revoke`) or deletes the bytes of
   (`DELETE /api/server-center/storage/{filename}`) another person's file

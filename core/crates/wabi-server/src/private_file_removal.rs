@@ -12,6 +12,7 @@
 //! the removal finished.
 
 use std::{
+    collections::HashMap,
     io::{self, Write},
     path::Path,
 };
@@ -35,6 +36,37 @@ pub struct PrivateChatRemoval {
     /// `"dm"` or `"group"`.
     pub conversation_kind: &'static str,
     pub uploader_id: Option<i64>,
+}
+
+/// True when an admin file list must leave a stored file out for `caller`
+/// (fifth reply, answer 4): the file was recorded as uploaded to a DM or group
+/// the caller is not in, and the caller neither is the owner nor uploaded it.
+/// The owner, files with no recorded chat and the caller's own uploads return
+/// false with no store read. Otherwise the answer is
+/// `channel_access::private_chat_hidden_from`, cached per chat id for one list.
+/// Server rank gives no reach: this calls no rank helper. Read errors pass up,
+/// never reveal. This hides rows from the app and API only; whoever runs the
+/// machine can read the registry and the uploads folder.
+pub async fn storage_row_hidden_from(
+    state: &AppState,
+    caller: i64,
+    caller_is_owner: bool,
+    channel_id: Option<&str>,
+    uploader_is_caller: bool,
+    cache: &mut HashMap<String, bool>,
+) -> crate::error::Result<bool> {
+    let Some(channel_id) = channel_id else {
+        return Ok(false);
+    };
+    if caller_is_owner || uploader_is_caller {
+        return Ok(false);
+    }
+    if let Some(hidden) = cache.get(channel_id) {
+        return Ok(*hidden);
+    }
+    let hidden = crate::channel_access::private_chat_hidden_from(state, caller, channel_id).await?;
+    cache.insert(channel_id.to_owned(), hidden);
+    Ok(hidden)
 }
 
 fn unavailable(message: &str) -> Response {

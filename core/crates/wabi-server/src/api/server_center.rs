@@ -1570,16 +1570,34 @@ async fn delete_report_evidence(
     Json(json!({ "success": true })).into_response()
 }
 
+/// Admin > Storage. A non-owner admin is not listed a file recorded as stored
+/// in a DM or group they are not in, unless they uploaded it (fifth reply,
+/// answer 4); the totals and per-kind summary still count every row, and
+/// `hiddenPrivateFiles` says how many rows were left out.
 async fn list_storage(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    if let Err(resp) = crate::api::admin::admin_auth(&headers, &state).await { return resp; }
+    let caller = match crate::api::admin::admin_auth(&headers, &state).await { Ok(caller) => caller, Err(resp) => return resp };
+    let is_owner = state.is_owner(caller).await;
     let uploads = state.upload_registry.list().await;
+    let file_count = uploads.len();
     let mut total_bytes = 0u64;
+    let mut hidden_private_files = 0usize;
+    let mut hidden_cache: HashMap<String, bool> = HashMap::new();
     let mut by_kind: HashMap<String, (u64, u64)> = HashMap::new();
     let mut files = Vec::with_capacity(uploads.len());
     for upload in uploads {
         total_bytes = total_bytes.saturating_add(upload.size);
         let kind = upload.kind.as_str().to_string();
         let entry = by_kind.entry(kind.clone()).or_insert((0, 0)); entry.0 += 1; entry.1 = entry.1.saturating_add(upload.size);
+        match crate::private_file_removal::storage_row_hidden_from(
+            &state, caller, is_owner, upload.channel_id.as_deref(), upload.uploader_id == Some(caller), &mut hidden_cache,
+        ).await {
+            Ok(false) => {}
+            Ok(true) => { hidden_private_files += 1; continue; }
+            Err(error) => {
+                tracing::error!(%error, "failed to check storage rows against private chats");
+                return json_error(StatusCode::SERVICE_UNAVAILABLE, "Storage could not be checked");
+            }
+        }
         let revoked = state.upload_registry.is_revoked(&upload.filename).await;
         let on_disk = FsPath::new(&state.config.uploads_dir).join(&upload.filename).is_file();
         files.push(json!({
@@ -1589,7 +1607,10 @@ async fn list_storage(State(state): State<Arc<AppState>>, headers: HeaderMap) ->
         }));
     }
     let summary: Vec<_> = by_kind.into_iter().map(|(kind, (count, bytes))| json!({ "kind": kind, "count": count, "bytes": bytes })).collect();
-    Json(json!({ "totalBytes": total_bytes, "fileCount": files.len(), "summary": summary, "files": files })).into_response()
+    Json(json!({
+        "totalBytes": total_bytes, "fileCount": file_count, "summary": summary, "files": files,
+        "hiddenPrivateFiles": hidden_private_files,
+    })).into_response()
 }
 
 #[derive(Debug, Default, Deserialize)]
