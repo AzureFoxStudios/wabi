@@ -103,6 +103,9 @@
     "q17-report-handling-setting-server",
     "f2-case-lift-clears-every-community-timeout",
     "f2-staff-lift-timeout-without-report",
+    "d3-server-member-timeouts-answer-shape",
+    "u1-upload-in-use-check",
+    "u1-message-delete-stops-its-files",
     "q7-guest-images-setting-server",
     "q7-guest-images-shown-by-setting",
     "f7-guest-visible-set-and-first-snapshot",
@@ -129,7 +132,8 @@
     "q12b-call-helper-setting-server",
     "q12b-owner-alone-accepts-only-the-owners-call-helper-code",
     "dash-server-rules-route",
-    "q15b-server-bot-blob-download-setting"
+    "q15b-server-bot-blob-download-setting",
+    "ob-server-owner-setup-marker"
    ]
   },
   {
@@ -180,7 +184,16 @@
     "dash-server-rules-round8-rows",
     "dash-server-rules-fourth-reply-rows",
     "dash-one-control-per-rule",
-    "dash-docs-rules-overview"
+    "dash-docs-rules-overview",
+    "ob-server-walkthrough-recipes-contract",
+    "ob-ui-walkthrough-helper",
+    "ob-ui-walkthrough-screen",
+    "ob-ui-walkthrough-entry",
+    "ob-docs-owner-setup-walkthrough",
+    "d3-ui-member-timeouts-helper",
+    "d3-ui-profile-timeout-card",
+    "d3-docs-lift-without-report",
+    "u1-docs-message-delete-stops-files"
    ]
   },
   {
@@ -201,7 +214,19 @@
   "q45-app-reaches-tunnel-through-a-per-connection-key": "the desktop app cannot be built or checked in the sandbox",
   "q45-tunnel-closed-by-default-with-a-local-switch": "the desktop app cannot be built or checked in the sandbox",
   "f9-own-lore-access-route": "waits for the owner: should each person's Lore buttons follow the Lore rights the server enforces for them (a new own-access route)",
-  "f9-lore-buttons-follow-own-access": "waits for the owner (same choice as f9-own-lore-access-route); its screen also cannot be checked in the sandbox"
+  "f9-lore-buttons-follow-own-access": "waits for the owner (same choice as f9-own-lore-access-route); its screen also cannot be checked in the sandbox",
+  "u1-plain-upload-links-setting-server": "waits for the owner: the only way found to require a sign-in for files without breaking the desktop app, the private-access tunnel or big videos is a link that expires (as Discord does), and such a link opens the file for whoever holds it, signed in or not, until it runs out; the owner asked for 'with login'",
+  "u1-signed-addresses-are-never-stored": "waits for the owner: the only way found to require a sign-in for files without breaking the desktop app, the private-access tunnel or big videos is a link that expires (as Discord does), and such a link opens the file for whoever holds it, signed in or not, until it runs out; the owner asked for 'with login'",
+  "u1-upload-link-signing-route": "waits for the owner: the only way found to require a sign-in for files without breaking the desktop app, the private-access tunnel or big videos is a link that expires (as Discord does), and such a link opens the file for whoever holds it, signed in or not, until it runs out; the owner asked for 'with login'",
+  "u1-uploads-need-sign-in-or-signed-link": "waits for the owner: the only way found to require a sign-in for files without breaking the desktop app, the private-access tunnel or big videos is a link that expires (as Discord does), and such a link opens the file for whoever holds it, signed in or not, until it runs out; the owner asked for 'with login'",
+  "u1-anchor-caches-signed-links": "waits for the owner: the only way found to require a sign-in for files without breaking the desktop app, the private-access tunnel or big videos is a link that expires (as Discord does), and such a link opens the file for whoever holds it, signed in or not, until it runs out; the owner asked for 'with login'",
+  "u1-app-upload-link-store": "waits for the owner: the only way found to require a sign-in for files without breaking the desktop app, the private-access tunnel or big videos is a link that expires (as Discord does), and such a link opens the file for whoever holds it, signed in or not, until it runs out; the owner asked for 'with login'",
+  "u1-app-resolvers-sign-upload-addresses": "waits for the owner: the only way found to require a sign-in for files without breaking the desktop app, the private-access tunnel or big videos is a link that expires (as Discord does), and such a link opens the file for whoever holds it, signed in or not, until it runs out; the owner asked for 'with login'",
+  "u1-app-fetch-callers-use-signed-links": "waits for the owner: the only way found to require a sign-in for files without breaking the desktop app, the private-access tunnel or big videos is a link that expires (as Discord does), and such a link opens the file for whoever holds it, signed in or not, until it runs out; the owner asked for 'with login'",
+  "u1-app-markdown-css-and-copy-use-signed-links": "waits for the owner: the only way found to require a sign-in for files without breaking the desktop app, the private-access tunnel or big videos is a link that expires (as Discord does), and such a link opens the file for whoever holds it, signed in or not, until it runs out; the owner asked for 'with login'",
+  "u1-media-sinks-source-guard": "waits for the owner: the only way found to require a sign-in for files without breaking the desktop app, the private-access tunnel or big videos is a link that expires (as Discord does), and such a link opens the file for whoever holds it, signed in or not, until it runs out; the owner asked for 'with login'",
+  "u1-plain-upload-links-setting-ui": "waits for the owner: the only way found to require a sign-in for files without breaking the desktop app, the private-access tunnel or big videos is a link that expires (as Discord does), and such a link opens the file for whoever holds it, signed in or not, until it runs out; the owner asked for 'with login'",
+  "u1-docs-upload-links": "waits for the owner: the only way found to require a sign-in for files without breaking the desktop app, the private-access tunnel or big videos is a link that expires (as Discord does), and such a link opens the file for whoever holds it, signed in or not, until it runs out; the owner asked for 'with login'"
  },
  "already_built": {
   "q28-media-jobs-of-private-chats-hidden-from-staff": "built in round 8a (c07043d)",
@@ -6687,6 +6712,967 @@
    "blocked_on_owner": false,
    "source": "prove8:8b2 (wf_e79dd39b-6df)",
    "orchestrator_note": "This is the one failure off the sandbox-only list in round 8b2's full run (1495 passed, 13 failed, 12 ignored at 2edcfc5). It goes first so the next full run can be clean."
+  },
+  "u1-upload-in-use-check": {
+   "id": "u1-upload-in-use-check",
+   "title": "The server can tell, without changing any stored record, whether a stored file is still named anywhere it can see apart from one given message, and any lookup error counts as 'in use'.",
+   "kind": "behaviour",
+   "today": "Nothing links a file to where it is used.\n- The upload registry keeps one row per file: room, uploader, kind and size (core/crates/wabi-server/src/upload_registry.rs:53-66, per the map).\n- A message stores files[].file_url (core/crates/wabidb/src/projections/messages.rs:11-15, :36).\n- Messages are listed per room (projections/messages.rs:427-449, per the reader). Edits and deletes add version rows (:448-455, per the second plan; not checked by me).\n- albums.rs has a /uploads/<name> parser (api/albums.rs:47-54, per the map).",
+   "change": "1. Add a read-only helper to wabidb projections/messages.rs: MessagesProjection::live_messages_naming_upload(state, name, except_message_id) -> Result<bool>.\n   - It scans every room.\n   - It keeps only the LATEST row per message id.\n   - It skips deleted messages and the excepted id.\n   - It matches a file_url, cut at '?' or '#', that equals /uploads/<name>.\n   - It changes no record or key.\n2. Add a new module core/crates/wabi-server/src/upload_uses.rs with upload_in_use_elsewhere(state, name, except_message_id) -> bool. It looks in:\n   - the step-1 helper;\n   - session_messages copies (fileUrl, files[].fileUrl, files[].file_url, and the text);\n   - message text outside encrypted rooms;\n   - album items, gallery works, the current wiki page text and stored revisions, and forum posts;\n   - every user's avatar, banner and overlay;\n   - emoji and stickers;\n   - frontend_app_metadata.\n3. Before writing it, the builder greps every store that holds an address string (notes, kanban, workspace documents, map layers, Lore). The module comment lists each one that is covered and each one that is left out, with the reason.\n4. Any Err returns true, so the file is kept.\n5. Move the albums.rs parser into upload_uses.rs and use it from both places.",
+   "files": [
+    "core/crates/wabidb/src/projections/messages.rs",
+    "core/crates/wabi-server/src/upload_uses.rs",
+    "core/crates/wabi-server/src/lib.rs",
+    "core/crates/wabi-server/src/api/albums.rs",
+    "core/crates/wabi-server/tests/message_delete_upload_contract.rs"
+   ],
+   "failing_test": "Write these first.\n(1) A wabidb unit test in projections/messages.rs:\n- a second, not-deleted message in another room naming /uploads/a.png gives true;\n- after that message is deleted it gives false;\n- the excepted id gives false;\n- /uploads/a.png?lk=1 still matches;\n- a message that was edited and then deleted is not counted, through its older row or any other.\n(2) In core/crates/wabi-server/tests/message_delete_upload_contract.rs, upload_in_use_elsewhere is true when:\n- an album item names the file;\n- a wiki revision that is not the current text names it;\n- a user's avatar names it;\n- the store is forced to fail.\nIt is false when only the excepted message names the file.\nBoth fail today because the functions do not exist.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "medium",
+   "risks": [
+    "A full scan for each delete of a message with files. Fine for small communities. Someone deleting many messages fast is a load lever. Messages without files skip the scan.",
+    "Places left out of the scan count as 'not in use'. A chat file linked only from there stops when its message is deleted. The module comment and the docs say this.",
+    "Mishandled version rows fail safe (the file is kept), but the feature then silently does nothing. The edit-then-delete test pins it."
+   ],
+   "depends_on": [],
+   "default_when_unset": "",
+   "who_may_change": "",
+   "owner_hands": "None.",
+   "conflicts_with": [
+    "q31-album-item-adder-may-remove (also reads album upload names in albums.rs; build it first)"
+   ],
+   "question": "eighth reply, U1 (upload links)",
+   "group": "uploads",
+   "blocked_on_owner": false,
+   "source": "wf_e1587254-6ba/revise:u1-upload-links",
+   "orchestrator_note": "The owner chose 'a + b' for U1 on 11 December 2026; this is the 'a' half (a deleted message stops its files) and it is released. q31-album-item-adder-may-remove is in the last round and is NOT built yet: read albums.rs as it is and do not wait for it. Do not edit findings.json or examined.json by hand; collect.py regenerates them."
+  },
+  "u1-message-delete-stops-its-files": {
+   "id": "u1-message-delete-stops-its-files",
+   "title": "When a message's author deletes their own message, every file of it that the author uploaded into that same room, and that nothing else still uses, answers 'removed' (410). Retention expiry, live-room expiry, orphan purge, channel clear, account deletion and staff removal stop no files.",
+   "kind": "behaviour",
+   "today": "on_delete_message (core/crates/wabi-server/src/socketio/messages.rs:501-592) checks author or rank (:513-565), commits the tombstone for durable messages (:569-580), drops the in-memory copy (:582-587) and announces (:588-591). It never touches uploads.\n- Retention uses the same adapter delete with actor 0 (startup.rs:720); orphan purge uses actor 75 (startup.rs:147).\n- revoke_canonical inserts an in-memory denial and then commits a durable one (upload_registry.rs:333-356). If the durable write fails, the in-memory denial is lost at restart.\n- For multi-file messages the durable files list is empty, because the camelCase list fails to parse (messages.rs:242-243; uploadOrchestrator.ts:122-123; FileAttachmentRecord at wabidb projections/messages.rs:11-15). Only the in-memory copy keeps cmd \"files\" (messages.rs:318).",
+   "change": "1. In on_delete_message, after the permission checks and before the tombstone, collect the message's file names and its author id:\n   - durable ids: from get_message_typed(...).files;\n   - the in-memory copy, if present, for any id: from fileUrl and from files[].fileUrl or files[].file_url;\n   - every name goes through the shared /uploads/<name> parser.\n2. Act only when the deleter IS the author. A staff removal stops nothing until the owner answers question 2.\n3. Only after the tombstone has committed (or the live copy is dropped), check each name. Revoke it with revoke_canonical(name, engine, deleter id) only when all of these hold:\n   - the registry row exists;\n   - its kind is Attachment;\n   - its channel_id is this room;\n   - its uploader_id is the author;\n   - it is not already revoked;\n   - upload_in_use_elsewhere(name, message_id) is false.\n4. If a revoke fails: the delete still stands. Log a warning naming the message and file, and send the deleter `delete-warning` {messageId, code: \"file_still_served\"}.\n5. Do not hook the adapter's delete_message.\n6. Do not delete bytes.\n7. No change to who may delete, and the broadcast payload is unchanged.",
+   "files": [
+    "core/crates/wabi-server/src/socketio/messages.rs",
+    "core/crates/wabi-server/tests/message_delete_upload_contract.rs"
+   ],
+   "failing_test": "In core/crates/wabi-server/tests/message_delete_upload_contract.rs, use the socket delete harness from tests/staff_peer_actions_contract.rs and the upload setup from tests/upload_range_contract.rs. Each case checks GET /uploads/<name> with no setting change:\n(1) A uploads to room R, sends the message, and deletes it: 410. The bytes are still on disk.\n(2) A staff member who outranks A deletes it: 200 (pinned until the owner answers question 2).\n(3) A second live message in another room names the file: 200 after the first is deleted.\n(4) B posts A's link and B deletes that post: 200.\n(5) adapter delete_message with actor 0 (retention) and with actor 75 (purge): 200.\n(6) In a DM, A deletes their own message: 410.\n(7) In an encrypted room, A deletes a message naming /uploads/e2ee-<uuid>.wabi: 410.\n(8) An album item names the file: 200.\n(9) A live_ message sent with a camelCase files list of two uploads, deleted by A while its in-memory copy exists: both 410.\n(10) The same multi-file message after the in-memory copy is cleared (as after a restart), deleted by A: both 200. This pins the documented gap.\nIt fails today at (1), (6), (7) and (9): deleting never revokes.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "medium",
+   "risks": [
+    "A revoke is permanent: there is no undo route. A wrong 'not in use' answer loses the file through the app for everyone.",
+    "A race: someone links the file between the scan and the revoke, and their message then shows a removed file.",
+    "Forwarding or reposting the link keeps the file served, so the stop is easy to defeat by anyone who could already see it.",
+    "'Removed' means refused, not erased. The bytes stay on disk, in backups, and in an Anchor cache entry until its next probe. The deleted message's record stays in the log.",
+    "A multi-file message whose in-memory copy is gone stops nothing, until the naming mismatch in docs/ENCRYPTION_STATUS.md:76 is fixed.",
+    "A crash between the commit and the durable revoke leaves the file served, with no retry."
+   ],
+   "depends_on": [
+    "u1-upload-in-use-check"
+   ],
+   "default_when_unset": "",
+   "who_may_change": "",
+   "owner_hands": "On a phone and on the desktop app: post a picture, delete it, and check that the copied link answers 'removed'. Forward a picture first, delete the original, and check the forwarded copy still shows.",
+   "conflicts_with": [
+    "q24-hide-dm-for-deleter-read-filter (edits socketio/messages.rs; build it first)",
+    "f2-timeout-reaches-every-community-channel (edits socketio/messages.rs; build it first)"
+   ],
+   "question": "eighth reply, U1 (upload links)",
+   "group": "uploads",
+   "blocked_on_owner": false,
+   "source": "wf_e1587254-6ba/revise:u1-upload-links",
+   "orchestrator_note": "Released: the 'a' half of the owner's U1 answer. Only the author's own delete stops files; removal by staff stops nothing until the owner answers that question. The sign-in half (signed links, the plain-links switch) is HELD for the owner: build none of it here, and add no setting, route or query handling for it."
+  },
+  "u1-plain-upload-links-setting-server": {
+   "id": "u1-plain-upload-links-setting-server",
+   "title": "An owner-only server setting, upload_links.plainLinksWork, says whether a plain /uploads link with no sign-in still opens a file. It is true when missing, false when the settings file cannot be read or holds a bad value, and the server counts plain-link file requests.",
+   "kind": "setting-server",
+   "today": "Settings live in admin_policies.json.\n- policy_default is at core/crates/wabi-server/src/api/admin.rs:747 (staff_peer_actions default at :764).\n- is_valid_policy_key is at admin.rs:824-838.\n- The owner-only body type follows at :840.\n- The reader admin_peer_actions_granted (state.rs:964) re-reads the file on each call.\n- The serve route reads no setting (app_router.rs:34-51).",
+   "change": "1. admin.rs:\n   - add key `upload_links` with default {\"plainLinksWork\": true}, and list it in is_valid_policy_key;\n   - give it its own save branch copied from staff_peer_actions: the owner check comes before the body is read; the body is deny_unknown_fields {plainLinksWork: bool}; store {plainLinksWork, changedBy, changedAt}; a store error answers policy_unavailable;\n   - turning it from false to true (the loosening direction) needs a fresh password step-up, like q47. Turning it off needs none.\n2. state.rs: add plain_upload_links_accept() -> bool.\n   - Missing file or missing key: true.\n   - Unreadable file, bad JSON, or a value that is not a real bool: false, with a warn! naming upload_links.\n3. state.rs: add an in-memory counter. It counts GET requests with no valid sign-in and no valid signature, for a file that is not branding, while plain links are accepted. It records the last time seen. It is never written to disk and holds no names or addresses.\n4. GET /api/admin/policies/upload_links adds {plainLinkRequestsSinceStart, lastPlainLinkRequestAt, countingSince}.",
+   "files": [
+    "core/crates/wabi-server/src/api/admin.rs",
+    "core/crates/wabi-server/src/state.rs",
+    "core/crates/wabi-server/tests/upload_link_contract.rs"
+   ],
+   "failing_test": "New core/crates/wabi-server/tests/upload_link_contract.rs, using the router setup from tests/upload_range_contract.rs. It asserts:\n(1) the owner's GET gives plainLinksWork true when nothing is saved;\n(2) the owner saves false and the reader returns false;\n(3) the owner saving true again without step-up gets 403; with a fresh step-up it gets 200;\n(4) an admin who is not the owner gets 403 and the value is unchanged;\n(5) an unknown field gets 400;\n(6) admin_policies.json overwritten with \"{not json\" makes the reader return false;\n(7) {\"upload_links\":{\"plainLinksWork\":\"yes\"}} makes it return false.\nIt fails today because is_valid_policy_key (admin.rs:824) rejects the key and the reader does not exist.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "default_when_unset": "plainLinksWork true: plain links open files exactly as today. An unreadable or damaged settings file means false (plain links refused), with a log warning.",
+   "who_may_change": "The owner only. Turning plain links back on needs a password step-up. Admins can read the value and the counter.",
+   "risks": [
+    "A damaged admin_policies.json refuses plain links: un-updated apps and bots that send no header stop showing files until it is fixed. Updated apps keep working.",
+    "The counter cannot tell an old app from a person opening a pasted link in a browser. It is advice, not proof, and it resets on restart.",
+    "Many planned tasks add keys to the same lists in admin.rs, so merges will conflict."
+   ],
+   "depends_on": [],
+   "owner_hands": "None for this task alone. It changes nothing until u1-uploads-need-sign-in-or-signed-link is built.",
+   "conflicts_with": [
+    "q7-guest-images-setting-server",
+    "q40-desk-visibility-setting-server",
+    "q15b-server-bot-blob-download-setting",
+    "q47-server-channel-deletion-switch",
+    "q16-safety-rules-for-admins-setting",
+    "q17-report-handling-setting-server",
+    "dash-server-rules-route (build those first; add the key after them)"
+   ],
+   "question": "eighth reply, U1 (upload links)",
+   "group": "uploads",
+   "blocked_on_owner": true,
+   "source": "wf_e1587254-6ba/revise:u1-upload-links",
+   "orchestrator_note": null
+  },
+  "u1-signed-addresses-are-never-stored": {
+   "id": "u1-signed-addresses-are-never-stored",
+   "title": "Whenever the server stores a /uploads address in a message, album item or profile field, it removes any signed-link query, so only the plain path is ever stored.",
+   "kind": "behaviour",
+   "today": "In ordinary rooms the send handler stores the client's files and fileUrl strings as given (core/crates/wabi-server/src/socketio/messages.rs:242-253 and :318-319).\n- The encrypted-room check calls strip_prefix(\"/uploads/\") and looks up the rest as a registry name (messages.rs:257-263).\n- Album items store any url (per the map: api/albums.rs:47-66). Profile fields accept /uploads addresses (per the map: api/user.rs:95-113).\n- No signed upload addresses exist yet.",
+   "change": "1. Add to upload_uses.rs: plain_upload_path(s) -> String.\n   - For a path that starts with /uploads/<name> and has a query made ONLY of the lk, le, lu, ls, lsi and li parameters, it returns /uploads/<name>.\n   - Anything else is returned unchanged.\n2. Apply it at these places:\n   - message files[].file_url and fileUrl in the send handler, before the encrypted-room check, and in the in-memory copy (the cmd 'files' and 'fileUrl' it keeps);\n   - edit, if edits carry files (the builder checks);\n   - album item url on create and update;\n   - profile picture, banner and overlay fields.\n3. Do not touch message ids, clientMessageId or text (rule 3).",
+   "files": [
+    "core/crates/wabi-server/src/upload_uses.rs",
+    "core/crates/wabi-server/src/socketio/messages.rs",
+    "core/crates/wabi-server/src/api/albums.rs",
+    "core/crates/wabi-server/src/api/user.rs",
+    "core/crates/wabi-server/tests/upload_link_contract.rs"
+   ],
+   "failing_test": "In tests/upload_link_contract.rs:\n- a message sent with fileUrl '/uploads/a.png?lk=1&le=1&lu=2&lsi=x&li=3&ls=ab' is stored and broadcast as '/uploads/a.png';\n- an album item and an avatar with the same query are stored plain;\n- '/uploads/a.png?v=2' (another query) is unchanged;\n- the message's clientMessageId is unchanged.\nIt fails today because the server stores strings as given.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "Stripping too much could break a third-party query on a stored address. Only the exact link parameters are removed.",
+    "An edit path or store that is missed keeps a signed address. The builder greps every place that accepts a /uploads address."
+   ],
+   "depends_on": [
+    "u1-upload-in-use-check"
+   ],
+   "default_when_unset": "",
+   "who_may_change": "",
+   "owner_hands": "None.",
+   "conflicts_with": [
+    "u1-message-delete-stops-its-files (also edits socketio/messages.rs; build that first)",
+    "q31-album-item-adder-may-remove (albums.rs; build it first)"
+   ],
+   "question": "eighth reply, U1 (upload links)",
+   "group": "uploads",
+   "blocked_on_owner": true,
+   "source": "wf_e1587254-6ba/revise:u1-upload-links",
+   "orchestrator_note": null
+  },
+  "u1-upload-link-signing-route": {
+   "id": "u1-upload-link-signing-route",
+   "title": "A signed-in person (guests included, bots excluded) can ask POST /api/upload/links for signed addresses for up to 200 file names. Each address expires 6 to 12 hours ahead and is tied to that person's sign-in, not to an access token, and the server's request log records the path without the query.",
+   "kind": "behaviour",
+   "today": "No signed upload address exists. The one signed download in the code is Lore's: HMAC-SHA256 with the sign-in secret (api/lore.rs:20-74, minted at about :2549-2590, per the map).\n- Logout revokes only the access token id, with its 15-minute expiry (api/auth.rs:556-563).\n- Revoked token ids are pruned one hour after that (state.rs:328-333).\n- TraceLayer::new_for_http is at app_router.rs:1062. Whether the default log level records queries: not checked.",
+   "change": "1. New module core/crates/wabi-server/src/upload_links.rs.\n   - key = HMAC-SHA256(jwt_secret, \"wabi upload link key v1\").\n   - The signed text is `wabi-upload-link|1|{name}|{uid}|{sign_in_id}|{issued_at}|{expires}`.\n   - verify() uses a constant-time comparison, as lore.rs does, and requires expires - now to be within [0, 43200].\n   - Expiry = (floor(now/21600)+2)*21600, so the same address holds within a window.\n2. Route POST /links on upload::routes, using the AuthUser extractor.\n   - Bots get 403.\n   - Body {names}: 1 to 200 entries, each at most 255 bytes, with no '/', '\\\\', '..', '?' or '#'; otherwise 400.\n   - The sign-in id is read with f8's sign_in_of(jti). If the token has none (issued before f8), answer 200 with {links:{}, needsRefresh:true}.\n3. Answer {links: {name: {url, expiresAt}}, plainLinksWork, renewBeforeSeconds: 7200}.\n   - url = `/uploads/{name}?lk=1&le=..&lu=..&lsi=<sign-in id>&li=..&ls=..`.\n   - No access-token id appears in it.\n4. app_router.rs: make TraceLayer's span record only the path, through a pure helper log_uri(uri) that drops the query.\n5. No room check: the owner did not choose (c).",
+   "files": [
+    "core/crates/wabi-server/src/upload_links.rs",
+    "core/crates/wabi-server/src/lib.rs",
+    "core/crates/wabi-server/src/api/upload.rs",
+    "core/crates/wabi-server/src/app_router.rs",
+    "core/crates/wabi-server/tests/upload_link_contract.rs"
+   ],
+   "failing_test": "In tests/upload_link_contract.rs:\n(1) no header gets 401; a Bot key gets 403;\n(2) a member's or guest's Bearer (with an f8 sign-in id) gets one url per name: it starts /uploads/<name>?lk=1, expiresAt is 6 to 12 hours ahead, two calls in one window give the same url, and the url does not contain the access token's jti;\n(3) 201 names, or a name containing '/' or '..', gets 400.\nUnit tests in upload_links.rs:\n- a changed name, user, sign-in id or expiry fails;\n- a Lore signature over the same values fails;\n- log_uri('/uploads/a.png?ls=ab') is '/uploads/a.png'.\nIt fails today because the route does not exist (404).",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "A signed link is a key in an address. Whoever copies it can open the file until it expires, even when signed out (owner question 1).",
+    "The sign-in id is in the address, so it appears in browser history. It cannot be used to sign in.",
+    "Rotating the sign-in secret (q42-rotate-signing-key-command) ends every link at once. Apps re-sign after signing in again.",
+    "The route uses the /api rate limiter. The app sends one call per batch of names."
+   ],
+   "depends_on": [
+    "u1-plain-upload-links-setting-server",
+    "u1-signed-addresses-are-never-stored",
+    "f8-sign-in-id-in-token-id",
+    "f8-logout-ends-the-sign-in"
+   ],
+   "default_when_unset": "",
+   "who_may_change": "",
+   "owner_hands": "None.",
+   "conflicts_with": [
+    "q44-main-listener-refuses-operator-routes (router assembly in app_router.rs; build it first)"
+   ],
+   "question": "eighth reply, U1 (upload links)",
+   "group": "uploads",
+   "blocked_on_owner": true,
+   "source": "wf_e1587254-6ba/revise:u1-upload-links",
+   "orchestrator_note": null
+  },
+  "u1-uploads-need-sign-in-or-signed-link": {
+   "id": "u1-uploads-need-sign-in-or-signed-link",
+   "title": "While the owner's plainLinksWork is off, GET and HEAD /uploads/{name} serve a file only to: a valid Bearer or Bot sign-in; a valid, unexpired signed link whose signer is still active, not banned and not signed out; or the server's public icon or banner (and Reference Desk images when q40 allows signed-out viewing). Everyone else gets 401 before any 'removed' or 'not found' answer.",
+   "kind": "refusal",
+   "today": "serve_upload and head_upload take `_auth: OptionalAuthUser` and never read it (core/crates/wabi-server/src/app_router.rs:34-51).\n- upload_response checks the name's shape (:59-61), then the revoke list with 410 (:63-65), then the folder, the file type and the record size.\n- Anyone with the address gets the file.",
+   "change": "1. serve_upload and head_upload pass the OptionalAuthUser and the query on to upload_response.\n2. Right after the shape check and BEFORE the revoke check, read plain_upload_links_accept().\n   - If true: continue exactly as today, and add to the counter when the request had neither a sign-in nor a valid signature.\n3. If false, admit the request when one of these holds:\n   a) the OptionalAuthUser is Some. Bearer and Bot are already checked for ban, active account and revocation (auth_extractor.rs:226-243, per the map).\n   b) lk=1, upload_links::verify passes for this name, and the signer passes all of:\n      - ensure_active_principal(lu);\n      - not banned (as lore.rs does at download);\n      - !is_token_revoked(\"<lsi>.link\", lu, li), which uses the epoch, the whole-user revocation, the password watermark and f8's sign_in_ended.\n      Any read error refuses.\n   c) the name is the /uploads/<name> of frontend_app_metadata iconUrl or bannerUrl (api/public.rs:78-95), or a Desk image only while q40's before-sign-in reader is true. If that file cannot be read, nothing is exempt.\n4. Anything else gets 401 'Sign in to open this file', with WWW-Authenticate: Bearer and Cache-Control: no-store.\n5. Range, ETag/304 and the other headers are unchanged for admitted requests.",
+   "files": [
+    "core/crates/wabi-server/src/app_router.rs",
+    "core/crates/wabi-server/src/upload_links.rs",
+    "core/crates/wabi-server/src/api/public.rs",
+    "core/crates/wabi-server/tests/upload_link_contract.rs",
+    "core/crates/wabi-server/tests/upload_range_contract.rs"
+   ],
+   "failing_test": "In tests/upload_link_contract.rs, with a file in uploads and plainLinksWork saved false:\n(1) GET and HEAD with nothing get 401;\n(2) a Bearer gets 200, a guest Bearer gets 200, and a Bot key gets 200;\n(3) a link from /api/upload/links gets 200, and Range on it gets 206;\n(4) a changed signature, an le in the past, or an le more than 12 hours ahead gets 401;\n(5) for a minted link: signer banned gives 401; signer deactivated gives 401;\n(6) mint, log out through f8's logout, run prune_expired_jtis at now+2h: still 401;\n(7) the file named by iconUrl gets 200 with nothing; with admin_policies.json unreadable it gets 401;\n(8) a revoked file with nothing gets 401, not 410; If-None-Match with the right ETag and nothing gets 401, not 304;\n(9) with the setting missing, GET with nothing gets 200 and the counter goes up by 1.\nThe existing upload_range_contract.rs tests pass unchanged.\nIt fails today at (1): the handler ignores sign-in.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "medium",
+   "default_when_unset": "Plain links keep working while the setting is missing. If the settings file is unreadable, plain links are refused and the branding exemption is empty.",
+   "who_may_change": "The owner, through u1-plain-upload-links-setting-server.",
+   "risks": [
+    "Once the owner turns plain links off, these stop showing files: un-updated desktop apps, tabs not reloaded, bots without a header, and plain links pasted into a browser.",
+    "Any signed-in account, guests and bots included, still opens any file whose name it has (no room check).",
+    "A settings file read per request, bounded by the per-address limit of 10 requests a second.",
+    "Whiteboard bytes at /uploads/wbi-* become sign-in only, but still skip the board check."
+   ],
+   "depends_on": [
+    "u1-plain-upload-links-setting-server",
+    "u1-upload-link-signing-route",
+    "q40-desk-visibility-setting-server"
+   ],
+   "owner_hands": "Only after every app is updated and the counter has stayed at 0 for some days: turn plain links off. Then check every device (see the app tasks). Turning plain links back on restores old apps at once.",
+   "conflicts_with": [
+    "q15b-server-bot-blob-download-setting (edits app_router.rs; build it first)",
+    "q44-main-listener-refuses-operator-routes (build it first)",
+    "u1-upload-link-signing-route (app_router.rs; build that first)"
+   ],
+   "question": "eighth reply, U1 (upload links)",
+   "group": "uploads",
+   "blocked_on_owner": true,
+   "source": "wf_e1587254-6ba/revise:u1-upload-links",
+   "orchestrator_note": null
+  },
+  "u1-anchor-caches-signed-links": {
+   "id": "u1-anchor-caches-signed-links",
+   "title": "An experimental Anchor caches an /uploads file requested through a signed link under the file name, but serves cached bytes only after the Authority accepts that same request on its HEAD probe.",
+   "kind": "behaviour",
+   "today": "cacheable_upload_key refuses any address with a query (core/crates/wabi-server/src/anchor.rs:311-313, per the map), so every signed link bypasses the cache.\n- The HEAD probe forwards the client's full address and headers (anchor.rs:396-421, per the map).\n- A probe that is not 200 drops the entry.",
+   "change": "1. cacheable_upload_key accepts a query made only of the lk, le, lu, lsi, li and ls parameters, and keys by file name alone.\n2. The probe still carries the full uri and headers. Any answer that is not 200 drops the entry and forwards the request.\n3. No change for Range, If-* or no-store requests.",
+   "files": [
+    "core/crates/wabi-server/src/anchor.rs",
+    "core/crates/wabi-server/tests/regional_upload_cache_contract.rs"
+   ],
+   "failing_test": "In tests/regional_upload_cache_contract.rs, with plainLinksWork false on the Authority:\n- two GETs with two different valid signed links give a cache hit on the second;\n- a GET with an expired link, and a GET with nothing, each get the Authority's 401 and no cached bytes.\nIt fails today because query addresses are never cached.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "Serving cached bytes without the probe would leak a file. The test pins the probe.",
+    "The Anchor is experimental, not production HA."
+   ],
+   "depends_on": [
+    "u1-uploads-need-sign-in-or-signed-link"
+   ],
+   "default_when_unset": "",
+   "who_may_change": "",
+   "owner_hands": "None unless an Anchor is deployed.",
+   "conflicts_with": [
+    "q14b-runtime-turn-address-signed-in (edits anchor.rs; build it first)"
+   ],
+   "question": "eighth reply, U1 (upload links)",
+   "group": "uploads",
+   "blocked_on_owner": true,
+   "source": "wf_e1587254-6ba/revise:u1-upload-links",
+   "orchestrator_note": null
+  },
+  "u1-app-upload-link-store": {
+   "id": "u1-app-upload-link-store",
+   "title": "The web and desktop app keep a store of signed upload addresses per server and per account. They fill it in batches, renew it before it runs out, clear it on sign-out or server switch, and fall back to plain addresses for a server without signing.",
+   "kind": "behaviour",
+   "today": "The app builds plain addresses only: mediaUrl() (frontend/src/lib/mediaUrl.ts:17-21) and resolveAttachmentUrl() (frontend/src/lib/privacy/remoteMedia.ts:118-176). Both are per the map.\n- Tokens are kept per server (frontend/src/lib/authSession.ts:33-160).\n- onAuthSessionCleared exists (authSession.ts:57, per the reader).",
+   "change": "1. A pure module, frontend/src/lib/uploads/uploadLinks.ts, with:\n   - uploadNameOf(path): only this server's /uploads/<name>;\n   - plainUploadPath(url): strips only the link parameters;\n   - needsRenewal(entry, now, renewBefore);\n   - batchNames(pending, 200);\n   - interpretSignResponse(status, body):\n     - 404 or 405: this server has no signing, use plain addresses;\n     - 401: sign in again;\n     - needsRefresh: refresh the token once and retry;\n   - a cache keyed by (server, account, name).\n2. A rune module, uploadLinks.svelte.ts:\n   - a $state version;\n   - signedFor(path), synchronous: the signed address; or the plain address while plainLinksWork is true or the server has no signing; or '' while waiting;\n   - requestSigned(path), async;\n   - requests are gathered per microtask into one POST with that server's own Bearer;\n   - renewal 2 hours before expiry and on visibilitychange;\n   - resignAfterError(path), once per window;\n   - onAuthSessionCleared and server switches clear that server only (rule 10).\n3. Never write a signed address into a message, draft, outbound queue item or forward (rule 3). The composer and ForwardDialog pass their file addresses through plainUploadPath.",
+   "files": [
+    "frontend/src/lib/uploads/uploadLinks.ts",
+    "frontend/src/lib/uploads/uploadLinks.svelte.ts",
+    "frontend/src/lib/uploads/uploadLinks.test.ts",
+    "frontend/src/lib/components/ForwardDialog.svelte",
+    "frontend/src/lib/components/chat/uploadOrchestrator.ts"
+   ],
+   "failing_test": "New frontend/src/lib/uploads/uploadLinks.test.ts (bun):\n- uploadNameOf('/uploads/a.png') is 'a.png'; it is null for another host and for '/api/x';\n- plainUploadPath of a signed url is '/uploads/a.png'; '?v=2' is kept;\n- needsRenewal is true at 1h59m left and false at 2h01m;\n- 450 names make 3 batches;\n- a 404 means plain addresses for that server only;\n- needsRefresh triggers one refresh, then a retry;\n- clearing server A leaves server B;\n- a request for server A never carries B's token;\n- the outbound payload built by uploadOrchestrator carries plain paths.\nIt fails because the module does not exist.\nWhat it cannot prove: that runes re-render components, or that timers fire in a real background tab.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "medium",
+   "risks": [
+    "A bug here blanks every picture once plain links are off. While they are on, a miss falls back to the plain address.",
+    "Rule 10: the cache must be scoped per server and per account; the test pins it.",
+    "One extra request when a view first opens."
+   ],
+   "depends_on": [
+    "u1-upload-link-signing-route"
+   ],
+   "default_when_unset": "",
+   "who_may_change": "",
+   "owner_hands": "Leave a tab in the background overnight, come back and scroll older messages: pictures load.",
+   "conflicts_with": [],
+   "question": "eighth reply, U1 (upload links)",
+   "group": "uploads",
+   "blocked_on_owner": true,
+   "source": "wf_e1587254-6ba/revise:u1-upload-links",
+   "orchestrator_note": null
+  },
+  "u1-app-resolvers-sign-upload-addresses": {
+   "id": "u1-app-resolvers-sign-upload-addresses",
+   "title": "Every picture, video, audio, open-in-new-tab and download link the app builds through mediaUrl() or resolveAttachmentUrl() uses a signed address for this server's /uploads files, 'copy link' copies the plain path, and a video or audio that fails after its link expires is re-signed and resumes where it was.",
+   "kind": "ui",
+   "today": "mediaUrl() prefixes the server address and has about 35 importers (the second reader's grep).\n- MessageFileContent's getFileUrl calls resolveAttachmentUrl (frontend/src/lib/components/message/MessageFileContent.svelte:71-72, per the map). It feeds <img>, <video>, <audio>, <a download target=_blank> and the 3D launchers.\n- ImageLightbox copies the resolved address (ImageLightbox.svelte:94-99, per the map).",
+   "change": "1. mediaUrl() and resolveAttachmentUrl() pass this server's /uploads results through signedFor(). Other hosts, and data:, blob: and tauri: addresses, are unchanged.\n2. isWabiServerMediaUrl and remoteAttachmentUrls treat a signed address as local.\n3. Keys, lightbox identity and CAD review anchors use plainUploadPath. This keeps the stable review identity (AGENTS.md CAD rule).\n4. While signedFor returns '', MessageFileContent shows its loading placeholder, not a broken image.\n5. Open-in-new-tab and download links use the signed address. ImageLightbox's copy uses plainUploadPath.\n6. A pure helper, mediaResume.ts: planResume(el state) -> {src, currentTime, wasPlaying}. The <video> and <audio> error handlers call resignAfterError, then apply it.",
+   "files": [
+    "frontend/src/lib/mediaUrl.ts",
+    "frontend/src/lib/privacy/remoteMedia.ts",
+    "frontend/src/lib/components/message/MessageFileContent.svelte",
+    "frontend/src/lib/components/ImageLightbox.svelte",
+    "frontend/src/lib/uploads/mediaResume.ts",
+    "frontend/src/lib/uploads/resolvers.test.ts",
+    "frontend/src/lib/privacy/contentEgress.test.ts"
+   ],
+   "failing_test": "New frontend/src/lib/uploads/resolvers.test.ts (bun), with the store pre-filled:\n- mediaUrl('/uploads/a.png') returns the signed address;\n- resolveAttachmentUrl(...).local is true;\n- 'https://elsewhere/x.png' is unchanged;\n- a message object passed through keeps fileUrl '/uploads/a.png' and its clientMessageId (rule 3);\n- the copy helper returns the plain path;\n- planResume keeps currentTime 125.4 and wasPlaying true.\nThe existing contentEgress.test.ts keeps passing.\nIt fails because the resolvers return plain addresses today.\nWhat it cannot prove: real redraws, or seamless video resume (rule 7).",
+   "stored_data_change": false,
+   "needs_ui": true,
+   "sandbox_provable": false,
+   "size": "medium",
+   "risks": [
+    "A component that keeps a resolved address outside reactive state holds an expired address.",
+    "A copied plain link no longer opens in a bare browser once plain links are off."
+   ],
+   "depends_on": [
+    "u1-app-upload-link-store"
+   ],
+   "default_when_unset": "",
+   "who_may_change": "",
+   "owner_hands": "On the desktop app and in a browser: avatars, banners, message pictures, a video paused more than 12 hours then resumed, voice notes, open-in-new-tab, download.",
+   "conflicts_with": [],
+   "question": "eighth reply, U1 (upload links)",
+   "group": "uploads",
+   "blocked_on_owner": true,
+   "source": "wf_e1587254-6ba/revise:u1-upload-links",
+   "orchestrator_note": null
+  },
+  "u1-app-fetch-callers-use-signed-links": {
+   "id": "u1-app-fetch-callers-use-signed-links",
+   "title": "Every place in the app that downloads file bytes with fetch() or a 3D or zip loader, including encrypted-room pictures and the booster fallback, uses a signed address for this server's files and re-signs once if refused.",
+   "kind": "ui",
+   "today": "These fetch with no sign-in (per the map; not re-read one by one):\n- E2eeImage.svelte:48-52;\n- volunteerBoosters.ts:160-187;\n- Cad2DViewer.svelte:375, CadDocument2DViewer.svelte:89, DwgCadViewer.svelte:62-77, OcctCadViewer.svelte:88;\n- ThreeMFViewer.svelte:62, ModelViewer3D.svelte:785-854, tauri-model-viewer.ts:12;\n- GalleryChannel.svelte:262-270, zipHttpSource.ts:74.",
+   "change": "1. A new helper, fetchSigned.ts: fetchUpload(path, init). It asks requestSigned(path), fetches, and on 401 or 403 calls resignAfterError once, then fails into the caller's existing error state.\n2. Use it at each site listed. 3D loaders load the signed address.\n3. E2eeImage keeps its cache key and decryption on the PLAIN path, and follows the component's existing syntax.\n4. In downloadWithBoosters, boosterPath gets the plain path. Only the origin fetch is signed, and nothing is sent to peers.\n5. zipHttpSource re-signs and retries a refused range once.\n6. The builder greps lib/workspaces/present for /uploads fetches and covers them.",
+   "files": [
+    "frontend/src/lib/uploads/fetchSigned.ts",
+    "frontend/src/lib/uploads/fetchSigned.test.ts",
+    "frontend/src/lib/components/message/E2eeImage.svelte",
+    "frontend/src/lib/volunteerBoosters.ts",
+    "frontend/src/lib/components/MessageList.svelte",
+    "frontend/src/lib/components/cad/Cad2DViewer.svelte",
+    "frontend/src/lib/components/cad/CadDocument2DViewer.svelte",
+    "frontend/src/lib/components/cad/DwgCadViewer.svelte",
+    "frontend/src/lib/components/plugins/OcctCadViewer.svelte",
+    "frontend/src/lib/components/plugins/ThreeMFViewer.svelte",
+    "frontend/src/lib/components/plugins/ModelViewer3D.svelte",
+    "frontend/src/lib/tauri-model-viewer.ts",
+    "frontend/src/lib/components/GalleryChannel.svelte",
+    "frontend/src/lib/zip/zipHttpSource.ts"
+   ],
+   "failing_test": "New frontend/src/lib/uploads/fetchSigned.test.ts (bun, with a fake fetch):\n- fetchUpload requests the signed address;\n- a first 401 re-signs once and succeeds; a second 401 fails;\n- boosterPath receives '/uploads/a.bin';\n- the E2EE cache key is equal for two signed addresses of one path;\n- no peer URL ever receives a token.\nIt fails because fetchSigned.ts does not exist.\nWhat it cannot prove: decryption or 3D rendering on a device.",
+   "stored_data_change": false,
+   "needs_ui": true,
+   "sandbox_provable": false,
+   "size": "large",
+   "risks": [
+    "A missed caller breaks only after plain links are off.",
+    "Encrypted-room video and audio display: not checked."
+   ],
+   "depends_on": [
+    "u1-app-upload-link-store"
+   ],
+   "default_when_unset": "",
+   "who_may_change": "",
+   "owner_hands": "With plain links off: an encrypted-room picture, a STEP, a 3MF, a DXF, a DWG, a zip preview, and a large download with boosters on.",
+   "conflicts_with": [],
+   "question": "eighth reply, U1 (upload links)",
+   "group": "uploads",
+   "blocked_on_owner": true,
+   "source": "wf_e1587254-6ba/revise:u1-upload-links",
+   "orchestrator_note": null
+  },
+  "u1-app-markdown-css-and-copy-use-signed-links": {
+   "id": "u1-app-markdown-css-and-copy-use-signed-links",
+   "title": "Custom emoji and pictures inside markdown, notes, wiki and forum text, and upload pictures used as CSS backgrounds, show through signed addresses while the stored text keeps the plain path.",
+   "kind": "ui",
+   "today": "markdown.ts:380-387 writes raw `<img src=\"${emoji.url}\">`. notes/render.ts:8 writes <img src=href>. CSS url() is used in overlayStyle.ts:17, ChatBackdropHost.svelte:33, themeManager.ts:37 and FrontendMetadataPanel.svelte:199. loginHelpers.ts:183 uses the public banner. All per the map.",
+   "change": "1. A Svelte action, signUploadImages, on the containers that render markdown or notes HTML. It rewrites the src of this server's /uploads <img> elements to signedFor(), and again when the version changes. The stored text is unchanged.\n2. The CSS url() builders call the signing mediaUrl().\n3. loginHelpers is unchanged, because the banner is public.",
+   "files": [
+    "frontend/src/lib/uploads/signUploadImages.ts",
+    "frontend/src/lib/uploads/signUploadImages.test.ts",
+    "frontend/src/lib/markdown.ts",
+    "frontend/src/lib/notes/render.ts",
+    "frontend/src/lib/overlayStyle.ts",
+    "frontend/src/lib/components/chat/ChatBackdropHost.svelte",
+    "frontend/src/lib/theme/themeManager.ts",
+    "frontend/src/lib/components/admin/FrontendMetadataPanel.svelte",
+    "frontend/src/lib/components/WikiChannel.svelte",
+    "frontend/src/lib/components/ForumChannel.svelte"
+   ],
+   "failing_test": "New frontend/src/lib/uploads/signUploadImages.test.ts (bun). It tests a pure rewriteUploadSrcs(html, signer): '/uploads/e.png' becomes signed, other hosts and javascript: are unchanged, and overlayStyle output contains the signed address.\nIt fails because nothing signs today.\nWhat it cannot prove: that backgrounds repaint after renewal, or that every markdown container got the action.",
+   "stored_data_change": false,
+   "needs_ui": true,
+   "sandbox_provable": false,
+   "size": "medium",
+   "risks": [
+    "A sanitiser could strip attributes, or a cached HTML string could flash a plain address. Either fails only while plain links are off."
+   ],
+   "depends_on": [
+    "u1-app-resolvers-sign-upload-addresses"
+   ],
+   "default_when_unset": "",
+   "who_may_change": "",
+   "owner_hands": "With plain links off: custom emoji in chat, wiki, forum and notes pictures, the chat backdrop, the profile overlay, the theme background.",
+   "conflicts_with": [],
+   "question": "eighth reply, U1 (upload links)",
+   "group": "uploads",
+   "blocked_on_owner": true,
+   "source": "wf_e1587254-6ba/revise:u1-upload-links",
+   "orchestrator_note": null
+  },
+  "u1-media-sinks-source-guard": {
+   "id": "u1-media-sinks-source-guard",
+   "title": "A unit test fails whenever app code shows or fetches a /uploads address without going through the signing helpers, unless the file is on a short allowlist with a written reason.",
+   "kind": "test",
+   "today": "No guard exists. About 87 to 89 Svelte files contain media tags (the reader's and the map's greps).",
+   "change": "1. A bun test scans frontend/src (tests excluded) for:\n   - src=, poster=, href with download;\n   - url(;\n   - fetch( and loadAsync(;\n   - getFileUrl, fileUrl, avatarUrl, bannerUrl and emoji.url uses.\n2. Each must pass through mediaUrl, resolveAttachmentUrl, signedFor, requestSigned, fetchUpload or signUploadImages.\n3. The allowlist gives a reason for each entry: public branding on login, launch and the saved-servers rail; the whiteboard route; the link-preview proxy.\n4. Fix every finding, or allowlist it with a reason.",
+   "files": [
+    "frontend/src/lib/uploads/mediaSinks.guard.test.ts",
+    "frontend/src/lib/uploads/mediaSinks.allowlist.ts"
+   ],
+   "failing_test": "frontend/src/lib/uploads/mediaSinks.guard.test.ts, written first. It fails on today's code, for example E2eeImage.svelte:48-52 fetch(url) and markdown.ts:382.\nIt is text matching: it cannot prove runtime behaviour, and it misses addresses built indirectly.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "medium",
+   "risks": [
+    "False confidence. The owner's device check is still needed."
+   ],
+   "depends_on": [
+    "u1-app-resolvers-sign-upload-addresses",
+    "u1-app-fetch-callers-use-signed-links",
+    "u1-app-markdown-css-and-copy-use-signed-links"
+   ],
+   "default_when_unset": "",
+   "who_may_change": "",
+   "owner_hands": "None.",
+   "conflicts_with": [],
+   "question": "eighth reply, U1 (upload links)",
+   "group": "uploads",
+   "blocked_on_owner": true,
+   "source": "wf_e1587254-6ba/revise:u1-upload-links",
+   "orchestrator_note": null
+  },
+  "u1-plain-upload-links-setting-ui": {
+   "id": "u1-plain-upload-links-setting-ui",
+   "title": "The owner sees a switch 'Files open from a plain link (older apps)', on by default, with how many plain-link file requests were seen and when, and a confirm before turning it off. Admins see it read-only.",
+   "kind": "setting-ui",
+   "today": "The owner-only staff switch is frontend/src/lib/components/admin/StaffPeerActionsRow.svelte (per the reader). There is no control for uploads.",
+   "change": "1. A pure helper, uploadLinksRow.ts:\n   - builds the state and wording from {plainLinksWork, plainLinkRequestsSinceStart, lastPlainLinkRequestAt, countingSince, isOwner};\n   - real loading, error and 'settings file unreadable: plain links are refused' states.\n2. UploadLinksRow.svelte, copied from StaffPeerActionsRow, with semantic theme tokens.\n   - The confirm before turning off says: installed desktop apps that are not updated, tabs not reloaded, and bots that send no key will stop showing files.\n   - Turning it back on asks for the password step-up.\n3. Truthful wording (rule 13): 'Signed-in apps keep working. Anyone signed in who has a file's address can open it, and a signed link works for whoever holds it until it expires. Whoever runs the server can read stored files.'\n4. Mount it where StaffPeerActionsRow is mounted.",
+   "files": [
+    "frontend/src/lib/components/admin/uploadLinksRow.ts",
+    "frontend/src/lib/components/admin/uploadLinksRow.test.ts",
+    "frontend/src/lib/components/admin/UploadLinksRow.svelte",
+    "frontend/src/lib/components/AdminWorkspace.svelte",
+    "frontend/src/lib/i18n/locales/en.json"
+   ],
+   "failing_test": "New frontend/src/lib/components/admin/uploadLinksRow.test.ts (bun):\n- the owner with a counter of 3 gets an enabled switch and a warning naming 3;\n- an admin gets read-only with 'Only the owner can change this';\n- turning off yields the confirm naming old desktop apps and bots;\n- turning on needs step-up;\n- an unreadable file gives the refused state;\n- no text says files are hidden from the operator.\nIt fails because the helper does not exist.\nWhat it cannot prove: layout (rule 7).",
+   "stored_data_change": false,
+   "needs_ui": true,
+   "sandbox_provable": false,
+   "size": "small",
+   "default_when_unset": "Shown as on (plain links work).",
+   "who_may_change": "The owner. Admins read only.",
+   "risks": [
+    "Shipping before the app tasks would offer a switch whose 'off' breaks updated apps (FILE_SECURITY_AUDIT_DECISION_2026-07-31.md:52-60). Hence the dependencies."
+   ],
+   "depends_on": [
+    "u1-uploads-need-sign-in-or-signed-link",
+    "u1-app-resolvers-sign-upload-addresses",
+    "u1-app-fetch-callers-use-signed-links",
+    "u1-app-markdown-css-and-copy-use-signed-links",
+    "u1-media-sinks-source-guard"
+   ],
+   "owner_hands": "Find the switch and read the counter over a normal week. Turn it off only when it stays at 0. Then use every app the community has.",
+   "conflicts_with": [
+    "dash-server-rules-round8-rows (same admin page; add after it)",
+    "dash-one-control-per-rule"
+   ],
+   "question": "eighth reply, U1 (upload links)",
+   "group": "uploads",
+   "blocked_on_owner": true,
+   "source": "wf_e1587254-6ba/revise:u1-upload-links",
+   "orchestrator_note": null
+  },
+  "u1-docs-message-delete-stops-files": {
+   "id": "u1-docs-message-delete-stops-files",
+   "title": "The docs say truthfully that an author's delete makes that message's own files answer 'removed', which files are kept, and that bytes stay on disk and in backups.",
+   "kind": "docs",
+   "today": "docs/ENCRYPTION_STATUS.md:81 lists attachment deletion rules as open. FILE_SECURITY_AUDIT_DECISION_2026-07-31.md has no delete rule.",
+   "change": "1. An addendum to FILE_SECURITY_AUDIT_DECISION_2026-07-31.md:\n   - quote the owner's U1 answer exactly;\n   - only the author's own delete stops files; staff removal, retention, purge, channel clear and account deletion do not;\n   - files that stay served: forwarded copies, album items, other live uses, and multi-file messages whose in-memory copy is gone (docs/ENCRYPTION_STATUS.md:76);\n   - a file linked only from places not scanned stops;\n   - a stop is permanent, and a crash can leave a file served;\n   - bytes stay on disk and in backups.\n2. docs/ENCRYPTION_STATUS.md: update the deletion row (scrambled bytes stay; experimental; not independently verified).\n3. docs/PROJECT_STATUS.md: one line, present tense only once merged.",
+   "files": [
+    "docs/audits/FILE_SECURITY_AUDIT_DECISION_2026-07-31.md",
+    "docs/ENCRYPTION_STATUS.md",
+    "docs/PROJECT_STATUS.md"
+   ],
+   "failing_test": "No code test. The reviewer checks each sentence against message_delete_upload_contract.rs.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "Overclaiming: 'removed' is not 'erased' (rule 13)."
+   ],
+   "depends_on": [
+    "u1-message-delete-stops-its-files"
+   ],
+   "default_when_unset": "",
+   "who_may_change": "",
+   "owner_hands": "Read the plain-words summary.",
+   "conflicts_with": [],
+   "question": "eighth reply, U1 (upload links)",
+   "group": "uploads",
+   "blocked_on_owner": false,
+   "source": "wf_e1587254-6ba/revise:u1-upload-links",
+   "orchestrator_note": "Describe only what is built: the author's own delete. Do not describe signed links or a plain-links switch; those tasks are held for the owner."
+  },
+  "u1-docs-upload-links": {
+   "id": "u1-docs-upload-links",
+   "title": "The docs say truthfully who can open a file, what a signed link is and how long it lives, what the owner's switch does to older apps and bots, and what stays public.",
+   "kind": "docs",
+   "today": "SECURITY-MODEL.md and PRIVACY_STANCE.md describe capability links (per the first plan; not re-read). REGIONAL_UPLOAD_CACHE.md and VOLUNTEER_BOOSTERS.md describe plain links (not re-read).",
+   "change": "1. Extend the 2026-07-31 addendum with the signed-link way, the switch, its default, and the strict side for an unreadable file (which also empties the branding exemption).\n2. SECURITY-MODEL.md and PRIVACY_STANCE.md must say:\n   - with plain links off, any signed-in account (guests and bots included) with the address can open a file, and there is no room check;\n   - a signed link works for whoever holds it, signed in or not, until it expires;\n   - bans, deactivation, sign-out and password changes stop links at once;\n   - icon and banner stay public;\n   - whoever runs the machine can read stored files (plain in older rooms, scrambled in experimental encrypted rooms, not independently verified).\n3. Bot docs: send the Bot header on /uploads.\n4. PROJECT_STATUS.md: the switch and its default.\n5. REGIONAL_UPLOAD_CACHE.md and VOLUNTEER_BOOSTERS.md: signed links.",
+   "files": [
+    "docs/audits/FILE_SECURITY_AUDIT_DECISION_2026-07-31.md",
+    "docs/SECURITY-MODEL.md",
+    "docs/PRIVACY_STANCE.md",
+    "docs/PROJECT_STATUS.md",
+    "docs/deployment/REGIONAL_UPLOAD_CACHE.md",
+    "docs/deployment/VOLUNTEER_BOOSTERS.md",
+    "docs/plans/2026-12-08-authorization-adjudication.md"
+   ],
+   "failing_test": "No code test. The reviewer checks each claim against upload_link_contract.rs, and checks that no sentence says files are hidden from the operator or that encryption is verified.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "Overclaiming privacy (rule 13)."
+   ],
+   "depends_on": [
+    "u1-plain-upload-links-setting-ui",
+    "u1-docs-message-delete-stops-files"
+   ],
+   "default_when_unset": "",
+   "who_may_change": "",
+   "owner_hands": "Read the plain-words summary and confirm it matches what was decided.",
+   "conflicts_with": [
+    "f8-docs-single-signout (same security docs; build it first)"
+   ],
+   "question": "eighth reply, U1 (upload links)",
+   "group": "uploads",
+   "blocked_on_owner": true,
+   "source": "wf_e1587254-6ba/revise:u1-upload-links",
+   "orchestrator_note": null
+  },
+  "ob-server-owner-setup-marker": {
+   "id": "ob-server-owner-setup-marker",
+   "title": "A brand-new server remembers in server_center.json that its owner has not yet been through the set-up walkthrough; only the owner is told, and only the owner can mark it done.",
+   "kind": "behaviour",
+   "today": "Nothing records that the owner finished set-up. needs_setup() only checks whether an owner exists (core/crates/wabi-server/src/state.rs:732-735).\n- The first account claims ownership, gets the starter channels and is marked welcome pending; a failed mark is only logged (core/crates/wabi-server/src/api/auth.rs:368-418).\n- get_reception returns welcomePending and canChooseRoles (!is_guest && !is_bot) (core/crates/wabi-server/src/api/server_center.rs:797-823).\n- complete_reception refuses guests and user_id <= 0, undoes the change and answers 503 if saving fails (server_center.rs:833-850).\n- Bots get an AuthUser with is_bot true (core/crates/wabi-server/src/auth_extractor.rs:273-305).\n- The route table is checked by scripts/tests/test_authz_routes.py:31-45 and core/crates/wabi-server/tests/authz_default_deny_contract.rs:127-131, 235. The reception routes are at docs/audits/authz-routes.json:2016-2030.",
+   "change": "1. server_center.rs: ServerCenterData gains #[serde(default)] owner_setup_pending: bool (stored as ownerSetupPending). A file without it reads false.\n2. Add mark_owner_setup_pending(state), copied from mark_welcome_pending (server_center.rs:825-831): if saving fails, restore the old data and return the error.\n3. auth.rs, inside the existing 'if was_first' block, after the starter channels: call it, and only log a failure with tracing::warn, as welcome_pending does.\n4. get_reception adds ownerSetupPending. It is true only when the flag is set AND the caller is not a guest AND not a bot AND state.is_owner(auth.user_id). Otherwise false.\n5. New route POST /server-center/owner-setup/done, next to /reception/complete. Checks in this order, before anything changes:\n   - the AuthUser extractor (no token: 401);\n   - is_bot or is_guest: 403;\n   - not is_owner: 403.\n   Then clear the flag and save. If saving fails, set it back and answer 503 'Set-up progress could not be saved'. Answer {ok:true}. Calling it again is harmless.\n6. Run python3 scripts/security/generate_authz_matrix.py and commit docs/audits/authz-routes.json. Do not add the route to PUBLIC_ROUTES.\nNothing in admin_policies.json is touched.",
+   "files": [
+    "core/crates/wabi-server/src/api/server_center.rs",
+    "core/crates/wabi-server/src/api/auth.rs",
+    "core/crates/wabi-server/tests/owner_setup_walkthrough_contract.rs",
+    "docs/audits/authz-routes.json"
+   ],
+   "failing_test": "New core/crates/wabi-server/tests/owner_setup_walkthrough_contract.rs, built like tests/first_boot_onboarding.rs (which already reads /server-center/reception):\n(1) fresh_owner_is_told_set_up_is_pending:\n   - the first account's reception has ownerSetupPending true;\n   - a second account gets false, and still false after it is made an admin;\n   - a bot key's reception answer has ownerSetupPending false.\n(2) only_the_owner_can_mark_it_done:\n   - an admin's POST gets 403 and the owner still sees true;\n   - a guest gets 403; a bot key gets 403 and the flag stays true;\n   - no token gets 401;\n   - the owner gets 200, then false;\n   - after reloading ServerCenterStore from the same path it is still false.\n(3) older_server_file_reads_not_pending: a server_center.json without the field, owner already claimed, gives the owner false.\n(4) marking_done_changes_no_rule: admin_policies.json is byte-for-byte the same before and after.\nAlso must pass: authz_default_deny_contract (the new route refuses an anonymous caller) and scripts/tests/test_authz_routes.py.\nThese fail before the change because the field and the route do not exist.",
+   "stored_data_change": false,
+   "stored_data_path": "server_center.json (sidecar JSON, not a WabiDB record); new field ownerSetupPending, missing reads false",
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "An admin, guest or bot clearing the marker would hide the walkthrough from the owner. The explicit 403s run before any change, and test (2) covers each caller.",
+    "Ownership hand-over: the flag belongs to the server, so a new owner may see the walkthrough once. It offers only controls that owner already has.",
+    "If the write at first registration fails, the walkthrough does not open by itself. Registration is never blocked, and the button still reaches the walkthrough.",
+    "q41 also edits get_reception. This task adds only one field to the answer."
+   ],
+   "owner_hands": "None. This task has no screen.",
+   "depends_on": [],
+   "conflicts_with": [
+    "q41-welcome-hides-role-rooms-people-cannot-open (edits get_reception, round 8d; build after it)",
+    "q1-guest-access-off-until-owner-turns-it-on (edits auth.rs sign-up; build after it; this task only adds one call in 'if was_first')",
+    "dash-server-rules-route (also regenerates authz-routes.json; whichever is built second regenerates again)"
+   ],
+   "default_when_unset": "Missing field reads false, so nothing opens by itself. Only a server whose first owner registers after this change starts with true.",
+   "who_may_change": "The server sets it once, at first registration. Only the owner can clear it.",
+   "question": "eighth reply, D1 (set-up walkthrough)",
+   "group": "onboarding",
+   "blocked_on_owner": false,
+   "source": "wf_e1587254-6ba/revise:d1-setup-walkthrough",
+   "orchestrator_note": "The owner's D1 answer (11 December 2026): \"an onboarding \\\"here's all the shit with admins what do you want user who's setting up this wabi?\\\"\". The bot-download row on the rules list is added by dash-server-rules-fourth-reply-rows (see its orchestrator note), not by an ob- task: where this task names ob-rules-row-bot-downloads, read dash-server-rules-fourth-reply-rows. Four questions are with the owner (joining and guests in the walkthrough; the four defaults that are not the most limited choice; steps beyond admins; which choice starts picked). Until the owner answers, build the recommended answer for each, exactly as this task's text has it, and keep each step group separate so one can be dropped later."
+  },
+  "ob-server-walkthrough-recipes-contract": {
+   "id": "ob-server-walkthrough-recipes-contract",
+   "title": "One committed table says, for each rule the walkthrough may offer, which owner-only route saves it, the exact body for each choice and which choices need a fresh password, and a server test proves that table against the real routes.",
+   "kind": "test",
+   "today": "The planned rules route gives each rule's value, default, values, whoMayChange and home. It says nothing about how to save (round8-build-order.json dash-server-rules-route, change 3-4). Each control builds its own body. For example, StaffPeerActionsRow sends {adminsOnAdmins} and the route asks for a step-up only from off to on (core/crates/wabi-server/src/api/admin.rs:1290-1322).",
+   "change": "1. New core/crates/wabi-server/tests/fixtures/owner_setup_recipes.json. One entry per rule with: ruleId, policyKey, bodies (code word to exact JSON body) and stepupFor (code words that need an X-Stepup-Token when moving onto them from any other value). The values below come from task text; where the built route differs, the built route wins:\n   - staff_peer_actions {adminsOnAdmins}: stepupFor [on];\n   - channel_deletion {adminsMayDelete}: stepupFor [owner_admins];\n   - safety_rules_for_admins {mode}: stepupFor [full];\n   - call_helper_machines {adminsMayAdd}: stepupFor [];\n   - report_handling {moderatorsHandle}: stepupFor [];\n   - account_names {refuseLookAlikes}: stepupFor [];\n   - guest_profile_images {guestImagesAllowed}: stepupFor [];\n   - bot_blob_downloads {botsMayDownload}: stepupFor [bots_may].\n   bot_log_private_chat_ids is left out until the owner answers the bot-log question (q10b-bot-log-setting-ui says to wait).\n2. New contract test. Nothing in src/ changes.",
+   "files": [
+    "core/crates/wabi-server/tests/fixtures/owner_setup_recipes.json",
+    "core/crates/wabi-server/tests/owner_setup_recipes_contract.rs"
+   ],
+   "failing_test": "New core/crates/wabi-server/tests/owner_setup_recipes_contract.rs, with a fresh server per case or reset between cases, an owner and one admin. Starting states are listed explicitly:\n- Two-way rules: for each code word, start from the other code word saved by the owner (with a step-up where needed).\n- safety_rules_for_admins: for each target mode, start from each of the other two modes (six cases).\n- bot_blob_downloads, extra case: a fresh server with nothing saved. Moving to bots_may WITHOUT a step-up gets 401 and nothing is saved, as q15b pins.\nFor each case:\n(a) the owner POSTs the fixture body without a step-up: 401 when the target is in stepupFor, otherwise accepted;\n(b) with a step-up token from POST /api/auth/stepup it is accepted;\n(c) GET /api/admin/server-rules then shows the row's value equal to the target;\n(d) the admin POSTing the same body gets 403 and the row is unchanged.\n(e) every ruleId exists in server_rules_fresh.json with whoMayChange 'owner'.\nIt fails before the change because the fixture does not exist, and fails later if a route changes its body or password rule. It proves only the server half.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "medium",
+   "risks": [
+    "If a route's body changes and only the control is updated, the walkthrough would send an old body. This test catches it.",
+    "An incomplete stepupFor would make saves fail with 401. Check (a) proves the list is complete in both directions.",
+    "No permission check is loosened. The test only uses existing routes."
+   ],
+   "owner_hands": "None.",
+   "depends_on": [
+    "dash-server-rules-round8-rows",
+    "dash-server-rules-fourth-reply-rows",
+    "q47-server-channel-deletion-switch",
+    "q16-safety-rules-for-admins-setting",
+    "q17-report-handling-setting-server",
+    "q12b-call-helper-setting-server",
+    "q9-account-names-setting-server",
+    "q7-guest-images-setting-server",
+    "q15b-server-bot-blob-download-setting"
+   ],
+   "conflicts_with": [],
+   "question": "eighth reply, D1 (set-up walkthrough)",
+   "group": "onboarding",
+   "blocked_on_owner": false,
+   "source": "wf_e1587254-6ba/revise:d1-setup-walkthrough",
+   "orchestrator_note": "The owner's D1 answer (11 December 2026): \"an onboarding \\\"here's all the shit with admins what do you want user who's setting up this wabi?\\\"\". The bot-download row on the rules list is added by dash-server-rules-fourth-reply-rows (see its orchestrator note), not by an ob- task: where this task names ob-rules-row-bot-downloads, read dash-server-rules-fourth-reply-rows. Four questions are with the owner (joining and guests in the walkthrough; the four defaults that are not the most limited choice; steps beyond admins; which choice starts picked). Until the owner answers, build the recommended answer for each, exactly as this task's text has it, and keep each step group separate so one can be dropped later."
+  },
+  "ob-ui-walkthrough-helper": {
+   "id": "ob-ui-walkthrough-helper",
+   "title": "A pure helper decides which walkthrough steps the owner sees, which choice starts picked, what is sent when a step is confirmed, and that skipping sends no setting.",
+   "kind": "ui",
+   "today": "No such helper exists. The planned serverRulesView.ts parses the rules answer (dash-ui-rules-view-helper). The planned serverRulesControls.ts lists each rule's control (dash-one-control-per-rule). StaffPeerActionsRow asks for a password with ensureFreshAccessToken, then requestStepupToken, then saveAdminPolicy(..., stepupToken) (frontend/src/lib/components/admin/StaffPeerActionsRow.svelte:13-16, 70-104).",
+   "change": "New frontend/src/lib/ownerSetupWalkthrough.ts, with no Svelte and no direct network code.\n1. STEPS in a fixed order. Each group is a separate entry so that any group can be removed alone:\n   - 'admins': staff_peer_actions, channel_deletion, safety_rules_for_admins, call_helper_machines;\n   - 'moderators': report_handling;\n   - 'guests': guest_profile_images, account_names;\n   - 'bots': bot_blob_downloads, bot_log_private_chat_ids.\n   Each rule's wordKeys are the SAME i18n keys its own control uses, including its warning keys. Each choice also has one meaning key (owner_setup.choice_<rule>_<code>).\n2. HELD = ['bot_log_private_chat_ids'], with a comment: held until the owner answers the bot-log question and q10b-bot-log-setting-ui is built with that answer. Removing the entry is a later one-line task.\n3. RECIPES: literals equal to owner_setup_recipes.json.\n4. walkthroughSteps(parsed, role, controls) returns [] unless role is 'owner'. A rule appears only if it is:\n   - in the parsed rules answer, with whoMayChange 'owner' and youMayChange true;\n   - in the controls table;\n   - in RECIPES;\n   - not in HELD.\n   A step left empty is dropped.\n5. Each choice row: picked starts as the rule's current value. isDefault comes from row.default (the helper holds no default of its own). The row's state is passed through ('malformed' and 'unreadable' show the list's own warning key).\n6. planStep(step, picks) returns saves only for rules whose pick differs from the current value. needsStepup is true exactly when the pick is in that rule's stepupFor list. No other rule decides it.\n7. runStep(saves, deps{save, stepup, refresh}):\n   - if any save needs a password: one refresh, then one stepup(password) for the whole step;\n   - then the saves run one by one, passing the token only to saves that need it;\n   - it stops at the first failure and reports what saved and what did not;\n   - a 401 on a password save gives 'password_again';\n   - it never sends a body other than the recipe's.\n8. stepupRulesFor(saves) returns the rule ids the one password will approve, so the screen can name them.\n9. skip() and finish() return only 'mark_done'.",
+   "files": [
+    "frontend/src/lib/ownerSetupWalkthrough.ts",
+    "frontend/src/lib/ownerSetupWalkthrough.test.ts"
+   ],
+   "failing_test": "New frontend/src/lib/ownerSetupWalkthrough.test.ts (bun:test), reading server_rules_fresh.json and owner_setup_recipes.json from core/ the way staffPeerActions.test.ts reads files. It asserts:\n(a) For 'owner' with the fresh fixture: the steps and their rules, in order. For admin, moderator and member: no steps.\n(b) Filtering:\n   - a rule removed from the controls table disappears;\n   - an empty step disappears;\n   - join_mode never appears;\n   - bot_log_private_chat_ids never appears, even when it is in the fixture and the controls table (HELD).\n(c) On the fresh fixture every pick equals its default and is marked default. In an altered fixture, pick equals the current value.\n(d) planStep:\n   - no change gives [];\n   - staff_peer_actions to 'on' gives exactly [{policyKey:'staff_peer_actions', body:{adminsOnAdmins:true}, needsStepup:true}];\n   - safety 'block' to 'full' needs a step-up; 'full' to 'block' does not;\n   - 'off' never needs one.\n(e) RECIPES deep-equals the fixture.\n(f) runStep with fakes:\n   - one stepup for two password saves, zero for none;\n   - stops after the first failure;\n   - 'password_again' on 401;\n   - a token is never passed to a save that does not need it.\n(g) stepupRulesFor names exactly the password saves.\n(h) skip() calls no save and no stepup.\n(i) Every wordKey and owner_setup.* key exists in en, es and th.\nIt fails before the change because the module does not exist. It cannot prove the screen calls these functions, or how anything looks.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "medium",
+   "risks": [
+    "Starting on the default instead of the current value would let an owner on an older server undo their own choices by clicking through. Test (c) prevents it.",
+    "One step-up token used for several saves is allowed by the server (auth_extractor.rs:393-408 does not use a token up). Each route still checks its own 120 seconds.",
+    "Offering the bot log before the owner's answer would copy unsettled wording. HELD and test (b) prevent it."
+   ],
+   "owner_hands": "None. This task has no screen.",
+   "depends_on": [
+    "dash-ui-rules-view-helper",
+    "dash-one-control-per-rule",
+    "ob-server-walkthrough-recipes-contract",
+    "q47-ui-channel-deletion-switch",
+    "q16-safety-rules-for-admins-control",
+    "q17-report-handling-setting-ui",
+    "q12b-call-helper-setting-ui",
+    "q9-account-names-ui",
+    "q7-guest-images-admin-ui",
+    "q15b-ui-bot-blob-download-switch"
+   ],
+   "conflicts_with": [],
+   "question": "eighth reply, D1 (set-up walkthrough)",
+   "group": "onboarding",
+   "blocked_on_owner": false,
+   "source": "wf_e1587254-6ba/revise:d1-setup-walkthrough",
+   "orchestrator_note": "The owner's D1 answer (11 December 2026): \"an onboarding \\\"here's all the shit with admins what do you want user who's setting up this wabi?\\\"\". The bot-download row on the rules list is added by dash-server-rules-fourth-reply-rows (see its orchestrator note), not by an ob- task: where this task names ob-rules-row-bot-downloads, read dash-server-rules-fourth-reply-rows. Four questions are with the owner (joining and guests in the walkthrough; the four defaults that are not the most limited choice; steps beyond admins; which choice starts picked). Until the owner answers, build the recommended answer for each, exactly as this task's text has it, and keep each step group separate so one can be dropped later."
+  },
+  "ob-ui-walkthrough-screen": {
+   "id": "ob-ui-walkthrough-screen",
+   "title": "The owner can step through the owner-only staff, guest and bot rules in the admin area's center stage, see each rule's default and choices in plain words, confirm or keep each step, and skip at any time without saving any setting.",
+   "kind": "ui",
+   "today": "No walkthrough screen exists. AdminCenterStage draws keyed branches per section (frontend/src/lib/components/AdminCenterStage.svelte:140-157). Owner-only controls follow StaffPeerActionsRow.svelte:91-157: w-srow rows, a password form, role=status and role=alert notes, translated text only. dash-one-control-per-rule's writers check counts files that call saveAdminPolicy with a rule's key (its change 2).",
+   "change": "1. New frontend/src/lib/components/admin/OwnerSetupWalkthrough.svelte (Svelte 5 runes). Props: role, onClose. It calls the helper and the existing api functions (fetchServerRules, saveAdminPolicy, requestStepupToken, ensureFreshAccessToken) for the server captured when it opens. saveAdminPolicy is called only inside the deps.save passed to runStep, with the key from the recipe.\n2. The screen draws:\n   - the Rules overview's top sentence (rules decide what people can do and see in the app; they hide nothing from whoever runs the server machine);\n   - a step counter;\n   - one fieldset per rule: a radio for each choice with its meaning, the 'Default' mark, and the rule's own hint and warning keys in full (for the admins switch rnp.peer_warning; for call helpers the control's own warning, including any text about cancelling unused helper codes);\n   - a password field only while a picked choice needs one. It lists by name each rule that password will approve (stepupRulesFor);\n   - buttons: 'Save and continue' (only when something changed), 'Keep and continue', 'Back' and 'Skip set-up'.\n   It never calls a default 'strict' or 'recommended'.\n3. States:\n   - loading (LoadLine/Skeleton);\n   - read error (Notice with Retry);\n   - unsupported (the list's 'older server' sentence and Close);\n   - saving and saved (role=status);\n   - a save error naming which rules saved and which did not (role=alert, translated);\n   - wrong password (rnp.peer_wrong_password);\n   - a finish page listing what changed, with a link to the Rules overview.\n4. Skip and Finish call POST /server-center/owner-setup/done. If that fails, the screen still closes and says it may appear again.\n5. Keyboard: arrow keys move within a radio group; focus goes to the step heading when the step changes; Escape does nothing destructive. Under 640px: one column, buttons stacked. Theme tokens only.\n6. i18n: an owner_setup section with identical keys in en, es and th.\n7. In serverRulesControls.ts, add OwnerSetupWalkthrough.svelte as a second writer, reason 'owner set-up walkthrough, owner only', for every policyKey in RECIPES.\n8. Extend serverRulesControls.test.ts:\n   - any file under frontend/src that calls saveAdminPolicy with a key argument that is not a string literal must be on an allow-list (today only OwnerSetupWalkthrough.svelte);\n   - every key in RECIPES must list that file as a second writer;\n   - no allow-listed file may write a key outside RECIPES.\n9. Mount no control component and add no nav entry.",
+   "files": [
+    "frontend/src/lib/components/admin/OwnerSetupWalkthrough.svelte",
+    "frontend/src/lib/ownerSetupWalkthroughScreen.test.ts",
+    "frontend/src/lib/serverRulesControls.ts",
+    "frontend/src/lib/serverRulesControls.test.ts",
+    "frontend/src/lib/i18n/locales/en.json",
+    "frontend/src/lib/i18n/locales/es.json",
+    "frontend/src/lib/i18n/locales/th.json"
+   ],
+   "failing_test": "New frontend/src/lib/ownerSetupWalkthroughScreen.test.ts (source-text). OwnerSetupWalkthrough.svelte:\n- uses $props and $state;\n- imports walkthroughSteps, planStep, runStep, stepupRulesFor and skip from '$lib/ownerSetupWalkthrough';\n- contains type=\"radio\" inside a fieldset, role=\"alert\", role=\"status\", LoadLine and Notice;\n- calls stepupRulesFor inside the password form block;\n- contains no '<Switch' and no control tag from serverRulesControls.ts;\n- has no raw hex colour;\n- has no literal policy key in a saveAdminPolicy call;\n- does not contain the words 'strict' or 'recommended' in its owner_setup English values.\nEvery owner_setup.* key it uses exists in all three locales.\nThe extended serverRulesControls.test.ts fails until the second-writer entries are added.\nIt fails before the change because the file does not exist. It cannot prove layout, reading order, focus movement, contrast or the narrow layout. Only the owner's browser check can (AGENTS rule 7).",
+   "stored_data_change": false,
+   "needs_ui": true,
+   "sandbox_provable": false,
+   "size": "medium",
+   "risks": [
+    "Wording (AGENTS rule 13): it must not say anything is hidden from the server operator. It reuses the controls' own warning keys so the two cannot drift.",
+    "The one-control fence: the allow-list and second-writer entries keep the variable-key call visible to the writers check.",
+    "Password: kept only in the step's form, sent once to /api/auth/stepup, then cleared. The owner sees which rules it approves."
+   ],
+   "owner_hands": "On a real browser at desktop width and phone width:\n(1) Each step reads in plain words, and the default is marked.\n(2) The admins step shows the full admins-switch warning.\n(3) Turning on two password rules in one step asks once, and the password box names both rules; a wrong password says so.\n(4) 'Keep and continue' changes nothing on the Rules overview.\n(5) 'Skip set-up' closes it, and every rule still shows its earlier value.\n(6) Keyboard alone can drive it.\n(7) On a narrow window nothing is cut off.\n(8) In Spanish and Thai, no English or raw key names appear.",
+   "depends_on": [
+    "ob-ui-walkthrough-helper",
+    "ob-server-owner-setup-marker",
+    "dash-ui-rules-overview-section",
+    "dash-one-control-per-rule"
+   ],
+   "conflicts_with": [
+    "dash-one-control-per-rule (same table and test file; build after it, only add entries and the allow-list check)"
+   ],
+   "question": "eighth reply, D1 (set-up walkthrough)",
+   "group": "onboarding",
+   "blocked_on_owner": false,
+   "source": "wf_e1587254-6ba/revise:d1-setup-walkthrough",
+   "orchestrator_note": "The owner's D1 answer (11 December 2026): \"an onboarding \\\"here's all the shit with admins what do you want user who's setting up this wabi?\\\"\". The bot-download row on the rules list is added by dash-server-rules-fourth-reply-rows (see its orchestrator note), not by an ob- task: where this task names ob-rules-row-bot-downloads, read dash-server-rules-fourth-reply-rows. Four questions are with the owner (joining and guests in the walkthrough; the four defaults that are not the most limited choice; steps beyond admins; which choice starts picked). Until the owner answers, build the recommended answer for each, exactly as this task's text has it, and keep each step group separate so one can be dropped later."
+  },
+  "ob-ui-walkthrough-entry": {
+   "id": "ob-ui-walkthrough-entry",
+   "title": "A brand-new server's owner is taken to the set-up walkthrough on every app load until they skip or finish it, then sees the Server Hub welcome; any owner can reopen it from a 'Review set-up choices' button on the Rules overview; admins never see it.",
+   "kind": "ui",
+   "today": "A newly registered account starts with activeView 'server' and serverHubWelcome true (frontend/src/lib/components/MainLayout.svelte:113-114, 150; set through Login.svelte:203 and routes/+page.svelte:462). onMount reads /api/server-center/reception on every load and, if welcomePending and the server, token and view are unchanged, opens the hub welcome (MainLayout.svelte:877-892). MainLayout uses no runes. openAdminSection sets the section and shows the admin center stage (frontend/src/lib/adminNavigationState.ts:5-10). AdminCenterStage has keyed branches and an onAuthSessionCleared hook (AdminCenterStage.svelte:49, 140-157).",
+   "change": "1. adminNavigationState.ts: add writable ownerSetupOpen (false) and openOwnerSetup(), which sets it true and calls openAdminSection('rules'). Nothing is saved.\n2. AdminCenterStage.svelte, 'rules' branch, inside its {#key}: if $ownerSetupOpen and role === 'owner', mount <OwnerSetupWalkthrough {role} onClose={() => ownerSetupOpen.set(false)} />; otherwise mount ServerRulesOverview. In the existing onAuthSessionCleared handler, set ownerSetupOpen false.\n3. ServerRulesOverview.svelte: optional onReviewSetup prop and, when role === 'owner', one button 'Review set-up choices' that calls openOwnerSetup(). No Switch, input or save call.\n4. MainLayout.svelte, following its non-runes style:\n   a. In the reception .then, under the same server, token and view guard: if guide.ownerSetupPending, set a local welcomeAfterSetup = (guide.welcomePending || serverHubWelcome), set serverHubWelcome false, and call openOwnerSetup(). Otherwise keep today's behaviour.\n   b. The builder checks whether showAdminCenterStage needs activeView changed for the admin stage to show while activeView is 'server' (not checked), and follows how the existing admin entry points do it.\n   c. In an onMount, subscribe to ownerSetupOpen and return the unsubscribe. When it goes from true to false, welcomeAfterSetup is true, and the server and token are the same as when it opened: set serverHubWelcome true and activeView 'server', then clear welcomeAfterSetup.\n5. The i18n key for the button in en, es and th.",
+   "files": [
+    "frontend/src/lib/adminNavigationState.ts",
+    "frontend/src/lib/components/AdminCenterStage.svelte",
+    "frontend/src/lib/components/admin/ServerRulesOverview.svelte",
+    "frontend/src/lib/components/MainLayout.svelte",
+    "frontend/src/lib/ownerSetupEntry.test.ts",
+    "frontend/src/lib/i18n/locales/en.json",
+    "frontend/src/lib/i18n/locales/es.json",
+    "frontend/src/lib/i18n/locales/th.json"
+   ],
+   "failing_test": "New frontend/src/lib/ownerSetupEntry.test.ts (bun):\n(a) openOwnerSetup() sets adminSection to 'rules' and ownerSetupOpen to true.\n(b) Source text:\n   - AdminCenterStage.svelte mounts OwnerSetupWalkthrough only in the 'rules' branch under role === 'owner', and sets ownerSetupOpen false in the onAuthSessionCleared handler;\n   - ServerRulesOverview.svelte still has none of '<Switch', '<input', 'saveAdminPolicy' or 'requestStepupToken', and its button is under role === 'owner';\n   - MainLayout.svelte reads ownerSetupPending inside the same guard as welcomePending, sets serverHubWelcome false there, subscribes to ownerSetupOpen, and on the close sets serverHubWelcome true only when welcomeAfterSetup is set and the server and token are unchanged.\n(c) adminNavigation.test.ts is unchanged: no new section.\nIt fails before the change because openOwnerSetup and the wiring do not exist. It cannot prove the walkthrough really appears after a real first sign-in on web or desktop, that it reopens after a reload, or that the welcome follows it.",
+   "stored_data_change": false,
+   "needs_ui": true,
+   "sandbox_provable": false,
+   "size": "small",
+   "risks": [
+    "Until Skip or Finish, every app load moves the owner to the walkthrough. This is stated, and the owner checks it. Skip is always one press away.",
+    "If the close-to-welcome wiring is wrong, a new owner never sees the hub welcome in that session. Test (b) pins the wiring; owner check (4) confirms it.",
+    "Admins: gated on role === 'owner' in the app; every save is owner-only on the server; the marker is reported only to the owner.",
+    "Older servers are never interrupted, because ownerSetupPending is false there.",
+    "Two saved servers: the reception read uses that server's token, and the guard drops late answers (AGENTS rule 10)."
+   ],
+   "owner_hands": "With a brand-new server:\n(1) Web: create the owner account; the walkthrough opens straight after.\n(2) Desktop app: host a new community; the walkthrough opens when the app first shows the server.\n(3) Reload the page mid-way: it opens again. Close the tab, sign in again: it opens again. After Skip or Finish it never opens by itself again.\n(4) The Server Hub welcome appears right after you skip or finish.\n(5) As an admin: no walkthrough and no 'Review set-up choices' button.\n(6) On a server set up earlier: nothing opens by itself, and the button opens the walkthrough with your current choices picked.",
+   "depends_on": [
+    "ob-server-owner-setup-marker",
+    "ob-ui-walkthrough-screen",
+    "dash-ui-rules-overview-section"
+   ],
+   "conflicts_with": [
+    "dash-ui-rules-overview-section (same 'rules' branch and ServerRulesOverview file; build after it)",
+    "q15b-ui-bot-blob-download-switch (also edits AdminCenterStage.svelte; build after it)"
+   ],
+   "question": "eighth reply, D1 (set-up walkthrough)",
+   "group": "onboarding",
+   "blocked_on_owner": false,
+   "source": "wf_e1587254-6ba/revise:d1-setup-walkthrough",
+   "orchestrator_note": "The owner's D1 answer (11 December 2026): \"an onboarding \\\"here's all the shit with admins what do you want user who's setting up this wabi?\\\"\". The bot-download row on the rules list is added by dash-server-rules-fourth-reply-rows (see its orchestrator note), not by an ob- task: where this task names ob-rules-row-bot-downloads, read dash-server-rules-fourth-reply-rows. Four questions are with the owner (joining and guests in the walkthrough; the four defaults that are not the most limited choice; steps beyond admins; which choice starts picked). Until the owner answers, build the recommended answer for each, exactly as this task's text has it, and keep each step group separate so one can be dropped later."
+  },
+  "ob-docs-owner-setup-walkthrough": {
+   "id": "ob-docs-owner-setup-walkthrough",
+   "title": "The policy docs describe the owner's set-up walkthrough truthfully: what it shows, when it opens, that it saves only through each rule's own route, and that skipping keeps every default, naming the defaults that are not the most limited choice.",
+   "kind": "docs",
+   "today": "docs/architecture/POLICY_SYSTEM.md is to gain a 'Rules overview' section (dash-docs-rules-overview). docs/plans/2026-12-08-authorization-adjudication.md:422 says 'Skipping it leaves every default, which is the strict, minimal set-up', which is the orchestrator's sentence, not the owner's.",
+   "change": "1. POLICY_SYSTEM.md, a 'Set-up walkthrough' section under 'Rules overview', covering:\n   - the steps and their rules, and that the bot log is held until the owner answers;\n   - that rows come from the rules route, the controls table and the recipe fixture;\n   - that it saves only through each rule's own owner-only route, with one password per step that names the rules it approves;\n   - the ownerSetupPending field in server_center.json (missing reads false) and POST /server-center/owner-setup/done (owner only; admins, guests and bots refused);\n   - that it reopens on every app load until Skip or Finish, only on servers whose first owner registered after the change;\n   - the hand-over case;\n   - the builder rule: a new owner-only staff, guest or bot setting gets a row, a recipe entry and a step entry, or a written reason.\n2. Skipping keeps every default. Four defaults are not the most limited choice, and the docs name them: call helper machines (owner with admins), report handling (moderators and admins), bot downloads (bots may) and safety rules for admins (block, the middle of three). Never call the defaults 'strict'.\n3. docs/PROJECT_STATUS.md: one line under admin features, worded as built only once every ob- task is merged.\n4. Adjudication doc: under the Eighth reply table, note the plan, and correct the line-422 sentence as in step 2. Owner quotes stay exactly as they are.",
+   "files": [
+    "docs/architecture/POLICY_SYSTEM.md",
+    "docs/PROJECT_STATUS.md",
+    "docs/plans/2026-12-08-authorization-adjudication.md"
+   ],
+   "failing_test": "No code test. The builder greps the docs for 'ownerSetupPending' and 'owner-setup/done', and checks that:\n- no sentence calls the defaults 'strict';\n- all four looser defaults are named;\n- no sentence says rules hide anything from the server operator;\n- every owner quote in the adjudication doc is unchanged (git diff shows only added or corrected agent lines).",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "Describing it as shipped before it is merged breaks AGENTS rule 14.",
+    "Changing an owner quote while fixing the agent sentence would put words in the owner's mouth."
+   ],
+   "owner_hands": "Read the new section and say whether it matches what you meant by 'here's all the shit with admins what do you want user who's setting up this wabi?'.",
+   "depends_on": [
+    "ob-ui-walkthrough-entry",
+    "dash-docs-rules-overview"
+   ],
+   "conflicts_with": [
+    "dash-docs-rules-overview (same POLICY_SYSTEM.md section; build after it)"
+   ],
+   "question": "eighth reply, D1 (set-up walkthrough)",
+   "group": "onboarding",
+   "blocked_on_owner": false,
+   "source": "wf_e1587254-6ba/revise:d1-setup-walkthrough",
+   "orchestrator_note": "The owner's D1 answer (11 December 2026): \"an onboarding \\\"here's all the shit with admins what do you want user who's setting up this wabi?\\\"\". The bot-download row on the rules list is added by dash-server-rules-fourth-reply-rows (see its orchestrator note), not by an ob- task: where this task names ob-rules-row-bot-downloads, read dash-server-rules-fourth-reply-rows. Four questions are with the owner (joining and guests in the walkthrough; the four defaults that are not the most limited choice; steps beyond admins; which choice starts picked). Until the owner answers, build the recommended answer for each, exactly as this task's text has it, and keep each step group separate so one can be dropped later."
+  },
+  "d3-server-member-timeouts-answer-shape": {
+   "id": "d3-server-member-timeouts-answer-shape",
+   "title": "The member-timeout routes answer with each community timeout's end time and source (a report, or no report), the report's reason only for report timeouts, no channel ids, and one canLift flag. The lift answers liftedCount. Both routes and the case lift share one refusal check, listed in the rank-call contract.",
+   "kind": "behaviour",
+   "today": "1. No member-timeout route exists yet (server_center.rs:373-395).\n2. f2-staff-lift-timeout-without-report (round8-build-order.json, round 8e) plans GET /server-center/members/{user_id}/timeouts and POST .../timeouts/lift. It applies apply_report_action's refusals, but it does not fix what either route answers.\n3. A blacklist entry stores only kind, channel, reason and expiry (blacklist.rs:21-26). It has no source and no placer.\n4. Only admins can read a safety rule's reason today: get_safety uses admin_auth (server_center.rs:483-488). Moderators pass staff_auth (:426-434).\n5. staff_peer_classification_contract.rs lists every rank call by file, fn and token (:1-12; server_center rows :94-101). A Peer fn must name its PeerAction in its own text. PeerAction::ChannelRestriction does not exist yet (state.rs:342-349). q15 adds it.",
+   "change": "Build after f2-staff-lift-timeout-without-report, or fold into it if that is not built yet. No new route and no new stored field.\n1. Move the lift's refusals into one private fn, member_timeout_lift_check(state, data, actor, target, entries) -> Result<(), Response>. Its refusals, in this order:\n- not on yourself;\n- never on the owner;\n- a non-owner acts on an admin only through q15's peer path (PeerAction::ChannelRestriction, named in the fn text);\n- strict rank, or peer rank;\n- when peer is true, q15's channel_restriction_placer check on every entry, all or nothing, with q15's two 403 texts unchanged.\nPOST lift calls it under CASE_ACTION_GATE. GET calls it without writing and sets canLift to whether it passed. GET keeps the f2 refusals, so a caller who neither outranks the member nor is a peer gets 403, not a list.\n2. GET answers {\"timeouts\":[{\"until\": RFC3339, \"source\": \"report\"|\"no_report\", \"reason\": string|null}], \"canLift\": bool}, sorted by until.\n- source is 'report' when channel_restriction_placer's matching logic finds an applied ChannelTimeout case action for that line (same channel, same target, same expiry). Otherwise it is 'no_report'.\n- reason is that case action's reason for 'report', and null for 'no_report'. The blacklist's stored reason ('Safety rule: <name>') is never sent.\n- No channel id, channel name or report id is included.\n- Expired lines and DM/group lines are left out, as f2 already plans.\n3. POST lift answers {\"liftedCount\": n}. When nothing was active, n is 0 and the status is still 200. Error bodies keep {\"error\"} and their status codes (403, 404, 503) unchanged.\n4. The request body is empty. No reason is asked for.\n5. No may_handle_reports check is added (q17 step 4 keeps direct moderation outside report handling). A test row pins this, so the owner's choice in 'choices' can flip it later.\n6. tests/staff_peer_classification_contract.rs:\n- add (\"api/server_center.rs\",\"member_timeout_lift_check\",\".outranks(\",Peer(\"ChannelRestriction\"));\n- add (\"api/server_center.rs\",\"member_timeout_lift_check\",\".outranks_or_peer(\",Peer(\"ChannelRestriction\"));\n- remove any row f2 added for the GET or POST handler that no longer calls a rank helper directly;\n- if the test requires a helper name in its token list, list member_timeout_lift_check the way may_lift_block is listed (Def row plus a call row per caller, :85-88). Not checked whether it requires this.\nDo not change any existing row.",
+   "files": [
+    "core/crates/wabi-server/src/api/server_center.rs",
+    "core/crates/wabi-server/tests/timeout_everywhere_contract.rs",
+    "core/crates/wabi-server/tests/staff_peer_classification_contract.rs"
+   ],
+   "failing_test": "In core/crates/wabi-server/tests/timeout_everywhere_contract.rs, add member_timeouts_answer_gives_until_source_and_no_channel. It asserts:\n- Setup: the owner times member M out from a report in channel A, with reason 'spam'. A safety-rule Timeout rule times M out in channel B.\n- A moderator's GET gives 200 with two entries: {source:'report', reason:'spam'} and {source:'no_report', reason:null}. Each 'until' matches the stored expiry to the second. The raw body contains neither A's nor B's channel id, nor the rule's name. canLift is true.\n- POST lift gives 200 with liftedCount 2. A second POST gives liftedCount 0.\n- With the admins switch on, the owner times admin X out from a report. Another admin's GET on X gives 200 and canLift false. That admin's POST gives 403 with q15's owner-placed text, and the line remains.\n- With the switch on, a safety rule times admin Y out. Another admin's GET gives canLift false. POST gives 403 with q15's 'no recorded placer' text.\n- A moderator's GET on an admin gives 403. A member's GET gives 403.\n- With admin_policies.json report_handling {\"moderatorsHandle\": false} (only once q17 is built), a moderator's GET on M still gives canLift true and POST still gives 200. This row pins today's planned rule (q17 step 4).\nIt fails before the change because the answer has no source, until or canLift fields, and the lift has no liftedCount. The classification test also goes red until its rows are updated.",
+   "stored_data_change": false,
+   "needs_ui": true,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "A moderator must not learn safety-rule names, or the names of channels they cannot open, through this route. The test checks the body for both.",
+    "canLift is only a hint. POST runs the same check again under CASE_ACTION_GATE, so a stale true is refused. The one shared fn keeps GET and POST from drifting.",
+    "Source 'no_report' also covers a report action whose journal outcome was never saved. The UI must say 'no report', and must not present 'a safety rule placed it' as certain.",
+    "Answer 17: on an 'admins only' server, a moderator can still end, from the profile, a timeout an admin placed from a report. q17 step 4 calls this direct moderation. The owner is asked in 'choices', and the test row makes any later change visible.",
+    "Safety-rule restrictions do not take CASE_ACTION_GATE (q15 entry points), so a rule timeout can land between GET and POST. POST re-checks, so at worst the click is refused."
+   ],
+   "owner_hands": "none",
+   "depends_on": [
+    "f2-staff-lift-timeout-without-report",
+    "f2-case-lift-clears-every-community-timeout",
+    "q15-peer-admin-channel-timeout-and-ban"
+   ],
+   "conflicts_with": [
+    "f2-staff-lift-timeout-without-report (same new handlers; build after it, or fold this into it)",
+    "f2-case-lift-clears-every-community-timeout (shares remove_channel_timeouts and the placer check; build after it)",
+    "q17-report-handling-setting-server (also edits server_center.rs, in apply_report_action, update_report_status and list_reports, not these handlers; either order, rebase the other; build the q17 test row only once q17 is in)",
+    "q15-peer-admin-channel-timeout-and-ban (adds PeerAction::ChannelRestriction and its classification rows; build after it)"
+   ],
+   "question": "eighth reply, D3 (lifting a timeout without a report)",
+   "group": "safety",
+   "blocked_on_owner": false,
+   "source": "wf_e1587254-6ba/revise:d3-lift-timeout-screen",
+   "orchestrator_note": "The owner chose D3 (a) on 11 December 2026. Build this right after f2-staff-lift-timeout-without-report, on the handlers that task added. One question is with the owner (whether 'only admins handle reports' should also stop moderators ending timeouts from the profile); until answered, build the recommended answer: it does not, and the test row pins that."
+  },
+  "d3-ui-member-timeouts-helper": {
+   "id": "d3-ui-member-timeouts-helper",
+   "title": "A pure TypeScript helper decides who sees a member's timeout card, using the popout's own admin test, reads the server's answer strictly, caps the reasons shown, and turns each lift answer into one plain outcome. A loader keeps answers scoped to one server, account and member.",
+   "kind": "ui",
+   "today": "1. No client code reads member timeouts.\n2. Rank mirrors already exist: voiceModeratorOutranks and peerAdminsAllowed (frontend/src/lib/voiceModerationRank.ts). staffPeerActions.ts loads the admins switch and re-exports peerAdminsAllowed (:13).\n3. The popout counts a target as an admin when highestRole === 'admin' or roles includes 'admin' (frontend/src/lib/components/UserPopoutImpl.svelte:504, :510).\n4. staffPeerActions.ts has a store pattern with injected dependencies (createStaffPeerActionsStore, :52), tested in staffPeerActions.test.ts.\n5. ModerationCenter gets its token per server with getAuthToken(serverUrl) (frontend/src/lib/components/admin/ModerationCenter.svelte:36).",
+   "change": "1. New frontend/src/lib/memberTimeouts.ts, with no Svelte imports:\n- canSeeMemberTimeouts({viewerRole, viewerAccountId, targetAccountId, targetRole, targetRoles, adminsOnAdmins}). It treats the target as an admin when targetRole === 'admin' or targetRoles includes 'admin', the same test as UserPopoutImpl.svelte:504. It is true only when all of these hold:\n  - the viewer is owner, admin or mod;\n  - the target has an account id;\n  - the target is not the viewer;\n  - the target is not the owner;\n  - voiceModeratorOutranks(viewerRole, effectiveTargetRole, adminsOnAdmins).\n- readMemberTimeouts(json, now) returns {state:'ready', entries, canLift}, or {state:'error'} for any malformed shape. It drops entries whose 'until' cannot be parsed or is already past. It ignores a reason on a 'no_report' entry.\n- summarizeTimeouts(entries, now) returns null when nothing is active. Otherwise it returns {count, lastUntil, hasReport, hasNoReport, reasons}. reasons holds at most two distinct report reasons, each cut to 120 characters with '…', as {short, full}, plus moreReasons, the number left out.\n- liftOutcome(status, body) returns one of:\n  - {kind:'done', count} for 200 with liftedCount >= 1;\n  - {kind:'none'} for 200 with liftedCount 0;\n  - {kind:'refused'} for 403;\n  - {kind:'gone'} for 404;\n  - {kind:'unconfirmed'} for anything else, a 200 with no count, or a network error.\n  It never returns server text.\n- createMemberTimeoutsLoader(deps: {fetchJson}) gives load(scope) and lift(scope). The scope is server URL, account id and target id. An answer that arrives for an older scope is dropped. A 403 on load gives {state:'hidden'}, which is not an error.\n2. The token comes from getAuthToken(serverUrl), as ModerationCenter.svelte:36 does, so credentials stay per server (AGENTS.md rule 10).",
+   "files": [
+    "frontend/src/lib/memberTimeouts.ts",
+    "frontend/src/lib/memberTimeouts.test.ts"
+   ],
+   "failing_test": "New frontend/src/lib/memberTimeouts.test.ts (bun test). It asserts:\n- canSeeMemberTimeouts:\n  - true for mod on member;\n  - false for mod on mod, mod on admin, admin on owner, and anyone on themselves;\n  - false for mod on {targetRole:'member', targetRoles:['admin']};\n  - admin on admin: false with the switch off, true with it on;\n  - true for owner on admin;\n  - false when the target has no account id.\n- readMemberTimeouts: {} gives error; a missing canLift gives error; a past 'until' is dropped; a reason on a 'no_report' entry is ignored.\n- summarizeTimeouts: three distinct 200-character reasons give two reasons of at most 121 characters, each keeping the full text, and moreReasons 1. No active entries give null.\n- liftOutcome: 200 {liftedCount:2} gives done 2; 200 {liftedCount:0} gives none; 403 gives refused; 404 gives gone; 503 gives unconfirmed; 200 {} gives unconfirmed.\n- Loader: a late answer for the previous target is dropped; a 403 on load gives hidden.\nIt fails before the change because the module does not exist.\nWhat it cannot prove: that the server agrees with the rank mirror. Only the Rust test proves the server's refusals.",
+   "stored_data_change": false,
+   "needs_ui": true,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "The rank mirror only hides a control. The server stays the authority, and a mismatch shows the plain 'refused' outcome.",
+    "Client roles come from the roster and can be stale after a role change. The server's 403 covers that case.",
+    "A configured admin (from server config) may not show as 'admin' in the client roles. The card would then load, and the GET's 403 hides it."
+   ],
+   "owner_hands": "none",
+   "depends_on": [
+    "d3-server-member-timeouts-answer-shape"
+   ],
+   "conflicts_with": [],
+   "question": "eighth reply, D3 (lifting a timeout without a report)",
+   "group": "safety",
+   "blocked_on_owner": false,
+   "source": "wf_e1587254-6ba/revise:d3-lift-timeout-screen",
+   "orchestrator_note": null
+  },
+  "d3-ui-profile-timeout-card": {
+   "id": "d3-ui-profile-timeout-card",
+   "title": "Staff who outrank a member see, in that member's profile popout or side panel, whether the member is timed out, until when and why (a report, or no report), and can end all of the member's community timeouts in one step. The card says what is not touched, and anyone who cannot act on the member never sees it.",
+   "kind": "ui",
+   "today": "1. The profile popout shows role and ban rows only to the owner and admins (frontend/src/lib/components/UserPopoutImpl.svelte:494-510; frontend/src/lib/components/userPopoutModel.ts buildProfileMenu). It shows nothing about timeouts.\n2. Moderators have no control on a member anywhere except report cases in frontend/src/lib/components/admin/ModerationCenter.svelte, which is mounted for every staff role (frontend/src/lib/components/AdminCenterStage.svelte:139-145). Admin > People is gated by canManageRoles (frontend/src/lib/components/AdminWorkspace.svelte:195).\n3. UserPopoutImpl.svelte uses legacy props (export let at :66-70) and mounts UserPopoutActions at about :705-732.\n4. ModerationCenter.svelte:46 shows raw server error text. This card does not copy that.\n5. The app calls these rules 'Safety rules' (en.json:7459, :7535, :8594). No en string says 'word filter'.\n6. A date formatter exists: formatTimestampForDisplay(timestamp, mode, locale) (frontend/src/lib/displayEnhancements.ts:483). The locale store is currentLocale (frontend/src/lib/i18n/index.ts:106).\n7. The admins-switch hint (rnp.peer_hint and rnp.peer_hint_admin in en.json, about :6607-6609 per q15-peer-switch-wording) lists the switch's powers.",
+   "change": "1. New runes component frontend/src/lib/components/MemberTimeoutCard.svelte.\n- It uses $props {user}, $state and $derived.\n- It reads currentUser, activeServerUrl, staffPeerActions and currentLocale through stores.\n- It uses only semantic theme tokens (var(--w-...) and w-btn classes, as UserPopoutActions does).\n- It renders nothing unless canSeeMemberTimeouts({..., targetRole: user.highestRole, targetRoles: user.roles}) is true. Then it loads.\n- Loading: one muted line, member_timeout.checking.\n- Hidden (403), or no active timeout: renders nothing.\n- Error: member_timeout.load_failed and a member_timeout.retry button.\n- Ready, in this order:\n  - the heading member_timeout.heading;\n  - member_timeout.until (one timeout) or member_timeout.until_many ({count}, {when}), where {when} = formatTimestampForDisplay(lastUntil, 'complete', $currentLocale);\n  - one member_timeout.source_report line per reason, showing reason.short with title = reason.full, then member_timeout.more_reasons {n} when moreReasons > 0;\n  - member_timeout.source_no_report when hasNoReport;\n  - the scope line member_timeout.scope;\n  - member_timeout.not_told.\n- If canLift: a member_timeout.end button. It opens confirmAction, as UserPopoutImpl's ban flow does, with title member_timeout.confirm_title, body = the scope text, confirm label member_timeout.confirm and danger: false. While the request runs the button is disabled and shows member_timeout.ending.\n- Outcomes. done uses role=status. refused, gone, unconfirmed and load_failed use role=alert.\n  - done: member_timeout.done {count}, then reload;\n  - none: member_timeout.done_none, then reload;\n  - refused: member_timeout.refused, then reload;\n  - gone: member_timeout.gone;\n  - unconfirmed: member_timeout.unconfirmed, then reload.\n- If canLift is false: no button, and the line member_timeout.cannot_lift.\n- It resets when the server, account or member changes.\n- Narrow screens: the button goes full width and the text wraps. Reason lines are clamped to two lines with the full text in the title attribute.\n2. UserPopoutImpl.svelte: import the card and mount <MemberTimeoutCard user={liveUser ?? user} /> directly after the UserPopoutActions block, only when !isOwnProfile. No other popout logic changes, and the ... menu gets no new row.\n3. Locale keys under a new top-level 'member_timeout' in en, es and th. The en drafts:\n- heading 'Timed out'\n- checking 'Checking timeouts…'\n- until 'Until {when}'\n- until_many '{count} community timeouts; the last ends {when}'\n- source_report 'From a report: {reason}'\n- more_reasons 'and {n} more report(s)'\n- source_no_report 'No report (a safety rule, or no record kept)'\n- scope 'Ending it ends all of this member's timeouts in community channels at once. It does not lift a ban or a channel mute, and does not touch private chats.'\n- not_told 'They are not sent a notice. Their timeouts end now; any ban or channel mute stays.'\n- end 'End timeout'\n- confirm_title 'End @{handle}'s timeouts?'\n- confirm 'End timeouts'\n- ending 'Ending…'\n- done 'Ended {count} timeout(s).'\n- done_none 'No timeout was active. Nothing changed.'\n- refused 'The server refused, and nothing changed. You can only end timeouts for members below your rank. With the admins switch on, only the owner can end a timeout the owner placed on an admin, or one with no record of who placed it.'\n- gone 'This member could not be found.'\n- unconfirmed 'The server did not confirm. Showing the current state.'\n- load_failed 'Couldn't check timeouts.'\n- retry 'Try again'\n- cannot_lift 'You can see this timeout but cannot end it. Only the owner can end this one: the owner placed it, or no record shows who placed it.'\n4. In rnp.peer_hint and rnp.peer_hint_admin (en, es, th), add after q15-peer-switch-wording's timeout clause: 'or end them from the member's profile'. Keep every phrase that staffPeerActions.test.ts pins.\nThe builder drafts es and th. A speaker must check them before merge (not checked here).",
+   "files": [
+    "frontend/src/lib/components/MemberTimeoutCard.svelte",
+    "frontend/src/lib/components/memberTimeoutCard.test.ts",
+    "frontend/src/lib/components/UserPopoutImpl.svelte",
+    "frontend/src/lib/i18n/locales/en.json",
+    "frontend/src/lib/i18n/locales/es.json",
+    "frontend/src/lib/i18n/locales/th.json",
+    "frontend/src/lib/staffPeerActions.test.ts"
+   ],
+   "failing_test": "New frontend/src/lib/components/memberTimeoutCard.test.ts (bun test, reading source text and locale JSON). It asserts:\n- UserPopoutImpl.svelte imports MemberTimeoutCard and mounts it after UserPopoutActions.\n- MemberTimeoutCard.svelte uses $props and $state; calls canSeeMemberTimeouts with targetRoles, liftOutcome and formatTimestampForDisplay; uses confirmAction; and never reads '.error' from a response body, so no raw server text is shown.\n- Every member_timeout.* key exists in en, es and th, and the es and th values differ from en.\n- en member_timeout.scope contains 'all of this member', 'ban', 'channel mute' and 'private chats'.\n- en member_timeout.source_no_report contains 'safety rule' and 'or'. No en member_timeout value contains 'word filter'.\n- en member_timeout.cannot_lift and member_timeout.refused both contain 'owner placed' and 'no record'.\n- en member_timeout.not_told does not contain 'straight away' or 'speak again'.\nIn frontend/src/lib/staffPeerActions.test.ts, add: en rnp.peer_hint and rnp.peer_hint_admin contain \"member's profile\".\nThe three existing i18n tests must stay green: frontend/src/lib/i18n/labelKeysExist.test.ts, fontCoverage.test.ts and sourceEnglish.test.ts (not checked what they require of new keys).\nIt fails before the change because the component, the mount and the keys do not exist.\nWhat it cannot prove: how the card looks; its placement in the popout and the side panel; the narrow layout and line clamping; focus order in the confirm dialog; the date format in es and th; or Thai rendering. No browser is available in the sandbox (AGENTS.md rule 7).",
+   "stored_data_change": false,
+   "needs_ui": true,
+   "sandbox_provable": false,
+   "size": "medium",
+   "risks": [
+    "A legacy-syntax parent (UserPopoutImpl) mounting a runes child is allowed in Svelte 5, but the props must come in as plain values, not stores.",
+    "Staff opening many profiles cause one GET each. The GET is only sent for viewers who outrank the target, and only while the popout is open.",
+    "Wording must stay truthful (AGENTS.md rule 13). 'No report' covers an unrecorded report action. The card never claims the member was told, or that they can post or speak again.",
+    "A moderator can end, in one step, a timeout an admin placed, also on an 'admins only' report-handling server. The owner chose D3a, the server's rank check applies, and the answer-17 question is in 'choices'.",
+    "Report reasons are written by staff and shown as text, never as HTML."
+   ],
+   "owner_hands": "On a real device, at desktop and phone width, with three accounts (the owner, a moderator and a member):\n1. Trip a safety-rule timeout on the member. As the moderator, open the member's profile popout and its side-panel form. The card should show the end time and 'No report (a safety rule…)'.\n2. End it and confirm. The member can post again and gets no notice.\n3. Time the member out from two reports with long reasons. The card should show two short reasons without clipping. End the timeouts once: it should say 2 ended.\n4. As the moderator, open an admin's or another moderator's profile. No card should appear.\n5. With the admins switch on, as an admin, open another admin whom the owner timed out. You should see the timeout, no button, and the 'Only the owner can end this one' line.\n6. Check the Spanish and Thai texts and date formats, and that nothing is clipped.",
+   "depends_on": [
+    "d3-ui-member-timeouts-helper",
+    "d3-server-member-timeouts-answer-shape",
+    "f2-staff-lift-timeout-without-report",
+    "q15-peer-switch-wording"
+   ],
+   "conflicts_with": [
+    "q3-guests-cannot-start-calls (edits UserPopoutImpl.svelte:722-723 call props in the same mount block; either order, rebase the other)",
+    "f2-ui-timeout-scope-wording (also adds timeout wording to en, es and th; different keys, so either order. Its 'Private chats are not affected' sentence should match member_timeout.scope)",
+    "q15-peer-switch-wording (rewrites rnp.peer_hint and rnp.peer_hint_admin and staffPeerActions.test.ts; build it first, then add the profile clause)"
+   ],
+   "question": "eighth reply, D3 (lifting a timeout without a report)",
+   "group": "safety",
+   "blocked_on_owner": false,
+   "source": "wf_e1587254-6ba/revise:d3-lift-timeout-screen",
+   "orchestrator_note": null
+  },
+  "d3-docs-lift-without-report": {
+   "id": "d3-docs-lift-without-report",
+   "title": "ROLES.md and the adjudication plan say that staff who outrank a member can end all of that member's community timeouts from the member's profile; that bans, channel mutes and private chats are untouched; that the member is not notified; and that with the admins switch on, peer admins can do this too, except for timeouts the owner placed or with no recorded placer.",
+   "kind": "docs",
+   "today": "1. f2-docs-timeout-everywhere plans a ROLES.md row on how a timeout is lifted ('from its report'), and lists lift-without-report as an open owner choice. The owner answered D3a (adjudication plan :424).\n2. q15-peer-switch-wording rewrites the switch sentence at ROLES.md:22 to say peers act on each other 'from a report'.",
+   "change": "1. docs/architecture/ROLES.md:\n- In the timeout row, the lift column says: 'from its report, or from the member's profile by staff who outrank them; either way all of the member's community timeouts end at once; bans and channel mutes stay; no notice is sent'.\n- In the switch sentence that q15-peer-switch-wording wrote, add 'or end them from the member's profile'.\n2. docs/plans/2026-12-08-authorization-adjudication.md, under the eighth reply, D3: record the screen as built, with its commit, and the agent's choices:\n- the popout card rather than a menu row;\n- no reason asked for a lift;\n- the safety-rule reason hidden from the card;\n- 'no report (a safety rule, or no record kept)' wording;\n- a profile lift is not gated by the answer-17 report-handling setting (q17 step 4), pending the owner's choice.\nUse present tense only once built (AGENTS.md rule 14).",
+   "files": [
+    "docs/architecture/ROLES.md",
+    "docs/plans/2026-12-08-authorization-adjudication.md"
+   ],
+   "failing_test": "No code test. The reviewer checks that:\n- ROLES.md does not say 'only from its report';\n- the switch sentence mentions the member's profile;\n- no doc says 'word filter' where the app says 'safety rule';\n- the plan names the commit.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "Must not describe the feature as shipped before it is merged."
+   ],
+   "owner_hands": "none",
+   "depends_on": [
+    "d3-ui-profile-timeout-card",
+    "f2-docs-timeout-everywhere",
+    "q15-peer-switch-wording"
+   ],
+   "conflicts_with": [
+    "f2-docs-timeout-everywhere (same ROLES.md row; build after it)",
+    "q15-peer-switch-wording (same ROLES.md switch sentence and plan section; build after it)"
+   ],
+   "question": "eighth reply, D3 (lifting a timeout without a report)",
+   "group": "safety",
+   "blocked_on_owner": false,
+   "source": "wf_e1587254-6ba/revise:d3-lift-timeout-screen",
+   "orchestrator_note": null
   }
  },
  "covered_elsewhere": [
@@ -6704,6 +7690,11 @@
    "id": "f2-case-lift-reports-remaining",
    "covered_by": "f2-case-lift-clears-every-community-timeout",
    "why": "the owner chose D3 (a) on 11 December: one lift ends every community timeout on the member, so nothing remains to report; the record stays in tasks for reference and is not built"
+  },
+  {
+   "id": "ob-rules-row-bot-downloads",
+   "covered_by": "dash-server-rules-fourth-reply-rows",
+   "why": "the walkthrough planner proposed a rules-list row for 'bots may download a file by fingerprint'; that row was already assigned to dash-server-rules-fourth-reply-rows by its orchestrator note, with dash-server-rules-round8-rows listing the key under a temporary reason, so the 'row or reason' test passes at each commit"
   }
  ]
 }
