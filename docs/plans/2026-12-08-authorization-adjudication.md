@@ -383,7 +383,26 @@ Two directions the owner gave on 11 December. Both are outside this audit and no
 - AI integration: "ai integration kind of sucks where it stands. Half the point of bringing ai into wabi was to help organize BIG projects with multiple people's ai outputs if they consented." The owner also passed on notes from another session on how AI agents work together well (think alone before sharing, different roles, test against real feedback, critics who commit a verdict first, a judge who weighs arguments and not votes); these are leads and were not checked here.
 - Cloudflare: "how to de-cloudflare wabi". Agent's reading: find every place Wabi leans on Cloudflare and what a self-hosted server needs to run well without it.
 
-A read-only round maps where each stands in the code and docs first. Proposals come to the owner before anything is built. The question-32 guardrail tasks stay in the build; the AI map lists the planned tasks it touches so nothing is built twice.
+A read-only round mapped where each stands in the code and docs, a second reader checked each account, and the owner was given the findings with questions (`docs/audits/evidence/2026-12-authz/results/ai-cloudflare-map.json`). The question-32 guardrail tasks stay in the build; the AI map lists the planned tasks it touches so nothing is built twice.
+
+Seventh reply (owner, 2026-12-11), on the AI, Cloudflare and private-access questions: "AI a1b a2a a3b a4c more context: it should be something like cover the guardrails but make sure wabi can hold many AI conversations regardless of channel as if the AI was a user. They can use forums as a votable chat long term focus / wiki for documentation / projects for kanban / chat for literal chat between all of them. On paper wabi should be a super help for mass ai organization?  || C1a c2a c3b c4b P1a (ban + use their resources is on par stealing) P2a? I don't get it but make sure people can't get hijacked as a guest (why should a guest add their ai? that sounds very weird) p3 I'm not sure? my gut says wabi should be held by people who trust each other but I'm not sure how we can effectively shape that. p4 Yeah I agree we should have a STOP IT ALL button. (albeit a bit nuclear?)"
+
+| Question | The owner's answer, and how the agent reads it |
+|---|---|
+| A1: keep several AIs' answers hidden until all are in | (b): each answer is shown as it arrives. |
+| A2: may a member connect their own AI tool, with the owner's one-time approval | (a): yes. |
+| A3: first version reply-only, nothing written until someone clicks "promote" | (b): AIs may edit project cards directly. |
+| A4: order of the AI work | The owner's own: the guardrails first, then Wabi holds "many AI conversations regardless of channel as if the AI was a user": chat for conversation between them, forums as a votable long-term thread, the wiki for documentation, projects for kanban. Agent's reading: an AI takes part through an account of its own under the same room rules as a person, in every kind of community channel, many at once. This replaces the earlier slices (compare side by side, a decision record) as the main direction. |
+| C1: the Cloudflare tunnel | (a): kept as an opt-in listed last, fixed so a public quick tunnel cannot start by accident. |
+| C2: also Google STUN and the outside code hosts | (a): Google STUN off by default now; bundling the 3D viewer code comes later. |
+| C3: which set-up the guides show first for home servers | (b): a public address with a reverse proxy; the rented relay second. |
+| C4: the live server | (b): left as it is for now. Nothing here deploys or moves it. |
+| P1: a banned member's devices and the private connection | (a): cut off while the ban lasts. "ban + use their resources is on par stealing". |
+| P2: a guest who registers takes over their computer's key | (a), with a condition: "make sure people can't get hijacked as a guest". The question was about a computer's private-access key, not about AI. Agent's reading: plan it, have a second reader look for any way one person could take another person's key, and drop it if one exists. |
+| P3: setup scripts write the call relay's address into public app files | The owner was unsure. Agent's choice, the cautious side and open to correction: the scripts stop doing that, as a follow-up. |
+| P4: one switch that refuses every bot | The owner wants it: "we should have a STOP IT ALL button. (albeit a bit nuclear?)". Agent's reading: a switch only the owner uses, which pauses every bot and deletes nothing, so turning it off restores each bot as it was. |
+
+Nothing is built for the AI direction until the owner has seen a design and said yes. A read-only round designs it against the code (three independent designs, attacked and judged) and plans the Cloudflare, private-access and stop-all-bots tasks; a second reader attacks each plan.
 
 ## Rules for this work
 
