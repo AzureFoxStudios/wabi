@@ -332,6 +332,20 @@ Gated endpoints (require both `Authorization: Bearer …` and `X-Stepup-Token`):
 - `POST /api/admin/users/reset-password` (the web admin dialog asks for the
   acting admin's own password and steps up before sending the reset)
 
+A staff password reset is recorded before the password changes, in the sidecar
+file `staff-password-resets-v1.json` beside the settings files (actor, target,
+time; the newest 1000 are kept). If the file cannot be read or is damaged, the
+reset is refused with 503 and the password stays as it was; the file is not
+overwritten. Only the owner can list the record
+(`GET /api/admin/users/password-resets`). At every password sign-in the member
+whose password staff reset gets `staffPasswordReset: {"at": <ms>}` in the
+login answer until they change their password themselves; then it is null
+again, and the record stays. Older clients ignore the field, and no screen
+shows it yet. A crash between recording and the password write leaves an entry
+for a reset that did not happen. Whoever runs the machine can read and edit
+this file like any other on the server, so it is a record kept by the server,
+not tamper-proof evidence.
+
 `POST /api/admin/policies/staff_peer_actions` also needs a step-up token, only
 to turn the owner's "Admins can act on other admins" switch on, and only one
 minted at most 120 seconds earlier; turning it off needs none.
@@ -463,7 +477,8 @@ and `has_role` O(1) and live, instead of a hardcoded constant.
 | POST | `/api/admin/revoke/all` | owner + **step-up** | global epoch bump |
 | POST | `/api/admin/transfer-ownership` | owner + **step-up** | |
 | POST | `/api/admin/recovery-codes` | owner + **step-up** | returns codes once |
-| POST | `/api/admin/users/reset-password` | admin + **step-up** | not self, owner or bot; only the owner can reset another admin |
+| POST | `/api/admin/users/reset-password` | admin + **step-up** | not self, owner or bot; only the owner can reset another admin; recorded in `staff-password-resets-v1.json` before the password changes (503 and no change if it cannot be recorded) |
+| GET | `/api/admin/users/password-resets` | owner | staff password resets, newest first: who, whom, when, and whether the member is still being told |
 | GET/POST | `/api/admin/policies/staff_peer_actions` | admin read; owner write; **step-up** (minted within 120 s) only to turn on | `{adminsOnAdmins}` stored with `changedBy`/`changedAt` in `admin_policies.json`; the rank checks treat any read error as off |
 | POST | `/api/bot/create`, `/api/bot/rotate` | owner + **step-up** (minted within 120 s) | returns the bot's key |
 | POST | `/api/bot/channel-access`, `/api/bot/project-access` | owner; **step-up** (minted within 120 s) only with `allow: true` | DMs and groups refused |

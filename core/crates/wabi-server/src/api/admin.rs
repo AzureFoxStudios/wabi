@@ -876,6 +876,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/transfer-ownership", post(transfer_ownership))
         .route("/recovery-codes", post(recovery_codes))
         .route("/users/reset-password", post(reset_user_password))
+        .route("/users/password-resets", get(super::staff_resets::list))
         .route("/users/clear-login-lockout", post(clear_login_lockout))
         .route("/uploads/revoke", post(revoke_upload))
         .route("/uploads", get(list_uploads))
@@ -1109,7 +1110,28 @@ async fn reset_user_password(
             )
         }
     };
+    // Recorded before the password changes (question 10): a reset that cannot
+    // be recorded does not happen.
+    let record = match super::staff_resets::record(
+        &state.config.data_dir,
+        req.target_user_id,
+        actor_id,
+    )
+    .await
+    {
+        Ok(id) => id,
+        Err(error) => {
+            tracing::error!("Cannot record staff password reset: {error}");
+            return json_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "The reset could not be recorded; the password was not changed",
+            );
+        }
+    };
     if let Err(error) = state.replace_password(actor, req.target_user_id, proof, password_hash, true).await {
+        if let Err(remove) = super::staff_resets::remove(&state.config.data_dir, &record).await {
+            tracing::error!("Cannot remove the record of a refused staff password reset: {remove}");
+        }
         return error.into_response();
     }
     Json(json!({ "success": true })).into_response()

@@ -151,6 +151,11 @@ struct AuthResponse {
     compat_token: String,
     #[serde(rename = "mustChangePassword")]
     must_change_password: bool,
+    /// `{"at": <ms>}` when staff reset this account's password and the member
+    /// has not set their own since (question 10); null otherwise. Sent only on
+    /// password sign-in; older clients ignore it.
+    #[serde(rename = "staffPasswordReset")]
+    staff_password_reset: Option<Value>,
     user: AuthUserProfile,
 }
 
@@ -167,6 +172,7 @@ impl AuthResponse {
             refresh_token,
             compat_token,
             must_change_password,
+            staff_password_reset: None,
             user,
         }
     }
@@ -528,7 +534,18 @@ async fn handle_login(
     let (access_token, refresh_token) =
         generate_account_jwts(&state, user_id, &username, false, Some(authenticated_at), None).await?;
 
-    Ok(Json(AuthResponse::new(
+    // Tell the member that staff reset their password, until they set their
+    // own (question 10). A record that cannot be read is logged, not shown.
+    let staff_password_reset =
+        match super::staff_resets::open_notice(&state.config.data_dir, user_id).await {
+            Ok(at) => at.map(|at| json!({ "at": at })),
+            Err(error) => {
+                tracing::error!("Cannot read staff password resets at sign-in: {error}");
+                None
+            }
+        };
+
+    let mut response = AuthResponse::new(
         access_token,
         refresh_token,
         false,
@@ -539,7 +556,9 @@ async fn handle_login(
             color,
             is_registered: true,
         },
-    )))
+    );
+    response.staff_password_reset = staff_password_reset;
+    Ok(Json(response))
 }
 
 /// Guest login request
@@ -875,6 +894,14 @@ async fn handle_change_password(
     let password_hash = bcrypt::hash(&req.new_password, bcrypt::DEFAULT_COST)?;
     let target = auth.user_id;
     state.replace_password(auth, target, proof, password_hash, false).await?;
+    // The member now holds a password of their own: stop telling them a staff
+    // reset happened (question 10). The record itself stays.
+    let changed_at = Utc::now().timestamp_millis();
+    if let Err(error) =
+        super::staff_resets::close_notices(&state.config.data_dir, target, changed_at).await
+    {
+        tracing::error!("Cannot close staff password reset notices: {error}");
+    }
 
     Ok(Json(json!({ "success": true })))
 }

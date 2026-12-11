@@ -27,6 +27,7 @@ pub const NAMES: &[&str] = &[
     "revocations.json",
     "server_center.json",
     "service_endpoints.json",
+    "staff-password-resets-v1.json",
     "upload_registry.json",
     "voice_policies.json",
     "volunteer_boosters.json",

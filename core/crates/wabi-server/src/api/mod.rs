@@ -45,6 +45,7 @@ pub mod public;
 pub mod retention_policy;
 pub mod routes;
 pub mod server_center;
+pub mod staff_resets;
 pub mod standby;
 pub mod steam;
 pub mod sync;

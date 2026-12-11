@@ -531,3 +531,365 @@ async fn ambiguous_legacy_login_names_fail_closed_without_breaking_record_decode
     assert_eq!(store.list_users().await.unwrap().len(), 2);
     assert!(store.get_user_by_username("legacy").await.is_err());
 }
+
+// ── Staff password resets are recorded and the member is told (question 10) ──
+
+/// One JSON request against the router: status and decoded body.
+async fn staff_reset_call(
+    app: &axum::Router,
+    method: &str,
+    path: &str,
+    token: Option<&str>,
+    stepup: Option<&str>,
+    body: Option<serde_json::Value>,
+) -> (axum::http::StatusCode, serde_json::Value) {
+    use tower::ServiceExt;
+    let mut request = axum::http::Request::builder()
+        .method(method)
+        .uri(path)
+        .header("content-type", "application/json");
+    if let Some(token) = token {
+        request = request.header("authorization", format!("Bearer {token}"));
+    }
+    if let Some(stepup) = stepup {
+        request = request.header("x-stepup-token", stepup);
+    }
+    let response = app
+        .clone()
+        .oneshot(
+            request
+                .body(axum::body::Body::from(
+                    body.map(|b| b.to_string()).unwrap_or_default(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    let value = serde_json::from_slice(&bytes)
+        .unwrap_or_else(|_| serde_json::json!({"body": String::from_utf8_lossy(&bytes)}));
+    (status, value)
+}
+
+async fn staff_reset_login(
+    app: &axum::Router,
+    username: &str,
+    password: &str,
+) -> serde_json::Value {
+    let (status, body) = staff_reset_call(
+        app,
+        "POST",
+        "/auth/login",
+        None,
+        None,
+        Some(serde_json::json!({"username":username,"password":password})),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK, "login {username}: {body}");
+    body
+}
+
+async fn staff_reset_make_admin(
+    state: &wabi_server::state::AppState,
+    owner: u64,
+    name: &str,
+) -> u64 {
+    let admin = state
+        .wdb
+        .create_user(name, None, &bcrypt::hash("admin-password", 4).unwrap())
+        .await
+        .unwrap();
+    state
+        .wdb
+        .ingest_event(
+            "rbac",
+            "assign_role",
+            &serde_json::json!({
+                "userId":admin,"workspaceId":"default-workspace","role":"Admin","assignedBy":owner,
+            }),
+        )
+        .await
+        .unwrap();
+    admin
+}
+
+async fn staff_reset_list(
+    app: &axum::Router,
+    token: &str,
+) -> (axum::http::StatusCode, serde_json::Value) {
+    staff_reset_call(app, "GET", "/admin/users/password-resets", Some(token), None, None).await
+}
+
+#[tokio::test]
+async fn staff_reset_is_recorded_and_announced_until_the_member_sets_a_password() {
+    let (_directory, state, owner) = account_fixture().await;
+    let admin = staff_reset_make_admin(&state, owner, "reset-staff-admin").await;
+    let member = state
+        .wdb
+        .create_user("reset-member", None, &bcrypt::hash("member-old", 4).unwrap())
+        .await
+        .unwrap();
+    let bystander = state
+        .wdb
+        .create_user("reset-bystander", None, &bcrypt::hash("bystander-pw", 4).unwrap())
+        .await
+        .unwrap();
+    let app = wabi_server::api::routes::create_api_router(state.clone()).with_state(state.clone());
+
+    // Before any reset nobody is told anything.
+    let before = staff_reset_login(&app, "reset-member", "member-old").await;
+    assert!(before["staffPasswordReset"].is_null(), "{before}");
+
+    let started = chrono::Utc::now().timestamp_millis();
+    assert_eq!(
+        admin_reset_post(
+            &app,
+            &account_token(&state, admin),
+            &account_stepup_token(&state, admin),
+            serde_json::json!({"targetUserId":member,"newPassword":"staff-chosen"})
+        )
+        .await,
+        axum::http::StatusCode::OK
+    );
+
+    // Told at every sign-in until they set their own password.
+    let first = staff_reset_login(&app, "reset-member", "staff-chosen").await;
+    let at = first["staffPasswordReset"]["at"].as_i64().unwrap_or_else(|| panic!("{first}"));
+    assert!(at >= started, "{first}");
+    let second = staff_reset_login(&app, "reset-member", "staff-chosen").await;
+    assert_eq!(second["staffPasswordReset"]["at"].as_i64(), Some(at));
+    // Another member is not told.
+    let other = staff_reset_login(&app, "reset-bystander", "bystander-pw").await;
+    assert!(other["staffPasswordReset"].is_null(), "{other}");
+
+    // The owner sees who reset whom, and when.
+    let (status, listed) = staff_reset_list(&app, &account_token(&state, owner)).await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{listed}");
+    let resets = listed["resets"].as_array().unwrap();
+    assert_eq!(resets.len(), 1, "{listed}");
+    assert_eq!(resets[0]["targetUserId"].as_u64(), Some(member));
+    assert_eq!(resets[0]["actorUserId"].as_u64(), Some(admin));
+    assert_eq!(resets[0]["atMs"].as_i64(), Some(at));
+    assert_eq!(resets[0]["targetUsername"], "reset-member");
+    assert_eq!(resets[0]["actorUsername"], "reset-staff-admin");
+
+    // The member sets their own password: the notice ends, the record stays.
+    let access = second["accessToken"].as_str().unwrap();
+    let (status, body) = staff_reset_call(
+        &app,
+        "POST",
+        "/auth/change-password",
+        Some(access),
+        None,
+        Some(serde_json::json!({"currentPassword":"staff-chosen","newPassword":"member-own"})),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{body}");
+    let after = staff_reset_login(&app, "reset-member", "member-own").await;
+    assert!(after["staffPasswordReset"].is_null(), "{after}");
+    let (_, listed) = staff_reset_list(&app, &account_token(&state, owner)).await;
+    assert_eq!(listed["resets"].as_array().unwrap().len(), 1, "{listed}");
+
+    // The owner resetting an administrator is recorded too, newest first.
+    assert_eq!(
+        admin_reset_post(
+            &app,
+            &account_token(&state, owner),
+            &account_stepup_token(&state, owner),
+            serde_json::json!({"targetUserId":admin,"newPassword":"owner-chosen"})
+        )
+        .await,
+        axum::http::StatusCode::OK
+    );
+    let (_, listed) = staff_reset_list(&app, &account_token(&state, owner)).await;
+    let resets = listed["resets"].as_array().unwrap();
+    assert_eq!(resets.len(), 2, "{listed}");
+    assert_eq!(resets[0]["targetUserId"].as_u64(), Some(admin));
+    assert_eq!(resets[0]["actorUserId"].as_u64(), Some(owner));
+    let told = staff_reset_login(&app, "reset-staff-admin", "owner-chosen").await;
+    assert!(told["staffPasswordReset"]["at"].as_i64().is_some(), "{told}");
+}
+
+#[tokio::test]
+async fn self_change_of_password_is_not_announced_as_a_staff_reset() {
+    let (_directory, state, _owner) = account_fixture().await;
+    state
+        .wdb
+        .create_user("self-changer", None, &bcrypt::hash("self-old", 4).unwrap())
+        .await
+        .unwrap();
+    let app = wabi_server::api::routes::create_api_router(state.clone()).with_state(state.clone());
+    let login = staff_reset_login(&app, "self-changer", "self-old").await;
+    let (status, body) = staff_reset_call(
+        &app,
+        "POST",
+        "/auth/change-password",
+        login["accessToken"].as_str(),
+        None,
+        Some(serde_json::json!({"currentPassword":"self-old","newPassword":"self-new"})),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{body}");
+    let after = staff_reset_login(&app, "self-changer", "self-new").await;
+    assert!(after["staffPasswordReset"].is_null(), "{after}");
+    assert!(!std::path::Path::new(&state.config.data_dir)
+        .join("staff-password-resets-v1.json")
+        .exists());
+}
+
+#[tokio::test]
+async fn refused_resets_leave_no_record() {
+    let (_directory, state, owner) = account_fixture().await;
+    let admin = staff_reset_make_admin(&state, owner, "refused-admin").await;
+    let peer = staff_reset_make_admin(&state, owner, "refused-peer-admin").await;
+    let member = state
+        .wdb
+        .create_user("refused-member", None, &bcrypt::hash("member-pw", 4).unwrap())
+        .await
+        .unwrap();
+    let guest = state.wdb.create_user("refused-guest", None, "").await.unwrap();
+    let bot = state
+        .wdb
+        .create_user("refused-bot", None, "bot-random-hash")
+        .await
+        .unwrap();
+    state.bot_registry.create(bot).await.unwrap();
+    let app = wabi_server::api::routes::create_api_router(state.clone()).with_state(state.clone());
+    let token = account_token(&state, admin);
+    let stepup = account_stepup_token(&state, admin);
+    for (body, expected) in [
+        (serde_json::json!({"targetUserId":admin,"newPassword":"refused-pw"}), axum::http::StatusCode::FORBIDDEN),
+        (serde_json::json!({"targetUserId":owner,"newPassword":"refused-pw"}), axum::http::StatusCode::FORBIDDEN),
+        (serde_json::json!({"targetUserId":peer,"newPassword":"refused-pw"}), axum::http::StatusCode::FORBIDDEN),
+        (serde_json::json!({"targetUserId":bot,"newPassword":"refused-pw"}), axum::http::StatusCode::FORBIDDEN),
+        (serde_json::json!({"targetUserId":guest,"newPassword":"refused-pw"}), axum::http::StatusCode::BAD_REQUEST),
+        (serde_json::json!({"targetUserId":member,"newPassword":"refused-pw","temporary":true}), axum::http::StatusCode::BAD_REQUEST),
+        (serde_json::json!({"targetUserId":member,"newPassword":"x"}), axum::http::StatusCode::BAD_REQUEST),
+        (serde_json::json!({"targetUserId":999_999,"newPassword":"refused-pw"}), axum::http::StatusCode::NOT_FOUND),
+    ] {
+        assert_eq!(admin_reset_post(&app, &token, &stepup, body.clone()).await, expected, "{body}");
+    }
+    // No step-up, and a member acting: refused too.
+    let (status, _) = staff_reset_call(
+        &app,
+        "POST",
+        "/admin/users/reset-password",
+        Some(&token),
+        None,
+        Some(serde_json::json!({"targetUserId":member,"newPassword":"refused-pw"})),
+    )
+    .await;
+    assert!(status.is_client_error(), "{status}");
+    assert_eq!(
+        admin_reset_post(
+            &app,
+            &account_token(&state, member),
+            &account_stepup_token(&state, member),
+            serde_json::json!({"targetUserId":admin,"newPassword":"refused-pw"})
+        )
+        .await,
+        axum::http::StatusCode::FORBIDDEN
+    );
+    let (status, listed) = staff_reset_list(&app, &account_token(&state, owner)).await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{listed}");
+    assert_eq!(listed["resets"], serde_json::json!([]), "{listed}");
+    let login = staff_reset_login(&app, "refused-member", "member-pw").await;
+    assert!(login["staffPasswordReset"].is_null(), "{login}");
+}
+
+#[tokio::test]
+async fn only_the_owner_reads_the_reset_record() {
+    let (_directory, state, owner) = account_fixture().await;
+    let admin = staff_reset_make_admin(&state, owner, "reader-admin").await;
+    let member = state
+        .wdb
+        .create_user("reader-member", None, &bcrypt::hash("member-pw", 4).unwrap())
+        .await
+        .unwrap();
+    let app = wabi_server::api::routes::create_api_router(state.clone()).with_state(state.clone());
+    assert_eq!(
+        admin_reset_post(
+            &app,
+            &account_token(&state, admin),
+            &account_stepup_token(&state, admin),
+            serde_json::json!({"targetUserId":member,"newPassword":"staff-chosen"})
+        )
+        .await,
+        axum::http::StatusCode::OK
+    );
+    let (status, body) = staff_reset_list(&app, &account_token(&state, admin)).await;
+    assert_eq!(status, axum::http::StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["error"], "Only the server owner can see password resets by staff", "{body}");
+    assert!(body.get("resets").is_none());
+    // The member's older sessions ended with the reset; use a fresh sign-in.
+    let signed_in = staff_reset_login(&app, "reader-member", "staff-chosen").await;
+    let (status, body) =
+        staff_reset_list(&app, signed_in["accessToken"].as_str().unwrap()).await;
+    assert_eq!(status, axum::http::StatusCode::FORBIDDEN, "{body}");
+    assert!(body.get("resets").is_none());
+    let (status, body) =
+        staff_reset_call(&app, "GET", "/admin/users/password-resets", None, None, None).await;
+    assert!(status.is_client_error(), "{status} {body}");
+    assert!(body.get("resets").is_none());
+    let (status, body) = staff_reset_list(&app, &account_token(&state, owner)).await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{body}");
+    assert_eq!(body["resets"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn unrecordable_reset_does_not_change_the_password() {
+    let (directory, state, owner) = account_fixture().await;
+    let hash = bcrypt::hash("member-pw", 4).unwrap();
+    let member = state
+        .wdb
+        .create_user("unrecorded-member", None, &hash)
+        .await
+        .unwrap();
+    let app = wabi_server::api::routes::create_api_router(state.clone()).with_state(state.clone());
+    let record = directory.path().join("staff-password-resets-v1.json");
+    // A directory where the file belongs: nothing can be read or written.
+    std::fs::create_dir(&record).unwrap();
+    let (status, body) = staff_reset_call(
+        &app,
+        "POST",
+        "/admin/users/reset-password",
+        Some(&account_token(&state, owner)),
+        Some(&account_stepup_token(&state, owner)),
+        Some(serde_json::json!({"targetUserId":member,"newPassword":"staff-chosen"})),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(
+        body["error"],
+        "The reset could not be recorded; the password was not changed",
+        "{body}"
+    );
+    assert_eq!(state.wdb.get_user(member).await.unwrap().unwrap().password_hash, hash);
+    // Sign-in still works; the unreadable record is logged, not announced.
+    let login = staff_reset_login(&app, "unrecorded-member", "member-pw").await;
+    assert!(login["staffPasswordReset"].is_null(), "{login}");
+
+    // A damaged file is refused the same way and is not overwritten.
+    std::fs::remove_dir(&record).unwrap();
+    std::fs::write(&record, b"{\"version\":1,\"entries\":[],\"extra\":true}").unwrap();
+    assert_eq!(
+        admin_reset_post(
+            &app,
+            &account_token(&state, owner),
+            &account_stepup_token(&state, owner),
+            serde_json::json!({"targetUserId":member,"newPassword":"staff-chosen"})
+        )
+        .await,
+        axum::http::StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(state.wdb.get_user(member).await.unwrap().unwrap().password_hash, hash);
+    assert_eq!(
+        std::fs::read(&record).unwrap(),
+        b"{\"version\":1,\"entries\":[],\"extra\":true}"
+    );
+    let (status, _) = staff_reset_list(&app, &account_token(&state, owner)).await;
+    assert_eq!(status, axum::http::StatusCode::SERVICE_UNAVAILABLE);
+}
