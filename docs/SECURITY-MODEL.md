@@ -207,7 +207,9 @@ call infrastructure: the three TURN credential routes, the helper list and
 LAN route token (`/api/lan/discover`, `/api/lan/route`), and the media room
 routes (`admit_media` in `api/media.rs`). `GET /api/media/runtime` answers a
 bot, like an anonymous caller, without the LiveKit or helper URL. Guests are
-refused the two `/api/lan` routes too. A bot key still counts as an account
+refused the two `/api/lan` routes too. `/api/lan/route` for a media room
+names only a helper paired with the media relay power, and answers 204 when
+none is online. A bot key still counts as an account
 credential for `GET /api/blobs/{hash}` and its `/meta` route, which since the
 same branch need an account credential or a paired blob-cache helper's node
 credential (`x-wabi-node-id`, `x-wabi-node-secret`) and have no per-room
@@ -583,7 +585,17 @@ A defensive security review of wabi-server/socket.io/addons/Tauri was conducted
 - Rate limiter respects trusted proxies (`WABI_TRUSTED_PROXIES` env var).
 - Uses `ConnectInfo<SocketAddr>` for peer IP.
 - Bounded limiter map with eviction at 10k keys.
-- Guest creation rate-limited per IP (5/hour).
+- Guest creation rate-limited per IP (5/hour). The count is taken before the
+  admission check, so refused attempts count too.
+- Guest admission (owner's answer to question 1; branch
+  `claude/bold-pasteur-gfch5s`, not merged). `POST /api/auth/guest` admits a
+  guest only when the saved `auth_policy` in `admin_policies.json` has
+  `allowGuest` exactly `true` and its mode is neither `invite` nor `closed`;
+  raid mode and a desktop-hosted server refuse as before. No saved policy, a
+  missing `allowGuest` or any other value answers 403 and creates no account,
+  and `GET /api/public/auth-policy` reports `allowGuest: false`. An unreadable
+  or malformed policy file answers 500 and admits nobody. Any admin, not only
+  the owner, can change the setting.
 
 ### WS-6 — Capability-URL Phase 0 + whiteboard leftovers
 - `Cache-Control: private, max-age=3600` + `Referrer-Policy: no-referrer`

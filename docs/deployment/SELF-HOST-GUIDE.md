@@ -71,9 +71,13 @@ cannot open today's LAN invitation from anywhere just because Tailcat is
 installed. Browser-only remote invitations need a reachable HTTPS endpoint.
 
 On the `claude/bold-pasteur-gfch5s` branch (not merged, not released), guest
-accounts (joining without a password) are off until the owner turns them on in
-Settings › Admin › Who can join, and a server that never saved this setting
-stops admitting new guests after the update.
+accounts (joining without a password) are off until the owner or an admin turns
+them on in Settings › Admin › Who can join, and a server that never saved this
+setting stops admitting new guests after the update; a guest then gets 403
+"Guest access is disabled on this server". A server whose saved setting already
+says guests are allowed keeps admitting them (older setup screens ticked that
+box by default), so check the switch after updating. Guests already signed in
+are not signed out by this change.
 
 Phone browsers require a secure context for geolocation, camera/microphone and
 service workers; a plain LAN HTTP address does not provide one. Text connectivity

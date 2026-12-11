@@ -42,6 +42,8 @@ curl -fsS -H 'Content-Type: application/json' \\
   -X POST http://127.0.0.1:3001/api/auth/guest -d '{}'
 ```
 
+On a server built from branch `claude/bold-pasteur-gfch5s` (not merged or deployed) this answers `403` "Guest access is disabled on this server" unless the owner or an admin switched guests on; that is not a broken auth path.
+
 For repo/file verification, use an existing authorized account/session token or real browser DevTools request from a member of the Lore channel. Do not create probe accounts, register users, or weaken `ensure_channel_member` merely to make a smoke curl pass.
 
 ## Fixture interpretation
