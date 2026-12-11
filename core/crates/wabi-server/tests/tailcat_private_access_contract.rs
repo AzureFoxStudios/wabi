@@ -438,6 +438,12 @@ async fn fresh_forwarder_connections_cannot_reset_guest_creation_allowance() {
 
     let tmp = tempfile::tempdir().unwrap();
     let (state, _, _) = open(&tmp.path().join("data")).await;
+    // Guest access is off until the owner turns it on (question 1).
+    std::fs::write(
+        tmp.path().join("data").join("admin_policies.json"),
+        br#"{"auth_policy":{"mode":"open","allowGuest":true,"allowRegister":true,"emailVerifyRequired":false}}"#,
+    )
+    .unwrap();
     let app = wabi_server::api::routes::create_api_router(state.clone()).with_state(state.clone());
     let authority = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let authority_addr = authority.local_addr().unwrap();

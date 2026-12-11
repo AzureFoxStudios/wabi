@@ -1678,9 +1678,87 @@ async fn registration_refuses_duplicate_or_malformed_handles() {
     );
 }
 
+fn write_auth_policy(dir: &Path, auth_policy: serde_json::Value) {
+    std::fs::write(
+        dir.join("admin_policies.json"),
+        serde_json::to_vec(&serde_json::json!({ "auth_policy": auth_policy })).unwrap(),
+    )
+    .unwrap();
+}
+
+async fn public_auth_policy(app: &axum::Router) -> serde_json::Value {
+    let response = app
+        .clone()
+        .oneshot(Request::get("/public/auth-policy").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    json_response(response).await
+}
+
+// Owner's answer to question 1: guests are admitted only when the saved join
+// setting says allowGuest true. No saved setting, or one without a true
+// allowGuest, refuses guests, and the public policy says so to every client.
+#[tokio::test]
+async fn guest_login_is_refused_until_the_owner_turns_guest_access_on() {
+    let (tmp, state, app) = identity_server().await;
+    let before = account_names(&state).await;
+    let guest = |octet: u8| {
+        request_from("/auth/guest", serde_json::json!({"username":"visitor"}), None, octet)
+    };
+
+    // (1) Nothing saved.
+    let response = app.clone().oneshot(guest(1)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(json_response(response).await["error"], "Guest access is disabled on this server");
+    assert_eq!(account_names(&state).await, before);
+    assert_eq!(public_auth_policy(&app).await["allowGuest"], false);
+
+    // (2) A saved open policy that never mentions allowGuest.
+    let open_without_guest = serde_json::json!({
+        "mode": "open", "allowRegister": true, "emailVerifyRequired": false,
+    });
+    write_auth_policy(tmp.path(), open_without_guest.clone());
+    let response = app.clone().oneshot(guest(2)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(json_response(response).await["error"], "Guest access is disabled on this server");
+    assert_eq!(account_names(&state).await, before);
+    let public = public_auth_policy(&app).await;
+    assert_eq!(public["allowGuest"], false);
+    assert_eq!(public["mode"], "open");
+
+    // (3) A malformed allowGuest is reported as off to clients.
+    let mut malformed = open_without_guest.clone();
+    malformed["allowGuest"] = serde_json::json!("yes");
+    write_auth_policy(tmp.path(), malformed);
+    assert_eq!(public_auth_policy(&app).await["allowGuest"], false);
+    let response = app.clone().oneshot(guest(3)).await.unwrap();
+    assert_ne!(response.status(), StatusCode::OK);
+    assert_eq!(account_names(&state).await, before);
+
+    // (4) Allowed twin: the owner turned guest access on.
+    let mut open_with_guest = open_without_guest;
+    open_with_guest["allowGuest"] = serde_json::json!(true);
+    write_auth_policy(tmp.path(), open_with_guest);
+    assert_eq!(public_auth_policy(&app).await["allowGuest"], true);
+    let response = app.clone().oneshot(guest(4)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(json_response(response).await["user"]["isRegistered"], false);
+}
+
+fn allow_guests(dir: &Path) {
+    write_auth_policy(
+        dir,
+        serde_json::json!({
+            "mode": "open", "allowGuest": true, "allowRegister": true, "emailVerifyRequired": false,
+        }),
+    );
+}
+
 #[tokio::test]
 async fn register_and_guest_apply_username_rules() {
-    let (_tmp, state, app) = identity_server().await;
+    let (tmp, state, app) = identity_server().await;
+    allow_guests(tmp.path());
     assert_eq!(app.clone().oneshot(register_request("ronin")).await.unwrap().status(), StatusCode::OK);
     let before = account_names(&state).await;
 
@@ -1890,7 +1968,8 @@ async fn invite_survives_registration_refused_for_a_taken_handle() {
 
 #[tokio::test]
 async fn new_names_refuse_every_invisible_format_character() {
-    let (_tmp, state, app) = identity_server().await;
+    let (tmp, state, app) = identity_server().await;
+    allow_guests(tmp.path());
     assert_eq!(app.clone().oneshot(register_request("ronin")).await.unwrap().status(), StatusCode::OK);
     let before = account_names(&state).await;
     let refused = [

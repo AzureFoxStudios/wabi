@@ -661,6 +661,35 @@ async fn handle_recover(
     ))
 }
 
+/// Why this server admits no guests right now, or `None` when it does.
+///
+/// Guests are admitted only when the saved join setting says `allowGuest`
+/// true and the mode is neither invite nor closed (owner's answer to
+/// question 1). No saved setting, or one without a true `allowGuest`, refuses
+/// guests. A damaged or unreadable setting is an error, never an admission.
+pub(crate) fn guest_admission_refusal(state: &AppState) -> Result<Option<&'static str>> {
+    if state.desktop_bootstrap_token.is_some() {
+        return Ok(Some(
+            "Guest access is disabled; use an invitation to create an account",
+        ));
+    }
+    if crate::api::server_center::raid_mode_active(&state.config.data_dir)? {
+        return Ok(Some(
+            "Guest joins are temporarily paused while raid mode is active",
+        ));
+    }
+    let auth_policy = load_auth_policy(state)?;
+    let guests_on = auth_policy.get("allowGuest").and_then(Value::as_bool) == Some(true);
+    let invite_or_closed = matches!(
+        auth_policy.get("mode").and_then(Value::as_str),
+        Some("invite" | "closed")
+    );
+    if !guests_on || invite_or_closed {
+        return Ok(Some("Guest access is disabled on this server"));
+    }
+    Ok(None)
+}
+
 /// Guest login (no password required)
 async fn handle_guest(
     State(state): State<Arc<AppState>>,
@@ -691,19 +720,8 @@ async fn handle_guest(
     }
     drop(guest_limiter);
 
-    let auth_policy = load_auth_policy(&state)?;
-    if crate::api::server_center::raid_mode_active(&state.config.data_dir)? {
-        return Err(AppError::Forbidden("Guest joins are temporarily paused while raid mode is active".into()));
-    }
-    if auth_policy.get("allowGuest").and_then(Value::as_bool) == Some(false)
-        || matches!(
-            auth_policy.get("mode").and_then(Value::as_str),
-            Some("invite" | "closed")
-        )
-    {
-        return Err(AppError::Forbidden(
-            "Guest access is disabled on this server".into(),
-        ));
+    if let Some(reason) = guest_admission_refusal(&state)? {
+        return Err(AppError::Forbidden(reason.into()));
     }
     // The generated default is server-made; only a chosen name is checked.
     let username = match req.username.as_deref() {

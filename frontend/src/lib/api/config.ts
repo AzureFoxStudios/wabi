@@ -95,7 +95,7 @@ export async function getPublicAuthPolicy(baseUrl?: string | null): Promise<Auth
 		const mode = data.mode === 'open' || data.mode === 'invite' || data.mode === 'closed' || data.mode === 'verified' ? data.mode : 'closed';
 		return {
 			mode,
-			allowGuest: data.allowGuest !== false && mode === 'open' && data.emailVerifyRequired !== true,
+			allowGuest: data.allowGuest === true && mode === 'open' && data.emailVerifyRequired !== true,
 			allowRegister: data.allowRegister !== false && mode !== 'closed' && mode !== 'verified' && data.emailVerifyRequired !== true,
 			emailVerifyRequired: data.emailVerifyRequired === true
 		};

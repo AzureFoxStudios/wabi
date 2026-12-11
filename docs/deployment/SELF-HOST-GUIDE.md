@@ -70,6 +70,11 @@ key. It is **not yet an automatic first-time invitation path**: a new guest
 cannot open today's LAN invitation from anywhere just because Tailcat is
 installed. Browser-only remote invitations need a reachable HTTPS endpoint.
 
+On the `claude/bold-pasteur-gfch5s` branch (not merged, not released), guest
+accounts (joining without a password) are off until the owner turns them on in
+Settings › Admin › Who can join, and a server that never saved this setting
+stops admitting new guests after the update.
+
 Phone browsers require a secure context for geolocation, camera/microphone and
 service workers; a plain LAN HTTP address does not provide one. Text connectivity
 is not a calling or GPS test. Public access should use HTTPS, with calling/TURN

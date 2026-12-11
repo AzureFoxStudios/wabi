@@ -138,7 +138,8 @@ impl Default for AuthPolicy {
     fn default() -> Self {
         Self {
             mode: "open".into(),
-            allow_guest: true,
+            // Guest access is off until the owner turns it on (question 1).
+            allow_guest: false,
             allow_register: true,
             email_verify_required: false,
         }

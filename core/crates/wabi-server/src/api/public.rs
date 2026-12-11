@@ -283,10 +283,19 @@ async fn get_auth_policy(State(state): State<Arc<AppState>>) -> Result<Json<Valu
         Err(error) => return Err(crate::error::AppError::Internal(format!("Cannot read admission policy: {error}"))),
     }.unwrap_or_else(|| serde_json::json!({
             "mode": "open",
-            "allowGuest": true,
+            "allowGuest": false,
             "allowRegister": true,
             "emailVerifyRequired": false
         }));
+    // Guest access is off unless the saved setting says exactly true
+    // (question 1). Older clients read anything but `false` as on, so a
+    // missing or non-boolean value is reported as `false`.
+    let mut policy = policy;
+    if let Some(object) = policy.as_object_mut() {
+        if !object.get("allowGuest").is_some_and(Value::is_boolean) {
+            object.insert("allowGuest".into(), Value::Bool(false));
+        }
+    }
     Ok(Json(policy))
 }
 
