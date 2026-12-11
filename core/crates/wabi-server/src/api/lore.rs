@@ -661,6 +661,15 @@ async fn link_repo(
             // Linking over this channel's repo replaces it and resets
             // created_by to the caller, the same takeover as re-creating it.
             if let Some(existing) = lore.get_repo(channel_id).await {
+                // Owner's answer 35: this takeover needs lore.admin, as
+                // re-creating or importing over the repo does. Answered
+                // before any clone or write.
+                if !can_lore(&state, auth.user_id, crate::lore_roles::CAP_ADMIN).await {
+                    return Err(AppError::Forbidden(
+                        "Linking over an existing Lore repo requires the lore.admin capability"
+                            .into(),
+                    ));
+                }
                 let created_by = match state.wdb.lore_get_repo(channel_id).await? {
                     Some(record) => record.created_by,
                     None => existing.created_by,

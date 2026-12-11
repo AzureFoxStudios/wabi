@@ -864,6 +864,55 @@ async fn importing_over_an_existing_repo_needs_lore_admin() {
     assert_ne!(status, StatusCode::FORBIDDEN, "the owner may import over the project: {body}");
 }
 
+/// Owner's answer 35: linking a repo name over a channel's existing project
+/// replaces it and makes the caller its creator, the same takeover as
+/// re-creating or importing over it, so it needs lore.admin. The refusal
+/// comes before any clone, and it holds even for the project's own creator.
+#[tokio::test]
+async fn linking_over_an_existing_repo_needs_lore_admin() {
+    let f = fixture().await;
+    let owner = f.state.owner_user_id.read().await.unwrap() as u64;
+    let committer = f.state.wdb.get_user_by_username("committer").await.unwrap().unwrap().user_id;
+    let sidecar = sidecar_lore(&f);
+    sidecar.create_repo(f.repo, committer as i64, "repo").await.unwrap();
+    f.state.set_lore_service(sidecar.clone()).await;
+    // A plain member's project: the binding names the committer too, so the
+    // rank rule (which protects staff creators only) does not refuse.
+    f.state.wdb.lore_create_repo(f.repo, "repo", "sidecar://repo", committer as i64).await.unwrap();
+    assert_eq!(
+        f.state.wdb.lore_get_repo(f.repo).await.unwrap().unwrap().created_by,
+        committer as i64
+    );
+    let _ = std::fs::remove_file(&f.commit_log);
+
+    let uri = format!("/addons/lore/repos/{}/link", f.repo);
+    let link = json!({ "repoName": "repo" });
+    for who in ["almost-admin", "committer"] {
+        let (status, body) = call(&f, who, Method::POST, &uri, Some(link.clone())).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{who} linked over an existing repo: {body}");
+        assert!(refusal_names_lore_admin(&body), "{who}: {body}");
+        assert_eq!(
+            sidecar.get_repo(f.repo).await.expect("repo kept").created_by,
+            committer as i64,
+            "{who} took the project over"
+        );
+        assert_eq!(
+            f.state.wdb.lore_get_repo(f.repo).await.unwrap().expect("binding kept").created_by,
+            committer as i64,
+            "{who} rewrote the binding"
+        );
+        assert!(
+            !std::fs::read_to_string(&f.commit_log).unwrap_or_default().contains("clone"),
+            "{who}: a refused link still cloned"
+        );
+    }
+
+    // Allowed: the owner holds lore.admin and outranks the committer.
+    let (status, body) = call(&f, "owner", Method::POST, &uri, Some(link)).await;
+    assert_eq!(status, StatusCode::OK, "the owner may link over the project: {body}");
+    assert_eq!(sidecar.get_repo(f.repo).await.unwrap().created_by, owner as i64);
+}
+
 async fn time_out(f: &Fixture, channel: &str, username: &str) {
     let uid = f.state.wdb.get_user_by_username(username).await.unwrap().unwrap().user_id;
     let expires = (chrono::Utc::now().timestamp() + 3600) as u64;
