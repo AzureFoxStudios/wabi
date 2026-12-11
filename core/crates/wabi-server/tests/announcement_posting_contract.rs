@@ -1,7 +1,8 @@
 //! Answer 14 (owner, 2026-12-10): only a moderator, an admin or the owner
 //! posts in an Announcement channel; members may read and react, nothing
 //! else. Every message path is checked: REST send, socket send, socket edit,
-//! socket and REST forum threads, and the bot send route.
+//! socket and REST forum threads, REST forum replies and post edits, and
+//! the bot send route. Staff twins cover moderator, admin and owner.
 use axum::{
     body::{to_bytes, Body},
     http::{Method, Request, StatusCode},
@@ -242,42 +243,54 @@ impl Client {
 struct Fixture {
     owner: u64,
     moderator: u64,
+    admin: u64,
     member: u64,
     news: String,
     general: String,
     seeded: String,
+    seeded_thread: String,
 }
 
-/// An owner, a moderator and a member, all in an Announcement channel and a
-/// Text channel, with one message the member wrote in the Announcement
-/// channel before (for example) it was converted.
+/// An owner, an admin, a moderator and a member, all in an Announcement
+/// channel and a Text channel, with one message and one forum thread the
+/// member wrote in the Announcement channel before (for example) it was
+/// converted.
 async fn seed(state: &AppState) -> Fixture {
     let owner = state.wdb.create_user("owner", None, "registered-test-hash").await.unwrap();
     state.wdb.claim_owner(owner).await.unwrap();
     *state.owner_user_id.write().await = Some(owner as i64);
     let moderator = state.wdb.create_user("moderator", None, "registered-test-hash").await.unwrap();
+    let admin = state.wdb.create_user("admin", None, "registered-test-hash").await.unwrap();
     let member = state.wdb.create_user("member", None, "registered-test-hash").await.unwrap();
-    state
-        .wdb
-        .ingest_event(
-            "rbac",
-            "assign_role",
-            &json!({"userId": moderator, "workspaceId": "default-workspace",
-                    "role": "Moderator", "assignedBy": owner}),
-        )
-        .await
-        .unwrap();
+    for (user, role) in [(moderator, "Moderator"), (admin, "Admin")] {
+        state
+            .wdb
+            .ingest_event(
+                "rbac",
+                "assign_role",
+                &json!({"userId": user, "workspaceId": "default-workspace",
+                        "role": role, "assignedBy": owner}),
+            )
+            .await
+            .unwrap();
+    }
     let news = state.wdb.create_channel("news", ChannelKind::Announcement, owner, false).await.unwrap();
     let general = state.wdb.create_channel("general", ChannelKind::Text, owner, false).await.unwrap();
     for channel in [&news, &general] {
-        for user in [owner, moderator, member] {
+        for user in [owner, admin, moderator, member] {
             state.wdb.add_channel_member(channel, user, MemberRole::Member).await.unwrap();
         }
     }
     let seeded = state.wdb.send_message(&news, member, "old member post", false, &[]).await.unwrap();
+    let seeded_thread = state
+        .wdb
+        .create_forum_thread(&news, "old member thread body", member, Some("old member thread"), None, None)
+        .await
+        .unwrap();
+    assert_eq!(state.staff_rank(admin as i64).await, Some(2));
     assert_eq!(state.staff_rank(moderator as i64).await, Some(1));
     assert_eq!(state.staff_rank(member as i64).await, Some(0));
-    Fixture { owner, moderator, member, news, general, seeded }
+    Fixture { owner, moderator, admin, member, news, general, seeded, seeded_thread }
 }
 
 #[tokio::test]
@@ -337,6 +350,32 @@ async fn a_member_cannot_post_edit_or_start_threads_in_an_announcement_channel()
     assert_eq!(status, StatusCode::FORBIDDEN, "a member started a forum thread: {body}");
     assert!(body.to_string().contains(REFUSAL), "{body}");
 
+    // REST forum reply.
+    let (status, body) = request(
+        &app,
+        Method::POST,
+        &format!("/forum/{}/threads/{}/posts", f.news, f.seeded_thread),
+        &format!("Bearer {}", token(&state, f.member)),
+        None,
+        json!({"body": "member reply"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a member replied to a forum thread: {body}");
+    assert!(body.to_string().contains(REFUSAL), "{body}");
+
+    // REST edit of the member's own earlier forum post.
+    let (status, body) = request(
+        &app,
+        Method::PUT,
+        &format!("/forum/{}/threads/{}/posts/{}", f.news, f.seeded_thread, f.seeded_thread),
+        &format!("Bearer {}", token(&state, f.member)),
+        None,
+        json!({"body": "rewritten member thread body"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a member edited a forum post: {body}");
+    assert!(body.to_string().contains(REFUSAL), "{body}");
+
     assert_eq!(
         state.wdb.engine().projection_state().applied_commit_seq(),
         watermark,
@@ -344,10 +383,30 @@ async fn a_member_cannot_post_edit_or_start_threads_in_an_announcement_channel()
     );
 
     // Twins: staff post there, and the member still posts in a Text channel.
-    for staff in [f.moderator, f.owner] {
+    for staff in [f.moderator, f.admin, f.owner] {
         let (status, body) = post_message(&app, &state, staff, &f.news, "staff news").await;
         assert_eq!(status, StatusCode::OK, "{body}");
+        let (status, body) = request(
+            &app,
+            Method::POST,
+            &format!("/forum/{}/threads/{}/posts", f.news, f.seeded_thread),
+            &format!("Bearer {}", token(&state, staff)),
+            None,
+            json!({"body": "staff reply"}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
     }
+    let (status, body) = request(
+        &app,
+        Method::POST,
+        &format!("/forum/{}/threads", f.news),
+        &format!("Bearer {}", token(&state, f.moderator)),
+        None,
+        json!({"title": "moderator thread", "body": "moderator body"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
     let mut moderator = Client::connect(&app, &token(&state, f.moderator)).await;
     moderator.join_channel(&f.news).await;
     moderator

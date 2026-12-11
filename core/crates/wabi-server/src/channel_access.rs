@@ -292,11 +292,36 @@ pub async fn require_participation(state: &AppState, user_id: i64, channel_id: &
 /// Chat-like writes (forum threads and posts) also stop under a channel mute,
 /// as a chat send does. Fails closed when the mute cannot be read.
 /// Announcement channels also stop anyone below moderator (answer 14).
+///
+/// Reads the bot registry in an Announcement channel, so a path that holds a
+/// bot credential uses `require_admitted_chat_participation` instead.
 pub async fn require_chat_participation(state: &AppState, user_id: i64, channel_id: &str) -> Result<Channel> {
+    chat_participation(state, user_id, false, channel_id).await
+}
+
+/// `require_chat_participation` for work admitted with `admit_mutation`.
+/// A caller holding a bot credential holds a bot registry reader; a second
+/// read would wait for ever behind a rotation or disable queued on it. Such a
+/// caller ranks 0 (answer 14) without reading the registry again. An account
+/// credential holds no registry reader, so its rank is read as usual.
+pub(crate) async fn require_admitted_chat_participation(
+    state: &AppState,
+    auth: &AuthUser,
+    channel_id: &str,
+) -> Result<Channel> {
+    chat_participation(state, auth.user_id, auth.is_bot, channel_id).await
+}
+
+async fn chat_participation(
+    state: &AppState,
+    user_id: i64,
+    holds_bot_credential: bool,
+    channel_id: &str,
+) -> Result<Channel> {
     let channel = require_participation(state, user_id, channel_id).await?;
     match state.wdb.is_user_muted(channel_id, user_id as u64).await {
         Ok(false) => {
-            require_announcement_poster(state, user_id, channel.channel_kind).await?;
+            announcement_poster(state, user_id, holds_bot_credential, channel.channel_kind).await?;
             Ok(channel)
         }
         Ok(true) => Err(AppError::Forbidden("You are muted in this channel".into())),
@@ -313,10 +338,26 @@ pub async fn require_chat_participation(state: &AppState, user_id: i64, channel_
 /// Reads the bot registry (through `staff_rank`), so a bot path must call it
 /// before it holds its bot credential.
 pub async fn require_announcement_poster(state: &AppState, user_id: i64, kind: ChannelKind) -> Result<()> {
+    announcement_poster(state, user_id, false, kind).await
+}
+
+async fn announcement_poster(
+    state: &AppState,
+    user_id: i64,
+    holds_bot_credential: bool,
+    kind: ChannelKind,
+) -> Result<()> {
     if kind != ChannelKind::Announcement {
         return Ok(());
     }
-    match state.staff_rank(user_id).await {
+    // A held bot credential proves the caller is a bot: rank 0, and no
+    // second registry read under the held reader.
+    let rank = if holds_bot_credential {
+        Some(0)
+    } else {
+        state.staff_rank(user_id).await
+    };
+    match rank {
         Some(rank) if rank >= 1 => Ok(()),
         Some(_) => Err(AppError::Forbidden(
             "Only moderators and above can post in announcement channels".into(),
