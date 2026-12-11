@@ -768,7 +768,7 @@ Roles are named bundles of capabilities (`lore_roles.json`), assigned through th
 | Capability | Enforced on |
 |---|---|
 | `lore.stage` | file upload and delete, recording upload, minting connect tokens, and promoting to a review branch. **This is not review-only:** an upload commits straight to the mainline when the repo's review setting (`auto_branch_on_upload`) is off, which is the default, and a file delete always commits to the mainline. Routing those through review for members without `lore.commit` is *planned* |
-| `lore.commit` | promoting with a direct commit; with `lore.manage-binding`, the repo create/link/import/snapshot/mirror and branch create routes (either capability is enough) on a channel with no repo and no kept files, and the first half of the branch merge gate |
+| `lore.commit` | promoting with a direct commit; with `lore.manage-binding` (either capability is enough): repo create, link and external mirror registration on a channel with no repo and no kept files; git import into a channel with no repo; snapshot, mirror refresh and branch create on an existing repo; and the first half of the branch merge gate |
 | `lore.manage-binding` | setting and deleting channel bindings (see the line above for the routes it shares with `lore.commit`) |
 | `lore.lock` | lock and unlock |
 | `lore.approve` | review branch approve and reject, and branch merge (together with `lore.commit` or `lore.manage-binding`) |
