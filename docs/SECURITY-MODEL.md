@@ -334,13 +334,15 @@ Gated endpoints (require both `Authorization: Bearer …` and `X-Stepup-Token`):
 
 A staff password reset is recorded before the password changes, in the sidecar
 file `staff-password-resets-v1.json` beside the settings files (actor, target,
-time; the newest 1000 are kept). If the file cannot be read or is damaged, the
+time; no entry is ever dropped, so a staff member cannot push an earlier
+reset or its notice out by resetting other accounts many times). If the file cannot be read or is damaged, the
 reset is refused with 503 and the password stays as it was; the file is not
 overwritten. Only the owner can list the record
 (`GET /api/admin/users/password-resets`). At every password sign-in the member
 whose password staff reset gets `staffPasswordReset: {"at": <ms>}` in the
 login answer until they change their password themselves; then it is null
-again, and the record stays. Older clients ignore the field, and no screen
+again, and the record stays. A reset that the password write refuses after
+the entry is written removes that entry again. Older clients ignore the field, and no screen
 shows it yet. A crash between recording and the password write leaves an entry
 for a reset that did not happen. Whoever runs the machine can read and edit
 this file like any other on the server, so it is a record kept by the server,

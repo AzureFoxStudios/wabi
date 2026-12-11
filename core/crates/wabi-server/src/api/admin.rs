@@ -1112,27 +1112,19 @@ async fn reset_user_password(
     };
     // Recorded before the password changes (question 10): a reset that cannot
     // be recorded does not happen.
-    let record = match super::staff_resets::record(
-        &state.config.data_dir,
-        req.target_user_id,
-        actor_id,
-    )
-    .await
+    match super::staff_resets::reset_recorded(&state, actor, req.target_user_id, proof, password_hash)
+        .await
     {
-        Ok(id) => id,
-        Err(error) => {
-            tracing::error!("Cannot record staff password reset: {error}");
+        Ok(()) => {}
+        Err(super::staff_resets::RecordedResetError::NotRecorded) => {
             return json_error(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "The reset could not be recorded; the password was not changed",
             );
         }
-    };
-    if let Err(error) = state.replace_password(actor, req.target_user_id, proof, password_hash, true).await {
-        if let Err(remove) = super::staff_resets::remove(&state.config.data_dir, &record).await {
-            tracing::error!("Cannot remove the record of a refused staff password reset: {remove}");
+        Err(super::staff_resets::RecordedResetError::Refused(error)) => {
+            return error.into_response();
         }
-        return error.into_response();
     }
     Json(json!({ "success": true })).into_response()
 }
