@@ -8091,5 +8091,384 @@
   "frontend": "3 files under frontend/ changed since d30a030 (src/lib/api/auth.ts, changePasswordKeepsDevice.test.ts, changePasswordPush.test.ts). bun test --isolate src/lib: 3697 pass, 3 skip, 1 fail, 1 error, and the failure is only fileAdapter.test.ts ('Cannot find package xlsx'), the known proxy/xlsx tarball issue. bun run check: 4 errors, all 'Cannot find module xlsx' (fileAdapter.ts lines 1, 38, 92 and fileAdapter.test.ts line 2), 115 warnings, as the skill file predicts; nothing else. node scripts/check-i18n.mjs: all locale files OK, 'All locale files match base keys'. src-tauri: no files changed since d30a030, so no tauri tests were needed or run.",
   "tree_clean": true,
   "notes": "Full run log: <scratch>/after-8c2-tests.log (88 'test result' lines counted: 1559 passed, 12 failed, 12 ignored; all 12 failures are on the sandbox-only list). The extra repeat-run logs are run2.log and run3.log in the same directory. git status --short is empty after all runs. The wabi-server runs used --features addons; wabi_sync_contract is among the targets that ran. The 3 repeat runs covered the whole wabi-server suite, which includes every named integration target, lib and bin; I did not run each named target separately. wabidb and wabi-tui were run in a separate command because they are not in the wabi-server package. wabi-lore/full feature targets were not run."
+ },
+ "wf_5775abc8-1b0/fix8:test-fake-lore-program-survives-fork-race": {
+  "status": "fixed",
+  "what_changed": "I found and fixed the cause instead of adding a retry. The agent's earlier guess was right. While the test process held the newly written fake program open for writing, another test thread could start a child process. That child kept a copy of the write handle until its own exec, and Linux refuses to run a file that anything still holds open for writing.\n\nReproduction: before the fix, 6 of 30 runs of wabi_sync_contract with --test-threads=32 failed with \"Text file busy\" at wabi_sync_contract.rs:252 (logs in <scratch>/stress/before-*.log). The new stress test, using the old write-then-run path, failed in 14, 16 and 17 of 300 runs with 8 threads starting processes alongside it. With those threads switched off, it passed 3 of 3 times. After the fix, the same 30 runs at 32 threads show 0 failures and 30 times \"69 passed\" (after-*.log).\n\nThe fix is a new helper, tests/fixtures/fake_program.rs (install_program). It writes the script under a different name and copies it into place with a `cp` child process, so the test process never holds the program open for writing. The Lore addon's own unit tests (install_fixture_cli) already do the same thing.\n\nEvery wabi-server test that writes a program and runs it now uses the helper:\n- wabi_sync_contract: 1 site\n- lore_capability_enforcement_contract: 4\n- lore_credential_contract: 6\n- lore_dependency_errors_contract: 1\n- lore_promote_membership_contract: 5\n- lore_range_download_contract: 1\n- lore_upload_streaming_contract: 1\n- tailcat_private_access_contract: 1\n- stub_service in the unit tests of src/api/lore.rs, which reaches the helper through a new cfg(all(test, unix, feature = \"wabi-lore\")) module in src/lib.rs, the same way socket_connect is included there.\n\nNo assertion was changed and no production code path was changed. Production never writes a program and then runs it; the only matches were test modules and a directory chmod in src-tauri. I updated the note in .agents/skills/wabi-run-tests/SKILL.md.\n\nResults: all touched integration targets pass (26, 21, 6, 5, 6, 9, 8 and 69 tests). The --lib target ran 653 passed and 4 failed. All 4 failures are on the sandbox-only list: 3 need a real frontend build and 1 needs IPv6. Commit e14a7d5 is pushed to claude/bold-pasteur-gfch5s, and git status is clean.",
+  "files": [
+   "core/crates/wabi-server/tests/fixtures/fake_program.rs",
+   "core/crates/wabi-server/tests/wabi_sync_contract.rs",
+   "core/crates/wabi-server/tests/lore_capability_enforcement_contract.rs",
+   "core/crates/wabi-server/tests/lore_credential_contract.rs",
+   "core/crates/wabi-server/tests/lore_dependency_errors_contract.rs",
+   "core/crates/wabi-server/tests/lore_promote_membership_contract.rs",
+   "core/crates/wabi-server/tests/lore_range_download_contract.rs",
+   "core/crates/wabi-server/tests/lore_upload_streaming_contract.rs",
+   "core/crates/wabi-server/tests/tailcat_private_access_contract.rs",
+   "core/crates/wabi-server/src/api/lore.rs",
+   "core/crates/wabi-server/src/lib.rs",
+   ".agents/skills/wabi-run-tests/SKILL.md"
+  ],
+  "targets_touched": [
+   "wabi_sync_contract",
+   "lore_capability_enforcement_contract",
+   "lore_credential_contract",
+   "lore_dependency_errors_contract",
+   "lore_promote_membership_contract",
+   "lore_range_download_contract",
+   "lore_upload_streaming_contract",
+   "tailcat_private_access_contract",
+   "wabi-server (lib)"
+  ],
+  "commit": "e14a7d5",
+  "test": "wabi_sync_contract::a_fake_program_runs_at_once_while_other_threads_start_processes: 8 threads keep starting `true` while the test installs and immediately runs 300 fake programs, and it asserts that none fail. Also run: 30 stress runs of the whole target at --test-threads=32, before and after the fix.",
+  "failed_before_fix": "With the old std::fs::write + set_permissions path, the test failed: thread 'a_fake_program_runs_at_once_while_other_threads_start_processes' panicked at core/crates/wabi-server/tests/wabi_sync_contract.rs:1535:5: 14 of 300 runs failed: [\"0: Err(Os { code: 26, kind: ExecutableFileBusy, message: \\\"Text file busy\\\" })\", \"9: ...\", ...]. Two more runs gave 16 and 17 of 300; with 0 forking threads it passed 3 of 3. Target stress: 6 of 30 runs failed with \"panicked at core/crates/wabi-server/tests/wabi_sync_contract.rs:252:56: called `Result::unwrap()` on an `Err` value: Text file busy (os error 26)\", in health_probe_answers, first_sync_uploads_a_new_file_once and others.",
+  "left_visible": "This is a test-only change. Users and operators see no difference: no permission check, stored record or production path changed. A \"Text file busy\" error in these targets would now point to a real fault, not this race.",
+  "not_done": "I built a different fix from the task's example. It asked for a bounded retry on 'Text file busy' plus a unit test of that retry with an injected error. I removed the cause instead (no process holds the program open for writing), so there is no retry and no retry unit test; the stress test above guards the fix. No other crate writes a program and runs it except the Lore addon, which already used this approach. I did not run the features-full CI job or the whole workspace test suite."
+ },
+ "wf_5775abc8-1b0/fix8:q42-q43-cli-restore-signing-key": {
+  "status": "partly",
+  "what_changed": "In core/crates/wabi-server/src/instance_archive/mod.rs, restore_bounded now handles the sign-in key as follows:\n- Plain restore of a V1 (stopped) archive: after the passive block and before sync_tree_directories, it calls the new `pub(crate) fn replace_signing_key`. That writes a random 32-byte key, hex-encoded to 64 characters, with mode 0600, then fsyncs the file and the data directory. The tool prints a line saying everyone is signed out and listing what the backup does not contain. When WABI_JWT_KEY or JWT_SECRET is non-empty in the restoring process, it first prints a separate WARNING naming that variable, built by a pure `env_key_warning(Option<&OsStr>, Option<&OsStr>)`.\n- `--passive-replica` restore of a V1 archive: data/jwt_secret is removed after ensure_persisted_keys, so an archive missing the key is still refused. The passive output says to copy the key by hand.\n- activate_passive: after ensure_stopped, it refuses with \"passive copies never receive the sign-in key: copy data/jwt_secret from the stopped old Authority to <path> (private, mode 0600), then run activate-passive again\". passive_move_claims still compares the whole tree, so the hand-copied key must equal the old one.\n- Unchanged: controlled moves, V2 live checkpoints, export, fence-stopped and seal-passive-move.\n\nScripts:\n- stopped-tree-audit.py: new opt-in `--rotated-signing-key` flag. With it, only data/jwt_secret may differ; the right side must be 64 hex characters and differ from the left, or the audit refuses with INVALID_ROTATED_KEY or SIGNING_KEY_NOT_ROTATED. Without the flag, a differing key still fails.\n- authority-backup-restore-smoke.mjs, encrypted branch: compares everything except jwt_secret and asserts the new key's hash differs, is 64 hex and is mode 0600. The old token gets 401; the script signs in again and verifies with the new token. The cp branch is unchanged.\n- stopped-core-rehearsal.mjs: passes the flag to the audit. The old owner and `denied` tokens get 401; it signs in again. revokedSessionStillDenied is now backed by a fresh `denied` sign-in, logout, restart, then 401.\n- three-site-real-authority-smoke.mjs: copies the old site's key into the passive data folder (0600) before activate-passive. The reseed comparison asserts the new Authority has a key and the passive copy has none, then compares the rest.\n\nDocs: BACKUP_AND_RECOVERY.md covers the plain restore (.env WABI_JWT_KEY, openssl rand -base64 48, helpers), the passive rejoin, a new hand-copy step 4 in the passive move (later steps renumbered), and the smoke description. EXPERIMENTAL_DB_REPLICA.md has the baseline sentence.\n\nCommit e9c6e71, pushed to claude/bold-pasteur-gfch5s.",
+  "files": [
+   "core/crates/wabi-server/src/instance_archive/mod.rs",
+   "scripts/geographic-acceptance/stopped-tree-audit.py",
+   "scripts/geographic-acceptance/stopped-tree-audit.test.py",
+   "scripts/geographic-acceptance/stopped-core-rehearsal.mjs",
+   "scripts/authority-backup-restore-smoke.mjs",
+   "scripts/three-site-real-authority-smoke.mjs",
+   "docs/deployment/BACKUP_AND_RECOVERY.md",
+   "docs/deployment/EXPERIMENTAL_DB_REPLICA.md"
+  ],
+  "targets_touched": [
+   "wabi-server --lib (instance_archive::tests)",
+   "first_boot_onboarding",
+   "db_replica_process_contract",
+   "instance_inbox_contract",
+   "live_checkpoint_archive_contract"
+  ],
+  "test": "New unit tests in instance_archive::tests: plain_restore_writes_a_new_signing_key, controlled_move_restore_keeps_the_archive_signing_key, passive_replica_restore_holds_no_signing_key, env_key_warning_names_the_variable_that_is_set. passive_move_requires_matching_whole_tree_and_old_writer_fence and passive_move_rejects_tampered_receipt_and_projection now hand-copy the key right after the restore; every assertion is unchanged. New Python test test_rotated_signing_key_is_opt_in_and_checked.\n\nResults:\n- instance_archive: 53 passed.\n- Full --lib: 657 passed; the 4 failures are on the skill's known sandbox-only list (3 need the real frontend build, 1 needs IPv6).\n- first_boot_onboarding 34/34, db_replica_process_contract 6/6, instance_inbox_contract 1/1, live_checkpoint_archive_contract 4/4.\n- stopped-tree-audit.test.py: 15 OK. Before the audit change, the new case failed with \"TypeError: compare() got an unexpected keyword argument 'rotated_signing_key'\".\n- authority-backup-restore-smoke.mjs with --snapshot-binary: PASS. It failed on the deepEqual before the edit.\n- stopped-core-rehearsal.mjs: PASS, with signingKeyRotated true and oldSignInsRefusedAfterRestore true.\n- Checked by hand with the CLI: a plain restore prints the WARNING when WABI_JWT_KEY is set and the file is 64 hex with mode 600. A passive copy with no key is refused by the server as \"writer-fenced\".",
+  "failed_before_fix": "plain_restore_writes_a_new_signing_key: \"assertion `left != right` failed\" (the restored jwt_secret was still b\"fixture-jwt-secret\"). passive_replica_restore_holds_no_signing_key: \"assertion failed: fs::symlink_metadata(target.join(\\\"data/jwt_secret\\\")).is_err()\".",
+  "left_visible": "- A plain V1 restore signs everyone out only when the server reads its key from data/jwt_secret. If WABI_JWT_KEY or JWT_SECRET is set in the server's own environment (for example .env), old sign-ins stay valid until the operator changes that value. The tool warns only when the variable is visible to the restore process itself.\n- Helper machines configured with the old key need the new one.\n- A restore made by copying files with cp keeps the old key (that is q42-rotate-signing-key-command).\n- Controlled-move and V2 live-checkpoint restores keep the archive's key.\n- The experimental sidecar lane still pushes jwt_secret to a passive receiver until q43-sidecar-lane-never-carries-signing-key is built. Until then, a caught-up receiver can hold the key again even though the restore removed it.\n- Whoever runs either machine can read data/jwt_secret.",
+  "not_done": "1) The adjudication record's choices subsection says \"42: restoring a live checkpoint also signs everyone out\", but the task leaves V2 live checkpoints unchanged. I did not change them. A V2 restore is always inactive: it carries live-checkpoint-v1 and the writer fence, the WabiDB engine refuses to open with that marker, and refuse_live_activation blocks the stopped-move commands. So no command turns a live restore into a running server with the old key. Both seal_inactive_restore and verify_inactive_live (recovery peer jobs) check the restored key against the checkpoint's metadata, so rotating it at restore would break those checks. The sign-out belongs in whatever future promotion protocol activates a live checkpoint; the orchestrator should record or plan that.\n2) The planned :1088-1092 change in three-site-real-authority-smoke.mjs (jwt_secret absent in the live passive copy) was left alone. Today the sidecar lane still copies jwt_secret, so that assertion would be false until q43-sidecar-lane-never-carries-signing-key lands. That task should flip it. The existing equality check stays.\n3) three-site-real-authority-smoke.mjs could not be run here. It needs a real frontend build, which failed because cdn.sheetjs.com (the xlsx tarball) is blocked by the sandbox proxy. Only `node --check` was run on it.",
+  "commit": "e9c6e71"
+ },
+ "wf_5775abc8-1b0/fix8:q43-sidecar-lane-never-carries-signing-key": {
+  "status": "fixed",
+  "what_changed": "Took \"jwt_secret\" out of instance_sidecars::NAMES, so the Authority never sends it over the experimental sidecar lane. The standby's PUT /api/v1/sync/sidecars/jwt_secret now answers 400, and the standby's file list never names it. Its delete refusal at wabi-db-replica-dev.rs:457 is unchanged. In replication_transport.rs the jwt_secret check in the delete branch could no longer do anything, so I removed it and left a comment saying the key is not a sidecar. EXPERIMENTAL_DB_REPLICA.md now says: the key is never sent, the receiver refuses it with 400, and the operator sets the key by hand on a switch-over. It also says a copy made before this change still holds data/jwt_secret, which must be deleted by hand, and the Authority key may need rotating. Finally, it says to upgrade both sides together. I dropped \"except jwt_secret is never deleted\" and changed \"keys, recovery data\" to \"recovery data\". Results: the db_replica_process_contract target passes 6/6. The --lib run had 658 passed and 4 failed, and all 4 are on the sandbox-only list in the wabi-run-tests skill. cargo fmt is not installed in this sandbox, so formatting was not checked.",
+  "files": [
+   "core/crates/wabi-server/src/instance_sidecars.rs",
+   "core/crates/wabi-server/src/replication_transport.rs",
+   "core/crates/wabi-server/tests/db_replica_process_contract.rs",
+   "docs/deployment/EXPERIMENTAL_DB_REPLICA.md"
+  ],
+  "targets_touched": [
+   "wabi-server --lib",
+   "db_replica_process_contract"
+  ],
+  "commit": "2caa109",
+  "test": "instance_sidecars::tests::signing_key_is_never_a_sidecar is new. It checks that jwt_secret is not allowed and not in NAMES, and that revocations.json and conversation_notes.json still are. db_replica_process_contract::stopped_encrypted_baseline_then_verified_upload_catch_up gained four checks. (1) A PUT of jwt_secret with the right token and a matching digest gets 400, and no data/jwt_secret appears on the standby. (2) A PUT of conversation_notes.json with \"baseline notes\" still succeeds. (3) After the symlink cleanup, the GET inventory lists conversation_notes.json but not jwt_secret. (4) After the \"later notes\" sync, the source still has jwt_secret and the standby has none.",
+  "failed_before_fix": "Unit: \"panicked at core/crates/wabi-server/src/instance_sidecars.rs:81:9: assertion failed: !allowed(\\\"jwt_secret\\\")\". Process contract: \"panicked at core/crates/wabi-server/tests/db_replica_process_contract.rs:483:5: assertion `left == right` failed  left: 204  right: 400\". The receiver accepted the forged signing key.",
+  "left_visible": "The standby still receives the other private sidecars: recovery-code digests, bot key hashes, push endpoints, notes and policy files. Anyone who runs either machine can read them. A standby made before this change still holds a copy of the key until someone deletes it by hand. A new sender meeting an old receiver whose inventory still lists jwt_secret stops copying sidecars until both are upgraded. The passive snapshot restore was handled earlier in e9c6e71.",
+  "not_done": "The full wabi-server suite was not run, only the two touched targets. Formatting was not checked because cargo fmt is not installed in this sandbox."
+ },
+ "wf_5775abc8-1b0/fix8:q42-rotate-signing-key-command": {
+  "status": "fixed",
+  "commit": "45a96cd",
+  "what_changed": "New CLI subcommand `wabi-instance-snapshot rotate-signing-key --data-dir <dir>` (Command::RotateSigningKey and its arm in run_cli). A new helper, rotate_signing_key(data), runs these steps in order: canonical_directory; ensure_stopped (takes the wabidb/.lock advisory lock, and refuses a live writer or a legacy root .lock); ensure_persisted_keys (jwt_secret, wabidb/root_key and storage-manifest.json must exist); refuses if wabidb/writer-fenced-v1 exists; stopped.verify(); replace_signing_key (the existing helper from e9c6e71: 64 hex characters, mode 0600); verify again. The command then prints the env_key_warning line when WABI_JWT_KEY or JWT_SECRET is set, followed by the owner's message: \"A new sign-in key was written to <path>; every sign-in made before is invalid. Bans, password and role changes, revoked bot keys, revoked invites and used recovery codes are as they were in the copy; repeat them.\" In BACKUP_AND_RECOVERY.md, 'Restore onto a clean Authority' gets a new step 7 for the rotate command, including the WABI_JWT_KEY/JWT_SECRET caveat; the old steps 7-10 become 8-11. The cp example now runs the command before starting the server, and the CI sentence names the new step and the 401 check. install_from_nothing_contract runs the real binary on the restored copy, checks that the owner's access token from before the copy gets 401 on /api/user/me, and keeps all of its existing assertions.",
+  "files": [
+   "core/crates/wabi-server/src/instance_archive/mod.rs",
+   "core/crates/wabi-server/tests/install_from_nothing_contract.rs",
+   "docs/deployment/BACKUP_AND_RECOVERY.md"
+  ],
+  "targets_touched": [
+   "wabi-server (lib)",
+   "wabi-instance-snapshot (bin unit tests)",
+   "install_from_nothing_contract"
+  ],
+  "test": "New unit tests in instance_archive::tests: rotate_signing_key_replaces_only_the_key, rotate_signing_key_refuses_a_live_writer, rotate_signing_key_refuses_a_fenced_tree, and rotate_signing_key_refuses_a_tree_without_its_keys. The contract test install_from_nothing_contract::a_blank_machine_reaches_two_people_talking_and_a_restored_backup now runs rotate-signing-key and checks for the 401. After the change: lib 662 passed, 4 failed, and all 4 are on the skill's list of sandbox-only failures (anchor embedded assets, app_router immutable paths, rate_limit cold boot, IPv6 listener). wabi-instance-snapshot bin: 57 passed. install_from_nothing_contract: 1 passed. Separate check: with only the test's rotate call removed (production code untouched) and then restored, the old token got 200 where 401 was expected, so the 401 assertion depends on the new step.",
+  "failed_before_fix": "Unit tests: \"error[E0425]: cannot find function `rotate_signing_key` in module `super`\". Contract test: \"panicked at tests/install_from_nothing_contract.rs:382:5: rotate-signing-key /tmp/.tmpTpTyde/restored/data/wabi-server:  error: unrecognized subcommand 'rotate-signing-key'\".",
+  "left_visible": "The tool cannot see a plain cp. An operator who skips the documented step keeps every old sign-in valid, including bans, password and role changes, and revocations that were undone by restoring the older copy. If WABI_JWT_KEY or JWT_SECRET is set in the server's environment, the server keeps using that key and old sign-ins stay valid until the operator changes it. The command only warns about this, and only when the variable is visible in the environment of the shell that runs it. Anyone who can read the data directory can still read the new data/jwt_secret, as before. A fenced tree is refused on purpose, so it keeps its key.",
+  "not_done": "docs/testing/INSTALL_FROM_NOTHING.md:114 still says \"ten prose steps\" for 'Restore onto a clean Authority'; there are now eleven. That file was not among the task's named files, so I left it. cargo fmt could not be run because rustfmt is not installed for the pinned 1.93 toolchain. Nobody has run the command on a real deployment."
+ },
+ "wf_5775abc8-1b0/fix8:q42-desktop-restore-writes-new-signing-key": {
+  "status": "fixed",
+  "what_changed": "A desktop snapshot restore now gives the restored community a new sign-in key (owner's answer 42), so every sign-in made before the restore stops working. The change is in src-tauri/src/hosting/archive.rs: `install_restore` calls a new private `replace_signing_key(staging)` right after `restore_copy` and before the staged tree is locked and published. The new key is 32 random bytes from `getrandom::fill`, written as 64 lowercase hex characters; the old file is removed first, then the existing `write_private` writes the new one (create_new, mode 0600, fsync), and on unix the folder is fsynced too. If writing the key fails, the staging folder is removed and the restore returns \"Could not write a new sign-in key for the restored community; nothing was replaced\", with live data untouched.\n\n`restore_copy`, `snapshot`, `validate`, `verified_manifest` and `rollback_restore` are unchanged. The snapshot and the `before-restore-…` copy keep their own keys, and `wabidb/root_key` stays, so the community identity and the `server_id` check still hold. The only desktop restore is the Tauri command `host_restore`, which goes through `install_restore`, so it is covered.\n\nThe two restore texts in en.json, es.json and th.json (`confirm_restore`, `msg_snapshot_restored`) now use the owner's wording, with the Spanish and Thai sentences translated by me. They say that everyone, the owner included, is signed out, and list what comes back as it was in the snapshot. The restore sections of SELF-HOST-GUIDE.md and DESKTOP_HOSTING.md say the same, and SELF-HOST-GUIDE.md now explains how to restore from a copied hosting folder.\n\nThe real-Authority test in scripts/host-safety/authority.rs now expects 401 for the access and refresh tokens issued before the restore, and 200 for a fresh password login and `/api/user/me` with the new token. Its `jwt_secret` check changes from `assert_eq!` to `assert_ne!` to follow the decision; the `root_key` and `validate_identity` checks stay. Without the fix, this test gets 200 back for the old access token.\n\nscripts/desktop-host-native-smoke.mjs now signs the owner in again through the hosting page's sign-in form after the restore, because the token stored in the window was signed with the old key. No assertion was removed.",
+  "files": [
+   "src-tauri/src/hosting/archive.rs",
+   "scripts/host-safety/authority.rs",
+   "scripts/desktop-host-native-smoke.mjs",
+   "frontend/src/lib/i18n/locales/en.json",
+   "frontend/src/lib/i18n/locales/es.json",
+   "frontend/src/lib/i18n/locales/th.json",
+   "docs/deployment/SELF-HOST-GUIDE.md",
+   "docs/deployment/DESKTOP_HOSTING.md"
+  ],
+  "targets_touched": [
+   "wabi-desktop --lib hosting:: (src-tauri)",
+   "wabi-host-safety-tests (scripts/host-safety, incl. --ignored real Authority test)",
+   "frontend"
+  ],
+  "test": "New test `hosting::archive::tests::install_restore_writes_a_new_signing_key_and_keeps_the_snapshot`, plus the updated `authority::real_authority_owner_restart_profile_lock_snapshot_and_restore`.\n\nResults:\n- `cargo test --manifest-path scripts/host-safety/Cargo.toml`: 40 passed.\n- The same with `--ignored` and `WABI_HOST_TEST_BINARY` set to the debug wabi-server already in target/: 1 passed.\n- `cargo test --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol --lib hosting::`: 37 passed. It only builds with the two bundled helper programs present, so I put temporary empty stand-ins in src-tauri/binaries (a git-ignored folder) and deleted them afterwards.\n- `node scripts/check-i18n.mjs`: all locale files match.\n- `bun test --isolate src/lib` (1 fail, 1 error) and `bun run check` (4 errors) both fail only because the `xlsx` package is missing for `src/lib/workspaces/sheets/fileAdapter`, a file this change does not touch.\n- rustfmt (stable toolchain; 1.93 has none installed here) reports no differences.\n\nThe native desktop smoke (scripts/desktop-host-native-smoke.mjs) needs WebKitWebDriver and a built desktop app, so it was not run. I only checked its syntax with `node --check`. Nobody has seen the new restore text or the sign-in after a restore in the real desktop app.",
+  "failed_before_fix": "The new unit test, at archive.rs:828:\n\"assertion `left != right` failed\n  left: [106, 119, 116, 45, 105, 100, 101, 110, 116, 105, 116, 121]\n right: [106, 119, 116, 45, 105, 100, 101, 110, 116, 105, 116, 121]\"\nBoth sides are the bytes of \"jwt-identity\": the restored key was the snapshot's.\n\nThe real-Authority test with the key replacement switched off for a moment (put back from a saved copy, never committed), at authority.rs:272:\n\"assertion `left == right` failed\n  left: 200\n right: 401\"\nThe old access token still worked on `/api/user/me` after the restore.",
+  "commit": "9a5e52f",
+  "left_visible": "After a desktop restore, nobody can use a sign-in from before the restore. Everyone, the owner included, must sign in again with the password they had when the snapshot was taken; a member who has forgotten it needs a recovery code or a staff reset.\n\nThese come back as they were in the snapshot, and the restore text and docs tell the owner to repeat them:\n- bans;\n- role and password changes;\n- bot keys revoked since the snapshot, which work again because they are not signed with this key;\n- invites revoked since;\n- recovery codes used since.\n\nLAN helper route tokens and Lore signed links issued before the restore stop working. They use the same key and are short-lived.\n\nAn owner who copies the data folder back with a file manager bypasses `host_restore`, so every old sign-in stays valid. The docs now say so and point to Restore in hosting settings instead.\n\nThe snapshot folders and the `before-restore-…` copy still hold the old key. Anyone who can read the hosting folder can read them, as before.",
+  "not_done": "The native desktop smoke and the owner's hands-on check in a real desktop app were not run here."
+ },
+ "wf_5775abc8-1b0/fix8:q44-operator-door-on-its-own-loopback-port": {
+  "status": "fixed",
+  "what_changed": "When WABI_OPERATOR_SECRET is set, the Authority now opens a second listener bound only to 127.0.0.1 (WABI_OPERATOR_PORT, default 3091). It serves /api/operator (status, reset-owner, revoke-all) under the instance-operations middleware, plus the checkpoint routes outside that middleware, and nothing else: no SPA, CORS, Socket.IO or uploads, and any other path gets 404. operator_auth is unchanged and also applies on this door. The task text said a defaulted door that cannot open should only log the problem. I followed the record's choice and the orchestrator_note instead: whenever a secret is set and the door cannot open, the server refuses to start and names the port and WABI_OPERATOR_PORT. That covers a taken port, the default 3091 being the main port, a malformed port, and a port equal to the main port. To do this I moved the door's bind earlier than the task's \":834\" spot, to right after the main listener is reserved and before storage opens, so a refusal never touches the data. Without a secret there is no door, and the log says \"Operator break-glass is off: set WABI_OPERATOR_SECRET to serve it on 127.0.0.1 only\". The door shuts down with the main listener's graceful shutdown, and startup waits for it before returning. AppState has a new runtime-only field, operator_port (a OnceLock<u16>). It is not a ServerConfig field and nothing persists it. The service gateway registry is now refused with 503 for a loopback entry (127.0.0.1, [::1] or [::ffff:127.0.0.1]) on the operator port. I did not edit api/state.rs: it is a dead stub with no importers and no field that needs this. I reused the cut-off attempt's patch and test file after checking them, and changed only where the door is bound.",
+  "files": [
+   "core/crates/wabi-server/src/startup.rs",
+   "core/crates/wabi-server/src/app_router.rs",
+   "core/crates/wabi-server/src/state.rs",
+   "core/crates/wabi-server/src/api/service_access.rs",
+   "core/crates/wabi-server/tests/operator_door_contract.rs",
+   "core/crates/wabi-server/tests/service_access_contract.rs"
+  ],
+  "targets_touched": [
+   "operator_door_contract",
+   "service_access_contract",
+   "lib"
+  ],
+  "test": "New file tests/operator_door_contract.rs, five tests:\n- operator_door_serves_break_glass_and_checkpoints (in-process router): 200 with the secret; 403 when forwarded, without the secret or with a wrong one; a forwarded reset-owner gets 403 and the owner is unchanged; /api/channels, /api/setup/status, /, /readyz and /socket.io/ get 404.\n- explicit_operator_port_that_cannot_open_refuses_to_start (real binary).\n- malformed_operator_port_refuses_to_start (real binary).\n- defaulted_operator_port_that_cannot_open_refuses_to_start (real binary; holds 3091).\n- operator_door_opens_on_its_own_loopback_port (real binary): the door answers, refuses without the secret, gives 404 on a community path, and closes on SIGINT with a clean exit.\n\nAlso added:\n- Unit test startup::operator_door_tests::operator_door_plan_follows_answer_44.\n- service_access_contract::registry_refuses_the_operator_port.\n\nResults after the change:\n- operator_door_contract 5/5 and service_access_contract 10/10, each run 3 times.\n- lib: 663 passed, 4 failed. All 4 are on the sandbox-only list (anchor embedded assets, embedded immutable paths, cold-boot rate limit, IPv6 listener).\n- checkpoint_operator_contract, authz_default_deny_contract, install_from_nothing_contract and staff_peer_classification_contract pass.",
+  "failed_before_fix": "service_access_contract::registry_refuses_the_operator_port, with only the state field added: \"assertion `left == right` failed: 127.0.0.1:39091 is the operator door: {\"services\":[{\"id\":\"printer\",...}]} left: 200 right: 503\".\noperator_door_contract before build_operator_router existed: \"error[E0432]: unresolved import `wabi_server::app_router::build_operator_router`\".\nWith the router added but startup unchanged, the three refuse-to-start tests panicked with \"wabi-server kept running although its operator door could not open\", and operator_door_opens_on_its_own_loopback_port panicked at line 289 (the request to the door failed).\nThe unit test of operator_door_plan was added together with that new pure function, so it was never seen failing on its own.",
+  "left_visible": "The operator and checkpoint routes are still also served on the main public listener. Removing them there is the separate task q44-main-listener-refuses-operator-routes, so the old weakness (a same-machine proxy that adds no forwarding header makes internet callers look like the console) is still there until that task ships.\n\nAnyone with a shell on the machine can reach 127.0.0.1:<operator port>, and operator_auth still requires the secret there.\n\nThe new default port can stop a server from starting. A deployment that already sets WABI_OPERATOR_SECRET but has no free 127.0.0.1:3091 (or runs its main port on 3091) will now refuse to start until it sets WABI_OPERATOR_PORT. The same goes for two instances on one machine that both have secrets and no port.\n\nscripts/geographic-acceptance/inactive-live-rehearsal.mjs sets a secret, so it will now also bind 3091 by default. I did not change it.\n\nDocs were not updated, because they were not in the task's file list.\n\ngit status is not empty, but only because of files I did not touch: round8-build-order.json and the adjudication plan are modified, and ninth-reply-plans.json is new. Another session appears to be editing them, so I left them alone.",
+  "not_done": "No doc or operator-runbook update for WABI_OPERATOR_PORT; that was outside the task's file list. The main listener still serves /api/operator; that is the separate task. The task said a defaulted door that cannot open should only log and keep running; that was replaced by refusing to start, following the record and the orchestrator_note.",
+  "commit": "9d88280"
+ },
+ "wf_5775abc8-1b0/fix8:q44-operator-tests-use-the-door-router": {
+  "status": "fixed",
+  "what_changed": "Every listed test now sends its /api/operator requests through build_operator_router. That covers checkpoint_operator_contract (:138, :171, :221, :301, :749, :852), recovery_publication_operator_contract (:68, :155, :266, :286, :299, :348), recovery_peer_operator_contract (:140), the checkpoint_jobs unit test (:1204), genuine_restart_tests (:377, :434) and genuine_crash_tests (:319, :414). No status, assertion or fixture data changed.\n\nOne place needed more than a router swap. The genuine-restart child at :434 checks the restart worker that build_app_router attaches. With only the operator router it panicked at genuine_restart_tests.rs:347 (\"isolated genuine restart child failed\"), because no worker had been attached. It now builds the main router first, as startup does, and drops it, then sends its requests to the operator router.\n\ninactive-live-rehearsal.mjs picks a second free port (never the main one), passes it as WABI_OPERATOR_PORT, and sends both operator:true checkpoint requests to that port.\n\ntests/fixtures/recovery_publication_operator.rs needed no change: it only uses the router each test passes in. authz_default_deny_contract.rs was left as it is, as the task says.",
+  "files": [
+   "core/crates/wabi-server/tests/checkpoint_operator_contract.rs",
+   "core/crates/wabi-server/tests/recovery_peer_operator_contract.rs",
+   "core/crates/wabi-server/tests/recovery_publication_operator_contract.rs",
+   "core/crates/wabi-server/src/checkpoint_jobs.rs",
+   "core/crates/wabi-server/src/recovery_publication_jobs/genuine_restart_tests.rs",
+   "core/crates/wabi-server/src/recovery_publication_jobs/genuine_crash_tests.rs",
+   "scripts/geographic-acceptance/inactive-live-rehearsal.mjs"
+  ],
+  "targets_touched": [
+   "lib",
+   "checkpoint_operator_contract",
+   "recovery_publication_operator_contract",
+   "recovery_peer_operator_contract"
+  ],
+  "test": "No new test; the task is preparation only. All three touched integration targets plus the lib and bin targets were run, with the task's cargo command plus --no-fail-fast. lib: 663 passed, 4 failed. checkpoint_operator_contract: 9 passed, 1 ignored. recovery_publication_operator_contract: 1 passed. recovery_peer_operator_contract: 3 passed, 1 failed. All 5 failures are on the sandbox-only list (anchor, embedded_immutable, ipv6, rate_limit cold_boot, and the non-root allocated_cleanup test). The rehearsal script was only checked with `node --check`, not run.",
+  "commit": "228707a",
+  "failed_before_fix": "No new test, so there is no before-change failure. The only failure during the work was my own first swap at genuine_restart_tests.rs :434, which panicked at genuine_restart_tests.rs:347 with \"isolated genuine restart child failed\": no restart worker was attached without the main router. Building the main router first fixed it.",
+  "left_visible": "The main listener still serves /api/operator until the separate task q44-main-listener-refuses-operator-routes lands. These tests would keep passing after that change, because they no longer go through the main router. The genuine-restart child still builds the main router, but sends it no requests.",
+  "not_done": "The inactive-live rehearsal was not run end to end against a real server binary in this sandbox; it was only syntax-checked. The sandbox-only test list was not re-checked against the full suite."
+ },
+ "wf_5775abc8-1b0/fix8:q44-main-listener-refuses-operator-routes": {
+  "status": "fixed",
+  "what_changed": "The main listener (build_app_router) now refuses every /api/operator path before any route runs, whatever the peer, headers or secret. A new private middleware, refuse_operator_paths, sits directly after .merge(checkpoint_jobs::routes()) and before the ip_deny layer. It answers 403 with Cache-Control: no-store, private and {\"error\":\"Operator commands are served only on the local operator port (WABI_OPERATOR_PORT, default 3091)\"} for \"/api/operator\" and anything under \"/api/operator/\". Other paths go through unchanged; for example /api/operators is not refused. operator::routes stays in create_api_router, operator_auth is unchanged, and build_operator_router still serves these routes on the loopback-only door.\n\nThe docs named in the task now describe the door as built: SECURITY-MODEL §7, the table rows, the recovery runbook, the env table (adds WABI_OPERATOR_PORT) and the file map; NETWORKING.md:67; FRESH_INSTALL.md:97 (keeps the X-Forwarded-For advice, now for rate limiting and address bans); OPERATOR_CHECKPOINT_CONTROL.md (config block, :59-62, source-context); CHECKPOINT_PEER_CANDIDATES.md:51; and the wabi-deploy skill reference. They include the before/after commands from facts_for_owner.\n\nThe task text says a defaulted door that cannot open is logged and the community keeps running. The decision record says otherwise (choices section, 44): the server refuses to start and names the port. The door task (9d88280) built it that way, so the docs say \"refuses to start\", following the record.\n\nTest changes:\n- main_router_refuses_operator_paths_even_for_a_console_caller sends exactly the requests the task lists: loopback ConnectInfo, the right secret, no forwarding header. It adds three things: reset-owner aimed at a real second user (so a wrongful success would show as an owner change), /api/operator/checkpoints without the trailing slash, and three unrouted paths under the prefix.\n- Its twin goes through build_operator_router: status, checkpoints/ and peer-verifications return 200. reset-owner uses the real user rather than the spec's 424242, because a user that does not exist makes reset-owner fail with 500. Then revoke-all returns 200 and the token gets 401.\n- I moved the existing door test's start-up code into a shared start_with_door helper; that test's assertions are unchanged.",
+  "files": [
+   "core/crates/wabi-server/src/app_router.rs",
+   "core/crates/wabi-server/tests/operator_door_contract.rs",
+   "docs/SECURITY-MODEL.md",
+   "docs/NETWORKING.md",
+   "docs/deployment/FRESH_INSTALL.md",
+   "docs/deployment/OPERATOR_CHECKPOINT_CONTROL.md",
+   "docs/deployment/CHECKPOINT_PEER_CANDIDATES.md",
+   ".agents/skills/wabi-deploy/references/user-record-postcard-compat-and-owner-recovery.md"
+  ],
+  "targets_touched": [
+   "operator_door_contract"
+  ],
+  "test": "core/crates/wabi-server/tests/operator_door_contract.rs: main_router_refuses_operator_paths_even_for_a_console_caller and operator_port_serves_and_main_port_refuses (real binary with --port 0 --print-bound-address, WABI_OPERATOR_SECRET and WABI_OPERATOR_PORT; status with the secret returns 200 on the door, and 403 with the new text and Cache-Control on the main port). All 7 tests in the target pass. In the full `cargo test --locked -p wabi-server --features addons --no-fail-fast` run, only the 12 known sandbox-only tests failed.",
+  "failed_before_fix": "panicked at tests/operator_door_contract.rs:208:9: assertion `left == right` failed: GET /api/operator/status on the main listener: {\"enabled\":true,\"loopback_only\":true,\"owner_user_id\":3}  left: 200 right: 403 ; and operator_port_serves_and_main_port_refuses panicked at :407:5: left: 200 right: 403 (the main port of the real binary served status with the secret).",
+  "left_visible": "Break-glass (status, reset-owner, revoke-all) and the checkpoint routes still work, but only on 127.0.0.1:WABI_OPERATOR_PORT (default 3091). That port opens only when WABI_OPERATOR_SECRET is set, and callers must be on the same machine (inside the container with Docker), with no forwarding header and with the secret. Anyone who can run programs on the server machine and read its environment can still use them. On the main port, anyone, including an anonymous internet client, can still learn that /api/operator exists and which port the door uses, because the 403 message names WABI_OPERATOR_PORT and the default 3091. Operator scripts that still call the main port now get 403 and must switch to the operator port (owner_hands).",
+  "not_done": "Nobody has run the owner_hands steps on a real server (restart, check the log line, run status on 3091, confirm 403 through the public address). The 12 known sandbox-only failures were not re-run elsewhere. No UI change was involved.",
+  "commit": "88d8118"
+ },
+ "wf_5775abc8-1b0/repair8:test-fake-lore-program-survives-fork-race": {
+  "status": "fixed",
+  "what_changed": "The reported problem holds. At lore_capability_enforcement_contract.rs:1171, a_promote_in_flight_when_the_author_is_banned_posts_no_announcement still rewrote the executable lore-fixture with std::fs::write and ran it straight away. That site now calls fake_program::install_program(&dir.join(\"lore-fixture\"), format!(...)). The script text and every assertion are unchanged. I checked every shebang site in the crate's tests and this was the only one missed. The race only shows now and then, so I added a test that always catches it: no_test_writes_a_program_with_fs_write in wabi_sync_contract.rs. It reads every tests/*.rs file in wabi-server and fails if any fs::write( call writes a \"#!/\" script. The run-tests SKILL.md paragraph now names this test, so its sentence \"A 'Text file busy' seen again is real\" is backed by a check. No production code changed. Commit 0656c4e is pushed to claude/bold-pasteur-gfch5s and git status is clean.",
+  "files": [
+   "core/crates/wabi-server/tests/lore_capability_enforcement_contract.rs",
+   "core/crates/wabi-server/tests/wabi_sync_contract.rs",
+   ".agents/skills/wabi-run-tests/SKILL.md"
+  ],
+  "targets_touched": [
+   "wabi_sync_contract",
+   "lore_capability_enforcement_contract"
+  ],
+  "test": "wabi_sync_contract::no_test_writes_a_program_with_fs_write. After the fix, both touched targets pass in full: wabi_sync_contract 70 passed, lore_capability_enforcement_contract 26 passed.",
+  "failed_before_fix": "thread 'no_test_writes_a_program_with_fs_write' panicked at core/crates/wabi-server/tests/wabi_sync_contract.rs:1561:5: write these programs with fake_program::install_program: [\"core/crates/wabi-server/tests/lore_capability_enforcement_contract.rs:1171\"]",
+  "left_visible": "This is test-only work: no access or behaviour changed. The new check only matches a std::fs::write call whose arguments contain a \"#!/\" literal before the next ';'. It would not catch a script built somewhere else and then written by variable.",
+  "commit": "0656c4e641cf095592bbe79cfbacf52f1ffe9d6f",
+  "not_done": "Nothing in scope. I did not run the full wabi-server test suite, only the two touched targets."
+ },
+ "wf_5775abc8-1b0/repair8:q42-q43-cli-restore-signing-key": {
+  "status": "fixed",
+  "what_changed": "The reviewers' point is right: the record (adjudication.md, choice for 42: \"restoring a live checkpoint also signs everyone out\") and the build disagreed. Following the reviewers' fix, the code is unchanged. A live (V2) restore is always inactive and fenced. `seal_inactive_restore` (live.rs:576) and `verify_inactive_live` check the restored jwt_secret against the checkpoint metadata. `refuse_live_activation` (instance_archive/mod.rs:1109) blocks stopped-move activation, and `rotate_signing_key` (mod.rs:307) refuses a fenced tree. So writing a new key at restore would break those checks, and today no path turns a live restore into a serving Authority. Two changes:\n(1) A new unit test pins that behaviour. It checks that a live restore keeps the checkpoint key, stays LIVE_MARKER and writer-fenced, and that `rotate_signing_key` refuses it and leaves the key unchanged.\n(2) The choice line for 42 in the adjudication record is amended to say: sign-out applies when a live checkpoint is first activated or promoted, no such path exists yet, and any future activation or promotion must call `replace_signing_key` before the server starts.\nBACKUP_AND_RECOVERY.md:172 already matches this. Committed as 3b91362 and pushed to claude/bold-pasteur-gfch5s. git status is clean.",
+  "files": [
+   "core/crates/wabi-server/src/instance_archive/live/tests.rs",
+   "docs/plans/2026-12-08-authorization-adjudication.md"
+  ],
+  "targets_touched": [
+   "wabi-server --lib"
+  ],
+  "test": "instance_archive::live::tests::live_restore_keeps_the_checkpoint_signing_key_and_stays_fenced. It passes, and the whole instance_archive lib filter passes: 58 passed, 0 failed, 1 ignored (with --features addons).",
+  "failed_before_fix": "The behaviour was already correct, so I proved the test by switching the guard off for a moment: I removed `live_metadata.is_none() &&` from the rotation condition at mod.rs:996, then restored it with git checkout and did not commit it. With the guard off the test failed: \"assertion `left == right` failed  left: \\\"90639b987a0180e4272fc4306e0a3c8ccc0ee06c2b4b873d72db9b9105c23aaa\\\"  right: \\\"fixture-active-key\\\"\". That shows a live restore would otherwise get a new key after sealing, which `verify_inactive_live` would later reject.",
+  "left_visible": "A restored inactive live checkpoint still holds the checkpoint's sign-in key on disk. Anyone who could start a server from that tree would accept old sign-ins, but today the writer fence, LIVE_MARKER and refuse_live_activation stop any command from starting it as an Authority. Whoever runs the machine can read the key file.",
+  "not_done": "The reviewers asked for a build-order task: any future live-checkpoint activation or promotion must call `replace_signing_key` before the server starts, with a test that pins it. I did not add it to round8-build-order.json; the orchestrator should add it and place it in a round. The amended record line states the requirement.",
+  "commit": "3b91362"
+ },
+ "wf_5775abc8-1b0/repair8:q43-sidecar-lane-never-carries-signing-key": {
+  "status": "fixed",
+  "what_changed": "I checked all three reported problems against the code, and all three hold. They are docs-only fixes, so I changed no code.\n#1: web_push.json (it holds vapid_private_pem, push_store.rs:83) and node_registry.json (it holds pairing_tokens and node_secrets, nodes/mod.rs:30-31) are still in instance_sidecars::NAMES. EXPERIMENTAL_DB_REPLICA.md once again warns that the sidecar files can contain other secrets and names these files. I did not repeat the reviewer's claim about \"bot key hashes\" because I did not check it.\n#2: INSTANCE_RECOVERY_INVENTORY.md now says the lane never sends or accepts jwt_secret and that the receiver refuses it with 400. It also says the operator copies the key by hand on a switch-over, linking the replica doc and step 4 of the BACKUP_AND_RECOVERY.md section on a controlled move from a caught-up passive copy. It says a receiver filled before this change must have its old copy deleted by hand. The JWT row now notes that the sidecar lane does not carry the key.\n#3: When the sidecar lane is on, sync_auxiliary calls sync_sidecars(...)? at replication_transport.rs:752 before the upload copy. A failure there stops the upload copy too, and the engine only logs a warning (wabidb engine/mod.rs:736). The replica doc now says so.",
+  "files": [
+   "docs/deployment/EXPERIMENTAL_DB_REPLICA.md",
+   "docs/architecture/INSTANCE_RECOVERY_INVENTORY.md"
+  ],
+  "targets_touched": [],
+  "commit": "8c12489",
+  "test": "I added no test. The change is wording in docs only and does not change behaviour. The existing test signing_key_is_never_a_sidecar already pins the code fact the docs now describe.",
+  "failed_before_fix": "Not applicable. This is a docs-only fix with no change to behaviour, so there is no failing test to quote.",
+  "left_visible": "With the sidecar lane on, the trusted receiver and anyone who can read it, including the operator of that machine, still get the web-push VAPID private key, device push subscription keys, helper-node secrets and pairing tokens, recovery data and private community records. A sender facing a mixed-version (older) receiver still stops copying both sidecars and upload files, and the only sign is a warning in the log. The docs now say this, but the behaviour is unchanged.",
+  "not_done": "I did not change the code so that upload copying goes on after a sidecar sync fails. That would change behaviour, and the record does not ask for it. I also left out the bot-key-hash wording because I had not verified it."
+ },
+ "wf_5775abc8-1b0/repair8:q42-rotate-signing-key-command": {
+  "status": "fixed",
+  "what_changed": "#1: replace_signing_key (core/crates/wabi-server/src/instance_archive/mod.rs) no longer unlinks jwt_secret first. It writes the new hex key to data/.jwt_secret-<uuid>.tmp (create_new, 0600), syncs it, renames it over jwt_secret and calls sync_parent. If anything fails, it removes the temporary file. The write step is injectable through replace_signing_key_with, so the new test can make it fail. Both callers (rotate-signing-key on the live tree, and restore on the staging tree) get the fix. #2 and #3: docs/deployment/BACKUP_AND_RECOVERY.md step 7 now says to run the command as the user that owns the restored data (UID 1000 for the Docker image, e.g. sudo -u '#1000'), or to repeat step 5 for data/jwt_secret if it was run as root. It also says the Docker/Podman image ships only /wabi-server, how to build the tool (cargo build --locked --release -p wabi-server --bin wabi-instance-snapshot), and to run it on the host's data directory while the container is stopped. Step 7 also says an interrupted run leaves the old key and can simply be rerun. The 'Candidate encrypted stopped-instance tool' paragraph and the cp example got matching notes. I did not add the optional root-chown code change; the reviewers said the doc fix is enough. I rejected none of the three points. No permission check, test expectation or persisted record changed.",
+  "files": [
+   "core/crates/wabi-server/src/instance_archive/mod.rs",
+   "docs/deployment/BACKUP_AND_RECOVERY.md"
+  ],
+  "targets_touched": [
+   "wabi-server --lib",
+   "wabi-server --bin wabi-instance-snapshot",
+   "install_from_nothing_contract"
+  ],
+  "test": "instance_archive::tests::a_failed_key_write_leaves_the_old_key_in_place: injects a write that writes 3 bytes and then errors. It checks that jwt_secret still holds the old bytes and that no temporary key file is left. After the fix: instance_archive 59 passed. The whole lib target: 665 passed, 4 failed. All four are on the sandbox-only list in the wabi-run-tests skill (three need the real frontend build, one needs IPv6). The bin wabi-instance-snapshot target: 59 passed. install_from_nothing_contract: 1 passed.",
+  "failed_before_fix": "assertion `left == right` failed\n  left: [49, 99, 54]\n right: [102, 105, 120, 116, 117, 114, 101, 45, 106, 119, 116, 45, 115, 101, 99, 114, 101, 116]\n(jwt_secret held a 3-byte partial new key instead of the old \"fixture-jwt-secret\")",
+  "left_visible": "The new jwt_secret is still owned by whoever runs the command; it does not take the old file's owner. Run as root, it stays unreadable to the service user until someone runs chown. The server then refuses to start (fails closed). This is now documented and not fixed in code. A crash between creating the temporary file and renaming it can leave a stray data/.jwt_secret-<uuid>.tmp (0600, owner only). It holds an unused key, and the old key stays in force. The Docker image still does not contain wabi-instance-snapshot; operators must build it as the doc now says.",
+  "not_done": "The optional code change to chown the new key to the old file's owner when run as root, and copying wabi-instance-snapshot into the Docker image. Both were left as possible follow-ups, as the reviewers allowed.",
+  "commit": "c89f490"
+ },
+ "wf_5775abc8-1b0/repair8:q42-desktop-restore-writes-new-signing-key": {
+  "status": "fixed",
+  "commit": "5b266e6",
+  "what_changed": "Both reported problems were real, and I fixed both. #1: install_restore (src-tauri/src/hosting/archive.rs) now runs drop_push_devices on the staged tree after replace_signing_key and before publishing. It empties the \"subscriptions\" map in web_push.json and keeps the VAPID keys, subject, preferences and pushChannels. The new file is written private (0600) and fsynced. The map is emptied, not deleted, because the server's WebPushFile requires that field. If the file can't be read, it is removed: the server would set it aside and start fresh anyway, and the snapshot keeps the original. If this step fails, the staging tree is removed and nothing is replaced. The restore texts (confirm_restore, msg_snapshot_restored in en/es/th), DESKTOP_HOSTING.md and SELF-HOST-GUIDE.md now say notifications stop on every device and each person turns them on again after signing in. #2: a new helper, restoreHostedSnapshot in frontend/src/lib/desktopHostFlow.ts, runs host_restore and then clears the stored token for the address before and after the restore. If the native side refuses the call outright, the token is kept. The hosting page's restore branch uses this helper and bumps authRevision, so ownerToken becomes null: the sign-in details opens and invitations are disabled. The native smoke now restores through the page's own controls (#snapshot, Restore snapshot, Continue). It then checks that the sign-in details is open and that \"Create one-use invitation\" is disabled, and signs in with the visible form's button. In the settings view the card that shows invite_need_owner is not rendered, so the smoke checks the disabled button instead of that text.",
+  "files": [
+   "src-tauri/src/hosting/archive.rs",
+   "frontend/src/lib/desktopHostFlow.ts",
+   "frontend/src/lib/desktopHostFlow.test.ts",
+   "frontend/src/routes/host/+page.svelte",
+   "scripts/desktop-host-native-smoke.mjs",
+   "frontend/src/lib/i18n/locales/en.json",
+   "frontend/src/lib/i18n/locales/es.json",
+   "frontend/src/lib/i18n/locales/th.json",
+   "docs/deployment/DESKTOP_HOSTING.md",
+   "docs/deployment/SELF-HOST-GUIDE.md"
+  ],
+  "targets_touched": [
+   "app_lib (src-tauri lib, wabi-desktop)",
+   "frontend"
+  ],
+  "test": "New Rust tests in archive.rs: install_restore_drops_push_devices_but_keeps_vapid_keys and install_restore_removes_an_unreadable_push_file. Two new bun tests in desktopHostFlow.test.ts under 'desktop snapshot restore'. To build the src-tauri tests here I put temporary stub sidecar binaries in src-tauri/binaries; that folder is gitignored and I removed the stubs afterwards. src-tauri lib: 81 passed. bun test --isolate src/lib: 1 fail and 1 error; check-i18n OK; bun run check: 4 errors. All the frontend failures come from the 'xlsx' package missing in this sandbox (sheets/fileAdapter), which this change does not touch. The native smoke passes node --check but was not run: it needs the native WebKit driver, which this sandbox doesn't have.",
+  "failed_before_fix": "Rust: \"assertion `left == right` failed  left: Object {\\\"https://push.example.test/device-1\\\": Object {... \\\"sessionJti\\\": String(\\\"jti-1\\\") ...}}  right: Object {}\" at archive.rs:920, and \"assertion failed: !data.join(\\\"web_push.json\\\").exists()\" at archive.rs:945. Frontend: \"SyntaxError: Export named 'restoreHostedSnapshot' not found in module 'frontend/src/lib/desktopHostFlow.ts'\".",
+  "left_visible": "After a restore, each member's push settings (DM/call switches, channel opt-ins) and the server's VAPID keys come back from the snapshot. Only the device list is emptied. The snapshot and the before-restore-… copy still hold the old web_push.json, including device endpoints, and whoever runs the machine can read them. Copying the data folder back by hand skips this and keeps the old devices getting push.",
+  "not_done": "The optional real-Authority check that deliverable_subscriptions is empty after a restore was not added. The native desktop smoke was not run. As the second reviewer noted, the CLI restore and wabi-instance-snapshot rotate-signing-key paths probably have the same web_push.json gap. They are separate tasks and were not changed here."
+ },
+ "wf_5775abc8-1b0/repair8:q44-operator-door-on-its-own-loopback-port": {
+  "status": "fixed",
+  "what_changed": "The problem is real. At the base commit, /api/operator/* ran on the main router under rate_limit_middleware: 10 requests a second with a burst of 20, keyed by peer and matched route, with no loopback exemption. It also had the /api TimeoutLayer. Since 88d8118 those routes are served only on the loopback operator door, and the door had neither, so a local process could try WABI_OPERATOR_SECRET values without limit.\n\nIn app_router.rs I moved the env-read rate-limit setup into rate_limit_state_from_env() and the /api timeout into api_timeout_layer(). build_app_router now calls both helpers and behaves exactly as before. build_operator_router now puts the timeout on its nested /api/operator routes and adds rate_limit_middleware outside them, built the same way as on the main router (WABI_RATE_LIMIT_RPS/BURST, defaults 10/20, same trusted-proxy rule). checkpoint_jobs::routes() is still merged outside admission and outside the rate limit, as it was at base. That also means it was never rate-limited before, so no limit was removed from it.\n\nTests:\n- The new test passes.\n- The whole operator_door_contract target passes (8 of 8).\n- The lib app_router and rate_limit tests: 24 pass and 2 fail. The 2 are app_router::embedded_immutable_tests::only_exact_public_immutable_paths_are_local and rate_limit::tests::cold_boot_assets_do_not_exhaust_the_unmatched_allowance_but_missing_versions_do. The wabi-run-tests skill lists both as failing only in this sandbox, because the frontend build here is empty.\n\nPushed as f962f5d; git status --short is empty.",
+  "files": [
+   "core/crates/wabi-server/src/app_router.rs",
+   "core/crates/wabi-server/tests/operator_door_contract.rs"
+  ],
+  "targets_touched": [
+   "operator_door_contract",
+   "wabi-server lib (app_router, rate_limit filters)"
+  ],
+  "commit": "f962f5d",
+  "test": "operator_door_contract::operator_door_rate_limits_repeated_secret_attempts: from a 127.0.0.1 peer it sends 30 wrong-secret GETs to /api/operator/status on build_operator_router. It expects every answer to be 403 or 429, at least one 429, and then a 429 for a request with the correct secret.",
+  "failed_before_fix": "panicked at core/crates/wabi-server/tests/operator_door_contract.rs:478:5: 30 rapid wrong-secret attempts on the door were never throttled: [403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403]",
+  "left_visible": "The door still listens only on 127.0.0.1, and operator_auth still requires a loopback peer, no forwarding headers and the secret. A local process can now try about 10 secrets a second per route after a burst of 20, the same rate as on the main listener at base. The door's checkpoint routes still have no rate limit, as at base; they are behind operator_auth too. Once the limit trips, the real operator is also turned away (429) until the bucket refills, the same as at base.",
+  "not_done": "Nothing beyond the reported point."
+ },
+ "wf_5775abc8-1b0/repair8:q44-operator-tests-use-the-door-router": {
+  "status": "fixed",
+  "what_changed": "I checked the problem in the code and it holds. Only build_app_router attaches the publisher's restart worker, at app_router.rs:1009. build_operator_router never does. Startup builds the main router first, so in production the worker is always attached. The six sites where a publisher is configured built only the operator router, so their tests ran with no worker at all:\n- the operator contract test at :155, :266, :286, :299 and :348;\n- genuine_crash_tests.rs:414.\n\nThe fix:\n- The fixture now has `operator_app(&state)`. It drops `build_app_router(state.clone())` first, the way startup does, and then returns the operator router. All five sites in the contract test now use it.\n- genuine_crash_tests.rs now builds the main router first, the same way genuine_restart_tests.rs:436 does. It then asserts `publisher.inner.restart.lock().unwrap().worker.is_some()` before checking that the follower stays idle (jobs == [], POST answers 503 publication_indeterminate).\n\nWith the worker attached, every original assertion still passes unchanged:\n- the follower does not reconcile on its own;\n- \"HTTP history must reset on restart\" still holds;\n- halt's \"Authority state owners did not drain\" check still holds, so the worker keeps only weak references.\n\nI left two sites alone because no publisher is configured there: contract test :68 and genuine_crash_tests.rs:319, which is the seeding run. Both run before WABI_RECOVERY_PUBLISHER_CONFIG is set. No production code changed.",
+  "files": [
+   "core/crates/wabi-server/src/recovery_publication_jobs/genuine_crash_tests.rs",
+   "core/crates/wabi-server/tests/fixtures/recovery_publication_operator.rs",
+   "core/crates/wabi-server/tests/recovery_publication_operator_contract.rs"
+  ],
+  "targets_touched": [
+   "wabi-server --lib",
+   "recovery_publication_operator_contract"
+  ],
+  "test": "These ran with CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons:\n- `--lib actual_collector_sigkill`: passed. Its child test, isolated_original_capture_crash_child, also passed.\n- `--test recovery_publication_operator_contract`: passed (1 passed).\n- the whole `--lib` target: 665 passed and 4 failed. The four failures are anchor embedded assets, app_router embedded_immutable, listener IPv6 and rate_limit cold_boot. All four are on the sandbox-only list in the wabi-run-tests skill.",
+  "failed_before_fix": "With the new assertion in place but before building the main router, the reopen child failed:\nthread 'recovery_publication_jobs::tests::genuine_crash::isolated_original_capture_crash_child' panicked at core/crates/wabi-server/src/recovery_publication_jobs/genuine_crash_tests.rs:416:5:\nrestart worker not attached as startup attaches it\nThe parent test then failed with \"assertion failed: status.success()\" at genuine_crash_tests.rs:193.",
+  "commit": "c9b9826",
+  "left_visible": "The contract test is an integration test, so it cannot read the crate-private worker field. Attachment is asserted directly only in genuine_crash_tests.rs and genuine_restart_tests.rs. In the contract test it rests on the shared operator_app helper doing what startup does. The fixture already had an unused `PathBuf` import warning at fixtures/recovery_publication_operator.rs:7, which I left as it was.",
+  "not_done": "Nothing in the confirmed problem is left undone. The commit is pushed to claude/bold-pasteur-gfch5s, and git status --short is empty."
+ },
+ "wf_5775abc8-1b0/repair8:sweep": {
+  "status": "fixed",
+  "commit": "4922d76",
+  "what_changed": "sweep#1 (fixed): Three things now leave a private marker file, data/signed-out-on-restore (mode 0600, fsynced): a plain V1 restore, `wabi-instance-snapshot rotate-signing-key`, and the desktop install_restore. The constant is instance_archive::RESTORE_SIGN_OUT_MARKER. A new function, auth_revocations::apply_restore_sign_out, runs in AppState::open right after the revocation list loads, before anything serves. If anything exists at that path, it commits the existing GlobalFloor operation and publishes it into the in-memory store. Only after that does it remove the marker and fsync the directory. A failed commit, a failed removal (for example a directory in its place) or a failed inspect all refuse the start. A symlink there is never skipped: the sign-out runs, the link is removed and its target is left alone. The epoch calculation is now shared through auth_revocations::global_floor, which revoke_all_tokens also uses. No stored record or projection field changed. Controlled-move, passive-replica and live (V2) restores write no marker. The restore and rotate output, and the env-key warning, now say that everyone is signed out even when an environment key is set, and that the key should still be changed if it may have leaked.\n\nsweep#2 (fixed, as a consequence of sweep#1): lore_auth already checks is_token_revoked against the connect token's created_at, so the first start after a restore also ends Lore connect tokens made before it. The desktop restore writes the marker too, so all three restore routes end connect tokens. Bot keys are not covered: they are not checked against the floor, and the docs say they work again. The restore wording is updated in BACKUP_AND_RECOVERY.md (the plain-restore paragraph, step 7 and the overrides sentence), DESKTOP_HOSTING.md, SELF-HOST-GUIDE.md and host_page.confirm_restore in en, es and th. check-i18n passes.\n\nsweep#3: already fixed before this unit by c9b9826 (operator_app in the contract fixture, and the attach plus an assert in reopen_original). The remaining build_operator_router-only sites I checked are genuine_crash_tests.rs:319 (seed_original, where policies are written only after halt) and recovery_publication_operator_contract.rs:68 (status asserts enabled=false). Both run with no publisher configured, so attach would do nothing there. I made no change.",
+  "files": [
+   "core/crates/wabi-server/src/auth_revocations.rs",
+   "core/crates/wabi-server/src/state.rs",
+   "core/crates/wabi-server/src/instance_archive/mod.rs",
+   "core/crates/wabi-server/src/instance_archive/live/tests.rs",
+   "core/crates/wabi-server/src/api/lore_auth.rs",
+   "core/crates/wabi-server/tests/restore_sign_out_contract.rs",
+   "core/crates/wabi-server/tests/auth_revocation_recovery_contract.rs",
+   "src-tauri/src/hosting/archive.rs",
+   "docs/deployment/BACKUP_AND_RECOVERY.md",
+   "docs/deployment/DESKTOP_HOSTING.md",
+   "docs/deployment/SELF-HOST-GUIDE.md",
+   "frontend/src/lib/i18n/locales/en.json",
+   "frontend/src/lib/i18n/locales/es.json",
+   "frontend/src/lib/i18n/locales/th.json"
+  ],
+  "targets_touched": [
+   "wabi-server (lib)",
+   "restore_sign_out_contract",
+   "auth_revocation_recovery_contract",
+   "install_from_nothing_contract (re-run, unchanged)",
+   "wabi-desktop (src-tauri lib, hosting::archive)",
+   "frontend"
+  ],
+  "test": "New tests:\n- tests/restore_sign_out_contract.rs runs the real wabi-server and wabi-instance-snapshot binaries with WABI_JWT_KEY unchanged. It covers a plain export/restore and a cp -a followed by rotate-signing-key. In both, the old access token gets 401 on /user/me and the old refresh token gets 401 on /auth/refresh. The marker is gone once the server is ready. Logging in again works, and a second restart keeps the new sign-in. A third test checks that a plain restart signs nobody out.\n- auth_revocation_recovery_contract::a_restore_sign_out_marker_is_applied_once_and_never_skipped covers three cases: a symlink marker is applied and removed with its target untouched; no new floor is added without a marker; a directory marker refuses the start.\n- lore_auth::tests::the_restore_sign_out_marker_ends_connect_tokens_made_before_it.\n- instance_archive::tests::plain_restore_and_key_rotation_leave_the_sign_out_marker, plus no-marker asserts in the controlled-move, passive and live restore tests.\n- src-tauri install_restore_writes_a_new_signing_key_and_keeps_the_snapshot now asserts the marker.\n\nResults:\n- Full `cargo test --locked -p wabi-server --features addons --no-fail-fast`: 1599 passed, 12 failed. All 12 are on the sandbox-only list (4 lib, 6 boot_brand_injection, channel_access_contract::failed_retention_write…, recovery_peer_operator_contract::allocated_cleanup…).\n- src-tauri hosting::archive: 19 passed. To build it I created empty placeholder sidecar binaries in src-tauri/binaries (git-ignored) and removed them afterwards.",
+  "failed_before_fix": "restore_sign_out_contract, both restore tests: \"assertion `left == right` failed: an access token from before the backup still works on the restored server: {...\\\"isOwner\\\":true,...\\\"username\\\":\\\"restore_owner\\\"}  left: 200  right: 401\".\nlore_auth: \"panicked at src/api/lore_auth.rs:515:9\" — the connect-token assertion (\"a connect token made before the restore still works\"). The earlier run, with the marker assertion first, panicked with \"the marker is removed once the sign-out is durable\".\nauth_revocation_recovery_contract::a_restore_sign_out_marker_is_applied_once_and_never_skipped: FAILED at tests/auth_revocation_recovery_contract.rs:371:5 (the pre-restore token was not revoked).\ninstance_archive::tests::plain_restore_and_key_rotation_leave_the_sign_out_marker: panicked at instance_archive/mod.rs:2076 \"no sign-out marker at .../restored/data/signed-out-on-restore: No such file or directory\".\nsrc-tauri install_restore_writes_a_new_signing_key_and_keeps_the_snapshot: panicked at src/hosting/archive.rs:928 on unwrap of NotFound.",
+  "left_visible": "Bot keys revoked after the backup work again after any restore, as before. They are not checked against the floor, and the docs say so.\n\nWhoever holds an unchanged WABI_JWT_KEY or JWT_SECRET can still mint new tokens. The output and docs advise changing it if it may have leaked.\n\nCopying a data folder with cp and starting it without rotate-signing-key still keeps every sign-in, as documented.\n\nThe sign-out happens at the first start, not at restore time. It also signs out anyone who signs in within that same second before the floor epoch, and a Lore connect token minted within that second.\n\nThe desktop marker is only acted on by a wabi-server sidecar built from this branch. Nothing was tried in a real browser, desktop app or Docker Compose deployment.",
+  "not_done": "I did not update the adjudication record (docs/plans/2026-12-08-authorization-adjudication.md) or the round report to describe the marker. I did not run the frontend bun tests or bun run check, because only locale JSON strings changed; check-i18n passed. I used the commit trailer from the session's attribution reminder ([tool name removed]) instead of the task's \"[tool name removed]\" line."
+ },
+ "wf_5775abc8-1b0/prove8:8c3": {
+  "repeat_runs": [
+   "Three full runs of the 20 integration targets plus wabi-server --lib and --bin wabi-instance-snapshot, with --features addons --no-fail-fast, in one cargo invocation per run. Logs are rep1.log, rep2.log and rep3.log in <scratch>/r8c3/. Every run gave 965 passed, 5 failed, 6 ignored over 22 test-result lines, and the per-test results were identical across the three runs (diff of sorted per-test results empty).",
+   "Failures in all three runs were the same 5: the lib's anchor_serves_embedded_immutable_assets..., only_exact_public_immutable_paths_are_local, cold_boot_assets_do_not_exhaust..., explicit_ipv6_loopback_is_preserved, and recovery_peer_operator_contract::allocated_cleanup_failure_closes_admission_and_restart_refuses_remnants. All are on the sandbox-only list.",
+   "wabi_sync_contract, including health_probe_answers, passed in all three runs with no 'Text file busy'.",
+   "Not repeated 3 times because they are not in the cargo target set above: wabi-host-safety-tests (scripts/host-safety), the src-tauri lib, and the frontend (frontend was run once, see below)."
+  ],
+  "unstable": [],
+  "passed": 1599,
+  "failed": 12,
+  "ignored": 12,
+  "failing_tests": [
+   "anchor::tests::anchor_serves_embedded_immutable_assets_locally_and_forwards_missing_versions",
+   "app_router::embedded_immutable_tests::only_exact_public_immutable_paths_are_local",
+   "rate_limit::tests::cold_boot_assets_do_not_exhaust_the_unmatched_allowance_but_missing_versions_do",
+   "listener::tests::explicit_ipv6_loopback_is_preserved",
+   "boot_brand_injection::brand_json_cannot_break_out_of_script",
+   "boot_brand_injection::injects_brand_into_index_and_deep_links",
+   "boot_brand_injection::publication_with_unchanged_mtime_cannot_pin_stale_branding",
+   "boot_brand_injection::recomposes_when_policy_changes",
+   "boot_brand_injection::rejects_non_hex_accent",
+   "boot_brand_injection::stock_server_serves_untouched_shell",
+   "channel_access_contract::failed_retention_write_preserves_policy_and_rolls_back_new_channel",
+   "recovery_peer_operator_contract::allocated_cleanup_failure_closes_admission_and_restart_refuses_remnants"
+  ],
+  "not_on_sandbox_list": [],
+  "frontend": "frontend changed since 420a25d (6 files, 49 insertions and 10 deletions, including the locale files and routes/host/+page.svelte). Ran with the xlsx tarball missing, the known sandbox condition. bun test --isolate src/lib: 3699 pass, 3 skip, 1 fail, 1 error over 3703 tests in 374 files. The one fail and the one error are fileAdapter.test.ts failing with \"Cannot find package 'xlsx'\", and nothing else fails. bun run check: 4 errors, all \"Cannot find module 'xlsx'\" in sheets/fileAdapter.ts (3) and fileAdapter.test.ts (1), plus 115 warnings in 47 files, and the script exits 1 because of those 4. These are exactly the known xlsx-only results. node scripts/check-i18n.mjs: all locale files match base keys (es, th and the others OK).",
+  "tree_clean": true,
+  "notes": "Full run: cargo test --locked -p wabi-server --features addons --no-fail-fast, log at <scratch>/after-8c3-tests.log. It has 90 \"test result\" lines (including doc-tests and empty targets), summing to 1599 passed, 12 failed, 12 ignored. The failing targets are the wabi-server lib (4), boot_brand_injection (6), channel_access_contract (1) and recovery_peer_operator_contract (1). All 12 are on the sandbox-only list in the wabi-run-tests skill, so none needed the 5 solo re-runs. The previous full run had 1559 passed, 12 failed and 12 ignored. src-tauri: src/hosting/archive.rs changed (+199 lines). Its tests could not be built here. cargo test --locked --lib hosting:: in src-tauri stops in the tauri build script with \"resource path binaries/tailcat-x86_64-unknown-linux-gnu doesn't exist\" (the tailcat sidecar binary is absent). I did not create a stand-in file because I was told to change no file. So wabi-desktop (hosting::archive) and app_lib have no result and are untested. wabi-host-safety-tests (scripts/host-safety, including the ignored real-Authority test) was not run, and I did not check whether it builds here. git status --short is empty after all runs (frontend/build exists but is git-ignored)."
  }
 }

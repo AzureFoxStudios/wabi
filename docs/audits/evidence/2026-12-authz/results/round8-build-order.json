@@ -5,14 +5,6 @@
    "name": "8c",
    "title": "Accounts, guests and hosting behaviour",
    "ids": [
-    "test-fake-lore-program-survives-fork-race",
-    "q42-q43-cli-restore-signing-key",
-    "q43-sidecar-lane-never-carries-signing-key",
-    "q42-rotate-signing-key-command",
-    "q42-desktop-restore-writes-new-signing-key",
-    "q44-operator-door-on-its-own-loopback-port",
-    "q44-operator-tests-use-the-door-router",
-    "q44-main-listener-refuses-operator-routes",
     "f3-coturn-refuses-private-peers",
     "f3-launch-sh-relay-on-when-it-starts-coturn",
     "f3-windows-setup-relay-names-the-server-reads",
@@ -39,6 +31,9 @@
    "name": "8d",
    "title": "Staff, voice and private-chat behaviour",
    "ids": [
+    "q42-live-checkpoint-activation-writes-new-key",
+    "q44-bad-port-value-refuses-and-refusal-names-no-port",
+    "q42-restore-push-cut-off-pinned-and-desktop-key-error-kept",
     "q13-mute-stops-every-write",
     "q13-whiteboard-restricted-code",
     "q14-announcement-other-writes",
@@ -431,7 +426,15 @@
   "q9-lookalike-names-refused": "built in round 8c2 on the server (9363348, repaired in 8b5be45); the web profile screen still shows a generic message for this refusal until q9-ui-rename-refusal-says-why (round 8f)",
   "q10-staff-reset-recorded-and-told": "built in round 8c2 (269aa26, repaired in 30923e8)",
   "pl-password-change-returns-fresh-sign-in": "built in round 8c2 (de595e7, repaired in ee47068)",
-  "pl-reused-refresh-ends-only-its-sign-in": "built in round 8c2 (f28e5f5; the decision record repaired in dd7342c)"
+  "pl-reused-refresh-ends-only-its-sign-in": "built in round 8c2 (f28e5f5; the decision record repaired in dd7342c)",
+  "test-fake-lore-program-survives-fork-race": "built in round 8c3 (e14a7d5, repaired in 0656c4e): the cause was removed, not retried; test only",
+  "q42-q43-cli-restore-signing-key": "built in round 8c3 (e9c6e71, repaired in 3b91362 and 4922d76): a plain restore of a stopped backup writes a new sign-in key and a passive restore leaves none; a live checkpoint restore keeps its key and stays fenced, so the rule for a future activation is its own task (q42-live-checkpoint-activation-writes-new-key)",
+  "q43-sidecar-lane-never-carries-signing-key": "built in round 8c3 (2caa109, docs corrected in 8c12489); the lane still copies other secrets, which the docs now say",
+  "q42-rotate-signing-key-command": "built in round 8c3 (45a96cd, repaired in c89f490 and 4922d76); the Docker image does not ship the tool, which the docs now say",
+  "q42-desktop-restore-writes-new-signing-key": "built in round 8c3 (9a5e52f, repaired in 5b266e6 and 4922d76); not tried in a real desktop app, and the native smoke was not run",
+  "q44-operator-door-on-its-own-loopback-port": "built in round 8c3 (9d88280, repaired in f962f5d); not tried on a real server",
+  "q44-operator-tests-use-the-door-router": "built in round 8c3 (228707a, repaired in c9b9826); test only",
+  "q44-main-listener-refuses-operator-routes": "built in round 8c3 (88d8118); the owner's hands-on steps on a real server are not done"
  },
  "tasks": {
   "q28-media-room-assign-refuses-staff-outside-private-chats": {
@@ -13256,6 +13259,87 @@
    "blocked_on_owner": false,
    "source": "wf_73d73d82-459/airevise:screens",
    "orchestrator_note": "The owner's answers (11 December 2026): K1 \"K1A+B (Lazy is anywhere, set up is admins making a human space and ai space that you can change)\"; K2 \"this is tricky but let's argue someone has a gpt bot and a claude bot in wabi and they want the two talking. shouldn't it be both bots literalliy talking to each other?\"; K3 \"if the keeper is a member then moderators/admin/owners out rank them since they RUN the community. if it's a moderator then there's some tension but if it's a mod getting silenced then they didn't follow the rules they swore to uphold I suppose\"; K4 \"K4 b+c we should have \\\"ai this is a human space\\\" notes. if toggled then just humans if not then people should expect ai's.\" The owner raised no objection to the design and the agent read that as the go-ahead; the revised design was shown to the owner in chat on 11 December. The design's rules, limits and the agent's choices are in ninth-reply-plans.json under aidesign9:final and in the plan document's 'Planning of the ninth reply'. Questions with the owner (A1 to A6); until answered, this task builds the recommended answer: every AI post still answers an @-mention (A1); by default only the keeper and the keeper's own AIs wake a member's AI (A2); the owner counts as the keeper of the bots the owner made, so only the owner acts on them (A6). Tasks that depend on A3 (votes and the recount of old scores), A4 or A5 are HELD; until the vote tasks are built, AI accounts are refused a forum vote (ai-5). WHO SETS AI NUMBERS: the plans disagreed. Until the owner says otherwise (the owner's G1 words: 'owner decides if admins can do owner-y things'), only the owner changes any server-wide AI number or AI switch; admins see them read-only. Where this task's text says 'the owner and admins' for such a number or switch, build owner only. Marking a room a human space is different: the owner and admins do that while the owner's 'admins may mark rooms' setting is on (K1). Wording (rule 13): say 'AI account', never 'no AI'; a human space keeps AI accounts out and nothing more: people's own tools, open file links and whoever runs the server are not limited. A dependency written as a design slice id was expanded to every task of that slice. The plan's line numbers were read at 8b5be45; rounds 8c2 and 8c3 and every task built before this one changed some of these files, so work from the code as it is. Nothing here deploys, restarts or reconfigures the owner's live server. No WabiDB record changes unless this task says so and follows rule 5."
+  },
+  "q42-live-checkpoint-activation-writes-new-key": {
+   "id": "q42-live-checkpoint-activation-writes-new-key",
+   "title": "Nothing can turn a restored live checkpoint into a serving Authority without first writing a new sign-in key, and a test fails if a later change adds such a path without it.",
+   "kind": "test",
+   "today": "Left by build round 8c3 (repair 3b91362, asked for by the reviewers of q42-q43-cli-restore-signing-key): a live (V2) checkpoint restore keeps the checkpoint's sign-in key, because seal_inactive_restore and verify_inactive_live (core/crates/wabi-server/src/instance_archive/live.rs) check that key against the checkpoint. Today no command starts such a tree as an Authority: it is writer-fenced and marked LIVE_MARKER, refuse_live_activation (instance_archive/mod.rs) blocks stopped-move activation, and rotate-signing-key refuses a fenced tree. The test live_restore_keeps_the_checkpoint_signing_key_and_stays_fenced pins that. The decision record's amended choice for 42 says any future activation or promotion must call replace_signing_key, and leave the sign-out marker, before the server starts; nothing in the code enforces that for a path added later.",
+   "change": "1. Read every place that removes or bypasses the writer fence or LIVE_MARKER, or that could start a server from a restored live checkpoint (instance_archive, the checkpoint and recovery-publication jobs, startup, the desktop shell, scripts). Report the list. If one exists today that the round 8c3 review missed, stop and report it; do not build a new activation path. 2. Put the rule where a future path cannot miss it: one function that is the only way to lift the live marker or fence for serving, which writes a new key with replace_signing_key and the restore sign-out marker before it lifts anything, or, if no such single place can exist yet, a refusal at server start for a tree that still carries LIVE_MARKER, with a message that says how the key must be replaced. Choose the smaller one that the code supports and say which. 3. Change no stored record and no archive format (rule 5). 4. Update docs/deployment/BACKUP_AND_RECOVERY.md and docs/architecture/INSTANCE_RECOVERY_INVENTORY.md only where their wording changes.",
+   "files": [
+    "core/crates/wabi-server/src/instance_archive/mod.rs",
+    "core/crates/wabi-server/src/instance_archive/live.rs",
+    "core/crates/wabi-server/src/startup.rs",
+    "docs/deployment/BACKUP_AND_RECOVERY.md",
+    "docs/architecture/INSTANCE_RECOVERY_INVENTORY.md"
+   ],
+   "failing_test": "A unit or contract test that tries to start, or to lift the fence of, a restored live checkpoint tree whose jwt_secret is still the checkpoint's key, and asserts a refusal that names the key. Before the change it must fail for the right reason (the guard is absent), shown by quoting the failure. If the start is already refused for another reason, say so and pin that refusal instead.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "Breaking seal_inactive_restore or verify_inactive_live, which compare the key with the checkpoint: the key is replaced only when the tree is activated, never at restore.",
+    "Locking an operator out of a legitimate recovery: the refusal must say exactly what to run.",
+    "Experimental recovery code (AGENTS.md rule 11): describe nothing here as high availability."
+   ],
+   "depends_on": [],
+   "question": "42",
+   "group": "q42 restore signs everyone out",
+   "source": "build round 8c3 review and repair (wf_5775abc8-1b0/repair8:q42-q43-cli-restore-signing-key)",
+   "orchestrator_note": "The owner's answer 42: \"I think so to just be clean right? If you have to use a backup then it's the safe option right?\" The record's choice for 42, as amended in 3b91362, is the rule to enforce. Build no new activation or promotion path."
+  },
+  "q44-bad-port-value-refuses-and-refusal-names-no-port": {
+   "id": "q44-bad-port-value-refuses-and-refusal-names-no-port",
+   "title": "A WABI_OPERATOR_PORT value that is not readable text refuses the start like any other bad value, and the main listener's refusal of /api/operator no longer names a port.",
+   "kind": "code",
+   "today": "Two notes from the review of build round 8c3, neither repaired there. (1) core/crates/wabi-server/src/startup.rs (operator_door_plan and its caller) reads WABI_OPERATOR_PORT with std::env::var(...).ok(), so a value that is set but is not valid UTF-8 counts as unset and the door opens on the default port; the decision record's choice for 44 says a malformed value refuses the start. Access is not widened: the door still binds 127.0.0.1 only. (2) refuse_operator_paths (core/crates/wabi-server/src/app_router.rs) answers every /api/operator path on the main listener with a text that always says 'default 3091': also when the operator set another port, when no secret is set and there is no door, and to any anonymous caller.",
+   "change": "1. Read the variable with std::env::var_os and treat a value that is present but not valid UTF-8 as the same refuse-to-start case as any other malformed value, with the same message naming WABI_OPERATOR_PORT. 2. Change the refusal text on the main listener so it names no port number and does not say whether a door exists: say that operator commands are served only on this machine's operator door and point to docs/deployment/BACKUP_AND_RECOVERY.md or the operator section of docs/SECURITY-MODEL.md, whichever documents the port. Keep the status code and the Cache-Control header. 3. Update every test and doc that quotes the old text. Weaken no assertion: a test that checked for the refusal still checks for it.",
+   "files": [
+    "core/crates/wabi-server/src/startup.rs",
+    "core/crates/wabi-server/src/app_router.rs",
+    "core/crates/wabi-server/tests/checkpoint_operator_contract.rs",
+    "docs/SECURITY-MODEL.md"
+   ],
+   "failing_test": "(1) A unit test of the door plan: a non-UTF-8 value gives the invalid case; before the change it gives the default port. (2) A router test: the refusal body for /api/operator/status on the main router contains no port number; before the change it contains 3091. Quote both failures.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "The owner's recovery path: the door, its secret check and its messages at start must stay as they are; only the main listener's refusal text changes.",
+    "Docs that tell the owner which port to use must still say it."
+   ],
+   "depends_on": [],
+   "question": "44",
+   "group": "q44 operator door",
+   "source": "build round 8c3 review notes (wf_5775abc8-1b0/review8:q44-operator-door-on-its-own-loopback-port #2 and review8:q44-main-listener-refuses-operator-routes #1)",
+   "orchestrator_note": "The record for 44: \"The build must not leave the owner without a working recovery path, and the owner changes how they run those commands once.\" The documented commands (status, reset-owner and revoke-all on 127.0.0.1 and the operator port) must keep working unchanged."
+  },
+  "q42-restore-push-cut-off-pinned-and-desktop-key-error-kept": {
+   "id": "q42-restore-push-cut-off-pinned-and-desktop-key-error-kept",
+   "title": "A test proves that phone notifications stop for devices signed out by a command-line restore, and a desktop restore that cannot write the new key says why and leaves the live data alone.",
+   "kind": "test",
+   "today": "Two gaps left by build round 8c3. (1) The docs say push stops after a command-line restore, from reading the code only: the restore leaves data/signed-out-on-restore, the first start records the sign-everyone-out entry (auth_revocations::apply_restore_sign_out, 4922d76), and push_session_cut_off (core/crates/wabi-server/src/state.rs, used in api/push.rs) honours that entry. No test checks that a push device registered before the restore is left out afterwards. (2) src-tauri/src/hosting/archive.rs install_restore turns any failure of replace_signing_key into one fixed sentence and drops the cause, and no test drives that failure to show the staging folder is removed and the live data and its key are untouched.",
+   "change": "1. Add a server test: register a push device for a signed-in account, apply the restore sign-out marker the way a restore leaves it, open the state again and assert the device is not among the deliverable ones, while a device registered after a fresh sign-in is. Use the existing push test fixtures. If the assertion fails, the docs are wrong: stop, report it as a defect and fix the cut-off, not the test. 2. In install_restore keep the cause in the returned message and add a unit test that makes the key write fail (for example a directory named jwt_secret in the staging tree) and asserts the staging folder is gone and the live data folder and its jwt_secret are unchanged. 3. Building the src-tauri tests here needs temporary empty stand-in files in src-tauri/binaries (git-ignored); remove them afterwards and commit none.",
+   "files": [
+    "core/crates/wabi-server/tests/restore_sign_out_contract.rs",
+    "core/crates/wabi-server/src/api/push.rs",
+    "src-tauri/src/hosting/archive.rs"
+   ],
+   "failing_test": "(1) is a pin: it passes if the docs are right; prove it by switching the global-floor check in push_session_cut_off off for a moment, quote the failure, restore the check with git checkout and never commit it switched off. (2) The desktop unit test fails before the change on the missing cause in the message.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "A production check switched off for the proof must be restored before the commit.",
+    "The desktop error text is shown to the owner: keep it one plain sentence plus the cause."
+   ],
+   "depends_on": [],
+   "question": "42",
+   "group": "q42 restore signs everyone out",
+   "source": "build round 8c3 review notes and docs step (wf_5775abc8-1b0/review8:q42-rotate-signing-key-command #4, review8:q42-desktop-restore-writes-new-signing-key #3, docs8:8c3)"
   }
  },
  "covered_elsewhere": [
