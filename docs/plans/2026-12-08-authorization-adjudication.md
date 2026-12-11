@@ -291,7 +291,55 @@ Fifth reply (owner, 2026-12-10): "1a 2a 3a 4a5a 6unsure, open to either. 7a 8a 9
 | 8 | Does signing one device out close that sign-in's other open tabs | (a): yes. Other devices are left alone. |
 | 9 | Are the Lore role settings pushed to everyone when they change | "github protocol". Agent's reading: on GitHub a project's access settings are shown to its admins only and everyone else sees their own access, so admins receive the settings and everyone else receives only a signal that something changed. |
 
-These release the held question-32 tasks and the held Announcement task. A read-only planning round re-checks those against the current code and plans the rest before anything is built.
+These release the held question-32 tasks and the held Announcement task.
+
+Planning of the fourth and fifth replies (2026-12-11). A read-only planning round turned the fourth reply, the dashboard and the nine answers into 76 build tasks. A second reader attacked each plan, each was revised, and a last agent placed them in the build order and listed where two plans touch the same code (`docs/audits/evidence/2026-12-authz/results/followup-plan.json`). The tasks are in the build order (ids starting `q10b-`, `q11b-`, `q12b-`, `dash-`, `q32-`, `f2-`, `q14-announcement-`, `f4-`, `f5-`, `f6-`, `f7-`, `f8-`, `f9-`). 72 are placed in rounds 8c to 8f, 4 are held for the owner, and none is built yet. None changes a record WabiDB stores: each new setting is a key in the sidecar file `admin_policies.json` or a sidecar file of its own.
+
+The dashboard as planned. One read-only page, "Rules overview", is added as the second entry of the admin area that already exists; the app already titles that area "Admin dashboard". It lists every server-wide rule that the server enforces and someone can set: 29 planned rows, plus the bot-download setting from the sixth reply. Each row shows the value in use now, the default, a mark when they differ, who may change it, and a link to the one page where its control lives. The page has no switch and saves nothing, so no rule gets a second control. A row says when its settings file could not be read and shows the strict value in use meanwhile. The owner and admins see the page; moderators, members, guests and bots are refused. Settings that are saved but that nothing on the server enforces (upload and download limits, community node access, runtime tuning, the donations switch) get no row, each with a written reason, and a test fails if a server-wide setting has neither a row nor a reason. The page's name is the agent's choice.
+
+Choices the agent took while planning these, each open to correction by the owner:
+
+- Bot activity log (fourth reply): masked is the default. Groups are masked as well as DMs. A masked entry also drops its message ids, which could be turned back into a chat id. Masking happens when the log is read; the server's log file keeps every id, so the choice can be undone and whoever runs the machine can still read it. Only the owner changes the setting, with no second password. One refusal the owner did not ask for: promoting a message into Lore no longer names a private chat to a person outside it.
+- Private media rooms (fourth reply): "all leave" is read as "the room closes by itself once everyone has left", after five minutes, for DMs and groups alike. The wait is a fixed number, not a setting. Closing tells the helper machine nothing, as closing by hand does today. No app screen makes these rooms yet, so nothing visible changes.
+- Call helper machines (fourth reply): two positions, "the owner with admins" (the default, today's behaviour) and "the owner alone" (also used when the settings file cannot be read). The rule covers only machines that may carry calls. Under "the owner alone" a call helper joins only with a code the owner made; switching to it cancels unused codes and keeps machines already paired. Each new code and machine records who added it. One line the owner did not ask for: a same-network route for a media room is given only to a helper that may carry calls.
+- Assistant guardrails (fifth reply, 1): "staff above them" uses the strict rank rule, so an equal rank cannot move someone's run and the admins switch does not apply. Only the owner marks a bot as paid for by a member or removes the mark; only that member shares the bot with a project. A run already going is not stopped when a share is withdrawn. The mark can only stop project assistant runs: a marked bot admitted to a chat channel can still be mentioned there by anyone, and the docs say so.
+- Timeouts (2): enforced when a write is checked. The stored one-channel lines are read as "any community timeout", and nothing stored changes. Word-filter timeouts become server-wide too and are capped at seven days. Lifting from a report still ends only that report's timeout, and the answer says how many others remain. Private chats are not touched.
+- Announcement channels (3): members, guests and bots read, react and remove their own earlier work. Everything that adds or changes content is for moderators and above: uploads, gallery, albums, wiki, forum posts and votes, boards, games, shares, and Lore writes in a repository bound to the channel, whatever Lore role or item grant the member holds.
+- Admin storage lists (4): the owner, the members of the chat and the uploader still see a private chat's file. Other admins do not, on all three admin file lists, and the totals still count those files. Whoever runs the machine can read the files and registries on disk.
+- Hidden rooms (5): "can see" is the rule the room list already uses. Deleting a room, changing its gate and role changes tell only accounts that could see the room.
+- Guests and staff actions (6): unbans count with bans, and voice deafen with voice mute. A guest still gets events about its own account. Staff-given badges are left as they are.
+- Guests and the member list (7): "shares a room" means rooms the guest has joined, not rooms it could open. The rule covers the first list, live updates, voice rosters and the REST directory. Staff are not an exception.
+- Sign-out (8): each sign-in gets an id that its tokens carry. Signing out ends that sign-in's refresh token and its live connections. A tab signed in separately without "remember me" counts as another device and stays open. Lore connect tokens and bot credentials are not ended.
+- Lore role settings (9): the full settings go to whoever may open the Lore role editor today (the owner, admins and Admin-role holders). Other registered members get an empty "changed" signal. Guests get nothing.
+
+Where two plans disagreed, settled by the agent: a role change that staff make on a member is not sent to guests (answer 6), while one a member makes themselves is sent to guests who share a joined room with them (answer 7). Inside a call a guest has joined it still sees who is muted, because it hears that anyway. The "Admins may delete channels" switch is mounted in the Channels section only. The last two dashboard row tasks are built back to back so the "row or reason" test passes at each commit.
+
+Questions these plans raised for the owner. The tasks build the recommended answer unless the line says held:
+
+- Dashboard: did "we need an admin dashboard" mean the list page, screens to pair and remove helper machines (today both need a typed request), both, or the admin area that already exists? Recommended: both. The list page is planned; the helper screens are not planned until the owner says.
+- Media rooms: did "all leave" mean the room closes by itself once everyone has left (planned), or that everyone is taken out of the call when the group's owner closes it? The second ends live calls and needs its own plan and a check on two real devices.
+- Call helpers: start at "the owner with admins" (planned) or at "the owner alone"? When the owner switches to "alone", keep machines already paired (planned) or remove them?
+- Timeouts, held: should staff who outrank a member be able to end a word-filter timeout early? Today nothing can end one, and server-wide it blocks the member everywhere for up to seven days. Recommended: yes.
+- Timeouts, held: should lifting from one report end every community timeout on that member? Recommended: yes.
+- Timeouts: should word-filter timeouts be server-wide (planned) or stay in the channel where the message was posted?
+- Bot log: when set to privacy, should the server also stop writing private chat ids to its log file, so they cannot be read later? Recommended: no (planned): hide only, so nothing is lost.
+- Announcement channels: may members vote on forum posts there, as a kind of reaction? Recommended: no (planned).
+- Announcement channels: does a Lore project role, or an Editor or Commenter grant staff gave on an item, still let a member add or change content there? Recommended: no (planned).
+- Lore, held: should each person's Lore buttons follow the rights the server enforces for them, through a new own-access route? Today the buttons are guessed from the role name. Recommended: yes. Its screen cannot be checked in the sandbox.
+- Lore: should a member who holds Lore admin rights through a custom role, without being a server admin, receive the full role settings? Recommended: no (planned).
+- Sign-out: should signing out close every tab of that browser, even tabs signed in separately? Recommended: no (planned).
+- Badges: should guests also not be told live when staff give or remove a badge? Recommended: leave badges as they are (planned).
+- Assistant: removing a bot's "paid for by" mark reopens it to everyone. Should that need more than the owner's click, such as a password or the paying member's agreement? Recommended: no (planned); it is logged.
+- Assistant: is it enough to say in the docs that the mark cannot stop mentions of a marked bot in chat channels? Recommended: yes (planned).
+
+Found while planning, not planned and not yet verified; each needs its own check in a later round:
+
+- For a bot that is not a member of an ordinary channel, the access check reads the bot list while the bot's credential is held, the same nested-read pattern that caused an earlier hang.
+- The blob upload route accepts a channel id without checking the caller can open that channel (metadata only).
+- A channel ban tells the banned person about each breakout they can no longer open, including breakouts they could never see.
+- Deleting a gated voice room while keeping its breakouts moves them to the top level, where the parent's lock may stop applying. This could widen access.
+- A duplicated browser tab without "remember me" can replay a used refresh token and sign the person out everywhere; a password change may do the same to that device.
+- `GET /uploads/{filename}` serves anyone who knows the filename. Whether that stays a capability link is a decision the owner has not been asked.
 
 Sixth reply (owner, 2026-12-11): "13a 14a 15 make a setup decision so servers can be anti-bots. 16 a bit greek to me, please make a judgement call", on the four questions from build round 8b1 above. Option (a) was the agent's recommendation each time.
 
