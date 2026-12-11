@@ -159,15 +159,19 @@ try {
   await waitFor(async () => (await invoke('host_status')).backupIds.length === 1, 'native stopped backup');
   const backedUp = await invoke('host_status');
   assert.equal(backedUp.ready, true);
-  await invoke('host_restore', { id: backedUp.backupIds[0], confirm: true });
+  // Restore through the page so its own restore branch runs (owner's answer 42).
+  await execute(`const select=document.getElementById('snapshot');select.value=arguments[0];select.dispatchEvent(new Event('change',{bubbles:true}));`, [backedUp.backupIds[0]]);
+  await click('Restore snapshot'); await click('Continue');
+  await waitFor(() => execute('return document.body.innerText.includes("Snapshot restored.")'), 'native restore through the hosting page');
   const restored = await invoke('host_status');
   assert.equal(restored.serverId, first.serverId); assert.equal(restored.ready, true);
   const account = await invoke('host_account', { ...credentials, register: false });
   assert.ok(account.accessToken, 'owner signs in after native restore');
-  // A restore writes a new signing key (owner's answer 42): the window's stored
-  // sign-in no longer works, so sign in again through the hosting page's form.
-  await waitFor(() => execute('return Boolean(document.getElementById("signin-password"))'), 'owner sign-in form after restore');
-  await execute(`for(const [id,value] of Object.entries(arguments[0])){const input=document.getElementById(id);input.value=value;input.dispatchEvent(new Event('input',{bubbles:true}));} document.getElementById('signin-password').form.requestSubmit();`, [{ 'signin-name': credentials.username, 'signin-password': credentials.password }]);
+  // A restore writes a new signing key (owner's answer 42): the window forgets
+  // its stored sign-in, so the page itself leads the owner to its sign-in form.
+  await waitFor(() => execute('return document.getElementById("signin-password")?.closest("details")?.open === true'), 'owner sign-in form opens after restore');
+  assert.equal(await execute('return Array.from(document.querySelectorAll("button")).find(button=>button.textContent.trim()==="Create one-use invitation")?.disabled'), true, 'no invitation with the dead pre-restore sign-in');
+  await execute(`for(const [id,value] of Object.entries(arguments[0])){const input=document.getElementById(id);input.value=value;input.dispatchEvent(new Event('input',{bubbles:true}));} document.getElementById('signin-password').form.querySelector('button').click();`, [{ 'signin-name': credentials.username, 'signin-password': credentials.password }]);
   await waitFor(() => execute('return document.body.innerText.includes("Signed in. You can now create an invitation")'), 'owner signs in again in the window after restore');
   await click('Stop'); await click('Continue');
   await waitFor(async () => !(await invoke('host_status')).running, 'native stop');

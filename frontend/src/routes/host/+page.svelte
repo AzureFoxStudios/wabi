@@ -3,9 +3,9 @@
 	import { goto } from '$app/navigation';
 	import QRCode from 'qrcode';
 	import { canUseDesktopHosting, hostCommand, openCommunity, useCommunityAccount, type HostStatus, type HostAccount } from '$lib/desktopHosting';
-	import { checkCommunityForJoin, createHostedCommunity, hostStateLabel } from '$lib/desktopHostFlow';
+	import { checkCommunityForJoin, createHostedCommunity, hostStateLabel, restoreHostedSnapshot } from '$lib/desktopHostFlow';
 	import type { StarterChannel } from '$lib/api/auth';
-	import { getAuthToken } from '$lib/authSession';
+	import { clearAuthToken, getAuthToken } from '$lib/authSession';
 	import { savedServers } from '$lib/savedServerStore';
 	import { makeInvitation, parseInvitation, parseJoinAddress } from '$lib/hostInvites';
 	import { initializeTheme } from '$lib/theme/initTheme';
@@ -203,7 +203,7 @@
 		simpleInviteRequested = false;
 		await run(action === 'restart' ? 'Starting your community' : $_('host_page.busy_updating'), async () => {
 			if (action === 'backup') { host = await hostCommand<HostStatus>('host_backup', { confirm: true }); message = $_('host_page.msg_snapshot_saved'); }
-			else if (action === 'restore') { host = await hostCommand<HostStatus>('host_restore', { id: restoring, confirm: true }); clearInvitation(); message = $_('host_page.msg_snapshot_restored'); }
+			else if (action === 'restore') { host = await restoreHostedSnapshot(hostCommand, restoring, host?.localUrl, clearAuthToken); authRevision++; clearInvitation(); message = $_('host_page.msg_snapshot_restored'); }
 			else if (action === 'stop') host = await hostCommand<HostStatus>('host_stop');
 			else if (action === 'restart') host = await hostCommand<HostStatus>('host_restart');
 			else host = await hostCommand<HostStatus>('host_sharing', { lan: action === 'lan', confirm: true });

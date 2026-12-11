@@ -111,7 +111,10 @@ back a failed restore puts the old tree back with its old key. These come back
 as they were in the snapshot and do not depend on the key: bans, role and
 password changes, bot keys revoked since (bot keys are not signed with
 `jwt_secret`; they work again), invites revoked since and recovery codes used
-since. Repeat those changes after restoring. Copying the data folder back by
+since. Repeat those changes after restoring. Push notifications stop for every
+device registered before the restore: the restore empties the device list in
+the staged `web_push.json` and keeps its server (VAPID) keys, so each person
+turns notifications on again after signing in. Copying the data folder back by
 hand bypasses this and keeps every old sign-in valid.
 
 Stopped operations verify that the held lock still names the same regular file.

@@ -5978,7 +5978,7 @@
     "modal_restore": "Restore this snapshot?",
     "modal_pause": "Pause community connections?",
     "confirm_lan": "This opens an unencrypted HTTP listener on this computer. Only continue on a trusted private network. People on that network can reach the login page; they still need an account or invitation. Router forwarding, HTTPS and calls are separate.",
-    "confirm_restore": "Current members will disconnect. The selected snapshot becomes the active community; the previous data is kept for recovery. Changes made after the snapshot remain only in that preserved copy. Everyone, including you, is signed out and must sign in again with the password they had when the snapshot was taken. These come back as they were in the snapshot: bans, role and password changes, bot keys revoked since (they work again), invites revoked since, and recovery codes used since. Repeat those changes after restoring: ban again, revoke the bot keys again and give out new recovery codes.",
+    "confirm_restore": "Current members will disconnect. The selected snapshot becomes the active community; the previous data is kept for recovery. Changes made after the snapshot remain only in that preserved copy. Everyone, including you, is signed out and must sign in again with the password they had when the snapshot was taken. These come back as they were in the snapshot: bans, role and password changes, bot keys revoked since (they work again), invites revoked since, and recovery codes used since. Repeat those changes after restoring: ban again, revoke the bot keys again and give out new recovery codes. Notifications stop on every device; each person turns them on again after signing in.",
     "confirm_backup": "Members will briefly disconnect while a complete backup is copied and verified. Hosting resumes afterward if it was running.",
     "confirm_stop": "Members will disconnect until you start hosting again. Your saved community stays on this computer.",
     "confirm_restart": "Members will briefly disconnect while the server restarts. Saved data stays in place.",
@@ -6001,7 +6001,7 @@
     "err_clipboard": "Clipboard access was refused. Select and copy the invitation below.",
     "busy_updating": "Updating your community",
     "msg_snapshot_saved": "Snapshot saved. To protect against drive failure, stop hosting and copy the entire hosting folder to another drive.",
-    "msg_snapshot_restored": "Snapshot restored. Every person has been signed out; sign in again with your password. Bot keys work as they did in the snapshot. Previous data was preserved in the recovery folder.",
+    "msg_snapshot_restored": "Snapshot restored. Every person has been signed out; sign in again with your password. Notifications are off on every device until each person turns them on again. Bot keys work as they did in the snapshot. Previous data was preserved in the recovery folder.",
     "community_ph": "Our little corner"
   },
   "msg_item": {

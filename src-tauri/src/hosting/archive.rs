@@ -406,6 +406,40 @@ fn replace_signing_key(tree: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Cut off push for every device registered before the restore (owner's
+/// answers 12 and 42): the snapshot's `web_push.json` keeps its server (VAPID)
+/// keys and members' settings, and loses its device list, so a device signed
+/// out or banned after the snapshot is not brought back. A file the server
+/// could not read is removed (it would set it aside and start fresh anyway;
+/// the snapshot keeps the original).
+fn drop_push_devices(tree: &Path) -> Result<()> {
+    let path = tree.join("web_push.json");
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.to_string()),
+    };
+    let rewritten = match serde_json::from_slice::<serde_json::Value>(&bytes) {
+        Ok(serde_json::Value::Object(mut file)) => {
+            file.insert(
+                "subscriptions".into(),
+                serde_json::Value::Object(Default::default()),
+            );
+            Some(serde_json::to_vec_pretty(&file).map_err(|e| e.to_string())?)
+        }
+        _ => None,
+    };
+    fs::remove_file(&path).map_err(|e| e.to_string())?;
+    if let Some(bytes) = rewritten {
+        write_private(&path, &bytes)?;
+    }
+    #[cfg(unix)]
+    fs::File::open(tree)
+        .and_then(|dir| dir.sync_all())
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 /// Keep current and replacement advisory leases held through tree publication.
 /// A restore never renames a possibly live community or removes its original.
 pub fn install_restore(
@@ -430,6 +464,13 @@ pub fn install_restore(
         let _ = fs::remove_dir_all(staging);
         return Err(
             "Could not write a new sign-in key for the restored community; nothing was replaced"
+                .into(),
+        );
+    }
+    if drop_push_devices(staging).is_err() {
+        let _ = fs::remove_dir_all(staging);
+        return Err(
+            "Could not turn off notifications for devices signed in before the restore; nothing was replaced"
                 .into(),
         );
     }
@@ -889,6 +930,61 @@ mod tests {
         assert_ne!(second_key, key);
         assert_ne!(second_key, b"jwt-identity");
         assert_eq!(second_key.len(), 64);
+    }
+    #[test]
+    fn install_restore_drops_push_devices_but_keeps_vapid_keys() {
+        let t = Temporary::new();
+        let data = t.data();
+        let push = serde_json::json!({
+            "preferences": {"7": {"directMessages": false, "calls": true}},
+            "pushChannels": {"7": ["general"]},
+            "vapidPrivatePem": "PEM-PRIVATE",
+            "vapidPublicB64": "PUBLIC-B64",
+            "vapidSubject": "mailto:owner@example.test",
+            "subscriptions": {
+                "https://push.example.test/device-1": {
+                    "userId": 7, "deviceId": "phone", "endpoint": "https://push.example.test/device-1",
+                    "p256dh": "k", "auth": "a", "platform": "web", "userAgent": null,
+                    "updatedAtMs": 1, "sessionJti": "jti-1", "sessionIat": 1
+                }
+            }
+        });
+        let push_bytes = serde_json::to_vec(&push).unwrap();
+        write_private(&data.join("web_push.json"), &push_bytes).unwrap();
+        let backup = t.0.join("1");
+        snapshot(&data, &backup).unwrap();
+        let original = t.0.join("original");
+        assert!(install_restore(&backup, &data, &t.0.join("staging"), &original).unwrap());
+        let restored: serde_json::Value =
+            serde_json::from_slice(&fs::read(data.join("web_push.json")).unwrap()).unwrap();
+        // Every device registered before the restore stops getting push.
+        assert_eq!(restored["subscriptions"], serde_json::json!({}));
+        // The server keys and members' settings stay, so devices can register again.
+        for field in ["vapidPrivatePem", "vapidPublicB64", "vapidSubject", "preferences", "pushChannels"] {
+            assert_eq!(restored[field], push[field], "{field}");
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(data.join("web_push.json")).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        // The snapshot and the before-restore copy are unchanged.
+        assert_eq!(fs::read(backup.join("data/web_push.json")).unwrap(), push_bytes);
+        validate(&backup).unwrap();
+        assert_eq!(fs::read(original.join("web_push.json")).unwrap(), push_bytes);
+    }
+    #[test]
+    fn install_restore_removes_an_unreadable_push_file() {
+        let t = Temporary::new();
+        let data = t.data();
+        write_private(&data.join("web_push.json"), b"{not json").unwrap();
+        let backup = t.0.join("1");
+        snapshot(&data, &backup).unwrap();
+        let original = t.0.join("original");
+        assert!(install_restore(&backup, &data, &t.0.join("staging"), &original).unwrap());
+        assert!(!data.join("web_push.json").exists());
+        assert_eq!(fs::read(backup.join("data/web_push.json")).unwrap(), b"{not json");
     }
     #[test]
     fn restore_does_not_move_live_data_even_after_backup_validation() {

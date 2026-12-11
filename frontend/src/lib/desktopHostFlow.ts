@@ -61,6 +61,23 @@ export async function createHostedCommunity(
 	return { host: started, account };
 }
 
+/**
+ * Restore a snapshot. A restore writes a new sign-in key (owner answer 42), so
+ * the window's stored owner sign-in is dead: forget it for the address before
+ * and after the restore, so the page shows its sign-in form again. A call the
+ * native side refused outright changed nothing and keeps the sign-in.
+ */
+export async function restoreHostedSnapshot(
+	command: HostCommand,
+	id: string,
+	previousUrl: string | null | undefined,
+	clearToken: (url: string) => void
+): Promise<HostStatus> {
+	const restored = await command<HostStatus>('host_restore', { id, confirm: true });
+	for (const url of new Set([previousUrl, restored.localUrl])) if (url) clearToken(url);
+	return restored;
+}
+
 /** Probe before switching servers, so Join never exposes a first-owner setup flow. */
 export async function checkCommunityForJoin(server: string, request: (url: string, options: RequestInit) => Promise<Response> = fetch): Promise<void> {
 	let response: Response;

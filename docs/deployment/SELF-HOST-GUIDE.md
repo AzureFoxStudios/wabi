@@ -147,7 +147,8 @@ again with the password they had when the snapshot was taken. These come back
 as they were in the snapshot: bans, role and password changes, bot keys revoked
 since (they work again), invites revoked since and recovery codes used since.
 Repeat those changes after restoring: ban again, revoke the bot keys again and
-give out new recovery codes.
+give out new recovery codes. Notifications stop on every device registered
+before the restore; each person turns them on again after signing in.
 Keep the saved `host.json` with a full hosting-folder backup: it records the
 community identity, local port and data location. Restoring on a different
 machine currently needs an operator migration; see
