@@ -1863,3 +1863,49 @@ async fn non_owner_is_refused_before_body_is_parsed() {
     assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE, "other key -> {reply}");
     assert!(!state.admin_peer_actions_granted().await);
 }
+
+/// Wiki pages are a strict site: with the switch on, an admin still cannot
+/// delete another admin's page, while higher rank still reaches lower.
+#[tokio::test]
+async fn wiki_page_deletion_stays_strict_between_admins_with_switch_on() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let state = server(tmp.path()).await;
+    let (owner, admin_a, admin_b, member) = seed(&state).await;
+    let app = app(&state);
+    let wiki = state.wdb.create_channel("peer wiki", ChannelKind::Wiki, owner, false).await.unwrap();
+    for id in [owner, admin_a, admin_b, member] {
+        state.wdb.add_channel_member(&wiki, id, MemberRole::Member).await.unwrap();
+    }
+    let b_page = state.wdb.create_wiki_page(&wiki, "admin b page", "body", admin_b, "", "", 0).await.unwrap();
+    let member_page = state.wdb.create_wiki_page(&wiki, "member page", "body", member, "", "", 0).await.unwrap();
+    set_switch(tmp.path(), Some(SWITCH_ON));
+    assert!(state.admin_peer_actions_granted().await);
+    let delete = |page: String, bearer: String| {
+        let state = state.clone();
+        let app = app.clone();
+        let wiki = wiki.clone();
+        async move {
+            let stamp = state.wdb.get_wiki_page(&wiki, &page).await.unwrap().unwrap().updated_at_micros;
+            call(&app, http("DELETE", &format!("/wiki/{wiki}/pages/{page}?expectedUpdatedAtMicros={stamp}"), &bearer, None, Value::Null)).await
+        }
+    };
+    let deleted = |page: String| {
+        let state = state.clone();
+        let wiki = wiki.clone();
+        async move { state.wdb.get_wiki_page(&wiki, &page).await.unwrap().unwrap().is_deleted }
+    };
+
+    let before = applied(&state);
+    let (status, body) = delete(b_page.clone(), token(&state, admin_a, "a-access", false)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "admin A deleted admin B's page with the switch on: {body}");
+    assert!(body.to_string().contains("Only the author or a moderator of higher rank"), "{body}");
+    assert_eq!(applied(&state), before, "a refused wiki delete wrote something");
+    assert!(!deleted(b_page.clone()).await);
+
+    let (status, body) = delete(member_page.clone(), token(&state, admin_a, "a-access-2", false)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(deleted(member_page).await);
+    let (status, body) = delete(b_page.clone(), token(&state, owner, "o-access", false)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(deleted(b_page).await);
+}

@@ -2013,3 +2013,83 @@ async fn bot_keys_and_grants_need_the_owner_password_step_up() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(state.bot_registry.authenticate(&rotated).await, None);
 }
+
+#[tokio::test]
+async fn a_bot_cannot_delete_a_page_it_did_not_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let human = state
+        .wdb
+        .create_user("project-human", None, "test-hash")
+        .await
+        .unwrap();
+    state.wdb.claim_owner(human).await.unwrap();
+    *state.owner_user_id.write().await = Some(human as i64);
+    let bot = state
+        .wdb
+        .create_user("project-bot", None, "test-hash")
+        .await
+        .unwrap();
+    let (token, _) = state.bot_registry.create(bot).await.unwrap();
+    let credential = format!("Bot {token}");
+    let project = state
+        .wdb
+        .create_channel("Project", ChannelKind::Planning, human, false)
+        .await
+        .unwrap();
+    state
+        .wdb
+        .add_channel_member(&project, human, MemberRole::Member)
+        .await
+        .unwrap();
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    assert_eq!(
+        request_with(
+            &app,
+            Method::POST,
+            "/bot/project-access",
+            &jwt(&state, human),
+            Some(&stepup(&state, human)),
+            json!({"botUserId":bot, "channelId":project, "allow":true})
+        )
+        .await
+        .0,
+        StatusCode::OK,
+    );
+    let page = state
+        .wdb
+        .create_wiki_page(&project, "Human notes", "written by a person", human, "", "", 0)
+        .await
+        .unwrap();
+    let stamp = state
+        .wdb
+        .get_wiki_page(&project, &page)
+        .await
+        .unwrap()
+        .unwrap()
+        .updated_at_micros;
+    // The bot can read the project's pages, so the refusal is about authorship.
+    assert_eq!(
+        request(&app, Method::GET, &format!("/wiki/{project}/pages"), &credential, json!(null))
+            .await
+            .0,
+        StatusCode::OK
+    );
+
+    let seq = state.wdb.engine().projection_state().applied_commit_seq();
+    let (status, body) = request(
+        &app,
+        Method::DELETE,
+        &format!("/wiki/{project}/pages/{page}?expectedUpdatedAtMicros={stamp}"),
+        &credential,
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a bot deleted a person's page: {body}");
+    assert!(
+        body.to_string().contains("Only the author or a moderator of higher rank"),
+        "{body}"
+    );
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), seq);
+    assert!(!state.wdb.get_wiki_page(&project, &page).await.unwrap().unwrap().is_deleted);
+}

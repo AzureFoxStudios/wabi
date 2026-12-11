@@ -2769,3 +2769,176 @@ async fn a_non_member_admins_run_cannot_have_a_bot_rewrite_a_higher_ranks_page()
     run = body;
     assert_eq!(stored(member).await.body, "admin bypass via bot", "{run}");
 }
+
+async fn wiki_delete(
+    app: &Router,
+    state: &AppState,
+    ch: &str,
+    page: &str,
+    token: &str,
+) -> (StatusCode, Value) {
+    let stamp = state.wdb.get_wiki_page(ch, page).await.unwrap().unwrap().updated_at_micros;
+    request(
+        app,
+        Method::DELETE,
+        &format!("/wiki/{ch}/pages/{page}?expectedUpdatedAtMicros={stamp}"),
+        token,
+        Value::Null,
+    )
+    .await
+}
+
+async fn wiki_edit(
+    app: &Router,
+    state: &AppState,
+    ch: &str,
+    page: &str,
+    token: &str,
+    body: &str,
+) -> (StatusCode, Value) {
+    let stamp = state.wdb.get_wiki_page(ch, page).await.unwrap().unwrap().updated_at_micros;
+    request(
+        app,
+        Method::PUT,
+        &format!("/wiki/{ch}/pages/{page}"),
+        token,
+        json!({"expectedUpdatedAtMicros": stamp, "title": "edited", "body": body}),
+    )
+    .await
+}
+
+fn guest_jwt(state: &AppState, uid: u64) -> String {
+    let now = chrono::Utc::now().timestamp();
+    jsonwebtoken::encode(
+        &jsonwebtoken::Header::default(),
+        &JwtClaims {
+            sub: uid.to_string(),
+            username: "guest".into(),
+            is_guest: true,
+            exp: now + 3600,
+            iat: now,
+            jti: uuid::Uuid::new_v4().to_string(),
+            stepup: false,
+            token_type: "access".into(),
+        },
+        &jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes()),
+    )
+    .unwrap()
+}
+
+const WIKI_DELETE_REFUSAL: &str = "Only the author or a moderator of higher rank";
+
+#[tokio::test]
+async fn wiki_page_deletion_is_left_to_its_author_or_higher_staff() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let ([owner, admin_a, admin_b, mod_m, mod_n, member], _) = ranked_forum(&state).await;
+    let member_v = state
+        .wdb
+        .create_user("member v", None, "registered-test-hash")
+        .await
+        .unwrap();
+    let guest = state.wdb.create_user("visiting guest", None, "").await.unwrap();
+    // Everyone is a member, so nobody reaches the pages through the staff bypass.
+    let ch = channel(
+        &state,
+        &[owner, admin_a, admin_b, mod_m, mod_n, member, member_v, guest],
+        ChannelKind::Wiki,
+    )
+    .await;
+    let mut pages = std::collections::HashMap::new();
+    for author in [owner, admin_b, mod_m, member, member_v] {
+        let page = state
+            .wdb
+            .create_wiki_page(&ch, &format!("page by {author}"), "original body", author, "", "", 0)
+            .await
+            .unwrap();
+        pages.insert(author, page);
+    }
+    let app = create_api_router(state.clone()).with_state(state.clone());
+
+    let seq = state.wdb.engine().projection_state().applied_commit_seq();
+    for (actor, author, why) in [
+        (member_v, member, "a member deleted another member's page"),
+        (member, mod_m, "a member deleted a moderator's page"),
+        (mod_n, mod_m, "a moderator deleted an equal moderator's page"),
+        (admin_a, admin_b, "an admin deleted an equal admin's page"),
+        (mod_m, owner, "a moderator deleted the owner's page"),
+    ] {
+        let (status, body) =
+            wiki_delete(&app, &state, &ch, &pages[&author], &jwt(&state, actor)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{why}: {body}");
+        assert!(
+            body.to_string().contains(WIKI_DELETE_REFUSAL),
+            "{why}: unexpected refusal {body}"
+        );
+    }
+    assert_eq!(
+        state.wdb.engine().projection_state().applied_commit_seq(),
+        seq,
+        "a refused wiki delete wrote something"
+    );
+    for page in pages.values() {
+        assert!(!state.wdb.get_wiki_page(&ch, page).await.unwrap().unwrap().is_deleted);
+    }
+
+    // Editing stays open to every participant, guests included.
+    let (status, body) =
+        wiki_edit(&app, &state, &ch, &pages[&member], &jwt(&state, member_v), "edited by v").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) =
+        wiki_edit(&app, &state, &ch, &pages[&member], &guest_jwt(&state, guest), "guest edit").await;
+    assert_eq!(status, StatusCode::OK, "a guest participant could not edit: {body}");
+    let stored = state.wdb.get_wiki_page(&ch, &pages[&member]).await.unwrap().unwrap();
+    assert_eq!(stored.body, "guest edit");
+    assert_eq!(stored.author_user_id, member);
+
+    // A guest who may edit still cannot delete someone else's page.
+    let seq = state.wdb.engine().projection_state().applied_commit_seq();
+    let (status, body) =
+        wiki_delete(&app, &state, &ch, &pages[&member], &guest_jwt(&state, guest)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a guest deleted a member's page: {body}");
+    assert!(body.to_string().contains(WIKI_DELETE_REFUSAL), "{body}");
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), seq);
+    assert!(!state.wdb.get_wiki_page(&ch, &pages[&member]).await.unwrap().unwrap().is_deleted);
+
+    // Higher server staff reach lower ranks, the owner anyone, an author their own page.
+    for (actor, author) in [
+        (mod_m, member),
+        (admin_a, mod_m),
+        (owner, admin_b),
+        (member_v, member_v),
+    ] {
+        let (status, body) =
+            wiki_delete(&app, &state, &ch, &pages[&author], &jwt(&state, actor)).await;
+        assert_eq!(status, StatusCode::OK, "{actor} could not delete the page by {author}: {body}");
+        assert!(state.wdb.get_wiki_page(&ch, &pages[&author]).await.unwrap().unwrap().is_deleted);
+    }
+    // The owner's page was never reached by anyone but staff of lower rank.
+    assert!(!state.wdb.get_wiki_page(&ch, &pages[&owner]).await.unwrap().unwrap().is_deleted);
+}
+
+#[tokio::test]
+async fn in_a_group_only_the_author_deletes_a_wiki_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let ([_, admin_a, _, _, _, member], _) = ranked_forum(&state).await;
+    let group = channel(&state, &[admin_a, member], ChannelKind::GroupDm).await;
+    let page = state
+        .wdb
+        .create_wiki_page(&group, "group page", "original body", member, "", "", 0)
+        .await
+        .unwrap();
+    let app = create_api_router(state.clone()).with_state(state.clone());
+
+    let seq = state.wdb.engine().projection_state().applied_commit_seq();
+    let (status, body) = wiki_delete(&app, &state, &group, &page, &jwt(&state, admin_a)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a server admin deleted a group member's page: {body}");
+    assert!(body.to_string().contains(WIKI_DELETE_REFUSAL), "{body}");
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), seq);
+    assert!(!state.wdb.get_wiki_page(&group, &page).await.unwrap().unwrap().is_deleted);
+
+    let (status, body) = wiki_delete(&app, &state, &group, &page, &jwt(&state, member)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(state.wdb.get_wiki_page(&group, &page).await.unwrap().unwrap().is_deleted);
+}

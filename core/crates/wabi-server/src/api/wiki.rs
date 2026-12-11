@@ -212,6 +212,25 @@ async fn delete_page(
     authorization
         .run(&operation_state, async move {
             require_bypass_rank(&state, auth.user_id, &channel, &page_id).await?;
+            // Only the author, or server staff who strictly outrank the author
+            // outside a DM or group, delete a page; editing stays open. Wiki
+            // pages are a strict site, so the admins-on-admins switch does not
+            // reach this check. An edit never changes the author, so reading it
+            // before the wiki write lock is safe.
+            let page = state
+                .wdb
+                .get_wiki_page(&channel_id, &page_id)
+                .await?
+                .filter(|page| !page.is_deleted)
+                .ok_or_else(|| AppError::NotFound("wiki page not found".into()))?;
+            crate::api::gallery::require_author_or_moderator(
+                &state,
+                &auth,
+                &channel_id,
+                page.author_user_id,
+                None,
+            )
+            .await?;
             state
                 .wdb
                 .delete_wiki_page_checked(

@@ -105,6 +105,7 @@ const TABLE: &[(&str, &str, &str, Class)] = &[
     ("api/tailcat.rs", "revoke_key", "may_change_keys(", Strict),
     ("api/tailcat.rs", "set_key_access", "may_change_keys(", Strict),
     ("api/wiki.rs", "delete_page", "require_bypass_rank(", Strict),
+    ("api/wiki.rs", "delete_page", "require_author_or_moderator(", Strict),
     ("api/wiki.rs", "require_bypass_rank", ".outranks(", Strict),
     ("api/wiki.rs", "require_bypass_rank", "require_bypass_rank(", Def),
     ("api/wiki.rs", "update_page", "require_bypass_rank(", Strict),
