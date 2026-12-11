@@ -6137,7 +6137,8 @@
    "group": "accounts",
    "question": "fifth reply, 8",
    "blocked_on_owner": false,
-   "source": "docs/audits/evidence/2026-12-authz/results/followup-plan.json : wf_5115a370-d4a/fu-revise:signout-tabs"
+   "source": "docs/audits/evidence/2026-12-authz/results/followup-plan.json : wf_5115a370-d4a/fu-revise:signout-tabs",
+   "build_note": "Added in round 8c2 review: f8-push-follows-ended-sign-in reaches web and desktop users only through this task. Its test must also show that the sign-out sequence sends POST /api/auth/logout with the bearer captured before clearAuthSession when the push DELETE is refused (unsubscribeWebPush resolves after logging a refused DELETE, for example a 401 from an expired token) and when the push unsubscribe never settles. After building it, rerun the owner_hands phone check of f8-push-follows-ended-sign-in."
   },
   "f8-tui-logout-tells-server": {
    "id": "f8-tui-logout-tells-server",
@@ -6203,7 +6204,11 @@
    "group": "accounts",
    "question": "fifth reply, 8",
    "blocked_on_owner": false,
-   "source": "docs/audits/evidence/2026-12-authz/results/followup-plan.json : wf_5115a370-d4a/fu-revise:signout-tabs"
+   "source": "docs/audits/evidence/2026-12-authz/results/followup-plan.json : wf_5115a370-d4a/fu-revise:signout-tabs",
+   "build_note": "Round 8c2 review (confirmed): what was built (6c16dc3, 646e7f3) is server-side only. POST /api/auth/logout now deletes the push records of the ended sign-in, and delivery skips and deletes a record of an ended sign-in. Only a client that calls /api/auth/logout reaches this: today that is the terminal client (de0a0f3). The web and desktop app's handleLogout (frontend/src/routes/+page.svelte) never calls /api/auth/logout, so for web and desktop users the sign-in is not ended and push still outlives a sign-out whose push DELETE was refused (expired access token). Do not record or describe this task as stopping push after sign-out in the web or desktop app until f8-web-signout-tells-server (round 8f) is built. The owner_hands phone check runs in the web/PWA client, so it is deferred to round 8f and is rerun after f8-web-signout-tells-server is built.",
+   "owner_hands_depends_on": [
+    "f8-web-signout-tells-server"
+   ]
   },
   "f8-docs-single-signout": {
    "id": "f8-docs-single-signout",
