@@ -1,0 +1,349 @@
+"""scripts/launch.sh switches the server's call relay on only when it starts coturn.
+
+The server reads WABI_TURN_ENABLED, WABI_TURN_URI and WABI_TURN_SECRET or
+TURN_HMAC_KEY (core/crates/wabi-server/src/config.rs); coturn reads
+TURN_HMAC_KEY (docker-compose.yml, turn-server/turnserver.conf.template).
+These tests run the launch.sh functions against a temporary .env.
+
+They cannot prove that compose recreates the containers with the new values,
+that coturn accepts the server's relay passwords, that the ports are reachable
+from outside, or that a real call between two networks connects.
+"""
+
+import os
+import pathlib
+import re
+import subprocess
+import tempfile
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+LAUNCH = ROOT / 'scripts' / 'launch.sh'
+CONFIG_RS = ROOT / 'core' / 'crates' / 'wabi-server' / 'src' / 'config.rs'
+COMPOSE = ROOT / 'docker-compose.yml'
+TEMPLATE = ROOT / 'turn-server' / 'turnserver.conf.template'
+
+FUNCTIONS = ['upsert_env_file_key', 'generate_secret',
+             'turn_relay_host_from_external_ip', 'settle_call_relay_env']
+
+
+def launch_text() -> str:
+    return LAUNCH.read_text()
+
+
+def function_text(name: str) -> str:
+    match = re.search(r'^' + re.escape(name) + r'\(\) \{\n.*?^\}$', launch_text(), re.M | re.S)
+    if match is None:
+        raise AssertionError(f'{name} is not defined in scripts/launch.sh')
+    return match.group(0)
+
+
+def top_level_lines(text: str):
+    """Yield (index, line) for lines outside function bodies and heredocs."""
+    depth = 0
+    heredoc_end = None
+    for index, line in enumerate(text.splitlines()):
+        if heredoc_end is not None:
+            if line == heredoc_end:
+                heredoc_end = None
+            continue
+        if re.match(r'^[A-Za-z_][A-Za-z0-9_]*\(\) \{$', line):
+            depth += 1
+            continue
+        if depth and line == '}':
+            depth -= 1
+            continue
+        heredoc = re.search(r'<<-?\s*[\'"]?(\w+)[\'"]?', line)
+        if heredoc:
+            heredoc_end = heredoc.group(1)
+        if depth == 0:
+            yield index, line
+
+
+class LaunchShCallRelayTest(unittest.TestCase):
+    def run_settle(self, env_text: str, profile: bool, env_file: pathlib.Path | None = None):
+        if env_file is None:
+            directory = tempfile.mkdtemp()
+            self.addCleanup(lambda: subprocess.run(['rm', '-rf', directory]))
+            env_file = pathlib.Path(directory) / '.env'
+            env_file.write_text(env_text)
+        functions = '\n'.join(function_text(name) for name in FUNCTIONS)
+        script = '\n'.join([
+            'set -euo pipefail',
+            functions,
+            f'ENV_FILE={str(env_file)!r}',
+            f'USE_TURN_PROFILE={"true" if profile else "false"}',
+            'COMPOSE_DISPLAY="docker compose"',
+            'COMPOSE_FILE=docker-compose.yml',
+            'set -a; source "$ENV_FILE"; set +a',
+            'settle_call_relay_env',
+            'echo "EXPORT TURN_HMAC_KEY=$(printenv TURN_HMAC_KEY || true)"',
+            'echo "EXPORT WABI_TURN_ENABLED=$(printenv WABI_TURN_ENABLED || true)"',
+            'echo "EXPORT WABI_TURN_URI=$(printenv WABI_TURN_URI || true)"',
+        ])
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith(('WABI_TURN_', 'TURN_', 'LAUNCH_CALL_RELAY'))}
+        result = subprocess.run(['bash', '-c', script], capture_output=True, text=True, env=env)
+        output = result.stdout + result.stderr
+        exports = dict(re.findall(r'^EXPORT (\w+)=(.*)$', result.stdout, re.M))
+        return env_file, result.returncode, output, exports
+
+    @staticmethod
+    def file_values(env_file: pathlib.Path) -> dict:
+        values = {}
+        for line in env_file.read_text().splitlines():
+            if '=' in line and not line.startswith('#'):
+                key, value = line.split('=', 1)
+                values[key] = value
+        return values
+
+    # 1
+    def test_public_ip_switches_relay_on_and_never_prints_the_secret(self):
+        env_file, code, output, exports = self.run_settle(
+            'TURN_HMAC_KEY=k1\nTURN_EXTERNAL_IP=203.0.113.7\n', profile=True)
+        self.assertEqual(code, 0, output)
+        values = self.file_values(env_file)
+        self.assertEqual(values.get('WABI_TURN_ENABLED'), 'true')
+        self.assertEqual(values.get('WABI_TURN_URI'), 'turn:203.0.113.7:3478')
+        self.assertEqual(values.get('LAUNCH_CALL_RELAY_SWITCH'), 'on')
+        self.assertEqual(values.get('TURN_HMAC_KEY'), 'k1')
+        self.assertEqual(exports['WABI_TURN_ENABLED'], 'true')
+        self.assertEqual(exports['WABI_TURN_URI'], 'turn:203.0.113.7:3478')
+        self.assertEqual(exports['TURN_HMAC_KEY'], 'k1')
+        self.assertIn('Call relay: on', output)
+        self.assertNotIn('k1', output.replace('EXPORT TURN_HMAC_KEY=k1', ''))
+
+    # 2
+    def test_old_script_file_gets_a_new_shared_secret(self):
+        env_file, code, output, exports = self.run_settle(
+            'TURN_SHARED_SECRET=old\nTURN_EXTERNAL_IP=203.0.113.7\n', profile=True)
+        self.assertEqual(code, 0, output)
+        values = self.file_values(env_file)
+        key = values.get('TURN_HMAC_KEY', '')
+        self.assertNotEqual(key, '')
+        self.assertNotEqual(key, 'old')
+        self.assertEqual(values.get('TURN_SHARED_SECRET'), 'old')
+        self.assertEqual(exports['TURN_HMAC_KEY'], key)
+        visible = output.replace(f'EXPORT TURN_HMAC_KEY={key}', '')
+        self.assertIn('TURN_SHARED_SECRET', visible)
+        self.assertNotIn(key, visible)
+        self.assertNotIn('=old', visible)
+        self.assertEqual(values.get('WABI_TURN_ENABLED'), 'true')
+
+    # 3
+    def test_placeholder_secret_is_replaced(self):
+        for placeholder in ['REPLACE_ME_openssl_rand_base64_32', 'replace_with_long_random_shared_secret', '']:
+            with self.subTest(placeholder=placeholder):
+                env_file, code, output, _ = self.run_settle(
+                    f'TURN_HMAC_KEY={placeholder}\nTURN_EXTERNAL_IP=203.0.113.7\n', profile=True)
+                self.assertEqual(code, 0, output)
+                key = self.file_values(env_file).get('TURN_HMAC_KEY', '')
+                self.assertNotEqual(key, '')
+                self.assertNotEqual(key, placeholder)
+                self.assertFalse(key.startswith(('REPLACE_ME', 'replace_with')))
+
+    # 4
+    def test_unreachable_addresses_keep_relay_off_until_a_public_one_is_set(self):
+        cases = {
+            '127.0.0.1': False,
+            '192.168.1.10': True,
+            '10.0.0.5': True,
+            '100.64.0.1': True,
+            '172.16.0.1': True,
+            'fd00::1': True,
+            'fe80::1': True,
+            '0.0.0.0': False,
+            '256.1.1.1': False,
+            'turn.example': False,
+        }
+        for address, private in cases.items():
+            with self.subTest(address=address):
+                env_file, code, output, exports = self.run_settle(
+                    f'TURN_HMAC_KEY=k1\nTURN_EXTERNAL_IP={address}\n', profile=True)
+                self.assertEqual(code, 0, output)
+                text = env_file.read_text()
+                self.assertNotIn('WABI_TURN_', text)
+                self.assertNotIn('LAUNCH_CALL_RELAY_SWITCH', text)
+                self.assertIn('Call relay: off', output)
+                self.assertEqual(exports['WABI_TURN_ENABLED'], '')
+                if private:
+                    self.assertIn('private address', output)
+                else:
+                    self.assertNotIn('private address', output)
+                env_file.write_text(text.replace(f'TURN_EXTERNAL_IP={address}', 'TURN_EXTERNAL_IP=203.0.113.7'))
+                _, code, output, _ = self.run_settle('', profile=True, env_file=env_file)
+                self.assertEqual(code, 0, output)
+                values = self.file_values(env_file)
+                self.assertEqual(values.get('WABI_TURN_ENABLED'), 'true')
+                self.assertEqual(values.get('WABI_TURN_URI'), 'turn:203.0.113.7:3478')
+
+    # 5 (192.0.2.0/24 is a public documentation range and counts as public)
+    def test_ipv6_brackets_and_public_part_of_a_pair(self):
+        cases = {
+            '2001:db8::7': 'turn:[2001:db8::7]:3478',
+            '203.0.113.7/172.17.0.2': 'turn:203.0.113.7:3478',
+            '192.0.2.10': 'turn:192.0.2.10:3478',
+        }
+        for address, uri in cases.items():
+            with self.subTest(address=address):
+                env_file, code, output, _ = self.run_settle(
+                    f'TURN_HMAC_KEY=k1\nTURN_EXTERNAL_IP={address}\n', profile=True)
+                self.assertEqual(code, 0, output)
+                self.assertEqual(self.file_values(env_file).get('WABI_TURN_URI'), uri)
+
+    # 6
+    def test_operator_uri_without_enabled_is_left_alone(self):
+        text = 'TURN_HMAC_KEY=k1\nTURN_EXTERNAL_IP=203.0.113.7\nWABI_TURN_URI=turn:turn.example.com:3478\n'
+        env_file, code, output, _ = self.run_settle(text, profile=True)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(env_file.read_text(), text)
+        self.assertIn('set WABI_TURN_ENABLED=true yourself', output)
+
+    # 7
+    def test_empty_turn_secret_line(self):
+        text = 'TURN_HMAC_KEY=k1\nTURN_EXTERNAL_IP=203.0.113.7\nWABI_TURN_SECRET=\n'
+        env_file, code, output, _ = self.run_settle(text, profile=True)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(env_file.read_text(), text)
+        self.assertIn('WABI_TURN_SECRET', output)
+        self.assertIn('Call relay: off', output)
+
+        text = ('TURN_HMAC_KEY=k1\nTURN_EXTERNAL_IP=203.0.113.7\nWABI_TURN_SECRET=\n'
+                'WABI_TURN_ENABLED=true\nWABI_TURN_URI=turn:203.0.113.7:3478\n')
+        for profile in (True, False):
+            with self.subTest(profile=profile):
+                env_file, code, output, _ = self.run_settle(text, profile=profile)
+                self.assertEqual(code, 1, output)
+                self.assertIn('WABI_TURN_SECRET', output)
+
+    # 8
+    def test_differing_turn_secret(self):
+        text = 'TURN_HMAC_KEY=k1\nTURN_EXTERNAL_IP=203.0.113.7\nWABI_TURN_SECRET=other\n'
+        env_file, code, output, _ = self.run_settle(text, profile=True)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(env_file.read_text(), text)
+        self.assertIn('WABI_TURN_SECRET', output)
+        self.assertIn('TURN_HMAC_KEY', output)
+        self.assertNotIn('other', output)
+
+    # 9
+    def test_values_the_server_refuses_stop_the_script(self):
+        for value, profile in [('maybe', True), ('maybe', False), ('', False), ('', True)]:
+            with self.subTest(value=value, profile=profile):
+                text = f'TURN_HMAC_KEY=k1\nTURN_EXTERNAL_IP=203.0.113.7\nWABI_TURN_ENABLED={value}\n'
+                env_file, code, output, _ = self.run_settle(text, profile=profile)
+                self.assertEqual(code, 1, output)
+                self.assertIn('WABI_TURN_ENABLED', output)
+                self.assertEqual(env_file.read_text(), text)
+
+    def test_enabled_without_uri_stops_the_script(self):
+        text = 'TURN_HMAC_KEY=k1\nTURN_EXTERNAL_IP=203.0.113.7\nWABI_TURN_ENABLED=true\n'
+        for profile in (True, False):
+            with self.subTest(profile=profile):
+                env_file, code, output, _ = self.run_settle(text, profile=profile)
+                self.assertEqual(code, 1, output)
+                self.assertIn('WABI_TURN_URI', output)
+
+    # 10
+    def test_operator_off_switch_is_kept(self):
+        text = 'TURN_HMAC_KEY=k1\nTURN_EXTERNAL_IP=203.0.113.7\nWABI_TURN_ENABLED=false\n'
+        env_file, code, output, _ = self.run_settle(text, profile=True)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(env_file.read_text(), text)
+        self.assertIn('Call relay: off', output)
+
+    # 11
+    def test_script_switch_follows_the_profile(self):
+        env_file, code, output, _ = self.run_settle(
+            'TURN_HMAC_KEY=k1\nTURN_EXTERNAL_IP=203.0.113.7\n', profile=True)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.file_values(env_file).get('LAUNCH_CALL_RELAY_SWITCH'), 'on')
+
+        _, code, output, exports = self.run_settle('', profile=False, env_file=env_file)
+        self.assertEqual(code, 0, output)
+        values = self.file_values(env_file)
+        self.assertEqual(values.get('WABI_TURN_ENABLED'), 'false')
+        self.assertEqual(values.get('LAUNCH_CALL_RELAY_SWITCH'), 'paused')
+        self.assertEqual(values.get('WABI_TURN_URI'), 'turn:203.0.113.7:3478')
+        self.assertEqual(exports['WABI_TURN_ENABLED'], 'false')
+        self.assertIn('Call relay: off', output)
+        self.assertIn('--profile turn stop coturn', output)
+
+        _, code, output, exports = self.run_settle('', profile=True, env_file=env_file)
+        self.assertEqual(code, 0, output)
+        values = self.file_values(env_file)
+        self.assertEqual(values.get('WABI_TURN_ENABLED'), 'true')
+        self.assertEqual(values.get('LAUNCH_CALL_RELAY_SWITCH'), 'on')
+        self.assertEqual(exports['WABI_TURN_ENABLED'], 'true')
+        self.assertIn('Call relay: on', output)
+
+    # 12
+    def test_operator_on_switch_is_kept_without_coturn(self):
+        text = ('TURN_HMAC_KEY=k1\nTURN_EXTERNAL_IP=203.0.113.7\nWABI_TURN_ENABLED=true\n'
+                'WABI_TURN_URI=turn:turn.example.com:3478\n')
+        env_file, code, output, _ = self.run_settle(text, profile=False)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(env_file.read_text(), text)
+        self.assertIn('set by you', output)
+
+    def test_operator_uri_with_another_ip_is_kept_with_a_warning(self):
+        text = ('TURN_HMAC_KEY=k1\nTURN_EXTERNAL_IP=203.0.113.7\nWABI_TURN_ENABLED=true\n'
+                'WABI_TURN_URI=turn:198.51.100.4:3478\n')
+        env_file, code, output, _ = self.run_settle(text, profile=True)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(env_file.read_text(), text)
+        self.assertIn('198.51.100.4', output)
+        self.assertIn('203.0.113.7', output)
+
+    # 13
+    def test_no_relay_without_coturn_changes_nothing(self):
+        text = 'TURN_HMAC_KEY=k1\nTURN_EXTERNAL_IP=203.0.113.7\n'
+        env_file, code, output, _ = self.run_settle(text, profile=False)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(env_file.read_bytes(), text.encode())
+        self.assertIn('Call relay: off', output)
+        self.assertIn('may not connect', output)
+
+    # Text checks
+    def test_generated_env_uses_the_shared_secret_name(self):
+        heredoc = re.search(r'cat > "\$ENV_FILE" <<EOF\n(.*?)\nEOF\n', launch_text(), re.S)
+        self.assertIsNotNone(heredoc)
+        body = heredoc.group(1)
+        self.assertIn('TURN_HMAC_KEY=$turn_secret', body)
+        self.assertNotIn('TURN_SHARED_SECRET=', body)
+        self.assertNotIn('TURN_CREDENTIAL_TTL_SECONDS', body)
+
+    def test_validate_security_config_does_not_check_the_unread_name(self):
+        self.assertNotIn('TURN_SHARED_SECRET', function_text('validate_security_config'))
+        self.assertIn('TURN_HMAC_KEY', function_text('validate_security_config'))
+
+    def test_settle_runs_after_env_source_and_before_compose(self):
+        lines = list(top_level_lines(launch_text()))
+        def first(pattern):
+            for index, line in lines:
+                if re.search(pattern, line):
+                    return index
+            self.fail(f'no top-level line matches {pattern}')
+        settle = first(r'^settle_call_relay_env\s*$')
+        self.assertLess(first(r'source "\$ENV_FILE"'), settle)
+        self.assertLess(settle, first(r'^validate_security_config\s*$'))
+        self.assertLess(settle, first(r'\bup -d\b'))
+
+    def test_no_will_not_connect_wording(self):
+        self.assertNotIn('will not connect', launch_text())
+
+    def test_launch_sh_parses(self):
+        result = subprocess.run(['bash', '-n', str(LAUNCH)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    # Name guards
+    def test_names_match_server_and_coturn(self):
+        config = CONFIG_RS.read_text()
+        for name in ['WABI_TURN_ENABLED', 'WABI_TURN_URI', 'WABI_TURN_SECRET', 'TURN_HMAC_KEY']:
+            self.assertIn(f'lookup("{name}")', config)
+        self.assertIn('TURN_HMAC_KEY=${TURN_HMAC_KEY', COMPOSE.read_text())
+        self.assertIn('static-auth-secret=${TURN_HMAC_KEY}', TEMPLATE.read_text())
+
+
+if __name__ == '__main__':
+    unittest.main()
