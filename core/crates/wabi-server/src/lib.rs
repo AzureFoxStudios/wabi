@@ -62,6 +62,12 @@ pub mod websocket;
 #[cfg(test)]
 #[path = "../../wabi-consensus/src/fork_gate.rs"]
 mod fork_gate;
+// Test binaries only: the Engine.IO polling reader the integration tests use,
+// included so the unit-test socket fixture reads the connect answer with the
+// same code and the same deadline instead of a copy.
+#[cfg(test)]
+#[path = "../tests/fixtures/socket_connect.rs"]
+mod socket_connect;
 
 #[cfg(feature = "wabi-lore")]
 pub mod lore;
