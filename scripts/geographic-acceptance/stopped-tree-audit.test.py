@@ -206,6 +206,41 @@ m.compare(*sys.argv[2:])
         (self.right / "wabidb/root_key").write_text("invalid")
         self.refuses("MISSING_CORE_MATERIAL")
 
+    def test_rotated_signing_key_is_opt_in_and_checked(self):
+        (self.right / "jwt_secret").write_text("ab" * 32)
+        receipt = self.run_audit()
+        self.assertEqual(receipt["result"], "FAIL")
+        self.assertEqual(receipt["changedEntries"], 1)
+        receipt = self.run_audit(rotated_signing_key=True)
+        self.assertEqual(receipt["result"], "PASS")
+        self.assertTrue(receipt["signingKeyRotated"])
+        self.assertNotIn("abab", json.dumps(receipt))
+        # Any other difference still fails.
+        (self.right / "unknown/record").write_text("different")
+        self.assertEqual(self.run_audit(rotated_signing_key=True)["result"], "FAIL")
+        (self.right / "unknown/record").write_text("private-fixture-content")
+        # The new key must be 64 hex characters and differ from the old one.
+        for bad in ("not-hex-" * 8, "ab" * 31, "ab" * 200):
+            (self.right / "jwt_secret").write_text(bad)
+            self.refuses("INVALID_ROTATED_KEY", rotated_signing_key=True)
+        (self.right / "jwt_secret").write_text("")
+        self.refuses("MISSING_CORE_MATERIAL", rotated_signing_key=True)
+        (self.left / "jwt_secret").write_text("cd" * 32)
+        (self.right / "jwt_secret").write_text("cd" * 32)
+        self.refuses("SIGNING_KEY_NOT_ROTATED", rotated_signing_key=True)
+        output = subprocess.run([sys.executable, str(SCRIPT), "--left-data", str(self.left),
+                                 "--left-uploads", str(self.left / "uploads"), "--right-data", str(self.right),
+                                 "--right-uploads", str(self.right / "uploads"), "--rotated-signing-key"],
+                                text=True, capture_output=True, timeout=10)
+        self.assertEqual(json.loads(output.stdout)["reason"], "SIGNING_KEY_NOT_ROTATED")
+        (self.right / "jwt_secret").write_text("ef" * 32)
+        output = subprocess.run([sys.executable, str(SCRIPT), "--left-data", str(self.left),
+                                 "--left-uploads", str(self.left / "uploads"), "--right-data", str(self.right),
+                                 "--right-uploads", str(self.right / "uploads"), "--rotated-signing-key"],
+                                text=True, capture_output=True, timeout=10)
+        self.assertEqual(output.returncode, 0, output.stdout)
+        self.assertEqual(json.loads(output.stdout)["result"], "PASS")
+
     def test_mutating_file_detected_and_cli_failure_redacted(self):
         original = os.read
         mutated = False

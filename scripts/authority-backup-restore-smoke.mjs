@@ -147,9 +147,22 @@ try {
 		]);
 		const restoredFiles = await instanceFiles(`${scratch}/encrypted-restored`);
 		assert.ok(restoredFiles.every(file => !runtimeLocks.has(file.path)), 'encrypted restore omits runtime lock files before startup');
-		assert.deepEqual(restoredFiles, sourceFiles.filter(file => !runtimeLocks.has(file.path)), 'encrypted restore must preserve every persistent data and upload file');
+		// A plain restore of a stopped backup writes a new sign-in key
+		// (data/jwt_secret), so every earlier sign-in is refused; everything
+		// else stays byte-exact.
+		const persistent = file => !runtimeLocks.has(file.path) && file.path !== 'data/jwt_secret';
+		assert.deepEqual(restoredFiles.filter(persistent), sourceFiles.filter(persistent), 'encrypted restore must preserve every persistent data and upload file');
+		const restoredKey = restoredFiles.find(file => file.path === 'data/jwt_secret');
+		assert.ok(restoredKey, 'encrypted restore writes a sign-in key');
+		assert.notEqual(restoredKey.sha256, sourceFiles.find(file => file.path === 'data/jwt_secret').sha256, 'encrypted restore writes a new sign-in key');
+		assert.match(await readFile(`${scratch}/encrypted-restored/data/jwt_secret`, 'utf8'), /^[0-9a-f]{64}$/);
+		assert.equal((await stat(`${scratch}/encrypted-restored/data/jwt_secret`)).mode & 0o777, 0o600);
 		const encryptedRestored = await start('encrypted-restored');
-		await verify(encryptedRestored, account, channelId, ['Before snapshot'], [], [firstUpload]);
+		const stale = await fetch(`${encryptedRestored.origin}/api/user/me`, { headers: { Authorization: `Bearer ${account.accessToken}` } });
+		assert.equal(stale.status, 401, 'a sign-in made before the restored backup is refused');
+		const fresh = await api(encryptedRestored, '/api/auth/login', 'POST', credentials);
+		assert.equal(String(fresh.user.id), String(account.user.id));
+		await verify(encryptedRestored, fresh, channelId, ['Before snapshot'], [], [firstUpload]);
 		await stop(encryptedRestored);
 	}
 	original = await start('source');
@@ -171,7 +184,7 @@ try {
 	await verify(restored, account, channelId, ['Before snapshot', 'Written after restore'], ['After snapshot'], [firstUpload, secondUpload]);
 	assert.deepEqual(await keyHashes(restored.root), keys);
 	await stop(restored);
-	const report = { status: 'passed', binary, binarySha256, snapshotBinary, encryptedSnapshotRoundTrip: Boolean(snapshotBinary), scratch, keyHashesStable: true, accountPreserved: true, oldAndNewMessages: true, oldAndNewUploads: true, snapshotIsolation: true, snapshotFileCount: sourceFiles.length, snapshotBytes: sourceFiles.reduce((sum, file) => sum + file.size, 0), snapshotManifestSha256: hash(Buffer.from(JSON.stringify(sourceFiles))), completedAt: new Date().toISOString(), limits: ['Disposable state only', 'Same binary before and after restore', 'No hosted-data copy, real host, proxy, optional service or in-progress upload acceptance'] };
+	const report = { status: 'passed', binary, binarySha256, snapshotBinary, encryptedSnapshotRoundTrip: Boolean(snapshotBinary), scratch, keyHashesStable: true, encryptedRestoreSignedEveryoneOut: Boolean(snapshotBinary), accountPreserved: true, oldAndNewMessages: true, oldAndNewUploads: true, snapshotIsolation: true, snapshotFileCount: sourceFiles.length, snapshotBytes: sourceFiles.reduce((sum, file) => sum + file.size, 0), snapshotManifestSha256: hash(Buffer.from(JSON.stringify(sourceFiles))), completedAt: new Date().toISOString(), limits: ['Disposable state only', 'Same binary before and after restore', 'No hosted-data copy, real host, proxy, optional service or in-progress upload acceptance'] };
 	await writeFile(`${scratch}/report.json`, JSON.stringify(report, null, 2), { mode: 0o600 });
 	console.log(`PASS: stopped Authority backup/restore/restart; report ${scratch}/report.json`);
 } catch (error) {

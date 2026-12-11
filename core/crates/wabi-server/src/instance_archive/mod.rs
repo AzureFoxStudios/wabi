@@ -601,6 +601,12 @@ fn activate_passive(
     let root = canonical_directory(target_root)?;
     let data = canonical_directory(&root.join("data"))?;
     let stopped = ensure_stopped(&data)?;
+    if fs::symlink_metadata(data.join("jwt_secret")).is_err() {
+        bail!(
+            "passive copies never receive the sign-in key: copy data/jwt_secret from the stopped old Authority to {} (private, mode 0600), then run activate-passive again",
+            data.join("jwt_secret").display()
+        );
+    }
     ensure_persisted_keys(&data)?;
     refuse_live_activation(&data)?;
     require_writer_fence(&data)?;
@@ -901,6 +907,11 @@ fn restore_bounded(
             bail!("snapshot has trailing data");
         }
         ensure_persisted_keys(&stage.join("data"))?;
+        if live_metadata.is_none() && passive_replica {
+            // A passive copy never holds the sign-in key; activate-passive
+            // asks for it to be copied by hand from the stopped old Authority.
+            fs::remove_file(stage.join("data/jwt_secret"))?;
+        }
         if embedded_uploads.is_empty() && !stage.join("uploads").is_dir() {
             bail!("snapshot omitted its external uploads tree");
         }
@@ -946,6 +957,10 @@ fn restore_bounded(
                 Err(error) => return Err(error.into()),
             }
         }
+        if live_metadata.is_none() && !controlled_move && !passive_replica {
+            // Restoring an older stopped backup signs everyone out.
+            replace_signing_key(&stage.join("data"))?;
+        }
         sync_tree_directories(&stage)?;
         budget.check()?;
         if let Some(expected) = expected_sha256 {
@@ -980,8 +995,16 @@ fn restore_bounded(
         println!("Controlled-move restore is inactive until activate-restored verifies an old-host fence receipt.");
     } else if passive_replica {
         println!("Passive replica restore is writer-fenced; it cannot start as an Authority. Full-instance catch-up and promotion are not available.");
+        println!("The sign-in key (data/jwt_secret) is not restored into a passive copy; copy it by hand from the stopped old Authority before activate-passive.");
     } else {
         println!("Restore is isolated; promotion and writer fencing are separate operator steps.");
+        if let Some(warning) = env_key_warning(
+            std::env::var_os("WABI_JWT_KEY").as_deref(),
+            std::env::var_os("JWT_SECRET").as_deref(),
+        ) {
+            println!("{warning}");
+        }
+        println!("A new sign-in key was written to data/jwt_secret: every sign-in made before this backup was restored is invalid and people sign in again. Bans, password and role changes, bot keys revoked, invites revoked and recovery codes used after the backup are not in it; repeat them. If this server takes its key from WABI_JWT_KEY or JWT_SECRET (for example in .env), set a new value there too, or old sign-ins stay valid.");
     }
     Ok(())
 }
@@ -1010,6 +1033,41 @@ pub fn restore_inactive_with_limits(
         limits,
         expected_sha256,
     )
+}
+
+/// Replace `data/jwt_secret` with a new random signing key (64 hex chars,
+/// mode 0600), so every sign-in made with the old key stops working.
+pub(crate) fn replace_signing_key(data: &Path) -> Result<()> {
+    use rand::RngCore;
+    let mut key = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut key);
+    let path = data.join("jwt_secret");
+    match fs::remove_file(&path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    let mut file = private_new_file(&path)?;
+    file.write_all(hex::encode(key).as_bytes())?;
+    file.sync_all()?;
+    sync_parent(&path)?;
+    Ok(())
+}
+
+/// The warning printed when the restoring process can see a signing key in
+/// its environment: the server prefers it over `data/jwt_secret`.
+fn env_key_warning(
+    wabi: Option<&std::ffi::OsStr>,
+    legacy: Option<&std::ffi::OsStr>,
+) -> Option<String> {
+    let name = if wabi.is_some_and(|value| !value.is_empty()) {
+        "WABI_JWT_KEY"
+    } else if legacy.is_some_and(|value| !value.is_empty()) {
+        "JWT_SECRET"
+    } else {
+        return None;
+    };
+    Some(format!("WARNING: {name} is set in this environment; the server will keep using it and old sign-ins stay valid until you change it"))
 }
 
 fn refuse_live_activation(data: &Path) -> Result<()> {
@@ -1660,6 +1718,8 @@ mod tests {
         fs::write(data.join(".wabi-secret-publication.lock"), b"").unwrap();
         export(&data, &uploads, &recipient, &archive).unwrap();
         restore(&archive, &identity, &target, false, true).unwrap();
+        // A passive copy holds no sign-in key; the operator copies it by hand.
+        fs::copy(data.join("jwt_secret"), target.join("data/jwt_secret")).unwrap();
         assert!(!target.join("data/wabidb/.lock").exists());
         assert!(!target.join("data/.wabi-secret-publication.lock").exists());
         // Runtime lock diagnostics on an independently run copy do not form
@@ -1699,6 +1759,8 @@ mod tests {
         let receipt = temp.path().join("passive-receipt.json");
         export(&data, &uploads, &recipient, &archive).unwrap();
         restore(&archive, &identity, &target, false, true).unwrap();
+        // A passive copy holds no sign-in key; the operator copies it by hand.
+        fs::copy(data.join("jwt_secret"), target.join("data/jwt_secret")).unwrap();
         fence_stopped(&data).unwrap();
         seal_passive_move(&data, &uploads, &receipt).unwrap();
         let mut altered: PassiveMoveReceipt =
@@ -1927,5 +1989,101 @@ mod tests {
             .unwrap()
             .file_type()
             .is_symlink());
+    }
+
+    fn assert_new_signing_key(target: &Path) {
+        let key = fs::read_to_string(target.join("data/jwt_secret")).unwrap();
+        assert_ne!(key.as_bytes(), b"fixture-jwt-secret");
+        assert_eq!(key.len(), 64);
+        assert!(key.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(target.join("data/jwt_secret"))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+    }
+
+    #[test]
+    fn plain_restore_writes_a_new_signing_key() {
+        let (temp, data, uploads, recipient, identity) = fixture();
+        let archive = temp.path().join("snapshot.age");
+        let target = temp.path().join("restored");
+        export(&data, &uploads, &recipient, &archive).unwrap();
+        restore(&archive, &identity, &target, false, false).unwrap();
+        assert_new_signing_key(&target);
+        assert_eq!(
+            fs::read(target.join("data/wabidb/root_key")).unwrap(),
+            b"fixture-root-key"
+        );
+        assert_eq!(
+            fs::read(target.join("data/conversation_notes.json")).unwrap(),
+            b"fixture notes"
+        );
+        // The source tree and the archive keep the old key.
+        assert_eq!(fs::read(data.join("jwt_secret")).unwrap(), b"fixture-jwt-secret");
+        let second = temp.path().join("restored-again");
+        restore(&archive, &identity, &second, false, false).unwrap();
+        assert_new_signing_key(&second);
+        assert_ne!(
+            fs::read(target.join("data/jwt_secret")).unwrap(),
+            fs::read(second.join("data/jwt_secret")).unwrap()
+        );
+    }
+
+    #[test]
+    fn controlled_move_restore_keeps_the_archive_signing_key() {
+        let (temp, data, uploads, recipient, identity) = fixture();
+        let archive = temp.path().join("move.age");
+        let target = temp.path().join("moved");
+        fence_stopped(&data).unwrap();
+        export(&data, &uploads, &recipient, &archive).unwrap();
+        restore(&archive, &identity, &target, true, false).unwrap();
+        assert_eq!(
+            fs::read(target.join("data/jwt_secret")).unwrap(),
+            b"fixture-jwt-secret"
+        );
+    }
+
+    #[test]
+    fn passive_replica_restore_holds_no_signing_key() {
+        let (temp, data, uploads, recipient, identity) = fixture();
+        projection_fixture(&data);
+        let archive = temp.path().join("passive.age");
+        let target = temp.path().join("passive-copy");
+        let receipt = temp.path().join("passive-receipt.json");
+        export(&data, &uploads, &recipient, &archive).unwrap();
+        restore(&archive, &identity, &target, false, true).unwrap();
+        assert!(fs::symlink_metadata(target.join("data/jwt_secret")).is_err());
+        assert_eq!(
+            fs::read(target.join("data/wabidb/writer-fenced-v1")).unwrap(),
+            b"fenced\n"
+        );
+        fence_stopped(&data).unwrap();
+        seal_passive_move(&data, &uploads, &receipt).unwrap();
+        let refused = activate_passive(&target, &receipt, true).unwrap_err();
+        assert!(
+            refused.to_string().contains("copy data/jwt_secret"),
+            "{refused:#}"
+        );
+        assert!(target.join("data/wabidb/writer-fenced-v1").exists());
+        fs::copy(data.join("jwt_secret"), target.join("data/jwt_secret")).unwrap();
+        activate_passive(&target, &receipt, true).unwrap();
+        assert!(!target.join("data/wabidb/writer-fenced-v1").exists());
+    }
+
+    #[test]
+    fn env_key_warning_names_the_variable_that_is_set() {
+        use std::ffi::OsStr;
+        let wabi = env_key_warning(Some(OsStr::new("x")), None).unwrap();
+        assert!(wabi.starts_with("WARNING: WABI_JWT_KEY is set"), "{wabi}");
+        let legacy = env_key_warning(None, Some(OsStr::new("y"))).unwrap();
+        assert!(legacy.starts_with("WARNING: JWT_SECRET is set"), "{legacy}");
+        assert!(env_key_warning(None, None).is_none());
+        assert!(env_key_warning(Some(OsStr::new("")), None).is_none());
+        assert!(env_key_warning(Some(OsStr::new("")), Some(OsStr::new(""))).is_none());
     }
 }
