@@ -471,6 +471,13 @@ On the door, both guards must still pass or the request is rejected:
    (compared as SHA-256 digests in constant time, so the length does not leak,
    `operator.rs:52`).
 
+On the door, `status`, `reset-owner` and `revoke-all` keep the per-peer rate
+limit (`WABI_RATE_LIMIT_RPS`/`WABI_RATE_LIMIT_BURST`, default 10 a second with a
+burst of 20) and the `/api` request timeout they had on the main listener
+(`app_router.rs` `build_operator_router`), so a local process cannot guess the
+secret without limit there. Once the limit trips, the real operator also gets
+429 until it refills. The checkpoint routes have no rate limit, as before.
+
 Endpoints (on `127.0.0.1:<WABI_OPERATOR_PORT>` only):
 - `GET  /api/operator/status` — shows current owner + whether enabled.
 - `POST /api/operator/reset-owner` `{ "userId": <id> }` — reassigns ownership,
@@ -503,12 +510,15 @@ and read its environment can use these commands.
 ## 8. `jwt_secret` hardening
 
 `resolve_jwt_secret(data_dir)` (`main.rs:211`):
-- If `JWT_SECRET` env is set, use it.
+- If `WABI_JWT_KEY` (or the legacy `JWT_SECRET`) env is set, use it.
 - Else if `<data_dir>/jwt_secret` exists, load it.
 - Else generate a random secret, **persist it to `<data_dir>/jwt_secret`**, and
   use it.
 
-There is no weak built-in default. Losing/rotating this file invalidates all
+There is no weak built-in default. A new secret is generated only for a new
+community: if `wabidb/` already holds a community and the file is missing, the
+server refuses to start ("Existing community is missing jwt_secret") rather
+than make a replacement (`secrets.rs`). Replacing the key invalidates all
 issued tokens (users re-authenticate).
 
 ---
@@ -577,8 +587,14 @@ them: the transfer spends them. After a transfer, only the new owner's codes rec
    (including the attacker) to re-authenticate.
 3. Optionally revoke a specific user with `/api/admin/revoke/user`.
 
-**Rotating `jwt_secret`:** delete `<data_dir>/jwt_secret` (or set `JWT_SECRET`)
-and restart; all existing tokens become invalid and users re-auth.
+**Rotating `jwt_secret`:** with the server stopped, run
+`wabi-instance-snapshot rotate-signing-key --data-dir <data_dir>` as the user
+that owns the data, then start it; all existing tokens become invalid and users
+re-auth. The command also leaves a marker, so the first start signs everyone
+out through the revocation list even when `WABI_JWT_KEY`/`JWT_SECRET` overrides
+the file (then also change that value if it may have leaked). Do not just
+delete the file: an existing community then refuses to start. See
+`docs/deployment/BACKUP_AND_RECOVERY.md`, "Restore onto a clean Authority".
 
 ---
 
