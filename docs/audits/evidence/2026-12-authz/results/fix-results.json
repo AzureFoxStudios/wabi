@@ -7363,5 +7363,268 @@
   "frontend": "Frontend files changed since d79f4d7 (addonInventory.ts, addons/loader.ts, addonDetection.ts, paymentAccessStore.ts and 3 tests). bun test --isolate src/lib: 3687 pass, 3 skip, 1 fail, 1 error, and the fail/error is only sheets/fileAdapter.test.ts (Cannot find package 'xlsx', the known proxy issue). bun test test/payment-access-store.fixture.test.ts: 11 pass, 0 fail. bun run check: 4 ERRORS, all 'Cannot find module xlsx' in fileAdapter.ts (3) and fileAdapter.test.ts (1), the known environment issue; 115 warnings, none new errors. node scripts/check-i18n.mjs: all locale files match base keys (OK).",
   "tree_clean": true,
   "notes": "Full suite log: <scratch>/after-8b2-tests.log (cargo test --locked -p wabi-server --features addons --no-fail-fast). I counted 85 'test result' lines: 1495 passed, 13 failed, 12 ignored. 12 of the 13 failures are on the sandbox-only list (3 embedded-asset tests, 6 boot_brand_injection, ipv6 listener, channel_access failed_retention_write (non-root), recovery_peer_operator allocated_cleanup). The 13th is staff_peer_classification_contract::every_rank_helper_call_is_classified, not on the list. channel_access_contract::community_voice_never_relays_p2p_call_signaling now passes (full run and 3 repeats). src-tauri/src/tailcat_proxy.rs changed since d79f4d7; its tests could not be built here: cargo test --lib in src-tauri fails in the tauri build script with 'resource path binaries/tailcat-x86_64-unknown-linux-gnu doesn't exist' (missing sidecar binary), so no result. The stale sandbox-list ordering aside, no test changed result between runs. git status --short is empty (frontend/build is git-ignored; src-tauri/target is ignored).\""
+ },
+ "wf_46a73849-269/fix8:test-staff-peer-classification-follows-renamed-helpers": {
+  "status": "fixed",
+  "what_changed": "In the classification table, two rows now name the functions the rank calls moved into. (\"api/lore.rs\", \"import_repo\", \"lore_rank_refuses(\") became \"import_adoption_allowed\". (\"channel_access.rs\", \"require_announcement_poster\", \".staff_rank(\") became \"announcement_poster\". Both stay Strict, and each row has a comment saying where the call came from. I read each call before renaming. The Lore call is still a strict lore_rank_refuses check against the repo creator, gated on lore.admin. The one difference is that a failed creator read now refuses instead of returning an error, which is still a refusal. The Announcement call is still a rank >= 1 threshold and never reads the peer switch; a held bot credential ranks 0 without making the call, which cannot let anyone through who was refused before. Neither function mentions PeerAction. No production code changed, no row was deleted, and the matching logic was not touched.",
+  "files": [
+   "core/crates/wabi-server/tests/staff_peer_classification_contract.rs"
+  ],
+  "targets_touched": [
+   "staff_peer_classification_contract"
+  ],
+  "commit": "b0cf1ca (pushed to claude/bold-pasteur-gfch5s)",
+  "test": "staff_peer_classification_contract::every_rank_helper_call_is_classified. I ran the whole staff_peer_classification_contract target three times after the change, and all 7 tests passed each time.",
+  "failed_before_fix": "panicked at tests/staff_peer_classification_contract.rs:521:5: rank-helper classification is out of date: unclassified (1 more): (\"api/lore.rs\", \"import_adoption_allowed\", \"lore_rank_refuses(\", false); unclassified (1 more): (\"channel_access.rs\", \"announcement_poster\", \".staff_rank(\", false); table row with no matching call (1 more): (\"api/lore.rs\", \"import_repo\", \"lore_rank_refuses(\", false); table row with no matching call (1 more): (\"channel_access.rs\", \"require_announcement_poster\", \".staff_rank(\", false)",
+  "left_visible": "Who may do what is the same as before. A Lore import over an existing repo still needs lore.admin and a strictly higher rank than the repo's creator. Posting in an Announcement channel still needs moderator rank or above. Bots and accounts with no staff role rank 0, and the admins-on-admins switch is not read.",
+  "not_done": "I did not run the full wabi-server suite, the workspace tests or any frontend checks, because the task is a test-only change to one target. git status --short is empty. The commit trailer uses the attribution lines from the session's system reminder ([tool name removed]) rather than the \"[tool name removed]\" line in the computed task text."
+ },
+ "wf_46a73849-269/fix8:q12b-lan-route-names-only-call-helpers-for-media-rooms": {
+  "status": "fixed",
+  "what_changed": "get_lan_route (core/crates/wabi-server/src/api/lan.rs) now accepts a helper for a media_room route only if that helper was paired with the NodeCapability::MediaRelay power. If no such helper is online, the route answers 204, the same answer it already gives when no helper is available. Every other kind is chosen exactly as before, and no check was removed. The test adds a second fixture, online_lan_helper_with, which takes the name, powers and local address as arguments; online_lan_helper is unchanged. The existing test lan_helper_list_and_route_are_for_registered_members_only passes unchanged. Commit 8f7f7f2 is pushed to claude/bold-pasteur-gfch5s.",
+  "files": [
+   "core/crates/wabi-server/src/api/lan.rs",
+   "core/crates/wabi-server/tests/lan_access_contract.rs"
+  ],
+  "targets_touched": [
+   "lan_access_contract",
+   "wabi-server (lib, api::lan)"
+  ],
+  "commit": "8f7f7f2",
+  "test": "a_media_room_route_is_only_given_to_a_call_helper in core/crates/wabi-server/tests/lan_access_contract.rs. With only a cpu_worker helper online: media_room gives 204 and names no machine, and blob_download still names the worker (this pins today's behaviour). After a media_relay helper is added, media_room names that helper and not the worker. After the change both tests in lan_access_contract pass, and the lib test api::lan passes.",
+  "failed_before_fix": "panicked at core/crates/wabi-server/tests/lan_access_contract.rs:238:5: assertion `left == right` failed: worker-only helper named for a media room: {\"token\":{\"authorityNodeId\":\"test\",\"nodeId\":\"node-8d6839e1-...\",\"nodeEndpoint\":\"http://192.0.2.7:8080\",\"capability\":\"MediaRoom\",\"resourceId\":\"room-1\",...}} left: 200 right: 204",
+  "left_visible": "Registered members still get same-network routes for blob_download, blob_upload and cache_read to any online helper that reported a local address, whatever powers that helper has (today's behaviour). /lan/discover is unchanged. It still lists every online helper that reported a local address, and helpers found by mDNS are still assumed to have media_relay. Guests and bots are still refused as before.",
+  "not_done": "The full server suite was not run, only the touched targets. rustfmt is not installed for the pinned toolchain in this sandbox, so I formatted the code by hand to rustfmt style. I did not re-run the plan's check that no app calls this route."
+ },
+ "wf_46a73849-269/fix8:f4-storage-lists-hide-private-chat-files": {
+  "status": "fixed",
+  "commit": "fca84fe",
+  "what_changed": "I added the helper private_file_removal::storage_row_hidden_from. It returns false without reading the store for the owner, for a row with no chat, and for the caller's own upload. For anything else it asks channel_access::private_chat_hidden_from, keeps the answer per chat id for the rest of that list, and passes read errors up.\n\nlist_storage now keeps the caller and leaves hidden rows out of `files`. totalBytes, fileCount (now the number of registry rows, not files.len()) and the per-kind summary still count every row. A new field, hiddenPrivateFiles, gives the number of rows left out. If a membership check cannot be read, the list answers 503 \"Storage could not be checked\" with no files and no totals.\n\nlist_uploads applies the same filter. For ?channel_id= naming a chat hidden from the caller it answers {\"success\":true,\"files\":[]}, which is exactly what an unknown id gets. A read error answers 503.\n\nDocs: in SECURITY-MODEL.md I added a WS-6 entry that says plainly the rule only hides rows in the app and API. In the adjudication plan I rewrote the answer-27 sentence (it now points to fifth reply 4 and says the blob list is still to come), and I recorded choices (a)-(f) as the agent's choices under \"Admin storage lists (4)\". The line numbers in the task (:218, :285) were out of date. The sentence I changed was at :221, and the agent's choices are at :320.\n\nI reused the draft test from the cut-off patch unchanged (git apply) after checking it against the task. It covers all four assertion groups. Before the change it failed for the right reason. After it, admin_rank_contract passes 6/6, including the three tests that had to pass unchanged, and authz_default_deny_contract passes. No stored record changed, since upload_registry.json is a sidecar file, not a WabiDB record. No route was added. No frontend change: the screen work is a separate task.",
+  "files": [
+   "core/crates/wabi-server/src/private_file_removal.rs",
+   "core/crates/wabi-server/src/api/server_center.rs",
+   "core/crates/wabi-server/src/api/admin.rs",
+   "core/crates/wabi-server/tests/admin_rank_contract.rs",
+   "docs/SECURITY-MODEL.md",
+   "docs/plans/2026-12-08-authorization-adjudication.md"
+  ],
+  "targets_touched": [
+   "admin_rank_contract",
+   "authz_default_deny_contract"
+  ],
+  "test": "core/crates/wabi-server/tests/admin_rank_contract.rs::admins_are_not_listed_files_stored_in_private_chats_they_are_not_in",
+  "failed_before_fix": "panicked at tests/admin_rank_contract.rs:486:5: assertion `left == right` failed ... left: {\"avatar.bin\", \"d.bin\", \"g.bin\", \"gone.bin\", \"h.bin\", \"mine.bin\", \"t.bin\"} right: {\"avatar.bin\", \"h.bin\", \"mine.bin\", \"t.bin\"} (body had \"originalName\":\"g-canary.pdf\", \"channelId\":\"dm-gone-123\", and no hiddenPrivateFiles field)",
+  "left_visible": "- **The owner** still sees every row, in both lists.\n- **A non-owner admin** still sees:\n  - their own uploads in private chats they are not in;\n  - rows from chats they belong to;\n  - complete totals and per-kind counts, plus hiddenPrivateFiles (how many files are hidden and, through the totals, their combined size; it names no chat, file or uploader).\n- **The admin blob list** (GET /api/blobs/) still lists private-chat blobs; that is the separate task f4-blob-list-hides-private-chat-blobs.\n- **Files linked later:** a file uploaded in a public channel and later linked in a DM is still listed, because rows are hidden by the chat recorded at upload.\n- **Links:** /uploads/{filename} still serves the file to anyone who holds its name.\n- **Whoever runs the machine** can read upload_registry.json and the uploads folder.\n- **Store read errors:** a non-owner admin gets 503 for the whole list until the store recovers.",
+  "not_done": "- **Screen:** Admin > Storage does not yet explain hiddenPrivateFiles or the gap between fileCount and the rows shown; that is the separate screen task.\n- **Not run:** the full wabi-server suite; only the touched target admin_rank_contract and authz_default_deny_contract were run.\n- **Not checked on a real server:** nobody has checked this with a signed-in admin on a real server (the owner_hands steps)."
+ },
+ "wf_46a73849-269/fix8:f4-revoke-refusal-says-nothing-about-private-chat-uploaders": {
+  "status": "fixed",
+  "what_changed": "In revoke_upload's non-owner branch (admin.rs), a new check runs right after the registry read and before the uploader and rank checks. It applies when the file has a recorded channel, the caller did not upload it, and channel_access::private_chat_hidden_from(caller, channel) is true. In that case the answer is 403 \"Files in private conversations are not revoked by server rank\". If the check itself errors, the answer is 503 \"The file's room could not be checked\". The checks that follow are unchanged, including the later conversation block for admins who are in the chat and the .outranks call. The owner branch is also unchanged. One answer gets stricter, as the task declares: an admin trying to revoke a lower-ranked member's file from a deleted DM or group now gets 403 where they used to get 200. This is recorded as choice (g) in the \"Admin storage lists (4)\" bullet of the adjudication doc.",
+  "files": [
+   "core/crates/wabi-server/src/api/admin.rs",
+   "core/crates/wabi-server/tests/admin_rank_contract.rs",
+   "docs/plans/2026-12-08-authorization-adjudication.md"
+  ],
+  "targets_touched": [
+   "admin_rank_contract"
+  ],
+  "test": "admin_rank_contract::admin_revoke_refusal_for_a_private_chat_file_names_no_uploader. It uses up.bin (admin_b), none.bin (no uploader), low.bin (member), all in group g, plus gone.bin in dm-gone-123. All four get the same 403 text, nothing is revoked and applied_commit_seq does not change. The twin case, mine.bin uploaded by admin_a in g, still answers 200. The whole admin_rank_contract target passes (7/7), and so do staff_peer_classification_contract (7/7), staff_peer_actions_contract (29), first_boot_onboarding (23) and authz_default_deny_contract (1).",
+  "failed_before_fix": "panicked at tests/admin_rank_contract.rs:578:9: the refusal for up.bin says nothing about its uploader: {\"error\":\"You can only revoke files uploaded by members of lower rank\",\"success\":false} (left: \"You can only revoke files uploaded by members of lower rank\", right: \"Files in private conversations are not revoked by server rank\"). The assertion loop stopped at up.bin, so I did not watch none.bin or gone.bin fail one by one. Reading the code, they would have answered \"Only the server owner...\" and 200.",
+  "left_visible": "An admin who guesses a file name still learns that the file exists and is recorded in a private chat they are not in. An unregistered name still gets the \"no recorded uploader\" text, and a public-channel file still gets the rank text. An admin who is a member of the chat is still refused by the later conversation block. The owner can still remove these files through answer 27's confirm-and-log flow. Whoever runs the machine can read the upload registry and the files on disk.",
+  "not_done": "I did not run the full wabi-server test suite, only the five targets that touch revoke. There is no frontend change.",
+  "commit": "ea1583f"
+ },
+ "wf_46a73849-269/fix8:f4-blob-list-hides-private-chat-blobs": {
+  "status": "fixed",
+  "what_changed": "list_blobs now leaves out, for an admin who is not the owner, a blob tagged with a DM or group that admin is not in, unless that admin uploaded it. It calls private_file_removal::storage_row_hidden_from with is_owner, meta.channel_id and uploader_is_caller (uploaded_by == caller id string), sharing one cache. A tagged id shaped like a DM or group with no live chat (for example dm-gone-123) counts as hidden. A membership read error answers 503 \"storage could not be checked\" through the new BlobApiError::Unavailable. There is no count field and the response shape is unchanged. The admin gate, the upload path and the download path are unchanged. SECURITY-MODEL.md (the WS-6 section, after the answer-4 entry) now says three things: the same rule applies to the blob list, the chat id is declared by the uploader and not checked, and blob_registry.json stays readable on disk. One correction to the task: under axum 0.8 the nested route is served at /api/blobs, not /api/blobs/. /api/blobs/ answers 404, so the test uses /blobs.",
+  "files": [
+   "core/crates/wabi-server/src/api/blobs.rs",
+   "core/crates/wabi-server/tests/admin_rank_contract.rs",
+   "docs/SECURITY-MODEL.md"
+  ],
+  "targets_touched": [
+   "admin_rank_contract"
+  ],
+  "test": "admin_rank_contract::admins_are_not_listed_blobs_tagged_with_private_chats_they_are_not_in. It uploads five blobs through POST /blobs/upload. admin_a gets exactly {t-blob, free-blob, mine-blob}, and the raw body has no g-blob, gone-blob or dm-gone-123. The owner gets all 5. admin_b, a member of g, gets 4 (not gone-blob). A non-admin member gets 401. applied_commit_seq is unchanged. The whole admin_rank_contract target passes (8 of 8), and so do the lib blobs tests (7 of 7).",
+  "failed_before_fix": "assertion `left == right` failed ... left: {\"free-blob.txt\", \"g-blob.txt\", \"gone-blob.txt\", \"mine-blob.txt\", \"t-blob.txt\"} right: {\"free-blob.txt\", \"mine-blob.txt\", \"t-blob.txt\"} (admin_a was listed all 5 blobs, including channelId \"dm-gone-123\" and g's blob uploaded by member)",
+  "left_visible": "The owner still sees every blob. Members of a chat see that chat's blobs, and an admin sees their own uploads. Any signed-in account or a paired helper can still read a blob's bytes and /meta by its hash (the download path is unchanged, and q38 owns it). A blob's chat id is whatever the uploader declared, so a member can tag a blob with a DM or group id to keep it out of other admins' list. Whoever runs the machine can read blob_registry.json and the blob files on disk.",
+  "not_done": "No screen calls this list, so no UI change was made. I did not run the full wabi-server test suite: I ran only the admin_rank_contract target and the lib blobs filter.",
+  "commit": "3c178cf"
+ },
+ "wf_46a73849-269/fix8:pl-blob-upload-refuses-room-tag-caller-cannot-open": {
+  "status": "fixed",
+  "what_changed": "A signed-in account (member, moderator, admin or bot key) that uploads a file to POST /api/blobs/upload with a channelId it cannot open now gets 403 \"channel tag refused\", and nothing is stored. This applies to a missing id of any shape (including invented dm-/group- ids, which would otherwise answer 404), a DM or group the caller is not in, a ban, a role gate, an ordinary room a non-admin has not joined, and an empty channelId. Every one of these gets the same status and body. When the check itself fails (any error other than not found or forbidden), the upload is refused with 503 \"the room could not be checked\". The guest check still runs first and answers 401.\n\nThe check uses channel_access::require_access, not the posting check. Untagged uploads work as before, and so do uploads tagged with a room the caller can open, including an admin tagging an ordinary room it has not joined. messageId is still not checked.\n\nBlobApiError has two new variants, TagRefused and TagUnavailable. The module doc now states the rule, and also says that a duplicate upload keeps the first upload's labels.\n\nf4's blob-list test was adapted, with every assertion unchanged:\n- gone-blob (tagged dm-gone-123) and admin_a's mine-blob (tagged g) are now written with blob_registry.store_blob, as stand-ins for records stored before this check.\n- member was added to t.\n\nDocs:\n- In docs/SECURITY-MODEL.md, the sentence saying the tag \"is not checked\" was replaced: the upload route now checks the tag, and older blobs and duplicates keep their first labels.\n- In the adjudication record, the \"Found while planning\" bullet (now at line 350, not 339) is marked built on this branch only, not merged or deployed, and names the 403.\n\nCommit 158cef1 is pushed to claude/bold-pasteur-gfch5s, and git status is clean.",
+  "files": [
+   "core/crates/wabi-server/src/api/blobs.rs",
+   "core/crates/wabi-server/tests/admin_rank_contract.rs",
+   "docs/SECURITY-MODEL.md",
+   "docs/plans/2026-12-08-authorization-adjudication.md"
+  ],
+  "targets_touched": [
+   "admin_rank_contract"
+  ],
+  "test": "core/crates/wabi-server/tests/admin_rank_contract.rs::blob_upload_refuses_a_room_tag_the_uploader_cannot_open\n\nIt checks seven refusals, each answering 403 with the identical body \"channel tag refused\":\n- member tags g;\n- admin_a tags g;\n- member tags dm-invented-1;\n- member tags group-invented-1;\n- member tags no-such-room;\n- member tags u, a room it has not joined;\n- member sends an empty tag.\n\nAfter the refusals, list_blobs is empty and applied_commit_seq is unchanged.\n\nThen it checks the allowed cases, each answering 200 and keeping the tag in meta.channelId:\n- member tags t;\n- admin_b tags g;\n- admin_a tags u.\n\nAn untagged upload answers 200 with channelId null, and a guest token gets 401.\n\nPassing after the change: all 9 tests in admin_rank_contract, all 11 in request_body_limit_contract, and the 5 api::blobs unit tests (--lib).",
+  "failed_before_fix": "panicked at core/crates/wabi-server/tests/admin_rank_contract.rs:750:9: assertion `left == right` failed: member tags a group it is not in: {\"hash\":\"a6ee3a...\",\"meta\":{...,\"originalName\":\"refused-0.txt\",...,\"uploadedBy\":\"6\",\"channelId\":\"ch_a\",...}} left: 200 right: 403",
+  "left_visible": "Blobs already in blob_registry.json keep whatever tags they were stored with, including invented or foreign ones.\n\nThe duplicate-upload behaviour is unchanged. If someone first uploads some bytes tagged with a chat they really are in, that tag stays on every later identical upload, and the later upload's reply shows the first uploader's labels.\n\nmessageId is still an unchecked label.\n\nA bot tagging an ordinary room it is not a member of now goes through require_access. That possible hang is recorded in the adjudication record and was not tested here, because the test includes no bot.\n\nWhoever runs the machine can still read blob_registry.json and the files on disk.\n\nrustfmt is not installed for the pinned toolchain in this sandbox, so formatting was not checked.",
+  "not_done": "The adjudication record's paragraph at line 347 still says no pl- task is built yet. That paragraph was not among the edits this task names, so it was left as it is.",
+  "commit": "158cef1"
+ },
+ "wf_46a73849-269/fix8:pl-folder-keep-moves-only-direct-children": {
+  "status": "fixed",
+  "commit": "5e76cb2",
+  "what_changed": "Fixed and pushed to claude/bold-pasteur-gfch5s as 5e76cb2. When an admin or the owner deletes a folder with \"keep channels\" (preserve_children=true), only the rooms directly inside it now move to the top level. Rooms further down keep their parent. So a breakout stays under its voice room, and that voice room's ban, membership and role-gate checks still apply to the breakout. A folder nested inside the deleted folder also keeps its rooms.\n\nThe change is in delete_channel in core/crates/wabi-server/src/api/channels.rs: the keep-channels loop now skips any room whose parent is not the deleted room. The collection of every descendant is unchanged, because the conversation refusal still needs it. deleted_ids.truncate(1) is kept, and no other check changed. Nothing WabiDB stores was changed.\n\nThe orchestrator note says findings.json is regenerated, so I did not edit it. Instead I added a note to docs/plans/2026-12-08-authorization-adjudication.md at the lead bullet (around line 352). It says the folder half is built on this branch only (not merged or deployed), and that examined.json was wrong to call this path clean. Deleting a voice room itself while keeping its breakouts is left to its own task, pl-voice-room-delete-refuses-keeping-breakouts.",
+  "files": [
+   "core/crates/wabi-server/src/api/channels.rs",
+   "core/crates/wabi-server/tests/channel_access_contract.rs",
+   "docs/plans/2026-12-08-authorization-adjudication.md"
+  ],
+  "targets_touched": [
+   "channel_access_contract"
+  ],
+  "test": "New test keeping_a_deleted_folders_rooms_leaves_breakouts_under_their_voice_room in core/crates/wabi-server/tests/channel_access_contract.rs. It runs twice: once with the member not in voice room V, once with the member in V but channel-banned from it.\n\nLayout: folder F holds voice room V and folder G; breakout B sits under V; text room T sits under G. The member is in B only (plus V in the ban case).\n\nBefore the delete, it checks that require_access refuses the member for B. The owner then sends DELETE /channels/{F}?preserve_children=true and gets 200. After that: F is gone; V and G are at the top level; B is still under V; T is still under G; and require_access still refuses the member for B.\n\nAfter the fix this test passes. The whole channel_access_contract target gives 77 passed, 1 failed. The failure is failed_retention_write_preserves_policy_and_rolls_back_new_channel, which the run-tests skill lists as failing only when run as root, as here.",
+  "failed_before_fix": "panicked at core/crates/wabi-server/tests/channel_access_contract.rs:5078:9:\nassertion `left == right` failed: breakout stays under its voice room (banned_from_voice=false)\n  left: None\n right: Some(\"ch_8\")",
+  "left_visible": "An admin or the owner can still delete a voice room itself while keeping its breakouts. That unlinks the breakouts from the room's checks, and it is left to the separate task pl-voice-room-delete-refuses-keeping-breakouts.\n\nNested folders behave differently now: a folder inside a deleted folder keeps its rooms instead of everything moving to the top level. Nothing is deleted.\n\nBreakouts unlinked by earlier folder deletes stay at the top level; this change does not repair them.\n\nfindings.json and examined.json still carry the old \"clean\" verdict until collect.py regenerates them; the correction is in the adjudication plan.",
+  "not_done": "I did not add the findings.json entry from change step 5, because the orchestrator note forbids editing that generated file. No frontend change was needed, and I ran no frontend checks."
+ },
+ "wf_46a73849-269/fix8:pl-voice-room-delete-refuses-keeping-breakouts": {
+  "status": "fixed",
+  "what_changed": "delete_channel in channels.rs now refuses with 400 (\"A voice room's breakout rooms cannot be kept when it is deleted. Delete them with it, or move them out first.\") when preserve_children=true, the target is a Voice room, and an active Voice room sits directly inside it. The check runs after the conversation-refusal loop and before any write, so nothing is moved or deleted. Voice rooms whose only children are not voice rooms, and deletes without preserve_children, behave as before. No gate, ban or membership copy was added. No stored record changed.",
+  "files": [
+   "core/crates/wabi-server/src/api/channels.rs",
+   "core/crates/wabi-server/tests/channel_access_contract.rs"
+  ],
+  "targets_touched": [
+   "channel_access_contract"
+  ],
+  "test": "channel_access_contract::deleting_a_voice_room_cannot_keep_its_breakouts. It covers three cases: (1) voice room V holds voice room B and text room N, and V's gate is raised to moderator; deleting V with preserve_children=true answers 400 with the error text, V still exists, B and N still have V as parent, and the member is still kept out of B. (2) Voice room W with only a text child, same delete: 200, and the text child moves to the top level. (3) A plain DELETE of V: 200, and both V and B are gone. After the fix the whole channel_access_contract target gives 78 passed and 1 failed. The failure is failed_retention_write_preserves_policy_and_rolls_back_new_channel, which the wabi-run-tests skill lists as failing only when run as root.",
+  "failed_before_fix": "panicked at core/crates/wabi-server/tests/channel_access_contract.rs:5157:5: assertion `left == right` failed: {\"deleted\":\"ch_7\",\"deletedIds\":[\"ch_7\"]}  left: 200  right: 400",
+  "left_visible": "An admin or the owner can still remove a breakout from under its voice room in two ways: by moving it out on purpose through the channel settings update (the q19 task guards this), or by deleting the voice room together with its breakouts. A voice room's text children can still be kept when it is deleted. A voice room nested deeper than one level (inside a text child of the deleted voice room) is not checked by this refusal. The task limits the check to direct voice children, and the earlier task already keeps deeper rooms under their own parent.",
+  "not_done": "The owner has not yet answered the open question (options b or c). If they pick c, this task is dropped. If they pick b, the refusal turns into deleting the voice children along with the parent. No frontend change was needed: no client sends preserve_children for a voice room.",
+  "commit": "0ace7db (pushed to claude/bold-pasteur-gfch5s)"
+ },
+ "wf_46a73849-269/fix8:pl-q19-parent-writers-record-fix": {
+  "status": "fixed",
+  "what_changed": "Records only. (1) round8-build-order.json, task q19-unlink-cannot-shed-restrictions, 'change': the 'only writers of parent_id' sentence is replaced with the owner-record wording naming REST DELETE /api/channels/{id}?preserve_children=true, which after pl-folder-keep-moves-only-direct-children (5e76cb2) and pl-voice-room-delete-refuses-keeping-breakouts (0ace7db) clears parent_id only on direct children and refuses a Voice room with a Voice child, so it needs no q19 check. The 'breakout close deletes the room' clause is kept, and 'Bot API and terminal client have no relink path' replaces 'REST/bot API/terminal client'. Nothing else in q19 was changed. The file was rewritten with indent 1, non-ASCII kept as is and one trailing newline; I checked that the round trip gives the same bytes. (2) Plan doc: the lead's bullet now says it was checked and planned as the two pl- tasks with their commits. It records that examined.json's 'only loosens' was wrong (breakout access was loosened: breakouts were cut loose from their voice room's ban, membership and gate). It also notes that the q19 list now names this route. The owner question about kept breakouts (refuse / always delete / leave as was) is added under 'Questions from this round for the owner'. (3) Audit report: a new row after sio-channel-ops#1 with commits 5e76cb2 and 0ace7db, and a test line naming channel_access_contract.rs::keeping_a_deleted_folders_rooms_leaves_breakouts_under_their_voice_room and ::deleting_a_voice_room_cannot_keep_its_breakouts. Commit 917c5b3 is pushed to claude/bold-pasteur-gfch5s.",
+  "files": [
+   "docs/audits/evidence/2026-12-authz/results/round8-build-order.json",
+   "docs/plans/2026-12-08-authorization-adjudication.md",
+   "docs/audits/2026-12-authorization-adjudication.md"
+  ],
+  "targets_touched": [],
+  "commit": "917c5b3",
+  "test": "None: records only, as the task says. The test names cited in the report were checked to exist in core/crates/wabi-server/tests/channel_access_contract.rs (lines 5003 and 5102).",
+  "failed_before_fix": "Not applicable (records-only task).",
+  "left_visible": "examined.json still contains 'delete_channel preserve_children only loosens'. Per the orchestrator_note it is regenerated by collect.py, so it was not hand-edited, and the correction is in the plan doc and the report instead. A reviewer grepping examined.json for 'only loosens' will still find it. The plan's summary line 'None is built yet' above the found-while-planning list is out of date, but the task did not name it and it was left alone.",
+  "not_done": "Change step 2 (editing examined.json) was skipped on purpose, as the orchestrator_note directs. The report row uses the planning-leads id delete-gated-voice-room-opens-breakouts rather than a findings.json id, because no findings.json entry was added for it."
+ },
+ "wf_46a73849-269/fix8:q1-guest-access-off-until-owner-turns-it-on": {
+  "status": "fixed",
+  "commit": "2601bda",
+  "what_changed": "Server: added pub(crate) guest_admission_refusal(state) in api/auth.rs. It checks, in order, the desktop bootstrap token, raid mode, then load_auth_policy, and refuses unless allowGuest is exactly true and the mode is not invite or closed. handle_guest keeps its desktop check and rate limiter and then calls the new function. The 403 status and texts are unchanged. AuthPolicy::default now has allow_guest false. GET /api/public/auth-policy falls back to allowGuest false, and when the stored value is missing or not a boolean it reports false, keeping the other stored fields. Registration checks are untouched. Web client: config.ts and adminJoinPolicy.guestsAllowed now count guests as allowed only when allowGuest === true, and adminJoinPolicy's header comment is updated. In Login.svelte the first-run \"Allow guest access\" box starts unticked and the initial authPolicy has allowGuest false. No new strings. SELF-HOST-GUIDE gets one sentence after the Tailcat paragraph, worded as unmerged branch behaviour. Existing tests that create guests (register_and_guest_apply_username_rules, new_names_refuse_every_invisible_format_character, fresh_forwarder_connections_cannot_reset_guest_creation_allowance) now write an open-with-guests admin_policies.json first; their assertions are unchanged. Results: the first_boot_onboarding target passes 30/30, tailcat_private_access_contract 8/8, authz_default_deny_contract 1/1. bun test --isolate src/lib passes except the missing xlsx package. That failure is the same before and after the change and is a known sandbox limit. bun run check shows only 4 errors, all for the missing xlsx module. check-i18n is OK. Nobody has seen the login screen, the setup screen or the admin switch in a real browser.",
+  "files": [
+   "core/crates/wabi-server/src/api/auth.rs",
+   "core/crates/wabi-server/src/api/admin.rs",
+   "core/crates/wabi-server/src/api/public.rs",
+   "core/crates/wabi-server/tests/first_boot_onboarding.rs",
+   "core/crates/wabi-server/tests/tailcat_private_access_contract.rs",
+   "frontend/src/lib/api/config.ts",
+   "frontend/src/lib/components/Login.svelte",
+   "frontend/src/lib/components/settings/adminJoinPolicy.ts",
+   "frontend/src/lib/components/settings/adminJoinPolicy.test.ts",
+   "docs/deployment/SELF-HOST-GUIDE.md"
+  ],
+  "targets_touched": [
+   "first_boot_onboarding",
+   "tailcat_private_access_contract",
+   "frontend"
+  ],
+  "test": "first_boot_onboarding::guest_login_is_refused_until_the_owner_turns_guest_access_on covers four cases. (1) No saved setting: a guest request gets 403 and no account is made. (2) A saved open policy with no allowGuest: same 403, and the public policy reports allowGuest false with mode open kept. (3) allowGuest \"yes\": the public policy reports false and the guest is refused. (4) allowGuest true: 200 and isRegistered false. Frontend: adminJoinPolicy.test.ts 'a policy with no allowGuest value takes no guests'.",
+  "failed_before_fix": "Rust: panicked at core/crates/wabi-server/tests/first_boot_onboarding.rs:1712:5: assertion `left == right` failed, left: 200, right: 403 (a guest was admitted with no saved setting). Frontend: adminJoinPolicy.test.ts:86 expect(guestsAllowed({mode:'open',allowRegister:true,emailVerifyRequired:false})).toBe(false), Expected: false, Received: true.",
+  "left_visible": "Guests who joined before the change keep their sessions; ending those is question 2. Any admin or the owner can still turn guests on through Settings › Admin › Who can join (unchanged). An older admin tab shows the switch Off for a server that never saved the setting, which is correct. The guest route still answers 500 for an unreadable or damaged policy file, with guests refused, as before. The rate limiter still runs before the policy check, as before.",
+  "not_done": "No real-browser check of the login screen, the first-run setup screen or the admin switch. The frontend's xlsx dependency is missing in this sandbox, so the full frontend suite and svelte-check report only that failure."
+ },
+ "wf_46a73849-269/repair8:f4-blob-list-hides-private-chat-blobs": {
+  "status": "fixed",
+  "what_changed": "Checked the code: `list_blobs` in core/crates/wabi-server/src/api/blobs.rs calls `storage_row_hidden_from` for every blob. It answers 503 through `BlobApiError::Unavailable` when the membership check cannot be read. `BlobListResponse` holds only `blobs` (no totals and no hidden count), and the list has no `?channel_id=` filter. The route is nested at /api/blobs with \"/\". So the reviewer's point holds.\n\nI updated the decision record in two places. Row 27 now says that since 3c178cf, `GET /api/blobs` applies the same rule: only the owner, members of that chat and the blob's uploader see such a blob. It gives no totals and no count of left-out rows, and answers 503 when the check fails. The answer-4 line now names `GET /api/blobs` (3c178cf) and says that choices (c) and (d) apply only to the first two lists. Commit 9b49e4d is pushed to claude/bold-pasteur-gfch5s, and git status is clean.",
+  "files": [
+   "docs/plans/2026-12-08-authorization-adjudication.md"
+  ],
+  "targets_touched": [],
+  "commit": "9b49e4d",
+  "test": "None. This change only edits a document and touches no code, so no test could fail first. The filtering behaviour is already covered by the tests 3c178cf added in admin_rank_contract.rs.",
+  "left_visible": "This edit only changes the document's wording, not what anyone can see. The owner, members of the chat and the blob's uploader still see a private-chat blob in GET /api/blobs. Whoever runs the machine can still read the blob registry and files on disk. Anyone who holds a blob's link can still fetch it.",
+  "not_done": "Nothing was rejected."
+ },
+ "wf_46a73849-269/repair8:pl-blob-upload-refuses-room-tag-caller-cannot-open": {
+  "status": "fixed",
+  "what_changed": "The reported problem was real. Line 347 of the decision record still said \"None is built yet\", but its own bullets said three pl- tasks were built. I replaced that sentence. It now names the four pl- tasks built on this branch only, not merged or deployed: pl-blob-upload-refuses-room-tag-caller-cannot-open (158cef1), pl-folder-keep-moves-only-direct-children (5e76cb2), pl-voice-room-delete-refuses-keeping-breakouts (0ace7db) and the record fix pl-q19-parent-writers-record-fix (917c5b3). It says the rest are not built yet and keeps \"None changes a record WabiDB stores.\" The reviewer named only three tasks; I added 917c5b3 because that commit carries out the q19 record-fix task. This is a docs-only change, so there is no regression test.",
+  "files": [
+   "docs/plans/2026-12-08-authorization-adjudication.md"
+  ],
+  "targets_touched": [],
+  "commit": "5e6bc9e",
+  "test": "None: the change is wording in a record, with no behaviour to test.",
+  "left_visible": "Nothing in code changed. The record now correctly says that four pl- tasks are built on this branch only and the other six are not.",
+  "not_done": "Nothing."
+ },
+ "wf_46a73849-269/repair8:pl-folder-keep-moves-only-direct-children": {
+  "status": "fixed",
+  "what_changed": "Confirmed: deleteChannel with preserveChildren cleared parentId on every room under the deleted one (descendantIds walks the whole tree). Since 5e76cb2 the server (api/channels.rs delete_channel, `if !direct_child { continue; }`) unlinks only direct children. Now the client clears parentId only where channel.parentId === channelId and removes only the deleted room, so the sidebar matches the server. Deleting without preserveChildren still removes every room under the deleted one. Checks: the full src/lib bun run has no (fail) lines; the \"1 fail / 1 error\" in its totals and the 4 bun run check errors all come from the missing 'xlsx' package, which was already broken in this sandbox; check-i18n is OK. Note: while I worked, another process changed docs/plans/2026-12-08-authorization-adjudication.md and docs/audits/evidence/2026-12-authz/results/round8-build-order.json and added docs/audits/evidence/2026-12-authz/results/ai-design-and-followup-plans.json. I did not touch or commit them, so git status --short is not empty. Separately, I briefly ran git stash and git stash pop over the whole working tree, which held those files too, so they were moved aside and back while they were being written. The stash is empty and they are back on disk, but whoever is writing them should check they are intact.",
+  "files": [
+   "frontend/src/lib/channelStore.ts",
+   "frontend/src/lib/channelStore.deletePreserve.test.ts"
+  ],
+  "targets_touched": [
+   "frontend"
+  ],
+  "test": "frontend/src/lib/channelStore.deletePreserve.test.ts: deletes folder (folder > voice > breakout, folder > inner > text) with preserveChildren; voice and inner end up with no parentId, breakout keeps 'voice', text keeps 'inner'. A second test checks that a delete without preserveChildren still removes all descendants.",
+  "failed_before_fix": "expect(byId.get('breakout')?.parentId).toBe('voice') -> error: expect(received).toBe(expected) Expected: \"voice\" Received: undefined (fail) keeping a folder's rooms moves only its direct children to the top level",
+  "left_visible": "After the fix, the deleting admin's sidebar shows only the deleted room's direct children at the top level; deeper rooms stay under their voice room or folder, as on the server. Other clients drop the deleted room through the channel-deleted broadcast. No permission behaviour changed: the server keeps the parent link either way.",
+  "commit": "7bb5efd",
+  "not_done": "Nothing for this finding. git status still shows the two doc files and one evidence JSON changed by someone else during this session; I left them uncommitted."
+ },
+ "wf_46a73849-269/repair8:q1-guest-access-off-until-owner-turns-it-on": {
+  "status": "fixed",
+  "what_changed": "The reported problem was real. In the lib unit test guest_joins_and_bot_creation_wait_for_an_invited_registration_to_claim_its_name, right after make_test_state(), the test now writes {\"auth_policy\":{\"mode\":\"open\",\"allowGuest\":true,\"allowRegister\":true,\"emailVerifyRequired\":false}} to <data_dir>/admin_policies.json. This follows the record: guest access stays off until the owner turns it on. No assertion changed and no production code changed. The guest join now gets past guest_admission_refusal and really waits on GRANTS. The test checks that racer3 does not exist while GRANTS is held, then checks that the guest succeeds once GRANTS is released, so the guest side of the race is covered again.",
+  "files": [
+   "core/crates/wabi-server/src/api/auth.rs"
+  ],
+  "targets_touched": [
+   "wabi-server --lib"
+  ],
+  "commit": "14d06fb",
+  "test": "api::auth::tests::guest_joins_and_bot_creation_wait_for_an_invited_registration_to_claim_its_name. After the fix it passes. The whole --lib target (run with --features addons): 634 passed, 4 failed, 3 ignored. The 4 failures are on the wabi-run-tests skill's list of failures that only happen in this sandbox: 3 need a real frontend build (anchor_serves_embedded_immutable_assets..., only_exact_public_immutable_paths_are_local, cold_boot_assets...) and 1 needs IPv6 (explicit_ipv6_loopback_is_preserved).",
+  "failed_before_fix": "thread 'api::auth::tests::guest_joins_and_bot_creation_wait_for_an_invited_registration_to_claim_its_name' panicked at core/crates/wabi-server/src/api/auth.rs:1229:9:\nassertion failed: guest.await.unwrap().is_ok()",
+  "left_visible": "Product behaviour is unchanged. Guest joins are still refused with 403 until the owner saves a policy with allowGuest true. Only this test's own temporary data directory has guests turned on.",
+  "not_done": "I did not run the other test targets or the frontend checks, because this change touches only one lib unit test."
+ },
+ "wf_46a73849-269/prove8:8c1": {
+  "repeat_runs": [
+   "7 integration targets (staff_peer_classification_contract, lan_access_contract, admin_rank_contract, authz_default_deny_contract, channel_access_contract, first_boot_onboarding, tailcat_private_access_contract) x3: identical per-target results each run. admin_rank 9 passed, authz_default_deny 1 passed, first_boot_onboarding 30 passed, lan_access 2 passed, staff_peer_classification 7 passed, tailcat_private_access 8 passed. channel_access_contract 78 passed 1 failed each run (the same sandbox-only test).",
+   "wabi-server --lib (includes api::lan, which has 1 test, passing every run) x3: 634 passed, 4 failed, 3 ignored each run; the same 4 failed each run (all on the sandbox-only list).",
+   "Frontend ran once, not 3 times (see frontend field)."
+  ],
+  "unstable": [],
+  "passed": 1504,
+  "failed": 12,
+  "ignored": 12,
+  "failing_tests": [
+   "anchor::tests::anchor_serves_embedded_immutable_assets_locally_and_forwards_missing_versions",
+   "app_router::embedded_immutable_tests::only_exact_public_immutable_paths_are_local",
+   "rate_limit::tests::cold_boot_assets_do_not_exhaust_the_unmatched_allowance_but_missing_versions_do",
+   "listener::tests::explicit_ipv6_loopback_is_preserved",
+   "boot_brand_injection::brand_json_cannot_break_out_of_script",
+   "boot_brand_injection::injects_brand_into_index_and_deep_links",
+   "boot_brand_injection::publication_with_unchanged_mtime_cannot_pin_stale_branding",
+   "boot_brand_injection::recomposes_when_policy_changes",
+   "boot_brand_injection::rejects_non_hex_accent",
+   "boot_brand_injection::stock_server_serves_untouched_shell",
+   "channel_access_contract::failed_retention_write_preserves_policy_and_rolls_back_new_channel",
+   "recovery_peer_operator_contract::allocated_cleanup_failure_closes_admission_and_restart_refuses_remnants"
+  ],
+  "not_on_sandbox_list": [],
+  "frontend": "frontend changed since ec7df5e (6 files, including settings/adminJoinPolicy.ts and its test). bun test --isolate src/lib: 3690 pass, 3 skip, 1 fail, 1 error, across 372 files. The fail and error come from src/lib/workspaces/sheets/fileAdapter.test.ts, 'Cannot find package xlsx'. This is the known xlsx tarball sandbox issue in the skill file. bun run check: 4 errors and 115 warnings, and the 4 errors are all 'Cannot find module xlsx' (3 in sheets/fileAdapter.ts, 1 in fileAdapter.test.ts), which is the documented sandbox-only set. node scripts/check-i18n.mjs: OK, all locale files match base keys.",
+  "tree_clean": true,
+  "notes": "The full-suite log is <scratch>/after-8c1-tests.log. It has 85 \"test result\" lines, summed as 1504 passed, 12 failed, 12 ignored. Last full run was 1495 passed, 13 failed, 12 ignored. This run fixes staff_peer_classification_contract::every_rank_helper_call_is_classified, so that target now passes (7 of 7). Every failure is on the sandbox-only list, with none outside it, so I did not run any test alone 5 more times. The 12 are 4 lib tests (embedded assets, IPv6), 6 boot_brand_injection tests, channel_access_contract::failed_retention_write_preserves_policy_and_rolls_back_new_channel and recovery_peer_operator_contract::allocated_cleanup_failure_closes_admission_and_restart_refuses_remnants. frontend/build was an empty dir; I created it, and it is git-ignored. Nothing under src-tauri/ changed since ec7df5e, so there were no Tauri tests to build or run. git status --short is empty. Not run: power-loss, features-full, and the workspace-wide tests for other crates."
  }
 }
