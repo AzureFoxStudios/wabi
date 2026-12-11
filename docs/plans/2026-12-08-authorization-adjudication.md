@@ -581,10 +581,17 @@ What cannot be proven here, and is said so in every task:
 
 Agent's choices in these plans, open to the owner's correction: ending the whole sign-in (S2, task 2); every cut-off that ends a sign-in counts for S1, also "sign out other devices", a person's own password change, owner transfer and owner recovery; private DM and group call rooms on LiveKit are included, because the person's own sign-in ended and not because of any server rank; the numbers (a one-hour watch, a 75-second list of recently issued join tokens, a 30-second watch pass, two retries, a 120-second fallback when LiveKit gives no join time); a shared Media Node binds to a community on first use.
 
-Questions for the owner from this round (asked in chat on 11 December; nothing is built for either until answered):
+Questions for the owner from this round (asked in chat on 11 December and answered the same day, see the eleventh reply below):
 
 - L1. Voice kick and channel ban: today both take the person off Wabi's own list and off the built-in relay, but neither stops LiveKit media, so a modified app could stay in a LiveKit call after a kick. Should they also remove the person from that one LiveKit room? Recommended: yes, as a small follow-up using the same removal job.
 - L2. The sign-out tools that work only on the machine itself (the console door's "sign everyone out" and "reset the owner", and the planned signing-key commands) do not ask for the owner's password. They need the machine's secret, or a stopped server plus access to its files. Should they ask for the password too? Recommended: no. They exist for when the owner cannot sign in (a lost password, a hijacked owner account, a server that is down), and a password check would close that way back in.
+
+Eleventh reply (owner, 2026-12-11), on L1 and L2: "L1a L2a"
+
+| Question | Answer and the agent's reading |
+|---|---|
+| L1: should voice kick and channel ban also take the person out of that one LiveKit room | (a): yes, as a small follow-up to the S1 tasks, using the same removal job limited to that one room. A read-only round plans it and a second reader attacks the plan before anything is built. It keeps the rank rule the kick or channel ban already passed and adds no new staff power. Like the rest of the LiveKit work it cannot be tried against a real LiveKit server in the sandbox. |
+| L2: should the sign-out tools that work only on the machine itself also ask for the owner's password | (a): no. The console door keeps its gate (the machine's secret, and only requests from the machine itself); the signing-key commands keep theirs (a stopped server plus access to its files). Nothing is built for this. |
 
 ## Rules for this work
 
