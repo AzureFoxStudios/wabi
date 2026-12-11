@@ -258,6 +258,7 @@ The planning round's checker compared every plan with the owner's own words and 
 - 25: the middle choice is "accepted friends", the owner's own word; Wabi already has friend requests. It is the default.
 - 31: people who can see an album can see who added each item.
 - 35: linking a repository name over an existing project also needs Lore admin rights, the same class of take-over.
+- 39: besides signed-in people (guests and bots included), a live Lore connect token also gets the Lore status at `GET /api/addons/lore/health`, so that `wabi-sync login` and `wabi-sync status` keep reporting whether the server is reachable; they probe with the only credential they hold. The token must not be revoked (401 if it is) and its holder must still be a member of the token's repository (403 if not). The answer is only on, off or failing. Waiting for the owner's confirmation. If the owner declines: `health_check` in `api/lore.rs` takes `AuthUser` instead of `LoreProbeUser`, the connect-token case in `lore_health_still_answers_guests_bots_and_connect_tokens` and the `wabi_sync_contract` tests expect 401 and "server check failed"/"UNREACHABLE", and the health-probe mention leaves the connect-token passage of `docs/addons/lore.md`. Nothing else stops working: `wabi-sync` treats a failed probe as a warning.
 - 42: restoring a live checkpoint also signs everyone out.
 - 44: when an operator secret is set and the operator door cannot open on its port, the server refuses to start and says which port, so the emergency commands are never silently missing.
 

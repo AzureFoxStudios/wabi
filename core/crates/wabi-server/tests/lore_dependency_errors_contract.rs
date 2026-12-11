@@ -340,3 +340,39 @@ async fn lore_health_still_answers_guests_bots_and_connect_tokens() {
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert!(body.get("status").is_none(), "a token without repository access was told the Lore status: {body}");
 }
+
+/// The deploy and debug runbooks under `.agents/skills` must probe the Lore
+/// status and the add-on list the way the server now answers them (owner
+/// answer 39): with a credential. A step that probes without one gets 401 on
+/// a healthy server and would report Lore as broken. POSTs are out of scope.
+#[test]
+fn runbooks_probe_lore_health_and_the_addon_list_with_a_credential() {
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.extension().is_some_and(|e| e == "md") {
+                out.push(path);
+            }
+        }
+    }
+    let skills = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.agents/skills");
+    let mut files = Vec::new();
+    walk(&skills, &mut files);
+    assert!(!files.is_empty(), "no runbooks under {}", skills.display());
+    let credential = ["authorization", "bearer", "token", "credential"];
+    let mut stale = Vec::new();
+    for file in files {
+        let text = std::fs::read_to_string(&file).unwrap();
+        for (index, line) in text.lines().enumerate() {
+            let lower = line.to_lowercase();
+            let probes_health = lower.contains("/api/addons/lore/health");
+            let gets_addons = lower.contains("curl") && lower.contains("/api/addons") && !lower.contains("-x post");
+            if (probes_health || gets_addons) && !credential.iter().any(|word| lower.contains(word)) {
+                stale.push(format!("{}:{}: {}", file.display(), index + 1, line.trim()));
+            }
+        }
+    }
+    assert!(stale.is_empty(), "runbook steps probe without a credential:\n{}", stale.join("\n"));
+}

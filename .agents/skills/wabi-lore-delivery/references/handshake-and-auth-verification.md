@@ -18,11 +18,13 @@ strings target/release/wabi-server | grep -c 'wabi_lore'
 The first count must be non-zero. After recreation, prove the runtime contract:
 
 ```bash
-curl -fsS http://127.0.0.1:3001/api/addons
-curl -fsS http://127.0.0.1:3001/api/addons/lore/health
+# TOKEN: an account session token (a bot sends `Authorization: Bot $KEY` instead;
+# the health probe alone also takes a Lore connect token)
+curl -fsS -H "Authorization: Bearer $TOKEN" http://127.0.0.1:3001/api/addons
+curl -fsS -H "Authorization: Bearer $TOKEN" http://127.0.0.1:3001/api/addons/lore/health
 ```
 
-Expected: `/api/addons` contains an enabled `lore` entry and Lore health returns `{"addon":"lore","status":"ok"}`. Also inspect startup logs for:
+Expected: `/api/addons` contains an enabled `lore` entry and Lore health returns `{"addon":"lore","status":"ok"}`. Both need a credential: without one, or with a bad or expired one, they answer 401, which means Lore is compiled in, not that it is broken. 403 on the health probe means a connect token whose holder has left the repository; 404 means Lore is not compiled in. Also inspect startup logs for:
 
 ```text
 [lore] Rehydrated N Lore repo(s) from WDB

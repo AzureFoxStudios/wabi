@@ -1,6 +1,6 @@
 # Lore capability gate — `false` must never be cached forever
 
-**Symptom (2026-08-08):** The channel creator shows Text/Voice/Forum/Gallery/Wiki/Planner/Folder but no **Code** chip, even though the lore addon is healthy on the server (`/api/addons/lore/health` → `{status:"ok"}`, `POST /api/addons/lore/repos` → 401 missing-auth = route alive). The chip was hidden for the entire session.
+**Symptom (2026-08-08):** The channel creator shows Text/Voice/Forum/Gallery/Wiki/Planner/Folder but no **Code** chip, even though the lore addon is healthy on the server (`/api/addons/lore/health` with a credential → `{status:"ok"}`, `POST /api/addons/lore/repos` → 401 missing-auth = route alive). The chip was hidden for the entire session.
 
 ## Root cause
 
@@ -22,8 +22,8 @@ const capabilityCache = new Map<string, Promise<boolean>>();
 
 ## Debug order when the Code chip is missing
 
-1. Server truth first: `curl -s localhost:3001/api/addons/lore/health` → must be `ok`, not `disabled`/`not_found`.
-2. Capability source: `GET /api/addons` must list `"id":"lore"` with `enabled:true` — the inventory check reads this list.
+1. Server truth first: `curl -s -H "Authorization: Bearer $TOKEN" localhost:3001/api/addons/lore/health` → must be `ok`, not `disabled`/`not_found`. With the credential, 401 means Lore is compiled in but the credential is missing or bad, 403 means a connect token whose holder has left the repository, and 404 means Lore is not compiled in.
+2. Capability source: `GET /api/addons` (with a credential; 401 without one) must list `"id":"lore"` with `enabled:true` — the inventory check reads this list.
 3. Frontend gate: grep `capabilityCache` — if `false` is cached, the chip is gone for the session regardless of server health.
 4. After fix, hard refresh: the chip appears disabled-then-enabled as the re-probe resolves, never missing.
 

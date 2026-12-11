@@ -69,8 +69,8 @@ bind-mounted in, and the container reaches the host's `loreserver` via
 from inside the container.
 
 ### Verification
-- `/api/addons` lists `lore` (plus `mesh`, `webhooks`)
-- `/api/addons/lore/health` → `{"addon":"lore","status":"ok"}`
+- `/api/addons` (with a credential: `-H "Authorization: Bearer $TOKEN"`) lists `lore` (plus `mesh`, `webhooks`)
+- `/api/addons/lore/health` with a credential → `{"addon":"lore","status":"ok"}`. With the credential, 401 means Lore is compiled in but the credential is missing or bad, 403 means a connect token whose holder has left the repository, and 404 means Lore is not compiled in.
 - logs: `[lore] Lore addon initialized`
 
 ## `engine already running` after a data-dir change
