@@ -237,7 +237,10 @@ async fn list_keys(
 }
 
 /// POST /api/addons/tailcat/keys — a registered member registers their own
-/// client key. Guests and bots are refused before anything is stored.
+/// client key. Guests and bots are refused before anything is stored. A key
+/// another account already holds gives 409 with
+/// `wabi_tailcat::DEVICE_KEY_HELD`, the same whoever holds it; nothing is
+/// stored. Any other refusal (such as a malformed key) is a 400.
 async fn register_key(
     auth: AuthUser,
     State(state): State<Arc<AppState>>,
@@ -248,7 +251,14 @@ async fn register_key(
         .tailcat
         .register_key(auth.user_id, req.public_key, req.label)
         .await
-        .map_err(|e| AppError::BadRequest(e.to_string()))?;
+        .map_err(|e| {
+            let message = e.to_string();
+            if message == wabi_tailcat::DEVICE_KEY_HELD {
+                AppError::Conflict(message)
+            } else {
+                AppError::BadRequest(message)
+            }
+        })?;
     let owner_access = state.tailcat.key_owner_access(record.user_id).await;
     Ok(Json(key_view(&record, owner_access)))
 }

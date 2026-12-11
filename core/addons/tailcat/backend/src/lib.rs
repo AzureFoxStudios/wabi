@@ -46,6 +46,11 @@ pub const DERPMAP_ENV: &str = "WABI_TAILCAT_DERPMAP_URL";
 /// rank check and the write.
 pub const KEYS_CHANGED: &str = "Device keys changed; reload and try again";
 
+/// Refusal when a device key is already registered to another account. The
+/// same text whoever holds the key (member, guest, bot, blocked or not), so
+/// it reveals no account and no kind of account.
+pub const DEVICE_KEY_HELD: &str = "This computer's key is already registered to another account on this server. Ask the server owner or an admin to forget the old key, then register again.";
+
 /// First wait before a key owner whose account could not be read while the
 /// listener started is checked again; each later wait doubles, up to
 /// `OWNER_RECHECK_MAX`.
@@ -630,7 +635,7 @@ impl TailcatManager {
         }
         anyhow::ensure!(
             !keys.iter().any(|k| canonical_key(&k.public_key) == key),
-            "Device key belongs to another member"
+            DEVICE_KEY_HELD
         );
         let record = MemberKeyRecord {
             allowed: true,

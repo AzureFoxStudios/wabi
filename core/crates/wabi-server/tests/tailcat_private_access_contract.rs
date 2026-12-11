@@ -1070,3 +1070,128 @@ async fn device_key_admin_actions_reach_only_keys_of_lower_rank() {
     );
     assert_eq!(allowed(owner), Some(true));
 }
+
+/// A key another account already holds is refused with one plain 409, the
+/// same body whoever holds it (member, guest, bot, blocked copy), naming no
+/// account; nothing is taken over; a malformed key is still a 400; the
+/// holder re-registering its own key still succeeds.
+#[tokio::test]
+async fn held_device_key_refusal_is_one_plain_conflict() {
+    use wabidb::engine::wabi_store::WabiStore;
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, owner, member_a) = open(tmp.path()).await;
+    let member_c = state
+        .wdb
+        .create_user("tailcat-c", None, "unused")
+        .await
+        .unwrap() as i64;
+    let guest = state
+        .wdb
+        .create_user("tailcat-guest", None, "")
+        .await
+        .unwrap() as i64;
+    let bot = state
+        .wdb
+        .create_user("tailcat-bot", None, "unused")
+        .await
+        .unwrap();
+    state.bot_registry.create(bot).await.unwrap();
+    let bot = bot as i64;
+
+    let seeded = [("5", member_a), ("6", guest), ("7", bot), ("8", member_a)];
+    let mut blocked_id = String::new();
+    for (digit, holder) in seeded {
+        let record = state
+            .tailcat
+            .register_key(holder, digit.repeat(64), None)
+            .await
+            .unwrap();
+        if digit == "8" {
+            blocked_id = record.id;
+        }
+    }
+    state
+        .tailcat
+        .set_key_allowed(&blocked_id, false, owner)
+        .await
+        .unwrap();
+
+    let secret = state.config.jwt_secret.clone();
+    let app = api::routes(state.clone()).with_state(state.clone());
+    let post = |user: i64, key: String| {
+        let app = app.clone();
+        let token = mint_token(&secret, &user.to_string());
+        async move {
+            let response = app
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/keys")
+                        .header("authorization", format!("Bearer {token}"))
+                        .header("content-type", "application/json")
+                        .body(Body::from(
+                            serde_json::json!({"publicKey": key}).to_string(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let status = response.status();
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            (status, body)
+        }
+    };
+
+    // (a) A key a member holds: 409 with the plain message, no account id.
+    let (status, first) = post(member_c, "5".repeat(64)).await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "{}",
+        String::from_utf8_lossy(&first)
+    );
+    let json: serde_json::Value = serde_json::from_slice(&first).unwrap();
+    assert_eq!(json["error"], wabi_tailcat::DEVICE_KEY_HELD);
+    assert_eq!(json["type"], "Conflict");
+    assert!(!json["error"]
+        .as_str()
+        .unwrap()
+        .contains(&member_a.to_string()));
+
+    // (b) Guest, bot and blocked-copy holders give the very same body.
+    for digit in ["6", "7", "8"] {
+        let (status, body) = post(member_c, digit.repeat(64)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "holder of {digit}");
+        assert_eq!(body, first, "holder of {digit} is told apart");
+    }
+
+    // (c) Nothing was taken over: one record per key, original holder.
+    let stored: Vec<serde_json::Value> = serde_json::from_slice(
+        &std::fs::read(tmp.path().join("tailcat").join("keys.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(stored.len(), seeded.len());
+    for (digit, holder) in seeded {
+        let matching: Vec<_> = stored
+            .iter()
+            .filter(|k| {
+                k["public_key"]
+                    .as_str()
+                    .unwrap()
+                    .ends_with(&digit.repeat(64))
+            })
+            .collect();
+        assert_eq!(matching.len(), 1, "key {digit}");
+        assert_eq!(matching[0]["user_id"], holder, "key {digit}");
+    }
+
+    // (d) A malformed key is still a 400.
+    let (status, _) = post(member_c, "zz".into()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // (e) The holder re-registering its own key still succeeds.
+    let (status, body) = post(member_a, "5".repeat(64)).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+}
