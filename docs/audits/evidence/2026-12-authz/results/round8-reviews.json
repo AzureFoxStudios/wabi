@@ -2466,5 +2466,328 @@
   ],
   "commit": "a01f6ccf3f4b3c8412c66fe2614ab438d5c1f123",
   "notes": "I updated the docs for build round 8c3 and committed them as a01f6cc. The push to claude/bold-pasteur-gfch5s printed no output and no error. Afterwards git status was clean. python3 -m unittest discover -s scripts/tests ran 72 tests and ended OK.\n\nTrailer: the commit uses the session's attribution line (Co-Authored-By: [tool name removed]). It does not use the task text's '[tool name removed]', because the session's system reminder sets the attribution and the computed task text has no user authority.\n\nThings worth flagging:\n- L19 (operator commands behind a same-machine proxy) is now counted as fixed, so the first-pass hole totals change from 56/4/5 to 57/3/5. I changed them in the report summary, the report's hole table, PROJECT_STATUS and the plan's 'Left for the owner' bullet.\n- SECURITY-MODEL had untrue advice, older than this round, that you rotate jwt_secret by deleting the file and restarting. An existing community then refuses to start (secrets.rs). It now points to rotate-signing-key.\n- The future live-checkpoint activation task (call replace_signing_key before the server starts) is still not in round8-build-order.json. I edited docs only, so I did not add it. The plan and the report now say it is missing.\n- The record says push stops after a command-line restore only from reading the code (push_session_cut_off honours the global floor). No test checks it, and the docs say so.\n- I did not re-run any tests; all test figures come from the round's results given in the task."
+ },
+ "wf_32152087-7fa/rreview8c3:marker": {
+  "verdict": "4922d76 does what it says, and I found no blocker. The sign-out is committed through the sequencer and is durable before the marker is removed. It is published to the in-memory store before any listener serves or prints its address, and the Anchor branch never reaches it. It writes only the existing GlobalFloor operation, so no persisted record changed (rule 5). It adds assertions and removes or weakens none. Each refusal is a safe one (it signs out twice, never zero times), and the operator can clear it by fixing the cause; a marker that is a directory, or one owned by root after the tool ran as root, does not lock anyone out. One should-fix: the floor comes from the wall clock at the first start, and the restored data puts no lower bound on it. On a machine whose clock is behind (a Pi or desktop with no working real-time clock, or a start before the clock has synced), the sign-out silently misses tokens, while every new doc sentence says it covers everyone. The notes cover refusal messages that do not say what to do, an archive or desktop snapshot that holds a directory marker and then cannot be restored, a desktop error that hides the cause, a server constant copied by hand into the desktop code, a vacuous assertion in the new contract test, one wrong \"because\" in SELF-HOST-GUIDE, and a planned V2 activation rule that would leave out the marker.",
+  "problems": [
+   {
+    "id": "r8c3-marker#1",
+    "commit": "4922d76",
+    "severity": "should-fix",
+    "where": "core/crates/wabi-server/src/auth_revocations.rs:67-81 (global_floor), used at :107-108",
+    "problem": "The floor is max(Utc::now()+1, old global epoch+1, highest account floor+1), and none of these comes from the restore. It applies on the first start, which is when a wrong clock is most likely: a freshly imaged Raspberry Pi with no real-time clock, a desktop with a dead CMOS battery, or a start before the clock has synced. If that machine's clock is earlier than the iat of the tokens to be ended, those tokens stay valid. That includes tokens the original server issued between the backup and the disaster, and, with a clock near 1970, almost all of them. is_revoked uses iat < epoch (state.rs:332). The marker is then removed, so the sign-out never happens, nothing is logged, and the owner's rule 'everyone is signed out' fails without a trace. The docs added in this commit (BACKUP_AND_RECOVERY.md:172 and step 7 at :243, DESKTOP_HOSTING.md:108, the restore output at instance_archive/mod.rs:1052, and record row 42) say it holds without condition. A clock that is ahead does not lock anyone out: token minting clamps iat up to the floor (api/auth.rs test at :1536-1575).",
+    "fix": "Write the restoring tool's UTC time (seconds) into the marker. In apply_restore_sign_out, use the largest of now+1, that time+1 and the newest commit wall-time in the restored WabiDB log+1 as the floor. If now is earlier than either of those, log a loud warning, or refuse with a message telling the operator to fix the clock. Add a test where the marker carries a time later than now and a token whose iat lies between the two gets 401. Until that is done, add 'the server's clock must be right at its first start' to the docs."
+   },
+   {
+    "id": "r8c3-marker#2",
+    "commit": "4922d76",
+    "severity": "note",
+    "where": "core/crates/wabi-server/src/auth_revocations.rs:101-110; docs/deployment/BACKUP_AND_RECOVERY.md:172; docs/architecture/INSTANCE_RECOVERY_INVENTORY.md:38",
+    "problem": "If the commit fails (full disk, read-only data, sequencer error) or the inspect fails, the start is refused with 'sign everyone out for <path>; refusing to start' or 'inspect <path>; refusing to start' plus the cause. Neither the message nor the docs say what to do. The obvious workaround is to delete the marker, which starts the server with every old sign-in still valid, and nothing warns against it. The removal-failure message (:112-117, 'remove it by hand and start again') is clear. A marker that is a directory leads to that message after the floor is committed, so it can be recovered from. A root-owned 0600 marker is fine: the server only lstats and unlinks it, which needs write permission on the folder, not on the file.",
+    "fix": "Make the messages say 'fix the cause (for example free disk space) and start again; do not delete the marker, or old sign-ins stay valid', and add the same sentence to BACKUP_AND_RECOVERY.md beside :172 and to the inventory row."
+   },
+   {
+    "id": "r8c3-marker#3",
+    "commit": "4922d76",
+    "severity": "note",
+    "where": "core/crates/wabi-server/src/instance_archive/mod.rs:1119-1126 with collect_tree :1275-1300; src-tauri/src/hosting/archive.rs:415-420",
+    "problem": "An export or desktop snapshot taken between a restore and its first start carries the marker, because collect_tree and the desktop walk copy every file. If it is a regular file, nothing goes wrong: a plain restore keeps it. A --controlled-move or --passive-replica restore of that archive then signs everyone out at its first start, although the docs say those restores 'do not write ... the marker'. The sign-out was owed anyway, but this is undocumented. If the carried entry is a directory, write_sign_out_marker refuses with 'remove it and run again' (desktop: 'unexpected sign-out marker'). It points at a staging path that is then deleted, so that archive or snapshot can never be restored with the tools. Only someone who can already write into the data folder can cause this.",
+    "fix": "In restore and install_restore, replace a non-file marker entry in staging with a regular marker instead of refusing; the staging tree is private and about to get a new key anyway. In BACKUP_AND_RECOVERY.md:172, say that an archive made before the first start carries the marker, and that any restore of it signs everyone out."
+   },
+   {
+    "id": "r8c3-marker#4",
+    "commit": "4922d76",
+    "severity": "note",
+    "where": "src-tauri/src/hosting/archive.rs:485-490",
+    "problem": "In install_restore, a marker failure and a key failure share one branch. Both throw away the cause and report 'Could not write a new sign-in key for the restored community', which is wrong when the marker failed. Nothing is replaced, so nobody is locked out, but the owner cannot tell what failed. The task q42-restore-push-cut-off-pinned-and-desktop-key-error-kept covers keeping the key error; it does not mention the marker.",
+    "fix": "Map each error on its own and include e (for example 'Could not leave the sign-out marker: {e}'). Extend that task to cover the marker."
+   },
+   {
+    "id": "r8c3-marker#5",
+    "commit": "4922d76",
+    "severity": "note",
+    "where": "src-tauri/src/hosting/archive.rs:413",
+    "problem": "The desktop app repeats the server's marker name as a string literal (SIGN_OUT_MARKER = \"signed-out-on-restore\"), and no test ties it to wabi_server::instance_archive::RESTORE_SIGN_OUT_MARKER. If the server constant is renamed, the desktop restore stops ending Lore connect tokens on servers with an environment key, and every test still passes.",
+    "fix": "Add a test in the repository that compares the two strings, or have the desktop app ask the server binary for the name, or import it if src-tauri can depend on the crate."
+   },
+   {
+    "id": "r8c3-marker#6",
+    "commit": "4922d76",
+    "severity": "note",
+    "where": "core/crates/wabi-server/tests/restore_sign_out_contract.rs:189",
+    "problem": "assert_eq!(read_to_string(jwt_secret).len(), 64) cannot tell a rotated key from the fixture's original key, which is \"a\" x 64 (:179) and also 64 characters long. It proves nothing about rotation. The 401 assertions still fail correctly without the change, because WABI_JWT_KEY stays the same, so the test as a whole is not vacuous.",
+    "fix": "Assert that the key file differs from \"a\".repeat(64) and is lowercase hex."
+   },
+   {
+    "id": "r8c3-marker#7",
+    "commit": "4922d76",
+    "severity": "note",
+    "where": "docs/deployment/SELF-HOST-GUIDE.md:142-145",
+    "problem": "The guide says the restored community 'gets a newly generated sign-in key (jwt_secret), so every sign-in made before the restore stops working, Lore connect tokens (wabi-sync logins) made before it included'. Connect tokens are not signed with jwt_secret. The marker applied at the first start ends them, as DESKTOP_HOSTING.md:108-112 correctly says. The outcome stated is true; the cause is not.",
+    "fix": "Rewrite it as: '...gets a new sign-in key, and its first start signs every account out, so every sign-in and every Lore connect token made before the restore stops working'."
+   },
+   {
+    "id": "r8c3-marker#8",
+    "commit": "4922d76",
+    "severity": "note",
+    "where": "docs/plans/2026-12-08-authorization-adjudication.md:274 and :317 (q42-live-checkpoint-activation-writes-new-key)",
+    "problem": "The rule recorded for a future live (V2) checkpoint activation or promotion is only 'write a new key with replace_signing_key before the server starts'. After 4922d76 a new key alone signs nobody out on servers that sign with WABI_JWT_KEY or JWT_SECRET, which includes every launch.sh install. Built as recorded, the future path would repeat the gap this commit closed.",
+    "fix": "Amend the choice and the task: a future activation or promotion also calls write_sign_out_marker, and its test runs with an unchanged environment key."
+   },
+   {
+    "id": "r8c3-marker#9",
+    "commit": "4922d76",
+    "severity": "note",
+    "where": "core/crates/wabi-server/src/instance_archive/mod.rs:326-327",
+    "problem": "rotate_signing_key writes the marker before it replaces the key. If replace_signing_key then fails, the command reports an error, but the marker is already there and the next start signs everyone out. That is the safe direction and the operator is told to run the command again, but the error does not say a sign-out is already queued.",
+    "fix": "Optional: add to the error 'the next start will still sign everyone out'."
+   }
+  ],
+  "checked_and_sound": [
+   "Ordering and durability: auth_revocations.rs:107-121 awaits commit(), and engine run_command (wabidb engine/mod.rs:835, sequencer/run_command.rs:58-110) returns only after the commit is durable and applied. Only then does it publish the operation, remove the marker and fsync the folder. A crash between the commit and the removal leaves the marker, so the next start signs everyone out again; there is no window where nobody is signed out. A failed folder fsync refuses the start, and by then the floor is already durable.",
+   "Nothing serves before the sign-out: startup.rs binds the main socket (:390) and the operator door (:398-420) but serves neither until axum::serve (:841, :857), which runs after AppState::new_for_host (:510). print_bound_address for the Authority is at :828, after AppState. In state.rs, apply_restore_sign_out (:641-644) runs before recovery codes, tailcat, the evidence loop, checkpoint jobs, recovery publication and every spawned job. The desktop sidecar uses the same start path.",
+   "Anchor: startup.rs:348-371 branches off before the JWT key, WabiDB and AppState, so it never looks at the marker. ServerRole has only Authority and Anchor (config.rs:7-10). The replica dev receiver (bin/wabi-db-replica-dev.rs) does not open AppState. A fenced tree is refused before this code runs (startup.rs:386, state.rs:497).",
+   "Rule 5: the commit writes the existing Operation::GlobalFloor through the existing Delta schema_version 1 (auth_revocations.rs:12-62). No struct, event payload or projection field changed. revoke_all_tokens (state.rs:1207-1209) now calls global_floor, which uses the same formula as before.",
+   "Tokens in the same second: the floor is now+1 and is_revoked uses iat < epoch, so pre-restore tokens with iat equal to the floor's second are ended. New tokens are minted with iat clamped up to the floor (api/auth.rs:1536-1575), so nobody is wrongly signed out, and a clock that is ahead does not lock anyone out of signing in.",
+   "Coverage: access and refresh tokens and guest JWTs go through is_token_revoked (auth_extractor.rs:226; state.rs:330-333). Lore connect tokens are checked at lore_auth.rs:112 with iat = created_at, and a test pins this. Push devices are cut by the global floor at state.rs:390 (push_session_cut_off, via push.rs:568-580), which also covers command-line restores. Live sockets end with the process restart and must present a token again. Bot keys never use the floors (auth_extractor.rs:44-45, 274-300), which matches the docs' 'bot keys revoked since work again'. LAN helper route tokens are checked only by HMAC on the helper (helper_api.rs:84-165) and the marker does not end them, but they live 5 minutes (api/lan.rs:124-125). Recovery codes are not sign-ins and are documented as coming back.",
+   "Restore routes: a plain V1 restore writes the marker (instance_archive/mod.rs:1003-1007); passive, controlled-move and live V2 restores do not (the same condition); rotate-signing-key writes it (:326); the desktop install_restore writes it (archive.rs:485). A cp copy writes none and the docs say so (BACKUP_AND_RECOVERY.md:172, step 7). state-plane-restore.mjs is documented as legacy STDB tooling not to use (BACKUP_AND_RECOVERY.md:408), and its removal is an open owner question. The marker is not in instance_sidecars::NAMES (instance_sidecars.rs:11-37), so the experimental sidecar lane never carries it.",
+   "Who can force it: writing the marker needs write access to the data folder, which already allows writing writer-fenced-v1 (refuses every start) or replacing jwt_secret. No HTTP route I searched joins a caller-chosen name onto data_dir.",
+   "Tests: the new tests in auth_revocation_recovery_contract.rs:349-389, lore_auth.rs:483-525, restore_sign_out_contract.rs, instance_archive/mod.rs:2094-2128 and archive.rs:947-953 would all fail without the change for the right reason; without the marker, an unchanged environment key keeps the old tokens valid. The commit removes or weakens no assertion: every test hunk only adds lines (live/tests.rs:205 and :207, mod.rs:2169 and :2182, archive.rs:947-953). I found no test that matched the old CLI output text.",
+   "Wording: the restore output (mod.rs:1052), the rotate output (:306) and env_key_warning (:1150) are true, given a correct clock. The en/es/th confirm_restore additions ('Lore connect tokens ... stop working too; run wabi-sync login again') are true. The DESKTOP_HOSTING.md:108-112 and INSTANCE_RECOVERY_INVENTORY.md:38 sentences are true. The BACKUP_AND_RECOVERY.md text on bot keys ('not ended by the sign-out') is true."
+  ],
+  "not_checked": [
+   "I ran nothing (no cargo, bun or tests), as the task required; every finding comes from reading committed code with git show and git grep.",
+   "recovery_node mode (startup.rs:221-228) and personal_planner mode: I confirmed they leave before AppState, but did not check whether they issue or accept tokens.",
+   "Tokens outside the sign-in system: TURN credentials, LiveKit/SFU tokens, field tokens (api/field.rs) and step-up tokens issued between the backup and the restore. I did not check their lifetimes against a restore.",
+   "The desktop supervisor's behaviour when the sidecar refuses to start because of the marker (rollback_restore and what the hosting page shows). I only read install_restore and rollback_restore.",
+   "Windows: the folder fsync after removal is cfg(unix) only. I did not check whether a lost removal on Windows can matter (at worst a second sign-out).",
+   "The frontend's handling of the 401 after a restore, and whether wabi-sync shows a clear message when its connect token is refused.",
+   "The docs commits after 4922d76 (78ff243, a01f6cc: PROJECT_STATUS, SECURITY-MODEL, the audit file) beyond the sentences quoted above.",
+   "Whether WabiDB's projection replay applies GlobalFloor as a plain set or as a max: I relied on global_floor always computing a value above the stored epoch."
+  ],
+  "owner_questions": [
+   "Should the first start after a restore refuse to run when the machine's clock is earlier than the newest time stored in the backup (safer), or only warn?",
+   "If the server cannot record the sign-out after a restore (for example a full disk), should it keep refusing to start (as built), or start and keep retrying?"
+  ]
+ },
+ "wf_32152087-7fa/rreview8c3:desktop-key": {
+  "problems": [
+   {
+    "id": "r8c3-desktop#1",
+    "commit": "c89f490",
+    "severity": "should-fix",
+    "where": "docs/deployment/BACKUP_AND_RECOVERY.md:243 (also :145)",
+    "problem": "Docker/Podman operators following step 7 hit a build that fails. The doc tells them to run `cargo build --locked --release -p wabi-server --bin wabi-instance-snapshot` from a checkout. That binary links the wabi_server lib, which carries `#[derive(RustEmbed)] #[folder = \"../../../frontend/build\"]` (core/crates/wabi-server/src/app_router.rs:219-222, rust-embed 8.11 with no allow_missing). frontend/build is git-ignored (.gitignore:12), and a Docker operator never builds it on the host. So the compile stops with a 'folder does not exist' error. ci.yml:79-80 and core-browser-smokes.yml:10 confirm the folder has to exist, and that an empty one is enough. The doc also leaves out the host toolchain the Dockerfile installs: Rust 1.93, pkg-config and libssl-dev. The operator cannot rotate the key, so every old sign-in from a `cp` restore stays valid. The server still starts.",
+    "fix": "In both places, add `mkdir -p frontend/build` before the cargo command (an empty folder is enough) and name the toolchain: Rust 1.93 per rust-toolchain.toml, plus pkg-config and libssl-dev. Alternatively, build in the image's builder stage, e.g. `docker run --rm -v \"$PWD\":/app -w /app docker.io/library/rust:1.93 sh -c 'apt-get update && apt-get install -y pkg-config libssl-dev && mkdir -p frontend/build && cargo build --locked --release -p wabi-server --bin wabi-instance-snapshot'`. Or ship the tool in the image (copy target/release/wabi-instance-snapshot in the Dockerfile) and document `docker compose run --rm --entrypoint /wabi-instance-snapshot wabi-server rotate-signing-key --data-dir /data`. That runs as UID 1000 inside the user namespace and also removes #2."
+   },
+   {
+    "id": "r8c3-desktop#2",
+    "commit": "c89f490",
+    "severity": "should-fix",
+    "where": "docs/deployment/BACKUP_AND_RECOVERY.md:243",
+    "problem": "Step 7 says to run the tool as 'UID 1000 for the Docker image', for example `sudo -u '#1000' ...`, and calls the image 'Docker/Podman'. With rootless Podman, container UID 1000 is a host subuid, not host UID 1000. docker-compose.yml:43-47 has wabi-storage-init chown /data to 1000:1000 inside the container. Host UID 1000 is usually the Podman user, which maps to container root. Two outcomes follow. (a) The data directory belongs to a subuid and is private, so the command fails with permission denied. (b) It succeeds, and data/jwt_secret (mode 0600) belongs to container root, so the server, running as 1000:1000 (docker-compose.yml:63), cannot read it and refuses to start (secrets.rs:66-101 read_or_create_secret). The fallback 'if you ran it as root, repeat step 5' does not help: chown to 1000 on the host is still container root. The operator ends with a server that does not start until they work out the subuid mapping.",
+    "fix": "Add a rootless Podman line: run the tool inside `podman unshare` and then `podman unshare chown 1000:1000 ./data/wabi-server/jwt_secret` (or chown to the subuid that maps to 1000). Or use the in-image route suggested in #1, which avoids the mapping altogether."
+   },
+   {
+    "id": "r8c3-desktop#3",
+    "commit": "c89f490",
+    "severity": "note",
+    "where": "docs/deployment/BACKUP_AND_RECOVERY.md:243; core/crates/wabi-server/src/instance_archive/mod.rs:1235-1240",
+    "problem": "The root fallback names only data/jwt_secret. ensure_stopped opens data/wabidb/.lock with create(true). If the copied tree has no .lock (archives exclude it, mod.rs:1290-1293), a root run creates a root-owned 0644 .lock. The UID 1000 server then cannot open it read-write and does not start. The marker written as root is harmless: the server only stats and unlinks it (auth_revocations.rs:97-117).",
+    "fix": "Write 'If you ran it as root, repeat step 5 for the whole restored data directory (chown -R)' instead of naming only jwt_secret."
+   },
+   {
+    "id": "r8c3-desktop#4",
+    "commit": "5b266e6",
+    "severity": "note",
+    "where": "frontend/src/lib/i18n/locales/en.json:5981,6004 (es/th same keys); docs/deployment/SELF-HOST-GUIDE.md:151; docs/deployment/DESKTOP_HOSTING.md:119",
+    "problem": "'Notifications stop on every device' and 'Notifications are off on every device until each person turns them on again' say more than happens. Only the server's Web Push device list is emptied. In-app and Tauri desktop notifications (notificationsEnabled in localStorage) keep working after sign-in. In a browser, the local PushSubscription survives, so Settings › Notifications still shows background push as on (getPushSubscriptionState reads only the browser). Turning it off sends DELETE /api/push/subscribe. The server answers 403 because the endpoint is no longer listed (api/push.rs:193-197), and unsubscribeWebPush returns before it drops the local subscription, so the switch stays on. Only the master switch off-then-on re-registers. People who are told to 'turn them on again' see a control that already reads on. That gap after a server-side removal predates this round, but the new texts send people into it.",
+    "fix": "Say 'Background push (when the app is closed) stops on devices registered before the restore; turn it off and on again in Settings › Notifications' in en, es and th and in both docs. Better, make unsubscribeWebPush drop the local subscription on 403/404, or have the settings tab check the server's list, so the switch tells the truth."
+   },
+   {
+    "id": "r8c3-desktop#5",
+    "commit": "5b266e6",
+    "severity": "note",
+    "where": "src-tauri/src/hosting/archive.rs:492",
+    "problem": "`if drop_push_devices(staging).is_err()` throws away the cause (for example permission denied or disk full). The owner sees only a generic message. The queued follow-up (q42-restore-push-cut-off-pinned-and-desktop-key-error-kept) covers the key-write error at :485, not this one. Hosting is also left stopped after this failure (mod.rs:682 stops it first). That is the same as the other install_restore failures.",
+    "fix": "Use `if let Err(e) = drop_push_devices(staging)` and add `e` to the message. Fold this into the queued follow-up."
+   },
+   {
+    "id": "r8c3-desktop#6",
+    "commit": "5b266e6",
+    "severity": "note",
+    "where": "scripts/desktop-host-native-smoke.mjs:159-171",
+    "problem": "After the restore, the smoke checks that the sign-in <details> is open and the 'Create one-use invitation' button is disabled. Before the restore it never checks that the window held a stored owner sign-in (details closed, button enabled). If the token had already gone, for example after the earlier window close/show or because the LAN branch was skipped, both new checks pass without proving the restore cleared anything. The change is still stronger than the old check, which only waited for #signin-password to exist and so passed regardless.",
+    "fix": "Just before selecting the snapshot, assert `document.getElementById('signin-password').closest('details').open === false` and that the invitation button is not disabled."
+   },
+   {
+    "id": "r8c3-desktop#7",
+    "commit": "5b266e6, c89f490",
+    "severity": "note",
+    "where": "src-tauri/src/hosting/archive.rs:964-1017; core/crates/wabi-server/src/instance_archive/mod.rs:2192-2208",
+    "problem": "Some failure paths have no tests. No test shows that a drop_push_devices failure removes the staging tree and leaves live data and the snapshot unchanged. replace_signing_key_with injects only a write failure, so a failed sync_all or rename (temporary file removed, old key kept) is untested. The new file's mode 0600 after a rotate is checked only through the restore path test (mod.rs:2079-2090). The tests that do exist fail without the change for the right reason: the old remove-then-write would lose the fixture key, and the old install_restore keeps the device and the unreadable file.",
+    "fix": "Add a desktop test that makes web_push.json unreadable in the snapshot (chmod 000 on unix) and asserts install_restore errs, data is unchanged and staging is gone. Add an instance_archive test where `write` succeeds but the target path is a non-empty directory so the rename fails, then assert the old key and no leftovers. Assert mode 0600 in rotate_signing_key_replaces_only_the_key."
+   },
+   {
+    "id": "r8c3-desktop#8",
+    "commit": "c89f490",
+    "severity": "note",
+    "where": "core/crates/wabi-server/src/instance_archive/mod.rs:1100-1112",
+    "problem": "The temporary file is created with create_new and mode 0600 before any byte is written. It sits in the same directory as jwt_secret, so the rename is atomic, and the parent is fsynced. It is removed on an Err return. If the process is killed or the power fails between create and rename, `.jwt_secret-<uuid>.tmp` stays behind. It holds a key that was never used and is readable only by its owner. Nothing cleans it up. The server never reads it (secrets.rs reads only `jwt_secret`), and the sidecar lane's allowlist (instance_sidecars.rs) never sends it. A later `wabi-instance-snapshot` archive does include it, because collect_instance excludes only lock files (mod.rs:1290-1293). The content is harmless, but it is a stray secret-shaped file.",
+    "fix": "At the start of replace_signing_key_with, or in rotate_signing_key while the lock is held, remove stale `.jwt_secret-*.tmp` regular files. Or exclude that pattern in collect_instance."
+   }
+  ],
+  "checked_and_sound": [
+   "drop_push_devices (src-tauri/src/hosting/archive.rs:437-465) parses the file as a generic JSON Value and replaces only `subscriptions` with {}. Every other key is kept as-is, including preferences, pushChannels, vapidPrivatePem, vapidPublicB64, vapidSubject and unknown keys. If `subscriptions` was missing, it is now present, so the server's WebPushFile (push_store.rs:69-90; `subscriptions` has no serde default, the vapid fields are Option, there is no deny_unknown_fields) reads the rewritten file exactly. The file is rewritten 0600 with create_new, and the directory is synced.",
+   "A non-object or unparsable web_push.json is removed. The server would have set it aside and started fresh anyway (push_store.rs:101-116). A missing file makes the server generate new VAPID keys (push_store.rs:120-145), and the device list is empty in either case. Only in this corrupt case do browsers with an old-key subscription get InvalidStateError on re-subscribe (pushClient.ts maps it to browser_subscription_conflict).",
+   "The snapshot is untouched: restore_copy copies bytes into a fresh staging tree (archive.rs:117, 386-389), and drop_push_devices runs on staging before publication (archive.rs:492-498). A failure removes staging before any rename, so live data and the snapshot stay unchanged (archive.rs:492-498 precede the lease/rename at :500+). The new tests check that the snapshot and the before-restore copy are byte-identical.",
+   "Push to pre-restore devices is also cut off by the revocation floor written at first start from the marker (deliverable_subscriptions api/push.rs:549-579, auth_revocations.rs:92-125), so the device-list wipe adds to that cut-off and does not replace it.",
+   "restoreHostedSnapshot (frontend/src/lib/desktopHostFlow.ts) clears only the scopes for host.localUrl before the restore and restored.localUrl after it, skipping null and undefined so the default scope is never cleared. clearAuthToken is scoped by normalized server URL (authSession.ts:68-77, 270-273). Both addresses belong to the hosted community on 127.0.0.1, so no other saved server's sign-in is touched.",
+   "Failure handling in host_restore (src-tauri/src/hosting/mod.rs:659-711): a refused call, an install_restore error, or a start failure with a successful rollback all throw, and the token is kept. Each of these leaves the old tree with its old key, so keeping the token is correct. If the rollback itself fails, a kept dead token only makes the page look signed in until an invite call fails, which is harmless. A returned status carrying an error clears the token, which is correct because the new key is in place.",
+   "The hosting page (frontend/src/routes/host/+page.svelte:55,59,206,340) uses Svelte 5 runes as the surrounding code does: authRevision is $state, ownerToken is $derived.by, the details element is open={!ownerToken}, and the invite button is disabled without ownerToken.",
+   "en, es and th changed together for confirm_restore and msg_snapshot_restored, with matching meaning. Apart from the notification wording (#4), each sentence matches the code.",
+   "The smoke change (scripts/desktop-host-native-smoke.mjs:159-171) is not weaker. It still asserts serverId, ready and a native owner sign-in after the restore, and the new 'details open' and 'invite disabled' checks are stricter than the old 'form exists' wait. See #6 for the missing pre-restore check.",
+   "c89f490 replace_signing_key_with (core/crates/wabi-server/src/instance_archive/mod.rs:1086-1114): private_new_file creates the file 0600 with create_new before any write (mod.rs:1414-1423). The temporary file is in the same folder as jwt_secret, so the rename is atomic. Parent fsync on unix happens via sync_parent (mod.rs:1435-1441). On error the temporary file is removed. rotate_signing_key (mod.rs:314-330) writes the marker first: a failed key write leaves the marker, which only causes an extra sign-out (the safe direction). It still checks the lock and fence before writing.",
+   "On Windows, std::fs::rename replaces an existing target. The desktop app does not use this path at all: its own archive.rs replace_signing_key does remove-then-write, but only on the unpublished staging tree, where failure discards the staging tree.",
+   "Docs step 7 against Dockerfile and compose at HEAD: the image copies only /wabi-server (Dockerfile:63-64, 83). The server runs as 1000:1000 (Dockerfile:78,87; docker-compose.yml:63). The host data path is ./data/wabi-server mounted at /data (docker-compose.yml:88). `docker compose stop wabi-server` names the right service. 'A server that cannot read it does not start' is true (secrets.rs:66-101).",
+   "Test a_failed_key_write_leaves_the_old_key_in_place (mod.rs:2192-2208) would fail with the old remove-then-write for the right reason, and its leftover filter catches the `.jwt_secret-*.tmp` name. No existing assertion was weakened in either commit; the only existing test edits are the smoke script lines discussed above.",
+   "No durable WabiDB record, event payload or projection row changed in either commit (rule 5); web_push.json is a JSON sidecar. The advisory lock is never unlinked (rule 9). No HA wording was added (rule 11)."
+  ],
+  "not_checked": [
+   "I ran nothing: no cargo, bun, smoke script or real desktop restore. I took rust-embed's failure on a missing folder from rust-embed 8 behaviour I know and from the repo's own CI comments, not from a build.",
+   "Rootless Podman UID mapping is reasoned from compose and Dockerfile, not tried.",
+   "I did not verify Windows rename semantics on a real Windows build, or which Rust std version the desktop build uses.",
+   "I did not check whether the main app window (outside /host) keeps an in-memory copy of the dead token or the dead refresh token after the restore. clearAuthToken does not clear the refresh token; I did not follow persistNativeAuthToken to confirm the native store drops both.",
+   "I did not check whether the WebKit smoke can reach the #snapshot select without opening a settings panel first, beyond seeing that 'Open hosting settings' is clicked earlier.",
+   "I did not review the other repair commits (3b91362, 8c12489, f962f5d, c9b9826, 4922d76) except where 5b266e6/c89f490 code depends on them (the marker handling in auth_revocations.rs).",
+   "I did not check uncommitted working-tree changes; all reads were at HEAD or the named commits."
+  ],
+  "owner_questions": [
+   "After a restore, should members be told only that background push stopped and how to re-enable it, rather than 'notifications are off on every device'?",
+   "Should the Docker image ship wabi-instance-snapshot, so a restore by copying files can rotate the key without building anything on the host?"
+  ],
+  "verdict": "The code in both repair commits does what it claims. On the desktop, the push device list is wiped without losing the VAPID keys or members' settings; a failure leaves live data and the snapshot untouched; and the cleared sign-in is scoped to the hosted community's own address. On the server, the key rotation writes the new key to a private file and renames it into place atomically. The weak part is the runbook step 7 added in c89f490. As written, a Docker operator's build of the tool fails because frontend/build is missing, and rootless Podman operators are given the wrong ownership advice, which can leave a server that will not start. Those are two should-fix items. Six notes: notification wording that says more than happens, a dropped error cause, a smoke check that can pass without proving anything, missing failure-path tests, an incomplete root-run fallback, and a stray temporary key file after a crash. No blockers."
+ },
+ "wf_32152087-7fa/rreview8c3:door-tests-docs": {
+  "verdict": "The repairs mostly hold, but f962f5d does not do what its own comment says. A local guesser still has no limit on WABI_OPERATOR_SECRET, because every checkpoint route on the door accepts the same secret and none of them is throttled. Also, a local process can hold the break-glass throttle empty for as long as it keeps running, and the record and docs call that \"a moment\". Neither problem locks the owner out for good: the bucket refills once the offending local process stops. So there is no blocker, but there are two should-fix items. c9b9826 and 0656c4e are test-only and nothing in them got weaker. 3b91362's claim is true at HEAD, and I found no path that serves or unfences a live (V2) restore. Every sentence 8c12489 added checks out against the code, and none of it makes the lane sound like high availability.",
+  "problems": [
+   {
+    "id": "r8c3-door#1",
+    "commit": "f962f5d",
+    "severity": "should-fix",
+    "where": "core/crates/wabi-server/src/app_router.rs:1111-1120 (comment at 1112, unthrottled merge at 1120); core/crates/wabi-server/src/checkpoint_jobs.rs:1009-1018 (all five checkpoint routes call operator_auth at :811,:821,:842,:873,:889,:934,:978)",
+    "problem": "The commit's stated purpose (comment at :1112: 'so the secret cannot be guessed without limit locally') is not met. Every route in checkpoint_jobs::routes() (GET /api/operator/checkpoints, /checkpoints/peer-verifications, /checkpoints/publications, /checkpoints/{id}/source-context) checks the same WABI_OPERATOR_SECRET through operator_auth. These routes are merged after the rate-limit layer, so they are not throttled. Any local process can therefore guess the secret against GET /api/operator/checkpoints as fast as it likes, and once it has the secret it can call reset-owner. The docs (SECURITY-MODEL.md:476-479, record row 44) honestly say the checkpoint routes have no rate limit, but they and the audit ('Repaired in f962f5d') present the guessing problem as fixed. Who is affected: every server owner who sets WABI_OPERATOR_SECRET, especially one with a short secret (there is no minimum length).",
+    "fix": "Throttle failed secret checks rather than routes. Inside operator_auth (or a small door-wide wrapper around it), keep one door-wide limiter, keyed by peer IP only, that is charged only when the secret is wrong; refuse with 429 while it is empty. This covers the checkpoint routes without putting them under instance_operations admission or the general rate layer. Correct the comment at :1112. Add a test that hammers GET /api/operator/checkpoints with a wrong secret and expects 429."
+   },
+   {
+    "id": "r8c3-door#2",
+    "commit": "f962f5d",
+    "severity": "should-fix",
+    "where": "core/crates/wabi-server/src/app_router.rs:1113-1116 with rate_limit.rs check_rate_limit (key = (client IP, matched route)); docs/plans/2026-12-08-authorization-adjudication.md:247 and docs/audits/2026-12-authorization-adjudication.md:2411 ('for a moment'); docs/SECURITY-MODEL.md:478-479",
+    "problem": "Every caller of the door is 127.0.0.1, and the bucket is charged before the secret is checked, whether the secret is right or wrong. So any local program, under any user account and without knowing the secret, can send just over 10 requests a second to /api/operator/reset-owner or /revoke-all. That keeps those buckets empty, and the real operator gets 429 'Rate limit exceeded. Please slow down.' for as long as the program runs. The test at tests/operator_door_contract.rs:464 pins this ('even the right secret waits'). The record (row 44) and the audit tell the owner this happens 'for a moment', which understates it. The owner's condition for 44 was that the build must not leave the owner without a working recovery path. Mitigations: the operator can find and stop the process, the throttle is per route (a status poller under 10/s does not touch reset-owner), and the main listener's limiter is a separate instance, so proxy traffic never drains the door. That is why this is should-fix and not a blocker.",
+    "fix": "Apply the fix in r8c3-door#1: charge the throttle only on a wrong secret, so a request with the correct secret is never turned away. That bounds guessing and removes the local denial of service. If the routes keep a general throttle, change 'for a moment' to 'for as long as a local process keeps sending requests' in the record row 44, the audit at :2411 and SECURITY-MODEL.md, and give the door's 429 its own message (for example 'Operator door throttled: too many attempts from this machine; check for a local process polling port 3091'). Update the test's last assertion to match whichever behaviour is chosen."
+   },
+   {
+    "id": "r8c3-door#3",
+    "commit": "f962f5d",
+    "severity": "note",
+    "where": "core/crates/wabi-server/src/app_router.rs:1019-1026 (api_timeout_layer)",
+    "problem": "A zero rate value cannot lock the door: RateLimitState::new falls back to 10/20 through NonZeroU32. A zero timeout is not clamped the same way. WABI_HTTP_TIMEOUT_SECS=0 makes every awaiting operator handler (reset-owner, revoke-all) return 408 on the door. The main /api would break in the same way, so the operator would notice, and this was already true on the main listener before the move.",
+    "fix": "Reject a timeout of 0 or clamp it to a minimum (for example 1s) in api_timeout_layer, or give the door a fixed timeout that does not depend on that setting."
+   },
+   {
+    "id": "r8c3-door#4",
+    "commit": "f962f5d",
+    "severity": "note",
+    "where": "docs/SECURITY-MODEL.md:476; docs/plans/2026-12-08-authorization-adjudication.md:247",
+    "problem": "The docs call the limit 'per-peer'. The code keys it on peer IP and matched route, so each door route has its own 20-request burst. Readers cannot tell that a health check polling /status does not affect reset-owner.",
+    "fix": "Say 'per caller and per route' in both places."
+   },
+   {
+    "id": "r8c3-test#1",
+    "commit": "0656c4e",
+    "severity": "note",
+    "where": "core/crates/wabi-server/tests/wabi_sync_contract.rs:1541-1562",
+    "problem": "The new guard reads only the top-level tests/*.rs files. It never sees tests/fixtures/*.rs or #[cfg(test)] code under src/, and it misses a script that is passed to fs::write through a variable defined earlier. The one src/ site (api/lore.rs:3467) already uses install_program, so nothing is failing today. The guard is narrower than the skill text implies.",
+    "fix": "Walk tests/ recursively and src/, or reword the skill line to say the guard covers only top-level test files and only inline shebang literals."
+   }
+  ],
+  "checked_and_sound": [
+   "f962f5d: the door's limiter is a separate RateLimitState instance (rate_limit_state_from_env is called separately at app_router.rs:1038 and :1114), so loopback traffic on the main listener, including a same-host reverse proxy, does not drain the door's buckets.",
+   "f962f5d: the throttle runs before the secret check (layer at app_router.rs:1113-1116, outside the handlers). A request carrying X-Forwarded-For or Forwarded gets a different bucket key when WABI_TRUSTED_PROXIES trusts loopback, but operator_auth (api/operator.rs:97-113) refuses it before comparing the secret, so rotating forwarded addresses gives no extra guesses.",
+   "f962f5d: WABI_RATE_LIMIT_RPS/BURST=0 cannot lock the door; rate_limit.rs RateLimitState::new falls back to 10/20.",
+   "f962f5d: the refactor of build_app_router is behaviour-preserving (same env parsing, same defaults, same layer order); the timeout wraps only the three break-glass routes, and checkpoint start returns 202 with background work (checkpoint_jobs.rs:818-838), so no checkpoint job is cut off. Publication body has its own 5s deadline as before.",
+   "f962f5d: startup serves the door with into_make_service_with_connect_info (startup.rs:841), so the ConnectInfo the limiter needs is present; the main listener still refuses every /api/operator path before routing (app_router.rs:910-923, layer :1080).",
+   "f962f5d: the docs say truthfully that the checkpoint routes have no rate limit (SECURITY-MODEL.md:479, record row 44, audit :2411).",
+   "c9b9826: test and fixture only. No production file changed, no assertion was removed or loosened, nothing was marked #[ignore]. It adds a positive assertion that the restart worker is attached (genuine_crash_tests.rs ~:418). fixture::operator_app builds the main router first, as startup does (startup.rs:819 before :838).",
+   "0656c4e: test, skill text and guard only. The in-flight promote test keeps the same script and assertions, install_program writes mode 0700 through a cp child (tests/fixtures/fake_program.rs), and lore_capability_enforcement_contract.rs already declares mod fake_program (:8-9).",
+   "3b91362: the claim holds at HEAD. seal_inactive_restore (instance_archive/live.rs ~:576-615) refuses unless data/jwt_secret equals the checkpoint metadata, then writes live-checkpoint-v1 and writer-fenced-v1. A live restore takes neither the passive key removal (mod.rs:953, live_metadata.is_none()) nor the sign-out marker (mod.rs:1003). rotate_signing_key refuses a writer-fenced tree (mod.rs:313-330) before writing anything. The test's second key comparison makes the is_err() assertion non-vacuous.",
+   "3b91362, searched for any path that starts or unfences a V2 tree: git grep HEAD for WRITER_FENCE_MARKER, LIVE_MARKER, live-checkpoint, remove_file, unfence, promot, ensure_authority_not_fenced and instance_archive across core/, src-tauri/, scripts/ and frontend/src. Results: wabi-server startup refuses any tree with writer-fenced-v1, activation-pending-v1 or live-checkpoint-v1 (state.rs:23-40, called at startup.rs:386 unconditionally and at state.rs:499/621). activate-restored and activate-passive both call refuse_live_activation (mod.rs:1153) before removing any marker. restore --controlled-move refuses a live archive (mod.rs:890). The engine treats the live marker as fenced (wabidb engine/mod.rs:263). standby.rs:183 manual_promote_stub is a stub. src-tauri/src/hosting/archive.rs handles only its own stopped snapshots, with no V2 path. scripts/geographic-acceptance/inactive-live-rehearsal.mjs restores and verifies but never starts a server on the restored tree. I found no path.",
+   "8c12489: NAMES (instance_sidecars.rs:11-37) has no jwt_secret. web_push.json holds vapid_private_pem and subscriptions (push_store.rs:3,83). node_registry.json holds node_secret and pairing tokens (nodes/mod.rs:129-153). bots.json, join-invites-v1.json and recovery_codes.json hold hashes or digests. The receiver answers 400 to PUT jwt_secret after the token check (bin/wabi-db-replica-dev.rs:395-397) and refuses deletion (:457). A new sender facing an inventory that lists jwt_secret fails valid_digest (replication_transport.rs:341-345), and sync_auxiliary returns before the upload sync (:752), only when instance_dir (the sidecar lane) is configured. The engine logs only tracing::warn (wabidb engine/mod.rs:732-737). Every added sentence matches the code, and none describes the lane as high availability; the doc keeps 'fullInstanceReady: false' and 'no automatic promotion or unfence command'.",
+   "Record amendment in 3b91362 (adjudication plan :274): 'stopped-move activation refuses a live checkpoint' and 'no such path exists yet' are true per the search above, and the follow-up task q42-live-checkpoint-activation-writes-new-key is recorded at :317."
+  ],
+  "not_checked": [
+   "Nothing was compiled or run (read-only task, another agent holds the tree): I did not confirm that the changed tests pass, or that publisher.inner.restart...worker is reachable from genuine_crash_tests.",
+   "I did not check how tower-http's TimeoutLayer actually polls with a zero duration; the 408 in r8c3-door#3 is inferred from reading the code.",
+   "I did not inspect every file in NAMES for secrets beyond web_push.json, node_registry.json, bots.json, join-invites-v1.json, staff-password-resets-v1.json, media_nodes.json and addons.json (e2ee_state.json, service_endpoints.json, volunteer_boosters.json and others were not read field by field).",
+   "The commits outside the five listed (c89f490, 5b266e6, 4922d76 and the first-round commits) were not reviewed except where the code they touched was needed to answer a check.",
+   "The receiver's answer when its sidecar directory is not configured (sidecar_dir error path) was not traced.",
+   "Behaviour on non-Linux builds, in Docker or on a real server or desktop."
+  ],
+  "owner_questions": [
+   "Should a request with the correct operator secret always get through the door, even while wrong guesses from the same machine are being throttled?",
+   "3b91362 moved the answer-42 sign-out for live checkpoints from restore time to activation time. Is that acceptable, given that a live restore cannot be served at all until then?"
+  ]
+ },
+ "wf_32152087-7fa/rverify8c3:marker": {
+  "verdicts": [
+   {
+    "id": "r8c3-marker#1",
+    "verdict": "confirmed",
+    "evidence": "core/crates/wabi-server/src/auth_revocations.rs:65-81 (HEAD): global_floor sets epoch = max(Utc::now()+1, store.epoch+1, max(user_iat_revoked)+1). Every one of these comes from the clock or from the restored (pre-backup) revocation state. Nothing comes from the restore itself. apply_restore_sign_out (:92-130, called at state.rs:643 before serving) commits that floor and then removes the marker, so it runs only once. state.rs:332 refuses only when iat < epoch. If the restored machine's clock is behind the backup time or behind the disaster time, tokens with iat after that clock survive. Real scope is somewhat narrower than the report says. A plain restore also replaces data/jwt_secret, so with the file key, access and refresh tokens die whatever the clock says. The hole remains in three places. (a) Deployments signing with WABI_JWT_KEY/JWT_SECRET, which is exactly the case the marker was added for: tokens the original server issued up to the disaster survive while their iat is >= the wrong 'now'. (b) Lore connect tokens in the restored DB: lore_auth.rs:112 checks created_at_micros/1e6 against the floor, and those created_at values were stamped by the original server's clock up to backup time. (c) The desktop restore and rotate-signing-key routes, under the same conditions. Nothing is logged that tells the operator the floor fell short. The docs state the sign-out without any condition: BACKUP_AND_RECOVERY.md plain-restore paragraph and step 7, DESKTOP_HOSTING.md, and the restore output at instance_archive/mod.rs:1052.",
+    "fix": "Record a lower bound in the marker: the restoring tool's UTC seconds, or for rotate-signing-key its own time. In apply_restore_sign_out, also take the newest commit wall-time in the restored WabiDB log. Set floor = max(now+1, marker_time+1, newest_commit+1, existing terms). If now is below either bound, log a loud warning or refuse the start with a message telling the operator to fix the clock. Clamping iat at mint time already keeps a high floor from locking people out. Keep reading old markers: an empty or unparsable file must still trigger the sign-out, never skip it. Add a regression test in which the marker time is later than now and an env-key token with iat between the two gets 401. Until that lands, the docs and the restore output should say that the server's clock must be correct at the first start."
+   }
+  ],
+  "missed": []
+ },
+ "wf_32152087-7fa/rverify8c3:desktop-key": {
+  "verdicts": [
+   {
+    "id": "r8c3-desktop#1",
+    "verdict": "confirmed",
+    "evidence": "HEAD docs/deployment/BACKUP_AND_RECOVERY.md step 7 (restore section) and the 'Candidate encrypted stopped-instance tool' paragraph both tell Docker/Podman operators to run `cargo build --locked --release -p wabi-server --bin wabi-instance-snapshot` from a checkout, with no other prerequisite. core/crates/wabi-server/src/app_router.rs:219-222 has `#[derive(RustEmbed)] #[folder = \"../../../frontend/build\"]` and Cargo.toml:27 uses rust-embed 8 without debug-embed by default. .gitignore lists frontend/build/. The Dockerfile builds that folder only inside its frontend-builder stage (`COPY --from=frontend-builder /app/build ./frontend/build`) and installs rust:1.93 plus pkg-config and libssl-dev only in rust-builder. ci.yml:79 and core-browser-smokes.yml:119 (`mkdir -p frontend/build`) show the folder must exist and that an empty one is enough. A Docker-only operator who follows the doc on a fresh checkout gets a compile error, so step 7 never runs and old sign-ins survive a restore. That defeats answer 42 on the Docker path.",
+    "fix": "Add `mkdir -p frontend/build` before the cargo command in both places and name the host toolchain (Rust 1.93 per rust-toolchain.toml, pkg-config, libssl-dev). The better fix is to ship /wabi-instance-snapshot in the runtime image and document `docker compose run --rm --entrypoint /wabi-instance-snapshot wabi-server rotate-signing-key --data-dir /data`. That runs as UID 1000 inside the container's user mapping and also removes #2."
+   },
+   {
+    "id": "r8c3-desktop#2",
+    "verdict": "confirmed",
+    "evidence": "HEAD BACKUP_AND_RECOVERY.md step 7 says to run the tool as 'UID 1000 for the Docker image, for example `sudo -u '#1000' ...`', and the same paragraph applies it to 'The Docker/Podman image'. docker-compose.yml:35-47 has wabi-storage-init chown /data to 1000:1000 inside the container, and its comment says 'Podman uses the same container UID mapping'. wabi-server runs as user 1000:1000 (compose :63). Under rootless Podman, container UID 1000 maps to a host subuid, not host UID 1000. Host `sudo -u '#1000'` therefore either cannot write the private data dir, or writes a 0600 jwt_secret that the container sees as owned by root/another UID. replace_signing_key (instance_archive/mod.rs:1086-1110, introduced in c89f490) creates the file as the invoking user and does not keep the old owner, so the server cannot read the key and does not start. The doc's fallback, 'repeat step 5', gives no subuid guidance.",
+    "fix": "Add a rootless Podman instruction: run the tool via `podman unshare` and then `podman unshare chown 1000:1000 <data>/jwt_secret`. Or adopt the in-image route from #1, which runs as container UID 1000 and needs no mapping."
+   }
+  ],
+  "missed": [
+   "core/crates/wabi-server/src/instance_archive/mod.rs:1090-1110 (c89f490): the new temp file `.jwt_secret-<uuid>.tmp` is cleaned up only when an error returns in-process. A kill or power loss between private_new_file and rename leaves a private key-bearing file in the data dir. Nothing in the doc or the tool mentions or removes it. Later export or seal-passive-move hashing will include or trip over it. Minor, but the runbook claims an interrupted run just needs a rerun, and a rerun does not clean it up.",
+   "Doc step 7 (c89f490) says to fix ownership of `data/jwt_secret` after a root run but does not mention `data/signed-out-on-restore`, which rotate_signing_key also creates as the invoking user (mod.rs:1119-1135, called at :326). The server only checks that the marker exists and removes it, which needs write permission on the directory, so this is probably harmless. The doc's wording is still incomplete."
+  ]
+ },
+ "wf_32152087-7fa/rverify8c3:door-tests-docs": {
+  "verdicts": [
+   {
+    "id": "r8c3-door#1",
+    "verdict": "confirmed",
+    "evidence": "HEAD core/crates/wabi-server/src/app_router.rs build_operator_router: the rate_limit_middleware layer (comment 'so the secret cannot be guessed without limit locally') wraps only the nested /api/operator routes and instance_operations; `.merge(crate::checkpoint_jobs::routes())` comes after both layers, so the checkpoint routes get no throttle. checkpoint_jobs.rs:1009-1018 registers GET/POST /api/operator/checkpoints, /peer-verifications, /publications and /{id}/source-context, and each handler calls crate::api::operator::operator_auth (:811,:821,:842,:873,:889,:934,:978). operator_auth (api/operator.rs:97-115) checks the same WABI_OPERATOR_SECRET with operator_secret_ok. A local caller can therefore try secrets without limit through GET /api/operator/checkpoints and then use the secret on reset-owner. So the commit message ('a local process could guess WABI_OPERATOR_SECRET without limit. The door now applies both') and the code comment claim a protection the door does not give. SECURITY-MODEL.md and record row 44 say the checkpoint routes have no rate limit, but they still describe guessing as prevented.",
+    "fix": "Charge a door-wide limiter, keyed by peer IP, only when operator_secret_ok fails (inside operator_auth or a wrapper all door routes share, the checkpoint handlers included). Return 429 while that limiter is empty. Correct the comment at app_router.rs and the docs. Add a test that sends repeated wrong secrets to GET /api/operator/checkpoints and expects 429."
+   },
+   {
+    "id": "r8c3-door#2",
+    "verdict": "confirmed",
+    "evidence": "rate_limit.rs check_rate_limit (HEAD ~:177-198) keys on (client_ip, MatchedPath) and runs as middleware before the handler, so it charges the bucket before operator_auth checks the secret. On the door every legitimate peer is 127.0.0.1. A local program without the secret can keep reset-owner and revoke-all at 429 for as long as it keeps sending; nothing limits this to 'a moment'. tests/operator_door_contract.rs (added in f962f5d, last lines) asserts that the right secret gets TOO_MANY_REQUESTS after wrong guesses, which pins the lockout. Record row 44 (docs/plans/2026-12-08-authorization-adjudication.md:247: 'turns the real operator away with 429 for a moment') and the audit at docs/audits/2026-12-authorization-adjudication.md:2411 understate this. SECURITY-MODEL.md ('until it refills') is closer but leaves out that a running process keeps it from refilling. The owner's condition for 44 was 'must not leave the owner without a working recovery path'. Mitigations are as the reviewer stated: the bucket is per route, the main listener's limiter is a separate instance, and requests carrying X-Forwarded-For get keyed apart but are then refused by operator_auth's is_forwarded check (operator.rs:101).",
+    "fix": "Charge the throttle only when the secret is wrong (the same change as door#1), so a request with the correct secret is never refused with 429. Change the test's last assertion to expect success with the correct secret. If a general throttle stays, correct 'for a moment' in record row 44, the audit at :2411 and SECURITY-MODEL.md to 'for as long as a local process keeps sending requests', and give the door's 429 its own message."
+   }
+  ],
+  "missed": [
+   "docs/plans/2026-12-08-authorization-adjudication.md:247 (row 44, f962f5d listed as the repair) and the commit message of f962f5d both say that guessing is bounded 'since f962f5d'. The record shown to the owner therefore states the door#1 gap as closed. Correct this with the door#1 fix; it is not a separate code defect.",
+   "3b91362 (docs/plans/2026-12-08-authorization-adjudication.md, choices subsection, item 42) changes the agent's earlier choice, 'restoring a live checkpoint also signs everyone out', into 'the sign-out applies on a future activation/promotion, which no command does yet'. That fits the code: a V2 restore stays fenced, and the new test live_restore_keeps_the_checkpoint_signing_key_and_stays_fenced shows rotate_signing_key refuses it. But the change narrows what the owner was told for 42 ('If you have to use a backup then it's the safe option'). It should be raised with the owner as a changed choice, not only noted as an amendment. Only a future promotion path calling replace_signing_key would enforce it. No current defect; this needs the owner's attention."
+  ]
  }
 }

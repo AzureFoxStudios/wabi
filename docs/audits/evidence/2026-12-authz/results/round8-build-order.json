@@ -15,6 +15,7 @@
     "p1-private-access-check-leaves-banned-and-switched-off-accounts-off",
     "p2-held-device-key-refusal-says-ask-an-admin",
     "q13b-docs-private-access-members-only",
+    "r8c3-docs-restore-step-builds-and-fits-podman",
     "q14b-runtime-turn-address-signed-in",
     "q14b-docs-relay-address-sign-in",
     "q16b-pin-guest-media-room-follows-channel-access",
@@ -13287,7 +13288,7 @@
    "question": "42",
    "group": "q42 restore signs everyone out",
    "source": "build round 8c3 review and repair (wf_5775abc8-1b0/repair8:q42-q43-cli-restore-signing-key)",
-   "orchestrator_note": "The owner's answer 42: \"I think so to just be clean right? If you have to use a backup then it's the safe option right?\" The record's choice for 42, as amended in 3b91362, is the rule to enforce. Build no new activation or promotion path."
+   "orchestrator_note": "The owner's answer 42: \"I think so to just be clean right? If you have to use a backup then it's the safe option right?\" The record's choice for 42, as amended in 3b91362, is the rule to enforce. Build no new activation or promotion path. Added after the review of the repairs (r8c3-marker#8): a new key alone signs nobody out on a server that signs with WABI_JWT_KEY or JWT_SECRET, which every scripts/launch.sh install does, so the rule is a new key AND the sign-out marker (write_sign_out_marker), and the test runs with an unchanged environment key."
   },
   "q44-bad-port-value-refuses-and-refusal-names-no-port": {
    "id": "q44-bad-port-value-refuses-and-refusal-names-no-port",
@@ -13339,7 +13340,36 @@
    "depends_on": [],
    "question": "42",
    "group": "q42 restore signs everyone out",
-   "source": "build round 8c3 review notes and docs step (wf_5775abc8-1b0/review8:q42-rotate-signing-key-command #4, review8:q42-desktop-restore-writes-new-signing-key #3, docs8:8c3)"
+   "source": "build round 8c3 review notes and docs step (wf_5775abc8-1b0/review8:q42-rotate-signing-key-command #4, review8:q42-desktop-restore-writes-new-signing-key #3, docs8:8c3)",
+   "orchestrator_note": "Added after the read-only review of round 8c3's repairs (wf_32152087-7fa, notes r8c3-marker#4, #5, #6 and r8c3-desktop#5, #7): in the same task, (a) install_restore reports a failed sign-out marker and a failed push-device step each with its own sentence and its cause, not as 'Could not write a new sign-in key'; (b) a test ties the desktop app's marker name (the literal in src-tauri/src/hosting/archive.rs) to wabi_server::instance_archive::RESTORE_SIGN_OUT_MARKER, for example a repository test that reads both files, so a rename on one side fails a test; (c) tests drive a failing drop_push_devices and a failing key write and assert the staging folder is removed and the live data and the snapshot are unchanged; (d) in tests/restore_sign_out_contract.rs replace the assertion that the key file is 64 characters long, which the fixture's old key also satisfies, with one that the key differs from the fixture's key and is lowercase hex."
+  },
+  "r8c3-docs-restore-step-builds-and-fits-podman": {
+   "id": "r8c3-docs-restore-step-builds-and-fits-podman",
+   "title": "The restore guide's step for writing a new sign-in key can be followed to the end by a Docker operator and a rootless Podman operator, and ends with a server that starts.",
+   "kind": "docs",
+   "today": "Found by the read-only review of build round 8c3's repairs and confirmed by a second reader (r8c3-desktop#1 and #2, commit c89f490), with three smaller notes. docs/deployment/BACKUP_AND_RECOVERY.md, the paragraph on the stopped-instance tool and step 7 of the restore list: (1) both tell an operator whose server runs from the Docker/Podman image to build the tool with `cargo build --locked --release -p wabi-server --bin wabi-instance-snapshot` from a checkout and name nothing else. The wabi_server library embeds frontend/build (core/crates/wabi-server/src/app_router.rs, the RustEmbed folder), which is git-ignored and which such an operator never builds, so the compile stops; .github/workflows/ci.yml creates that folder before building, and an empty folder is enough. The host toolchain the Dockerfile installs (the Rust version in rust-toolchain.toml, pkg-config, libssl-dev) is not named. An operator who cannot build the tool cannot write a new key, so every old sign-in from a restore by copying files stays valid. (2) Step 7 says to run the tool as 'UID 1000 for the Docker image', for example with sudo -u '#1000', and applies that to Podman. Under rootless Podman, container UID 1000 is a host sub-UID, not host UID 1000 (docker-compose.yml: wabi-storage-init chowns /data to 1000:1000 inside the container and wabi-server runs as 1000:1000); following the step either fails with permission denied or leaves data/jwt_secret owned by container root, and the server then cannot read it and does not start. 'If you ran it as root, repeat step 5 for data/jwt_secret' does not help there. (3) Notes: the root fallback names only data/jwt_secret, but a root run can also create data/wabidb/.lock owned by root when the copied tree has none, and the server then cannot open it; a run killed between writing and renaming leaves a private file data/.jwt_secret-<uuid>.tmp that nothing removes and the guide does not mention; an archive or desktop snapshot made after a restore and before its first start carries the marker data/signed-out-on-restore, so any restore of it signs everyone out, which the guide does not say; nothing warns that deleting the marker to get past a refused start leaves every old sign-in valid; docs/deployment/SELF-HOST-GUIDE.md says Lore connect tokens stop working because of the new key, but they are not signed with it: the sign-out at the first start ends them, as docs/deployment/DESKTOP_HOSTING.md says.",
+   "change": "Docs only; change no code and no test expectation. 1. In both places in BACKUP_AND_RECOVERY.md give a build that works from a fresh checkout: create the empty folder first (mkdir -p frontend/build), name the toolchain (rust-toolchain.toml's version, pkg-config, libssl-dev), and offer the same build inside the Rust image the Dockerfile uses as an alternative for an operator with no host toolchain. Take every name and version from the Dockerfile, rust-toolchain.toml and ci.yml as they are now, and prove the claim before writing it (see failing_test). 2. Give rootless Podman its own line: run the tool and fix ownership inside the user namespace (podman unshare), so the key ends up owned by container UID 1000. State what was checked by reading only. 3. Change the root fallback to the whole restored data directory (chown -R as in step 5), and say that a root-owned data/signed-out-on-restore is harmless because the server only removes it. 4. Say that a leftover data/.jwt_secret-<uuid>.tmp from an interrupted run holds an unused key and can be deleted, and that the old key stays in force until a run completes. 5. Beside the paragraph on the plain restore: an archive or snapshot taken before the restored copy's first start carries the marker, and any restore of it signs everyone out at its first start; if the server refuses to start because it cannot record the sign-out, fix the cause (for example free disk space) and start again, and do not delete the marker, or every old sign-in stays valid. 6. Correct the cause in SELF-HOST-GUIDE.md: the restored community gets a new sign-in key and its first start signs every account out, so every sign-in and every Lore connect token made before the restore stops working. 7. Do not touch the sentences about notifications after a restore or about the operator door's rate limit: both are being re-planned (r1- to r3- tasks) and will be rewritten with their code.",
+   "files": [
+    "docs/deployment/BACKUP_AND_RECOVERY.md",
+    "docs/deployment/SELF-HOST-GUIDE.md",
+    "scripts/tests/test_restore_guide_contract.py"
+   ],
+   "failing_test": "A Python unit test under scripts/tests/ that reads BACKUP_AND_RECOVERY.md and asserts: wherever the build command for wabi-instance-snapshot appears, the text creating frontend/build appears before it in the same paragraph or step; step 7 mentions podman unshare; the root fallback names the data directory and not only data/jwt_secret. It fails before the change. It proves the words are there, not that the commands work. Prove the build claim once by hand and quote the output: in a fresh clone under the scratchpad (not in this working tree), with no frontend/build, run cargo check --locked -p wabi-server --bin wabi-instance-snapshot with CARGO_TARGET_DIR pointing at this repository's target folder so dependencies are reused, see it fail on the missing folder, create the empty folder and see it pass; if disk space does not allow it, say so and cite ci.yml instead. Rootless Podman cannot be tried here: say so in the result.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "A command in an operator guide that was never run: say in the guide's own words which commands were tried and where.",
+    "Advice that leaves a server unable to start: every ownership step must end with the server's own user able to read data/jwt_secret and data/wabidb/.lock.",
+    "Never tell an operator to remove data/wabidb/.lock (AGENTS.md rule 9)."
+   ],
+   "owner_hands": "On a real Docker or Podman set-up: restore a copy by copying files, follow step 7 as written, start the server and sign in.",
+   "depends_on": [],
+   "question": "42",
+   "group": "q42 restore signs everyone out",
+   "source": "read-only review of build round 8c3's repairs (wf_32152087-7fa/rreview8c3:desktop-key #1, #2, #3; rverify8c3:desktop-key; rreview8c3:marker #2, #3, #7)",
+   "orchestrator_note": "The owner's answer 42: \"I think so to just be clean right? If you have to use a backup then it's the safe option right?\" The step is how an operator who restores by copying files gets that. Whether the Docker image should ship the tool is question R5, not answered: do not change the Dockerfile."
   }
  },
  "covered_elsewhere": [
