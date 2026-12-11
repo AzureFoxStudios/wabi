@@ -76,6 +76,16 @@
       "path": "docs/audits/evidence/2026-12-authz/collect.py",
       "values": ["10.0.0.0", "100.64.0.0", "169.254.0.0", "169.254.169.254", "172.16.0.0", "192.168.0.0", "10.0.0.1", "10.0.0.5"],
       "reason": "The private ranges the collector rewrites to documentation addresses, and the addresses it keeps: the metadata address and two examples whose point is that they are private. Range definitions and examples, not hosts."
+    },
+    {
+      "path": "docs/audits/evidence/2026-12-authz/results/round8-build-order.json",
+      "values": ["172.30.81.0", "172.30.81.2", "172.30.82.0", "172.30.82.2", "10.8.0.0", "10.8.0.1", "10.8.0.2"],
+      "reason": "Planned defaults in the text of build tasks that are not built yet: the subnet and container address of a docker compose network for a reverse proxy, the same for the held tunnel task, and the two ends of a WireGuard tunnel in a guide. A compose network and a tunnel have to use private addresses, so a documentation range would be a wrong default. Chosen by a planner; no real host."
+    },
+    {
+      "path": "docs/audits/evidence/2026-12-authz/results/ai-design-and-followup-plans.json",
+      "values": ["172.30.81.0", "172.30.81.2", "172.30.82.0", "172.30.82.2", "10.8.0.0", "10.8.0.1", "10.8.0.2"],
+      "reason": "The same planned defaults as round8-build-order.json, in the planning round's own results that the build tasks were copied from. No real host."
     }
   ]
 }

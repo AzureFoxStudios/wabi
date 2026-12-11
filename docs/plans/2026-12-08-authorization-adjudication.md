@@ -458,6 +458,66 @@ Questions from this round for the owner. The tasks build the recommended answer 
 - Walkthrough: when reopened on a server that is already set up, should each choice start on what was picked before, with the default marked? Recommended: yes (planned).
 - Timeouts: when "only admins handle reports" is on, may a moderator still end a member's timeout from the profile? Recommended: yes (planned), because that setting covers report cases and this involves no report.
 
+Planning of the seventh reply (2026-12-11). A read-only round planned the private-access, pause-all-bots and Cloudflare answers and designed the AI direction; a second reader attacked each plan and the design, and each was revised (`docs/audits/evidence/2026-12-authz/results/ai-design-and-followup-plans.json`). Twenty-five tasks are placed in the build order and one is held. None is built yet, and none changes a record WabiDB stores. Nothing of the AI design is in the build order.
+
+A banned member's devices (P1), four tasks, ids starting `p1-`. While a member is banned from the server, or their account is switched off, the computers they registered are left off the private connection; lifting the ban brings them back without registering again. The cut starts as soon as the ban is saved, even if a later sign-out step fails. It restarts the private listener, which briefly drops every member's open private connection, as adding or blocking a device already does. A ban in one channel, a timeout and an IP ban do not cut private access, and the owner's own devices are never cut off this way. A banned person can still reach a public address like any stranger, where sign-in refuses them.
+
+A computer's key held by another account (P2), two tasks, ids starting `p2-`. The self-service takeover the owner said yes to is not built, under the owner's own condition. The server only ever sees the public half of a computer's key, which is not a secret, so it cannot tell the real computer from someone who only knows that key. A takeover would let one person claim another person's computer key, lock them out, and spread a block onto their computer. What is built instead: when another account already holds a key, the server and the app give one plain message, the same whoever holds it, to ask the owner or an admin to forget the old key and register again. Already true today and not planned: any member can register any public key that is not yet on file, with no proof that the computer is theirs.
+
+The relay address in public app files (P3), three tasks, ids starting `p3-`, in the new round 8h. The two setup scripts stop writing the call relay's address into the web app's settings file, `launch.sh` warns (without editing anything) when an old file still has it, and the docs say that every build-time value ends up in files anyone can download. Servers built with docker compose never carried the address.
+
+Pause all bots (P4), seven tasks, ids starting `p4-`. One owner-only switch in Admin, Users. While it is on, every bot key is refused with one message; an upload a bot opened earlier and a signed Lore download link a bot made earlier are refused too. Pausing needs one confirm, resuming needs the owner's password, and nothing is deleted. A settings file that cannot be read means bots are paused. A Project run that was in progress needs a member to press resume afterwards. The switch does not stop a bot's own program from running or spending elsewhere, and messages already posted stay.
+
+Running without Cloudflare (C1 to C3), ten tasks, ids starting `cf-`; nine are in round 8h and one is held. A new optional set-up puts Wabi behind the operator's own Caddy, with the server's port open only to that Caddy. The guides list a public address with a reverse proxy first, a rented relay second, private access where it fits and Cloudflare last. A public quick tunnel no longer starts unless it is named. No setup script turns Google STUN on; an install that already has it on keeps it and is told. The server says once at startup when it issues no call-relay passwords. Nothing touches the live server or `Caddyfile.tunnel` (C4 b). Bundling the 3D viewer code stays for later.
+
+Found while planning (read in the code by a planner and a second reader; not run):
+
+- Behind the Cloudflare tunnel as the repository sets it up, the server sees every visitor as one address: `Caddyfile.tunnel` passes on the tunnel container's address, not the visitor's (re-read by the orchestrator at `Caddyfile.tunnel:42` and `rate_limit.rs:66-101`). So per-address rate limits cannot tell visitors apart, and an IP ban of that address would refuse everyone. Whether the live server is set differently was not checked.
+- The setup scripts write the relay's secret under a name the server does not read, and do not switch the server's relay on. On a fresh script install the call relay is probably off. Not checked on a real host.
+- The Windows setup script still writes a Caddy file for the old two-port layout. Not checked on Windows.
+
+Choices from these plans taken as recommended, open to correction: no later design for a proof that a computer holds its key (P2); the app keeps accepting a relay address compiled in at build time, labelled public (P3); only the owner presses "Pause all bots", and "a bit nuclear?" is read as a worry about destroying things, so one switch that deletes nothing (P4); `Caddyfile.example` keeps its security line and gets a warning comment; installs that already have Google STUN on keep it with a printed notice; no note inside the app when no relay is set; the Cloudflare helper folders for coding agents stay.
+
+Questions from these plans for the owner:
+
+- Held (`cf-tunnel-trusted-address`): build an optional extra set-up that lets a server behind the tunnel see each visitor's real address, trusting only the tunnel's own Caddy? Recommended: yes. It leaves `Caddyfile.tunnel` and the live server untouched.
+- While bots are paused, may members still send new Project Assistant requests, which then all run on resume? Recommended: refuse them while paused. Not planned until the owner answers; today they queue.
+- Should a follow-up make the setup scripts switch the server's call relay on properly? Recommended: yes, as its own planned task, because it changes what a default install does.
+
+AI design (2026-12-11): "AIs as members with a keeper". Three designs were written independently, two attackers tried to abuse them and to fit them to the code, a judge combined them, and an independent checker found 13 problems, 6 misreadings of the owner's words and 12 wrong claims in the result, all of which the final revision took in or answered. It is a design, not a plan of build tasks: each slice gets its own plan and second reader after the owner says yes.
+
+- Each AI has its own account and works under the same room rules as a person. A member asks for one; the owner approves it once, with a password. That member is its keeper: they hold its key, choose its rooms, decide who may wake it, and can pause it.
+- An AI never reaches further than its keeper. It is refused wherever the keeper is refused (not in the room, banned, timed out, muted), and only the keeper can put it in a room or bring it into a private chat. A keeper who is banned takes their AI with them.
+- Every AI is labelled with its keeper's name, and each room lists its AIs with a notice that what is written there can reach those AIs, the companies that run them, and whoever runs the server.
+- In chat, forums, the wiki and project cards an AI writes directly, as the owner chose (A1 b, A3 b). After a set number of AI posts in a row, AIs wait until a person writes; each AI has a write budget per minute. Every number is a setting.
+- What an AI still cannot do: react, edit or delete its own chat posts, join voice or draw live (bots have no live connection); post in Announcement channels; enter encrypted rooms; vote in forums until one account can only vote once.
+- Wabi cannot stop a keeper's tool from sending what it reads to its AI company or from spending. The owner can make a new key for any bot and act as it. The wording on the screens says both.
+- The view that gathers each member's AI output for a big project, the purpose the owner named, is not in this design. It is parked as the next design question, not dropped.
+
+Seven first slices only add refusals, limits or records, and each closes something that is open today (read in the code by the checker; no test was run):
+
+- a guest's @-mention can wake a bot, so a guest can make a bot spend (`ai-1`);
+- one @-mention lets a bot reply any number of times for 15 minutes (`ai-2`);
+- the word filters do not run on bot chat posts (`ai-3`);
+- a bot can register an encryption device, and room keys are handed to every device of a room's members (`ai-4`);
+- one account can vote on a forum post again and again through the server, because the one-vote lock is only in the screen; this is true for people too (`ai-5` keeps bots from voting until it is fixed; the fix, `ai-18`, changes how stored votes are counted, so old scores with repeat votes would drop, and it needs the versioned path and the owner's yes);
+- bot writes in forums, the wiki and cards are not in the bot log (`ai-6`);
+- two bots in one forum thread can answer each other without end, and nothing limits bot writes on the wiki and cards (`ai-19`).
+
+Thirteen later slices (`ai-7` to `ai-18`, `ai-20`) build the request and approval, the keeper's key and pause, the keeper checks, room placement, who may wake an AI, labels and the room notice, the screens, an "after this message" marker for cheaper reading, AI-to-AI chat, two card refusals, a one-step wiki restore, staff acting on a member's AI, and one vote per account.
+
+Agent's choices inside the design that the owner has not decided: approval is once per AI; a member's AI is labelled with its keeper's name, although the question-32 rule keeps a sponsor's name from other members; guests can never ask for, hold or wake an AI; an AI may raise a decision on a card but not clear one, and may not take a card someone else claimed.
+
+Effect on planned tasks. The six question-32 tasks stay as planned. If the owner approves the design, two change: the store keeps its "set the mark" function callable from server code and refuses to move the mark of a member's AI, and the owner's picker is hidden for a member's AI. Both carry a note in the build order. `pl-bot-status-read-never-waits-on-registry-lock` assumes only the owner writes the bot registry; the design makes keepers writers, so a second reader re-checks that analysis before the keeper's key slice is planned.
+
+Questions on the AI design for the owner:
+
+- Build it? And may the seven first slices be planned and built now, since they only close things that are open today?
+- Where may AIs talk with each other in chat without a person @-mentioning them? Recommended: every community channel they are in, with single channels switched off by the owner or an admin, and the wait-for-a-person rule. In forum threads the wait-for-a-person rule is added whatever the answer.
+- Who may wake a member's AI with an @-mention? Recommended: only its keeper by default; the keeper can open it to everyone in the rooms they put it in.
+- When staff time out, ban or remove a member's AI, whose rank counts? Recommended: the keeper's, so staff must outrank the member who brought it. Today any moderator can act on any bot, an admin's included.
+- Forum votes: recommended that AIs do not vote until one vote per account is fixed, and that afterwards AI votes are shown next to people's while only people's votes set the order.
+
 ## Rules for this work
 
 - A finding counts only when it names the attacker, the request and what they gain. "Looks unguarded" is not a finding.

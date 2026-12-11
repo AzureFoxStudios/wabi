@@ -1,5 +1,5 @@
 {
- "about": "Build order for the owner's answers of 10 December, composed from round8-plan.json. orchestrator_note on a task and the plan document override the task text where they differ. On 11 December the eleven tasks for the owner's sixth reply (ids starting q13b-, q14b-, q15b-, q16b-; plans in q13-16-plan.json) were added: seven to round 8c, one to 8e and three to 8f. Also on 11 December the 76 tasks of planning round wf_5115a370-d4a (plans in followup-plan.json) were added: the owner's fourth reply (ids q10b-, q11b-, q12b-), the admin dashboard (dash-) and the nine answers of the fifth reply (q32-, f2-, q14-announcement-, f4-, f5-, f6-, f7-, f8-, f9-). Seven older held records (q14-announcement-other-writes and the six q32- ones) were replaced by refreshed plans and released; four new tasks are held for the owner. The four tasks planned for the end of round 8b sit first in 8c, because 8b had already started. The ten tasks of verification round wf_8168e20a-3f6 (ids pl-, plans in planning-leads.json) were added on 11 December too: seven in 8c, two in 8d, and one held for the owner.",
+ "about": "Build order for the owner's answers of 10 December, composed from round8-plan.json. orchestrator_note on a task and the plan document override the task text where they differ. On 11 December the eleven tasks for the owner's sixth reply (ids starting q13b-, q14b-, q15b-, q16b-; plans in q13-16-plan.json) were added: seven to round 8c, one to 8e and three to 8f. Also on 11 December the 76 tasks of planning round wf_5115a370-d4a (plans in followup-plan.json) were added: the owner's fourth reply (ids q10b-, q11b-, q12b-), the admin dashboard (dash-) and the nine answers of the fifth reply (q32-, f2-, q14-announcement-, f4-, f5-, f6-, f7-, f8-, f9-). Seven older held records (q14-announcement-other-writes and the six q32- ones) were replaced by refreshed plans and released; four new tasks are held for the owner. The four tasks planned for the end of round 8b sit first in 8c, because 8b had already started. The ten tasks of verification round wf_8168e20a-3f6 (ids pl-, plans in planning-leads.json) were added on 11 December too: seven in 8c, two in 8d, and one held for the owner. On 11 December the 26 tasks of planning round wf_4c338c69-2cd (plans in ai-design-and-followup-plans.json) were added for the owner's seventh reply: a banned member's devices leave the private connection (p1-, four tasks), a plain refusal when another account holds a computer's key (p2-, two tasks; the self-service takeover itself is NOT built, because it would let one person take another's key), the pause-all-bots switch (p4-, seven tasks), and a new last round 8h for hosting without Cloudflare and the setup scripts (cf- and p3-, twelve tasks); one cf- task is held for the owner. Round 8h comes after 8g only because it was planned last; it changes no stored record. The AI design from the same round is NOT in this file: nothing of it is built until the owner says yes.",
  "rounds": [
   {
    "name": "8c",
@@ -37,6 +37,8 @@
     "q13b-private-access-routes-refuse-guests-and-bots",
     "q13b-pipe-stops-accepting-guest-and-bot-keys",
     "q13b-pipe-rechecks-after-failed-owner-read",
+    "p1-private-access-check-leaves-banned-and-switched-off-accounts-off",
+    "p2-held-device-key-refusal-says-ask-an-admin",
     "q13b-docs-private-access-members-only",
     "q14b-runtime-turn-address-signed-in",
     "q14b-docs-relay-address-sign-in",
@@ -104,6 +106,7 @@
     "f2-case-lift-clears-every-community-timeout",
     "f2-staff-lift-timeout-without-report",
     "d3-server-member-timeouts-answer-shape",
+    "p1-server-ban-and-lift-refresh-private-access",
     "u1-upload-in-use-check",
     "u1-message-delete-stops-its-files",
     "q7-guest-images-setting-server",
@@ -133,6 +136,10 @@
     "q12b-owner-alone-accepts-only-the-owners-call-helper-code",
     "dash-server-rules-route",
     "q15b-server-bot-blob-download-setting",
+    "p4-server-bots-paused-switch",
+    "p4-bot-credential-refused-while-paused",
+    "p4-pause-settles-admitted-bot-work",
+    "p4-project-helper-says-bots-paused",
     "ob-server-owner-setup-marker"
    ]
   },
@@ -170,12 +177,16 @@
     "q15b-ui-bot-blob-download-switch",
     "q13b-admin-key-list-says-not-accepted",
     "q13b-member-card-says-members-only",
+    "p1-admin-key-list-says-banned-or-switched-off",
+    "p2-member-card-says-ask-admin-when-key-held",
+    "p1-docs-ban-cuts-private-access",
     "q12b-call-helper-setting-ui",
     "q12b-call-helper-docs",
     "f4-storage-screen-explains-unlisted-private-files",
     "q32-g1-assistant-resume-list-shows-only-allowed-targets",
     "q32-g2-bot-sponsor-ui-settings",
     "q32-g2-bot-sponsor-ui-assistant",
+    "p4-ui-pause-all-bots-switch",
     "dash-ui-rules-view-helper",
     "dash-ui-rules-overview-section",
     "dash-server-rules-privacy-safety-rows",
@@ -184,6 +195,8 @@
     "dash-server-rules-round8-rows",
     "dash-server-rules-fourth-reply-rows",
     "dash-one-control-per-rule",
+    "p4-dash-bots-paused-row",
+    "p4-docs-bots-paused",
     "dash-docs-rules-overview",
     "ob-server-walkthrough-recipes-contract",
     "ob-ui-walkthrough-helper",
@@ -204,6 +217,24 @@
     "q31-album-item-records-adder",
     "q31-album-item-adder-may-remove",
     "q31-album-remove-action-shows-for-adder"
+   ]
+  },
+  {
+   "name": "8h",
+   "title": "Hosting without Cloudflare and the setup scripts",
+   "ids": [
+    "cf-proxy-compose-caddy",
+    "cf-launch-proxy-switch",
+    "cf-relay-vps-guide",
+    "cf-tunnel-quick-needs-its-own-profile",
+    "cf-caddyfile-example-current-layout",
+    "cf-google-stun-off-by-default",
+    "p3-launch-sh-app-env-without-relay-address",
+    "p3-windows-setup-app-env-without-relay-address",
+    "p3-docs-build-time-values-are-public",
+    "cf-server-says-when-call-relay-off",
+    "cf-docs-front-door-order",
+    "cf-docs-scaling-guide-cleanup"
    ]
   }
  ],
@@ -226,7 +257,8 @@
   "u1-app-markdown-css-and-copy-use-signed-links": "waits for the owner: the only way found to require a sign-in for files without breaking the desktop app, the private-access tunnel or big videos is a link that expires (as Discord does), and such a link opens the file for whoever holds it, signed in or not, until it runs out; the owner asked for 'with login'",
   "u1-media-sinks-source-guard": "waits for the owner: the only way found to require a sign-in for files without breaking the desktop app, the private-access tunnel or big videos is a link that expires (as Discord does), and such a link opens the file for whoever holds it, signed in or not, until it runs out; the owner asked for 'with login'",
   "u1-plain-upload-links-setting-ui": "waits for the owner: the only way found to require a sign-in for files without breaking the desktop app, the private-access tunnel or big videos is a link that expires (as Discord does), and such a link opens the file for whoever holds it, signed in or not, until it runs out; the owner asked for 'with login'",
-  "u1-docs-upload-links": "waits for the owner: the only way found to require a sign-in for files without breaking the desktop app, the private-access tunnel or big videos is a link that expires (as Discord does), and such a link opens the file for whoever holds it, signed in or not, until it runs out; the owner asked for 'with login'"
+  "u1-docs-upload-links": "waits for the owner: the only way found to require a sign-in for files without breaking the desktop app, the private-access tunnel or big videos is a link that expires (as Discord does), and such a link opens the file for whoever holds it, signed in or not, until it runs out; the owner asked for 'with login'",
+  "cf-tunnel-trusted-address": "waits for the owner: an optional set-up that lets a server behind the Cloudflare tunnel see each visitor's real address; the owner asked to keep the tunnel (C1 a) and did not ask to change how it reports addresses"
  },
  "already_built": {
   "q28-media-jobs-of-private-chats-hidden-from-staff": "built in round 8a (c07043d)",
@@ -2709,7 +2741,7 @@
    "question": "fifth reply, 1 (question 32)",
    "blocked_on_owner": false,
    "source": "docs/audits/evidence/2026-12-authz/results/followup-plan.json : wf_5115a370-d4a/fu-revise:q32",
-   "orchestrator_note": "Replaces the earlier held record with this id (released by the owner on 10 December; refreshed plan of 11 December). Build this text, not the older one."
+   "orchestrator_note": "Replaces the earlier held record with this id (released by the owner on 10 December; refreshed plan of 11 December). Build this text, not the older one. AI DESIGN (11 December 2026): a design for members' own AIs ('AIs as members with a keeper', evidence in ai-design-and-followup-plans.json) is with the owner and is NOT approved. Build this task as written. Before building, read the plan document's section on the AI design: if the owner has said yes by then, a later note or task will have replaced this sentence. One thing costs nothing and avoids rework either way: keep the store's 'set the mark' function callable from server code, not only from the owner's route."
   },
   "q32-g2-bot-sponsor-enforced-where-ai-work-starts": {
    "id": "q32-g2-bot-sponsor-enforced-where-ai-work-starts",
@@ -2785,7 +2817,7 @@
    "question": "fifth reply, 1 (question 32)",
    "blocked_on_owner": false,
    "source": "docs/audits/evidence/2026-12-authz/results/followup-plan.json : wf_5115a370-d4a/fu-revise:q32",
-   "orchestrator_note": "Replaces the earlier held record with this id (released by the owner on 10 December; refreshed plan of 11 December). Build this text, not the older one."
+   "orchestrator_note": "Replaces the earlier held record with this id (released by the owner on 10 December; refreshed plan of 11 December). Build this text, not the older one. AI DESIGN (11 December 2026): a design for members' own AIs ('AIs as members with a keeper', evidence in ai-design-and-followup-plans.json) is with the owner and is NOT approved. Build this task as written. Before building, read the plan document's section on the AI design: if the owner has said yes by then, a later note or task will have replaced this sentence. "
   },
   "q32-g2-bot-sponsor-ui-assistant": {
    "id": "q32-g2-bot-sponsor-ui-assistant",
@@ -7362,7 +7394,7 @@
    "group": "onboarding",
    "blocked_on_owner": false,
    "source": "wf_e1587254-6ba/revise:d1-setup-walkthrough",
-   "orchestrator_note": "The owner's D1 answer (11 December 2026): \"an onboarding \\\"here's all the shit with admins what do you want user who's setting up this wabi?\\\"\". The bot-download row on the rules list is added by dash-server-rules-fourth-reply-rows (see its orchestrator note), not by an ob- task: where this task names ob-rules-row-bot-downloads, read dash-server-rules-fourth-reply-rows. Four questions are with the owner (joining and guests in the walkthrough; the four defaults that are not the most limited choice; steps beyond admins; which choice starts picked). Until the owner answers, build the recommended answer for each, exactly as this task's text has it, and keep each step group separate so one can be dropped later."
+   "orchestrator_note": "The owner's D1 answer (11 December 2026): \"an onboarding \\\"here's all the shit with admins what do you want user who's setting up this wabi?\\\"\". The bot-download row on the rules list is added by dash-server-rules-fourth-reply-rows (see its orchestrator note), not by an ob- task: where this task names ob-rules-row-bot-downloads, read dash-server-rules-fourth-reply-rows. Four questions are with the owner (joining and guests in the walkthrough; the four defaults that are not the most limited choice; steps beyond admins; which choice starts picked). Until the owner answers, build the recommended answer for each, exactly as this task's text has it, and keep each step group separate so one can be dropped later. p4-dash-bots-paused-row adds a 'bots paused' row to the rules list before this task is built. 'Pause all bots' is an emergency switch, not a set-up choice: give it no walkthrough step, and if this task's test wants a recipe or a reason for every owner-only rule, list it with that reason."
   },
   "ob-ui-walkthrough-helper": {
    "id": "ob-ui-walkthrough-helper",
@@ -7673,6 +7705,984 @@
    "blocked_on_owner": false,
    "source": "wf_e1587254-6ba/revise:d3-lift-timeout-screen",
    "orchestrator_note": null
+  },
+  "p1-private-access-check-leaves-banned-and-switched-off-accounts-off": {
+   "id": "p1-private-access-check-leaves-banned-and-switched-off-accounts-off",
+   "title": "Each time the private-access listener starts or is asked to check again, devices of a server-banned or switched-off (inactive) account are left off its accepted list, except the owner's; they come back once that ends, nothing stored is rewritten, and two quick re-checks restart the listener at most once.",
+   "kind": "behaviour",
+   "today": "After the q13b tasks there is one account check. It is installed in AppState::new right after TailcatManager::new (core/crates/wabi-server/src/state.rs:564). It answers Member, Guest, Bot, NoAccount or Unknown. It reads no ban and no is_active. q13b-pipe-stops-accepting-guest-and-bot-keys step 6 says \"Inactive accounts are NOT refused here\".\n\nBefore q13b, allow_list (core/addons/tailcat/backend/src/lib.rs:713-727) reads keys.json alone.\n\nThe blacklist is built at state.rs:423-424 and moved into AppState at :668. set_blacklist (:694) has no caller.\n\nowner_user_id is made at state.rs:446 and filled at :554, before the add-on is made at :564. Owner changes write into the same Arc in place (shared.rs:1674, auth_credentials.rs:178, community_roster.rs:507; checked by the second reader, not re-checked by me).\n\nThe add-on has no public way to say \"work out your list again\". bounce_if_wanted (lib.rs:706) is private, and it always calls rebounce.notify_one() (lib.rs:709).\n\nrebounce is a tokio Notify (lib.rs:81). Each notification kills the listener and starts it again (lib.rs:345-352).",
+   "change": "1) core/crates/wabi-server/src/api/tailcat.rs: add an Inactive variant to q13b's PrivateAccessStanding.\n- private_access_standing returns it for a row with a non-empty password_hash and is_active == false.\n- It checks this after the bot and guest checks, so q13b's Guest and Bot answers do not change.\n- require_member already refuses anything that is not Member.\n\n2) core/crates/wabi-server/src/state.rs, AppState::new:\n- Wrap the blacklist made at :423 in an Arc before the check is installed. Store a clone of that same Arc at :668.\n- The q13b closure also captures owner_user_id.clone() (:446) and that Arc.\n- After private_access_standing, it decides:\n  - the owner (owner_user_id == Some(user_id)) with standing Member or Inactive: Accepted;\n  - Member and blacklist.is_user_banned(user_id) is Some: Refused(\"banned\");\n  - Member and not banned: Accepted;\n  - Inactive: Refused(\"inactive\");\n  - Guest, Bot, NoAccount, Unknown: exactly as q13b decides.\n- It reads only is_user_banned, never channel_ban, channel_timeout or ip lines.\n- Add a doc line on set_blacklist (:694) saying the private-access check holds the first manager.\n\n3) core/addons/tailcat/backend/src/lib.rs:\n- Inner gains `recheck_lock: tokio::sync::Mutex<Option<Vec<String>>>`. It holds the list that the last requested restart will use, while that restart has not happened yet.\n- Inner gains a `recheck_requests: AtomicU64` and a `pub fn recheck_requests(&self) -> u64` that reads it.\n- Add `pub async fn recheck_key_owners(self: &Arc<Self>)`:\n  a) add 1 to recheck_requests first, so a test can see that a re-check was asked for;\n  b) take recheck_lock, so re-checks run one at a time;\n  c) return if the pipe is not wanted;\n  d) work out the accepted list with q13b's async allow_list;\n  e) compare it with the pending list in recheck_lock if there is one, else with the running list that q13b-pipe-rechecks-after-failed-owner-read keeps in Inner. A listener that is not running counts as different whenever the new list is not empty;\n  f) only if they differ, store the new list in recheck_lock and call self.rebounce.notify_one().\n- Where spawn_listener records the running list, it also clears the pending list in recheck_lock.\n- It never writes keys.json and never appends to audit.jsonl.\n\n4) Nothing else changes:\n- blocked is still computed from all keys (q13b);\n- an empty list still gives the 'No allowed device keys' refusal (lib.rs:382-385);\n- the existing notify_one callers (lib.rs:134, :230, :480, :709) are untouched.",
+   "files": [
+    "core/crates/wabi-server/src/api/tailcat.rs",
+    "core/crates/wabi-server/src/state.rs",
+    "core/addons/tailcat/backend/src/lib.rs",
+    "core/crates/wabi-server/tests/tailcat_ban_cutoff_contract.rs"
+   ],
+   "failing_test": "New file core/crates/wabi-server/tests/tailcat_ban_cutoff_contract.rs. It is its own test binary, so it cannot race the WABI_TAILCAT_BINARY tests in other files. That variable is read once, in TailcatManager::new (lib.rs:91).\n\nThe file has one static tokio Mutex ENV_LOCK, held for each whole test. It copies write_mock_binary, open, wait_for and last_spawn_args from tests/tailcat_private_access_contract.rs. Re-check those line numbers at build time; they were not checked at ea1583f.\n\nTest `banned_and_switched_off_devices_leave_the_listener_and_return_on_unban`.\n\nSetup:\n- set the owner id;\n- create members A, B and C with password hashes;\n- register allowed keys for the owner, A, B and C;\n- write a hand-written ban line for the owner, and ban A with add_user;\n- give C a channel_ban (restrict_channel) and a channel_timeout;\n- make B inactive using the projection pattern at auth_credentials.rs:972-982;\n- copy keys.json's bytes.\n\nAsserts:\n1) After enable, the last spawn args contain the owner's key and C's key, and neither A's nor B's.\n2) GET /status as the owner shows ownerAccess \"banned\" for A, \"inactive\" for B, and \"member\" for the owner and C.\n3) remove_user(A), then recheck_key_owners(). Within a bounded wait, the last spawn args contain A's key, and the args log has exactly one more line.\n4) A second recheck_key_owners() with nothing changed adds no line.\n5) Ban A again and then ban C, each followed at once by a recheck_key_owners() call run concurrently (tokio::join). After a bounded wait, the args log has exactly one more line, not two, and its last line holds neither A's nor C's key.\n6) keys.json's bytes match the copy.\n\nIf the users encode_record cannot be reached from tests/, the inactive case moves to a unit test of private_access_standing in api/tailcat.rs, and the commit says so.\n\nThis fails before the change: recheck_key_owners does not exist, and A's and B's keys are in the spawn args.\n\nAssert 5 relies on the mock listener's restart timing. If it proves flaky, the builder says so and does not weaken the other asserts.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "medium",
+   "risks": [
+    "A failed blacklist or account read must stay on the strict side. Unknown leaves keys off, and q13b's bounded re-check brings them back. A bug that maps an error to Accepted would let a banned device in; one that maps it to Refused would cut an innocent member off until the next start.",
+    "If a future caller replaces the manager with set_blacklist (state.rs:694, no callers today), the captured Arc goes stale. The doc line warns of this.",
+    "The check runs from monitor_task (lib.rs:292), not under the changes lock. It must take no AppState lock that a route holds while calling the add-on. is_user_banned takes only the blacklist's own read lock (blacklist.rs:172). recheck_lock is new and private to the add-on.",
+    "If the pending list is not cleared when the listener restarts, a later real change could be missed. Assert 3 after assert 5's pattern covers this; the builder keeps them.",
+    "A device also registered by another, unbanned member stays accepted through that member's copy. This is only possible in an older keys.json; lib.rs:526-528 refuses new duplicates.",
+    "Nothing is loosened. Allow/Block and Forget still work under the rank rule (api/tailcat.rs:176-205, :253-275; line numbers not re-checked at ea1583f)."
+   ],
+   "depends_on": [
+    "q13b-pipe-stops-accepting-guest-and-bot-keys",
+    "q13b-pipe-rechecks-after-failed-owner-read"
+   ],
+   "conflicts_with": [
+    "q13b-pipe-stops-accepting-guest-and-bot-keys (same closure in state.rs and allow_list in lib.rs; build after it)",
+    "q13b-pipe-rechecks-after-failed-owner-read (uses its running list in Inner and the spawn_listener section; build after it)",
+    "q12-push-stops-after-ban-reset-signout, q7-guest-images-setting-server, q9-account-names-setting-server and other round-8 tasks that edit AppState::new (different lines; whoever builds second merges by hand)"
+   ],
+   "owner_hands": "On a real home server with the desktop app: ban a test member whose computer is connected through private access. Check that the computer loses the private connection and cannot reconnect. Lift the ban and check that it reconnects without registering again. Check that the other connected members come back after the short listener restart.",
+   "who_may_change": "Nobody; this is a fixed rule. Who may ban is unchanged: admins and the owner, on people below them.",
+   "default_when_unset": "Not a setting; always on.",
+   "question": "seventh reply, P1 (a banned member's devices leave the private connection)",
+   "group": "private-access",
+   "blocked_on_owner": false,
+   "source": "wf_4c338c69-2cd/revise:p1-banned-devices",
+   "orchestrator_note": "The owner chose P1 (a) on 11 December 2026: \"P1a (ban + use their resources is on par stealing)\". It is a fixed rule with no switch. Four agent's choices stand until the owner corrects them: the owner's own devices are never cut off; the cut takes effect as soon as the ban is saved; lifting the ban brings the device back without registering again; channel bans, timeouts and IP bans do not cut private access."
+  },
+  "p1-server-ban-and-lift-refresh-private-access": {
+   "id": "p1-server-ban-and-lift-refresh-private-access",
+   "title": "As soon as a server ban or a lifted server ban is saved, from a report or from the admin ban control, the private-access listener is asked to check its list again, even if a later sign-out step fails; a channel ban or timeout does not ask.",
+   "kind": "behaviour",
+   "today": "The report path (core/crates/wabi-server/src/api/server_center.rs):\n- writes the ban or lift at :1496 / :1499;\n- for a ban, calls revoke_user at :1505; if that fails, result becomes Err (:1505-1506), but the ban line stays;\n- evicts sockets and announces the ban (:1508-1509), or announces a lift (:1513-1516);\n- never tells the private-access add-on.\n\nThe socket ban handler (socketio/wiring_handlers.rs):\n- saves the ban at :543;\n- returns early with 'Session revocation could not be saved' if the sign-out commit fails (:556-565), leaving the ban in place;\n- otherwise acks at :581.\n\nThe unban handler saves at :635 and acks at :641.\n\nNeither handler tells the add-on.",
+   "change": "1) In core/crates/wabi-server/src/api/tailcat.rs, add `pub(crate) fn refresh_private_access(state: &AppState) -> tokio::task::JoinHandle<()>`.\n- It clones state.tailcat and tokio::spawns tailcat.recheck_key_owners().\n- Callers drop the handle. It is returned only so unit tests can await it.\n- It is detached, so no route or socket lock is held while the add-on reads accounts.\n\n2) server_center.rs, in apply_report_action:\n- Keep the blacklist write's own result in a variable before revoke_user can change `result`.\n- Call refresh_private_access when that write was Ok and the kind is ServerBan or LiftServerBan.\n- For a ban, the call goes before the revoke_user step at :1505, so a later revoke failure still leaves the device cut off.\n- Never call it for ChannelBan, ChannelTimeout or their lifts.\n\n3) wiring_handlers.rs:\n- handle_admin_ban_user: call it straight after add_user at :543 returns Ok, before the sign-out commit at :556. Spawning holds no new lock.\n- handle_admin_unban_user: call it straight after remove_user at :635 returns Ok.\n- No call when add_user or remove_user itself fails, because then nothing changed.\n\n4) No rank check, refusal text, ack or broadcast changes.",
+   "files": [
+    "core/crates/wabi-server/src/api/tailcat.rs",
+    "core/crates/wabi-server/src/api/server_center.rs",
+    "core/crates/wabi-server/src/socketio/wiring_handlers.rs",
+    "core/crates/wabi-server/tests/tailcat_ban_cutoff_contract.rs"
+   ],
+   "failing_test": "Two tests in core/crates/wabi-server/tests/tailcat_ban_cutoff_contract.rs. Each holds ENV_LOCK and uses the mock binary.\n\nThe socket client comes from `#[path = \"fixtures/socket_connect.rs\"] mod socket_connect;` plus a copy of SocketClient from tests/realtime_security_contract.rs. The report steps copy that file's report-case helpers. Line numbers were not checked at ea1583f; the builder finds them.\n\nThe fixed point is state.tailcat.recheck_requests(), from task 1.\n\n(a) `socket_ban_and_unban_ask_for_recheck_and_move_the_device`. Member M has an allowed key, N has none, and the pipe is enabled. The owner emits admin-ban-user for M (pattern in tests/staff_peer_actions_contract.rs; not checked at ea1583f).\n- recheck_requests rises by 1 within a bounded wait.\n- The last spawn args lose M's key.\n- admin-unban-user raises it by 1 more and brings the key back, with no register_key call in between.\n- Banning N raises recheck_requests by 1 and adds no args line.\n\n(b) `report_server_ban_asks_for_recheck_but_channel_ban_does_not`.\n- Read the count.\n- Apply a report action channel_ban on M, then channel_timeout on M.\n- Then, as a fixed point, apply server_ban on N (no key).\n- Wait until the count is exactly start+1, then wait a further bounded settle time and assert it is still start+1. A wrong call on either channel action would make it start+3.\n- M's key is still in the last args.\n- server_ban on M raises the count and removes the key; lift_server_ban brings it back.\n\n(c) If the builder can make revoke_user or the socket sign-out commit fail in a test (not checked whether this is possible), add `ban_with_failed_signout_still_cuts_off_the_device`. It asserts that M's key leaves the args even though the ban answer is an error. If it cannot be forced, the commit says this case is not checked by a test and rests on the call order in step 2-3.\n\nThese fail before the change: nothing asks for a re-check after a ban, so recheck_requests does not rise and the args do not change.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "A ban on a member with a device key restarts the whole listener, so every member's open tunnel drops for a moment. Key changes already do this (lib.rs:345-352). Whether the desktop app reconnects by itself: not checked.",
+    "The spawned task outlives the request. If the add-on is shutting down, recheck_key_owners sees the pipe is not wanted and returns.",
+    "The settle wait in test (b) is a bounded timing check. A slow machine could hide a wrong extra call only if the spawned task is delayed past the settle time; the builder picks a generous bound and does not shorten it to pass.",
+    "Several round-8 tasks edit apply_report_action and the ban handlers. A careless merge could drop a rank check. The builder reruns tests/realtime_security_contract.rs, tests/staff_peer_actions_contract.rs, tests/admin_role_contract.rs and tests/admin_rank_contract.rs."
+   ],
+   "depends_on": [
+    "p1-private-access-check-leaves-banned-and-switched-off-accounts-off"
+   ],
+   "conflicts_with": [
+    "q15-peer-admin-channel-timeout-and-ban (edits apply_report_action rank lines and adds a gate; build it first, then add these calls)",
+    "f2-case-lift-clears-every-community-timeout and f2-staff-lift-timeout-without-report (edit apply_report_action's lift branches; build first)",
+    "f5-access-revoked-only-to-earlier-viewers, f5-role-change-revokes-only-rooms-seen-before, f6-staff-actions-on-named-members-skip-guests and f7-guest-role-signal-filter (edit wiring_handlers.rs and server_center.rs; different sections, merge by hand)"
+   ],
+   "owner_hands": "On a real server with private access on, ban and unban a test member from both the report screen and the member list's ban control. Watch the member's computer lose and regain the private connection.",
+   "question": "seventh reply, P1 (a banned member's devices leave the private connection)",
+   "group": "private-access",
+   "blocked_on_owner": false,
+   "source": "wf_4c338c69-2cd/revise:p1-banned-devices",
+   "orchestrator_note": "The owner chose P1 (a) on 11 December 2026: \"P1a (ban + use their resources is on par stealing)\". It is a fixed rule with no switch. Four agent's choices stand until the owner corrects them: the owner's own devices are never cut off; the cut takes effect as soon as the ban is saved; lifting the ban brings the device back without registering again; channel bans, timeouts and IP bans do not cut private access."
+  },
+  "p1-admin-key-list-says-banned-or-switched-off": {
+   "id": "p1-admin-key-list-says-banned-or-switched-off",
+   "title": "The admin Private access panel says a key is not accepted while its owner is banned or switched off, says the key is kept and works again when that ends unless it is blocked or forgotten, and shows an owner state it does not know as 'unknown', never as 'Allowed'.",
+   "kind": "ui",
+   "today": "After q13b-admin-key-list-says-not-accepted, the helper frontend/src/lib/components/admin/tailcatKeyAccess.ts reads ownerAccess with the values guest, bot, no_account, unknown and member. A missing value means allowed.\n\nThe new values \"banned\" and \"inactive\" are not covered, so a banned member's key could read 'Allowed'. That would be untrue (AGENTS.md rule 13).\n\nTailcatPanel.svelte:219 shows the state (line not re-checked at ea1583f).",
+   "change": "1) tailcatKeyAccess.ts: the reason union gains 'banned' and 'inactive'.\n- An allowed key with ownerAccess 'banned' or 'inactive' gives {state:'not_accepted', reason}.\n- A blocked key keeps state 'blocked' and still fills in the reason.\n- Any ownerAccess string the helper does not know gives state 'unknown'.\n- A missing ownerAccess (an older server) still gives 'allowed'.\n\n2) frontend/src/lib/api/tailcat.ts: the ownerAccess type gains 'banned' and 'inactive'.\n\n3) TailcatPanel.svelte shows two new strings:\n- tailcat.not_accepted_banned: 'Not accepted while this account is banned. The key is kept and works again when the ban is lifted, unless it is blocked or forgotten.'\n- tailcat.not_accepted_inactive: 'Not accepted while this account is switched off. The key is kept and works again when the account is switched back on, unless it is blocked or forgotten.'\nUse the existing muted or semantic styles and add no new colour. Every button stays.\n\n4) Add the strings to en, es and th.",
+   "files": [
+    "frontend/src/lib/components/admin/tailcatKeyAccess.ts",
+    "frontend/src/lib/components/admin/tailcatKeyAccess.test.ts",
+    "frontend/src/lib/components/admin/TailcatPanel.svelte",
+    "frontend/src/lib/api/tailcat.ts",
+    "frontend/src/lib/i18n/locales/en.json",
+    "frontend/src/lib/i18n/locales/es.json",
+    "frontend/src/lib/i18n/locales/th.json"
+   ],
+   "failing_test": "Add cases to frontend/src/lib/components/admin/tailcatKeyAccess.test.ts (bun):\n- {allowed:true, ownerAccess:'banned'} gives {state:'not_accepted', reason:'banned'};\n- {allowed:true, ownerAccess:'inactive'} gives reason 'inactive';\n- {allowed:false, ownerAccess:'banned'} gives {state:'blocked', reason:'banned'};\n- {allowed:true, ownerAccess:'some-future-value'} gives state 'unknown';\n- {allowed:true} still gives 'allowed'.\n\nIt fails before the change, because the q13b helper has no 'banned' or 'inactive' reason.\n\nIt proves the helper only. The owner checks how the panel looks in a real browser.",
+   "stored_data_change": false,
+   "needs_ui": true,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "An admin may press Allow on a banned member's key and expect it to connect. The label says it will not, and the server still leaves it off, so nothing is loosened.",
+    "The label tells an admin that an account is banned. Admins can already list banned accounts (server_center.rs:614; not re-checked at ea1583f). The routes are admin-gated, so this is no new audience."
+   ],
+   "depends_on": [
+    "q13b-admin-key-list-says-not-accepted",
+    "p1-private-access-check-leaves-banned-and-switched-off-accounts-off"
+   ],
+   "conflicts_with": [
+    "q13b-admin-key-list-says-not-accepted (same helper and panel line; build after it)",
+    "q13b-member-card-says-members-only and q45-tunnel-closed-by-default-with-a-local-switch (same locale files; merge by hand)"
+   ],
+   "owner_hands": "Open Admin, then Private access, in a real browser on a server where a banned test member has a key. Check that the label reads correctly in each language and that no button moved.",
+   "question": "seventh reply, P1 (a banned member's devices leave the private connection)",
+   "group": "private-access",
+   "blocked_on_owner": false,
+   "source": "wf_4c338c69-2cd/revise:p1-banned-devices",
+   "orchestrator_note": "The owner chose P1 (a) on 11 December 2026: \"P1a (ban + use their resources is on par stealing)\". It is a fixed rule with no switch. Four agent's choices stand until the owner corrects them: the owner's own devices are never cut off; the cut takes effect as soon as the ban is saved; lifting the ban brings the device back without registering again; channel bans, timeouts and IP bans do not cut private access."
+  },
+  "p1-docs-ban-cuts-private-access": {
+   "id": "p1-docs-ban-cuts-private-access",
+   "title": "The operator guide, the Tailcat skill, the private-access plan and the adjudication progress say that a server ban or a switched-off account leaves that person's devices off the private connection until it ends, that a channel ban does not, that the owner is never cut off, that keys.json is not rewritten, and that any device, block or ban change briefly drops every open private tunnel.",
+   "kind": "docs",
+   "today": "- docs/features/PRIVATE_ACCESS_GUIDE.md:42-43 says 'An admin revokes a member's device in the same panel; only that device loses access.' It says nothing about bans.\n- .agents/skills/wabi-tailcat-access/SKILL.md 'Hard rules' says nothing about bans.\n- docs/plans/2026-09-01-tailcat-private-access.md:21 says 'Revocation drops only that member, live'.\n- The code restarts the whole listener on any key change (core/addons/tailcat/backend/src/lib.rs:345-352, :706-711), which drops every open tunnel.\n- docs/plans/2026-12-08-authorization-adjudication.md records P1 (a) at :411, but not its build.",
+   "change": "1) PRIVATE_ACCESS_GUIDE.md, 'Good to know':\n- keep the per-device point, but replace 'only that device loses access' with: only that device is refused, and the listener restarts, so every member's open private tunnel drops for a moment and reconnects;\n- add a point: while an account is server-banned or switched off, its devices cannot use the private connection; a channel ban or timeout does not do this; lifting the ban brings the devices back without registering again, unless an admin blocked or forgot them; the owner's devices are never cut off this way.\n\n2) SKILL.md: add a hard rule with the same content, plus:\n- keys.json and the blacklist are never rewritten for this;\n- a ban or lift asks the listener to check again as soon as the ban is saved, even if a later sign-out step fails;\n- the listener restarts only if the list changed, and re-checks run one at a time.\n\n3) The 2026-09-01 plan:\n- correct :21 to say that a key, block or ban change restarts the listener and briefly drops every open tunnel;\n- add one paragraph with the rule.\n\n4) Adjudication Progress: record the build only once its commits exist, naming them.\n\n5) Wording follows rule 13:\n- the private connection is only a way in;\n- a banned person can still reach the server's public address like any stranger, where sign-in refuses them, and can join as a guest if guest access is on;\n- do not say a ban hides anything from whoever runs the machine.",
+   "files": [
+    "docs/features/PRIVATE_ACCESS_GUIDE.md",
+    ".agents/skills/wabi-tailcat-access/SKILL.md",
+    "docs/plans/2026-09-01-tailcat-private-access.md",
+    "docs/plans/2026-12-08-authorization-adjudication.md",
+    "scripts/tests/test_tailcat_ban_docs.py"
+   ],
+   "failing_test": "New scripts/tests/test_tailcat_ban_docs.py, a Python unittest that reads file text the way scripts/tests/test_runtime_files.py does. It asserts:\n- PRIVATE_ACCESS_GUIDE.md no longer contains 'only that device loses access', mentions 'banned' with 'lifted', and says a channel ban does not affect private access;\n- SKILL.md mentions 'banned' with 'lifted', says keys.json is not rewritten, and says a channel ban does not affect private access;\n- the 2026-09-01 plan no longer contains 'Revocation drops only that member, live'.\n\nIt fails before the change, because none of this text exists and the two old sentences are still there.\n\nIt proves only that the words are there. It cannot prove the code behaves that way; the Rust tests in the two server tasks do that.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "Claiming the build before its commits exist (AGENTS.md rule 14).",
+    "Overstating what a ban does: it removes one account's way in, not the person's.",
+    "The guide is read by operators. Saying tunnels 'reconnect' by themselves is not checked for the desktop app, so the wording says they drop for a moment and does not promise automatic reconnection."
+   ],
+   "depends_on": [
+    "p1-private-access-check-leaves-banned-and-switched-off-accounts-off",
+    "p1-server-ban-and-lift-refresh-private-access",
+    "q13b-docs-private-access-members-only"
+   ],
+   "conflicts_with": [
+    "q13b-docs-private-access-members-only (same SKILL.md lines and plan paragraph, and possibly the guide; build after it)",
+    "q45-forwarder-admits-only-its-own-host-and-app-origins and q13b docs edits to docs/deployment/HERMES_TAILCAT_HANDOFF.md (not touched here)"
+   ],
+   "owner_hands": "Read the guide's wording and say whether it is clear to a home-server operator.",
+   "question": "seventh reply, P1 (a banned member's devices leave the private connection)",
+   "group": "private-access",
+   "blocked_on_owner": false,
+   "source": "wf_4c338c69-2cd/revise:p1-banned-devices",
+   "orchestrator_note": "The owner chose P1 (a) on 11 December 2026: \"P1a (ban + use their resources is on par stealing)\". It is a fixed rule with no switch. Four agent's choices stand until the owner corrects them: the owner's own devices are never cut off; the cut takes effect as soon as the ban is saved; lifting the ban brings the device back without registering again; channel bans, timeouts and IP bans do not cut private access."
+  },
+  "p2-held-device-key-refusal-says-ask-an-admin": {
+   "id": "p2-held-device-key-refusal-says-ask-an-admin",
+   "title": "When someone tries to register a computer key that another account already holds, the server answers 409 with one plain message, the same whoever holds the key, telling them to ask the server owner or an admin to forget the old key.",
+   "kind": "refusal",
+   "today": "1) core/addons/tailcat/backend/src/lib.rs:526-529: register_key refuses a key that another account already holds, with the text \"Device key belongs to another member\". After answer 13, that text is untrue when a guest or a bot holds the key, and it does not say what to do.\n2) core/crates/wabi-server/src/api/tailcat.rs:160-172 turns every register_key error into AppError::BadRequest (400). A client cannot tell this case apart from a malformed key (lib.rs:505-508).\n3) The same refusal fires whether the holder is a member, a guest, a bot, or holds a blocked copy.",
+   "change": "1) In lib.rs add `pub const DEVICE_KEY_HELD: &str = \"This computer's key is already registered to another account on this server. Ask the server owner or an admin to forget the old key, then register again.\";`. Use it in the ensure! at lib.rs:526-529 in place of the old text. The check itself does not change: same condition, same lock, nothing stored, no audit line.\n2) In api/tailcat.rs register_key, map an error whose text equals wabi_tailcat::DEVICE_KEY_HELD to AppError::Conflict (409), the same way key_change_error does for KEYS_CHANGED (api/tailcat.rs:303-310). Every other error stays BadRequest (400).\n3) The text and the status are the same whoever holds the key: member, guest, bot, blocked or not. The answer gives no account id, name or account kind.\n4) Update the register_key doc comment to say that a key held by another account gives 409 with this message.\nThese are not touched: the admin routes, the rank rule, may_change_keys, the allow list, and the stored key format (store.rs MemberKeyRecord).",
+   "files": [
+    "core/addons/tailcat/backend/src/lib.rs",
+    "core/crates/wabi-server/src/api/tailcat.rs",
+    "core/crates/wabi-server/tests/tailcat_private_access_contract.rs"
+   ],
+   "failing_test": "Add `held_device_key_refusal_is_one_plain_conflict` to core/crates/wabi-server/tests/tailcat_private_access_contract.rs. It does not enable the pipe and does not set WABI_TAILCAT_BINARY, so it cannot race the test that sets environment variables (:165-390).\n\nSet-up:\n- Use open() (:96-120). Its `member` account (call it A) and its `owner` account are real registered accounts with non-empty password hashes.\n- Create member C with state.wdb.create_user(\"tailcat-c\", None, \"unused\").\n- Create a guest G with create_user(\"tailcat-guest\", None, \"\"), as tests/payment_access_contract.rs:183 does.\n- Create a bot B with state.bot_registry.create, as tests/account_credential_contract.rs:165 does.\n- Store keys straight through state.tailcat.register_key, the way q13b seeds keys from before the rule: \"5\"*64 for A, \"6\"*64 for G, \"7\"*64 for B's user id, and \"8\"*64 for A.\n- Block the \"8\"*64 copy with set_key_allowed(id, false, owner).\n\nAsserts:\n(a) C POSTs /keys with \"5\"*64 and gets 409. The JSON \"error\" field equals exactly wabi_tailcat::DEVICE_KEY_HELD, and \"type\" equals \"Conflict\". The \"error\" string does not contain A's user id.\n(b) C POSTs \"6\"*64 (held by the guest), \"7\"*64 (held by the bot) and \"8\"*64 (a blocked copy). Each gives 409, and each full body is byte-for-byte equal to the body in (a). This proves the kind of holder is not revealed.\n(c) keys.json still holds exactly one record per key, each with its original owner. Nothing was taken over.\n(d) C POSTs \"zz\" and still gets 400, so a malformed key is still told apart.\n(e) A POSTs its own \"5\"*64 again and gets 200. The label-update path at lib.rs:513-525 still works, and A is a member, so q13b's require_member lets it through.\n\nIt fails before the change because the route answers 400 with \"Device key belongs to another member\".\n\nWhat it cannot prove: how the desktop card shows the message. That is the next task.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "default_when_unset": "",
+   "who_may_change": "",
+   "risks": [
+    "Anyone who tries keys learns only what today's message already tells: that some account holds the key. The text is the same for every kind of holder, so the kind of account is not revealed.",
+    "The advice cannot always be followed by any admin. A non-owner admin may forget only their own unblocked key or the key of someone they outrank (api/tailcat.rs:183-200, 258-280). If the holder is the owner or a higher admin, only the owner (or that higher admin) can help. The text therefore says \"the server owner or an admin\".",
+    "A client that matched the old English text would stop matching. None was found in frontend/src; the terminal client has no tailcat code (second reader's grep, not repeated by me).",
+    "The status changes from 400 to 409. Any outside script that checked for 400 on this refusal would see a different code."
+   ],
+   "owner_hands": "Not needed for the rule. Optionally, on a real desktop app: register the computer while signed in as one account, then sign in as a different member on the same computer and try to register. You should be refused with the message telling you to ask the server owner or an admin. The card's wording comes from the next task.",
+   "depends_on": [
+    "q13b-private-access-routes-refuse-guests-and-bots"
+   ],
+   "conflicts_with": [
+    "q13b-private-access-routes-refuse-guests-and-bots (same register_key handler in api/tailcat.rs; build q13b first, then this task adds the 409 mapping after require_member)",
+    "q13b-pipe-stops-accepting-guest-and-bot-keys (edits lib.rs and api/tailcat.rs elsewhere; build it first, then rebase)"
+   ],
+   "question": "seventh reply, P2 (a computer's private-access key held by another account)",
+   "group": "private-access",
+   "blocked_on_owner": false,
+   "source": "wf_4c338c69-2cd/revise:p2-guest-key-takeover",
+   "orchestrator_note": "The owner's P2 answer (11 December 2026): \"P2a? I don't get it but make sure people can't get hijacked as a guest\". The planner and a second reader showed that a self-service takeover of a key lets one person take another person's computer key (the server only ever sees the public half), so NO takeover is built, under the owner's own condition. Build only this plain refusal and its wording. Do not add any route or step that moves a key from one account to another."
+  },
+  "p2-member-card-says-ask-admin-when-key-held": {
+   "id": "p2-member-card-says-ask-admin-when-key-held",
+   "title": "When registering this computer is refused because another account already holds its key, the private-access card says plainly to ask the server owner or an admin to forget the old key, instead of showing a general failure.",
+   "kind": "ui",
+   "today": "1) frontend/src/lib/components/settings/TailcatConnectionCard.svelte:56-73: registerDevice() shows tail.err_register (\"This device wasn't registered. Try again, or ask an admin of this server.\", frontend/src/lib/i18n/locales/en.json:3988) for every failure.\n2) frontend/src/lib/api/tailcat.ts:59-62 throws a plain Error and loses the HTTP status. The planned q13b-member-card-says-members-only adds TailcatApiError, which carries `status`.",
+   "change": "1) Add a pure helper frontend/src/lib/tailcatRegisterError.ts: `tailcatRegisterErrorKey(status: number | undefined): 'tail.err_key_held' | 'tail.err_register'`. A 409 gives 'tail.err_key_held'. Anything else, including undefined, gives 'tail.err_register'.\n2) In registerDevice(), read `status` from the TailcatApiError (added by q13b-member-card-says-members-only) and set `error = $_(tailcatRegisterErrorKey(status))`.\n3) Add tail.err_key_held to en, es and th. The English text is word for word the same as the server's DEVICE_KEY_HELD: \"This computer's key is already registered to another account on this server. Ask the server owner or an admin to forget the old key, then register again.\"\n4) No new button and no new layout. The connected/Disconnect path and the other card states stay as they are.",
+   "files": [
+    "frontend/src/lib/tailcatRegisterError.ts",
+    "frontend/src/lib/tailcatRegisterError.test.ts",
+    "frontend/src/lib/components/settings/TailcatConnectionCard.svelte",
+    "frontend/src/lib/i18n/locales/en.json",
+    "frontend/src/lib/i18n/locales/es.json",
+    "frontend/src/lib/i18n/locales/th.json"
+   ],
+   "failing_test": "frontend/src/lib/tailcatRegisterError.test.ts (bun). It asserts:\n- 409 gives 'tail.err_key_held';\n- 400, 403, 500 and undefined give 'tail.err_register';\n- en.json, es.json and th.json each have a non-empty tail.err_key_held;\n- the English text equals, character for character, a copy of the server constant written into the test. That copy must be kept equal to DEVICE_KEY_HELD in core/addons/tailcat/backend/src/lib.rs.\n\nIt fails before the change because the helper file and the string do not exist.\n\nWhat it cannot prove:\n(1) That a real 409 reaches the helper. That depends on q13b-member-card-says-members-only's TailcatApiError carrying the status, and it is not proven here.\n(2) That the test's copy stays equal to the Rust constant if someone edits only the Rust side.\n(3) How the card looks in a real desktop window. That needs a real rendering environment (AGENTS.md rule 7).",
+   "stored_data_change": false,
+   "needs_ui": true,
+   "sandbox_provable": true,
+   "size": "small",
+   "default_when_unset": "",
+   "who_may_change": "",
+   "risks": [
+    "If the server task is not built first, the card never sees a 409 and keeps showing the general message, which is harmless.",
+    "The es and th translations should be checked by a speaker. A wrong translation could mislead.",
+    "The server text and the card text are kept equal by hand. If someone edits one, they can drift apart."
+   ],
+   "owner_hands": "On a real desktop app: register the computer under one account. Then sign in as a different member on the same computer and press register. The card should show the 'ask the server owner or an admin' message. Next, the owner forgets the old key in the admin panel's Tailcat list (frontend/src/lib/components/admin/TailcatPanel.svelte:94). Registering again should then work.",
+   "depends_on": [
+    "p2-held-device-key-refusal-says-ask-an-admin",
+    "q13b-member-card-says-members-only"
+   ],
+   "conflicts_with": [
+    "q13b-member-card-says-members-only (same card file, tailcat.ts request helper and tail.* locale block; build q13b first, then this task)"
+   ],
+   "question": "seventh reply, P2 (a computer's private-access key held by another account)",
+   "group": "private-access",
+   "blocked_on_owner": false,
+   "source": "wf_4c338c69-2cd/revise:p2-guest-key-takeover",
+   "orchestrator_note": "The owner's P2 answer (11 December 2026): \"P2a? I don't get it but make sure people can't get hijacked as a guest\". The planner and a second reader showed that a self-service takeover of a key lets one person take another person's computer key (the server only ever sees the public half), so NO takeover is built, under the owner's own condition. Build only this plain refusal and its wording. Do not add any route or step that moves a key from one account to another."
+  },
+  "p3-launch-sh-app-env-without-relay-address": {
+   "id": "p3-launch-sh-app-env-without-relay-address",
+   "title": "scripts/launch.sh no longer writes the call relay's address (VITE_TURN_SERVER, VITE_TURN_PORT, VITE_USE_TURNS) into frontend/.env, and warns, without editing anything, when an existing frontend/.env still sets a non-empty VITE_TURN_SERVER.",
+   "kind": "config",
+   "today": "At HEAD 3c178cf: scripts/launch.sh:2 is `set -euo pipefail`. FRONTEND_ENV_FILE is set at :8. configure_defaults (:538) writes frontend/.env in a heredoc starting `cat > \"$FRONTEND_ENV_FILE\" <<EOF` (:712). The heredoc includes VITE_TURN_SERVER=$public_ip (:715), VITE_TURN_PORT=3478 (:716) and VITE_USE_TURNS=false (:717). The file is written only on first run or with --reconfigure (:826-829). An operator who already ran the script keeps those lines, and nothing tells them. A build made outside Docker from this folder compiles the address into files people can download: a static build followed by `cargo build --release`, which embeds frontend/build (core/crates/wabi-server/src/app_router.rs:219-220), and the desktop app build. frontend/src/lib/turnConfig.ts:41-44 reads the value, and uses it as a STUN entry when the server gave no relay credentials (:61-64).",
+   "change": "Find every line by its text at HEAD; the numbers below are from 3c178cf.\n1. In the frontend heredoc (:712-720), delete the three lines VITE_TURN_SERVER=$public_ip, VITE_TURN_PORT=3478 and VITE_USE_TURNS=false. Keep VITE_SOCKET_URL, VITE_GIPHY_API_KEY and VITE_VIDEO_COMPRESSION_CLIENT_METRICS. Do not touch VITE_ENABLE_GOOGLE_STUN; the C2 task owns it. Do not touch the server .env lines TURN_EXTERNAL_IP, TURN_REALM or TURN_SHARED_SECRET; that file is not public.\n2. Next to is_config_missing (:727), add a function warn_relay_address_in_app_env. It must be safe under `set -euo pipefail`:\n- If \"$FRONTEND_ENV_FILE\" does not exist, return 0 with no output.\n- Otherwise look for a line that may start with spaces and an optional `export `, then `VITE_TURN_SERVER=`, with a value that is not empty after removing surrounding spaces and one pair of matching quotes. So `VITE_TURN_SERVER=`, `VITE_TURN_SERVER=\"\"` and `VITE_TURN_SERVER=''` count as empty. Use a form that cannot stop the script when grep finds nothing, for example `if grep -Eq ...; then`.\n- If such a line exists, print to stderr: \"[launch] WARNING: frontend/.env sets VITE_TURN_SERVER. An app built from this folder outside Docker (the desktop app, or a static build embedded by cargo build --release) carries that address in files anyone can download. Servers built by docker compose do not read frontend/.env. Unless you mean to publish it, remove the VITE_TURN_SERVER and VITE_TURN_PORT lines by hand and rebuild those apps. Do not use --reconfigure just for this: it also makes new sign-in and relay secrets.\"\n- The function never writes, moves or deletes any file. It always returns 0.\n3. Call it once, right after the bootstrap block (after the `fi` that closes the `if [[ \"$RECONFIGURE\" == \"true\" ]] || is_config_missing` block, :826-829).\n4. Write the new test file below.",
+   "files": [
+    "scripts/launch.sh",
+    "scripts/tests/test_setup_scripts_relay_address.py"
+   ],
+   "failing_test": "Write first: scripts/tests/test_setup_scripts_relay_address.py, class LaunchShRelayAddressTest. Use unittest and the stdlib only, like scripts/tests/test_runtime_files.py. CI runs it through .github/workflows/ci.yml:53 (`python3 -m unittest discover -s scripts/tests -p 'test_*.py'`).\n(a) test_frontend_env_heredoc_has_no_relay_address. Read scripts/launch.sh as text. Take the lines between `cat > \"$FRONTEND_ENV_FILE\" <<EOF` and the next line that is exactly `EOF`. Assert that no line starts with VITE_TURN_SERVER=, VITE_TURN_PORT= or VITE_USE_TURNS=. Assert that VITE_SOCKET_URL=, VITE_GIPHY_API_KEY= and VITE_VIDEO_COMPRESSION_CLIENT_METRICS= are still there. Fails today because of launch.sh:715-717.\n(b) test_warning_only_reads_the_file. Cut the text of warn_relay_address_in_app_env() out of launch.sh with a regex. Run it with bash in a script that starts `set -euo pipefail`, then defines the function, then calls it, then runs `echo AFTER`. Set FRONTEND_ENV_FILE to a path in a temporary directory. Cases:\n- the file contains `VITE_TURN_SERVER=203.0.113.7`: stderr contains `VITE_TURN_SERVER`, the exit code is 0, stdout has AFTER, and the file's bytes and mtime are unchanged;\n- the file contains `export VITE_TURN_SERVER=\"203.0.113.7\"`: warning shown;\n- the file contains `VITE_TURN_SERVER=`, or `VITE_TURN_SERVER=\"\"`, or `VITE_TURN_SERVER=''`: no warning, exit 0, AFTER printed;\n- the file has no VITE_TURN_SERVER line: no warning, exit 0, AFTER printed;\n- the path does not exist: no warning, exit 0, AFTER printed, and the file is still not created.\nFails today because the function does not exist (the regex finds nothing, so the test fails at that assertion).\n(c) test_compose_image_never_reads_frontend_env. Assert that .dockerignore has the lines `.env*` and `**/.env*`, and that neither core/crates/wabi-server/Dockerfile nor docker-compose.yml contains `VITE_TURN`. This passes today. It pins the reason a compose-built server never carried the address, so a later edit cannot quietly undo it.\nWhat the test cannot prove: that a real docker compose, cargo or desktop build has no address in its files, or that a call connects on a real network. Docker, a browser and two networks are not available in the sandbox.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "An operator who relied on the baked STUN entry, without switching on the server's own relay, loses that one STUN entry in apps built outside Docker after rebuilding. 1:1 calls still fall back to the app relay (docs/deployment/TURN_SETUP.md:7-10, per earlier check). Direct DMs while the server is down have no STUN from this server unless the server's relay is switched on. On a fresh launch.sh install the server's relay is probably off anyway (see the second choice).",
+    "Some operators may mean to publish a relay address, together with VITE_TURN_USERNAME and VITE_TURN_PASSWORD. That is why the function only warns and never edits.",
+    "If the warning function were written carelessly, `set -euo pipefail` could stop launch.sh when grep finds nothing. Test (b) runs it under the same strict mode to catch this.",
+    "No permission check changes. Nobody gains access."
+   ],
+   "owner_hands": "Optional, and only on a test machine, never the live server (C4 b). Run scripts/launch.sh in a fresh clone and check that frontend/.env has no VITE_TURN_SERVER line. Then add `VITE_TURN_SERVER=203.0.113.7` by hand and run the script again. Check that the warning appears, the script carries on, and the file is unchanged.",
+   "depends_on": [],
+   "conflicts_with": [
+    "The C2 task that turns Google STUN off by default. Its id is not in round8-build-order.json and is not known to this planner. It edits the same frontend heredoc in scripts/launch.sh (the VITE_ENABLE_GOOGLE_STUN line right after these). Build one after the other, in either order, and re-read the heredoc at HEAD first. This task creates scripts/tests/test_setup_scripts_relay_address.py; the C2 task should use its own test file (for example scripts/tests/test_setup_scripts_google_stun.py) so neither edits the other's test."
+   ],
+   "group": "public-pages",
+   "question": "seventh reply, P3 (the call relay's address in public app files)",
+   "blocked_on_owner": false,
+   "source": "wf_4c338c69-2cd/revise:p3-relay-address-in-public-files",
+   "orchestrator_note": "The owner did not decide P3 (\"p3 I'm not sure?\"); the agent took the cautious option (a) and the owner can correct it. The 'C2 task' this task's text could not name is cf-google-stun-off-by-default. It is built BEFORE this task in the same round and keeps its own test file, scripts/tests/test_google_stun_default.py. Do not touch the VITE_ENABLE_GOOGLE_STUN lines. Two owner choices were taken as recommended: the app's build-time relay fallback in turnConfig.ts stays, and the setup scripts' relay secret name is not fixed here. cf-google-stun-off-by-default added three notices at the end of launch.sh. Its notice for 'coturn is running' says browsers built here can still use it to find direct paths; that was true only because launch.sh wrote VITE_TURN_SERVER. After this task removes that line, reword the notice so it stays true for a fresh install, and keep scripts/tests/test_google_stun_default.py passing (it requires the words 'coturn is running', 'WABI_TURN_ENABLED' and 'may not connect', and forbids 'will not connect')."
+  },
+  "p3-windows-setup-app-env-without-relay-address": {
+   "id": "p3-windows-setup-app-env-without-relay-address",
+   "title": "scripts/setup-forWindows.ps1 no longer writes VITE_TURN_SERVER, VITE_TURN_PORT or VITE_USE_TURNS into frontend/.env or the root .env; the server's own TURN_EXTERNAL_IP line stays.",
+   "kind": "config",
+   "today": "At HEAD 3c178cf: Write-WabiEnvFiles (scripts/setup-forWindows.ps1:199, called at :421) makes new secrets on every run (:212-213). It builds the root .env text in `$envContent = @\"` (:232). That text has TURN_EXTERNAL_IP=$viteTurnServer (:268) and VITE_TURN_SERVER=$viteTurnServer, VITE_TURN_PORT=3478 and VITE_USE_TURNS=false (:293-295). It builds the frontend text in `$frontendEnvContent = @\"` (:301), with the same three lines at :304-306. It writes both files with Set-Content on every run (:342-343). Nothing reads the root .env VITE copies. The server reads no VITE_ value, Vite reads env files only from frontend/, and compose ignores .env* when building the image (all per earlier check; not re-read this time).",
+   "change": "Find every line by its text at HEAD; the numbers below are from 3c178cf.\n1. In the $frontendEnvContent here-string, delete VITE_TURN_SERVER=$viteTurnServer, VITE_TURN_PORT=3478 and VITE_USE_TURNS=false. Keep VITE_SOCKET_URL, VITE_GIPHY_API_KEY and VITE_VIDEO_COMPRESSION_CLIENT_METRICS.\n2. In the $envContent here-string, delete the same three VITE_TURN_* lines. Keep TURN_EXTERNAL_IP=$viteTurnServer, which the server side uses and which is not public. Do not touch VITE_ENABLE_GOOGLE_STUN in either here-string; the C2 task owns it.\n3. Add no warning. The script overwrites frontend/.env on every run, so no old line survives a re-run. The docs task tells existing operators to edit the file by hand instead of re-running, because a re-run makes new secrets.\n4. Add a test class to the shared test file.",
+   "files": [
+    "scripts/setup-forWindows.ps1",
+    "scripts/tests/test_setup_scripts_relay_address.py"
+   ],
+   "failing_test": "Add class WindowsSetupRelayAddressTest to scripts/tests/test_setup_scripts_relay_address.py.\n- Read scripts/setup-forWindows.ps1 as text. Take the here-string after `$frontendEnvContent = @\"` up to the next line that is exactly `\"@`. Do the same for `$envContent = @\"`.\n- Assert that neither block has a line starting with VITE_TURN_SERVER=, VITE_TURN_PORT= or VITE_USE_TURNS=.\n- Assert that the frontend block still has VITE_SOCKET_URL= and VITE_GIPHY_API_KEY=, and that the root block still has TURN_EXTERNAL_IP=.\nFails today because of setup-forWindows.ps1:293-295 and :304-306.\nWhat the test cannot prove: PowerShell is not available in the sandbox, so the script is never run. The test only reads the text. It cannot show that a Windows compose install still makes calls.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "Same as the launch.sh task: an app built outside Docker on that Windows machine loses one STUN entry when the server's relay is off.",
+    "An edit could leave a stray blank line or change line endings, which PowerShell accepts. The test reads line by line, ignores blank lines, and should strip a trailing \\r."
+   ],
+   "owner_hands": "Optional, on a Windows test machine only. Run scripts/setup-forWindows.ps1 and check that neither .env nor frontend/.env contains VITE_TURN_SERVER, while .env still contains TURN_EXTERNAL_IP.",
+   "depends_on": [
+    "p3-launch-sh-app-env-without-relay-address"
+   ],
+   "conflicts_with": [
+    "p3-launch-sh-app-env-without-relay-address (creates the shared test file; build it first)",
+    "The C2 Google-STUN-off task (id not known to this planner). It edits the VITE_ENABLE_GOOGLE_STUN lines right next to these in both here-strings. Build one after the other, and re-read the here-strings at HEAD. It should keep its own test file."
+   ],
+   "group": "public-pages",
+   "question": "seventh reply, P3 (the call relay's address in public app files)",
+   "blocked_on_owner": false,
+   "source": "wf_4c338c69-2cd/revise:p3-relay-address-in-public-files",
+   "orchestrator_note": "The owner did not decide P3 (\"p3 I'm not sure?\"); the agent took the cautious option (a) and the owner can correct it. The 'C2 task' this task's text could not name is cf-google-stun-off-by-default. It is built BEFORE this task in the same round and keeps its own test file, scripts/tests/test_google_stun_default.py. Do not touch the VITE_ENABLE_GOOGLE_STUN lines. Two owner choices were taken as recommended: the app's build-time relay fallback in turnConfig.ts stays, and the setup scripts' relay secret name is not fixed here."
+  },
+  "p3-docs-build-time-values-are-public": {
+   "id": "p3-docs-build-time-values-are-public",
+   "title": "docs/deployment/TURN_SETUP.md says plainly that every VITE_ value is compiled into app files people can download; it says which builds read frontend/.env and what an operator who ran the old setup scripts should do; the q14b sentence is put in the past tense; and the plan records P3 as built.",
+   "kind": "docs",
+   "today": "docs/deployment/TURN_SETUP.md:48-50 says only that VITE_TURN_USERNAME and VITE_TURN_PASSWORD are public in compiled assets. It has no '.dockerignore', no 'frontend/.env' and no 'reconfigure' (grep at HEAD 3c178cf). The planned q14b-docs-relay-address-sign-in (round 8c, not yet built) adds a sentence next to :48-50: \"VITE_TURN_SERVER and VITE_TURN_PORT, which the setup scripts write, are also compiled into the public app files\" (round8-build-order.json, its change step 3). Once the two script tasks are built, \"which the setup scripts write\" is no longer true for new installs. docs/plans/2026-12-08-authorization-adjudication.md:413 (the P3 row) records P3 as the agent's choice, not yet built.",
+   "change": "Re-read every file at HEAD first; other rounds edit them. Match by text, not line number.\n1. In TURN_SETUP.md, next to the paragraph at :48-50 and the q14b sentence, add a short section 'Values compiled into the app are public'. In plain words it says:\n(a) Every VITE_ value is compiled into the web app's files, which anyone who loads the page can download without signing in, and into desktop installers. List the names the builder finds in frontend/src as import.meta.env.VITE_*, including VITE_TURN_SERVER, VITE_TURN_PORT, VITE_USE_TURNS, VITE_TURN_USERNAME, VITE_TURN_PASSWORD, VITE_ENABLE_GOOGLE_STUN and VITE_GIPHY_API_KEY.\n(b) A server built with docker compose does not read frontend/.env, because .dockerignore leaves it out. Builds made outside Docker from the same folder do read it. That covers a hand-run `bun run build` followed by `cargo build --release -p wabi-server`, which embeds frontend/build in the binary, and the desktop app build. scripts/local-dev.sh builds such a binary too, but its compose container uses the image built from source unless that binary is mounted in by hand (docker-compose.yml:13-15).\n(c) Setup scripts before this change wrote VITE_TURN_SERVER and VITE_TURN_PORT into frontend/.env. To clean up, delete those two lines (and VITE_USE_TURNS) from frontend/.env by hand. Then rebuild any app or binary built from that folder outside Docker. Desktop apps already handed out keep the old address until people install a new build. Do not re-run setup-forWindows.ps1 or `launch.sh --reconfigure` just for this. Both make new sign-in and relay secrets, which signs everyone out.\n(d) Without these values, the app gets the relay address only after sign-in, from GET /api/media/turn-credentials, and only when the server's relay is switched on (WABI_TURN_ENABLED, WABI_TURN_URI).\n(e) Rule 13 wording: the relay address is still known to every signed-in member and guest who fetches credentials, to anyone holding an old build, and to whoever runs the machine. Leaving it out of the app files keeps it away from people who are not signed in. It does not make it secret. Do not use the word 'hidden'.\n2. Reword the q14b sentence so it is in the past tense and names the change, for example: 'VITE_TURN_SERVER and VITE_TURN_PORT, which setup scripts before <commit of p3-launch-sh-app-env-without-relay-address> wrote, are also compiled into the public app files.'\n3. In the plan file, in the P3 row (:413) and any P3 bullet in the seventh-reply section, mark P3 as built, with the two script commits. Add one sentence: compose-built servers never carried the address; the change matters for builds made outside Docker. Keep the words that P3 (a) was the agent's choice, open to correction.\n4. Add the docs check to the test file (below).",
+   "files": [
+    "docs/deployment/TURN_SETUP.md",
+    "docs/plans/2026-12-08-authorization-adjudication.md",
+    "scripts/tests/test_setup_scripts_relay_address.py"
+   ],
+   "failing_test": "Add class TurnSetupDocsTest with test_turn_setup_says_build_time_values_are_public to scripts/tests/test_setup_scripts_relay_address.py. It reads docs/deployment/TURN_SETUP.md as text, joins wrapped lines into one string, and splits it into sentences on '. '. It asserts:\n- the text contains 'VITE_TURN_SERVER', '.dockerignore', 'frontend/.env' and 'reconfigure';\n- the exact phrase 'which the setup scripts write' does not appear;\n- no sentence matches `setup scripts write[^.]*VITE_TURN`, and no sentence matches `VITE_TURN[^.]*setup scripts write` (both word orders, present tense);\n- every sentence that contains both 'setup scripts' and 'VITE_TURN_SERVER' also contains the word 'before'.\nFails today: TURN_SETUP.md has no '.dockerignore', 'frontend/.env' or 'reconfigure' (grep at 3c178cf). Once q14b is built and before step 2, the second, third and fourth asserts also fail on q14b's 'which the setup scripts write'. So a builder who skips the rewording cannot pass.\nWhat the test cannot prove: that the wording is clear to a beginner, or that it is true on a real deployment. A person checks that by reading it against the two script tests.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "The wording could overclaim. It must not say the relay address is hidden from whoever runs the machine, or from signed-in people (rule 13).",
+    "The q14b docs task edits the same paragraph of TURN_SETUP.md and the same plan file. Build after it, and match by text, not by line number.",
+    "A future sentence that legitimately says 'setup scripts' and 'VITE_TURN_SERVER' together, without 'before', would trip the last assertion. Whoever writes it updates the test on purpose; this does not weaken a check."
+   ],
+   "owner_hands": "None.",
+   "depends_on": [
+    "q14b-docs-relay-address-sign-in",
+    "p3-launch-sh-app-env-without-relay-address",
+    "p3-windows-setup-app-env-without-relay-address"
+   ],
+   "conflicts_with": [
+    "q14b-docs-relay-address-sign-in (same TURN_SETUP.md section and the same plan file; build q14b first)"
+   ],
+   "group": "public-pages",
+   "question": "seventh reply, P3 (the call relay's address in public app files)",
+   "blocked_on_owner": false,
+   "source": "wf_4c338c69-2cd/revise:p3-relay-address-in-public-files",
+   "orchestrator_note": "The owner did not decide P3 (\"p3 I'm not sure?\"); the agent took the cautious option (a) and the owner can correct it. The 'C2 task' this task's text could not name is cf-google-stun-off-by-default. It is built BEFORE this task in the same round and keeps its own test file, scripts/tests/test_google_stun_default.py. Do not touch the VITE_ENABLE_GOOGLE_STUN lines. Two owner choices were taken as recommended: the app's build-time relay fallback in turnConfig.ts stays, and the setup scripts' relay secret name is not fixed here."
+  },
+  "p4-server-bots-paused-switch": {
+   "id": "p4-server-bots-paused-switch",
+   "title": "The server owner, and only the owner, can pause or resume every bot with one saved setting; pausing needs no password, resuming needs a fresh password, nothing saved means bots run, and a settings file that cannot be read means bots are paused.",
+   "kind": "setting-server",
+   "today": "There is no way to stop all bots at once.\n- The only per-bot stop is disable (api/bots.rs:44, owner only). It throws the key away.\n- POST /api/admin/policies/bots_paused answers 404 'Unknown policy key', because is_valid_policy_key does not list it (core/crates/wabi-server/src/api/admin.rs:824-838).\n- The pattern to copy is staff_peer_actions: its default is at admin.rs:764, its owner check runs before the body is read (admin.rs:1270), its save branch starts at admin.rs:1280 with the step-up at about :1299-1320, its disk reader is state.rs:964-990, and its startup log line is at startup.rs:482-484 (the line number comes from the first plan; find it by searching for staff_peer_actions).",
+   "change": "1. api/admin.rs policy_default (:747): add \"bots_paused\" => {\"paused\": false}.\n2. api/admin.rs is_valid_policy_key (:824): list \"bots_paused\".\n3. api/admin.rs: add `#[derive(Deserialize)] #[serde(deny_unknown_fields)] struct BotsPausedInput { paused: bool }`.\n4. api/admin.rs save_policy: extend the owner-before-body check at :1270 to `key == \"staff_peer_actions\" || key == \"bots_paused\"`. Leave staff_peer_actions behaviour unchanged.\n5. api/admin.rs save_policy: add an `if key == \"bots_paused\"` branch, copied from the staff_peer_actions branch:\n   - A body that is not exactly {\"paused\": bool} gets 400 'Send {\"paused\": true|false}'.\n   - Under the PolicyStore write guard, read the current value. A missing key counts as running. A value that is not an object holding a real bool counts as paused. An unreadable file answers policy_unavailable (503) and saves nothing.\n   - Pausing (requested == true) never needs a step-up.\n   - Resuming (requested == false while the current value counts as paused) needs an X-Stepup-Token that passes verify_stepup_token, with an iat at most 120 s old. Otherwise it answers 401 'Confirm your password again to resume bots' and changes nothing.\n   - Store {\"paused\", \"changedBy\", \"changedAt\"}. Log tracing::info!(actor, paused, \"bots_paused switch saved\"). Broadcast 'bots-paused-updated' with an empty payload. Answer {key, config}.\n6. state.rs, next to admin_peer_actions_granted (:964): add `pub async fn bots_paused(&self) -> bool`.\n   - Each call reads data_dir/admin_policies.json with tokio::fs. No cache. No lock: not PolicyStore, not bot_registry, not owner_user_id.\n   - It returns false when the file is missing (NotFound), or when the file is a valid JSON object with no bots_paused key.\n   - It returns true on any other read error, invalid JSON, a top level that is not an object, a bots_paused value that is not an object, or a paused field that is missing or not a bool.\n   - Otherwise it returns the stored bool.\n   - Warnings: add one `AtomicU8` to AppState that holds the last outcome (0 unknown, 1 running, 2 paused by the owner, 3 paused because the file is unreadable or malformed). Log a tracing::warn only when the outcome becomes 3 from something else, and an info line when it leaves 3. A damaged file therefore logs once, not once per bot request. This value is in memory only and is never stored.\n   - Doc comment: 'Safe to call while a bot credential guard or the owner guard is held; it reads only the file.'\n7. startup.rs, after the staff_peer_actions startup line: `if state.bots_paused().await { info!(\"bots_paused: every bot is refused (the owner's switch is ON, or admin_policies.json cannot be read)\"); }`.\nThis task refuses nothing yet. p4-bot-credential-refused-while-paused uses the reader.",
+   "files": [
+    "core/crates/wabi-server/src/api/admin.rs",
+    "core/crates/wabi-server/src/state.rs",
+    "core/crates/wabi-server/src/startup.rs",
+    "core/crates/wabi-server/tests/bots_paused_policy_contract.rs"
+   ],
+   "failing_test": "New file core/crates/wabi-server/tests/bots_paused_policy_contract.rs. Copy the server() and seed() fixtures and the step-up helpers from tests/staff_peer_actions_contract.rs, giving an owner, an admin and a member.\n(1) An admin's GET /admin/policies/bots_paused answers 200 with config {\"paused\": false}.\n(2) An admin who is not the owner POSTs {\"paused\": true} and gets 403 'Only the server owner can change this setting'. Nothing is stored.\n(3) The owner POSTs {\"paused\": true} with no step-up and gets 200. The stored value has paused true and changedBy == owner. state.bots_paused() is true.\n(4) The owner POSTs {\"paused\": false} with no step-up, then with a step-up whose iat is 200 s old. Both get 401, and bots_paused() stays true. With a fresh step-up it answers 200, and bots_paused() is false.\n(5) Bodies {\"paused\": \"yes\"} and {\"paused\": true, \"x\": 1} get 400.\n(6) Reader cases, written straight to admin_policies.json: no file -> false; {} -> false; {\"bots_paused\": {\"paused\": \"no\"}} -> true; {\"bots_paused\": 5} -> true; the text 'not json' -> true; the file replaced by a directory -> true.\n(7) With the file replaced by a directory, the owner's POST {\"paused\": false} with a fresh step-up gets 503, and bots_paused() stays true.\nWhy it fails today: (1)-(5) get 404 'Unknown policy key', and (6)-(7) do not compile because bots_paused() does not exist.\nWhat it cannot prove: the startup line, or that the warning is logged once and not once per request. That is checked only by reading the code.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "default_when_unset": "Bots run (not paused). A file that cannot be read, or a malformed value, counts as paused.",
+   "who_may_change": "Only the server owner. Pausing needs only the owner's sign-in. Resuming needs a password step-up made in the last two minutes. Admins can read the value.",
+   "risks": [
+    "Someone who has stolen the owner's sign-in token could pause every bot without the password. That only takes power away, the same trade-off staff_peer_actions makes for its off direction. Resuming still needs the password.",
+    "If admin_policies.json is damaged, every bot stops, and the owner cannot resume until the file is repaired. This is deliberate (the strict side). The startup line and the docs name it.",
+    "Restoring an older admin_policies.json can pause or resume bots. p4-docs-bots-paused documents this.",
+    "Many round 8e tasks add branches to the same policy_default, is_valid_policy_key and save_policy. Merge with care and keep every existing branch unchanged."
+   ],
+   "owner_hands": "After the owner builds and deploys (nothing here deploys) on the real server: pause; check that the server log shows the switch was saved; restart and check the startup line; resume with the password.",
+   "depends_on": [],
+   "conflicts_with": [
+    "q15b-server-bot-blob-download-setting (same functions: policy_default, is_valid_policy_key, save_policy, and a reader beside admin_peer_actions_granted). Build this task after it.",
+    "q7-guest-images-setting-server, q9-account-names-setting-server, q16-safety-rules-for-admins-setting, q17-report-handling-setting-server, q10b-bot-log-setting-server, q12b-call-helper-setting-server, q40-desk-visibility-setting-server, q47-server-channel-deletion-switch, q2-server-guest-notice-choice (all add keys and branches to the admin.rs policy code; some add readers in state.rs). Build after round 8e's admin.rs setting tasks, or rebase onto them.",
+    "dash-server-rules-route (reads admin_policies.json for its rows). No order needed; p4-dash-bots-paused-row comes after both."
+   ],
+   "question": "seventh reply, P4 (one switch that pauses every bot)",
+   "group": "bots",
+   "blocked_on_owner": false,
+   "source": "wf_4c338c69-2cd/revise:p4-stop-all-bots",
+   "orchestrator_note": "The owner's P4 answer (11 December 2026): \"Yeah I agree we should have a STOP IT ALL button. (albeit a bit nuclear?)\". Taken as recommended until the owner says otherwise: only the owner presses it; it deletes nothing and resuming brings each bot back as it was. One question is with the owner (whether members may still queue Project Assistant requests while bots are paused); until answered they still queue, as today: build no refusal for that. A design for members' own AIs is with the owner and is NOT approved: build nothing from it. If it is approved later, a keeper's own pause stays separate from this switch."
+  },
+  "p4-bot-credential-refused-while-paused": {
+   "id": "p4-bot-credential-refused-while-paused",
+   "title": "While bots are paused, every request that carries a valid bot key gets one 403 saying bots are paused, either by the owner or because the server cannot read its settings; this includes a request signed in before the pause that reaches its write admission after it. Invalid keys still get 'invalid bot token', people are unaffected, and the check never waits on the bot list's lock.",
+   "kind": "refusal",
+   "today": "bot_auth_user (core/crates/wabi-server/src/auth_extractor.rs:274-305) turns a valid 'Bot <key>' into an AuthUser.\n- It refuses only unknown or disabled keys, banned bots and inactive accounts. It does that by returning Ok(None), which becomes 401 'invalid bot token' (:333-338).\n- OptionalAuthUser turns every error into 'not signed in' (:376-381).\n- The Lore extractors fall back to AuthUser::from_request_parts (api/lore_auth.rs:71).\n- admit_current checks a bot again at the write boundary while holding the bot-list read guard (:150-156).\n- A grep for strip_prefix(\"Bot \") finds only :333 and :377.",
+   "change": "1. auth_extractor.rs: add\n   `pub const BOTS_PAUSED_MESSAGE: &str = \"Bots are paused on this server: its owner turned the pause on, or the server cannot read its settings file. Nothing was deleted; this key works again once bots are resumed.\";`\n   and `pub(crate) fn bots_paused_refusal() -> AppError { AppError::Forbidden(BOTS_PAUSED_MESSAGE.into()) }`.\n2. bot_auth_user: after the user-active match and before building the AuthUser, add `if app_state.bots_paused().await { return Err(bots_paused_refusal()); }`. Keep the order: key, then ban, then active account, then pause. An invalid, disabled or banned key then never learns about the pause.\n3. OptionalAuthUser (:376-381): replace `.unwrap_or(None)` with a match:\n   - Ok(user) -> user;\n   - Err(AppError::Forbidden(m)) if m == BOTS_PAUSED_MESSAGE -> return that error's response;\n   - any other Err -> None, as today.\n4. admit_current bot branch (:150-156): after ensure_active_principal, add `if state.bots_paused().await { return Err(bots_paused_refusal()); }`. bots_paused reads only the file, so calling it while the guard is held cannot hang behind a queued rotation.\n5. Doc comment on bot_auth_user: 'The one place a bot key becomes an account. The owner's bots_paused switch is enforced here and again in admit_current. Do not parse \"Bot \" anywhere else.'\n6. Change no other check. People's sign-ins, bans and step-ups stay as they are.",
+   "files": [
+    "core/crates/wabi-server/src/auth_extractor.rs",
+    "core/crates/wabi-server/tests/bots_paused_contract.rs"
+   ],
+   "failing_test": "New file core/crates/wabi-server/tests/bots_paused_contract.rs, using the fixtures from tests/staff_peer_actions_contract.rs.\nSetup: the owner; a member; a Text channel with the member in it; a Planning channel; a bot made with state.bot_registry.create on an account with a non-empty hash, and added to both channels.\n\nTest A, every bot-key route is refused:\n1. While running, the bot gets 200 on GET /messages/{text}.\n2. The owner pauses.\n3. With the bot key, each of these answers 403 with JSON error == wabi_server::auth_extractor::BOTS_PAUSED_MESSAGE:\n   - GET /messages/{text};\n   - POST /bot/send-message (with a valid @-mention trigger written by the member);\n   - POST /projects/{planning}/workers;\n   - GET and HEAD /blobs/{any 64-hex};\n   - the channel's wiki GET.\n   Grep tests/ for each route's path.\n4. 'Bot wbt_' followed by 64 zeros answers 401 'invalid bot token'.\n5. The member's Bearer GET /messages/{text} answers 200.\n\nTest A2, the message is true when the file cannot be read:\nReplace admin_policies.json with a directory. The bot's GET answers 403 with the same message. That message names both causes.\n\nTest B, nothing is deleted and the owner keeps control:\n1. Before pausing, read the bytes of bots.json and of bot_post_policy.json (which may be absent).\n2. While paused, the owner creates a second bot (fresh step-up), rotates the first (step-up) and disables the second. Each answers 200.\n3. The rotated key gets the 403 pause message.\n4. The owner resumes with a fresh step-up.\n5. The rotated key gets 200 on GET /messages/{text}.\n6. GET /bot/channel-access is unchanged, and bot_post_policy.json is unchanged.\n\nTest C, admitted after the pause (a #[tokio::test] in the auth_extractor.rs tests module, which has a state() fixture):\n1. Get auth from bot_auth_user while running.\n2. Write {\"bots_paused\":{\"paused\":true}} to admin_policies.json.\n3. Assert auth.admit_current(&state) is Err(AppError::Forbidden(BOTS_PAUSED_MESSAGE)).\n\nTest D, never waits on the bot-list lock (same module):\n1. Hold admission = auth.admit_current() while running.\n2. Spawn bot_registry.rotate(bot).\n3. Poll until a pinned bot_registry.authenticate(\"wbt_queue_probe\") is pending (the shape of the neighbouring held-guard test).\n4. Within a 2 s tokio timeout, bots_paused() returns false. Write the paused file, and within 2 s it returns true.\n5. Drop admission. The rotation completes.\n\nTest E, one door for bot keys (in bots_paused_contract.rs):\n1. Walk env!(\"CARGO_MANIFEST_DIR\")/src and read each .rs file.\n2. Remove test code: each item that follows a line whose trimmed text is `#[cfg(test)]`, up to the matching closing brace, counting `{` and `}` from the first `{` after it. Known test modules today start at auth_credentials.rs:522 and api/auth.rs:1035; the test must still remove the calls at auth_credentials.rs:834 and :1106 and api/auth.rs:1087.\n3. On what remains, assert that `strip_prefix(\"Bot \")` appears only in src/auth_extractor.rs.\n4. Assert that `bot_registry.authenticate(` appears only in src/auth_extractor.rs, inside fn bot_auth_user.\n\nWhy it fails today: A, A2, B and C get 200 or Ok, because no pause check exists, and BOTS_PAUSED_MESSAGE does not compile. D and E may pass already; they pin the safety and the single door.\nWhat it cannot prove:\n- how each outside bot program reacts to the 403;\n- Test E is a text check, and it is fooled by code that reads the header another way (starts_with, split_once, a byte comparison) or by a #[cfg(test)] trick. Code review must cover those.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "medium",
+   "default_when_unset": "Bots run (see p4-server-bots-paused-switch).",
+   "who_may_change": "Only the owner (through the setting).",
+   "risks": [
+    "Every bot request now reads admin_policies.json from disk once, and twice for writes. Bot traffic is low (the worker polls every 2.5 s, helpers/wabi-project/src/worker.rs:313). A cache would miss a restored file, so none is added.",
+    "A bot program that treats every 403 as 'bad key' will tell its user the wrong thing until it is updated. The Wabi helper is fixed in p4-project-helper-says-bots-paused; programs outside Wabi are not.",
+    "A new route that reads the Authorization header by hand would bypass the pause. Test E catches the plain forms only.",
+    "If the OptionalAuthUser match is written too wide, internal errors could start refusing anonymous callers. Only the exact pause message may refuse."
+   ],
+   "owner_hands": "After the owner deploys, with a real bot program connected (for example the Project helper): pause, and check that the program says bots are paused rather than that the key is bad; resume, and check that it works again without a new key.",
+   "depends_on": [
+    "p4-server-bots-paused-switch"
+   ],
+   "conflicts_with": [
+    "pl-bot-status-read-never-waits-on-registry-lock (edits the auth_extractor.rs tests module and its lock probes). Build this task after it.",
+    "q15b-server-bot-blob-download-setting (its bot check on blob reads runs after OptionalAuthUser). Build this task after it, so Test A pins that the pause refusal comes first on /blobs.",
+    "q14-announcement-chat-check-bot-shortcut (touches the bot send path that calls admit_current, api/bots.rs:626-629). Build after it."
+   ],
+   "question": "seventh reply, P4 (one switch that pauses every bot)",
+   "group": "bots",
+   "blocked_on_owner": false,
+   "source": "wf_4c338c69-2cd/revise:p4-stop-all-bots",
+   "orchestrator_note": "The owner's P4 answer (11 December 2026): \"Yeah I agree we should have a STOP IT ALL button. (albeit a bit nuclear?)\". Taken as recommended until the owner says otherwise: only the owner presses it; it deletes nothing and resuming brings each bot back as it was. One question is with the owner (whether members may still queue Project Assistant requests while bots are paused); until answered they still queue, as today: build no refusal for that. A design for members' own AIs is with the owner and is NOT approved: build nothing from it. If it is approved later, a keeper's own pause stays separate from this switch."
+  },
+  "p4-pause-settles-admitted-bot-work": {
+   "id": "p4-pause-settles-admitted-bot-work",
+   "title": "When the owner pauses bots, the server answers only after any bot write already admitted has finished (or after at most 10 seconds, and then it says so); a paused bot can no longer push bytes into an upload it opened earlier, and a signed Lore download link that a bot made earlier stops working.",
+   "kind": "behaviour",
+   "today": "Three things still get through after the pause:\n- A bot write admitted before the pause holds the bot-list read guard until its durable write ends (auth_extractor.rs:150-156; bot_registry.rs:220-234). After p4-bot-credential-refused-while-paused the pause save answers at once, so a bot write that had already started can still land just after the owner sees 'paused'.\n- Upload chunks are accepted by upload token alone (core/crates/wabi-server/src/api/upload.rs:315-340). The session records uploader_id (upload.rs:56).\n- A signed Lore link that a bot made (api/lore.rs:2552-2580, valid for up to 3600 s) is accepted by download_file with no Authorization header (lore.rs:2612-2663). That path checks the signature, the ban list (:2649-2660), the active account and membership, but not the pause.",
+   "change": "1. core/crates/wabi-server/src/bot_registry.rs: add `pub async fn wait_for_admitted_bot_work(&self, limit: std::time::Duration) -> bool`.\n   - It returns `tokio::time::timeout(limit, self.inner.write()).await.is_ok()` and drops the write guard at once, changing nothing.\n   - Doc comment: 'Waits until no admitted bot write still holds its credential guard. Changes nothing. Bounded so that a stuck holder cannot freeze the caller.'\n2. api/admin.rs bots_paused branch: only when requested == true, after the save succeeds and after `drop(guard)` (never while holding the PolicyStore lock), call `let settled = state.bot_registry.wait_for_admitted_bot_work(Duration::from_secs(10)).await;`.\n   - Add \"inFlightSettled\": settled to the JSON answer only. It is not stored.\n   - Resume does not wait.\n3. api/upload.rs upload_chunk: after the token comparison and before taking write_gate, add a check. If session.uploader_id is Some(id), state.bot_registry.is_bot(id as u64) is true, and state.bots_paused() is true, return bots_paused_refusal(). Leave the human uploader path unchanged.\n4. api/lore.rs download_file: in the signed-link branch, right after the ban check and before `uid` is returned (so before lore_service() is reached), add the same check for uid. If state.bot_registry.is_bot(uid as u64) is true and state.bots_paused() is true, return bots_paused_refusal().\n   - Both is_bot calls rely on pl-bot-status-read-never-waits-on-registry-lock, so they never wait on the bot-list lock.",
+   "files": [
+    "core/crates/wabi-server/src/bot_registry.rs",
+    "core/crates/wabi-server/src/api/admin.rs",
+    "core/crates/wabi-server/src/api/upload.rs",
+    "core/crates/wabi-server/src/api/lore.rs",
+    "core/crates/wabi-server/tests/bots_paused_contract.rs"
+   ],
+   "failing_test": "Add to core/crates/wabi-server/tests/bots_paused_contract.rs, unless a step says otherwise.\n\nTest F, the pause waits for an admitted write:\n1. Hold a bot admission guard. If no public probe exists, put this test in the auth_extractor.rs tests module and call the router through create_api_router.\n2. Spawn the owner's POST {paused:true}.\n3. Assert it has not answered after 300 ms.\n4. Drop the guard.\n5. Assert it answers 200 within 5 s with inFlightSettled == true, and bots_paused() is true.\n\nTest G, the bound (a unit test in bot_registry.rs):\n1. Hold admit_fingerprint.\n2. Assert wait_for_admitted_bot_work(Duration::from_millis(50)) returns false.\n3. Drop the guard and assert a later create() still succeeds.\n\nTest H, upload chunks:\n1. While running, the bot POSTs /upload/init on its granted Text channel and gets an id and a token.\n2. The owner pauses.\n3. A chunk with the right token answers 403 BOTS_PAUSED_MESSAGE.\n4. The member's own upload chunk still answers 200.\n5. After resume, the bot's chunk answers 200.\n\nTest I, signed Lore links:\n1. Copy the Lore-enabled fixture from tests/lore_credential_contract.rs. Add the bot to a channel that has Lore.\n2. While running, the bot GETs /api/addons/lore/repos/{id}/signed-url?path=docs/a.txt and gets a url.\n3. The owner pauses.\n4. A GET of that url with no Authorization header answers 403 BOTS_PAUSED_MESSAGE. The check runs before lore_service(), so no Lore file is needed.\n5. A signed link minted by the member, fetched the same way, does not answer with the pause message (it may answer 404 or 200 depending on the fixture).\n\nWhy it fails today: F answers at once with no inFlightSettled field. G does not compile. H's bot chunk answers 200. I's link passes the pause and reaches the Lore service.\nWhat it cannot prove: timing on a real, loaded server. It also does not prove that no other sign-in-free link exists; I found only the Lore one by grep (lore.rs:55, :2552).",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "medium",
+   "risks": [
+    "While the pause waits, its queued write lock makes new bot-list readers wait for up to 10 s. Bot readers are refused anyway. Before pl-bot-status-read-never-waits-on-registry-lock is built, people's requests also read that lock through is_bot (bot_registry.rs:200-202) and could wait. That is why this task depends on it.",
+    "A bot write that runs longer than 10 s still finishes after the answer. The answer says so (inFlightSettled false).",
+    "A link a bot made before the pause works again after resume until it expires (at most one hour). That is the same as today without a pause.",
+    "Every upload chunk and every signed Lore download gains one bot check and one file read for bot signers only."
+   ],
+   "owner_hands": "None beyond p4-bot-credential-refused-while-paused.",
+   "depends_on": [
+    "p4-bot-credential-refused-while-paused",
+    "pl-bot-status-read-never-waits-on-registry-lock"
+   ],
+   "conflicts_with": [
+    "pl-bot-status-read-never-waits-on-registry-lock (edits the bot_registry.rs struct and is_bot). Build this task after it.",
+    "q46-require-uploader-account (held; it would edit upload_chunk). If it is released, rebase it onto this task.",
+    "Any planned task that edits download_file in api/lore.rs. Not checked one by one; rebase on conflict."
+   ],
+   "question": "seventh reply, P4 (one switch that pauses every bot)",
+   "group": "bots",
+   "blocked_on_owner": false,
+   "source": "wf_4c338c69-2cd/revise:p4-stop-all-bots",
+   "orchestrator_note": "The owner's P4 answer (11 December 2026): \"Yeah I agree we should have a STOP IT ALL button. (albeit a bit nuclear?)\". Taken as recommended until the owner says otherwise: only the owner presses it; it deletes nothing and resuming brings each bot back as it was. One question is with the owner (whether members may still queue Project Assistant requests while bots are paused); until answered they still queue, as today: build no refusal for that. A design for members' own AIs is with the owner and is NOT approved: build nothing from it. If it is approved later, a keeper's own pause stays separate from this switch."
+  },
+  "p4-project-helper-says-bots-paused": {
+   "id": "p4-project-helper-says-bots-paused",
+   "title": "The Wabi Project helper (MCP connector and worker) tells its user that bots on the server are paused, by the owner or because the server cannot read its settings, instead of 'check this bot's token', and the worker slows its polling while bots are paused.",
+   "kind": "behaviour",
+   "today": "helpers/wabi-project/src/connector.rs:316-326 returns before reading the body on any error.\n- For connector calls it maps 401 and 403 to 'Access refused. Check this bot’s token and Project grant.'.\n- Worker calls get 'Request failed (403)'.\n- The worker retries every 2.5 s (worker.rs:312-314).\n- connector.rs has no tests module (per the first plan; not re-checked).",
+   "change": "1. connector.rs: add `pub(crate) const BOTS_PAUSED_MESSAGE: &str` with exactly the server's text from p4-bot-credential-refused-while-paused.\n2. connector.rs: add `pub(crate) fn refusal_text(status: u16, body: &[u8], connector: bool) -> String`.\n   - When status is 403 and the body parses as JSON whose \"error\" equals BOTS_PAUSED_MESSAGE, it returns 'Bots are paused on this Wabi server: its owner turned the pause on, or the server cannot read its settings. Nothing was deleted; this connection works again once bots are resumed.'\n   - Otherwise it returns exactly today's texts.\n3. http_json: on a status that is not a success, read at most 4 KiB of the body, then return refusal_text(status, &bytes, connector).\n4. worker.rs: add a pure `fn poll_delay(error: &str) -> Duration`. It returns 30 s for the paused text and today's delay otherwise. Do not try to mark the run failed while paused. Keep the cancel select.\n5. helpers/wabi-project/README.md: add a short paragraph on what the helper shows while bots are paused. Say that a run in progress needs a member to press resume afterwards.",
+   "files": [
+    "helpers/wabi-project/src/connector.rs",
+    "helpers/wabi-project/src/worker.rs",
+    "helpers/wabi-project/README.md"
+   ],
+   "failing_test": "In connector.rs, add #[cfg(test)] mod tests:\n- refusal_text(403, a body with \"error\" set to BOTS_PAUSED_MESSAGE, true) and the same with false both return the paused sentence;\n- refusal_text(403, b\"{}\", true) returns today's 'Access refused…';\n- refusal_text(401, the paused body, true) returns 'Access refused…' (only 403 counts);\n- refusal_text(500, b\"\", false) returns 'Request failed (500)'.\nIn worker.rs tests: poll_delay(paused sentence) == 30 s, and poll_delay(\"Request failed (500)\") == today's delay.\nRun `cargo test` inside helpers/wabi-project. It is its own crate and is not in the root workspace (per the first plan: Cargo.toml:2-15).\nWhy it fails today: refusal_text and poll_delay do not exist.\nWhat it cannot prove: how chat apps or coding agents show the text to a person. Not checked: whether the crate's dependencies are cached in the sandbox.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "If the server text and the helper constant drift apart, the helper falls back to today's misleading text. Both tests pin the exact string; a reviewer should compare the two.",
+    "Reading a capped error body adds at most 4 KiB per failed call."
+   ],
+   "owner_hands": "With the owner's own coding agent or chat app connected through the helper to the real server: pause, ask it to read a card, and check the message; resume and check that it works.",
+   "depends_on": [
+    "p4-bot-credential-refused-while-paused"
+   ],
+   "conflicts_with": [],
+   "question": "seventh reply, P4 (one switch that pauses every bot)",
+   "group": "bots",
+   "blocked_on_owner": false,
+   "source": "wf_4c338c69-2cd/revise:p4-stop-all-bots",
+   "orchestrator_note": "The owner's P4 answer (11 December 2026): \"Yeah I agree we should have a STOP IT ALL button. (albeit a bit nuclear?)\". Taken as recommended until the owner says otherwise: only the owner presses it; it deletes nothing and resuming brings each bot back as it was. One question is with the owner (whether members may still queue Project Assistant requests while bots are paused); until answered they still queue, as today: build no refusal for that. A design for members' own AIs is with the owner and is NOT approved: build nothing from it. If it is approved later, a keeper's own pause stays separate from this switch."
+  },
+  "p4-ui-pause-all-bots-switch": {
+   "id": "p4-ui-pause-all-bots-switch",
+   "title": "Admin › Users shows one 'Pause all bots' switch: the owner can pause with one confirm and resume with their password, admins see its state read-only, and its text says truthfully what it does and does not stop.",
+   "kind": "setting-ui",
+   "today": "No screen pauses bots.\n- The only bot screen is the per-Project 'Connect an AI' form (frontend/src/lib/components/ProjectAIConnection.svelte).\n- The owner-only switch pattern to copy is frontend/src/lib/components/admin/StaffPeerActionsRow.svelte, with its store frontend/src/lib/staffPeerActions.ts and its test staffPeerActions.test.ts.\n- Admin › Users is a branch of frontend/src/lib/components/AdminWorkspace.svelte (about :860-903 per the first plan; find it by `section === 'users'`).",
+   "change": "1. New frontend/src/lib/botsPaused.ts, modelled on staffPeerActions.ts:\n   - readBotsPaused(config): paused is true unless config.paused === false exactly;\n   - needsPassword(currentlyPaused, wantPaused): true only for paused -> running;\n   - botsPausedStatusKey: returns 'running' | 'paused' | 'unreadable', and a 503 load error is 'unreadable';\n   - a store that loads GET /api/admin/policies/bots_paused for the owner and admins and refreshes on 'bots-paused-updated'.\n2. New frontend/src/lib/components/admin/BotsPausedRow.svelte:\n   - The owner gets a Switch. Turning it on opens an inline confirm, 'Pause every bot now?', with Pause and Cancel buttons and no password.\n   - Turning it off asks for the password through requestStepupToken, then calls saveAdminPolicy(bearer, 'bots_paused', {paused:false}, stepup).\n   - Admins see the state read-only.\n   - It shows changedBy and changedAt.\n   - When the answer has inFlightSettled false, it shows 'Paused. A bot change that started just before may still be finishing.'\n   - It never shows the server's raw error text.\n3. Mount it once, at the top of the Users branch, for the owner and admins only.\n4. i18n keys in en.json, es.json and th.json. English:\n   - label 'Pause all bots';\n   - hint 'Every bot on this server is refused until you resume. Nothing is deleted: bot accounts, keys, channel and Project access, queued Project requests and messages bots already posted all stay. A Project run that was in progress when you paused stays shown as running; afterwards a project member has to press resume on it. This does not stop a bot's own program from running, or from spending its own AI allowance, outside this server.';\n   - resume note 'Resuming needs your password.';\n   - unreadable state 'Bots are paused because the server's settings file cannot be read.'\nUse semantic theme tokens only, and only one control.",
+   "files": [
+    "frontend/src/lib/botsPaused.ts",
+    "frontend/src/lib/botsPaused.test.ts",
+    "frontend/src/lib/components/admin/BotsPausedRow.svelte",
+    "frontend/src/lib/components/AdminWorkspace.svelte",
+    "frontend/src/lib/i18n/locales/en.json",
+    "frontend/src/lib/i18n/locales/es.json",
+    "frontend/src/lib/i18n/locales/th.json"
+   ],
+   "failing_test": "New frontend/src/lib/botsPaused.test.ts (bun test).\n- readBotsPaused({paused:false}).paused is false. For ({paused:true}), ({}), ({paused:'no'}) and (null), paused is true.\n- needsPassword(true,false) is true. The other three combinations are false.\n- botsPausedStatusKey maps a 503 load error to 'unreadable'.\n- Source-text checks:\n  - AdminWorkspace.svelte contains `<BotsPausedRow` exactly once, inside the `section === 'users'` branch;\n  - BotsPausedRow.svelte calls saveAdminPolicy with 'bots_paused', and calls requestStepupToken only on the resume path;\n  - the en hint contains 'Nothing is deleted', 'press resume' and 'does not stop';\n  - es.json and th.json have every new key.\nWhy it fails today: the files do not exist.\nWhat it cannot prove: how the switch looks and feels in a real browser and on a narrow phone layout (AGENTS.md rule 7).",
+   "stored_data_change": false,
+   "needs_ui": true,
+   "sandbox_provable": false,
+   "size": "medium",
+   "default_when_unset": "Shown as running, the server default.",
+   "who_may_change": "Only the owner. Admins see it read-only.",
+   "risks": [
+    "The wording must stay truthful (AGENTS.md rule 13). It must not say bots are 'off everywhere' or 'stopped': their programs keep running elsewhere.",
+    "A one-click pause could be pressed by mistake. The inline confirm guards against that, and resuming restores everything except an in-progress run, which needs a member's resume.",
+    "Admin › Users is already busy. It may need a design pass on narrow layouts."
+   ],
+   "owner_hands": "In a real browser and on a phone: find the switch, pause, check that the text is understandable, then resume with the password.",
+   "depends_on": [
+    "p4-server-bots-paused-switch",
+    "p4-pause-settles-admitted-bot-work"
+   ],
+   "conflicts_with": [
+    "dash-one-control-per-rule (edits AdminWorkspace.svelte). Build this task first, then let that task's table include bots_paused.",
+    "Any planned task that edits the Users branch of AdminWorkspace.svelte or the shared locale files. Not checked one by one; rebase on conflict."
+   ],
+   "question": "seventh reply, P4 (one switch that pauses every bot)",
+   "group": "bots",
+   "blocked_on_owner": false,
+   "source": "wf_4c338c69-2cd/revise:p4-stop-all-bots",
+   "orchestrator_note": "The owner's P4 answer (11 December 2026): \"Yeah I agree we should have a STOP IT ALL button. (albeit a bit nuclear?)\". Taken as recommended until the owner says otherwise: only the owner presses it; it deletes nothing and resuming brings each bot back as it was. One question is with the owner (whether members may still queue Project Assistant requests while bots are paused); until answered they still queue, as today: build no refusal for that. A design for members' own AIs is with the owner and is NOT approved: build nothing from it. If it is approved later, a keeper's own pause stays separate from this switch."
+  },
+  "p4-dash-bots-paused-row": {
+   "id": "p4-dash-bots-paused-row",
+   "title": "The planned server rules list shows whether bots are paused, with its default, its strict side, and that only the owner changes it in Admin › Users.",
+   "kind": "setting-server",
+   "today": "The rules list route (GET /api/admin/server-rules, core/crates/wabi-server/src/api/server_rules.rs) is planned in dash-server-rules-route and is not built. Not checked: its exact row shape.",
+   "change": "1. server_rules.rs: add a row with id 'bots_paused'.\n   - Its group matches the other bot rows.\n   - Its value comes from state.bots_paused(), shown as 'running' or 'paused'.\n   - Values ['running','paused']. Default 'running'. Strict 'paused'. whoMayChange 'owner'. home 'admin:users'.\n   - A file that cannot be read sets the row state 'unreadable' and shows 'paused', following that task's rules.\n2. Add the name to the list of names that have a row, and to core/crates/wabi-server/tests/fixtures/server_rules_fresh.json.\n3. Add the row's label and hint to en, es and th, reusing the switch's hint.\n4. frontend/src/lib/serverRulesControls.ts: map bots_paused to BotsPausedRow.svelte.",
+   "files": [
+    "core/crates/wabi-server/src/api/server_rules.rs",
+    "core/crates/wabi-server/tests/server_rules_contract.rs",
+    "core/crates/wabi-server/tests/fixtures/server_rules_fresh.json",
+    "frontend/src/lib/serverRulesControls.ts",
+    "frontend/src/lib/i18n/locales/en.json",
+    "frontend/src/lib/i18n/locales/es.json",
+    "frontend/src/lib/i18n/locales/th.json"
+   ],
+   "failing_test": "In core/crates/wabi-server/tests/server_rules_contract.rs, add a test.\n- On a fresh server, the bots_paused row is {value:'running', default:'running', whoMayChange:'owner', home:'admin:users'}.\n- After the owner pauses through the real POST, it reads 'paused'.\n- With admin_policies.json replaced by a directory, the row state is 'unreadable'.\nWhy it fails today: there is no such row, and the route does not exist until dash-server-rules-route is built.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "default_when_unset": "running",
+   "who_may_change": "owner",
+   "risks": [
+    "The row must call the same reader that enforces the pause (state.bots_paused), never a second parser."
+   ],
+   "owner_hands": "None.",
+   "depends_on": [
+    "dash-server-rules-route",
+    "p4-server-bots-paused-switch",
+    "p4-ui-pause-all-bots-switch",
+    "dash-one-control-per-rule"
+   ],
+   "conflicts_with": [
+    "dash-server-rules-fourth-reply-rows and the other dash-*-rows tasks (same file, same row list). Build after them; among the row tasks, any order."
+   ],
+   "question": "seventh reply, P4 (one switch that pauses every bot)",
+   "group": "bots",
+   "blocked_on_owner": false,
+   "source": "wf_4c338c69-2cd/revise:p4-stop-all-bots",
+   "orchestrator_note": "The owner's P4 answer (11 December 2026): \"Yeah I agree we should have a STOP IT ALL button. (albeit a bit nuclear?)\". Taken as recommended until the owner says otherwise: only the owner presses it; it deletes nothing and resuming brings each bot back as it was. One question is with the owner (whether members may still queue Project Assistant requests while bots are paused); until answered they still queue, as today: build no refusal for that. A design for members' own AIs is with the owner and is NOT approved: build nothing from it. If it is approved later, a keeper's own pause stays separate from this switch."
+  },
+  "p4-docs-bots-paused": {
+   "id": "p4-docs-bots-paused",
+   "title": "The security, backup and Project assistant docs say exactly what pausing all bots does, what it does not stop, what happens to a run that was in progress, and how a restored or damaged settings file affects it.",
+   "kind": "docs",
+   "today": "docs/SECURITY-MODEL.md covers bots under '## 3. Authorization model' (the paragraph that starts 'Bot tokens (`Authorization: Bot …`)', about :190 at HEAD 3c178cf) and has a routes table under '## 10. Endpoint reference'. Neither mentions a pause.\ndocs/deployment/BACKUP_AND_RECOVERY.md documents only the admins-on-admins switch in admin_policies.json (per the first plan).\ndocs/features/PROJECT_ASSISTANT.md does not say what happens to a run when its bot cannot reach the server (per the first plan; not re-checked).\nThe P4 row is in docs/plans/2026-12-08-authorization-adjudication.md (:414 at HEAD).\nFind every place by its heading or table row, not by line number.",
+   "change": "1. docs/SECURITY-MODEL.md, in the bot paragraphs: add 'Pausing all bots'. It must say:\n   - only the owner can pause (no password) or resume (password within two minutes);\n   - every valid bot key gets 403 with the paused message, and so do upload chunks for an upload a bot opened and signed Lore download links a bot made;\n   - a write already admitted finishes first, and the owner's answer waits up to 10 s;\n   - invalid keys still get 'invalid bot token';\n   - nothing is deleted;\n   - it does not stop a bot's program from running or spending its own AI allowance elsewhere;\n   - it does not remove messages already posted;\n   - it does not close /uploads links or anything else that is open without sign-in;\n   - it does not stop outbound webhooks, and no production route creates one today;\n   - it does not change private-connection (Tailcat) device keys: bots are kept off that listener by its own rule (task q13b), not by the pause;\n   - a missing setting means running, and an unreadable admin_policies.json means paused, with a message that names both causes.\n   Add a row to the routes table: '/api/admin/policies/bots_paused | admin read; owner write; step-up only to resume'.\n2. docs/deployment/BACKUP_AND_RECOVERY.md, next to the admins-on-admins switch paragraph:\n   - restoring an older admin_policies.json, or promoting an experimental standby, can pause or resume bots;\n   - a damaged file pauses every bot until it is repaired;\n   - name the startup log line.\n3. docs/features/PROJECT_ASSISTANT.md, what happens to Assistant runs while bots are paused:\n   - a running run is not marked failed and stays shown as running;\n   - its lease runs out after about two minutes;\n   - after the resume, the same worker cannot pick it up by itself (api/project_runs.rs:525-530);\n   - a member must press resume (allowed for a running run whose lease has run out, with no uncertain pending edit and fewer than 12 steps, project_runs.rs:658), or a backup worker under an automatic recovery policy may take it;\n   - a run with an uncertain pending edit needs takeover or cancel and review;\n   - an AI call that was in progress when the pause began may already have been paid for, and its result may be thrown away;\n   - new requests from members still queue and run after resume. If the owner picks choice 1 (a), update this sentence.\n4. docs/PROJECT_STATUS.md: one line saying the pause switch is built on this branch only and has not shipped.\n5. docs/plans/2026-12-08-authorization-adjudication.md: mark the P4 row as built on this branch only, with the commit ids.",
+   "files": [
+    "docs/SECURITY-MODEL.md",
+    "docs/deployment/BACKUP_AND_RECOVERY.md",
+    "docs/features/PROJECT_ASSISTANT.md",
+    "docs/PROJECT_STATUS.md",
+    "docs/plans/2026-12-08-authorization-adjudication.md",
+    "scripts/tests/test_bots_paused_docs.py"
+   ],
+   "failing_test": "New scripts/tests/test_bots_paused_docs.py (unittest; it reads file text the way scripts/tests/test_runtime_files.py does).\n- SECURITY-MODEL.md contains 'bots_paused', 'nothing is deleted' (ignoring case), 'own AI allowance', 'unreadable', 'signed Lore' and 'Tailcat'. Its routes table names /api/admin/policies/bots_paused.\n- BACKUP_AND_RECOVERY.md mentions bots_paused together with admin_policies.json, and says that an unreadable file pauses bots.\n- PROJECT_ASSISTANT.md mentions paused bots, 'not marked failed' and 'press resume'. It does not claim the same worker picks the run back up.\n- None of these files says the pause hides anything from the server, calls it permanent, or says every door is shut.\nWhy it fails today: none of this text exists.\nWhat it cannot prove: that the docs match the built behaviour. The Rust contract tests prove that.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "The docs must not claim the pause has shipped (AGENTS.md rule 14).",
+    "The Tailcat sentence is true only once q13b is built; hence the dependency."
+   ],
+   "owner_hands": "Read the paragraph and say whether it matches what you meant by 'STOP IT ALL'.",
+   "depends_on": [
+    "p4-bot-credential-refused-while-paused",
+    "p4-pause-settles-admitted-bot-work",
+    "q13b-pipe-stops-accepting-guest-and-bot-keys"
+   ],
+   "conflicts_with": [
+    "q15b-server-bot-blob-download-setting (edits the same bot paragraphs of SECURITY-MODEL.md and adds a paragraph to BACKUP_AND_RECOVERY.md next to the same switch). Build after it."
+   ],
+   "question": "seventh reply, P4 (one switch that pauses every bot)",
+   "group": "bots",
+   "blocked_on_owner": false,
+   "source": "wf_4c338c69-2cd/revise:p4-stop-all-bots",
+   "orchestrator_note": "The owner's P4 answer (11 December 2026): \"Yeah I agree we should have a STOP IT ALL button. (albeit a bit nuclear?)\". Taken as recommended until the owner says otherwise: only the owner presses it; it deletes nothing and resuming brings each bot back as it was. One question is with the owner (whether members may still queue Project Assistant requests while bots are paused); until answered they still queue, as today: build no refusal for that. A design for members' own AIs is with the owner and is NOT approved: build nothing from it. If it is approved later, a keeper's own pause stays separate from this switch."
+  },
+  "cf-proxy-compose-caddy": {
+   "id": "cf-proxy-compose-caddy",
+   "title": "An operator can put Wabi behind their own Caddy with one documented compose command; in that set-up the server's port is published only on 127.0.0.1, and the server reads a forwarded visitor address only from that one Caddy container's address.",
+   "kind": "config",
+   "today": "1. No reverse-proxy file matches today's layout. Caddyfile.example sends traffic to localhost:8080 and localhost:3000 (Caddyfile.example:87-104). The server is now one container on port 3000, published as host port 3001 (docker-compose.yml:64-65).\n2. wabi-server publishes 3001 on every network interface (docker-compose.yml:64-65).\n3. WABI_TRUSTED_PROXIES is missing from .env.example and docker-compose.yml. It reaches the server only through env_file .env (docker-compose.yml:66-68). When it is unset, the server ignores forwarding headers and uses the connecting address (core/crates/wabi-server/src/rate_limit.rs:69-74). When it is set and the peer is trusted, the server takes the rightmost untrusted X-Forwarded-For entry (:76-101).\n4. An IP ban applies to whatever address the server resolves (docs/deployment/MODERATION_POLICY_RECOVERY.md:20).\n5. docker-compose.office.yml:1-3 already shows the pattern for an opt-in extra compose file.\n6. Running plain `docker compose up -d` starts wabi-storage-init and wabi-server, with 3001 open on all interfaces. This task does not edit docker-compose.yml, so that stays exactly as it is.",
+   "change": "1. New file Caddyfile.proxy:\n- The site address is `{$WABI_PROXY_DOMAIN}`.\n- The header block is copied from Caddyfile.tunnel:10-27, with two differences: no https://static.cloudflareinsights.com, and HSTS `max-age=31536000` with no includeSubDomains and no preload.\n- `request_body /api/upload*` with max_size 53687091200, as in Caddyfile.tunnel:32-34.\n- One `reverse_proxy {$WABI_UPSTREAM:wabi-server:3000}`, with no `header_up X-Forwarded-For`, no `trusted_proxies` and no `rate_limit`.\n- A comment saying the same file serves the rented-relay guide (set WABI_UPSTREAM to the home server's WireGuard address).\n2. New file docker-compose.proxy.yml. Its header names the one command: `docker compose -f docker-compose.yml -f docker-compose.proxy.yml --profile proxy up -d`. It defines:\n(a) a network wabi-edge with subnet `${WABI_EDGE_SUBNET:-172.30.81.0/29}`;\n(b) a service caddy-proxy:\n- image docker.io/library/caddy:2, profiles [proxy], user \"1000:1000\";\n- sysctls net.ipv4.ip_unprivileged_port_start: 0, with no cap_add and no privileged mode;\n- ports 80:80, 443:443 and 443:443/udp;\n- volumes ./Caddyfile.proxy:/etc/caddy/Caddyfile:ro,z, ./data/caddy:/data:Z and ./data/caddy-config:/config:Z;\n- environment WABI_PROXY_DOMAIN=${WABI_PROXY_DOMAIN:?Set WABI_PROXY_DOMAIN in .env to your domain};\n- networks: only wabi-edge, with ipv4_address ${WABI_EDGE_PROXY_IP:-172.30.81.2}; it shares no other network with wabi-server, so its source address is that one address;\n- depends_on wabi-server service_healthy; restart unless-stopped;\n(c) a wabi-server override:\n- `ports: !override [\"127.0.0.1:${WABI_PROXY_LOCAL_PORT:-3001}:3000\"]`;\n- networks default and wabi-edge;\n- environment WABI_TRUSTED_PROXIES=${WABI_TRUSTED_PROXIES:-${WABI_EDGE_PROXY_IP:-172.30.81.2}/32}, so the trust value follows Caddy's address unless the operator sets their own;\n(d) a wabi-storage-init override that also mounts ./data/caddy and ./data/caddy-config and adds them to its chown command (docker-compose.yml:45-49).\n3. .env.example gets a new \"Front door\" section:\n- what WABI_TRUSTED_PROXIES does, and that empty means forwarded addresses are ignored;\n- that it must name one proxy's /32 address, never a whole network;\n- that a value already in .env overrides the proxy file's default, so remove any old value when switching set-ups;\n- that if the trust value does not match the proxy's real address, every visitor appears as one address, and an IP ban on it would lock everyone out, the owner included;\n- WABI_PROXY_DOMAIN, WABI_EDGE_SUBNET and WABI_EDGE_PROXY_IP;\n- that WABI_PORT_OUT also accepts an address (127.0.0.1:3001) on compose versions that reject `!override`.\nIt gives no advice to trust a compose subnet.\n4. .gitignore gets data/caddy/ and data/caddy-config/, which hold the certificate account's private key.",
+   "files": [
+    "Caddyfile.proxy",
+    "docker-compose.proxy.yml",
+    ".env.example",
+    ".gitignore",
+    "scripts/tests/test_front_door_proxy.py"
+   ],
+   "failing_test": "New file scripts/tests/test_front_door_proxy.py (stdlib unittest, text only; CI runs scripts/tests/test_*.py). It asserts:\n(a) Caddyfile.proxy exists and contains `{$WABI_PROXY_DOMAIN}`, `reverse_proxy {$WABI_UPSTREAM:wabi-server:3000}` and `request_body /api/upload*`. It contains no 'cloudflare' (any case), no `header_up X-Forwarded-For`, no `trusted_proxies`, no `rate_limit`, no 'includeSubDomains' and no 'preload'.\n(b) In docker-compose.proxy.yml:\n- the caddy-proxy block lists profile proxy and user \"1000:1000\", has no privileged or cap_add, and names only the wabi-edge network;\n- the wabi-server block uses `!override`, and every published port starts with 127.0.0.1;\n- the WABI_TRUSTED_PROXIES default is built from `WABI_EDGE_PROXY_IP` with the same fallback address as caddy-proxy's ipv4_address, plus /32;\n- WABI_PROXY_DOMAIN uses `:?`.\n(c) docker-compose.yml still publishes `\"${WABI_PORT_OUT:-3001}:3000\"`, so existing operators are unchanged.\n(d) .env.example mentions WABI_TRUSTED_PROXIES and '/32'. No line in it suggests trusting a subnet: no WABI_TRUSTED_PROXIES example ending in a prefix shorter than /32, and no 'docker network inspect'.\nIt fails today because neither new file exists and .env.example lacks the key.\nWhat it cannot prove: that Caddy accepts the file, gets a certificate and passes WebSockets; that compose accepts `!override` and the nested default; that a real visitor's address reaches the rate limiter; that calls work through it.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": false,
+   "size": "medium",
+   "default_when_unset": "Nothing changes unless the operator adds -f docker-compose.proxy.yml. In that set-up, an unset WABI_TRUSTED_PROXIES means Caddy's own /32. An unset WABI_PROXY_DOMAIN makes compose refuse to start and say why.",
+   "who_may_change": "Whoever runs the machine, by choosing the compose file and editing .env.",
+   "risks": [
+    "A subnet clash with an existing network makes compose refuse to create the network, with a clear error. WABI_EDGE_SUBNET changes the subnet.",
+    "Compose before about 2.24.4 may reject `!override` (general knowledge, not checked). The docs give the WABI_PORT_OUT=127.0.0.1:3001 fallback.",
+    "Running plain `docker compose up -d` without the override recreates wabi-server with 3001 open on every interface and off wabi-edge. cf-launch-proxy-switch covers launch.sh, and the guides warn about it.",
+    "A WABI_TRUSTED_PROXIES value left in .env from another set-up overrides the default. The server then sees every visitor as Caddy's address, and an IP ban on that address locks everyone out. .env.example and owner_hands step 5 say so.",
+    "A rootless Docker or Podman port forwarder may hide the visitor's address before Caddy sees it (not checked).",
+    "'unsafe-eval' in script-src is copied from Caddyfile.tunnel:24, because the deploy note says the app needs it.",
+    "Caddy's peer address is not loopback, so /api/operator stays refused through this proxy (core/crates/wabi-server/src/api/operator.rs:47-49).",
+    "A home server using this set-up has its home address in public DNS. The docs say so."
+   ],
+   "owner_hands": "On a test machine with a domain, not the live server:\n1. Run the command.\n2. Open https://domain, sign in, send a message and make a call.\n3. Check that `docker compose ps` shows 127.0.0.1:3001.\n4. From another network, check that port 3001 refuses connections.\n5. Before using any IP ban: trigger a rate limit from one device and check that a second device is not limited. This shows real visitor addresses are used.\n6. Restart and check that the certificate is reused from ./data/caddy.",
+   "depends_on": [],
+   "conflicts_with": [
+    "cf-tunnel-quick-needs-its-own-profile (.env.example, a different section; build this task first)",
+    "cf-google-stun-off-by-default (.env.example, a different section; build this task first)",
+    "cf-tunnel-trusted-address (.env.example front-door section; build this task first)"
+   ],
+   "group": "front-door",
+   "question": "seventh reply, C1 to C4 (running Wabi without Cloudflare)",
+   "blocked_on_owner": false,
+   "source": "wf_4c338c69-2cd/revise:cf-without-cloudflare",
+   "orchestrator_note": "The owner's answers (11 December 2026): \"C1a c2a c3b c4b\". C4 (b): nothing here deploys, restarts or reconfigures the owner's live server, and Caddyfile.tunnel is never edited. cf-tunnel-trusted-address is HELD for the owner: do not create or mention docker-compose.tunnel-edge.yml or Caddyfile.tunnel-edge anywhere, and where this task's text names that task, skip that part. Where a guide speaks about the tunnel, say plainly that behind it the server sees every visitor as one address, so rate limits and IP bans cannot tell visitors apart. Choices taken as recommended until the owner corrects them: Caddyfile.example keeps its security line and gets a warning comment (no 'unsafe-eval' added); installs that already have Google STUN on keep it and are told; no in-app note about a missing relay; the Cloudflare helper folders for coding agents stay. The 'P3 follow-up' some tasks could not name is p3-launch-sh-app-env-without-relay-address and p3-windows-setup-app-env-without-relay-address, built after cf-google-stun-off-by-default in this round."
+  },
+  "cf-launch-proxy-switch": {
+   "id": "cf-launch-proxy-switch",
+   "title": "launch.sh brings up the reverse-proxy set-up when WABI_FRONT_DOOR=proxy, keeps that choice across --reconfigure, refuses to start it without a domain, and with nothing set behaves exactly as today.",
+   "kind": "config",
+   "today": "1. launch.sh uses only docker-compose.yml (scripts/launch.sh:1017-1025) and runs `up -d --build wabi-server` (:1040). The coturn step then runs with --remove-orphans (:1042-1045). USE_TURN_PROFILE defaults to true (:14).\n2. On first run or --reconfigure, configure_defaults runs (:826-829) before .env is sourced (:835-840). It rewrites .env from scratch with `cat >` (:643-660), seeing only the shell, wabi.config and flags. For example, it reads `${USE_TUNNEL_PROFILE:-auto}` at :590.\n3. load_wabi_config maps wabi.config keys, for example DOMAIN to WABI_DOMAIN (:321-322). configure_defaults normalises the domain with a default of localhost (:552).\n4. An operator who switched to docker-compose.proxy.yml by hand and then runs launch.sh gets wabi-server recreated from the base file, with 3001 open on every interface and off wabi-edge.",
+   "change": "1. load_wabi_config: add a FRONT_DOOR case that sets WABI_FRONT_DOOR, and a PROXY_DOMAIN case that sets WABI_PROXY_DOMAIN, next to DOMAIN (:321-322).\n2. configure_defaults: before the `cat >` (:643), read any WABI_FRONT_DOOR and WABI_PROXY_DOMAIN lines from the existing .env. If found, or set in the shell or wabi.config, write them back into the new .env. Never write a literal `WABI_FRONT_DOOR=direct`; unset means direct.\n3. After .env is sourced, normalise WABI_FRONT_DOOR to direct or proxy, with default direct. Any other value exits 1 with a message, like the TUNNEL_CONNECTOR check at :1084-1087.\n4. When the value is proxy:\n- if WABI_PROXY_DOMAIN is empty and WABI_DOMAIN is a real domain (not localhost or no), use WABI_DOMAIN;\n- if both are set and differ, exit 1 with \"WABI_PROXY_DOMAIN and WABI_DOMAIN disagree\";\n- if no domain is found, exit 1 with \"Set WABI_PROXY_DOMAIN in .env\";\n- add docker-compose.proxy.yml to compose_files before the `config` validation (:1036-1037), so the coturn step's --remove-orphans keeps caddy-proxy;\n- after the wabi-server step, run `--profile proxy up -d --build caddy-proxy`;\n- print that port 3001 is published on 127.0.0.1 only.\n5. Always print which front door was used.\n6. Add WABI_FRONT_DOOR to the usage text (:79-133), and a commented FRONT_DOOR entry to wabi.config.example above the tunnel section (wabi.config.example:17-30).",
+   "files": [
+    "scripts/launch.sh",
+    "wabi.config.example",
+    "scripts/tests/test_launch_proxy_switch.py"
+   ],
+   "failing_test": "New file scripts/tests/test_launch_proxy_switch.py, text only. It asserts that scripts/launch.sh:\n- has FRONT_DOOR and PROXY_DOMAIN cases in load_wabi_config;\n- in configure_defaults, reads WABI_FRONT_DOOR from the existing .env before the `cat >`, and never contains the literal `WABI_FRONT_DOOR=direct`;\n- adds docker-compose.proxy.yml to compose_files before the `config` line;\n- has a `--profile proxy up -d` line naming caddy-proxy;\n- has exit-1 paths whose messages name WABI_PROXY_DOMAIN;\n- still has the existing tunnel lines.\nIt also runs `bash -n scripts/launch.sh` through subprocess.\nIt fails today because none of this exists.\nWhat it cannot prove: that a real run, or a --reconfigure, keeps the proxy up.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": false,
+   "size": "small",
+   "default_when_unset": "direct, which is exactly today's behaviour. A --reconfigure keeps whatever value .env already had.",
+   "who_may_change": "Whoever runs the machine, through .env or wabi.config.",
+   "risks": [
+    "An operator who sets proxy on a machine already serving port 80 or 443 gets a port-in-use error from compose.",
+    "If the operator removes the setting later, wabi-server is recreated with 3001 open on every interface, and the coturn step's --remove-orphans removes caddy-proxy. The printed front-door line says which was used.",
+    "The copy-forward reads .env as text. A quoted or commented value is handled the way the builder's parser handles it; the builder reuses whatever helper launch.sh already has near upsert_env_file_key (:222)."
+   ],
+   "owner_hands": "On a test machine, run launch.sh four ways:\n1. WABI_FRONT_DOOR unset: nothing changes.\n2. proxy with no domain: a clear refusal.\n3. proxy with a domain: Caddy is up, and port 3001 is on loopback only.\n4. Then `--reconfigure`: Caddy is still up and 3001 is still on loopback.",
+   "depends_on": [
+    "cf-proxy-compose-caddy"
+   ],
+   "conflicts_with": [
+    "cf-google-stun-off-by-default (scripts/launch.sh configure_defaults :700-720 and the end of the script; build this task first)",
+    "the P3 follow-up that stops writing the relay address into frontend/.env (scripts/launch.sh:712-720; not yet in the build order; build it after this one)"
+   ],
+   "group": "front-door",
+   "question": "seventh reply, C1 to C4 (running Wabi without Cloudflare)",
+   "blocked_on_owner": false,
+   "source": "wf_4c338c69-2cd/revise:cf-without-cloudflare",
+   "orchestrator_note": "The owner's answers (11 December 2026): \"C1a c2a c3b c4b\". C4 (b): nothing here deploys, restarts or reconfigures the owner's live server, and Caddyfile.tunnel is never edited. cf-tunnel-trusted-address is HELD for the owner: do not create or mention docker-compose.tunnel-edge.yml or Caddyfile.tunnel-edge anywhere, and where this task's text names that task, skip that part. Where a guide speaks about the tunnel, say plainly that behind it the server sees every visitor as one address, so rate limits and IP bans cannot tell visitors apart. Choices taken as recommended until the owner corrects them: Caddyfile.example keeps its security line and gets a warning comment (no 'unsafe-eval' added); installs that already have Google STUN on keep it and are told; no in-app note about a missing relay; the Cloudflare helper folders for coding agents stay. The 'P3 follow-up' some tasks could not name is p3-launch-sh-app-env-without-relay-address and p3-windows-setup-app-env-without-relay-address, built after cf-google-stun-off-by-default in this round."
+  },
+  "cf-relay-vps-guide": {
+   "id": "cf-relay-vps-guide",
+   "title": "A guide shows a home server reached through a small rented relay over WireGuard, using the same Caddyfile.proxy, with the home port open only on the WireGuard address, the relay named as the only trusted proxy, and truthful limits on what it hides.",
+   "kind": "docs",
+   "today": "1. The relay set-up is prose only (docs/NETWORKING.md:44-55). No config or guide exists.\n2. WABI_PORT_OUT goes into the port mapping as is (docker-compose.yml:65), so an address value binds only that address (general compose knowledge, not checked).\n3. coturn can run on its own machine (docker-compose.yml:142-171). The server's runtime TURN settings are WABI_TURN_ENABLED, WABI_TURN_URI and WABI_TURN_SECRET, which falls back to TURN_HMAC_KEY (.env.example:36-38; docs/deployment/TURN_SETUP.md:30-46).\n4. The server makes its own outgoing requests for link previews and the image proxy (core/crates/wabi-server/src/api/preview.rs:1-5, :86-97).\n5. launch.sh writes the machine's public address into frontend/.env as VITE_TURN_SERVER (scripts/launch.sh:712-720), and host builds put it into the web app (frontend/src/lib/turnConfig.ts:40-43).",
+   "change": "New docs/deployment/RELAY_VPS_WIREGUARD.md, in plain steps:\n1. What it is for: no router port forwarding, working behind CGNAT, and keeping the home address out of DNS.\n2. WireGuard on both machines. Example addresses: relay 10.8.0.1, home 10.8.0.2. The home side starts the tunnel and keeps it alive.\n3. Relay: run Caddy with Caddyfile.proxy, WABI_PROXY_DOMAIN set to the domain and WABI_UPSTREAM=10.8.0.2:3001. Give both a docker run command and a packaged-Caddy command. The relay firewall opens only 80, 443 and the WireGuard port.\n4. Home .env: WABI_PORT_OUT=10.8.0.2:3001 and WABI_TRUSTED_PROXIES=10.8.0.1/32. Do not use docker-compose.proxy.yml on the home machine.\n5. Calls: run the coturn profile on the relay with TURN_EXTERNAL_IP set to the relay's public IP and its own TURN_HMAC_KEY. At home, set WABI_TURN_ENABLED=true, WABI_TURN_URI=turn:<relay>:3478 and WABI_TURN_SECRET to the same key.\n6. Truthful limits:\n- It hides the home address from DNS and from people who only open the site. The server's own outgoing requests (link previews, the image proxy, and any other outgoing call it makes) still come from the home address. A member who posts a link to a site they control can learn it.\n- A web app built on the home machine with VITE_TURN_SERVER set to the home address shows that address to anyone who downloads it.\n- The relay ends HTTPS. Whoever controls the relay machine, including its hosting company, can read the web traffic, except what the app itself encrypts. Wabi's message encryption is experimental and not operator-blind.\n- TLS pass-through is possible but not provided here.\n- Flood protection is only what the relay provider gives.\n- Start WireGuard before Docker, or Docker cannot bind the address.\n7. A checklist to test from another network.",
+   "files": [
+    "docs/deployment/RELAY_VPS_WIREGUARD.md",
+    "scripts/tests/test_relay_vps_guide.py"
+   ],
+   "failing_test": "New file scripts/tests/test_relay_vps_guide.py, text only. It asserts the guide exists and mentions:\n- Caddyfile.proxy, WABI_UPSTREAM, WABI_TRUSTED_PROXIES with a /32, and WABI_PORT_OUT with an address before the port;\n- WireGuard, TURN_EXTERNAL_IP, WABI_TURN_URI and WABI_TURN_SECRET;\n- 'link preview', 'VITE_TURN_SERVER' and 'hosting company';\n- 'experimental' near 'encrypt'.\nIt asserts the guide gives no 'docker-compose.proxy.yml' instruction for the home machine. It also asserts no sentence says 'hides your home address' without a qualifier; the builder checks this by banned phrases such as 'fully hides' and 'completely hidden'.\nIt fails today because the file does not exist.\nWhat it cannot prove: that the steps work on real machines, or that a beginner can follow them.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": false,
+   "size": "small",
+   "default_when_unset": "",
+   "who_may_change": "",
+   "risks": [
+    "A wrong WABI_TRUSTED_PROXIES value, such as the whole 10.8.0.0/24, would let any other WireGuard peer forge visitor addresses. The guide says /32.",
+    "Outgoing requests other than link previews and the image proxy (webhooks, bots) were not checked. The guide says 'any other outgoing call' rather than listing them as complete."
+   ],
+   "owner_hands": "Only on a real relay and home machine:\n1. Follow the guide.\n2. Check that the home address appears nowhere in DNS.\n3. Check that port 3001 is closed on the home public address.\n4. Make a call between two different home networks.",
+   "depends_on": [
+    "cf-proxy-compose-caddy"
+   ],
+   "conflicts_with": [],
+   "group": "front-door",
+   "question": "seventh reply, C1 to C4 (running Wabi without Cloudflare)",
+   "blocked_on_owner": false,
+   "source": "wf_4c338c69-2cd/revise:cf-without-cloudflare",
+   "orchestrator_note": "The owner's answers (11 December 2026): \"C1a c2a c3b c4b\". C4 (b): nothing here deploys, restarts or reconfigures the owner's live server, and Caddyfile.tunnel is never edited. cf-tunnel-trusted-address is HELD for the owner: do not create or mention docker-compose.tunnel-edge.yml or Caddyfile.tunnel-edge anywhere, and where this task's text names that task, skip that part. Where a guide speaks about the tunnel, say plainly that behind it the server sees every visitor as one address, so rate limits and IP bans cannot tell visitors apart. Choices taken as recommended until the owner corrects them: Caddyfile.example keeps its security line and gets a warning comment (no 'unsafe-eval' added); installs that already have Google STUN on keep it and are told; no in-app note about a missing relay; the Cloudflare helper folders for coding agents stay. The 'P3 follow-up' some tasks could not name is p3-launch-sh-app-env-without-relay-address and p3-windows-setup-app-env-without-relay-address, built after cf-google-stun-off-by-default in this round."
+  },
+  "cf-tunnel-quick-needs-its-own-profile": {
+   "id": "cf-tunnel-quick-needs-its-own-profile",
+   "title": "A public Cloudflare quick tunnel starts only when the tunnel-quick profile is named, and the files that mention the tunnel say it is the last, optional front door.",
+   "kind": "config",
+   "today": "1. cloudflared-quick lists profiles tunnel and tunnel-quick, and cloudflared-named lists tunnel and tunnel-named (docker-compose.yml:119-139). So `docker compose --profile tunnel up -d` also starts a public trycloudflare quick tunnel.\n2. launch.sh names both profiles and one service each time (scripts/launch.sh:1097, :1100).\n3. .env.example:85-86 and wabi.config.example:17-30 present the tunnel with no ordering note. wabi.config.example:19 still points at the old http://localhost:8080/health.",
+   "change": "1. Remove `- tunnel` from cloudflared-quick's profiles (docker-compose.yml:122-124), leaving only tunnel-quick. cloudflared-named keeps tunnel and tunnel-named. caddy-tunnel is unchanged.\n2. Add a comment above the tunnel services (:102-103): Cloudflare, optional, listed last. The quick tunnel is public and for testing only, and starts only with `--profile tunnel --profile tunnel-quick`.\n3. Comments in .env.example:85-86 and wabi.config.example:17-30 say the tunnel is the last option and point to the reverse-proxy set-up first. Correct the stale health URL at wabi.config.example:19.\n4. Caddyfile.tunnel is not touched.\n5. Who is affected: launch.sh users are unchanged. Someone who types `--profile tunnel` alone now gets Caddy plus the named connector only. The account says a quick-tunnel container that is already running keeps running until stopped (not checked). The live server is reached only if the owner pulls and recreates its containers.",
+   "files": [
+    "docker-compose.yml",
+    ".env.example",
+    "wabi.config.example",
+    "scripts/tests/test_cloudflare_tunnel_profile.py"
+   ],
+   "failing_test": "New file scripts/tests/test_cloudflare_tunnel_profile.py, text only, reading each service block of docker-compose.yml. It asserts:\n- cloudflared-quick's profiles are exactly [tunnel-quick];\n- cloudflared-named still lists tunnel;\n- caddy-tunnel still binds 127.0.0.1:8088 and still mounts ./Caddyfile.tunnel;\n- scripts/launch.sh still contains both two-profile up lines;\n- wabi.config.example no longer contains 'localhost:8080'.\nIt fails today on the first and last checks.\nWhat it cannot prove: how compose resolves profiles at run time.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": false,
+   "size": "small",
+   "default_when_unset": "",
+   "who_may_change": "Whoever runs the machine.",
+   "risks": [
+    "Someone who relied on `--profile tunnel` alone to get a quick tunnel now has to add tunnel-quick. The comment says so."
+   ],
+   "owner_hands": "Not on the live server unless the owner chooses to. On a test machine, check that `--profile tunnel up -d` starts no quick tunnel.",
+   "depends_on": [
+    "cf-proxy-compose-caddy"
+   ],
+   "conflicts_with": [
+    "cf-proxy-compose-caddy (.env.example; build that one first)",
+    "cf-tunnel-trusted-address (docker-compose.yml tunnel comment; build this task first)"
+   ],
+   "group": "tunnel",
+   "question": "seventh reply, C1 to C4 (running Wabi without Cloudflare)",
+   "blocked_on_owner": false,
+   "source": "wf_4c338c69-2cd/revise:cf-without-cloudflare",
+   "orchestrator_note": "The owner's answers (11 December 2026): \"C1a c2a c3b c4b\". C4 (b): nothing here deploys, restarts or reconfigures the owner's live server, and Caddyfile.tunnel is never edited. cf-tunnel-trusted-address is HELD for the owner: do not create or mention docker-compose.tunnel-edge.yml or Caddyfile.tunnel-edge anywhere, and where this task's text names that task, skip that part. Where a guide speaks about the tunnel, say plainly that behind it the server sees every visitor as one address, so rate limits and IP bans cannot tell visitors apart. Choices taken as recommended until the owner corrects them: Caddyfile.example keeps its security line and gets a warning comment (no 'unsafe-eval' added); installs that already have Google STUN on keep it and are told; no in-app note about a missing relay; the Cloudflare helper folders for coding agents stay. The 'P3 follow-up' some tasks could not name is p3-launch-sh-app-env-without-relay-address and p3-windows-setup-app-env-without-relay-address, built after cf-google-stun-off-by-default in this round."
+  },
+  "cf-tunnel-trusted-address": {
+   "id": "cf-tunnel-trusted-address",
+   "title": "An operator who keeps the Cloudflare tunnel can opt in to a set-up where the server sees each visitor's real address, trusting only the tunnel Caddy's one fixed address, without changing Caddyfile.tunnel or the plain tunnel set-up.",
+   "kind": "config",
+   "today": "1. Caddyfile.tunnel:42 sets X-Forwarded-For to `{http.request.remote.host}`, which is the cloudflared container. So the visitor's address is lost, and the server does not read cf-connecting-ip (core/crates/wabi-server/src/rate_limit.rs:69-124).\n2. caddy-tunnel sits on the default compose network with no fixed address, and publishes 127.0.0.1:8088 on the host (docker-compose.yml:104-117).\n3. Trusting the whole compose network would also trust callers whose connections Docker relays from the bridge gateway, while wabi-server publishes 3001 on every interface (docker-compose.yml:64-65; rate_limit.rs:76-101).\n4. The live server mounts Caddyfile.tunnel (docker-compose.yml:113). Its documented config routine is `restart wabi-tunnel-caddy` (.agents/skills/wabi-deploy/references/hermes-update-guide.md:211-213).",
+   "change": "1. New file Caddyfile.tunnel-edge: a copy of Caddyfile.tunnel. Only the X-Forwarded-For line differs: `header_up X-Forwarded-For {http.request.header.Cf-Connecting-Ip}`, with a comment. Caddyfile.tunnel itself is not edited.\n2. New file docker-compose.tunnel-edge.yml. Its header names the command: `docker compose -f docker-compose.yml -f docker-compose.tunnel-edge.yml --profile tunnel --profile tunnel-named up -d`. It defines:\n(a) a network wabi-tunnel-edge with subnet ${WABI_TUNNEL_EDGE_SUBNET:-172.30.82.0/29};\n(b) a caddy-tunnel override:\n- volumes `!override` mounting ./Caddyfile.tunnel-edge;\n- `ports: !reset []`, so only containers on wabi-tunnel-edge reach it;\n- `networks: !override`, only wabi-tunnel-edge, with ipv4_address ${WABI_TUNNEL_EDGE_CADDY_IP:-172.30.82.2};\n(c) cloudflared-named and cloudflared-quick also join wabi-tunnel-edge;\n(d) a wabi-server override:\n- ports `!override` [\"127.0.0.1:${WABI_PROXY_LOCAL_PORT:-3001}:3000\"];\n- networks default and wabi-tunnel-edge;\n- WABI_TRUSTED_PROXIES=${WABI_TRUSTED_PROXIES:-${WABI_TUNNEL_EDGE_CADDY_IP:-172.30.82.2}/32}.\n3. .env.example front-door section: one line pointing tunnel users to this file, and saying never to trust the compose subnet.\n4. A FRESH_INSTALL.md note under the Cloudflare part, added by cf-docs-front-door-order, names this file as optional.",
+   "files": [
+    "Caddyfile.tunnel-edge",
+    "docker-compose.tunnel-edge.yml",
+    ".env.example",
+    "scripts/tests/test_tunnel_trusted_address.py"
+   ],
+   "failing_test": "New file scripts/tests/test_tunnel_trusted_address.py, text only. It asserts:\n- Caddyfile.tunnel-edge equals Caddyfile.tunnel line for line except the one X-Forwarded-For line, which uses Cf-Connecting-Ip;\n- Caddyfile.tunnel still has its X-Forwarded-For line with `{http.request.remote.host}` and still allows static.cloudflareinsights.com, so the live server's file is untouched;\n- docker-compose.tunnel-edge.yml gives caddy-tunnel only the wabi-tunnel-edge network, a fixed ipv4_address and `ports: !reset`;\n- the WABI_TRUSTED_PROXIES default is that address plus /32;\n- every wabi-server port in the file starts with 127.0.0.1.\nIt fails today because neither file exists.\nWhat it cannot prove: that Cloudflare sets Cf-Connecting-Ip on named and quick tunnels; that compose accepts `!reset` and `!override`; what Caddy sends when the header is missing (not checked: the server falls back to the peer address when no entry parses, rate_limit.rs:85-101); that the visitor's address reaches the rate limiter.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": false,
+   "size": "medium",
+   "default_when_unset": "Nothing changes unless the operator adds -f docker-compose.tunnel-edge.yml. In that set-up, trust defaults to the tunnel Caddy's own /32.",
+   "who_may_change": "Whoever runs the machine.",
+   "risks": [
+    "Any container the operator attaches to wabi-tunnel-edge could send its own Cf-Connecting-Ip and choose its rate-limit or ban identity. By default only cloudflared and wabi-server are on it.",
+    "Removing the 127.0.0.1:8088 host port in this set-up breaks any host-side health check that used it (not checked whether one exists).",
+    "launch.sh does not know this file. A later launch.sh run recreates wabi-server and caddy-tunnel from the base file, and the visitor's address is lost again (the safe side). The file header says so.",
+    "A WABI_TRUSTED_PROXIES value already in .env overrides the default. If it does not match, everyone appears as one address, and an IP ban would lock everyone out."
+   ],
+   "owner_hands": "Not on the live server unless the owner chooses to. Before restarting the live Caddy for any reason, check whether WABI_TRUSTED_PROXIES is set there. On a test machine with a named tunnel:\n1. Run the command.\n2. Sign in.\n3. Trigger a rate limit from one device and check that a second device is not limited.",
+   "depends_on": [
+    "cf-proxy-compose-caddy",
+    "cf-tunnel-quick-needs-its-own-profile"
+   ],
+   "conflicts_with": [
+    "cf-proxy-compose-caddy (.env.example front-door section; build that one first)",
+    "cf-tunnel-quick-needs-its-own-profile (build that one first)"
+   ],
+   "group": "tunnel",
+   "question": "seventh reply, C1 to C4 (running Wabi without Cloudflare)",
+   "blocked_on_owner": true,
+   "source": "wf_4c338c69-2cd/revise:cf-without-cloudflare",
+   "orchestrator_note": "The owner's answers (11 December 2026): \"C1a c2a c3b c4b\". C4 (b): nothing here deploys, restarts or reconfigures the owner's live server, and Caddyfile.tunnel is never edited. cf-tunnel-trusted-address is HELD for the owner: do not create or mention docker-compose.tunnel-edge.yml or Caddyfile.tunnel-edge anywhere, and where this task's text names that task, skip that part. Where a guide speaks about the tunnel, say plainly that behind it the server sees every visitor as one address, so rate limits and IP bans cannot tell visitors apart. Choices taken as recommended until the owner corrects them: Caddyfile.example keeps its security line and gets a warning comment (no 'unsafe-eval' added); installs that already have Google STUN on keep it and are told; no in-app note about a missing relay; the Cloudflare helper folders for coding agents stay. The 'P3 follow-up' some tasks could not name is p3-launch-sh-app-env-without-relay-address and p3-windows-setup-app-env-without-relay-address, built after cf-google-stun-off-by-default in this round."
+  },
+  "cf-caddyfile-example-current-layout": {
+   "id": "cf-caddyfile-example-current-layout",
+   "title": "Caddyfile.example points at the one Wabi server on 127.0.0.1:3001 for Caddy installed on the host, contains no block stock Caddy cannot load, no longer allows Cloudflare's analytics script, and tells the operator to publish 3001 on loopback only.",
+   "kind": "config",
+   "today": "1. Caddyfile.example:87-104 sends traffic to localhost:8080 and localhost:3000, the old split layout.\n2. :53-59 is a rate_limit block, which the account says needs a Caddy build with a plugin (not checked).\n3. :44's script-src allows https://static.cloudflareinsights.com and has no 'unsafe-eval'. Caddyfile.tunnel:24 has 'unsafe-eval'. The deploy note .agents/skills/wabi-deploy-debug/references/csp-unsafe-eval-and-beacon-block.md says a missing 'unsafe-eval' left the page stuck on \"Starting Wabi\".\n4. wabi-server publishes 3001 on every interface by default (docker-compose.yml:64-65), so a host-installed Caddy can be bypassed.",
+   "change": "1. Replace both reverse_proxy blocks with one `reverse_proxy 127.0.0.1:3001`.\n2. Comment out the rate_limit block. The comment says stock Caddy has no rate_limit directive, and that Wabi's own per-address limiter (WABI_RATE_LIMIT_RPS and WABI_RATE_LIMIT_BURST, docs/deployment/INSTALL.md:148) still applies.\n3. Remove only https://static.cloudflareinsights.com from :44. Nothing else in the policy changes.\n4. Add a warning comment above :44 saying that the deploy note reports the app hanging on \"Starting Wabi\" without 'unsafe-eval', and that Caddyfile.proxy carries the policy the tunnel uses. Whether to add 'unsafe-eval' here waits on the owner's choice; the default is the comment only.\n5. Top comment:\n- the recommended path is Caddyfile.proxy with docker-compose.proxy.yml; this file is for Caddy installed on the host;\n- set WABI_PORT_OUT=127.0.0.1:3001 in .env so nobody can go around Caddy;\n- do not set WABI_TRUSTED_PROXIES to 127.0.0.1 while Tailcat private access is on, because its forwarder passes on a caller's X-Forwarded-For (core/addons/tailcat/backend/src/forwarder.rs:193-204, as checked by the second reader).",
+   "files": [
+    "Caddyfile.example",
+    "scripts/tests/test_caddyfile_example_layout.py"
+   ],
+   "failing_test": "New file scripts/tests/test_caddyfile_example_layout.py, text only. It asserts Caddyfile.example:\n- contains no 'localhost:8080' and no 'localhost:3000';\n- contains '127.0.0.1:3001' and 'WABI_PORT_OUT=127.0.0.1:3001';\n- has no uncommented rate_limit line;\n- has no 'cloudflareinsights';\n- has a comment mentioning 'unsafe-eval' and 'Starting Wabi'.\nIt also asserts Caddyfile.tunnel still contains 'cloudflareinsights', so the live server's file is untouched.\nIt fails today on all Caddyfile.example checks.\nWhat it cannot prove: that Caddy loads the file, or that the page loads without 'unsafe-eval'.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": false,
+   "size": "small",
+   "default_when_unset": "",
+   "who_may_change": "",
+   "risks": [
+    "Operators who already copied the old file are not affected, because it is a copy.",
+    "If the deploy note is right, an operator who uses this file unchanged may still see the page hang until 'unsafe-eval' is added. The comment says so, and the choice goes to the owner.",
+    "If the analytics host is removed, Cloudflare's edge-injected beacon is blocked when someone puts this file behind Cloudflare. The deploy note says this is cosmetic."
+   ],
+   "owner_hands": "Only on a host with Caddy installed: run `caddy validate` with this file, then sign in through it and see whether the page passes \"Starting Wabi\".",
+   "depends_on": [
+    "cf-proxy-compose-caddy"
+   ],
+   "conflicts_with": [],
+   "group": "front-door",
+   "question": "seventh reply, C1 to C4 (running Wabi without Cloudflare)",
+   "blocked_on_owner": false,
+   "source": "wf_4c338c69-2cd/revise:cf-without-cloudflare",
+   "orchestrator_note": "The owner's answers (11 December 2026): \"C1a c2a c3b c4b\". C4 (b): nothing here deploys, restarts or reconfigures the owner's live server, and Caddyfile.tunnel is never edited. cf-tunnel-trusted-address is HELD for the owner: do not create or mention docker-compose.tunnel-edge.yml or Caddyfile.tunnel-edge anywhere, and where this task's text names that task, skip that part. Where a guide speaks about the tunnel, say plainly that behind it the server sees every visitor as one address, so rate limits and IP bans cannot tell visitors apart. Choices taken as recommended until the owner corrects them: Caddyfile.example keeps its security line and gets a warning comment (no 'unsafe-eval' added); installs that already have Google STUN on keep it and are told; no in-app note about a missing relay; the Cloudflare helper folders for coding agents stay. The 'P3 follow-up' some tasks could not name is p3-launch-sh-app-env-without-relay-address and p3-windows-setup-app-env-without-relay-address, built after cf-google-stun-off-by-default in this round."
+  },
+  "cf-google-stun-off-by-default": {
+   "id": "cf-google-stun-off-by-default",
+   "title": "No setup script or Dockerfile turns Google STUN on by default; an install that already has it on keeps it and is told so in plain words, and the operator is told truthfully what calls may do with no relay.",
+   "kind": "config",
+   "today": "1. The standard compose image already builds with Google STUN off. Its Dockerfile passes no VITE_ENABLE_GOOGLE_STUN (core/crates/wabi-server/Dockerfile:13-40), and .dockerignore:11-13 keeps .env files out of the build.\n2. Google STUN is turned on by:\n- frontend/Dockerfile:28 and frontend/Dockerfile.bun:21, which default it to true (nothing in the repository refers to either file);\n- scripts/launch.sh:718, which writes VITE_ENABLE_GOOGLE_STUN=true into frontend/.env on first run or --reconfigure (:712-720, :826-829);\n- scripts/setup-forWindows.ps1:296 and :307;\n- .env.example:97, a commented `=true`.\n3. launch.sh also writes VITE_TURN_SERVER=$public_ip (:715) and starts coturn by default (:14, :1042-1045). The front end turns VITE_TURN_SERVER into a self-hosted STUN server (frontend/src/lib/turnConfig.ts:40-43, :58-64). launch.sh never sets WABI_TURN_ENABLED, so the server issues no relay passwords.\n4. With no STUN and no TURN, between two home routers:\n- a 1:1 call in auto mode moves to the server relay after 8 s with a notice (frontend/src/lib/callRouteHandshake.ts:34, :57-64; calling_impl_core.ts:343);\n- a direct-only call stops with a notice (calling_impl_core.ts:270-275);\n- a direct DM fails with a message (directDm/directDmSession.ts:203; en.json:8755);\n- a direct file send ends 'failed' (p2pFileTransfer.ts:240-243).",
+   "change": "1. frontend/Dockerfile:28 and frontend/Dockerfile.bun:21: `ARG VITE_ENABLE_GOOGLE_STUN=true` becomes `=false`.\n2. scripts/launch.sh configure_defaults: before writing frontend/.env, read any existing VITE_ENABLE_GOOGLE_STUN line from it. Write that value if there is one, otherwise false.\n3. scripts/launch.sh, just before `[launch] Done.`:\n(a) If frontend/.env says VITE_ENABLE_GOOGLE_STUN=true, print: \"Google STUN is on in frontend/.env. Builds made on this machine send each caller's network address to Google's STUN servers. To switch it off, set VITE_ENABLE_GOOGLE_STUN=false in frontend/.env and rebuild.\"\n(b) If WABI_TURN_ENABLED is not true and USE_TURN_PROFILE is true, print: \"coturn is running, but this server is not issuing relay passwords, so calls cannot relay through it. Browsers built here can still use it to find direct paths. Set WABI_TURN_ENABLED, WABI_TURN_URI and WABI_TURN_SECRET (docs/deployment/TURN_SETUP.md).\"\n(c) If neither is true, print: \"No call relay (TURN) is set. Calls between people on different networks fall back to this server after a few seconds. Direct-only calls, direct DMs and direct file sends between different home networks may not connect. See docs/deployment/TURN_SETUP.md.\"\n4. setup-forWindows.ps1:296 and :307 change to false.\n5. .env.example:97 becomes `# VITE_ENABLE_GOOGLE_STUN=false`, with comments: setting true sends each caller's network address to Google's STUN servers; only builds made on this machine read it; the Docker image ignores .env files.\n6. docs/deployment/TURN_SETUP.md gets a short section \"With no STUN or TURN\":\n- the four effects with their messages;\n- that a web app built with its own VITE_TURN_SERVER still gets STUN from it;\n- what Wabi offers instead (its own coturn);\n- the one line to turn Google on.\nReplace \"Google STUN remains opt-in\" (:46) with a sentence saying no setup script turns it on anymore.\n7. Existing installs are not changed. frontend/.env is written only when missing or on --reconfigure (launch.sh:826-829), and step 2 keeps the old value, while step 3(a) tells the operator.",
+   "files": [
+    "frontend/Dockerfile",
+    "frontend/Dockerfile.bun",
+    "scripts/launch.sh",
+    "scripts/setup-forWindows.ps1",
+    ".env.example",
+    "docs/deployment/TURN_SETUP.md",
+    "scripts/tests/test_google_stun_default.py"
+   ],
+   "failing_test": "New file scripts/tests/test_google_stun_default.py, text only. It asserts:\n- both frontend Dockerfiles default the ARG to false;\n- scripts/launch.sh and scripts/setup-forWindows.ps1 contain no literal `VITE_ENABLE_GOOGLE_STUN=true` written as a default;\n- .env.example has no `GOOGLE_STUN=true`;\n- launch.sh has the three notices: one naming 'Google', one naming 'WABI_TURN_ENABLED' and 'coturn is running', and one with 'may not connect';\n- launch.sh contains no 'will not connect';\n- TURN_SETUP.md has the new heading and mentions VITE_TURN_SERVER in it;\n- guards: core/crates/wabi-server/Dockerfile has no GOOGLE_STUN ARG, .dockerignore still lists .env files, and turnConfig.ts still compares with === 'true'.\nIt fails today on the Dockerfile, launch.sh, Windows, .env.example and docs checks.\nThe existing bun test frontend/test/turn-config.fixture.test.ts keeps proving that the default adds no Google server.\nWhat it cannot prove: real calls across two home routers, and that --reconfigure keeps the old value (bash is checked only by reading it).",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": false,
+   "size": "small",
+   "default_when_unset": "Off: no Google STUN for new installs. An existing frontend/.env value is kept, and the operator is told it is on.",
+   "who_may_change": "Whoever builds the front end on the machine, through frontend/.env.",
+   "risks": [
+    "A fresh launch.sh host build still gets STUN from its own coturn through VITE_TURN_SERVER (launch.sh:715; turnConfig.ts:58-64), so direct calls may still connect. Only builds with no VITE_TURN_SERVER and no runtime TURN lose STUN entirely.",
+    "The P3 follow-up removes VITE_TURN_SERVER from frontend/.env. Together with this task, launch.sh host builds would then have no STUN source unless WABI_TURN_ENABLED is set. P3 must update the notice wording and TURN_SETUP.md section in the same change.",
+    "Callers' network addresses are no longer sent to Google on new installs, which is the privacy gain the owner asked for."
+   ],
+   "owner_hands": "On a fresh test install, not the live server:\n1. Two people on different home networks call each other.\n2. Check that the relay notice appears within about 8 seconds, and that launch.sh printed the right notice.\n3. Set the one line, rebuild, and check that a direct call connects.",
+   "depends_on": [
+    "cf-launch-proxy-switch"
+   ],
+   "conflicts_with": [
+    "q14b-docs-relay-address-sign-in (docs/deployment/TURN_SETUP.md; round 8c; build that one first)",
+    "q22-turn-credentials-refuse-bots (TURN_SETUP.md; build that one first)",
+    "q22-turn-relay-outlives-credential-proof (TURN_SETUP.md; held; either order)",
+    "q22-turn-credentials-last-two-hours (TURN_SETUP.md; held; either order)",
+    "the P3 follow-up that stops writing the relay address into frontend/.env (scripts/launch.sh:712-720 and setup-forWindows.ps1:290-307; build this task first, then P3 updates the notices)"
+   ],
+   "group": "stun",
+   "question": "seventh reply, C1 to C4 (running Wabi without Cloudflare)",
+   "blocked_on_owner": false,
+   "source": "wf_4c338c69-2cd/revise:cf-without-cloudflare",
+   "orchestrator_note": "The owner's answers (11 December 2026): \"C1a c2a c3b c4b\". C4 (b): nothing here deploys, restarts or reconfigures the owner's live server, and Caddyfile.tunnel is never edited. cf-tunnel-trusted-address is HELD for the owner: do not create or mention docker-compose.tunnel-edge.yml or Caddyfile.tunnel-edge anywhere, and where this task's text names that task, skip that part. Where a guide speaks about the tunnel, say plainly that behind it the server sees every visitor as one address, so rate limits and IP bans cannot tell visitors apart. Choices taken as recommended until the owner corrects them: Caddyfile.example keeps its security line and gets a warning comment (no 'unsafe-eval' added); installs that already have Google STUN on keep it and are told; no in-app note about a missing relay; the Cloudflare helper folders for coding agents stay. The 'P3 follow-up' some tasks could not name is p3-launch-sh-app-env-without-relay-address and p3-windows-setup-app-env-without-relay-address, built after cf-google-stun-off-by-default in this round."
+  },
+  "cf-server-says-when-call-relay-off": {
+   "id": "cf-server-says-when-call-relay-off",
+   "title": "When the server issues no call-relay passwords, it says so once at startup in plain, truthful words, with what that may mean for calls and where the guide is; nothing it serves changes.",
+   "kind": "behaviour",
+   "today": "startup.rs:405 reads TurnStartupConfig. When WABI_TURN_ENABLED is unset or false, from_lookup returns a disabled config with no message (core/crates/wabi-server/src/config.rs:198-222). Nothing is logged, so an operator on plain `docker compose up` is never told. The server cannot see whether the web app was built with its own STUN or relay address.",
+   "change": "1. config.rs: add `pub fn startup_notice(&self) -> Option<&'static str>`. It returns Some(text) when TURN is off and None when it is on. The text: \"Call relay (TURN) passwords are off on this server. Calls between people on different networks fall back to this server's own relay. Direct-only calls, direct DMs and direct file sends between different home networks may not connect, unless the web app was built with its own STUN or relay address, which this server cannot see. To use your own relay, set WABI_TURN_ENABLED, WABI_TURN_URI and WABI_TURN_SECRET (docs/deployment/TURN_SETUP.md).\"\n2. startup.rs after :405: `if let Some(n) = turn.startup_notice() { tracing::info!(\"{n}\") }`.\n3. The text never mentions or turns on Google.",
+   "files": [
+    "core/crates/wabi-server/src/config.rs",
+    "core/crates/wabi-server/src/startup.rs"
+   ],
+   "failing_test": "A unit test in the existing test module of core/crates/wabi-server/src/config.rs, using the `settings` helper at :257. It asserts:\n- settings(&[]) gives a notice containing 'TURN_SETUP.md' and 'may not connect', and not containing 'will not';\n- settings with WABI_TURN_ENABLED=true, a URI and a secret gives None.\nIt fails today because the method does not exist.\nIt is a unit test, not a contract test under tests/, because the rule is a startup log line with no HTTP-visible effect. Capturing startup logs in contract tests is not an established pattern here (not checked).",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "default_when_unset": "The notice is shown when TURN is off.",
+   "who_may_change": "Whoever runs the machine, by setting the TURN variables.",
+   "risks": [
+    "A LAN-only install sees an info line it does not need. It is info level, not a warning.",
+    "The Anchor role returns before startup.rs:405 (as checked by the second reader), so an Anchor prints nothing, which is correct because it holds no call settings."
+   ],
+   "owner_hands": "None beyond reading the log line on a test install.",
+   "depends_on": [],
+   "conflicts_with": [
+    "q9-account-names-setting-server (core/crates/wabi-server/src/startup.rs; build that one first)",
+    "q24-expired-messages-never-return-on-reopen (startup.rs; build that one first)",
+    "q44-operator-door-on-its-own-loopback-port (startup.rs; build that one first)"
+   ],
+   "group": "stun",
+   "question": "seventh reply, C1 to C4 (running Wabi without Cloudflare)",
+   "blocked_on_owner": false,
+   "source": "wf_4c338c69-2cd/revise:cf-without-cloudflare",
+   "orchestrator_note": "The owner's answers (11 December 2026): \"C1a c2a c3b c4b\". C4 (b): nothing here deploys, restarts or reconfigures the owner's live server, and Caddyfile.tunnel is never edited. cf-tunnel-trusted-address is HELD for the owner: do not create or mention docker-compose.tunnel-edge.yml or Caddyfile.tunnel-edge anywhere, and where this task's text names that task, skip that part. Where a guide speaks about the tunnel, say plainly that behind it the server sees every visitor as one address, so rate limits and IP bans cannot tell visitors apart. Choices taken as recommended until the owner corrects them: Caddyfile.example keeps its security line and gets a warning comment (no 'unsafe-eval' added); installs that already have Google STUN on keep it and are told; no in-app note about a missing relay; the Cloudflare helper folders for coding agents stay. The 'P3 follow-up' some tasks could not name is p3-launch-sh-app-env-without-relay-address and p3-windows-setup-app-env-without-relay-address, built after cf-google-stun-off-by-default in this round."
+  },
+  "cf-docs-front-door-order": {
+   "id": "cf-docs-front-door-order",
+   "title": "The main guides show home servers 'public address and reverse proxy' first, the rented relay second, private access where it fits and Cloudflare last, and say truthfully what Cloudflare did for free, what replaces each part, what a relay does and does not hide, and how to move a server off the tunnel by hand.",
+   "kind": "docs",
+   "today": "1. docs/NETWORKING.md:29-55 lists the choices and recommends the relay pattern in prose, with no recipe.\n2. docs/deployment/FRESH_INSTALL.md:85-121 orders LAN, then Public HTTPS (prose only), then Cloudflare (the only part with commands), then Tailcat. Its tunnel commands are at :104-112.\n3. docs/deployment/INSTALL.md mentions cloudflared alongside Caddy at :57, :120, :130 and :160. Pitfall 6 (:178) is about Cloudflare dropping WebSocket upgrades.\n4. README.md:118 calls the tunnel an optional convenience.\n5. docs/PROJECT_STATUS.md:451 lists the Cloudflare tunnel profile among the optional helpers.",
+   "change": "1. NETWORKING.md §2 gets a new order for home servers, with links:\n(1) public address and reverse proxy (Caddyfile.proxy with docker-compose.proxy.yml): simplest, but your home address is public;\n(2) rented relay over WireGuard (RELAY_VPS_WIREGUARD.md);\n(3) Tailcat or a private VPN for closed groups of supported desktop clients (first-time invitation enrollment unfinished, PROJECT_STATUS.md:349-353);\n(4) Cloudflare tunnel, last and optional.\n2. A new subsection \"What Cloudflare was doing for free, and what replaces it\":\n- Soaking up floods: nothing equivalent is built in. Wabi's own limiter stops one address hammering the server, but not a flood that fills your line. A relay moves the flood to the relay provider.\n- Hiding the home address: the relay hides it from DNS and from people who only open the site. The server's own outgoing requests, such as link previews and the image proxy, still come from the home address. A web app built with VITE_TURN_SERVER set to the home address shows it to anyone. The public-address set-up hides nothing.\n- HTTPS certificates: Caddy gets them automatically.\n- No port forwarding and working behind CGNAT: the relay or Tailcat.\n- Visitor addresses: Cloudflare's tunnel hides them from the server unless the optional tunnel-edge file is used.\n- What can be read: Cloudflare ended HTTPS, so it could read what the browser sends, except what the app itself encrypts. Wabi's message encryption is experimental, not independently verified and not operator-blind. A relay you rent can read the same, and so can its hosting company.\n3. A new subsection \"Moving a server off the Cloudflare tunnel by hand\". Nothing in Wabi does this, and the live server is left as it is. Steps:\n- back up (BACKUP_AND_RECOVERY.md);\n- set up the proxy or relay and test it on a second hostname;\n- set WABI_TRUSTED_PROXIES to that one proxy's /32;\n- point DNS at the new front door, as DNS-only if the domain stays on Cloudflare DNS;\n- stop cloudflared-named and remove the token;\n- recreate the server with the stopped-writer procedure, keeping the WabiDB lock file (TIM_IYOKU_UPDATE_RUNBOOK.md, AGENTS.md rule 9).\n4. FRESH_INSTALL.md §5 is reordered the same way. Public HTTPS gets the compose command. The Cloudflare part moves last, says the quick tunnel starts only with tunnel-quick, and names docker-compose.tunnel-edge.yml as optional if that task is built.\n5. INSTALL.md :120, :130 and :160 name Caddyfile.proxy first and cloudflared as optional. Pitfall 6 is reworded to the general fact that some tunnels and proxies drop WebSocket upgrades.\n6. README.md: one line for the proxy recipe before :118.\n7. PROJECT_STATUS.md:451 adds the reverse-proxy compose file, marked new and not yet tried on a real deployment.",
+   "files": [
+    "docs/NETWORKING.md",
+    "docs/deployment/FRESH_INSTALL.md",
+    "docs/deployment/INSTALL.md",
+    "README.md",
+    "docs/PROJECT_STATUS.md",
+    "scripts/tests/test_front_door_docs.py"
+   ],
+   "failing_test": "New file scripts/tests/test_front_door_docs.py, text only. It asserts:\n- In NETWORKING.md and FRESH_INSTALL.md, 'docker-compose.proxy.yml' first appears before 'RELAY_VPS_WIREGUARD', which first appears before the Cloudflare heading.\n- NETWORKING.md has both new headings. The Cloudflare-for-free section mentions 'flood', 'home address', 'link preview', 'VITE_TURN_SERVER', 'hosting company' and 'experimental'. The move section says 'by hand' and '/32'.\n- No guide sentence advises trusting a compose subnet.\n- FRESH_INSTALL.md has no `--profile tunnel up` without tunnel-named or tunnel-quick.\n- PROJECT_STATUS.md mentions docker-compose.proxy.yml.\nIt fails today because none of this exists.\nWhat it cannot prove: that a beginner understands the text; the owner reads it.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "medium",
+   "default_when_unset": "",
+   "who_may_change": "",
+   "risks": [
+    "Wording drift on privacy. The reviewer checks that no sentence says a relay or proxy hides traffic from whoever runs it, or hides the home address without the stated exceptions (AGENTS.md rule 13)."
+   ],
+   "owner_hands": "Read the two new sections and say whether they are clear.",
+   "depends_on": [
+    "cf-proxy-compose-caddy",
+    "cf-relay-vps-guide",
+    "cf-tunnel-quick-needs-its-own-profile"
+   ],
+   "conflicts_with": [
+    "q44-main-listener-refuses-operator-routes (docs/NETWORKING.md and FRESH_INSTALL.md; round 8c; build that one first)",
+    "q12b-call-helper-docs (docs/NETWORKING.md; round 8f; build that one first)",
+    "round-8 tasks that edit docs/PROJECT_STATUS.md (different lines; any order)"
+   ],
+   "group": "docs",
+   "question": "seventh reply, C1 to C4 (running Wabi without Cloudflare)",
+   "blocked_on_owner": false,
+   "source": "wf_4c338c69-2cd/revise:cf-without-cloudflare",
+   "orchestrator_note": "The owner's answers (11 December 2026): \"C1a c2a c3b c4b\". C4 (b): nothing here deploys, restarts or reconfigures the owner's live server, and Caddyfile.tunnel is never edited. cf-tunnel-trusted-address is HELD for the owner: do not create or mention docker-compose.tunnel-edge.yml or Caddyfile.tunnel-edge anywhere, and where this task's text names that task, skip that part. Where a guide speaks about the tunnel, say plainly that behind it the server sees every visitor as one address, so rate limits and IP bans cannot tell visitors apart. Choices taken as recommended until the owner corrects them: Caddyfile.example keeps its security line and gets a warning comment (no 'unsafe-eval' added); installs that already have Google STUN on keep it and are told; no in-app note about a missing relay; the Cloudflare helper folders for coding agents stay. The 'P3 follow-up' some tasks could not name is p3-launch-sh-app-env-without-relay-address and p3-windows-setup-app-env-without-relay-address, built after cf-google-stun-off-by-default in this round."
+  },
+  "cf-docs-scaling-guide-cleanup": {
+   "id": "cf-docs-scaling-guide-cleanup",
+   "title": "The scaling guide and the CGNAT design note follow the owner's front-door order, with Cloudflare as an option rather than the default, and the scaling guide marks its Cloudflare edge tier as an unbuilt sketch.",
+   "kind": "docs",
+   "today": "1. docs/deployment/DEPLOYMENT-SCALING-GUIDE.md:\n- Scale 3 (:97-128) is a Cloudflare tunnel recipe;\n- Scale 5 (:187-202) shows a `dns cloudflare` certificate example;\n- Scale 7 (:246-298) describes Workers, Durable Objects, R2 and Access as if they were options (the account found no code for them);\n- the Recommended Path (:320-345) includes \"Cloudflare DNS + proxy\" and Cloudflare Pages.\n2. docs/deployment/IPV6-CGNAT-DESIGN.md:279-287 ranks Cloudflare Tunnel above port forwarding and a VPS.",
+   "change": "1. Scale 3 becomes \"A domain without your own server room\": the rented relay first, Cloudflare as an option, with what each hides and does not hide, worded as in cf-docs-front-door-order.\n2. Scale 5 points to Caddyfile.proxy. The DNS-challenge example names Cloudflare as one provider among others rather than the only one.\n3. Scale 7 gets a first line saying it is an unbuilt sketch with no code in Wabi.\n4. The Recommended Path follows the owner's order: proxy, relay, private access, Cloudflare last. The Cloudflare DNS + proxy step and Pages are removed from it.\n5. IPV6-CGNAT-DESIGN.md gets a dated note (2026-12-11) saying the current order is in NETWORKING.md. Its own reasoning stays as history.\n6. The \"Your Current Setup\" table is not touched.",
+   "files": [
+    "docs/deployment/DEPLOYMENT-SCALING-GUIDE.md",
+    "docs/deployment/IPV6-CGNAT-DESIGN.md",
+    "scripts/tests/test_scaling_guide_front_door.py"
+   ],
+   "failing_test": "New file scripts/tests/test_scaling_guide_front_door.py, text only. It asserts:\n- the \"Recommended Path\" section does not contain 'Cloudflare DNS + proxy';\n- in that section, 'Caddyfile.proxy' or 'reverse proxy' appears before 'Cloudflare';\n- the Scale 7 section contains 'not built';\n- IPV6-CGNAT-DESIGN.md links NETWORKING.md.\nIt fails today on all four.\nWhat it cannot prove: that the guide is complete.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "default_when_unset": "",
+   "who_may_change": "",
+   "risks": [
+    "Over-deleting history. Dated plans, research and field records under docs/ stay as they are."
+   ],
+   "owner_hands": "None.",
+   "depends_on": [
+    "cf-docs-front-door-order"
+   ],
+   "conflicts_with": [],
+   "group": "docs",
+   "question": "seventh reply, C1 to C4 (running Wabi without Cloudflare)",
+   "blocked_on_owner": false,
+   "source": "wf_4c338c69-2cd/revise:cf-without-cloudflare",
+   "orchestrator_note": "The owner's answers (11 December 2026): \"C1a c2a c3b c4b\". C4 (b): nothing here deploys, restarts or reconfigures the owner's live server, and Caddyfile.tunnel is never edited. cf-tunnel-trusted-address is HELD for the owner: do not create or mention docker-compose.tunnel-edge.yml or Caddyfile.tunnel-edge anywhere, and where this task's text names that task, skip that part. Where a guide speaks about the tunnel, say plainly that behind it the server sees every visitor as one address, so rate limits and IP bans cannot tell visitors apart. Choices taken as recommended until the owner corrects them: Caddyfile.example keeps its security line and gets a warning comment (no 'unsafe-eval' added); installs that already have Google STUN on keep it and are told; no in-app note about a missing relay; the Cloudflare helper folders for coding agents stay. The 'P3 follow-up' some tasks could not name is p3-launch-sh-app-env-without-relay-address and p3-windows-setup-app-env-without-relay-address, built after cf-google-stun-off-by-default in this round."
   }
  },
  "covered_elsewhere": [
