@@ -3463,12 +3463,10 @@ exit 0
 
     fn stub_service(data_dir: &std::path::Path) -> wabi_lore::LoreService {
         let stub_bin = data_dir.join("lore-stub.sh");
-        std::fs::write(&stub_bin, STUB_LORE).unwrap();
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&stub_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        crate::fake_program::install_program(&stub_bin, STUB_LORE);
+        #[cfg(not(unix))]
+        std::fs::write(&stub_bin, STUB_LORE).unwrap();
         wabi_lore::LoreService::new(wabi_lore::LoreConfig {
             enabled: true,
             mode: wabi_lore::LoreMode::Embedded,

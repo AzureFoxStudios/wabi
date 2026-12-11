@@ -4,7 +4,10 @@
 //! every `commit` so the test can prove no commit happened.
 #![cfg(all(feature = "wabi-lore", unix))]
 
-use std::{os::unix::fs::PermissionsExt, path::Path, sync::Arc};
+#[path = "fixtures/fake_program.rs"]
+mod fake_program;
+
+use std::{path::Path, sync::Arc};
 
 use axum::{
     body::{to_bytes, Body},
@@ -171,7 +174,7 @@ async fn promote_requires_membership_of_the_target_repo_channel() {
     // Lore repo on Y, backed by a CLI fixture that logs each commit.
     let commit_log = dir.path().join("commits.log");
     let binary = dir.path().join("lore-fixture");
-    std::fs::write(
+    fake_program::install_program(
         &binary,
         format!(
             "#!/bin/sh\n\
@@ -184,9 +187,7 @@ async fn promote_requires_membership_of_the_target_repo_channel() {
              esac\n",
             commit_log.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+    );
     let lore = Arc::new(wabi_lore::LoreService::new(wabi_lore::LoreConfig {
         lore_binary_path: binary,
         lore_data_dir: dir.path().join("lore"),
@@ -292,7 +293,7 @@ async fn a_bot_cannot_promote_and_post_an_untriggered_announcement() {
 
     let commit_log = dir.path().join("commits.log");
     let binary = dir.path().join("lore-fixture");
-    std::fs::write(
+    fake_program::install_program(
         &binary,
         format!(
             "#!/bin/sh\n\
@@ -306,9 +307,7 @@ async fn a_bot_cannot_promote_and_post_an_untriggered_announcement() {
              esac\n",
             commit_log.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+    );
     let lore = Arc::new(wabi_lore::LoreService::new(wabi_lore::LoreConfig {
         lore_binary_path: binary,
         lore_data_dir: dir.path().join("lore"),
@@ -385,8 +384,7 @@ async fn a_bot_with_a_stored_admin_role_gets_no_lore_admin() {
     }
     let y_id = numeric(&y);
     let binary = dir.path().join("lore-fixture");
-    std::fs::write(&binary, "#!/bin/sh\nexit 0\n").unwrap();
-    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+    fake_program::install_program(&binary, "#!/bin/sh\nexit 0\n");
     let lore = Arc::new(wabi_lore::LoreService::new(wabi_lore::LoreConfig {
         lore_binary_path: binary,
         lore_data_dir: dir.path().join("lore"),
@@ -494,7 +492,7 @@ async fn promote_refuses_an_attachment_of_a_deleted_message() {
 
     let commit_log = dir.path().join("commits.log");
     let binary = dir.path().join("lore-fixture");
-    std::fs::write(
+    fake_program::install_program(
         &binary,
         format!(
             "#!/bin/sh\n\
@@ -508,9 +506,7 @@ async fn promote_refuses_an_attachment_of_a_deleted_message() {
              esac\n",
             commit_log.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+    );
     let lore = Arc::new(wabi_lore::LoreService::new(wabi_lore::LoreConfig {
         lore_binary_path: binary,
         lore_data_dir: dir.path().join("lore"),
@@ -647,7 +643,7 @@ async fn promote_refuses_a_revoked_upload() {
 
     let commit_log = dir.path().join("commits.log");
     let binary = dir.path().join("lore-fixture");
-    std::fs::write(
+    fake_program::install_program(
         &binary,
         format!(
             "#!/bin/sh\n\
@@ -661,9 +657,7 @@ async fn promote_refuses_a_revoked_upload() {
              esac\n",
             commit_log.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+    );
     let lore = Arc::new(wabi_lore::LoreService::new(wabi_lore::LoreConfig {
         lore_binary_path: binary,
         lore_data_dir: dir.path().join("lore"),

@@ -2,6 +2,9 @@
 //! Exercise the production API router and real WabiDB without an external Lore CLI.
 #![cfg(feature = "wabi-lore")]
 
+#[path = "fixtures/fake_program.rs"]
+mod fake_program;
+
 use std::{path::Path, sync::Arc};
 
 use axum::{
@@ -158,17 +161,14 @@ async fn request(
 
 #[tokio::test]
 async fn head_download_changes_immediately_and_missing_file_is_not_found() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let (uid, channel, _) = owner_and_repos(&state).await;
     let binary = dir.path().join("fixture");
-    std::fs::write(
+    fake_program::install_program(
         &binary,
         include_bytes!("fixtures/lore-cli-credential-fixture.sh"),
-    )
-    .unwrap();
-    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+    );
     let lore = Arc::new(wabi_lore::LoreService::new(wabi_lore::LoreConfig {
         lore_binary_path: binary,
         lore_data_dir: dir.path().join("lore"),
@@ -833,17 +833,14 @@ async fn single_token_revocation_accepts_legacy_and_exact_session_ids_after_rest
 #[cfg(unix)]
 #[tokio::test]
 async fn scoped_tool_can_sync_files_but_cannot_bypass_revocation_with_a_cached_download() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let (uid, channel, other) = owner_and_repos(&state).await;
     let binary = dir.path().join("lore-cli-fixture");
-    std::fs::write(
+    fake_program::install_program(
         &binary,
         include_bytes!("fixtures/lore-cli-credential-fixture.sh"),
-    )
-    .unwrap();
-    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+    );
     let lore = Arc::new(wabi_lore::LoreService::new(wabi_lore::LoreConfig {
         enabled: true,
         lore_binary_path: binary,
@@ -1091,14 +1088,11 @@ async fn scoped_write_rechecks_revocation_after_a_stalled_request_body() {
         // File uploads authorize against the Lore repo before reading the
         // body, so the stalled body is only reached once a service exists.
         if suffix.starts_with("/files/") {
-            use std::os::unix::fs::PermissionsExt;
             let binary = dir.path().join("fixture");
-            std::fs::write(
+            fake_program::install_program(
                 &binary,
                 include_bytes!("fixtures/lore-cli-credential-fixture.sh"),
-            )
-            .unwrap();
-            std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+            );
             let lore = Arc::new(wabi_lore::LoreService::new(wabi_lore::LoreConfig {
                 lore_binary_path: binary,
                 lore_data_dir: dir.path().join("lore"),
@@ -1155,17 +1149,14 @@ async fn scoped_write_rechecks_revocation_after_a_stalled_request_body() {
 
 #[tokio::test]
 async fn members_cannot_upload_ignore_files_that_hide_the_whole_repo() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let (owner, channel, _) = owner_and_repos(&state).await;
     let binary = dir.path().join("fixture");
-    std::fs::write(
+    fake_program::install_program(
         &binary,
         include_bytes!("fixtures/lore-cli-credential-fixture.sh"),
-    )
-    .unwrap();
-    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+    );
     let lore = Arc::new(wabi_lore::LoreService::new(wabi_lore::LoreConfig {
         lore_binary_path: binary,
         lore_data_dir: dir.path().join("lore"),
@@ -1263,7 +1254,6 @@ async fn members_cannot_upload_ignore_files_that_hide_the_whole_repo() {
 
 #[tokio::test]
 async fn signed_download_url_dies_with_a_server_ban() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let (uid, channel, _other) = owner_and_repos(&state).await;
@@ -1278,12 +1268,10 @@ async fn signed_download_url_dies_with_a_server_ban() {
         .await
         .unwrap();
     let binary = dir.path().join("lore-cli-fixture");
-    std::fs::write(
+    fake_program::install_program(
         &binary,
         include_bytes!("fixtures/lore-cli-credential-fixture.sh"),
-    )
-    .unwrap();
-    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+    );
     let lore = Arc::new(wabi_lore::LoreService::new(wabi_lore::LoreConfig {
         enabled: true,
         lore_binary_path: binary,
@@ -1384,17 +1372,14 @@ async fn signed_download_url_dies_with_a_server_ban() {
 /// when it was signed without one: the holder cannot add, drop or swap it.
 #[tokio::test]
 async fn signed_download_url_binds_the_signed_revision() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let (uid, channel, _other) = owner_and_repos(&state).await;
     let binary = dir.path().join("lore-cli-fixture");
-    std::fs::write(
+    fake_program::install_program(
         &binary,
         include_bytes!("fixtures/lore-cli-credential-fixture.sh"),
-    )
-    .unwrap();
-    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+    );
     let lore = Arc::new(wabi_lore::LoreService::new(wabi_lore::LoreConfig {
         enabled: true,
         lore_binary_path: binary,

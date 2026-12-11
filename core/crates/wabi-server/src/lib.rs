@@ -69,6 +69,11 @@ mod fork_gate;
 #[cfg(test)]
 #[path = "../tests/fixtures/socket_connect.rs"]
 mod socket_connect;
+// Test binaries only: installs the stand-in `lore` program the API unit tests
+// run, without this process ever holding it open for writing (see that file).
+#[cfg(all(test, unix, feature = "wabi-lore"))]
+#[path = "../tests/fixtures/fake_program.rs"]
+mod fake_program;
 
 #[cfg(feature = "wabi-lore")]
 pub mod lore;

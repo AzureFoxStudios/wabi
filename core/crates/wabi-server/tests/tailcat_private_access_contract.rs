@@ -8,6 +8,9 @@
 //!   stable across connections; untrusted tags fall back to the peer IP
 //! - admin gating on the HTTP surface
 
+#[path = "fixtures/fake_program.rs"]
+mod fake_program;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -85,11 +88,7 @@ fi\n\
 exit 1\n",
         args_log.display()
     );
-    std::fs::write(&path, script).unwrap();
-    let mut perms = std::fs::metadata(&path).unwrap().permissions();
-    use std::os::unix::fs::PermissionsExt;
-    perms.set_mode(0o755);
-    std::fs::set_permissions(&path, perms).unwrap();
+    fake_program::install_program(&path, script);
     path
 }
 

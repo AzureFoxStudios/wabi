@@ -15,9 +15,11 @@
 //! anything about review branches or about what a revision contains.
 #![cfg(all(feature = "wabi-lore", unix))]
 
+#[path = "fixtures/fake_program.rs"]
+mod fake_program;
+
 use std::{
     net::SocketAddr,
-    os::unix::fs::PermissionsExt,
     path::Path,
     sync::{Arc, Mutex},
 };
@@ -224,7 +226,7 @@ async fn server() -> Server {
     // revision signature.
     let counter = dir.path().join("commit-counter");
     let binary = dir.path().join("lore-fixture");
-    std::fs::write(
+    fake_program::install_program(
         &binary,
         format!(
             "#!/bin/sh\n\
@@ -239,9 +241,7 @@ async fn server() -> Server {
             counter = counter.display(),
             fail_stage = dir.path().join("fail-lore-stage").display(),
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+    );
     let lore = Arc::new(wabi_lore::LoreService::new(wabi_lore::LoreConfig {
         enabled: true,
         lore_binary_path: binary,
@@ -1497,6 +1497,41 @@ async fn health_probe_answers() {
     let server = server().await;
     let folder = server.owner_folder().await;
     folder.client.ping().await.expect("health probe");
+}
+
+/// The stand-in `lore` program must run the moment it is installed, even while other test
+/// threads keep starting processes. Writing it in this process and running it at once used to
+/// fail now and then with "Text file busy" (`health_probe_answers`, build round 8c2): a sibling
+/// fork inherited the still-open write handle until its own exec.
+#[test]
+fn a_fake_program_runs_at_once_while_other_threads_start_processes() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let dir = tempfile::tempdir().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let forkers: Vec<_> = (0..8)
+        .map(|_| {
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    std::process::Command::new("true").status().unwrap();
+                }
+            })
+        })
+        .collect();
+    let mut failures = Vec::new();
+    for i in 0..300 {
+        let program = dir.path().join(format!("program-{i}"));
+        fake_program::install_program(&program, "#!/bin/sh\nexit 0\n");
+        match std::process::Command::new(&program).status() {
+            Ok(status) if status.success() => {}
+            other => failures.push(format!("{i}: {other:?}")),
+        }
+    }
+    stop.store(true, Ordering::Relaxed);
+    for forker in forkers {
+        forker.join().unwrap();
+    }
+    assert!(failures.is_empty(), "{} of 300 runs failed: {failures:?}", failures.len());
 }
 
 // -- Files over the full-hash limit ------------------------------------------

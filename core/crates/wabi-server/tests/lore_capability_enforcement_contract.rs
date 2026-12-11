@@ -5,7 +5,10 @@
 //! Real API router + real WabiDB; the Lore CLI is a protocol fixture.
 #![cfg(all(feature = "wabi-lore", unix))]
 
-use std::{os::unix::fs::PermissionsExt, path::{Path, PathBuf}, sync::Arc};
+#[path = "fixtures/fake_program.rs"]
+mod fake_program;
+
+use std::{path::{Path, PathBuf}, sync::Arc};
 
 use axum::{
     body::{to_bytes, Body},
@@ -174,7 +177,7 @@ async fn fixture() -> Fixture {
 
     let commit_log = dir.path().join("commits.log");
     let binary = dir.path().join("lore-fixture");
-    std::fs::write(
+    fake_program::install_program(
         &binary,
         format!(
             "#!/bin/sh\n\
@@ -187,9 +190,7 @@ async fn fixture() -> Fixture {
              esac\n",
             log = commit_log.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+    );
     let lore = Arc::new(wabi_lore::LoreService::new(wabi_lore::LoreConfig {
         enabled: true,
         lore_binary_path: binary,
@@ -426,7 +427,7 @@ async fn linking_another_channels_repo_requires_membership_of_that_channel() {
     // Sidecar one whose CLI makes the clone target exist.
     let dir = f.commit_log.parent().unwrap().to_path_buf();
     let binary = dir.join("lore-sidecar-fixture");
-    std::fs::write(
+    fake_program::install_program(
         &binary,
         format!(
             "#!/bin/sh\n\
@@ -438,9 +439,7 @@ async fn linking_another_channels_repo_requires_membership_of_that_channel() {
              esac\n",
             log = f.commit_log.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+    );
     let lore = Arc::new(wabi_lore::LoreService::new(wabi_lore::LoreConfig {
         enabled: true,
         mode: wabi_lore::LoreMode::Sidecar,
@@ -498,7 +497,7 @@ async fn linking_another_channels_repo_answers_like_a_missing_repo() {
     // hold fails.
     let dir = f.commit_log.parent().unwrap().to_path_buf();
     let binary = dir.join("lore-sidecar-fixture");
-    std::fs::write(
+    fake_program::install_program(
         &binary,
         format!(
             "#!/bin/sh\n\
@@ -510,9 +509,7 @@ async fn linking_another_channels_repo_answers_like_a_missing_repo() {
              esac\n",
             log = f.commit_log.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+    );
     let lore = Arc::new(wabi_lore::LoreService::new(wabi_lore::LoreConfig {
         enabled: true,
         mode: wabi_lore::LoreMode::Sidecar,
@@ -570,7 +567,7 @@ async fn linking_another_channels_repo_answers_like_a_missing_repo() {
 fn sidecar_lore(f: &Fixture) -> Arc<wabi_lore::LoreService> {
     let dir = f.commit_log.parent().unwrap().to_path_buf();
     let binary = dir.join("lore-sidecar-fixture");
-    std::fs::write(
+    fake_program::install_program(
         &binary,
         format!(
             "#!/bin/sh\n\
@@ -582,9 +579,7 @@ fn sidecar_lore(f: &Fixture) -> Arc<wabi_lore::LoreService> {
              esac\n",
             log = f.commit_log.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+    );
     Arc::new(wabi_lore::LoreService::new(wabi_lore::LoreConfig {
         enabled: true,
         mode: wabi_lore::LoreMode::Sidecar,
