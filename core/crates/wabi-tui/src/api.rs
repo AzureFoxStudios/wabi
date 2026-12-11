@@ -412,6 +412,34 @@ impl ApiClient {
         }
     }
 
+    /// The request that ends this client's sign-in on the server. None when
+    /// there is no token, so there is no sign-in to end.
+    fn logout_request(&self) -> Option<reqwest::RequestBuilder> {
+        self.token.as_ref()?;
+        let url = format!("{}/api/auth/logout", self.base_url);
+        Some(self.auth(self.client.post(&url)))
+    }
+
+    /// Tell the server to end this sign-in. Gives up after 5 seconds so a
+    /// slow or unreachable server cannot hold the terminal for long.
+    pub async fn logout(&self) -> Result<()> {
+        let req = self
+            .logout_request()
+            .ok_or_else(|| anyhow::anyhow!("not signed in"))?;
+        let resp = req
+            .timeout(std::time::Duration::from_secs(5))
+            .send()
+            .await?;
+        let status = resp.status();
+        if status.is_success() {
+            Ok(())
+        } else if status == reqwest::StatusCode::UNAUTHORIZED {
+            anyhow::bail!("server did not end the sign-in ({status})");
+        } else {
+            anyhow::bail!("server returned {status}");
+        }
+    }
+
     pub async fn health(&self) -> Result<String> {
         let url = format!("{}/health", self.base_url);
         let resp = self.client.get(&url).send().await?;
@@ -924,6 +952,32 @@ fn encode_repo_path(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn logout_request_posts_bearer_to_the_logout_route() {
+        let mut api = ApiClient::new("http://h:1");
+        api.set_token("T".into());
+        let req = api
+            .logout_request()
+            .expect("a signed-in client builds a logout request")
+            .build()
+            .expect("build request");
+        assert_eq!(req.method(), reqwest::Method::POST);
+        assert_eq!(req.url().as_str(), "http://h:1/api/auth/logout");
+        assert_eq!(
+            req.headers()
+                .get(reqwest::header::AUTHORIZATION)
+                .and_then(|v| v.to_str().ok()),
+            Some("Bearer T"),
+            "the server ends the sign-in named by the bearer token"
+        );
+
+        let signed_out = ApiClient::new("http://h:1");
+        assert!(
+            signed_out.logout_request().is_none(),
+            "without a token there is no sign-in to end"
+        );
+    }
 
     #[test]
     fn admin_reset_password_sends_own_stepup_and_never_temporary() {

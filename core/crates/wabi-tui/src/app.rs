@@ -191,6 +191,9 @@ pub struct App {
     pub login_password: String,
     pub login_field: u8,
     pub pending_connect: bool,
+    /// A copy of the API client (with the old token) whose sign-in the main
+    /// loop still has to end on the server after a local logout.
+    pub pending_server_logout: Option<ApiClient>,
     pub server_input: String,
     pub login_request_id: u64,
     pub msg_scroll: usize,
@@ -391,6 +394,7 @@ impl App {
             login_password: String::new(),
             login_field: 0,
             pending_connect: false,
+            pending_server_logout: None,
             server_input: String::new(),
             login_request_id: 0,
             msg_scroll: 0,
@@ -1609,6 +1613,7 @@ impl App {
             }
             KeyCode::Char('o') => {
                 // logout
+                self.pending_server_logout = Some(self.api.clone());
                 self.config.token = None;
                 let _ = self.config.save();
                 self.api.clear_token();
@@ -1866,6 +1871,7 @@ impl App {
             "logs" => self.screen = Screen::Logs,
             "refresh" | "r" => self.refresh_current(),
             "logout" => {
+                self.pending_server_logout = Some(self.api.clone());
                 self.config.token = None;
                 let _ = self.config.save();
                 self.api.clear_token();
