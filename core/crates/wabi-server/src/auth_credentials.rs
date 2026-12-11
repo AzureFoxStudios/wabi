@@ -307,6 +307,11 @@ impl AppState {
             .spawn(async move {
                 let mut guard = revocations.write_owned().await;
                 ensure_human_principal(&state, user_id).await?;
+                // A refresh token of a sign-in that was signed out is refused
+                // and writes nothing; it is not reuse, so other devices stay.
+                if guard.sign_in_ended(&jti) {
+                    return Err(denied());
+                }
                 let reused = guard.is_revoked(&jti, user_id, iat);
                 let watermark = guard.account_watermark(user_id);
                 let operation = if reused {

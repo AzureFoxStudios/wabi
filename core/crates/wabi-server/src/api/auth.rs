@@ -552,15 +552,82 @@ struct RecoverRequest {
     user_id: i64,
 }
 
-/// Logout — revoke the caller's own token (force re-auth next request).
-async fn handle_logout(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<Json<Value>> {
-    if auth.is_bot {
-        return Err(AppError::Forbidden(
-            "Manage bot credentials through the owner bot settings".into(),
-        ));
+/// How long after its expiry an access token can still end its own sign-in.
+const SIGN_OUT_GRACE_SECONDS: i64 = 31 * 24 * 3600;
+
+/// Logout — end the caller's sign-in (owner's fifth reply, answer 8).
+///
+/// A token that carries a sign-in id ends that whole sign-in: its refresh
+/// token is refused and every socket opened from any of its tokens closes;
+/// other sign-ins of the account are untouched. Such an access token may have
+/// expired up to 31 days ago; that gives it no power but ending its own
+/// sign-in. An older token without a sign-in id must still be valid and
+/// revokes only itself, as before. 200 means the sign-in is ended (or was
+/// already cut off); 401 means nothing was ended.
+async fn handle_logout(
+    State(state): State<Arc<AppState>>,
+    headers: axum::http::HeaderMap,
+) -> Result<Json<Value>> {
+    let header = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .ok_or_else(|| AppError::Unauthorized("missing authorization header".into()))?
+        .to_str()
+        .map_err(|_| AppError::Unauthorized("invalid authorization header".into()))?;
+    // Bot credentials keep today's answers: 403 for a valid bot token, 401
+    // for an unknown one, and nothing is written.
+    if let Some(bot_token) = header.strip_prefix("Bot ") {
+        return match crate::auth_extractor::bot_auth_user(&state, bot_token).await? {
+            Some(_) => Err(AppError::Forbidden(
+                "Manage bot credentials through the owner bot settings".into(),
+            )),
+            None => Err(AppError::Unauthorized("invalid bot token".into())),
+        };
     }
-    state.revoke_token_with_exp(auth.jti, auth.exp).await?;
+    let token = header
+        .strip_prefix("Bearer ")
+        .ok_or_else(|| AppError::Unauthorized("missing Bearer prefix".into()))?;
+    let claims = decode_sign_out_token(token, &state.config.jwt_secret)?;
+    let Some(sign_in) = crate::state::RevocationStore::sign_in_of(&claims.jti).map(str::to_owned) else {
+        // An older token without a sign-in id: today's rule.
+        let auth = crate::auth_extractor::authenticate_access_token(&state, token).await?;
+        state.revoke_token_with_exp(auth.jti, auth.exp).await?;
+        return Ok(Json(json!({ "success": true })));
+    };
+    let sub = claims.sub.parse::<i64>().unwrap_or(0);
+    let already_cut_off = state
+        .revocations
+        .read()
+        .await
+        .sign_in_cut_off(&claims.jti, sub, claims.iat);
+    if !already_cut_off {
+        state.end_sign_in(sign_in).await?;
+    }
     Ok(Json(json!({ "success": true })))
+}
+
+/// Decode a Bearer token for sign-out: the signature is checked, expiry is
+/// not, then only an account access token of a real account that expired at
+/// most 31 days ago is accepted.
+fn decode_sign_out_token(token: &str, secret: &str) -> Result<crate::auth_extractor::JwtClaims> {
+    let refused = || AppError::Unauthorized("Account access token required".into());
+    let mut validation = jsonwebtoken::Validation::default();
+    validation.validate_exp = false;
+    let claims = jsonwebtoken::decode::<crate::auth_extractor::JwtClaims>(
+        token,
+        &jsonwebtoken::DecodingKey::from_secret(secret.as_bytes()),
+        &validation,
+    )
+    .map_err(|_| refused())?
+    .claims;
+    if !matches!(claims.token_type.as_str(), "" | "access")
+        || claims.stepup
+        || claims.sub.parse::<i64>().unwrap_or(0) <= 0
+        || claims.iat < 0
+        || claims.exp < Utc::now().timestamp() - SIGN_OUT_GRACE_SECONDS
+    {
+        return Err(refused());
+    }
+    Ok(claims)
 }
 
 /// Refresh request

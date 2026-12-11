@@ -1,0 +1,441 @@
+//! Signing out ends that sign-in on the server (owner's fifth reply, answer 8).
+//!
+//! `POST /auth/logout` with a token of a sign-in ends the whole sign-in: its
+//! refresh token is refused, every socket opened with any of its access tokens
+//! closes, and other sign-ins of the same account keep working. An access
+//! token that has already expired (up to 31 days) can still end its own
+//! sign-in. Older tokens without a sign-in id keep today's rule: a currently
+//! valid one revokes only itself.
+use std::{path::Path, sync::Arc, time::Duration};
+
+use axum::{
+    body::{to_bytes, Body},
+    http::{Method, Request, StatusCode},
+    Router,
+};
+use serde_json::{json, Value};
+use tower::ServiceExt;
+use wabi_server::{
+    api::routes::create_api_router,
+    auth_extractor::JwtClaims,
+    config::{LoreAddonConfig, ServerConfig, ServerRole},
+    state::AppState,
+};
+use wabidb::engine::wabi_store::WabiStore;
+
+const SECRET: &str = "single-device-signout-test-only";
+
+async fn server(path: &Path) -> Arc<AppState> {
+    std::fs::create_dir_all(path).unwrap();
+    Arc::new(
+        AppState::new(ServerConfig {
+            host: "127.0.0.1".into(),
+            port: 0,
+            data_dir: path.to_string_lossy().into_owned(),
+            uploads_dir: path.join("uploads").to_string_lossy().into_owned(),
+            jwt_secret: SECRET.into(),
+            turn_enabled: false,
+            turn_uri: None,
+            turn_secret: None,
+            node_id: "test".into(),
+            is_primary: true,
+            server_role: ServerRole::Authority,
+            authority_url: None,
+            admin_user_ids: vec![],
+            blacklist_file: path.join("blacklist").to_string_lossy().into_owned(),
+            max_body_size: None,
+            mesh_enabled: false,
+            mesh_peers: vec![],
+            lore: LoreAddonConfig::default(),
+        })
+        .await
+        .unwrap(),
+    )
+}
+
+fn app(state: &Arc<AppState>) -> Router {
+    create_api_router(state.clone())
+        .with_state(state.clone())
+        .layer(wabi_server::socketio::create_socket_layer(state.clone()))
+}
+
+async fn member(state: &AppState, name: &str) -> u64 {
+    let hash = bcrypt::hash("pw", 4).unwrap();
+    state.wdb.create_user(name, None, &hash).await.unwrap()
+}
+
+async fn call(app: &Router, method: Method, path: &str, bearer: Option<&str>, body: Option<Value>) -> (StatusCode, Value) {
+    let mut request = Request::builder().method(method).uri(path);
+    if let Some(token) = bearer {
+        request = request.header("authorization", format!("Bearer {token}"));
+    }
+    let body = match body {
+        Some(body) => {
+            request = request.header("content-type", "application/json");
+            Body::from(body.to_string())
+        }
+        None => Body::empty(),
+    };
+    let response = tokio::time::timeout(Duration::from_secs(5), app.clone().oneshot(request.body(body).unwrap()))
+        .await
+        .expect("request timed out")
+        .unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+struct Pair {
+    access: String,
+    refresh: String,
+}
+
+async fn login(app: &Router, name: &str) -> Pair {
+    let (status, body) = call(app, Method::POST, "/auth/login", None, Some(json!({"username": name, "password": "pw"}))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    Pair {
+        access: body["accessToken"].as_str().unwrap().into(),
+        refresh: body["refreshToken"].as_str().unwrap().into(),
+    }
+}
+
+async fn refresh(app: &Router, token: &str) -> (StatusCode, Value) {
+    call(app, Method::POST, "/auth/refresh", None, Some(json!({"refreshToken": token}))).await
+}
+
+async fn logout(app: &Router, token: &str) -> (StatusCode, Value) {
+    call(app, Method::POST, "/auth/logout", Some(token), None).await
+}
+
+async fn me(app: &Router, token: &str) -> StatusCode {
+    call(app, Method::GET, "/user/me", Some(token), None).await.0
+}
+
+fn claims_of(token: &str) -> JwtClaims {
+    let mut validation = jsonwebtoken::Validation::default();
+    validation.validate_exp = false;
+    jsonwebtoken::decode::<JwtClaims>(token, &jsonwebtoken::DecodingKey::from_secret(SECRET.as_bytes()), &validation)
+        .unwrap()
+        .claims
+}
+
+fn sign(claims: &JwtClaims) -> String {
+    jsonwebtoken::encode(&jsonwebtoken::Header::default(), claims, &jsonwebtoken::EncodingKey::from_secret(SECRET.as_bytes()))
+        .unwrap()
+}
+
+fn sign_in_key(token: &str) -> String {
+    let jti = claims_of(token).jti;
+    let (sign_in, _) = jti.split_once('.').expect("token carries a sign-in id");
+    format!("signin:{sign_in}")
+}
+
+fn seq(state: &AppState) -> u64 {
+    state.wdb.engine().projection_state().applied_commit_seq()
+}
+
+fn socket_open(state: &AppState, socket_id: &str) -> bool {
+    state.socket_io().unwrap().sockets().iter().any(|socket| socket.id.to_string() == socket_id)
+}
+
+#[path = "fixtures/socket_connect.rs"]
+mod socket_connect;
+
+struct SocketClient {
+    app: Router,
+    sid: String,
+    socket_id: String,
+    events: Vec<Value>,
+}
+
+impl SocketClient {
+    async fn transport(app: &Router, method: Method, path: &str, body: String) -> String {
+        let response = tokio::time::timeout(
+            Duration::from_secs(3),
+            app.clone().oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(path)
+                    .header("content-type", "text/plain;charset=UTF-8")
+                    .body(Body::from(body))
+                    .unwrap(),
+            ),
+        )
+        .await
+        .expect("socket transport timed out")
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        String::from_utf8(to_bytes(response.into_body(), 1024 * 1024).await.unwrap().to_vec()).unwrap()
+    }
+
+    fn path(&self) -> String {
+        format!("/socket.io/?EIO=4&transport=polling&sid={}", self.sid)
+    }
+
+    async fn namespace(app: &Router, token: &str) -> (Self, String) {
+        let open = Self::transport(app, Method::GET, "/socket.io/?EIO=4&transport=polling", String::new()).await;
+        let open: Value = serde_json::from_str(open.strip_prefix('0').unwrap()).unwrap();
+        let mut client = Self {
+            app: app.clone(),
+            sid: open["sid"].as_str().unwrap().into(),
+            socket_id: String::new(),
+            events: vec![],
+        };
+        Self::transport(app, Method::POST, &client.path(), format!("40{}", json!({"token": token}))).await;
+        let result = client.namespace_answer().await;
+        if let Some(socket_id) = socket_connect::accepted_socket_id(&result) {
+            client.socket_id = socket_id;
+        }
+        (client, result)
+    }
+
+    async fn namespace_answer(&mut self) -> String {
+        socket_connect::within_connect_deadline(async {
+            for _ in 0..20 {
+                let batch = Self::transport(&self.app, Method::GET, &self.path(), String::new()).await;
+                let read = socket_connect::read_connect_batch(&batch, &mut self.events);
+                for _ in 0..read.pings {
+                    Self::transport(&self.app, Method::POST, &self.path(), "3".into()).await;
+                }
+                if let Some(answer) = read.answer {
+                    return answer;
+                }
+            }
+            panic!("no namespace answer to the connect packet");
+        })
+        .await
+    }
+
+    async fn connect(app: &Router, token: &str) -> Self {
+        let (mut client, result) = Self::namespace(app, token).await;
+        assert!(result.starts_with("40"), "{result}");
+        client.emit("join", json!("client-supplied identity is ignored")).await;
+        client.event("init").await;
+        client
+    }
+
+    async fn emit(&self, name: &str, payload: Value) {
+        Self::transport(&self.app, Method::POST, &self.path(), format!("42{}", json!([name, payload]))).await;
+    }
+
+    async fn event(&mut self, name: &str) -> Value {
+        for _ in 0..20 {
+            if let Some(index) = self.events.iter().position(|event| event[0] == name) {
+                return self.events.remove(index)[1].clone();
+            }
+            let result = Self::transport(&self.app, Method::GET, &self.path(), String::new()).await;
+            for packet in result.split('\u{1e}') {
+                if let Some(event) = packet.strip_prefix("42") {
+                    self.events.push(serde_json::from_str(event).unwrap());
+                } else if packet == "2" {
+                    Self::transport(&self.app, Method::POST, &self.path(), "3".into()).await;
+                }
+            }
+        }
+        panic!("no {name} event");
+    }
+}
+
+async fn canary(state: &AppState, uid: u64, content: &str) {
+    state
+        .socket_io()
+        .unwrap()
+        .to(format!("user-{uid}"))
+        .emit("private-canary", &json!({"content": content}))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn signing_out_one_sign_in_closes_its_tabs_and_leaves_other_devices() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let uid = member(&state, "member").await;
+    let app = app(&state);
+    let a1 = login(&app, "member").await;
+    let b = login(&app, "member").await;
+    let (status, renewed) = refresh(&app, &a1.refresh).await;
+    assert_eq!(status, StatusCode::OK, "{renewed}");
+    let a2 = Pair {
+        access: renewed["accessToken"].as_str().unwrap().into(),
+        refresh: renewed["refreshToken"].as_str().unwrap().into(),
+    };
+    let mut tab1 = SocketClient::connect(&app, &a1.access).await;
+    let mut tab2 = SocketClient::connect(&app, &a2.access).await;
+    let mut dev_b = SocketClient::connect(&app, &b.access).await;
+    canary(&state, uid, "before").await;
+    for client in [&mut tab1, &mut tab2, &mut dev_b] {
+        assert_eq!(client.event("private-canary").await["content"], "before");
+    }
+
+    let (status, body) = logout(&app, &a2.access).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({"success": true}));
+    assert!(!socket_open(&state, &tab1.socket_id), "a tab opened with an older token of the sign-in closes");
+    assert!(!socket_open(&state, &tab2.socket_id));
+    tab1.event("auth-revoked").await;
+    tab2.event("auth-revoked").await;
+    assert!(socket_open(&state, &dev_b.socket_id), "another device stays");
+    canary(&state, uid, "after").await;
+    assert_eq!(dev_b.event("private-canary").await["content"], "after");
+
+    assert_eq!(refresh(&app, &a2.refresh).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(refresh(&app, &a1.refresh).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(me(&app, &b.access).await, StatusCode::OK, "no sign-out everywhere");
+    assert_eq!(refresh(&app, &b.refresh).await.0, StatusCode::OK, "no sign-out everywhere");
+    assert_eq!(me(&app, &a1.access).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(me(&app, &a2.access).await, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn an_expired_access_token_still_ends_its_own_sign_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    member(&state, "member").await;
+    let app = app(&state);
+    let a = login(&app, "member").await;
+    let other = login(&app, "member").await;
+    let tab = SocketClient::connect(&app, &a.access).await;
+    let keep = SocketClient::connect(&app, &other.access).await;
+    let mut expired = claims_of(&a.access);
+    expired.exp = chrono::Utc::now().timestamp() - 600;
+    let (status, body) = logout(&app, &sign(&expired)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!socket_open(&state, &tab.socket_id));
+    assert!(socket_open(&state, &keep.socket_id));
+    assert_eq!(refresh(&app, &a.refresh).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(me(&app, &other.access).await, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn signing_out_twice_writes_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    member(&state, "member").await;
+    let app = app(&state);
+    let a = login(&app, "member").await;
+    assert_eq!(logout(&app, &a.access).await.0, StatusCode::OK);
+    let after_first = seq(&state);
+    let (status, body) = logout(&app, &a.access).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({"success": true}));
+    assert_eq!(seq(&state), after_first, "an ended sign-in is not written again");
+    assert!(state.revocations.read().await.jtis.contains_key(&sign_in_key(&a.access)));
+}
+
+#[tokio::test]
+async fn sign_in_logout_holds_behind_pause_and_fails_closed_when_fenced() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let uid = member(&state, "member").await as i64;
+    let app = app(&state);
+
+    let held = login(&app, "member").await;
+    let key = sign_in_key(&held.access);
+    let before = state.wdb.engine().barrier().current();
+    let paused = state.instance_operations.quiesce().await.unwrap();
+    let request_app = app.clone();
+    let token = held.access.clone();
+    let caller = tokio::spawn(async move { logout(&request_app, &token).await });
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while state.instance_operations.waiting_operations() == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(!caller.is_finished());
+    assert_eq!(state.wdb.engine().barrier().current(), before);
+    assert!(!state.revocations.read().await.jtis.contains_key(&key));
+    drop(paused);
+    let (status, body) = tokio::time::timeout(Duration::from_secs(3), caller).await.unwrap().unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(state.wdb.engine().barrier().current(), before + 1);
+    assert!(state.revocations.read().await.jtis.contains_key(&key));
+
+    let fenced = login(&app, "member").await;
+    let claims = claims_of(&fenced.access);
+    let before = state.wdb.engine().barrier().current();
+    state.wdb.engine().fence_local_writer().await.unwrap();
+    let (status, body) = logout(&app, &fenced.access).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_ne!(body.get("success"), Some(&json!(true)));
+    assert_eq!(state.wdb.engine().barrier().current(), before);
+    assert!(!state.revocations.read().await.jtis.contains_key(&sign_in_key(&fenced.access)));
+    assert!(!state.is_token_revoked(&claims.jti, uid, claims.iat).await, "the token still works in memory");
+}
+
+#[tokio::test]
+async fn refused_and_old_style_logouts_keep_todays_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let uid = member(&state, "member").await;
+    let app = app(&state);
+    let now = chrono::Utc::now().timestamp();
+    let plain = |exp: i64| JwtClaims {
+        sub: uid.to_string(),
+        username: "member".into(),
+        is_guest: false,
+        exp,
+        iat: now - 60,
+        jti: uuid::Uuid::new_v4().to_string(),
+        stepup: false,
+        token_type: "access".into(),
+    };
+
+    // An old-style token revokes only itself; another old-style socket stays.
+    let own = plain(now + 3600);
+    let sibling = plain(now + 3600);
+    let own_socket = SocketClient::connect(&app, &sign(&own)).await;
+    let sibling_socket = SocketClient::connect(&app, &sign(&sibling)).await;
+    assert_eq!(logout(&app, &sign(&own)).await.0, StatusCode::OK);
+    assert!(!socket_open(&state, &own_socket.socket_id));
+    assert!(socket_open(&state, &sibling_socket.socket_id));
+    assert!(state.is_token_revoked(&own.jti, uid as i64, own.iat).await);
+    assert_eq!(me(&app, &sign(&sibling)).await, StatusCode::OK);
+
+    let before = seq(&state);
+    // An expired old-style token is refused and ends nothing.
+    assert_eq!(logout(&app, &sign(&plain(now - 600))).await.0, StatusCode::UNAUTHORIZED);
+
+    let pair = login(&app, "member").await;
+    let base = claims_of(&pair.access);
+    let before = before.max(seq(&state));
+    let mut refresh_bearer = base.clone();
+    refresh_bearer.token_type = "refresh".into();
+    let mut stepup_bearer = base.clone();
+    stepup_bearer.stepup = true;
+    let mut too_old = base.clone();
+    too_old.exp = now - 32 * 24 * 3600;
+    let mut no_user = base.clone();
+    no_user.sub = "0".into();
+    let mut negative_iat = base.clone();
+    negative_iat.iat = -1;
+    for refused in [&refresh_bearer, &stepup_bearer, &too_old, &no_user, &negative_iat] {
+        assert_eq!(logout(&app, &sign(refused)).await.0, StatusCode::UNAUTHORIZED, "{:?}", refused);
+    }
+    // The real refresh token as the Bearer is refused too.
+    assert_eq!(logout(&app, &pair.refresh).await.0, StatusCode::UNAUTHORIZED);
+    // A token signed with another secret is refused.
+    let forged = jsonwebtoken::encode(&jsonwebtoken::Header::default(), &base, &jsonwebtoken::EncodingKey::from_secret(b"other-secret")).unwrap();
+    assert_eq!(logout(&app, &forged).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(seq(&state), before, "a refused sign-out writes nothing");
+    assert!(!state.revocations.read().await.jtis.contains_key(&sign_in_key(&pair.access)));
+    assert_eq!(me(&app, &pair.access).await, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_sign_in_already_cut_off_answers_ok_without_writing() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let uid = member(&state, "member").await as i64;
+    let app = app(&state);
+    let pair = login(&app, "member").await;
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    state.revoke_user(uid).await.unwrap();
+    let before = seq(&state);
+    let (status, body) = logout(&app, &pair.access).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(seq(&state), before);
+    assert!(!state.revocations.read().await.jtis.contains_key(&sign_in_key(&pair.access)));
+}

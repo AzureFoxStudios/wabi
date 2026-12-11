@@ -271,7 +271,7 @@ pub(crate) async fn ensure_human_principal(state: &AppState, user_id: i64) -> Re
 /// Resolve a `Bot <opaque-token>` credential against the bot registry and
 /// build the corresponding `AuthUser`. Returns Ok(None) for unknown/disabled
 /// tokens, Err when the bot account row cannot be loaded.
-async fn bot_auth_user(app_state: &AppState, token: &str) -> Result<Option<AuthUser>, AppError> {
+pub(crate) async fn bot_auth_user(app_state: &AppState, token: &str) -> Result<Option<AuthUser>, AppError> {
     let Some(bot_user_id) = app_state.bot_registry.authenticate(token).await else {
         return Ok(None);
     };

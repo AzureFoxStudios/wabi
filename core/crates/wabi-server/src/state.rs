@@ -321,6 +321,28 @@ impl RevocationStore {
             .is_some_and(|sign_in| self.jtis.contains_key(&Self::sign_in_revocation_key(sign_in)))
     }
 
+    /// Whether this token's sign-in needs no new entry to be ended: the
+    /// sign-in is already ended, or the global epoch, a whole-account denial
+    /// or the account's floor (outside the password-change exemption)
+    /// already refuses it. A revoked single token id does not count: its
+    /// sign-in's refresh token may still work.
+    pub(crate) fn sign_in_cut_off(&self, jti: &str, sub: i64, iat: i64) -> bool {
+        if iat < 0 || self.sign_in_ended(jti) || self.users.contains(&sub) {
+            return true;
+        }
+        let iat = iat as u64;
+        if self.epoch != 0 && iat < self.epoch {
+            return true;
+        }
+        self.user_iat_revoked.get(&sub).is_some_and(|floor| {
+            iat < *floor
+                && !self
+                    .user_jti_exemptions
+                    .get(&sub)
+                    .is_some_and(|set| set.contains(jti))
+        })
+    }
+
     /// Pure revocation decision used by `AppState::is_token_revoked`.
     /// `sub` is the user id, `iat` the token's issued-at timestamp.
     pub fn is_revoked(&self, jti: &str, sub: i64, iat: i64) -> bool {
@@ -1145,6 +1167,22 @@ impl AppState {
         self.update_revocations(move |guard| Some(Operation::Token {
             expires_at: (exp.max(0) as u64).max(guard.jtis.get(&jti).copied().unwrap_or(0)), jti,
         })).await
+    }
+
+    /// End one sign-in (owner's fifth reply, answer 8): every token it issued
+    /// is refused and its sockets close before this returns. Writes nothing
+    /// when the sign-in is already ended. The entry outlives the longest
+    /// token of the sign-in (30-day refresh plus the 15-minute access).
+    pub async fn end_sign_in(&self, sign_in: String) -> wabidb::error::Result<()> {
+        use wabidb::projections::auth_revocations::Operation;
+        let jti = RevocationStore::sign_in_revocation_key(&sign_in);
+        let expires_at = (chrono::Utc::now() + chrono::Duration::days(30) + chrono::Duration::minutes(15))
+            .timestamp()
+            .max(0) as u64;
+        self.update_revocations(move |guard| {
+            (!guard.jtis.contains_key(&jti)).then_some(Operation::Token { jti, expires_at })
+        })
+        .await
     }
 
     /// Force existing sessions out; a future password login remains possible.
