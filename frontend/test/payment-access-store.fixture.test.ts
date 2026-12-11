@@ -7,7 +7,12 @@ let sessionGeneration = 0;
 let clearSession: (server: string) => void = () => {};
 let loadAccess: () => Promise<any> = async () => ({ success: true, policy: null });
 
-mock.module('$lib/api', () => ({ getPaymentAccess: () => loadAccess() }));
+let accessCalls = 0;
+// refreshPaymentAccess renews the token before it asks; let it reach the request.
+const requestStarted = () => new Promise(resolve => setTimeout(resolve, 0));
+mock.module('$lib/api', () => ({ getPaymentAccess: () => { accessCalls += 1; return loadAccess(); } }));
+// Token renewal is a no-op here; the order is pinned by paymentAccessFreshToken.test.ts.
+mock.module('$lib/api/authRefresh', () => ({ ensureFreshAccessToken: async () => true }));
 mock.module('../src/lib/serverUrl', () => ({ getServerUrl: () => server, normalizeServerUrl: (value: string) => value }));
 // This fixture runs in its own Bun process: mocking auth, server selection
 // and API timing must not replace those modules for unrelated test suites.
@@ -86,6 +91,7 @@ describe('payment access refresh ownership', () => {
 		loadAccess = () => new Promise(resolve => { finishOld = resolve; });
 		const old = refreshPaymentAccess();
 		expect(refreshPaymentAccess()).toBe(old);
+		await requestStarted();
 		activeToken = 'replacement-account';
 		loadAccess = async () => ({ policy: { enabled: false, allowGuest: false, allowedRoleNames: [] }, actor: null });
 		await refreshPaymentAccess();
@@ -103,6 +109,7 @@ describe('payment access refresh ownership', () => {
 		let finish!: (value: any) => void;
 		loadAccess = () => new Promise(resolve => { finish = resolve; });
 		const pending = refreshPaymentAccess();
+		await requestStarted();
 		sessionGeneration += 1;
 		clearSession(server);
 		finish(allowed);
@@ -111,10 +118,22 @@ describe('payment access refresh ownership', () => {
 		expect(get(paymentAccessStore).canCreate).toBe(false);
 	});
 
+	test('without a token the server is not asked and payment UI stays hidden (answer 39)', async () => {
+		const previous = activeToken;
+		activeToken = '';
+		const before = accessCalls;
+		loadAccess = async () => ({ policy: { enabled: true, allowGuest: false, allowedRoleNames: ['member'] }, actor: { authenticated: true, blocked: false, canCreate: true } });
+		await refreshPaymentAccess();
+		expect(accessCalls).toBe(before);
+		expect(get(paymentAccessStore)).toEqual(resolvePaymentAccessSnapshot(null, null, null));
+		activeToken = previous;
+	});
+
 	test('a server switch rejects the old server response', async () => {
 		let finish!: (value: any) => void;
 		loadAccess = () => new Promise(resolve => { finish = resolve; });
 		const pending = refreshPaymentAccess();
+		await requestStarted();
 		server = 'https://another-payments.test';
 		finish({ policy: { enabled: true, allowGuest: false, allowedRoleNames: [] }, actor: { authenticated: true, blocked: false, canCreate: true } });
 		await pending;

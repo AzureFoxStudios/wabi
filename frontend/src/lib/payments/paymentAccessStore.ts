@@ -1,6 +1,7 @@
 import { writable } from 'svelte/store';
 import { getPaymentAccess, type PaymentAccessActorStatus, type PaymentAccessPolicy } from '$lib/api';
 import { authSessionGeneration, getAuthToken, onAuthSessionCleared } from '$lib/authSession';
+import { ensureFreshAccessToken } from '$lib/api/authRefresh';
 import { getServerUrl, normalizeServerUrl } from '../serverUrl';
 import { paymentAccountKey } from './paymentAccessContract';
 
@@ -69,15 +70,21 @@ export function refreshPaymentAccess(): Promise<void> {
 	const generation = ++refreshGeneration;
 	paymentAccessStore.set({ loaded: false, policyEnabled: false, canCreate: false, canViewPaymentUi: false });
 	const promise = (async () => {
+		// The server answers this only for an account credential (owner answer
+		// 39). Renew an expired access token first; with none, do not ask and
+		// keep the fail-closed snapshot (no payment UI).
+		await ensureFreshAccessToken(getServerUrl());
 		const token = getAuthToken();
 		let policy: PaymentAccessPolicy | null = null;
 		let actor: PaymentAccessActorStatus | null = null;
-		try {
-			const response = await getPaymentAccess(token);
-			policy = response.policy || null;
-			actor = response.actor || null;
-		} catch (error) {
-			console.warn('[Payments] Failed to load payment access:', error);
+		if (token) {
+			try {
+				const response = await getPaymentAccess(token);
+				policy = response.policy || null;
+				actor = response.actor || null;
+			} catch (error) {
+				console.warn('[Payments] Failed to load payment access:', error);
+			}
 		}
 		if (generation !== refreshGeneration || context !== accessContext()) return;
 		paymentAccessStore.set(resolvePaymentAccessSnapshot(policy, token, actor));

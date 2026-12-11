@@ -20,27 +20,30 @@ pub async fn get_payment_access(
     State(state): State<Arc<AppState>>,
     headers: axum::http::HeaderMap,
 ) -> Response {
-    let auth = super::authenticate_account(&headers, &state).await.ok();
-    if let Some(auth) = auth {
-        let admission = match super::access::admit_payment(&state, &auth).await {
-            Ok(admission) => admission,
-            Err(response) => return response,
-        };
-        let is_owner = admission.is_owner;
-        let import_legacy = admission.is_admin;
-        let operation_state = state.clone();
-        return admission
-            .run(&operation_state, async move {
-                payment_access_response(state, Some(auth), is_owner, import_legacy).await
-            })
-            .await;
-    }
-    payment_access_response(state, None, false, false).await
+    // Owner answer 39: signed-in people only. A caller with no credential or
+    // a bad one gets the same 401 the other payment routes give, not the
+    // stored policy. A guest login is an account credential and still reads it.
+    let auth = match super::authenticate_account(&headers, &state).await {
+        Ok(auth) => auth,
+        Err(response) => return response,
+    };
+    let admission = match super::access::admit_payment(&state, &auth).await {
+        Ok(admission) => admission,
+        Err(response) => return response,
+    };
+    let is_owner = admission.is_owner;
+    let import_legacy = admission.is_admin;
+    let operation_state = state.clone();
+    admission
+        .run(&operation_state, async move {
+            payment_access_response(state, auth, is_owner, import_legacy).await
+        })
+        .await
 }
 
 async fn payment_access_response(
     state: Arc<AppState>,
-    auth: Option<crate::auth_extractor::AuthUser>,
+    auth: crate::auth_extractor::AuthUser,
     is_owner: bool,
     import_legacy: bool,
 ) -> Response {
@@ -53,28 +56,17 @@ async fn payment_access_response(
     };
     // WS-3: the actor is now computed server-side from the persisted policy
     // and user blocks, matching the frontend PaymentAccessActorStatus contract.
-    let actor = match auth {
-        Some(auth) => match super::evaluate_payment_access_with_owner(
-            &state,
-            &policy,
-            auth.user_id,
-            auth.is_guest,
-            is_owner,
-        )
-        .await
-        {
-            Ok(actor) => actor,
-            Err(error) => return super::access_unavailable(&error),
-        },
-        None => serde_json::json!({
-            "authenticated": false,
-            "userId": null,
-            "roles": [],
-            "blocked": false,
-            "canCreate": false,
-            "reasonCode": "unauthenticated",
-            "reason": "Sign in to create payments."
-        }),
+    let actor = match super::evaluate_payment_access_with_owner(
+        &state,
+        &policy,
+        auth.user_id,
+        auth.is_guest,
+        is_owner,
+    )
+    .await
+    {
+        Ok(actor) => actor,
+        Err(error) => return super::access_unavailable(&error),
     };
     Json(json!({ "success": true, "policy": policy, "actor": actor })).into_response()
 }
