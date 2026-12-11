@@ -5,7 +5,16 @@
 //! - GET  /api/blobs/{hash}/meta — get blob metadata.
 //! - GET  /api/blobs — list non-deleted blobs (admin only).
 //!
-//! Upload needs a signed-in, non-guest account. Download and metadata need
+//! Upload needs a signed-in, non-guest account. When `channelId` is given, the
+//! caller must also pass the ordinary room access check for it (the check that
+//! decides who may read that room); a refused tag gets 403 "channel tag
+//! refused" whatever the reason (no such room, a DM or group the caller is not
+//! in, a ban, a role gate, an ordinary room not joined by a non-admin), and
+//! nothing is stored. `messageId` is not checked. A duplicate upload of bytes
+//! already stored returns the first upload's details and keeps its labels
+//! (uploader, channelId, messageId); the later caller's tag is not recorded.
+//!
+//! Download and metadata need
 //! either a signed-in account (any account the auth extractor accepts, guests
 //! and bot tokens included) or a paired helper node with the blob-cache
 //! capability (`x-wabi-node-id` + `x-wabi-node-secret`). Anyone else gets 401
@@ -79,6 +88,21 @@ async fn upload_blob(
 ) -> Result<Json<UploadBlobResponse>, BlobApiError> {
     if auth.is_guest {
         return Err(BlobApiError::Unauthorized);
+    }
+    // The room tag is a label, so this is the ordinary room access check, not
+    // the posting check. Every refusal gets the same answer, so the route
+    // does not tell a caller whether a room exists.
+    if let Some(channel_id) = q.channel_id.as_deref() {
+        match crate::channel_access::require_access(&state, auth.user_id, channel_id).await {
+            Ok(_) => {}
+            Err(crate::error::AppError::NotFound(_)) | Err(crate::error::AppError::Forbidden(_)) => {
+                return Err(BlobApiError::TagRefused);
+            }
+            Err(error) => {
+                tracing::warn!("blob upload tag check failed: {error}");
+                return Err(BlobApiError::TagUnavailable);
+            }
+        }
     }
     let uploaded_by = Some(auth.user_id.to_string());
     let meta = state
@@ -299,6 +323,10 @@ pub enum BlobApiError {
     Io(String),
     /// A check the answer depends on could not be read.
     Unavailable,
+    /// The upload's channelId names a room the caller cannot open (or none).
+    TagRefused,
+    /// The upload's channelId could not be checked.
+    TagUnavailable,
 }
 
 impl From<BlobRegistryError> for BlobApiError {
@@ -328,6 +356,10 @@ impl IntoResponse for BlobApiError {
             }
             BlobApiError::Unavailable => {
                 (StatusCode::SERVICE_UNAVAILABLE, "storage could not be checked")
+            }
+            BlobApiError::TagRefused => (StatusCode::FORBIDDEN, "channel tag refused"),
+            BlobApiError::TagUnavailable => {
+                (StatusCode::SERVICE_UNAVAILABLE, "the room could not be checked")
             }
         };
         (status, body).into_response()

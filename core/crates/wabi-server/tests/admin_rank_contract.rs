@@ -600,6 +600,17 @@ async fn admin_revoke_refusal_for_a_private_chat_file_names_no_uploader() {
 /// Upload `bytes` through `POST /blobs/upload` as `bearer`, tagged with
 /// `channel_id` when given.
 async fn upload_blob(app: &Router, bearer: &str, name: &str, channel_id: Option<&str>, bytes: &[u8]) {
+    let (status, body) = try_upload_blob(app, bearer, name, channel_id, bytes).await;
+    assert_eq!(status, StatusCode::OK, "upload {name}: {body}");
+}
+
+async fn try_upload_blob(
+    app: &Router,
+    bearer: &str,
+    name: &str,
+    channel_id: Option<&str>,
+    bytes: &[u8],
+) -> (StatusCode, String) {
     let mut uri = format!("/blobs/upload?originalName={name}&mimeType=text%2Fplain");
     if let Some(channel_id) = channel_id {
         uri.push_str(&format!("&channelId={channel_id}"));
@@ -619,7 +630,23 @@ async fn upload_blob(app: &Router, bearer: &str, name: &str, channel_id: Option<
         .unwrap();
     let status = response.status();
     let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
-    assert_eq!(status, StatusCode::OK, "upload {name}: {}", String::from_utf8_lossy(&body));
+    (status, String::from_utf8_lossy(&body).into_owned())
+}
+
+async fn store_tagged_blob(state: &AppState, uploader: u64, name: &str, tag: &str, bytes: &[u8]) {
+    state
+        .blob_registry
+        .store_blob(
+            bytes,
+            name.to_string(),
+            "text/plain".to_string(),
+            Some(uploader.to_string()),
+            Some(tag.to_string()),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
 }
 
 fn blob_names(raw: &str) -> std::collections::BTreeSet<String> {
@@ -644,11 +671,14 @@ async fn admins_are_not_listed_blobs_tagged_with_private_chats_they_are_not_in()
     let admin_a_token = token(&state, admin_a, "admin-a-session", false);
     let admin_b_token = token(&state, admin_b, "admin-b-session", false);
     let owner_token = token(&state, owner, "owner-session", false);
+    state.wdb.add_channel_member(&t, member, MemberRole::Member).await.unwrap();
     upload_blob(&app, &member_token, "g-blob.txt", Some(&g), b"g blob bytes").await;
-    upload_blob(&app, &member_token, "gone-blob.txt", Some("dm-gone-123"), b"gone blob bytes").await;
+    // Stored directly: stands in for a record tagged before the upload route checked tags.
+    store_tagged_blob(&state, member, "gone-blob.txt", "dm-gone-123", b"gone blob bytes").await;
     upload_blob(&app, &member_token, "t-blob.txt", Some(&t), b"t blob bytes").await;
     upload_blob(&app, &member_token, "free-blob.txt", None, b"free blob bytes").await;
-    upload_blob(&app, &admin_a_token, "mine-blob.txt", Some(&g), b"mine blob bytes").await;
+    // Stored directly: stands in for a record tagged before the upload route checked tags.
+    store_tagged_blob(&state, admin_a, "mine-blob.txt", &g, b"mine blob bytes").await;
     let before = applied(&state);
     let set = |names: &[&str]| -> std::collections::BTreeSet<String> {
         names.iter().map(|name| name.to_string()).collect()
@@ -686,4 +716,89 @@ async fn admins_are_not_listed_blobs_tagged_with_private_chats_they_are_not_in()
 
     // (5) Listing writes nothing.
     assert_eq!(applied(&state), before, "a list wrote to the store");
+}
+
+fn guest_token(state: &AppState, uid: u64) -> String {
+    let now = chrono::Utc::now().timestamp();
+    jsonwebtoken::encode(
+        &jsonwebtoken::Header::default(),
+        &JwtClaims {
+            sub: uid.to_string(),
+            username: format!("user-{uid}"),
+            is_guest: true,
+            exp: now + 3600,
+            iat: now - 10,
+            jti: "guest-session".into(),
+            stepup: false,
+            token_type: "access".into(),
+        },
+        &jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes()),
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn blob_upload_refuses_a_room_tag_the_uploader_cannot_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (owner, admin_a, admin_b, member) = seed(&state).await;
+    let app = app(&state);
+    let g = private_chat(&state, "secret group", ChannelKind::GroupDm, &[admin_b, owner]).await;
+    let t = state.wdb.create_channel("general", ChannelKind::Text, owner, false).await.unwrap();
+    state.wdb.add_channel_member(&t, member, MemberRole::Member).await.unwrap();
+    let u = state.wdb.create_channel("unjoined", ChannelKind::Text, owner, false).await.unwrap();
+    let member_token = token(&state, member, "member-session", false);
+    let admin_a_token = token(&state, admin_a, "admin-a-session", false);
+    let admin_b_token = token(&state, admin_b, "admin-b-session", false);
+    let before = applied(&state);
+
+    // Every refusal gives the same answer, whatever the reason, so the route
+    // does not tell a caller whether a room exists.
+    let refusals: [(&str, &str, &str); 7] = [
+        ("member tags a group it is not in", &member_token, &g),
+        ("admin tags a group it is not in", &admin_a_token, &g),
+        ("member tags an invented DM", &member_token, "dm-invented-1"),
+        ("member tags an invented group", &member_token, "group-invented-1"),
+        ("member tags a missing room", &member_token, "no-such-room"),
+        ("member tags a room it has not joined", &member_token, &u),
+        ("member sends an empty tag", &member_token, ""),
+    ];
+    for (index, (case, bearer, tag)) in refusals.iter().enumerate() {
+        let bytes = format!("refused blob bytes {index}");
+        let (status, body) =
+            try_upload_blob(&app, bearer, &format!("refused-{index}.txt"), Some(tag), bytes.as_bytes()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{case}: {body}");
+        assert_eq!(body, "channel tag refused", "{case}");
+    }
+    assert!(
+        state.blob_registry.list_blobs().await.is_empty(),
+        "a refused upload was stored"
+    );
+    assert_eq!(applied(&state), before, "a refused upload wrote to the store");
+
+    // Twins: a room the caller can open keeps its tag.
+    let allowed: [(&str, &str, &str); 3] = [
+        ("member tags a room it joined", &member_token, &t),
+        ("group member tags its group", &admin_b_token, &g),
+        ("admin tags an ordinary room it has not joined", &admin_a_token, &u),
+    ];
+    for (index, (case, bearer, tag)) in allowed.iter().enumerate() {
+        let bytes = format!("allowed blob bytes {index}");
+        let (status, body) =
+            try_upload_blob(&app, bearer, &format!("allowed-{index}.txt"), Some(tag), bytes.as_bytes()).await;
+        assert_eq!(status, StatusCode::OK, "{case}: {body}");
+        let body: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(body["meta"]["channelId"], json!(tag), "{case}: {body}");
+    }
+
+    // An untagged upload works as before.
+    let (status, body) = try_upload_blob(&app, &member_token, "free.txt", None, b"free bytes").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["meta"]["channelId"], Value::Null, "{body}");
+
+    // A guest still cannot upload at all.
+    let guest = guest_token(&state, member);
+    let (status, body) = try_upload_blob(&app, &guest, "guest.txt", Some(&t), b"guest bytes").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
 }

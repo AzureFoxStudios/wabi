@@ -614,10 +614,13 @@ A defensive security review of wabi-server/socket.io/addons/Tauri was conducted
   out, for an admin who is not the owner, a blob tagged with a DM or group
   that admin is not in, unless the admin uploaded it. The owner and members
   of that chat still see it. The response has no count of what was left out;
-  if a membership check cannot be read, it answers 503. A blob's chat id is
-  whatever its uploader declared at upload and is not checked, so a member
-  can tag a blob with a chat id to keep it out of other admins' list (the
-  owner still sees it, and its bytes are unchanged). This hides entries in
+  if a membership check cannot be read, it answers 503. The upload route
+  (`POST /api/blobs/upload`) now checks a blob's chat id against the
+  uploader's room access and answers 403 "channel tag refused" to a chat id
+  the uploader cannot open, so a member can no longer tag a new blob with a
+  chat it is not in, or an invented one, to keep it out of other admins'
+  list. Blobs stored before this change, and duplicates of already stored
+  bytes, keep the labels they were first stored with. This hides entries in
   the app and its API only: `blob_registry.json` stays readable on disk to
   whoever runs the machine.
 - Owner removal of a private chat's file (Question 27). When the owner
