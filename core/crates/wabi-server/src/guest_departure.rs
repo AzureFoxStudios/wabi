@@ -79,11 +79,35 @@ pub(crate) async fn evaluate_at(app: &AppState, now_micros: i64) -> GuestStandin
 
 /// Called after a guest account is created. Marks guest access open, so a
 /// later closing signs this guest out. If guest access closed while the
-/// account was being made, the next pass revokes guest rows again.
+/// account was being made, the next pass revokes guest rows again; the guest
+/// route also re-reads the setting itself (`admit_new_guest`).
 pub(crate) async fn guest_admitted(app: &AppState) {
     if evaluate_at(app, now_micros()).await == GuestStanding::Closed {
         *app.guest_departure_clock.lock().await = DepartureClock::Expired { rows_revoked: false };
     }
+}
+
+/// The guest route's step after the account is made and before any token is
+/// minted. Returns the refusal if the guest must not be signed in.
+///
+/// The join setting is read again here because a closing pass may have
+/// listed accounts just before this one was committed and then recorded the
+/// closing as done; the clock alone would then leave this guest signed in.
+/// Any pass that ran its list after the commit sees this account itself, so
+/// the two together leave no gap. An unreadable setting refuses.
+#[doc(hidden)]
+pub async fn admit_new_guest(app: &AppState, user_id: i64) -> crate::error::Result<Option<&'static str>> {
+    guest_admitted(app).await;
+    let refusal = match crate::api::auth::guest_admission_refusal(app) {
+        Ok(None) => return Ok(None),
+        Ok(Some(reason)) => Ok(Some(reason)),
+        Err(error) => Err(error),
+    };
+    if let Err(error) = app.revoke_user(user_id).await {
+        // No token is minted either way; the refused account holds none.
+        tracing::error!(%error, user_id, "[guest-departure] could not revoke a guest refused at creation");
+    }
+    refusal
 }
 
 /// Is this account one the guest reaper treats as a guest? Same rule as

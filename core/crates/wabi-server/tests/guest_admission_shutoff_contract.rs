@@ -387,7 +387,21 @@ async fn a_guest_refresh_names_the_closing() {
     assert_eq!(status, StatusCode::OK, "{reply}");
 }
 
-/// A server restarted while closed signs its guests out on the first pass.
+/// Wait for the startup pass that the socket layer spawns. Nothing in the
+/// test runs a pass by hand.
+async fn wait_until_revoked(state: &AppState, token: &str) -> bool {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while tokio::time::Instant::now() < deadline {
+        if token_revoked(state, token).await {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    false
+}
+
+/// A server restarted while closed signs its guests out at boot, through the
+/// startup pass the socket layer starts, not a minute later.
 #[tokio::test(flavor = "current_thread")]
 async fn a_restart_while_closed_signs_out_at_boot() {
     let dir = tempfile::tempdir().unwrap();
@@ -404,13 +418,87 @@ async fn a_restart_while_closed_signs_out_at_boot() {
         json!({"mode": "open", "allowGuest": false, "allowRegister": true, "emailVerifyRequired": false}));
     let state = reopen_server(dir.path()).await;
     assert!(!token_revoked(&state, &guest_access).await, "precondition: still valid after restart");
-    assert_eq!(wabi_server::guest_departure::enforce_guest_admission_at(&state, now_micros()).await, 1);
-    assert!(token_revoked(&state, &guest_access).await);
+    let _app = app(&state);
+    assert!(wait_until_revoked(&state, &guest_access).await, "guest not signed out at boot");
     assert!(!token_revoked(&state, &member_access).await);
-    // The revocation is durable: it survives another restart.
+    // The revocation is durable: it survives another restart. The installed
+    // Socket.IO handle refers back to the state; release it so the engine
+    // closes.
+    drop(_app);
+    state.sio.write().unwrap().take();
     drop(state);
     let state = reopen_server(dir.path()).await;
     assert!(token_revoked(&state, &guest_access).await);
+    assert!(!token_revoked(&state, &member_access).await);
+}
+
+/// A desktop-hosted server closes guest access even when the saved setting is
+/// open: guests already on file are signed out at boot, members are not.
+#[tokio::test(flavor = "current_thread")]
+async fn a_desktop_hosted_server_signs_out_existing_guests_at_boot() {
+    let dir = tempfile::tempdir().unwrap();
+    let (guest_access, member_access) = {
+        let state = server(dir.path()).await;
+        let (member, _owner) = accounts(&state).await;
+        let app = create_api_router(state.clone()).with_state(state.clone());
+        write_auth_policy(dir.path(), open_policy());
+        let (_guest, access, _refresh) = new_guest(&app, "desktop").await;
+        (access, token(&state, member, "access"))
+    };
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let state = loop {
+        match AppState::new_with_desktop_bootstrap(config(dir.path()), Some("desktop-bootstrap-test-capability-0123456789".into())).await {
+            Ok(state) => break Arc::new(state),
+            Err(error)
+                if error
+                    .downcast_ref::<wabidb::error::WabiError>()
+                    .is_some_and(|error| matches!(error, wabidb::error::WabiError::AlreadyRunning))
+                    && tokio::time::Instant::now() < deadline =>
+            {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            Err(error) => panic!("reopen failed: {error:?}"),
+        }
+    };
+    assert!(!token_revoked(&state, &guest_access).await, "precondition: still valid after restart");
+    let _app = app(&state);
+    assert!(wait_until_revoked(&state, &guest_access).await, "guest not signed out on a desktop-hosted server");
+    assert!(!token_revoked(&state, &member_access).await);
+}
+
+/// A guest whose account is made while guest access closes is refused, not
+/// left signed in: the closing pass may have listed accounts just before this
+/// one was created and then marked the closing done.
+#[tokio::test(flavor = "current_thread")]
+async fn a_guest_created_as_access_closes_is_refused_and_revoked() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, _owner) = accounts(&state).await;
+    write_auth_policy(dir.path(), open_policy());
+    // The route checked admission while open, then made the account.
+    let guest = state.wdb.create_user("late-guest", None, "").await.unwrap();
+    let earlier = token(&state, guest, "access");
+    // Guest access closes, and the closing pass finishes, before the route
+    // reaches its post-create step.
+    write_auth_policy(dir.path(),
+        json!({"mode": "open", "allowGuest": false, "allowRegister": true, "emailVerifyRequired": false}));
+    wabi_server::guest_departure::enforce_guest_admission_at(&state, now_micros()).await;
+    let refusal = wabi_server::guest_departure::admit_new_guest(&state, guest as i64).await.unwrap();
+    assert_eq!(refusal, Some("Guest access is disabled on this server"));
+    assert!(token_revoked(&state, &earlier).await);
+    assert!(!token_revoked(&state, &token(&state, member, "access")).await);
+}
+
+/// Allowed twin: a guest created while guest access stays open is admitted.
+#[tokio::test(flavor = "current_thread")]
+async fn a_guest_created_while_open_is_admitted() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let _ = accounts(&state).await;
+    write_auth_policy(dir.path(), open_policy());
+    let guest = state.wdb.create_user("on-time-guest", None, "").await.unwrap();
+    let refusal = wabi_server::guest_departure::admit_new_guest(&state, guest as i64).await.unwrap();
+    assert_eq!(refusal, None);
 }
 
 /// Allowed twin: with guest access open nothing is touched.

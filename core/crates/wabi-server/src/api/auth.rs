@@ -845,8 +845,11 @@ async fn handle_guest(
         state.wdb.create_user(&username, None, "").await?
     };
     let user_id = user_id_u64 as i64;
-    // A later closing of guest access must sign this guest out (question 2).
-    crate::guest_departure::guest_admitted(&state).await;
+    // A later closing of guest access must sign this guest out, and a closing
+    // that raced this creation refuses it here (question 2).
+    if let Some(reason) = crate::guest_departure::admit_new_guest(&state, user_id).await? {
+        return Err(AppError::Forbidden(reason.into()));
+    }
 
     let (access_token, refresh_token) =
         generate_account_jwts(&state, user_id, &username, true, None, None).await?;
