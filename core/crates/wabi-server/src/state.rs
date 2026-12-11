@@ -385,11 +385,14 @@ impl RevocationStore {
     /// Applies the global epoch, whole-user and per-user floor (with the
     /// exempted session) arms of `is_revoked`. The explicit-jti arm is left
     /// out because its entries are pruned after expiry; a single-session
-    /// sign-out removes that session's devices directly instead.
+    /// sign-out removes that session's devices directly instead. An ended
+    /// sign-in (owner's fifth reply, answer 8) does count: its devices are
+    /// also deleted at sign-out, so the pruning of that entry later does
+    /// not bring them back.
     /// A legacy record (empty `jti`) carries no session: it is cut off when
     /// it was registered before the latest global or account cutoff.
     pub fn push_session_cut_off(&self, user_id: i64, jti: &str, iat: i64, updated_at_ms: i64) -> bool {
-        if self.users.contains(&user_id) {
+        if self.users.contains(&user_id) || self.sign_in_ended(jti) {
             return true;
         }
         if jti.is_empty() {

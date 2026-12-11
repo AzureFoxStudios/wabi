@@ -392,3 +392,70 @@ async fn own_password_change_keeps_push_for_the_session_that_changed_it() {
         "the session that changed the password keeps push; the other session's device does not"
     );
 }
+
+/// The claims inside a token this fixture signed, without checking expiry.
+fn claims_of(state: &AppState, token: &str) -> JwtClaims {
+    let mut validation = jsonwebtoken::Validation::default();
+    validation.validate_exp = false;
+    jsonwebtoken::decode::<JwtClaims>(
+        token,
+        &jsonwebtoken::DecodingKey::from_secret(state.config.jwt_secret.as_bytes()),
+        &validation,
+    )
+    .unwrap()
+    .claims
+}
+
+/// Owner's fifth reply, answer 8: signing out one sign-in ends it on the
+/// server. Its push devices stop and are deleted even when the access token
+/// had already expired (so the device's own push DELETE would be refused),
+/// while another sign-in of the same account keeps push.
+#[tokio::test]
+async fn signing_out_one_sign_in_stops_its_push_only() {
+    let f = fixture().await;
+    let first = sign_in(&f.app, "push-member-a").await;
+    let second = sign_in(&f.app, "push-member-a").await;
+    let first_claims = claims_of(&f.state, &first);
+    let second_claims = claims_of(&f.state, &second);
+    assert_ne!(
+        first_claims.jti.split_once('.').map(|(sign_in, _)| sign_in),
+        second_claims.jti.split_once('.').map(|(sign_in, _)| sign_in),
+        "two logins are two sign-ins"
+    );
+    register(&f.state, record(f.a, "a-phone", &first_claims.jti, first_claims.iat)).await;
+    register(&f.state, record(f.a, "a-laptop", &second_claims.jti, second_claims.iat)).await;
+    register(&f.state, record(f.b, "b-phone", "b-session", now())).await;
+    // Twin: before the sign-out both sign-ins get push.
+    assert_eq!(deliverable(&f.state, f.a).await, ["a-laptop", "a-phone"]);
+
+    // The phone's access token has expired by the time it signs out.
+    let expired = jsonwebtoken::encode(
+        &jsonwebtoken::Header::default(),
+        &JwtClaims { exp: now() - 600, ..first_claims.clone() },
+        &jsonwebtoken::EncodingKey::from_secret(f.state.config.jwt_secret.as_bytes()),
+    )
+    .unwrap();
+    let (status, body) = request(&f.app, Method::POST, "/auth/logout", Some(&expired), None, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    assert_eq!(stored(&f.state, f.a).await, ["a-laptop"], "sign-out deletes that sign-in's device");
+    assert_eq!(deliverable(&f.state, f.a).await, ["a-laptop"], "the other sign-in keeps push");
+    assert_eq!(deliverable(&f.state, f.b).await, ["b-phone"], "another account is untouched");
+}
+
+/// A record of an ended sign-in that was not deleted at sign-out (for example
+/// the deletion failed) is still never delivered to, and is deleted at the
+/// next delivery attempt. Other sign-ins and legacy records are unaffected.
+#[tokio::test]
+async fn ended_sign_in_gets_no_push_at_delivery() {
+    let f = fixture().await;
+    let issued = now();
+    register(&f.state, record(f.a, "a-phone", "0123abcd-0e0d.token-one", issued)).await;
+    register(&f.state, record(f.a, "a-laptop", "4567cdef-0eee.token-two", issued)).await;
+    register(&f.state, record(f.a, "a-legacy", "", issued)).await;
+    assert_eq!(deliverable(&f.state, f.a).await, ["a-laptop", "a-legacy", "a-phone"]);
+
+    f.state.end_sign_in("0123abcd-0e0d".into()).await.unwrap();
+    assert_eq!(deliverable(&f.state, f.a).await, ["a-laptop", "a-legacy"], "an ended sign-in still gets push");
+    assert_eq!(stored(&f.state, f.a).await, ["a-laptop", "a-legacy"], "the ended sign-in's device is deleted");
+}

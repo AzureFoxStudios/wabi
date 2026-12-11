@@ -263,6 +263,25 @@ impl WebPushStore {
         Ok(removed)
     }
 
+    /// Remove every device registered by any token of one sign-in (records
+    /// whose `session_jti` is `<sign_in>.<token>`), used when that sign-in
+    /// is signed out. Records without a sign-in id are kept.
+    pub async fn remove_for_sign_in(&self, sign_in: &str) -> anyhow::Result<usize> {
+        if sign_in.is_empty() {
+            return Ok(0);
+        }
+        let mut guard = self.inner.write().await;
+        let before = guard.subscriptions.len();
+        guard.subscriptions.retain(|_, r| {
+            crate::state::RevocationStore::sign_in_of(&r.session_jti) != Some(sign_in)
+        });
+        let removed = before - guard.subscriptions.len();
+        if removed > 0 {
+            self.persist_locked(&guard)?;
+        }
+        Ok(removed)
+    }
+
     pub async fn remove_user_device(&self, user_id: i64, device_id: &str) -> anyhow::Result<()> {
         let mut guard = self.inner.write().await;
         guard.subscriptions.retain(|_, r| !(r.user_id == user_id && r.device_id == device_id));

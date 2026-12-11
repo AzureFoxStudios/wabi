@@ -600,7 +600,12 @@ async fn handle_logout(
         .await
         .sign_in_cut_off(&claims.jti, sub, claims.iat);
     if !already_cut_off {
-        state.end_sign_in(sign_in).await?;
+        state.end_sign_in(sign_in.clone()).await?;
+    }
+    // The device's own push unsubscribe is often refused at sign-out (its
+    // access token has expired), so the sign-in's push devices go here too.
+    if let Err(error) = state.push_store.remove_for_sign_in(&sign_in).await {
+        tracing::warn!("logout: could not delete the signed-out sign-in's push devices: {error}");
     }
     Ok(Json(json!({ "success": true })))
 }
