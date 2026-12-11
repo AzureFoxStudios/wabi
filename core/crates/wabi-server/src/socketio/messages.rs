@@ -170,6 +170,25 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
             return;
         }
     }
+    // Answer 14: only moderators and above post in Announcement channels. Read
+    // the stored kind, not get_channel_kind, which hides a read error as None.
+    let poster_check = match state.app.wdb.get_channel(&channel_id).await {
+        Ok(Some(channel)) => {
+            crate::channel_access::require_announcement_poster(&state.app, user_id_num, channel.channel_kind).await
+        }
+        Ok(None) | Err(_) => Err(crate::error::AppError::Internal("Channel posting rule could not be checked".into())),
+    };
+    match poster_check {
+        Ok(()) => {}
+        Err(crate::error::AppError::Forbidden(_)) => {
+            fail("announcement_staff_only", "rejected", "Only moderators and above can post in announcement channels.");
+            return;
+        }
+        Err(_) => {
+            fail("authorization_unavailable", "rejected", "Channel permissions could not be checked. The message was not sent.");
+            return;
+        }
+    }
 
     // Encryption transitions and durable message writes share one ordering
     // boundary, including the new-room pending state and explicit fallback.

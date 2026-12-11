@@ -622,6 +622,9 @@ async fn authorize_bot_post<'a>(
             "Bot is timed out in this channel".into(),
         ));
     }
+    // Answer 14: bots hold no staff rank, so they never post in an
+    // Announcement channel. Reads the bot registry: keep before admit_current.
+    crate::channel_access::require_announcement_poster(state, auth.user_id, channel.channel_kind).await?;
     let retention_guard = state.retention_policy_lock.lock().await;
     let credential = auth.admit_current(state).await?;
     crate::api::e2ee::require_bot_post_allowed(state, &credential, &req.channel_id).await?;

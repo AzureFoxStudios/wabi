@@ -15,6 +15,7 @@ Rules:
 - Each listed role says whether **members may pick it themselves** in Welcome. Roles that do not are given only by staff.
 - Staff give or take any listed role in People: on themselves, or on an account they strictly outrank (an admin cannot change the owner's or another admin's roles).
 - A room can **need a role**. Only holders see and use it. Moderators, admins and the owner can always open it. A room that moderators must not see uses the admin minimum rank instead (the owner can open everything).
+- In an **Announcement channel** only moderators, admins and the owner post messages, edit messages, start or reply to forum threads and promote attachments to Lore; members, guests and bots cannot (owner's answer 14: members read and react). It is a rank threshold, so listed roles and the admins-on-admins switch do not change it.
 - Signed-in members can see who holds which role (the profile card lists them). Guests cannot.
 
 ## Admins can act on other admins

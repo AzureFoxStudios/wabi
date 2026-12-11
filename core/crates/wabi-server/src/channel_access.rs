@@ -291,12 +291,37 @@ pub async fn require_participation(state: &AppState, user_id: i64, channel_id: &
 
 /// Chat-like writes (forum threads and posts) also stop under a channel mute,
 /// as a chat send does. Fails closed when the mute cannot be read.
+/// Announcement channels also stop anyone below moderator (answer 14).
 pub async fn require_chat_participation(state: &AppState, user_id: i64, channel_id: &str) -> Result<Channel> {
     let channel = require_participation(state, user_id, channel_id).await?;
     match state.wdb.is_user_muted(channel_id, user_id as u64).await {
-        Ok(false) => Ok(channel),
+        Ok(false) => {
+            require_announcement_poster(state, user_id, channel.channel_kind).await?;
+            Ok(channel)
+        }
         Ok(true) => Err(AppError::Forbidden("You are muted in this channel".into())),
         Err(_) => Err(AppError::Internal("Channel restriction enforcement unavailable".into())),
+    }
+}
+
+/// Owner's answer 14: in an Announcement channel only a moderator, an admin or
+/// the owner posts, edits a message, or starts or replies to a forum thread;
+/// everyone else reads and reacts. Other kinds pass. A rank threshold only:
+/// bots and accounts without a staff role rank 0, and the admins-on-admins
+/// switch is not read. Fails closed when the rank cannot be read.
+///
+/// Reads the bot registry (through `staff_rank`), so a bot path must call it
+/// before it holds its bot credential.
+pub async fn require_announcement_poster(state: &AppState, user_id: i64, kind: ChannelKind) -> Result<()> {
+    if kind != ChannelKind::Announcement {
+        return Ok(());
+    }
+    match state.staff_rank(user_id).await {
+        Some(rank) if rank >= 1 => Ok(()),
+        Some(_) => Err(AppError::Forbidden(
+            "Only moderators and above can post in announcement channels".into(),
+        )),
+        None => Err(AppError::Internal("Channel posting rule could not be checked".into())),
     }
 }
 

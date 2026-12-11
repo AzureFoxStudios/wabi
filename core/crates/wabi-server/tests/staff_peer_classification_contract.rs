@@ -112,6 +112,7 @@ const TABLE: &[(&str, &str, &str, Class)] = &[
     ("api/workspace_present.rs", "control", ".outranks(", Peer("CommunityContent")),
     ("api/workspace_present.rs", "control", ".outranks_or_peer(", Peer("CommunityContent")),
     ("api/workspace_present.rs", "control", ".outranks_or_peer(", Peer("CommunityContent")),
+    ("channel_access.rs", "require_announcement_poster", ".staff_rank(", Strict),
     ("socketio/badges_ops.rs", "handle_assign_badge", ".outranks(", Strict),
     ("socketio/badges_ops.rs", "handle_remove_badge", ".outranks(", Strict),
     ("socketio/breakout_ops.rs", "on_close_breakout_rooms", ".outranks_or_peer(", Peer("VoiceModeration")),

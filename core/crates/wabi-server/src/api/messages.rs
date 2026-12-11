@@ -156,7 +156,7 @@ async fn send_message(
     admission.run(&operation_state, async move {
         // Channel policy changes use this same boundary when evicting live rooms.
         let retention_guard = state.retention_policy_lock.lock().await;
-        crate::channel_access::require_access(&state, auth.user_id, &req.channel_id).await?;
+        let channel = crate::channel_access::require_access(&state, auth.user_id, &req.channel_id).await?;
         match state.wdb.require_local_room_owner(&req.channel_id, "send_message") {
             Ok(()) => {}
             Err(wabidb::error::WabiError::Validation { .. }) => {
@@ -176,6 +176,8 @@ async fn send_message(
             Ok(true) => return Err(AppError::Forbidden("You are muted in this channel".into())),
             Err(_) => return Err(AppError::Internal("Channel permissions could not be checked; message refused".into())),
         }
+        // Answer 14: only moderators and above post in Announcement channels.
+        crate::channel_access::require_announcement_poster(&state, auth.user_id, channel.channel_kind).await?;
 
         // Serialize policy changes with the message commit so a pending room
         // cannot write plaintext after a participant enables encryption.

@@ -90,6 +90,18 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
             return;
         }
     }
+    // Answer 14: only moderators and above post, or edit, in Announcement channels.
+    match crate::channel_access::require_announcement_poster(&state.app, my_user_id, channel.channel_kind).await {
+        Ok(()) => {}
+        Err(crate::error::AppError::Forbidden(_)) => {
+            let _ = socket.emit("edit-error", &json!({ "messageId": message_id, "code": "announcement_staff_only", "error": "Only moderators and above can post in announcement channels." }));
+            return;
+        }
+        Err(_) => {
+            let _ = socket.emit("edit-error", &json!({ "messageId": message_id, "code": "authorization_unavailable", "error": "Channel permissions could not be checked. The message was not changed." }));
+            return;
+        }
+    }
 
     let is_admin = my_user_id > 0 && !is_private_conversation && state.app.is_admin(my_user_id).await;
     let mut owns_message = false;

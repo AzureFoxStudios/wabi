@@ -865,6 +865,84 @@ async fn a_muted_member_cannot_promote_into_the_muted_channel() {
     );
 }
 
+/// Answer 14: a promote posts a chat announcement as the caller, so in an
+/// Announcement origin channel only a moderator or above may promote.
+#[tokio::test]
+async fn a_member_cannot_promote_from_an_announcement_channel() {
+    let f = fixture().await;
+    let owner = f.state.owner_user_id.read().await.unwrap() as u64;
+    let committer =
+        f.state.wdb.get_user_by_username("committer").await.unwrap().unwrap().user_id;
+    let news =
+        f.state.wdb.create_channel("news", ChannelKind::Announcement, owner, false).await.unwrap();
+    for user in [owner, committer] {
+        f.state.wdb.add_channel_member(&news, user, MemberRole::Member).await.unwrap();
+    }
+    let message_id = f
+        .state
+        .wdb
+        .send_message(
+            &news,
+            owner,
+            "release art",
+            false,
+            &[FileAttachmentRecord {
+                file_url: "/uploads/art.png".into(),
+                file_name: "art.png".into(),
+                file_size: 9,
+            }],
+        )
+        .await
+        .unwrap();
+    let promote = |path: &str| {
+        Some(json!({
+            "message_id": message_id,
+            "file_url": "/uploads/art.png",
+            "repo_channel_id": f.repo,
+            "path": path,
+            "mode": "direct",
+        }))
+    };
+    let messages_before = f.state.wdb.list_messages_typed(&news, 50).await.unwrap().len();
+
+    let (status, body) =
+        call(&f, "committer", Method::POST, "/addons/lore/promote/from-message", promote("member")).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a member promoted from an announcement channel: {body}");
+    assert!(
+        body.to_string().contains("Only moderators and above can post in announcement channels"),
+        "{body}"
+    );
+    assert!(!f.commit_log.exists(), "a refused promote reached the Lore CLI");
+    assert!(f.state.wdb.lore_promotes_for_message(&message_id).await.unwrap().is_empty());
+    assert_eq!(f.state.wdb.list_messages_typed(&news, 50).await.unwrap().len(), messages_before);
+
+    // The same account as a moderator promotes. The staff role replaces the
+    // Lore role slug, so the Moderator role gets the committer's Lore bundle.
+    f.state
+        .lore_roles
+        .upsert(LoreRoleDef {
+            id: "moderator".into(),
+            name: "moderator".into(),
+            description: String::new(),
+            capabilities: vec!["lore.stage".into(), "lore.commit".into()],
+        })
+        .unwrap();
+    f.state
+        .wdb
+        .ingest_event(
+            "rbac",
+            "assign_role",
+            &json!({"userId": committer, "workspaceId": "default-workspace",
+                    "role": "Moderator", "assignedBy": owner}),
+        )
+        .await
+        .unwrap();
+    let (status, body) =
+        call(&f, "committer", Method::POST, "/addons/lore/promote/from-message", promote("moderator")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["chat_announcement_posted"], json!(true), "{body}");
+}
+
 /// The origin check runs before the promote waits on the Lore CLI. A ban that
 /// lands while the commit is in flight must still keep the announcement out of
 /// the channel: the commit stands, the chat post does not happen.
