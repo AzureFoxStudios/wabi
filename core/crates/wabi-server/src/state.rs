@@ -324,6 +324,43 @@ impl RevocationStore {
         false
     }
 
+    /// Whether a push registration made by session (`jti`, `iat`) of
+    /// `user_id` has been signed out, so the device must stop getting push.
+    /// Applies the global epoch, whole-user and per-user floor (with the
+    /// exempted session) arms of `is_revoked`. The explicit-jti arm is left
+    /// out because its entries are pruned after expiry; a single-session
+    /// sign-out removes that session's devices directly instead.
+    /// A legacy record (empty `jti`) carries no session: it is cut off when
+    /// it was registered before the latest global or account cutoff.
+    pub fn push_session_cut_off(&self, user_id: i64, jti: &str, iat: i64, updated_at_ms: i64) -> bool {
+        if self.users.contains(&user_id) {
+            return true;
+        }
+        if jti.is_empty() {
+            let (epoch, floor) = self.account_watermark(user_id);
+            let registered = (updated_at_ms.max(0) / 1000) as u64;
+            return registered < epoch.max(floor);
+        }
+        if iat < 0 {
+            return true;
+        }
+        let iat = iat as u64;
+        if self.epoch != 0 && iat < self.epoch {
+            return true;
+        }
+        if let Some(watermark) = self.user_iat_revoked.get(&user_id) {
+            if iat < *watermark
+                && !self
+                    .user_jti_exemptions
+                    .get(&user_id)
+                    .is_some_and(|set| set.contains(jti))
+            {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Drop individual-jti revocations after exp+1h to bound on-disk growth.
     /// REST/new handshakes reject expired JWTs independently. Established
     /// sockets can outlive that window: use account/global floors when their

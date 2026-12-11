@@ -103,6 +103,10 @@ async fn subscribe(
     State(state): State<Arc<AppState>>,
     Json(body): Json<SubscribeBody>,
 ) -> Result<Json<OkResponse>> {
+    subscribe_for(&state, auth, body).await
+}
+
+async fn subscribe_for(state: &AppState, auth: AuthUser, body: SubscribeBody) -> Result<Json<OkResponse>> {
     // Guests are deleted when their last socket leaves and bots have no device;
     // neither should accumulate stored push secrets.
     if auth.is_bot || auth.is_guest {
@@ -141,13 +145,27 @@ async fn subscribe(
         platform: body.platform.unwrap_or_else(|| "web".into()).chars().take(32).collect(),
         user_agent: body.user_agent.map(|s| s.chars().take(256).collect()),
         updated_at_ms: now_ms(),
+        session_jti: auth.jti.clone(),
+        session_iat: auth.iat,
     };
 
+    let endpoint = record.endpoint.clone();
     state
         .push_store
         .upsert(record, MAX_DEVICES_PER_USER)
         .await
         .map_err(|e| AppError::Internal(e.to_string()))?;
+
+    // A sign-out that landed after the credential was checked must not leave
+    // a device that keeps getting push for the signed-out session.
+    if state.is_token_revoked(&auth.jti, auth.user_id, auth.iat).await {
+        if let Err(error) = state.push_store.remove_endpoint_for_user(auth.user_id, &endpoint).await {
+            warn!("push: could not delete a device registered by a signed-out session: {error}");
+        }
+        return Err(AppError::Unauthorized(
+            "Session was signed out; sign in again to receive notifications".into(),
+        ));
+    }
 
     Ok(Json(OkResponse { ok: true }))
 }
@@ -522,6 +540,54 @@ pub async fn notify_user(state: &AppState, user_id: i64, kind: PushKind, from: &
     send_push_to_user(state, user_id, &payload, Urgency::High, kind.ttl_secs(), Some(&topic)).await;
 }
 
+/// The devices of `user_id` that may get push now. None while the account is
+/// banned or inactive, or while ban enforcement is unavailable (those records
+/// are kept). Otherwise every device whose registering session has been
+/// signed out (a sign-out of the account, a staff reset, a ban's sign-out or
+/// sign-everyone-out) is dropped and deleted; a device registered by a later
+/// sign-in stays.
+pub async fn deliverable_subscriptions(state: &AppState, user_id: i64) -> Vec<PushSubscriptionRecord> {
+    if user_id <= 0 {
+        return Vec::new();
+    }
+    let Some(blacklist) = state.get_blacklist().await else {
+        debug!("push: skipped user={user_id} reason=ban_enforcement_unavailable");
+        return Vec::new();
+    };
+    if blacklist.is_user_banned(user_id).await.is_some() {
+        debug!("push: skipped user={user_id} reason=banned");
+        return Vec::new();
+    }
+    match state.wdb.get_user(user_id as u64).await {
+        Ok(Some(user)) if user.is_active => {}
+        _ => {
+            debug!("push: skipped user={user_id} reason=account_unavailable");
+            return Vec::new();
+        }
+    }
+    let revocations = state.revocations.read().await;
+    let (keep, cut): (Vec<_>, Vec<_>) = state
+        .push_store
+        .list_for_user(user_id)
+        .await
+        .into_iter()
+        .partition(|record| {
+            !revocations.push_session_cut_off(
+                user_id,
+                &record.session_jti,
+                record.session_iat,
+                record.updated_at_ms,
+            )
+        });
+    if !cut.is_empty() {
+        let endpoints: Vec<String> = cut.into_iter().map(|record| record.endpoint).collect();
+        if let Err(error) = state.push_store.remove_endpoints_for_user(user_id, &endpoints).await {
+            warn!("push: could not delete signed-out devices of user={user_id}: {error}");
+        }
+    }
+    keep
+}
+
 /// Send a JSON payload to every registered device of `user_id`.
 pub async fn send_push_to_user(
     state: &AppState,
@@ -531,7 +597,7 @@ pub async fn send_push_to_user(
     ttl_secs: u32,
     topic: Option<&str>,
 ) -> (usize, usize) {
-    let subs = state.push_store.list_for_user(user_id).await;
+    let subs = deliverable_subscriptions(state, user_id).await;
     if subs.is_empty() {
         debug!("push: skipped user={user_id} reason=no_subscriptions");
         return (0, 0);
@@ -713,6 +779,88 @@ mod tests {
         assert!(take_gap(a, "DirectMessage:c2".into(), start), "another channel is independent");
         assert!(take_gap(b, "DirectMessage:c1".into(), start), "another account is independent");
         assert!(take_gap(a, "DirectMessage:c1".into(), start + MIN_PUSH_GAP + Duration::from_millis(1)));
+    }
+
+    /// A sign-out that lands while a device is registering must not leave a
+    /// device behind that keeps getting push for the signed-out session.
+    #[tokio::test]
+    async fn subscribe_refuses_a_session_revoked_during_the_request() {
+        use crate::config::{LoreAddonConfig, ServerConfig, ServerRole};
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path();
+        let state = Arc::new(
+            AppState::new(ServerConfig {
+                host: "127.0.0.1".into(),
+                port: 0,
+                data_dir: path.to_string_lossy().into_owned(),
+                uploads_dir: path.join("uploads").to_string_lossy().into_owned(),
+                jwt_secret: "push-subscribe-fixture-only".into(),
+                turn_enabled: false,
+                turn_uri: None,
+                turn_secret: None,
+                node_id: "fixture".into(),
+                is_primary: true,
+                server_role: ServerRole::Authority,
+                authority_url: None,
+                admin_user_ids: vec![],
+                blacklist_file: path.join("blacklist.txt").to_string_lossy().into_owned(),
+                max_body_size: None,
+                mesh_enabled: false,
+                mesh_peers: vec![],
+                lore: LoreAddonConfig::default(),
+            })
+            .await
+            .unwrap(),
+        );
+        let uid = state.wdb.create_user("push-subscriber", None, "hash").await.unwrap() as i64;
+        let now = chrono::Utc::now().timestamp();
+        let auth = |jti: &str| AuthUser {
+            user_id: uid,
+            username: "push-subscriber".into(),
+            is_guest: false,
+            jti: jti.into(),
+            exp: now + 600,
+            iat: now,
+            is_bot: false,
+        };
+        let body = |device: &str| {
+            let key = SigningKey::random(&mut rand::rngs::OsRng);
+            let public = p256::PublicKey::from(key.verifying_key());
+            SubscribeBody {
+                endpoint: format!("https://push.invalid/{device}"),
+                keys: SubscribeKeys {
+                    p256dh: URL_SAFE_NO_PAD.encode(public.to_sec1_bytes()),
+                    auth: URL_SAFE_NO_PAD.encode([3u8; 16]),
+                },
+                device_id: device.into(),
+                platform: None,
+                user_agent: None,
+            }
+        };
+
+        // Twin: a live session registers and the record carries that session.
+        subscribe_for(&state, auth("live-session"), body("kept")).await.unwrap();
+        let kept = state.push_store.list_for_user(uid).await;
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].session_jti, "live-session");
+        assert_eq!(kept[0].session_iat, now);
+
+        // The credential was extracted before this sign-out landed.
+        state.revoke_token_with_exp("revoked-session".into(), now + 600).await.unwrap();
+        let refused = subscribe_for(&state, auth("revoked-session"), body("gone")).await;
+        assert!(
+            matches!(refused, Err(AppError::Unauthorized(_))),
+            "a revoked session registered a device: {refused:?}"
+        );
+        let endpoints: Vec<_> = state
+            .push_store
+            .list_for_user(uid)
+            .await
+            .into_iter()
+            .map(|record| record.endpoint)
+            .collect();
+        assert_eq!(endpoints, ["https://push.invalid/kept"]);
     }
 
     #[test]

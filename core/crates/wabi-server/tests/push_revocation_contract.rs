@@ -1,0 +1,394 @@
+//! Owner decision 12 (docs/plans/2026-12-08-authorization-adjudication.md):
+//! push notifications to a person's devices stop after a ban, a deactivation,
+//! a staff password reset, a per-account sign-out, a single-session sign-out
+//! or sign-everyone-out. A device that signs in again gets push at once.
+//!
+//! Every push goes through `send_push_to_user`, which delivers only to
+//! `deliverable_subscriptions`; these tests drive that set directly. Real
+//! delivery to a push service is not testable here.
+use std::sync::Arc;
+
+use axum::{
+    body::{to_bytes, Body},
+    http::{Method, Request, StatusCode},
+    Router,
+};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use serde_json::{json, Value};
+use tower::ServiceExt;
+use wabi_server::{
+    api::push::deliverable_subscriptions,
+    auth_extractor::JwtClaims,
+    config::{LoreAddonConfig, ServerConfig, ServerRole},
+    push_store::{now_ms, PushSubscriptionRecord},
+    state::AppState,
+};
+use wabidb::{domain::{ChannelKind, MemberRole}, engine::wabi_store::WabiStore};
+
+const PASSWORD: &str = "member-password-1";
+
+struct Fixture {
+    _directory: tempfile::TempDir,
+    state: Arc<AppState>,
+    app: Router,
+    owner: u64,
+    a: u64,
+    b: u64,
+}
+
+async fn fixture() -> Fixture {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let state = Arc::new(
+        AppState::new(ServerConfig {
+            host: "127.0.0.1".into(),
+            port: 0,
+            data_dir: path.to_string_lossy().into_owned(),
+            uploads_dir: path.join("uploads").to_string_lossy().into_owned(),
+            jwt_secret: "push-revocation-fixture-only".into(),
+            turn_enabled: false,
+            turn_uri: None,
+            turn_secret: None,
+            node_id: "fixture".into(),
+            is_primary: true,
+            server_role: ServerRole::Authority,
+            authority_url: None,
+            admin_user_ids: vec![],
+            blacklist_file: path.join("blacklist.txt").to_string_lossy().into_owned(),
+            max_body_size: None,
+            mesh_enabled: false,
+            mesh_peers: vec![],
+            lore: LoreAddonConfig::default(),
+        })
+        .await
+        .unwrap(),
+    );
+    let hash = bcrypt::hash(PASSWORD, 4).unwrap();
+    let owner = state.wdb.create_user("push-owner", None, &hash).await.unwrap();
+    state.claim_ownership(owner as i64, "push-owner").await.unwrap();
+    let a = state.wdb.create_user("push-member-a", None, &hash).await.unwrap();
+    let b = state.wdb.create_user("push-member-b", None, &hash).await.unwrap();
+    let app = wabi_server::api::routes::create_api_router(state.clone())
+        .with_state(state.clone())
+        .layer(wabi_server::socketio::create_socket_layer(state.clone()));
+    Fixture { _directory: directory, state, app, owner, a, b }
+}
+
+fn token(state: &AppState, uid: u64, jti: &str, iat: i64, stepup: bool) -> String {
+    jsonwebtoken::encode(
+        &jsonwebtoken::Header::default(),
+        &JwtClaims {
+            sub: uid.to_string(),
+            username: format!("account-{uid}"),
+            is_guest: false,
+            iat,
+            exp: chrono::Utc::now().timestamp() + 600,
+            jti: jti.into(),
+            stepup,
+            token_type: "access".into(),
+        },
+        &jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes()),
+    )
+    .unwrap()
+}
+
+fn now() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+
+fn record(uid: u64, device: &str, jti: &str, iat: i64) -> PushSubscriptionRecord {
+    PushSubscriptionRecord {
+        user_id: uid as i64,
+        device_id: device.into(),
+        endpoint: format!("https://push.invalid/{uid}/{device}"),
+        p256dh: "p256dh".into(),
+        auth: "auth".into(),
+        platform: "test".into(),
+        user_agent: None,
+        updated_at_ms: now_ms(),
+        session_jti: jti.into(),
+        session_iat: iat,
+    }
+}
+
+async fn register(state: &AppState, record: PushSubscriptionRecord) {
+    state.push_store.upsert(record, 10).await.unwrap();
+}
+
+async fn deliverable(state: &AppState, uid: u64) -> Vec<String> {
+    let mut devices: Vec<String> = deliverable_subscriptions(state, uid as i64)
+        .await
+        .into_iter()
+        .map(|record| record.device_id)
+        .collect();
+    devices.sort();
+    devices
+}
+
+async fn stored(state: &AppState, uid: u64) -> Vec<String> {
+    let mut devices: Vec<String> = state
+        .push_store
+        .list_for_user(uid as i64)
+        .await
+        .into_iter()
+        .map(|record| record.device_id)
+        .collect();
+    devices.sort();
+    devices
+}
+
+async fn request(
+    app: &Router,
+    method: Method,
+    path: &str,
+    bearer: Option<&str>,
+    stepup: Option<&str>,
+    body: Value,
+) -> (StatusCode, Value) {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("content-type", "application/json");
+    if let Some(bearer) = bearer {
+        builder = builder.header("authorization", format!("Bearer {bearer}"));
+    }
+    if let Some(stepup) = stepup {
+        builder = builder.header("x-stepup-token", stepup);
+    }
+    let response = app
+        .clone()
+        .oneshot(builder.body(Body::from(body.to_string())).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or_else(|_| json!(String::from_utf8_lossy(&bytes))),
+    )
+}
+
+/// A real password sign-in, as the web client does it.
+async fn sign_in(app: &Router, username: &str) -> String {
+    let (status, body) = request(
+        app,
+        Method::POST,
+        "/auth/login",
+        None,
+        None,
+        json!({ "username": username, "password": PASSWORD }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body["accessToken"]
+        .as_str()
+        .or_else(|| body["token"].as_str())
+        .unwrap_or_else(|| panic!("no access token in {body}"))
+        .to_string()
+}
+
+/// A real device registration over HTTP with a usable P-256 key.
+async fn subscribe(app: &Router, bearer: &str, device: &str) -> (StatusCode, Value) {
+    let key = p256::ecdsa::SigningKey::random(&mut rand::rngs::OsRng);
+    let public = p256::PublicKey::from(key.verifying_key());
+    request(
+        app,
+        Method::POST,
+        "/push/subscribe",
+        Some(bearer),
+        None,
+        json!({
+            "endpoint": format!("https://push.invalid/http/{device}"),
+            "keys": {
+                "p256dh": URL_SAFE_NO_PAD.encode(public.to_sec1_bytes()),
+                "auth": URL_SAFE_NO_PAD.encode([7u8; 16]),
+            },
+            "deviceId": device,
+        }),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn revoked_user_devices_get_no_push() {
+    let f = fixture().await;
+    let issued = now();
+    register(&f.state, record(f.a, "a-phone", "a-session", issued)).await;
+    register(&f.state, record(f.b, "b-phone", "b-session", issued)).await;
+    // Twin: with no revocation both devices are deliverable.
+    assert_eq!(deliverable(&f.state, f.a).await, ["a-phone"]);
+    assert_eq!(deliverable(&f.state, f.b).await, ["b-phone"]);
+
+    f.state.revoke_user(f.a as i64).await.unwrap();
+    assert!(deliverable(&f.state, f.a).await.is_empty(), "a signed-out account still gets push");
+    assert!(stored(&f.state, f.a).await.is_empty(), "the cut-off device record is deleted");
+    assert_eq!(deliverable(&f.state, f.b).await, ["b-phone"], "another account is untouched");
+
+    // Twin: signing in right after the sign-out works at once.
+    let fresh = sign_in(&f.app, "push-member-a").await;
+    let (status, body) = subscribe(&f.app, &fresh, "a-phone-again").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(deliverable(&f.state, f.a).await, ["a-phone-again"]);
+}
+
+#[tokio::test]
+async fn staff_reset_stops_push() {
+    let f = fixture().await;
+    let issued = now();
+    register(&f.state, record(f.a, "a-phone", "a-session", issued)).await;
+    register(&f.state, record(f.b, "b-phone", "b-session", issued)).await;
+    let owner = token(&f.state, f.owner, "owner-session", issued, false);
+    let stepup = token(&f.state, f.owner, "owner-stepup", issued, true);
+    let (status, body) = request(
+        &f.app,
+        Method::POST,
+        "/admin/users/reset-password",
+        Some(&owner),
+        Some(&stepup),
+        json!({ "targetUserId": f.a, "newPassword": "a-brand-new-password" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(deliverable(&f.state, f.a).await.is_empty(), "push outlived a staff password reset");
+    assert!(stored(&f.state, f.a).await.is_empty());
+    assert_eq!(deliverable(&f.state, f.b).await, ["b-phone"]);
+}
+
+#[tokio::test]
+async fn sign_everyone_out_stops_push_for_all() {
+    let f = fixture().await;
+    let issued = now();
+    register(&f.state, record(f.owner, "owner-phone", "owner-session", issued)).await;
+    register(&f.state, record(f.a, "a-phone", "a-session", issued)).await;
+    register(&f.state, record(f.b, "b-phone", "b-session", issued)).await;
+    let owner = token(&f.state, f.owner, "owner-session", issued, false);
+    let stepup = token(&f.state, f.owner, "owner-stepup", issued, true);
+    let (status, body) =
+        request(&f.app, Method::POST, "/admin/revoke/all", Some(&owner), Some(&stepup), json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for uid in [f.owner, f.a, f.b] {
+        assert!(deliverable(&f.state, uid).await.is_empty(), "account {uid} still gets push");
+        assert!(stored(&f.state, uid).await.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn owner_revoking_one_session_stops_its_push() {
+    let f = fixture().await;
+    let issued = now();
+    register(&f.state, record(f.a, "a-phone", "a-phone-session", issued)).await;
+    register(&f.state, record(f.a, "a-laptop", "a-laptop-session", issued)).await;
+    let owner = token(&f.state, f.owner, "owner-session", issued, false);
+    let (status, body) = request(
+        &f.app,
+        Method::POST,
+        "/admin/revoke/token",
+        Some(&owner),
+        None,
+        json!({ "jti": "a-phone-session", "exp": issued + 600 }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(stored(&f.state, f.a).await, ["a-laptop"], "the signed-out session's device is removed");
+    assert_eq!(deliverable(&f.state, f.a).await, ["a-laptop"], "the other session keeps push");
+}
+
+#[tokio::test]
+async fn real_server_ban_stops_push() {
+    let f = fixture().await;
+    let room = f.state.wdb.create_channel("push room", ChannelKind::Text, f.owner, false).await.unwrap();
+    for uid in [f.owner, f.a, f.b] {
+        f.state.wdb.add_channel_member(&room, uid, MemberRole::Member).await.unwrap();
+    }
+    let issued = now();
+    register(&f.state, record(f.a, "a-phone", "a-session", issued)).await;
+    register(&f.state, record(f.b, "b-phone", "b-session", issued)).await;
+    let message = f.state.wdb.send_message(&room, f.a, "reported", false, &[]).await.unwrap();
+    let (status, body) = request(
+        &f.app,
+        Method::POST,
+        "/server-center/reports",
+        Some(&token(&f.state, f.b, "b-session", issued, false)),
+        None,
+        json!({ "channelId": room, "messageId": message, "reason": "spam" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let report = body["report"]["id"].as_str().unwrap().to_string();
+    let owner = token(&f.state, f.owner, "owner-session", issued, false);
+    let act = |kind: &'static str| {
+        let (app, owner, report) = (f.app.clone(), owner.clone(), report.clone());
+        async move {
+            request(
+                &app,
+                Method::POST,
+                &format!("/server-center/reports/{report}/action"),
+                Some(&owner),
+                None,
+                json!({ "kind": kind, "reason": "push contract" }),
+            )
+            .await
+        }
+    };
+
+    let (status, body) = act("server_ban").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(deliverable(&f.state, f.a).await.is_empty(), "a banned account still gets push");
+    assert_eq!(deliverable(&f.state, f.b).await, ["b-phone"]);
+
+    let (status, body) = act("lift_server_ban").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // The ban signed the member out: the old device stays silent and is
+    // deleted, until the member signs in again.
+    assert!(deliverable(&f.state, f.a).await.is_empty(), "the ban's sign-out was forgotten");
+    assert!(stored(&f.state, f.a).await.is_empty(), "the cut-off device record is deleted");
+    let fresh = sign_in(&f.app, "push-member-a").await;
+    let (status, body) = subscribe(&f.app, &fresh, "a-phone").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(deliverable(&f.state, f.a).await, ["a-phone"], "a new sign-in gets push at once");
+}
+
+#[tokio::test]
+async fn deactivated_account_gets_no_push() {
+    let f = fixture().await;
+    register(&f.state, record(f.a, "a-phone", "a-session", now())).await;
+    assert_eq!(deliverable(&f.state, f.a).await, ["a-phone"]);
+    let projection = f.state.wdb.engine().projection_state();
+    let mut user = wabidb::projections::users::decode_record(
+        &projection.get("users", &f.a.to_be_bytes()).unwrap(),
+    )
+    .unwrap();
+    user.is_active = false;
+    projection.insert(
+        "users",
+        f.a.to_be_bytes().to_vec(),
+        wabidb::projections::users::encode_record(&user),
+        f.state.wdb.engine().barrier().current(),
+    );
+    assert!(deliverable(&f.state, f.a).await.is_empty(), "an inactive account still gets push");
+    assert_eq!(stored(&f.state, f.a).await, ["a-phone"], "the record is kept, not deleted");
+}
+
+#[tokio::test]
+async fn own_password_change_keeps_push_for_the_session_that_changed_it() {
+    let f = fixture().await;
+    let issued = now();
+    register(&f.state, record(f.a, "a-phone", "a-phone-session", issued)).await;
+    register(&f.state, record(f.a, "a-laptop", "a-laptop-session", issued)).await;
+    let phone = token(&f.state, f.a, "a-phone-session", issued, false);
+    let (status, body) = request(
+        &f.app,
+        Method::POST,
+        "/auth/change-password",
+        Some(&phone),
+        None,
+        json!({ "currentPassword": PASSWORD, "newPassword": "a-brand-new-password" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        deliverable(&f.state, f.a).await,
+        ["a-phone"],
+        "the session that changed the password keeps push; the other session's device does not"
+    );
+}

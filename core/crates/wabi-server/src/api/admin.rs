@@ -2126,6 +2126,10 @@ async fn revoke_token(
         .await.is_err() {
         return json_error(StatusCode::INTERNAL_SERVER_ERROR, "Failed to durably revoke sessions");
     }
+    // The devices this session registered stop getting push with it.
+    if let Err(error) = state.push_store.remove_for_session_jti(&input.jti).await {
+        tracing::warn!("revoked a session but could not remove its push devices: {error}");
+    }
     Json(json!({ "success": true, "jti": input.jti })).into_response()
 }
 

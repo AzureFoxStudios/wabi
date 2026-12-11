@@ -103,6 +103,12 @@ export async function changePassword(
 		const error = (await safeJsonParse(res)) as Record<string, any>;
 		throw new Error(error.error || 'Failed to change password');
 	}
+	// The change signs out this account's other sessions, and push follows the
+	// session a device registered with. Re-register this device with its
+	// still-valid session so it keeps getting notifications. Best effort.
+	void import('../pwa/pushClient')
+		.then((push) => push.autoSubscribePush())
+		.catch(() => undefined);
 }
 
 /** The server requires the acting admin's own step-up proof (`actorPassword`) for this reset. */

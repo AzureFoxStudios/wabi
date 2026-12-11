@@ -26,6 +26,14 @@ pub struct PushSubscriptionRecord {
     pub platform: String,
     pub user_agent: Option<String>,
     pub updated_at_ms: i64,
+    /// The `jti` of the sign-in session that registered this device. Empty on
+    /// records written before sessions were recorded (legacy). Push stops for
+    /// the device once that session is signed out (`deliverable_subscriptions`).
+    #[serde(default)]
+    pub session_jti: String,
+    /// The `iat` (unix seconds) of that session; 0 on legacy records.
+    #[serde(default)]
+    pub session_iat: i64,
 }
 
 /// Account-level switches: which kinds of event may push to this account's
@@ -217,6 +225,44 @@ impl WebPushStore {
         Ok(true)
     }
 
+    /// Remove these endpoints of one account in a single write. Returns how
+    /// many were removed; endpoints of other accounts are never touched.
+    pub async fn remove_endpoints_for_user(
+        &self,
+        user_id: i64,
+        endpoints: &[String],
+    ) -> anyhow::Result<usize> {
+        let mut guard = self.inner.write().await;
+        let before = guard.subscriptions.len();
+        for endpoint in endpoints {
+            if guard.subscriptions.get(endpoint).is_some_and(|r| r.user_id == user_id) {
+                guard.subscriptions.remove(endpoint);
+            }
+        }
+        let removed = before - guard.subscriptions.len();
+        if removed > 0 {
+            self.persist_locked(&guard)?;
+        }
+        Ok(removed)
+    }
+
+    /// Remove every device registered by one sign-in session (by its `jti`),
+    /// used when that single session is signed out. An empty `jti` names no
+    /// session and removes nothing (legacy records carry an empty one).
+    pub async fn remove_for_session_jti(&self, jti: &str) -> anyhow::Result<usize> {
+        if jti.is_empty() {
+            return Ok(0);
+        }
+        let mut guard = self.inner.write().await;
+        let before = guard.subscriptions.len();
+        guard.subscriptions.retain(|_, r| r.session_jti != jti);
+        let removed = before - guard.subscriptions.len();
+        if removed > 0 {
+            self.persist_locked(&guard)?;
+        }
+        Ok(removed)
+    }
+
     pub async fn remove_user_device(&self, user_id: i64, device_id: &str) -> anyhow::Result<()> {
         let mut guard = self.inner.write().await;
         guard.subscriptions.retain(|_, r| !(r.user_id == user_id && r.device_id == device_id));
@@ -371,6 +417,8 @@ mod tests {
             platform: "test".into(),
             user_agent: None,
             updated_at_ms: now_ms(),
+            session_jti: String::new(),
+            session_iat: 0,
         }
     }
 
@@ -486,6 +534,24 @@ mod tests {
             !std::fs::read_to_string(dir.join("web_push.json")).unwrap().contains("\"5\""),
             "an emptied choice drops the entry entirely"
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn records_written_before_sessions_were_recorded_still_load() {
+        let dir = test_dir("legacy");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("web_push.json"),
+            r#"{"subscriptions":{"https://push.example/a":{"userId":4,"deviceId":"d","endpoint":"https://push.example/a","p256dh":"k","auth":"s","platform":"web","userAgent":null,"updatedAtMs":5}}}"#,
+        )
+        .unwrap();
+        let store = WebPushStore::new_persistent(&dir);
+        let records = store.list_for_user(4).await;
+        assert_eq!(records.len(), 1);
+        assert_eq!((records[0].session_jti.as_str(), records[0].session_iat), ("", 0));
+        assert_eq!(store.remove_for_session_jti("").await.unwrap(), 0, "an empty jti names no session");
+        assert_eq!(store.list_for_user(4).await.len(), 1);
         let _ = std::fs::remove_dir_all(dir);
     }
 
