@@ -183,6 +183,33 @@ fn live_restore_is_fenced_without_the_passive_flag_and_cannot_use_stopped_activa
     fixture.no_restore_temps();
 }
 
+/// Question 42 (adjudication record, choices subsection): a live (V2) restore
+/// stays inactive and fenced, so it keeps the checkpoint's sign-in key, which
+/// `seal_inactive_restore` and `verify_inactive_live` check against the
+/// metadata. The sign-out belongs to a future activation or promotion, which
+/// must call `replace_signing_key` before the server starts; none exists yet.
+#[test]
+fn live_restore_keeps_the_checkpoint_signing_key_and_stays_fenced() {
+    let fixture = Fixture::new();
+    fixture.export("archive.age", fixture.metadata()).unwrap();
+    let archive = fixture.temp.path().join("archive.age");
+    let target = fixture.temp.path().join("inactive");
+    restore(&archive, &fixture.identity_path, &target, false, false).unwrap();
+    let data = target.join("data");
+    assert_eq!(
+        fs::read_to_string(data.join("jwt_secret")).unwrap(),
+        "fixture-active-key"
+    );
+    assert!(data.join("wabidb").join(LIVE_MARKER).is_file());
+    assert!(data.join("wabidb").join(WRITER_FENCE_MARKER).is_file());
+    assert!(super::super::rotate_signing_key(&data).is_err());
+    assert_eq!(
+        fs::read_to_string(data.join("jwt_secret")).unwrap(),
+        "fixture-active-key"
+    );
+    fixture.no_restore_temps();
+}
+
 #[test]
 fn export_refuses_metadata_for_different_active_keys_before_creating_output() {
     let fixture = Fixture::new();
