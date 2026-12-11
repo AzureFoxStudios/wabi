@@ -1072,22 +1072,36 @@ pub fn restore_inactive_with_limits(
 }
 
 /// Replace `data/jwt_secret` with a new random signing key (64 hex chars,
-/// mode 0600), so every sign-in made with the old key stops working.
+/// mode 0600), so every sign-in made with the old key stops working. The new
+/// file is owned by the user running this; it does not inherit the old owner.
 pub(crate) fn replace_signing_key(data: &Path) -> Result<()> {
+    replace_signing_key_with(data, |file, bytes| file.write_all(bytes))
+}
+
+fn replace_signing_key_with(
+    data: &Path,
+    write: impl FnOnce(&mut File, &[u8]) -> std::io::Result<()>,
+) -> Result<()> {
     use rand::RngCore;
     let mut key = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut key);
     let path = data.join("jwt_secret");
-    match fs::remove_file(&path) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error.into()),
+    // Write the complete key to a private file beside it and rename it over
+    // the old one, so the tree always holds the old key or the whole new one.
+    let temporary = data.join(format!(".jwt_secret-{}.tmp", uuid::Uuid::new_v4()));
+    let result = (|| -> Result<()> {
+        let mut file = private_new_file(&temporary)?;
+        write(&mut file, hex::encode(key).as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&temporary, &path)?;
+        sync_parent(&path)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
     }
-    let mut file = private_new_file(&path)?;
-    file.write_all(hex::encode(key).as_bytes())?;
-    file.sync_all()?;
-    sync_parent(&path)?;
-    Ok(())
+    result
 }
 
 /// The warning printed when the restoring process can see a signing key in
@@ -2173,6 +2187,24 @@ mod tests {
         let refused = rotate_signing_key(&data).unwrap_err();
         assert!(refused.to_string().contains("writer-fenced"), "{refused:#}");
         assert_eq!(fs::read(data.join("jwt_secret")).unwrap(), b"fixture-jwt-secret");
+    }
+
+    #[test]
+    fn a_failed_key_write_leaves_the_old_key_in_place() {
+        let (_temp, data, _uploads, _recipient, _) = fixture();
+        let failed = replace_signing_key_with(&data, |file, bytes| {
+            file.write_all(&bytes[..3])?;
+            Err(std::io::Error::other("injected write failure"))
+        })
+        .unwrap_err();
+        assert!(failed.to_string().contains("injected write failure"), "{failed:#}");
+        assert_eq!(fs::read(data.join("jwt_secret")).unwrap(), b"fixture-jwt-secret");
+        let leftovers: Vec<_> = fs::read_dir(&data)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains("jwt_secret") && name != "jwt_secret")
+            .collect();
+        assert!(leftovers.is_empty(), "temporary key files left: {leftovers:?}");
     }
 
     #[test]
