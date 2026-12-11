@@ -193,6 +193,9 @@ pub enum LoreImportError {
     /// The channel has no live registration but its working tree directory
     /// still holds files (e.g. after detach, or a tree skipped at boot).
     TreeExists,
+    /// The caller may not adopt the registration found under the I/O gate;
+    /// carries the refusal text for the 403 body.
+    Forbidden(String),
     /// Any other error.
     Other(anyhow::Error),
 }
@@ -208,6 +211,7 @@ impl std::fmt::Display for LoreImportError {
                 f,
                 "a non-empty working tree already exists for this channel; remove it or re-attach it before importing"
             ),
+            LoreImportError::Forbidden(reason) => write!(f, "{reason}"),
             LoreImportError::Other(e) => write!(f, "{e}"),
         }
     }
@@ -2998,18 +3002,34 @@ impl LoreService {
     ///
     /// The returned [`LoreImportError`] lets the API map clone failures to 502
     /// and "repo already exists" to 409.
-    pub async fn import_from_git(
+    ///
+    /// `may_adopt` decides, under the I/O gate, whether this caller may take
+    /// over the registration found there. A create queued on the gate can
+    /// register a repo after the caller's own pre-check saw none, so the
+    /// decision must be made against what is registered at adoption time.
+    /// `Err(reason)` refuses with [`LoreImportError::Forbidden`].
+    pub async fn import_from_git<F, Fut>(
         &self,
         channel_id: i64,
         created_by: i64,
         name: &str,
         upstream_url: &str,
-    ) -> Result<LoreRepo, LoreImportError> {
+        may_adopt: F,
+    ) -> Result<LoreRepo, LoreImportError>
+    where
+        F: FnOnce(LoreRepo) -> Fut,
+        Fut: std::future::Future<Output = std::result::Result<(), String>>,
+    {
         let _io = self.io_gate.lock().await;
         git_remote::validate_source_target(upstream_url).map_err(|e| {
             LoreImportError::Other(LoreError::InvalidImportUrl(e.to_string()).into())
         })?;
         if let Some(existing) = self.get_repo(channel_id).await {
+            // Ask the caller's rule against the registration found here,
+            // under the gate, before any clone (owner's answer 35).
+            if let Err(reason) = may_adopt(existing.clone()).await {
+                return Err(LoreImportError::Forbidden(reason));
+            }
             // Adopt EMPTY repos — with auto-create on, every new lore channel
             // gets a repo the moment it exists, and "create project channel →
             // import my existing code" must work, not 409. The move-into-place
@@ -3743,7 +3763,7 @@ mod tests {
                 lore_binary_path: cli,
                 ..LoreConfig::default()
             });
-            assert!(service.import_from_git(42, 1, "Imported", source.path().to_str().unwrap()).await.is_err());
+            assert!(service.import_from_git(42, 1, "Imported", source.path().to_str().unwrap(), |_| async { Ok(()) }).await.is_err());
             assert!(!called.exists(), "CLI saw unsafe imported furniture {malicious_name}");
             assert!(service.get_repo(42).await.is_none());
             assert_eq!(std::fs::read(outside.path().join("victim")).unwrap(), b"canary");
@@ -3768,7 +3788,7 @@ mod tests {
         });
         let initial = service.create_repo(42, 1, "auto-created").await.unwrap();
         assert!(working_tree_is_pristine(&initial.working_tree).await);
-        let imported = service.import_from_git(42, 1, "Imported", source.path().to_str().unwrap()).await.unwrap();
+        let imported = service.import_from_git(42, 1, "Imported", source.path().to_str().unwrap(), |_| async { Ok(()) }).await.unwrap();
         assert_eq!(imported.repo_name, "Imported");
         assert_eq!(imported.imported_from.as_deref(), source.path().to_str());
         assert_eq!(std::fs::read(imported.working_tree.join("hello.txt")).unwrap(), b"real imported Git content");
@@ -3780,7 +3800,48 @@ mod tests {
         assert!(calls.contains("repository create"));
         assert!(calls.contains("stage ."));
         assert!(calls.contains("commit Initial import"));
-        assert!(matches!(service.import_from_git(42, 1, "Overwrite", source.path().to_str().unwrap()).await, Err(LoreImportError::RepoExists)));
+        assert!(matches!(service.import_from_git(42, 1, "Overwrite", source.path().to_str().unwrap(), |_| async { Ok(()) }).await, Err(LoreImportError::RepoExists)));
+    }
+
+    /// Owner's answer 35: importing over an empty project needs Lore admin
+    /// rights. The handler's pre-check can run before a queued create
+    /// registers the repo, so the service must ask again under the I/O gate
+    /// and, when refused, leave the registration and its creator untouched.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn git_import_does_not_adopt_a_registration_the_caller_may_not_take_over() {
+        let data = tempfile::tempdir().unwrap();
+        let source = tempfile::tempdir().unwrap();
+        std::fs::write(source.path().join("hello.txt"), b"attacker content").unwrap();
+        fixture_git_repo(source.path()).await;
+        let cli = data.path().join("lore-fixture");
+        let calls = data.path().join("calls");
+        install_fixture_cli(&cli, format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexit 0\n", calls.display()));
+        let service = LoreService::new(LoreConfig {
+            mode: LoreMode::Embedded,
+            lore_data_dir: data.path().join("repos"),
+            lore_binary_path: cli,
+            ..LoreConfig::default()
+        });
+        let original = service.create_repo(42, 1, "admin-project").await.unwrap();
+        let calls_before = std::fs::read_to_string(&calls).unwrap_or_default();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let seen_in = seen.clone();
+        let result = service
+            .import_from_git(42, 7, "Hijack", source.path().to_str().unwrap(), move |existing| {
+                *seen_in.lock().unwrap() = Some((existing.id, existing.created_by));
+                async { Err("needs lore.admin".to_string()) }
+            })
+            .await;
+        assert!(matches!(&result, Err(LoreImportError::Forbidden(reason)) if reason == "needs lore.admin"), "got {result:?}");
+        assert_eq!(*seen.lock().unwrap(), Some((original.id, 1)));
+        let retained = service.get_repo(42).await.unwrap();
+        assert_eq!(retained.id, original.id);
+        assert_eq!(retained.created_by, 1);
+        assert_eq!(retained.repo_name, "admin-project");
+        assert!(retained.imported_from.is_none());
+        assert!(!retained.working_tree.join("hello.txt").exists());
+        assert_eq!(std::fs::read_to_string(&calls).unwrap_or_default(), calls_before, "no Lore CLI work after a refusal");
     }
 
     #[cfg(unix)]
@@ -3996,7 +4057,7 @@ mod tests {
         let asset = repo.working_tree.join("asset.bin");
         std::fs::write(&asset, b"real asset").unwrap();
         service.detach_repo(42).await;
-        let result = service.import_from_git(42, 1, "Imported", source.path().to_str().unwrap()).await;
+        let result = service.import_from_git(42, 1, "Imported", source.path().to_str().unwrap(), |_| async { Ok(()) }).await;
         assert!(matches!(result, Err(LoreImportError::TreeExists)), "got {result:?}");
         assert_eq!(std::fs::read(&asset).unwrap(), b"real asset");
     }
@@ -4024,7 +4085,7 @@ mod tests {
             lore_binary_path: cli,
             ..LoreConfig::default()
         });
-        let result = service.import_from_git(42, 1, "Imported", source.path().to_str().unwrap()).await;
+        let result = service.import_from_git(42, 1, "Imported", source.path().to_str().unwrap(), |_| async { Ok(()) }).await;
         assert!(matches!(result, Err(LoreImportError::TreeExists)), "got {result:?}");
         assert_eq!(std::fs::read(&occupied).unwrap(), b"not a directory, still someone's data");
     }

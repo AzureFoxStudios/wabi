@@ -1535,6 +1535,32 @@ async fn _probe_import_sig(
     Ok(axum::response::Response::default())
 }
 
+/// Whether `caller` may import over the repo registered for `channel_id`
+/// (owner's answer 35): Lore admin rights, and the rank rule against the
+/// repo's creator. `Err` carries the 403 text.
+async fn import_adoption_allowed(
+    state: &AppState,
+    caller: i64,
+    channel_id: i64,
+    service_created_by: i64,
+) -> std::result::Result<(), String> {
+    if !can_lore(state, caller, crate::lore_roles::CAP_ADMIN).await {
+        return Err("Importing over an existing Lore repo requires the lore.admin capability".into());
+    }
+    // An unreadable record never widens access: refuse rather than guess.
+    let created_by = match state.wdb.lore_get_repo(channel_id).await {
+        Ok(Some(record)) => record.created_by,
+        Ok(None) => service_created_by,
+        Err(_) => return Err("Could not read the existing Lore repo's creator".into()),
+    };
+    if lore_rank_refuses(state, caller, created_by).await {
+        return Err(
+            "Only a higher rank can take over a repo created by a member of your rank or above".into(),
+        );
+    }
+    Ok(())
+}
+
 async fn import_repo(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
@@ -1551,29 +1577,28 @@ async fn import_repo(
     }
     let lore = lore_service(&state).await?;
     // Importing adopts this channel's empty repo and resets created_by to the
-    // caller, the same takeover as re-creating it. Refused before any clone.
+    // caller, the same takeover as re-creating it. Refused before any clone:
+    // here to fail fast, and again by the service under its I/O gate, since a
+    // create queued on that gate can register a repo after this check.
     if let Some(existing) = lore.get_repo(payload.channel_id).await {
-        if !can_lore(&state, auth.user_id, crate::lore_roles::CAP_ADMIN).await {
-            return Err(AppError::Forbidden(
-                "Importing over an existing Lore repo requires the lore.admin capability".into(),
-            ));
-        }
-        let created_by = match state.wdb.lore_get_repo(payload.channel_id).await? {
-            Some(record) => record.created_by,
-            None => existing.created_by,
-        };
-        if lore_rank_refuses(&state, auth.user_id, created_by).await {
-            return Err(AppError::Forbidden(
-                "Only a higher rank can take over a repo created by a member of your rank or above".into(),
-            ));
+        if let Err(reason) =
+            import_adoption_allowed(&state, auth.user_id, payload.channel_id, existing.created_by).await
+        {
+            return Err(AppError::Forbidden(reason));
         }
     }
+    let gate_state = state.clone();
+    let caller = auth.user_id;
+    let channel_id = payload.channel_id;
     match lore
         .import_from_git(
             payload.channel_id,
             auth.user_id,
             &payload.name,
             &payload.upstream_url,
+            move |existing| async move {
+                import_adoption_allowed(&gate_state, caller, channel_id, existing.created_by).await
+            },
         )
         .await
     {
@@ -1605,6 +1630,7 @@ async fn import_repo(
             Json(serde_json::json!({ "error": stderr })),
         )
             .into_response()),
+        Err(wabi_lore::LoreImportError::Forbidden(reason)) => Err(AppError::Forbidden(reason)),
         Err(wabi_lore::LoreImportError::Other(e)) => Err(e.into()),
     }
     }).await
@@ -3755,7 +3781,7 @@ exit 0
         let source = tmp.path().join("private-upstream");
         tokio::fs::create_dir_all(&source).await.unwrap();
         tokio::fs::write(source.join("private-canary"), b"never import host files").await.unwrap();
-        assert!(service.import_from_git(channel_id, 1, "imported", source.to_str().unwrap()).await.is_err());
+        assert!(service.import_from_git(channel_id, 1, "imported", source.to_str().unwrap(), |_| async { Ok(()) }).await.is_err());
         let retained = service.get_repo(channel_id).await.unwrap();
         assert_eq!(retained.id, original.id);
         assert_eq!(retained.working_tree, original.working_tree);
