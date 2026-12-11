@@ -452,7 +452,9 @@ is what makes the web Code view and remote wabi-sync instances refresh live.
 | `DELETE` | `/repos/{channel_id}/connect-tokens/{token_hash}` | Revoke by exact hash. Legacy 12-hex prefixes work only when unambiguous within the caller's authority and requested channel; collisions return 409. |
 
 Tokens authenticate as `Authorization: Bearer wblore_…` on explicitly opted-in
-repository-data routes only. They are **not account logins** and cannot be used
+repository-data routes, and on the status probe `GET /api/addons/lore/health`
+(§8.5), which `wabi-sync login` and `wabi-sync status` call. They are **not
+account logins** and cannot be used
 for core account APIs, token creation/listing/revocation, repository lifecycle
 or configuration, branch administration,
 binding/promote/recording operations, or signed-download URL minting (401).
@@ -499,7 +501,14 @@ for contract tests and verification limits. (The legacy membership snapshot repa
 
 | Method | Path | Description |
 |---|---|---|
-| `GET` | `/api/addons/lore/health` | Returns `{ "status": "ok" }` when the Lore CLI is reachable. **The frontend calls this to decide whether Lore features should light up.** A 404 here means "Lore not built into this server." |
+| `GET` | `/api/addons/lore/health` | Returns `{ "status": "ok" }` when the Lore CLI is reachable. **The frontend calls this to decide whether Lore features should light up.** A 404 here means "Lore not built into this server." Needs a credential this server issued: an account sign-in (a guest login counts), a bot key, or a connect token. A caller with none, or with a made-up or expired one, gets 401 and no status. |
+
+A connect token has no repository in this path, so it is checked as a read of
+the repository it was minted for: an unknown or revoked token gets 401, and a
+token whose holder is no longer a member of that repository's channel gets 403
+(tests: `core/crates/wabi-server/tests/lore_dependency_errors_contract.rs::lore_health_needs_an_account_credential`,
+`::lore_health_still_answers_guests_bots_and_connect_tokens`;
+`core/crates/wabi-server/tests/wabi_sync_contract.rs::the_reachability_probe_accepts_the_clients_own_token_and_no_other`).
 
 **Dependencies absent at request time.** If `lore` or `git` cannot be started after startup (for example the binary was removed), the request answers **503** `Lore addon dependency missing: <program>` rather than 500; the host path stays in the server log (test: `core/crates/wabi-server/tests/lore_dependency_errors_contract.rs::missing_lore_binary_at_request_time_is_503`; the `git` start failure is covered at the addon level only, test: `core/addons/lore/backend/src/lib.rs::tests::a_git_that_cannot_start_is_a_missing_dependency`). The typed error is `wabi_lore::LoreError` (`DependencyMissing`, `InvalidImportUrl`, `PathIgnored`), mapped in `core/crates/wabi-server/src/error.rs`. Only errors that reach the API still typed are mapped; a few diff/status paths re-wrap errors as text and stay 500 (no test).
 
@@ -726,7 +735,8 @@ truth" design — so it was chosen over the lazy approach.
 
 Account routes use the normal account access-token extractor. File/history
 routes explicitly accept repository-bound `wblore_` connect tokens with exact
-read or read/write scopes. Connect tokens do not authenticate general account,
+read or read/write scopes; the status probe (§8.5) accepts one that is still
+good for a read of its own repository. Connect tokens do not authenticate general account,
 admin, bot-management or host-operation routes. Both account and repository
 denials are checked again after request-body and membership waits. A supplied
 invalid credential cannot fall back to an anonymous signed download.
@@ -802,6 +812,8 @@ curl -H "Authorization: Bearer $TOKEN" https://your-server/api/addons/lore/healt
 # -> { "status": "ok" }   (Lore built + CLI reachable)
 # -> 404                   (Lore not compiled into this server)
 # -> { "status": "error" } (CLI missing / unreachable)
+# -> { "status": "disabled" } (Lore compiled in, switched off at runtime)
+# -> 401                   (no credential, or one this server does not accept; Lore is compiled in)
 ```
 
 The **frontend relies on this endpoint** to decide whether to show/attempt Lore

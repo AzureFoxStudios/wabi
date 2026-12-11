@@ -16,6 +16,11 @@ use crate::{auth_extractor::AuthUser, error::AppError, state::AppState};
 pub(super) struct LoreReadUser(pub AuthUser);
 pub(super) struct LoreWriteUser(pub AuthUser);
 pub(super) struct OptionalLoreReadUser(pub Option<AuthUser>);
+/// The caller of the Lore status probe (`GET /health`): any credential the
+/// account extractor accepts, or a connect token that is still good for a
+/// read of the repository it was minted for. `wabi-sync` holds only a connect
+/// token and probes with it. Nobody else is told whether Lore is on.
+pub(super) struct LoreProbeUser;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TokenScope {
@@ -46,19 +51,23 @@ struct RepoPath {
     channel_id: i64,
 }
 
-async fn resolve<S>(parts: &mut Parts, state: &S, write: bool) -> Result<AuthUser, Response>
-where
-    S: Send + Sync,
-    Arc<AppState>: FromRef<S>,
-{
-    let token = parts
+/// The `Bearer wblore_…` credential of a request, if that is what it carries.
+fn connect_token(parts: &Parts) -> Option<String> {
+    parts
         .headers
         .get(AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
         .filter(|v| v.starts_with("wblore_"))
-        .map(str::to_owned);
-    let Some(token) = token else {
+        .map(str::to_owned)
+}
+
+async fn resolve<S>(parts: &mut Parts, state: &S, write: bool) -> Result<AuthUser, Response>
+where
+    S: Send + Sync,
+    Arc<AppState>: FromRef<S>,
+{
+    let Some(token) = connect_token(parts) else {
         return AuthUser::from_request_parts(parts, state).await;
     };
 
@@ -242,6 +251,43 @@ where
     type Rejection = Response;
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Response> {
         resolve(parts, state, true).await.map(Self)
+    }
+}
+
+/// A connect token on a route with no repository in its path: checked as a
+/// read of the repository it was minted for, with the checks a repository
+/// route applies to the credential (revocation, the holder's account, current
+/// membership). Access to the route is all it gives; no repository is opened.
+async fn authenticate_for_own_repository(app: &AppState, token: &str) -> Result<(), AppError> {
+    let hash = hex::encode(Sha256::digest(token.as_bytes()));
+    let Some(record) = app.wdb.lore_get_token(&hash).await? else {
+        return Err(AppError::Unauthorized(
+            "invalid or revoked lore connect token".into(),
+        ));
+    };
+    let auth = authenticate(app, token, record.channel_id, false).await?;
+    validate_current_capability(app, &auth, record.channel_id, false).await
+}
+
+impl<S> FromRequestParts<S> for LoreProbeUser
+where
+    S: Send + Sync,
+    Arc<AppState>: FromRef<S>,
+{
+    type Rejection = Response;
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Response> {
+        let Some(token) = connect_token(parts) else {
+            return AuthUser::from_request_parts(parts, state)
+                .await
+                .map(|_| Self);
+        };
+        let State(app): State<Arc<AppState>> = State::from_request_parts(parts, state)
+            .await
+            .map_err(|_| AppError::Internal("missing app state".into()).into_response())?;
+        authenticate_for_own_repository(&app, &token)
+            .await
+            .map(|()| Self)
+            .map_err(IntoResponse::into_response)
     }
 }
 

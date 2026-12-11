@@ -2491,3 +2491,25 @@ async fn the_first_pull_is_saved_before_the_push() {
     assert!(killed.is_err(), "the round was meant to hang on the upload");
     assert_eq!(mine.state().baselines.get("a.txt"), Some(&Some(etag_for_bytes(b"same"))), "the pull's work was lost");
 }
+
+/// `wabi-sync login` and `wabi-sync status` probe the server with the client's
+/// own token (`WabiClient::ping`, GET /api/addons/lore/health). That route
+/// answers only a caller with a credential (owner answer 39), and the
+/// credential wabi-sync normally holds is a connect token, which the general
+/// account extractor refuses. The probe keeps answering a valid connect token
+/// and a sign-in token, and tells a token the server never issued so.
+#[tokio::test]
+async fn the_reachability_probe_accepts_the_clients_own_token_and_no_other() {
+    let server = server().await;
+    let connect = server.connect_token(&server.artist_login, "read").await;
+    WabiClient::new(&server.url, &connect).ping().await.expect("a valid connect token");
+    WabiClient::new(&server.url, &server.viewer_login).ping().await.expect("a sign-in token");
+
+    let unknown = format!("wblore_{}", "0".repeat(64));
+    let refused = WabiClient::new(&server.url, &unknown)
+        .ping()
+        .await
+        .expect_err("a connect token the server never issued was reported as reachable")
+        .to_string();
+    assert!(refused.starts_with("authentication failed (401)"), "{refused}");
+}

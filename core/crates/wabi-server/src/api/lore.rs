@@ -9,7 +9,9 @@ use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tracing::{info, warn};
 
-use super::lore_auth::{LoreReadUser, LoreWriteUser, OptionalLoreReadUser, TokenScope};
+use super::lore_auth::{
+    LoreProbeUser, LoreReadUser, LoreWriteUser, OptionalLoreReadUser, TokenScope,
+};
 use crate::auth_extractor::{AuthUser, OptionalAuthUser};
 use crate::error::{AppError, Result};
 use crate::state::AppState;
@@ -3121,7 +3123,15 @@ async fn reject_review_branch(
 
 // -- Health --
 
-async fn health_check(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
+/// Owner answer 39: only a caller with a credential this server issued is told
+/// whether Lore is on, off or failing. A guest login and a bot key count; so
+/// does a valid connect token, because `wabi-sync` probes with the only
+/// credential it holds. The extractor refuses everyone else: 401, or 403 for
+/// a connect token whose holder is no longer in its repository.
+async fn health_check(
+    _caller: LoreProbeUser,
+    State(state): State<Arc<AppState>>,
+) -> Json<serde_json::Value> {
     let lore = state.lore_service.read().await;
     match lore.as_ref() {
         Some(service) => match service.health_check().await {

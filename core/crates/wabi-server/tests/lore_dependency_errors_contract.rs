@@ -28,15 +28,20 @@ use wabidb::{
 
 
 fn jwt(state: &AppState, uid: u64) -> String {
-    let now = chrono::Utc::now().timestamp();
+    sign_in(state, uid, false, 0)
+}
+
+/// A sign-in token issued `age` seconds ago with the usual one-hour life.
+fn sign_in(state: &AppState, uid: u64, is_guest: bool, age: i64) -> String {
+    let issued = chrono::Utc::now().timestamp() - age;
     jsonwebtoken::encode(
         &jsonwebtoken::Header::default(),
         &JwtClaims {
             sub: uid.to_string(),
             username: "artist".into(),
-            is_guest: false,
-            exp: now + 3600,
-            iat: now,
+            is_guest,
+            exp: issued + 3600,
+            iat: issued,
             jti: uuid::Uuid::new_v4().to_string(),
             stepup: false,
             token_type: "access".into(),
@@ -48,6 +53,8 @@ fn jwt(state: &AppState, uid: u64) -> String {
 
 struct Fixture {
     _dir: tempfile::TempDir,
+    state: Arc<AppState>,
+    artist: u64,
     app: axum::Router,
     #[allow(dead_code)]
     lore: Arc<wabi_lore::LoreService>,
@@ -136,7 +143,7 @@ async fn fixture() -> Fixture {
     let tree = lore.repo_working_tree(channel).await.unwrap();
     state.set_lore_service(lore.clone()).await;
     let app = create_api_router(state.clone()).with_state(state.clone());
-    Fixture { token: jwt(&state, artist), owner_token: jwt(&state, owner), binary, _dir: dir, app, lore, tree, channel }
+    Fixture { token: jwt(&state, artist), owner_token: jwt(&state, owner), binary, _dir: dir, state, artist, app, lore, tree, channel }
 }
 
 
@@ -208,4 +215,128 @@ async fn upload_blocked_by_wabiignore_is_422() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["error"], "path is ignored by .wabiignore");
     assert!(!f.tree.join("node_modules").exists());
+}
+
+/// GET /addons/lore/health with exactly the given Authorization header, or none.
+async fn health(f: &Fixture, authorization: Option<&str>) -> (StatusCode, serde_json::Value) {
+    let mut req = Request::builder().method("GET").uri("/addons/lore/health");
+    if let Some(value) = authorization {
+        req = req.header("authorization", value);
+    }
+    let response = f.app.clone().oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or_default())
+}
+
+/// Owner answer 39: whether Lore is on, off or failing is told only to a
+/// caller holding a credential this server issued. No credential, a made-up
+/// one or an expired one is 401 and carries no status, and the refusal reads
+/// the same in all three states.
+#[tokio::test]
+async fn lore_health_needs_an_account_credential() {
+    let f = fixture().await;
+    let expired = sign_in(&f.state, f.artist, false, 2 * 3600);
+    let refused: [(&str, Option<String>); 6] = [
+        ("no credential", None),
+        ("a made-up sign-in", Some("Bearer not-a-token".into())),
+        ("an expired sign-in", Some(format!("Bearer {expired}"))),
+        ("a sign-in without the Bearer prefix", Some(f.token.clone())),
+        ("a made-up connect token", Some(format!("Bearer wblore_{}", "0".repeat(64)))),
+        ("a made-up bot key", Some("Bot not-a-key".into())),
+    ];
+    let member = format!("Bearer {}", f.token);
+    let mut refusals = Vec::new();
+    for lore in ["ok", "error", "disabled"] {
+        match lore {
+            "error" => std::fs::remove_file(&f.binary).unwrap(),
+            "disabled" => *f.state.lore_service.write().await = None,
+            _ => {}
+        }
+        for (who, authorization) in &refused {
+            let (status, body) = health(&f, authorization.as_deref()).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{who}, Lore {lore}: {body}");
+            assert!(body.get("status").is_none(), "{who} was told the Lore status ({lore}): {body}");
+            assert!(body.get("addon").is_none(), "{who}, Lore {lore}: {body}");
+            refusals.push((*who, body));
+        }
+        // Allowed twin: a signed-in member still gets the status.
+        let (status, body) = health(&f, Some(&member)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body, serde_json::json!({ "status": lore, "addon": "lore" }));
+    }
+    // The refusal itself must not differ with the state of Lore.
+    let (first, rest) = refusals.split_at(refused.len());
+    for (index, (who, body)) in rest.iter().enumerate() {
+        assert_eq!(body, &first[index % refused.len()].1, "{who}: the refusal changed with the state of Lore");
+    }
+}
+
+/// The other credentials the server issues keep working on the health probe:
+/// a guest is signed in (answer 39 as read), a bot holds its key, and
+/// `wabi-sync` sends the connect token a member minted for it.
+#[tokio::test]
+async fn lore_health_still_answers_guests_bots_and_connect_tokens() {
+    let f = fixture().await;
+    let ok = serde_json::json!({ "status": "ok", "addon": "lore" });
+
+    let guest = f.state.wdb.create_user("visitor", None, "").await.unwrap();
+    let guest_token = sign_in(&f.state, guest, true, 0);
+    let (status, body) = health(&f, Some(&format!("Bearer {guest_token}"))).await;
+    assert_eq!((status, &body), (StatusCode::OK, &ok), "guest");
+
+    let bot = f.state.wdb.create_user("helper-bot", None, "").await.unwrap();
+    let (bot_key, _) = f.state.bot_registry.create(bot).await.unwrap();
+    let (status, body) = health(&f, Some(&format!("Bot {bot_key}"))).await;
+    assert_eq!((status, &body), (StatusCode::OK, &ok), "bot");
+
+    // Minted through the real route, as the Connect panel does.
+    let (status, minted) = send(
+        &f,
+        "POST",
+        format!("/addons/lore/repos/{}/connect-tokens", f.channel),
+        &f.token,
+        Some(serde_json::json!({ "scopes": "read" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{minted}");
+    let connect = format!("Bearer {}", minted["token"].as_str().unwrap());
+    let (status, body) = health(&f, Some(&connect)).await;
+    assert_eq!((status, &body), (StatusCode::OK, &ok), "connect token");
+
+    // A connect token is a credential only while it is one: revoked, it is
+    // refused here exactly as on the repository routes.
+    let (status, revoked) = send(
+        &f,
+        "DELETE",
+        format!("/addons/lore/repos/{}/connect-tokens/{}", f.channel, minted["tokenHash"].as_str().unwrap()),
+        &f.token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{revoked}");
+    let (status, body) = health(&f, Some(&connect)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    assert!(body.get("status").is_none(), "a revoked connect token was told the Lore status: {body}");
+
+    // Nor does a token outlive its holder's place in the repository.
+    let (status, minted) = send(
+        &f,
+        "POST",
+        format!("/addons/lore/repos/{}/connect-tokens", f.channel),
+        &f.token,
+        Some(serde_json::json!({ "scopes": "read" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{minted}");
+    let connect = format!("Bearer {}", minted["token"].as_str().unwrap());
+    assert_eq!(health(&f, Some(&connect)).await.0, StatusCode::OK);
+    f.state
+        .wdb
+        .remove_channel_member(&format!("ch_{:x}", f.channel), f.artist)
+        .await
+        .unwrap();
+    let (status, body) = health(&f, Some(&connect)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(body.get("status").is_none(), "a token without repository access was told the Lore status: {body}");
 }
