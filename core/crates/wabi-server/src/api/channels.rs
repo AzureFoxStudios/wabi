@@ -477,6 +477,22 @@ async fn delete_channel(
                     ));
                 }
             }
+            // A breakout depends on its voice room's ban, membership and gate,
+            // so it cannot outlive that room at the top level.
+            if query.preserve_children
+                && all_channels.iter().any(|c| {
+                    c.channel_id == id && c.channel_kind == wabidb::domain::ChannelKind::Voice
+                })
+                && all_channels.iter().any(|c| {
+                    c.is_active
+                        && c.parent_id.as_deref() == Some(id.as_str())
+                        && c.channel_kind == wabidb::domain::ChannelKind::Voice
+                })
+            {
+                return Err(AppError::BadRequest(
+                    "A voice room's breakout rooms cannot be kept when it is deleted. Delete them with it, or move them out first.".into(),
+                ));
+            }
             if query.preserve_children {
                 let mut root_position = all_channels
                     .iter()

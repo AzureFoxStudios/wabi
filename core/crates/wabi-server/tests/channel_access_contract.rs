@@ -5093,3 +5093,108 @@ async fn keeping_a_deleted_folders_rooms_leaves_breakouts_under_their_voice_room
         );
     }
 }
+
+/// A voice room cannot be deleted while keeping a voice room directly inside
+/// it: the breakout depends on its parent's ban, membership and gate, so the
+/// delete is refused and nothing changes. Text children may still be kept,
+/// and a plain delete still removes the breakouts with the room.
+#[tokio::test]
+async fn deleting_a_voice_room_cannot_keep_its_breakouts() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, _admin, owner) = users(&state).await;
+    let app = create_api_router(state.clone())
+        .with_state(state.clone())
+        .layer(wabi_server::socketio::create_socket_layer(state.clone()));
+    let owner_token = jwt(&state, owner);
+    let make = |name: &'static str, kind: ChannelKind| {
+        let state = state.clone();
+        async move { state.wdb.create_channel(name, kind, owner, false).await.unwrap() }
+    };
+    let set_parent = |child: String, parent: String| {
+        let state = state.clone();
+        async move {
+            state
+                .wdb
+                .update_channel(&child, &json!({ "parent_id": parent }), owner)
+                .await
+                .unwrap();
+        }
+    };
+    let parent = |id: String| {
+        let state = state.clone();
+        async move { state.wdb.get_channel(&id).await.unwrap().unwrap().parent_id }
+    };
+
+    let voice = make("voice", ChannelKind::Voice).await;
+    let breakout = make("breakout", ChannelKind::Voice).await;
+    let notes = make("notes", ChannelKind::Text).await;
+    set_parent(breakout.clone(), voice.clone()).await;
+    set_parent(notes.clone(), voice.clone()).await;
+    state
+        .wdb
+        .add_channel_member(&breakout, member, MemberRole::Member)
+        .await
+        .unwrap();
+    let (status, body) = request(
+        &app,
+        Method::PUT,
+        &format!("/server-center/channel-gates/{voice}"),
+        &owner_token,
+        json!({"minRole": "moderator"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, body) = request(
+        &app,
+        Method::DELETE,
+        &format!("/channels/{voice}?preserve_children=true"),
+        &owner_token,
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body.to_string().contains("breakout rooms cannot be kept"),
+        "{body}"
+    );
+    assert!(state.wdb.get_channel(&voice).await.unwrap().is_some(), "voice room was deleted");
+    assert_eq!(parent(breakout.clone()).await.as_deref(), Some(voice.as_str()));
+    assert_eq!(parent(notes.clone()).await.as_deref(), Some(voice.as_str()));
+    assert!(
+        wabi_server::channel_access::require_access(&state, member as i64, &breakout)
+            .await
+            .is_err(),
+        "the refused delete opened the breakout"
+    );
+
+    // A voice room with only a text child may still keep it.
+    let other_voice = make("other voice", ChannelKind::Voice).await;
+    let other_text = make("other text", ChannelKind::Text).await;
+    set_parent(other_text.clone(), other_voice.clone()).await;
+    let (status, body) = request(
+        &app,
+        Method::DELETE,
+        &format!("/channels/{other_voice}?preserve_children=true"),
+        &owner_token,
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(state.wdb.get_channel(&other_voice).await.unwrap().is_none());
+    assert_eq!(parent(other_text.clone()).await, None, "text child moves to the top level");
+
+    // A plain delete removes the breakout with its voice room.
+    let (status, body) = request(
+        &app,
+        Method::DELETE,
+        &format!("/channels/{voice}"),
+        &owner_token,
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(state.wdb.get_channel(&voice).await.unwrap().is_none());
+    assert!(state.wdb.get_channel(&breakout).await.unwrap().is_none());
+}
