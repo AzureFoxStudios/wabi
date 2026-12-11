@@ -92,11 +92,16 @@ export async function changePassword(
 	newPassword: string
 ): Promise<void> {
 	const base = normalizeServerUrl(getServerUrl());
+	// Renew an expired or expiring access token first and send the stored one.
+	// Otherwise the request layer refreshes on the 401 and resends with a
+	// token this function never saw, and the pair below would be dropped.
+	if (token) await ensureFreshAccessToken(base);
+	const bearer = token ? getAuthToken(base) || token : token;
 	const generation = authSessionGeneration(base);
 	const res = await fetchWithTimeout(`${getApiBase()}/api/auth/change-password`, {
 		method: 'POST',
 		headers: {
-			...(token ? { Authorization: `Bearer ${token}` } : {}),
+			...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
 			'Content-Type': 'application/json'
 		},
 		body: JSON.stringify({ currentPassword, newPassword })
@@ -118,7 +123,7 @@ export async function changePassword(
 		data.accessToken &&
 		data.refreshToken &&
 		authSessionGeneration(base) === generation &&
-		getAuthToken(base) === token
+		getAuthToken(base) === bearer
 	) {
 		setAuthToken(data.accessToken, base);
 		setRefreshToken(data.refreshToken, base);

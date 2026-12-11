@@ -55,18 +55,61 @@ test('an answer without a pair (older server) leaves the stored tokens as they w
 	expect(getRefreshToken(BASE)).toBe('R1');
 });
 
-test('the pair is not stored when the session changed while the request was in flight', async () => {
+function jwt(sub: string, exp: number, tag: string): string {
+	const part = (value: object) => btoa(JSON.stringify(value)).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
+	return `${part({ alg: 'HS256' })}.${part({ sub, exp })}.${tag}`;
+}
+
+test('a same-account refresh during the request keeps the newer session instead of the pair', async () => {
+	const later = Math.floor(Date.now() / 1000) + 900;
+	const a1 = jwt('7', later, 'a1');
+	const b1 = jwt('7', later, 'b1');
+	setAuthToken(a1, BASE);
 	stubFetch(async (input) => {
 		if (String(input).endsWith('/api/auth/change-password')) {
-			// Another sign-in or refresh in this tab replaced the access token.
+			// Another refresh in this tab replaced the access token of the same account.
+			setAuthToken(b1, BASE);
+			setRefreshToken('S1', BASE);
+		}
+		return Response.json({ success: true, accessToken: 'A2', refreshToken: 'R2' });
+	});
+	await changePassword(a1, 'old-password', 'new-password');
+	expect(getAuthToken(BASE)).toBe(b1);
+	expect(getRefreshToken(BASE)).toBe('S1');
+});
+
+test('a token of another session swapped in during the request is reported and kept', async () => {
+	stubFetch(async (input) => {
+		if (String(input).endsWith('/api/auth/change-password')) {
 			setAuthToken('B1', BASE);
 			setRefreshToken('S1', BASE);
 		}
 		return Response.json({ success: true, accessToken: 'A2', refreshToken: 'R2' });
 	});
-	// The request layer may itself report the changed session; either way the
-	// pair meant for the replaced session is not stored over the new one.
-	await changePassword('A1', 'old-password', 'new-password').catch(() => undefined);
+	await expect(changePassword('A1', 'old-password', 'new-password')).rejects.toThrow();
 	expect(getAuthToken(BASE)).toBe('B1');
 	expect(getRefreshToken(BASE)).toBe('S1');
+});
+
+test('an expired access token is renewed first and the new pair is still stored', async () => {
+	const expired = jwt('7', Math.floor(Date.now() / 1000) - 60, 'old');
+	const renewed = jwt('7', Math.floor(Date.now() / 1000) + 900, 'new');
+	setAuthToken(expired, BASE);
+	const sent: Array<{ url: string; auth: string | null }> = [];
+	stubFetch(async (input, init) => {
+		const url = String(input);
+		const auth = new Headers(init?.headers).get('Authorization');
+		sent.push({ url, auth });
+		if (url.endsWith('/api/auth/refresh')) {
+			return Response.json({ accessToken: renewed, refreshToken: 'R1b' });
+		}
+		if (auth !== `Bearer ${renewed}`) {
+			return Response.json({ error: 'Token expired' }, { status: 401 });
+		}
+		return Response.json({ success: true, accessToken: 'A2', refreshToken: 'R2' });
+	});
+	await changePassword(expired, 'old-password', 'new-password');
+	expect(sent.some((call) => call.url.endsWith('/api/auth/refresh'))).toBe(true);
+	expect(getAuthToken(BASE)).toBe('A2');
+	expect(getRefreshToken(BASE)).toBe('R2');
 });
