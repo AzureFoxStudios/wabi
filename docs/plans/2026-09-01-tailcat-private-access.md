@@ -35,6 +35,21 @@ cognitive-friction ON toggle, localhost-only services).
    only wabi-server itself; **beyond-localhost targets are a rejected
    direction** (tailcat `serve exit-node` exists — we will not use it).
 
+**Members only (owner's answer 13, 2026-12-11; built on the branch in `f9c7749`, `ae78dad` and
+`92ddd7b`, not merged or deployed).** "Per-member keys" means registered members and staff:
+guests and bots get 403 from key registration (`POST /api/addons/tailcat/keys`) and from
+`/connect`, so they learn neither whether the pipe is on nor its address. The listener's `--allow`
+list leaves off every key whose owner is a guest, a bot or an account that no longer exists,
+including keys registered before the rule, using the account check `AppState::new` installs.
+Blocked devices still come from all keys, so a block holds whoever holds the device. An owner
+whose account cannot be read is left off and checked again after a bounded delay. `keys.json` is
+never rewritten for this: refused keys stay in it until an admin forgets them. One catch: the
+desktop app uses one fixed key per computer, and a key another account already holds cannot be
+registered again (409, "ask an admin"), so a guest who later registers as a member gets a new
+account and cannot register the same computer until an admin forgets the old guest key (admins
+outrank guests, so they can). This decides who gets a way in; it is not a privacy promise — the
+pipe stays transport only (decision 6).
+
 ## Phase 1 spike — what was verified (2026-09-01, all PASS)
 
 Setup: tailcat v0.4.0 static linux/amd64; wabi-server (release build) on

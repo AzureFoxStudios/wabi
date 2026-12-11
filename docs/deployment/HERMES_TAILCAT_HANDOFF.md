@@ -11,8 +11,11 @@
 - `wabi-server`: `AppState.tailcat` manager; routes under `/api/addons/tailcat/*`
   (status / audit / enable{confirm:true} / disable / keys / connect); init in `main.rs`.
 - Guest rate limiting is now pipe-aware (per-pipe-connection keys) — `auth.rs` `handle_guest`.
-- Frontend: admin panel (Admin → Runtime → "Private access"), member card in Settings → Server,
-  API client `frontend/src/lib/api/tailcat.ts`.
+- Frontend: admin panel (Admin → Runtime → "Private access"), member card in Settings → Server
+  (registered members only: since owner's answer 13, built on the branch in `f9c7749`, `ae78dad`
+  and `92ddd7b` and not deployed, the server refuses key registration and `/connect` to guests
+  and bots with 403, and leaves keys held by guests, bots or deleted accounts off the listener;
+  the card itself does not say so yet), API client `frontend/src/lib/api/tailcat.ts`.
 - Tauri: `src-tauri/src/tailcat.rs` commands (`tailcat_register_key`, `tailcat_connect`,
   `tailcat_disconnect`, `tailcat_status`) — expects `tailcat` on PATH (sidecar packaging is the
   follow-up).

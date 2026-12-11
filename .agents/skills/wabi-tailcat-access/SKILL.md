@@ -18,8 +18,9 @@ forwarder** on `pipe_port` (default `server_port + 1`) that proxies to the real 
 injects `x-wabi-pipe-auth` (startup-generated secret) + `x-wabi-pipe-client` headers. State lives
 in `<data_dir>/tailcat/{settings.json,keys.json,audit.jsonl}` — file-backed like
 `admin_policies.json`, deliberately NOT wabidb-event-sourced (instance-local ops settings; avoids
-postcard-record dual-decode risk). Members register per-device client pubkeys against their Wabi
-account (`POST /api/addons/tailcat/keys`); the listener allow-lists them. Tauri commands
+postcard-record dual-decode risk). Registered members and staff (not guests or bots) register
+per-device client pubkeys against their Wabi account (`POST /api/addons/tailcat/keys`); the
+listener allow-lists those keys whose owner passes the account check (hard rule 8). Tauri commands
 (`src-tauri/src/tailcat.rs`) do genkey/printpub/socks on the desktop side.
 
 ## Hard rules
@@ -38,19 +39,35 @@ account (`POST /api/addons/tailcat/keys`); the listener allow-lists them. Tauri 
    we do not use it).
 7. Clients dial the **pipe port** (`server.tailcat:<pipePort>` from `/connect`), not the public
    server port.
+8. **Private access is for registered members only** (owner's answer 13, 2026-12-11). Key
+   registration (`POST /keys`) and `/connect` answer 403 to guests and bots, before anything is
+   stored or read, so a refused caller learns neither `enabled`, `registered`, the address nor
+   `pipePort`. The listener's `--allow` list leaves off every key whose owner is a guest, a bot
+   or an account that no longer exists, keys registered before the rule included, using the
+   check `AppState::new` installs (`set_key_owner_check`; the same check also leaves off banned
+   and switched-off accounts, answer P1). Blocked devices still come from ALL keys, whoever
+   holds them, so the check never loosens a block. An owner whose account cannot be read is
+   left off too; the listener starts with the rest and re-checks after 30 s, doubling up to
+   5 min. `keys.json` is never rewritten for this; refused keys stay in it, and the admin key
+   views carry an HTTP-only `ownerAccess` field saying why. This is about who gets a way in,
+   not a privacy promise: the pipe is transport only (rule 1).
 
 ## Where things are
 
 - Manager/subprocess/backoff/addr-capture: `core/addons/tailcat/backend/src/lib.rs`
 - Forwarder (hyper, WS tunneling, token injection): `.../src/forwarder.rs`
 - Persistence/audit: `.../src/store.rs`
-- Routes: `core/crates/wabi-server/src/api/tailcat.rs` (admin-gated via `admin_auth`; members
-  self-register keys; `/connect` returns address + pipePort for key holders)
+- Routes: `core/crates/wabi-server/src/api/tailcat.rs` (admin-gated via `admin_auth`;
+  registered members self-register keys, guests and bots get 403; `/connect` is members-only; it
+  gives the address only while the pipe is on and the member holds an allowed, accepted key)
+- Account check for keys: `private_access_standing` in `api/tailcat.rs`, installed in
+  `AppState::new` (`state.rs`)
 - Rate-limit keying: `core/crates/wabi-server/src/api/auth.rs` (`handle_guest`)
 - Frontend: `frontend/src/lib/api/tailcat.ts`, admin `TailcatPanel.svelte` (Runtime section),
   member `TailcatConnectionCard.svelte` (Settings → Server)
 - Tests: `wabi-tailcat` unit tests, `wabi-server` integration
-  `tests/tailcat_private_access_contract.rs` (hardened mock binary)
+  `tests/tailcat_private_access_contract.rs` (hardened mock binary),
+  `tests/tailcat_owner_filter_contract.rs` (which keys reach the listener)
 
 ## Desktop client (Tauri) specifics
 
