@@ -1489,7 +1489,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn concurrent_refresh_copies_cannot_both_mint_and_reuse_kills_the_account() {
+    async fn concurrent_refresh_copies_cannot_both_mint_and_reuse_ends_the_sign_in() {
         let (_directory, state) = make_test_state().await;
         let uid = state.wdb.create_user("refresh-race", None, "fixture-password-hash").await.unwrap() as i64;
         let (_, token) = generate_account_jwts(&state, uid, "refresh-race", false, None, None).await.unwrap();
@@ -1523,8 +1523,12 @@ mod tests {
         }
         assert!(successes.len() <= 1, "one refresh credential minted two token pairs");
         assert!(denied >= 1);
-        assert!(state.revocations.read().await.account_watermark(uid).1 > claims.iat as u64,
-            "reuse must durably advance the account denial floor");
+        // Reuse ends the sign-in the copied token belongs to (owner, 11
+        // December), durably, instead of the whole account.
+        let sign_in = crate::state::RevocationStore::sign_in_of(&claims.jti).expect("a new sign-in carries its id");
+        assert!(state.revocations.read().await.jtis.contains_key(
+            &crate::state::RevocationStore::sign_in_revocation_key(sign_in)),
+            "reuse must durably end the copied token's sign-in");
         for access in successes {
             assert!(crate::auth_extractor::authenticate_access_token(&state, &access).await.is_err(),
                 "a token minted before detected theft must be denied");
@@ -1864,7 +1868,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reused_refresh_token_below_a_password_cut_off_still_signs_out_everywhere() {
+    async fn reused_refresh_token_below_a_password_cut_off_still_counts_as_reuse() {
         let (_dir, state) = make_test_state().await;
         let (_uid, _access1, refresh1) = register_for_refresh(&state, "reusedpw").await;
         let resp = handle_refresh(State(state.clone()), Json(RefreshRequest { refresh_token: refresh1.clone() }))
@@ -1884,7 +1888,78 @@ mod tests {
             Err(other) => panic!("expected Unauthorized, got {other:?}"),
             Ok(_) => panic!("a reused refresh token must be refused"),
         }
-        assert!(access_revoked(&state, &access3).await, "reuse still signs the person out everywhere");
+        // Reuse ends the sign-in the token came from (owner, 11 December);
+        // the device signed in after the change is another sign-in and stays.
+        assert!(access_revoked(&state, &resp.0.access_token).await, "reuse ends the reused token's sign-in");
+        assert!(!access_revoked(&state, &access3).await, "another sign-in stays signed in");
+    }
+
+    #[tokio::test]
+    async fn reused_refresh_ends_only_its_own_sign_in() {
+        use crate::state::RevocationStore;
+        let (_dir, state) = make_test_state().await;
+        let (uid, access_a, refresh_a) = register_for_refresh(&state, "reusedtab").await;
+        let (access_b, refresh_b) = login_for_refresh(&state, "reusedtab", "password123").await;
+        let sign_in_a = RevocationStore::sign_in_of(&refresh_jti(&state, &refresh_a).await).map(str::to_owned);
+        assert!(sign_in_a.is_some(), "a new sign-in carries its id");
+        let resp = handle_refresh(State(state.clone()), Json(RefreshRequest { refresh_token: refresh_a.clone() }))
+            .await
+            .unwrap();
+        let (access_a2, refresh_a2) = (resp.0.access_token.clone(), resp.0.refresh_token.clone());
+        let watermark = state.revocations.read().await.account_watermark(uid);
+
+        match handle_refresh(State(state.clone()), Json(RefreshRequest { refresh_token: refresh_a })).await {
+            Err(AppError::Unauthorized(msg)) => assert!(msg.contains("reuse detected"), "{msg}"),
+            Err(other) => panic!("expected Unauthorized, got {other:?}"),
+            Ok(_) => panic!("a reused refresh token must be refused"),
+        }
+        assert!(access_revoked(&state, &access_a).await, "the reused sign-in's old access token is ended");
+        assert!(access_revoked(&state, &access_a2).await, "the reused sign-in's newest access token is ended");
+        assert!(
+            handle_refresh(State(state.clone()), Json(RefreshRequest { refresh_token: refresh_a2 })).await.is_err(),
+            "the reused sign-in's newest refresh token is refused"
+        );
+        assert!(!access_revoked(&state, &access_b).await, "another sign-in of the same person stays signed in");
+        assert_eq!(state.revocations.read().await.account_watermark(uid), watermark, "no account-wide cut-off");
+        handle_refresh(State(state.clone()), Json(RefreshRequest { refresh_token: refresh_b }))
+            .await
+            .expect("the other sign-in can still refresh");
+    }
+
+    #[tokio::test]
+    async fn reused_old_style_refresh_still_signs_out_everywhere() {
+        use crate::state::RevocationStore;
+        let (_dir, state) = make_test_state().await;
+        let (uid, _access_a, _refresh_a) = register_for_refresh(&state, "oldstyle").await;
+        let (access_b, _refresh_b) = login_for_refresh(&state, "oldstyle", "password123").await;
+        let now = Utc::now().timestamp();
+        let old_style = encode(
+            &Header::default(),
+            &JwtClaims {
+                sub: uid.to_string(),
+                username: "oldstyle".into(),
+                is_guest: false,
+                exp: now + 86_400,
+                iat: now,
+                jti: uuid::Uuid::new_v4().to_string(),
+                stepup: false,
+                token_type: "refresh".into(),
+            },
+            &EncodingKey::from_secret(state.config.jwt_secret.as_bytes()),
+        )
+        .unwrap();
+        assert_eq!(RevocationStore::sign_in_of(&refresh_jti(&state, &old_style).await), None);
+        handle_refresh(State(state.clone()), Json(RefreshRequest { refresh_token: old_style.clone() }))
+            .await
+            .expect("the first use of an old-style refresh token works");
+        match handle_refresh(State(state.clone()), Json(RefreshRequest { refresh_token: old_style })).await {
+            Err(AppError::Unauthorized(msg)) => {
+                assert_eq!(msg, "token reuse detected; all sessions revoked")
+            }
+            Err(other) => panic!("expected Unauthorized, got {other:?}"),
+            Ok(_) => panic!("a reused refresh token must be refused"),
+        }
+        assert!(access_revoked(&state, &access_b).await, "an old-style token keeps the account-wide response");
     }
 
     #[tokio::test]

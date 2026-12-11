@@ -320,7 +320,22 @@ impl AppState {
                     return Err(denied());
                 }
                 let watermark = guard.account_watermark(user_id);
-                let operation = if reused {
+                // A reused token ends only the sign-in it belongs to (every tab
+                // sharing it); the person's other sign-ins stay. An older token
+                // minted before sign-in ids keeps the account-wide response.
+                let reused_sign_in = reused
+                    .then(|| RevocationStore::sign_in_of(&jti).map(str::to_owned))
+                    .flatten();
+                let operation = if let Some(sign_in) = &reused_sign_in {
+                    Operation::Token {
+                        jti: RevocationStore::sign_in_revocation_key(sign_in),
+                        expires_at: (chrono::Utc::now()
+                            + chrono::Duration::days(30)
+                            + chrono::Duration::minutes(15))
+                        .timestamp()
+                        .max(0) as u64,
+                    }
+                } else if reused {
                     Operation::UserFloor {
                         user_id,
                         floor: guard.next_user_floor(user_id, chrono::Utc::now().timestamp()),
@@ -363,7 +378,11 @@ impl AppState {
                     crate::socketio::disconnect_revoked_sockets(&io, &secret, &state.revocations)
                         .await;
                 }
-                if reused {
+                if reused_sign_in.is_some() {
+                    Err(AppError::Unauthorized(
+                        "token reuse detected; this sign-in was ended".into(),
+                    ))
+                } else if reused {
                     Err(AppError::Unauthorized(
                         "token reuse detected; all sessions revoked".into(),
                     ))
