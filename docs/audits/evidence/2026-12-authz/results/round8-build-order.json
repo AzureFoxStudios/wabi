@@ -5,18 +5,7 @@
    "name": "8c",
    "title": "Accounts, guests and hosting behaviour",
    "ids": [
-    "q2-server-guests-signed-out-when-guest-access-closes",
-    "q24-expired-messages-never-return-on-reopen",
-    "q12-push-stops-after-ban-reset-signout",
-    "f8-sign-in-id-in-token-id",
-    "f8-logout-ends-the-sign-in",
-    "f8-push-follows-ended-sign-in",
-    "f8-tui-logout-tells-server",
-    "pl-refresh-stale-token-plain-refusal",
-    "q9-lookalike-names-refused",
-    "q10-staff-reset-recorded-and-told",
-    "pl-password-change-returns-fresh-sign-in",
-    "pl-reused-refresh-ends-only-its-sign-in",
+    "test-fake-lore-program-survives-fork-race",
     "q42-q43-cli-restore-signing-key",
     "q43-sidecar-lane-never-carries-signing-key",
     "q42-rotate-signing-key-command",
@@ -154,6 +143,7 @@
     "f7-ui-guest-member-merge",
     "f7-ui-guest-people-scope-note",
     "q9-account-names-ui",
+    "q9-ui-rename-refusal-says-why",
     "q40-desk-visibility-control-ui",
     "q47-ui-channel-deletion-switch",
     "q6-forum-guest-votes-ui",
@@ -291,7 +281,19 @@
   "pl-folder-keep-moves-only-direct-children": "built in round 8c1 (5e76cb2, the web app sidebar repaired in 7bb5efd)",
   "pl-voice-room-delete-refuses-keeping-breakouts": "built in round 8c1 (0ace7db)",
   "pl-q19-parent-writers-record-fix": "built in round 8c1 (917c5b3)",
-  "q1-guest-access-off-until-owner-turns-it-on": "built in round 8c1 (2601bda, an older test repaired in 14d06fb)"
+  "q1-guest-access-off-until-owner-turns-it-on": "built in round 8c1 (2601bda, an older test repaired in 14d06fb)",
+  "q2-server-guests-signed-out-when-guest-access-closes": "built in round 8c2 (eafd701, repaired in 3738d36)",
+  "q24-expired-messages-never-return-on-reopen": "built in round 8c2 (d96d3e2, repaired in 7353e20)",
+  "q12-push-stops-after-ban-reset-signout": "built in round 8c2 (f5bc91d, repaired in 646e7f3); not tried on a real phone",
+  "f8-sign-in-id-in-token-id": "built in round 8c2 (45f1d69)",
+  "f8-logout-ends-the-sign-in": "built in round 8c2 (03cbef8, repaired in 4d7b528)",
+  "f8-push-follows-ended-sign-in": "built in round 8c2 on the server only (6c16dc3; build notes in 7671087): the web and desktop app does not call the logout route until f8-web-signout-tells-server (round 8f), so today only the terminal client reaches it",
+  "f8-tui-logout-tells-server": "built in round 8c2 (de0a0f3, repaired in 9607d41)",
+  "pl-refresh-stale-token-plain-refusal": "built in round 8c2 (1282da5)",
+  "q9-lookalike-names-refused": "built in round 8c2 on the server (9363348, repaired in 8b5be45); the web profile screen still shows a generic message for this refusal until q9-ui-rename-refusal-says-why (round 8f)",
+  "q10-staff-reset-recorded-and-told": "built in round 8c2 (269aa26, repaired in 30923e8)",
+  "pl-password-change-returns-fresh-sign-in": "built in round 8c2 (de595e7, repaired in ee47068)",
+  "pl-reused-refresh-ends-only-its-sign-in": "built in round 8c2 (f28e5f5; the decision record repaired in dd7342c)"
  },
  "tasks": {
   "q28-media-room-assign-refuses-staff-outside-private-chats": {
@@ -8688,6 +8690,60 @@
    "blocked_on_owner": false,
    "source": "wf_4c338c69-2cd/revise:cf-without-cloudflare",
    "orchestrator_note": "The owner's answers (11 December 2026): \"C1a c2a c3b c4b\". C4 (b): nothing here deploys, restarts or reconfigures the owner's live server, and Caddyfile.tunnel is never edited. cf-tunnel-trusted-address is HELD for the owner: do not create or mention docker-compose.tunnel-edge.yml or Caddyfile.tunnel-edge anywhere, and where this task's text names that task, skip that part. Where a guide speaks about the tunnel, say plainly that behind it the server sees every visitor as one address, so rate limits and IP bans cannot tell visitors apart. Choices taken as recommended until the owner corrects them: Caddyfile.example keeps its security line and gets a warning comment (no 'unsafe-eval' added); installs that already have Google STUN on keep it and are told; no in-app note about a missing relay; the Cloudflare helper folders for coding agents stay. The 'P3 follow-up' some tasks could not name is p3-launch-sh-app-env-without-relay-address and p3-windows-setup-app-env-without-relay-address, built after cf-google-stun-off-by-default in this round."
+  },
+  "test-fake-lore-program-survives-fork-race": {
+   "id": "test-fake-lore-program-survives-fork-race",
+   "title": "A test that writes a fake lore program and then runs it no longer fails with 'Text file busy' when another test starts a process at the same moment.",
+   "kind": "test",
+   "today": "wabi_sync_contract::health_probe_answers failed once in the three full runs of build round 8c2 (run 3; it passed in the other two and in 5 of 5 runs alone): panic at core/crates/wabi-server/tests/wabi_sync_contract.rs:252, 'Text file busy (os error 26)', from the spawn inside LoreService::create_repo. The test helper writes the fake program with std::fs::write (tests/wabi_sync_contract.rs:227-243), marks it executable (:244) and runs it straight away (:252). The full-run agent's reading, not proven: while the file is open for writing, another test thread starts a child process that inherits the open file until its own exec, and the kernel refuses to run a file that something still holds open for writing.",
+   "change": "1. Find the cause first. Confirm or refute the reading above by reading how the fake program is written and run, and by reproducing: run the wabi_sync_contract target many times, alone and together with other targets that start processes, and keep the output. If the cause is something else, fix that and say so. 2. Fix the test harness only, and weaken no assertion: for example one shared helper that writes the fake program, closes it, and retries the first run a bounded number of times only when the error is 'Text file busy'. Use it in every test in the workspace that writes a program and runs it (search the tests for set_permissions with an executable mode). 3. Change no production code unless production itself writes a program and runs it straight away; if it does, report that instead of changing it. 4. Update the note about this test in .agents/skills/wabi-run-tests/SKILL.md.",
+   "files": [
+    "core/crates/wabi-server/tests/wabi_sync_contract.rs",
+    ".agents/skills/wabi-run-tests/SKILL.md"
+   ],
+   "failing_test": "A stress check, not a new assertion: before the change, repeated runs of the target under parallel load show at least one 'Text file busy' (if 30 runs cannot reproduce it, say so plainly and keep the fix). After the change the same runs show none. A unit test of the retry helper with an injected error shows that it retries only for 'Text file busy' and gives up after its bound.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "A retry that swallows a real failure: it must match only 'Text file busy' and stay bounded.",
+    "Hiding a production fault: check whether any production path writes a program and runs it."
+   ],
+   "depends_on": [],
+   "question": "none: a test that failed once in a full run",
+   "group": "test harness",
+   "source": "build round 8c2, full test run (wf_cd0a661b-fbd/prove8:8c2)",
+   "orchestrator_note": "Goes first in the next build part: a failure that is not on the sandbox-only list gets its cause found and repaired before new work."
+  },
+  "q9-ui-rename-refusal-says-why": {
+   "id": "q9-ui-rename-refusal-says-why",
+   "title": "When the server refuses a new name because it is taken or looks too much like another account's name, the profile screen says so instead of 'try again in a moment'.",
+   "kind": "ui",
+   "today": "Found by the review of q9-lookalike-names-refused and confirmed by a second reader (repair 8b5be45 left it for the screens round): profileSaveCause (frontend/src/lib/components/settings/profileForm.ts:83-108) maps the live refusal reason \"That name is already taken or looks too much like another account's name\", and the REST 409, to nothing, so the person sees the generic \"Not saved. The server did not save it. Try again in a moment.\" The server refuses the name correctly.",
+   "change": "1. In profileSaveCause, map a reason containing \"already taken or looks too much like another account\" (and \"username is already in use\" from the REST 409, if a web path uses it) to its own cause. 2. Add one sentence for that cause under a new i18n key in every file in frontend/src/lib/i18n/locales, for example \"That name is taken or looks too much like another account's name.\" 3. Add a case to profileForm.test.ts. 4. Check the other screens that set a name (registration, the admin rename, the terminal client) and report whether each shows the server's reason; do not widen this task to fix them.",
+   "files": [
+    "frontend/src/lib/components/settings/profileForm.ts",
+    "frontend/src/lib/components/settings/profileForm.test.ts",
+    "frontend/src/lib/i18n/locales/en.json",
+    "frontend/src/lib/i18n/locales/es.json",
+    "frontend/src/lib/i18n/locales/th.json"
+   ],
+   "failing_test": "A bun unit test in profileForm.test.ts: the refusal reason maps to the new cause. Before the change it maps to nothing. The test cannot prove how the sentence looks on the screen.",
+   "stored_data_change": false,
+   "needs_ui": true,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "The sentence must stay the same for an exact copy and a look-alike, as the server's is, so it does not tell which account holds the similar name."
+   ],
+   "owner_hands": "In a real browser: try to rename yourself to a name that looks like another account's name and read the message. The es and th sentences need a native speaker.",
+   "depends_on": [
+    "q9-lookalike-names-refused"
+   ],
+   "question": "9",
+   "group": "q9 account names",
+   "source": "build round 8c2 review (wf_cd0a661b-fbd/repair8:q9-lookalike-names-refused)"
   }
  },
  "covered_elsewhere": [
