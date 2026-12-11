@@ -2188,6 +2188,30 @@ async fn revoke_upload(
     };
     if !state.is_owner(caller).await {
         let meta = state.upload_registry.get(&req.filename).await;
+        // A file recorded in a DM or group the caller is not in (a deleted
+        // one included) gets one refusal, before the uploader and rank checks,
+        // so the answer says nothing about who uploaded it.
+        if let Some(meta) = meta.as_ref() {
+            if let Some(channel_id) = meta.channel_id.as_deref() {
+                if meta.uploader_id != Some(caller) {
+                    match crate::channel_access::private_chat_hidden_from(&state, caller, channel_id).await {
+                        Err(_) => {
+                            return json_error(
+                                StatusCode::SERVICE_UNAVAILABLE,
+                                "The file's room could not be checked",
+                            );
+                        }
+                        Ok(true) => {
+                            return json_error(
+                                StatusCode::FORBIDDEN,
+                                "Files in private conversations are not revoked by server rank",
+                            );
+                        }
+                        Ok(false) => {}
+                    }
+                }
+            }
+        }
         let Some(uploader) = meta.as_ref().and_then(|meta| meta.uploader_id) else {
             return json_error(
                 StatusCode::FORBIDDEN,

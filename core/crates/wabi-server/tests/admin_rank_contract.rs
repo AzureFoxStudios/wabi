@@ -539,3 +539,60 @@ async fn admins_are_not_listed_files_stored_in_private_chats_they_are_not_in() {
     // (4) Listing writes nothing.
     assert_eq!(applied(&state), before, "a list wrote to the store");
 }
+
+#[tokio::test]
+async fn admin_revoke_refusal_for_a_private_chat_file_names_no_uploader() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_owner, admin_a, admin_b, member) = seed(&state).await;
+    let app = app(&state);
+    let g = private_chat(&state, "secret group", ChannelKind::GroupDm, &[member, admin_b]).await;
+    let records: [(&str, String, Option<i64>); 5] = [
+        ("up.bin", g.clone(), Some(admin_b as i64)),
+        ("none.bin", g.clone(), None),
+        ("low.bin", g.clone(), Some(member as i64)),
+        ("gone.bin", "dm-gone-123".into(), Some(member as i64)),
+        ("mine.bin", g.clone(), Some(admin_a as i64)),
+    ];
+    for (name, channel, uploader) in records {
+        state
+            .upload_registry
+            .record(name, name, Some(channel), uploader, UploadKind::Attachment, 4)
+            .await
+            .unwrap();
+    }
+    let admin_token = token(&state, admin_a, "admin-a-session", false);
+
+    for filename in ["up.bin", "none.bin", "low.bin", "gone.bin"] {
+        let before = applied(&state);
+        let (status, body) = request(
+            &app,
+            "POST",
+            "/admin/uploads/revoke",
+            &admin_token,
+            None,
+            Some(json!({"filename": filename})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "an admin outside the chat revoked {filename}: {body}");
+        assert_eq!(
+            body["error"],
+            json!("Files in private conversations are not revoked by server rank"),
+            "the refusal for {filename} says nothing about its uploader: {body}"
+        );
+        assert!(!state.upload_registry.is_revoked(filename).await, "{filename} is still served");
+        assert_eq!(applied(&state), before, "a refused revocation of {filename} wrote nothing");
+    }
+
+    let (status, body) = request(
+        &app,
+        "POST",
+        "/admin/uploads/revoke",
+        &admin_token,
+        None,
+        Some(json!({"filename": "mine.bin"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "an admin still revokes its own file in that chat: {body}");
+    assert!(state.upload_registry.is_revoked("mine.bin").await);
+}
