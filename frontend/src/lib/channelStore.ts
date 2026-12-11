@@ -215,7 +215,10 @@ export async function deleteChannel(channelId: string, options: { preserveChildr
 		const removedIds = descendantIds(get(channels), channelId);
 		removedIds.add(channelId);
 		if (options.preserveChildren) {
-			channels.update((list) => list.map((channel) => removedIds.has(channel.id) && channel.id !== channelId ? { ...channel, parentId: undefined } : channel));
+			// Match the server: only the deleted room's direct children move to
+			// the top level; deeper rooms keep their parent (a breakout stays
+			// under its voice room, a nested folder keeps its rooms).
+			channels.update((list) => list.map((channel) => channel.parentId === channelId ? { ...channel, parentId: undefined } : channel));
 			removedIds.clear(); removedIds.add(channelId);
 		}
 		const remaining = get(channels).filter((channel) => !removedIds.has(channel.id));
