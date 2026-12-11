@@ -585,8 +585,8 @@ const SIGN_OUT_GRACE_SECONDS: i64 = 31 * 24 * 3600;
 /// other sign-ins of the account are untouched. Such an access token may have
 /// expired up to 31 days ago; that gives it no power but ending its own
 /// sign-in. An older token without a sign-in id must still be valid and
-/// revokes only itself, as before. 200 means the sign-in is ended (or was
-/// already cut off); 401 means nothing was ended.
+/// revokes only itself, as before. 200 means the sign-in is ended; 401 means
+/// nothing was ended.
 async fn handle_logout(
     State(state): State<Arc<AppState>>,
     headers: axum::http::HeaderMap,
@@ -616,15 +616,10 @@ async fn handle_logout(
         state.revoke_token_with_exp(auth.jti, auth.exp).await?;
         return Ok(Json(json!({ "success": true })));
     };
-    let sub = claims.sub.parse::<i64>().unwrap_or(0);
-    let already_cut_off = state
-        .revocations
-        .read()
-        .await
-        .sign_in_cut_off(&claims.jti, sub, claims.iat);
-    if !already_cut_off {
-        state.end_sign_in(sign_in.clone()).await?;
-    }
+    // Written unless this sign-in is already ended, even when the account's
+    // floor already refuses this token: a password change keeps the sign-in
+    // going with newer tokens.
+    state.end_sign_in(sign_in.clone()).await?;
     // The device's own push unsubscribe is often refused at sign-out (its
     // access token has expired), so the sign-in's push devices go here too.
     if let Err(error) = state.push_store.remove_for_sign_in(&sign_in).await {

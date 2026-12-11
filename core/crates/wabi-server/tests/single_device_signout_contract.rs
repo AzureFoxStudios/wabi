@@ -425,7 +425,9 @@ async fn refused_and_old_style_logouts_keep_todays_rules() {
 }
 
 #[tokio::test]
-async fn a_sign_in_already_cut_off_answers_ok_without_writing() {
+async fn a_sign_in_under_an_account_cut_off_is_still_ended_once() {
+    // The account floor alone does not count as ended: a password change can
+    // continue a sign-in above it (see the test below).
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let uid = member(&state, "member").await as i64;
@@ -436,6 +438,150 @@ async fn a_sign_in_already_cut_off_answers_ok_without_writing() {
     let before = seq(&state);
     let (status, body) = logout(&app, &pair.access).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(seq(&state), before);
-    assert!(!state.revocations.read().await.jtis.contains_key(&sign_in_key(&pair.access)));
+    assert!(seq(&state) > before);
+    assert!(state.revocations.read().await.jtis.contains_key(&sign_in_key(&pair.access)));
+    let after_first = seq(&state);
+    assert_eq!(logout(&app, &pair.access).await.0, StatusCode::OK);
+    assert_eq!(seq(&state), after_first, "one write per sign-in");
+}
+
+#[tokio::test]
+async fn a_pre_change_token_still_ends_a_sign_in_that_changed_its_password() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    member(&state, "member").await;
+    let app = app(&state);
+    let first = login(&app, "member").await;
+    let (status, renewed) = refresh(&app, &first.refresh).await;
+    assert_eq!(status, StatusCode::OK, "{renewed}");
+    let renewed_access = renewed["accessToken"].as_str().unwrap().to_owned();
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    // Tab 1 changes the password and keeps the new pair of the same sign-in.
+    let (status, changed) = call(
+        &app,
+        Method::POST,
+        "/auth/change-password",
+        Some(&renewed_access),
+        Some(json!({"currentPassword": "pw", "newPassword": "new-password"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    let kept = Pair {
+        access: changed["accessToken"].as_str().unwrap().into(),
+        refresh: changed["refreshToken"].as_str().unwrap().into(),
+    };
+    assert_eq!(sign_in_key(&kept.access), sign_in_key(&first.access), "the change continues the sign-in");
+    let tab1 = SocketClient::connect(&app, &kept.access).await;
+    let keep = SocketClient::connect(&app, &login_with(&app, "member", "new-password").await.access).await;
+
+    // Tab 2 signs out with a token from before the change.
+    let before = seq(&state);
+    let (status, body) = logout(&app, &first.access).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(seq(&state) > before, "the sign-in's entry is written");
+    assert!(state.revocations.read().await.jtis.contains_key(&sign_in_key(&first.access)));
+    assert_eq!(refresh(&app, &kept.refresh).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(me(&app, &kept.access).await, StatusCode::UNAUTHORIZED);
+    assert!(!socket_open(&state, &tab1.socket_id), "the sign-in's post-change tab closes");
+    assert!(socket_open(&state, &keep.socket_id), "another sign-in stays");
+}
+
+async fn login_with(app: &Router, name: &str, password: &str) -> Pair {
+    let (status, body) = call(app, Method::POST, "/auth/login", None, Some(json!({"username": name, "password": password}))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    Pair {
+        access: body["accessToken"].as_str().unwrap().into(),
+        refresh: body["refreshToken"].as_str().unwrap().into(),
+    }
+}
+
+type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+struct RunningServer(tokio::task::JoinHandle<()>);
+
+impl Drop for RunningServer {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// A real listener for the call-state WebSocket (`/ws`).
+async fn listen(state: Arc<AppState>) -> (RunningServer, String) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}/ws", listener.local_addr().unwrap());
+    let task = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            wabi_server::app_router::build_app_router(state)
+                .into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    (RunningServer(task), url)
+}
+
+/// The next text frame or close frame, answering pings; None if nothing
+/// arrives within `wait`.
+async fn ws_next(ws: &mut Ws, wait: Duration) -> Option<tokio_tungstenite::tungstenite::Message> {
+    use futures::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+    tokio::time::timeout(wait, async {
+        loop {
+            match ws.next().await.expect("socket ended").unwrap() {
+                Message::Ping(data) => ws.send(Message::Pong(data)).await.unwrap(),
+                message => return message,
+            }
+        }
+    })
+    .await
+    .ok()
+}
+
+async fn call_state_socket(url: &str, token: &str) -> Ws {
+    use futures::SinkExt;
+    let (mut ws, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+    ws.send(tokio_tungstenite::tungstenite::Message::Text(
+        json!({"type": "authenticate", "token": token}).to_string().into(),
+    ))
+    .await
+    .unwrap();
+    let answer = ws_next(&mut ws, Duration::from_secs(3)).await.expect("no authentication answer");
+    let answer: Value = serde_json::from_str(answer.to_text().unwrap()).unwrap();
+    assert_eq!(answer["type"], "authenticated", "{answer}");
+    ws
+}
+
+#[tokio::test]
+async fn signing_out_closes_the_sign_ins_call_state_connections_only() {
+    use tokio_tungstenite::tungstenite::{protocol::frame::coding::CloseCode, Message};
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    member(&state, "member").await;
+    let app = app(&state);
+    let (_server, url) = listen(state.clone()).await;
+    let a = login(&app, "member").await;
+    let b = login(&app, "member").await;
+    let mut ws_a = call_state_socket(&url, &a.access).await;
+    let mut ws_b = call_state_socket(&url, &b.access).await;
+
+    assert_eq!(logout(&app, &a.access).await.0, StatusCode::OK);
+    let rejected = ws_next(&mut ws_a, Duration::from_secs(2)).await.expect("the sign-in's call-state socket is told");
+    let rejected: Value = serde_json::from_str(rejected.to_text().unwrap()).unwrap();
+    assert_eq!(rejected["type"], "authentication_error", "{rejected}");
+    match ws_next(&mut ws_a, Duration::from_secs(2)).await {
+        Some(Message::Close(Some(frame))) => assert_eq!(frame.code, CloseCode::Library(4401)),
+        other => panic!("expected close 4401, got {other:?}"),
+    }
+    // The other sign-in's connection has passed the same rechecks and stays.
+    assert!(ws_next(&mut ws_b, Duration::from_millis(2500)).await.is_none(), "another sign-in's socket stays quiet and open");
+    use futures::SinkExt;
+    ws_b.send(Message::Text(json!({"type": "unsubscribe_call", "session_id": "none"}).to_string().into()))
+        .await
+        .expect("another sign-in's socket stays open");
+    ws_b.send(Message::Text(json!({"type": "authenticate", "token": b.access}).to_string().into()))
+        .await
+        .unwrap();
+    let still: Value = serde_json::from_str(ws_next(&mut ws_b, Duration::from_secs(3)).await.unwrap().to_text().unwrap()).unwrap();
+    assert_eq!(still["type"], "authenticated", "{still}");
 }

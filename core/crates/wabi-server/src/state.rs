@@ -321,28 +321,6 @@ impl RevocationStore {
             .is_some_and(|sign_in| self.jtis.contains_key(&Self::sign_in_revocation_key(sign_in)))
     }
 
-    /// Whether this token's sign-in needs no new entry to be ended: the
-    /// sign-in is already ended, or the global epoch, a whole-account denial
-    /// or the account's floor (outside the password-change exemption)
-    /// already refuses it. A revoked single token id does not count: its
-    /// sign-in's refresh token may still work.
-    pub(crate) fn sign_in_cut_off(&self, jti: &str, sub: i64, iat: i64) -> bool {
-        if iat < 0 || self.sign_in_ended(jti) || self.users.contains(&sub) {
-            return true;
-        }
-        let iat = iat as u64;
-        if self.epoch != 0 && iat < self.epoch {
-            return true;
-        }
-        self.user_iat_revoked.get(&sub).is_some_and(|floor| {
-            iat < *floor
-                && !self
-                    .user_jti_exemptions
-                    .get(&sub)
-                    .is_some_and(|set| set.contains(jti))
-        })
-    }
-
     /// Pure revocation decision used by `AppState::is_token_revoked`.
     /// `sub` is the user id, `iat` the token's issued-at timestamp.
     pub fn is_revoked(&self, jti: &str, sub: i64, iat: i64) -> bool {
@@ -1174,9 +1152,13 @@ impl AppState {
     }
 
     /// End one sign-in (owner's fifth reply, answer 8): every token it issued
-    /// is refused and its sockets close before this returns. Writes nothing
-    /// when the sign-in is already ended. The entry outlives the longest
-    /// token of the sign-in (30-day refresh plus the 15-minute access).
+    /// is refused, its Socket.IO sockets close before this returns, and its
+    /// call-state (`/ws`) connections close at their next once-a-second token
+    /// recheck. Writes nothing only when the sign-in is already ended; an
+    /// account floor or the global epoch is not enough, because a password
+    /// change re-mints tokens of the same sign-in above the floor. The entry
+    /// outlives the longest token of the sign-in (30-day refresh plus the
+    /// 15-minute access).
     pub async fn end_sign_in(&self, sign_in: String) -> wabidb::error::Result<()> {
         use wabidb::projections::auth_revocations::Operation;
         let jti = RevocationStore::sign_in_revocation_key(&sign_in);
