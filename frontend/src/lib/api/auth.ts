@@ -3,8 +3,9 @@ import type { AuthResponse, FollowedChannelPollChannelResult as SharedFollowedCh
 import { authStore } from '../authStore';
 import { getApiBase, getApiBaseFor, fetchWithTimeout, safeJsonParse } from './utils';
 import { requestStepupToken } from './stepup';
-import { ensureFreshAccessToken } from './authRefresh';
-import { getAuthToken } from '../authSession';
+import { ensureFreshAccessToken, setRefreshToken } from './authRefresh';
+import { authSessionGeneration, getAuthToken, persistRememberedAuthAfterRefresh, setAuthToken } from '../authSession';
+import { getServerUrl, normalizeServerUrl } from '../serverUrl';
 
 export type FollowedChannelPollChannelResult = SharedFollowedChannelPollChannelResult<Message>;
 export type FollowedChannelPollResponse = SharedFollowedChannelPollResponse<Message>;
@@ -90,6 +91,8 @@ export async function changePassword(
 	currentPassword: string,
 	newPassword: string
 ): Promise<void> {
+	const base = normalizeServerUrl(getServerUrl());
+	const generation = authSessionGeneration(base);
 	const res = await fetchWithTimeout(`${getApiBase()}/api/auth/change-password`, {
 		method: 'POST',
 		headers: {
@@ -102,6 +105,24 @@ export async function changePassword(
 	if (!res.ok) {
 		const error = (await safeJsonParse(res)) as Record<string, any>;
 		throw new Error(error.error || 'Failed to change password');
+	}
+	// The change cuts off every older token of this account, this device's
+	// refresh token included. The server answers with a pair made after the
+	// cut; keep it only if this is still the session that made the change.
+	// An older server answers without a pair and nothing changes here.
+	const data = (await safeJsonParse(res)) as { accessToken?: unknown; refreshToken?: unknown } | null;
+	if (
+		data &&
+		typeof data.accessToken === 'string' &&
+		typeof data.refreshToken === 'string' &&
+		data.accessToken &&
+		data.refreshToken &&
+		authSessionGeneration(base) === generation &&
+		getAuthToken(base) === token
+	) {
+		setAuthToken(data.accessToken, base);
+		setRefreshToken(data.refreshToken, base);
+		persistRememberedAuthAfterRefresh(base);
 	}
 	// The change signs out this account's other sessions, and push follows the
 	// session a device registered with. Re-register this device with its

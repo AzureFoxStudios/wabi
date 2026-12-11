@@ -410,7 +410,7 @@ impl AppState {
         proof: PasswordProof,
         password_hash: String,
         admin_reset: bool,
-    ) -> Result<()> {
+    ) -> Result<(u64, u64)> {
         let state = self.clone();
         let revocations = self.revocations.clone();
         let io = self.socket_io();
@@ -516,6 +516,10 @@ impl AppState {
                 )
                 .await?;
                 publish_operation(&mut guard, operation);
+                // The cut this change made, read under the same write guard: a
+                // pair minted against it is refused if a later reset or
+                // sign-everyone-out lands before minting.
+                let watermark = guard.account_watermark(target);
                 drop(owner);
                 drop(guard);
                 drop(_membership);
@@ -523,7 +527,7 @@ impl AppState {
                     crate::socketio::disconnect_revoked_sockets(&io, &secret, &state.revocations)
                         .await;
                 }
-                Ok(())
+                Ok(watermark)
             })
             .await
             .map_err(|_| AppError::Internal("Credential publication task failed".into()))?

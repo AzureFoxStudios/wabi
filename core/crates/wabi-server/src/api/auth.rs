@@ -893,7 +893,9 @@ async fn handle_change_password(
 
     let password_hash = bcrypt::hash(&req.new_password, bcrypt::DEFAULT_COST)?;
     let target = auth.user_id;
-    state.replace_password(auth, target, proof, password_hash, false).await?;
+    // The new pair continues the sign-in that made the change.
+    let sign_in = crate::state::RevocationStore::sign_in_of(&auth.jti).map(str::to_owned);
+    let watermark = state.replace_password(auth, target, proof, password_hash, false).await?;
     // The member now holds a password of their own: stop telling them a staff
     // reset happened (question 10). The record itself stays.
     let changed_at = Utc::now().timestamp_millis();
@@ -903,7 +905,33 @@ async fn handle_change_password(
         tracing::error!("Cannot close staff password reset notices: {error}");
     }
 
-    Ok(Json(json!({ "success": true })))
+    // Every older token of this account is now cut off, including this
+    // device's refresh token. Hand the device a pair made after the cut so it
+    // stays signed in. Minting against the watermark captured inside
+    // replace_password refuses if another reset or sign-out landed since;
+    // the password is changed either way and the person signs in again.
+    let username = state
+        .wdb
+        .get_user(target as u64)
+        .await
+        .map_err(|e| AppError::Internal(format!("wdb get_user: {e}")))?
+        .ok_or_else(|| AppError::Unauthorized("user not found".into()))?
+        .username;
+    let (access_token, refresh_token) = generate_account_jwts(
+        &state,
+        target,
+        &username,
+        false,
+        Some(watermark),
+        sign_in.as_deref(),
+    )
+    .await?;
+
+    Ok(Json(json!({
+        "success": true,
+        "accessToken": access_token,
+        "refreshToken": refresh_token,
+    })))
 }
 
 /// JWT claims structure
@@ -1255,6 +1283,57 @@ mod tests {
         assert!(state.wdb.get_user_by_username("never-created").await.unwrap().is_none());
         assert!(crate::auth_extractor::authenticate_access_token(&state, &response.0.access_token).await.is_ok());
         assert!(validate_new_password(&"x".repeat(72)).is_ok());
+    }
+
+    #[tokio::test]
+    async fn own_password_change_returns_a_pair_that_survives_the_cut_off() {
+        use crate::state::RevocationStore;
+        let (_directory, state) = make_test_state().await;
+        let hash = bcrypt::hash("keepdevice-old-password", 4).unwrap();
+        let uid = state.wdb.create_user("keepdevice", None, &hash).await.unwrap() as i64;
+        let login = |password: &'static str| {
+            let state = state.clone();
+            async move {
+                handle_login(State(state), Json(LoginRequest {
+                    username: "keepdevice".into(), password: password.into(),
+                })).await
+            }
+        };
+        let first = login("keepdevice-old-password").await.expect("login");
+        let other = login("keepdevice-old-password").await.expect("second device");
+        let claims = decode_token(&first.0.access_token, &state.config.jwt_secret).await.unwrap();
+        let sign_in = RevocationStore::sign_in_of(&claims.jti).map(str::to_owned);
+        let auth = AuthUser::from_claims(claims).unwrap();
+        let body = handle_change_password(State(state.clone()), auth, Json(ChangePasswordRequest {
+            current_password: "keepdevice-old-password".into(),
+            new_password: "keepdevice-new-password".into(),
+        })).await.expect("change password").0;
+        assert_eq!(body["success"], true);
+        let access = body["accessToken"].as_str().expect("new access token in the answer").to_owned();
+        let refresh = body["refreshToken"].as_str().expect("new refresh token in the answer").to_owned();
+        // The new pair continues the sign-in that made the change.
+        for token in [&access, &refresh] {
+            let claims = decode_token(token, &state.config.jwt_secret).await.unwrap();
+            assert_eq!(RevocationStore::sign_in_of(&claims.jti).map(str::to_owned), sign_in);
+        }
+        assert!(crate::auth_extractor::authenticate_access_token(&state, &access).await.is_ok());
+        // Every older device, and this device's old refresh token, is cut off.
+        for old in [first.0.refresh_token.clone(), other.0.refresh_token.clone()] {
+            assert!(matches!(
+                handle_refresh(State(state.clone()), Json(RefreshRequest { refresh_token: old })).await,
+                Err(AppError::Unauthorized(_))
+            ));
+        }
+        assert!(crate::auth_extractor::authenticate_access_token(&state, &other.0.access_token).await.is_err());
+        // The refused old tokens did not end the new pair.
+        let new_claims = decode_token(&access, &state.config.jwt_secret).await.unwrap();
+        assert!(!state.is_token_revoked(&new_claims.jti, uid, new_claims.iat).await);
+        let renewed = handle_refresh(State(state.clone()), Json(RefreshRequest { refresh_token: refresh }))
+            .await.expect("the new refresh token works");
+        assert!(handle_refresh(State(state.clone()), Json(RefreshRequest {
+            refresh_token: renewed.0.refresh_token.clone(),
+        })).await.is_ok(), "the rotated new refresh token works");
+        assert!(login("keepdevice-new-password").await.is_ok());
     }
 
     #[tokio::test]
