@@ -788,10 +788,11 @@ async fn audit_tail_is_admin_only_even_with_a_valid_pipe_tag() {
         .any(|e| e["action"] == "disable" && e["actor"] == owner));
 }
 
-// Characterization, not a policy recommendation: registration currently accepts
-// every AuthUser variant and automatically admits new device keys.
+/// Answer 13 (owner, 2026-12-11): private access is for registered members
+/// only. A guest or a bot may not register a device key, and is refused the
+/// whole connection-info answer, even for a key it registered before the rule.
 #[tokio::test]
-async fn enrollment_is_self_service_for_guest_and_bot_auth_users() {
+async fn private_access_refuses_guest_and_bot_auth_users() {
     use wabidb::engine::wabi_store::WabiStore;
     let tmp = tempfile::tempdir().unwrap();
     let (state, _, _) = open(tmp.path()).await;
@@ -802,21 +803,29 @@ async fn enrollment_is_self_service_for_guest_and_bot_auth_users() {
         .unwrap();
     let (bot_token, _) = state.bot_registry.create(bot_id).await.unwrap();
     let guest_id = state.wdb.create_user("guest", None, "").await.unwrap();
-    let guest_claims = serde_json::json!({
-        "sub": guest_id.to_string(), "username": "guest", "is_guest": true,
-        "exp": 9999999999i64, "iat": 0, "jti": "guest-enrollment", "token_type": "access"
-    });
-    let guest_token = jsonwebtoken::encode(
-        &jsonwebtoken::Header::default(),
-        &guest_claims,
-        &jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes()),
-    )
-    .unwrap();
+    let mint = |sub: u64, is_guest: bool, jti: &str| {
+        let claims = serde_json::json!({
+            "sub": sub.to_string(), "username": "guest", "is_guest": is_guest,
+            "exp": 9999999999i64, "iat": 0, "jti": jti, "token_type": "access"
+        });
+        jsonwebtoken::encode(
+            &jsonwebtoken::Header::default(),
+            &claims,
+            &jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes()),
+        )
+        .unwrap()
+    };
+    let guest_token = mint(guest_id, true, "guest-enrollment");
+    // A token that does not say "guest" for a password-less (guest) row is
+    // still refused: the account row decides, not only the claim.
+    let unflagged_guest_token = mint(guest_id, false, "guest-unflagged");
     let app = api::routes(state.clone()).with_state(state.clone());
-    for (credential, digit, user_id) in [
+    let refused = [
         (format!("Bearer {guest_token}"), 'a', guest_id as i64),
+        (format!("Bearer {unflagged_guest_token}"), 'c', guest_id as i64),
         (format!("Bot {bot_token}"), 'b', bot_id as i64),
-    ] {
+    ];
+    for (credential, digit, user_id) in &refused {
         let response = app
             .clone()
             .oneshot(
@@ -832,17 +841,75 @@ async fn enrollment_is_self_service_for_guest_and_bot_auth_users() {
             )
             .await
             .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        assert!(state
-            .tailcat
-            .keys()
-            .iter()
-            .any(|k| k.user_id == user_id && k.allowed));
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert!(!state.tailcat.keys().iter().any(|k| k.user_id == *user_id));
     }
     assert!(
         !state.tailcat.status().await.enabled,
         "enrollment alone does not enable transport"
     );
+
+    // (a) Keys a guest or a bot registered before the rule do not open
+    // /connect: the whole answer is refused, not only the address.
+    state
+        .tailcat
+        .register_key(guest_id as i64, "d".repeat(64), None)
+        .await
+        .unwrap();
+    state
+        .tailcat
+        .register_key(bot_id as i64, "e".repeat(64), None)
+        .await
+        .unwrap();
+    for (credential, _, _) in &refused {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/connect")
+                    .header("authorization", credential)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let text = String::from_utf8_lossy(&body);
+        assert!(!text.contains("address"), "refusal leaks address: {text}");
+        assert!(!text.contains("pipePort"), "refusal leaks pipePort: {text}");
+    }
+
+    // (b) A registered member still registers a key, allowed at once.
+    let member_id = state
+        .wdb
+        .create_user("registered-member", None, "member-password-hash")
+        .await
+        .unwrap();
+    let member_token = mint(member_id, false, "member-enrollment");
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/keys")
+                .header("authorization", format!("Bearer {member_token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::json!({"publicKey": "f".repeat(64)}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(state
+        .tailcat
+        .keys()
+        .iter()
+        .any(|k| k.user_id == member_id as i64 && k.allowed));
 }
 
 /// Revoking, blocking or re-allowing a device key is a staff power on the

@@ -4,10 +4,13 @@
 //! - turning ON requires an explicit `{confirm: true}` body (cognitive
 //!   friction — plain-language consequences live in the admin panel UI);
 //! - turning OFF is an instant kill-switch with no ceremony;
-//! - members register their own client keys (self-service, AuthUser);
-//!   only admins list/revoke keys;
-//! - `/connect` gives a member their dial address iff the pipe is enabled
-//!   AND they hold a registered key — pipe possession is never auth.
+//! - registered members register their own client keys (self-service);
+//!   guests and bots are refused (owner's answer 13, 2026-12-11), and only
+//!   admins list/revoke keys;
+//! - `/connect` is for registered members only: a guest or bot learns
+//!   nothing from it, not even whether the pipe is enabled. A registered
+//!   member gets their dial address iff the pipe is enabled AND they hold a
+//!   registered key — pipe possession is never auth.
 
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
@@ -17,7 +20,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::Arc;
 
+use crate::adapter::WdbAdapter;
 use crate::auth_extractor::AuthUser;
+use crate::bot_registry::BotRegistry;
 use crate::error::{AppError, Result};
 use crate::state::AppState;
 
@@ -29,6 +34,56 @@ fn gate(resp: axum::response::Response) -> AppError {
         axum::http::StatusCode::FORBIDDEN => AppError::Forbidden("Admin access required".into()),
         _ => AppError::Unauthorized("Authentication required".into()),
     }
+}
+
+/// What an account is, for private access. Only `Member` may use it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PrivateAccessStanding {
+    Member,
+    Guest,
+    Bot,
+    NoAccount,
+    Unknown,
+}
+
+/// Read an account's standing for private access. A password-less row is a
+/// guest (as in `auth.rs` and `field.rs`); a lookup error is `Unknown`, which
+/// is refused like every standing other than `Member`. `is_active` is not
+/// read here: `AuthUser` already refuses inactive accounts.
+pub(crate) async fn private_access_standing(
+    wdb: &WdbAdapter,
+    bots: &BotRegistry,
+    user_id: i64,
+) -> PrivateAccessStanding {
+    use wabidb::engine::wabi_store::WabiStore;
+    if user_id <= 0 {
+        return PrivateAccessStanding::NoAccount;
+    }
+    let user_id = user_id as u64;
+    if bots.is_bot(user_id).await {
+        return PrivateAccessStanding::Bot;
+    }
+    match wdb.get_user(user_id).await {
+        Ok(None) => PrivateAccessStanding::NoAccount,
+        Err(_) => PrivateAccessStanding::Unknown,
+        Ok(Some(user)) if user.password_hash.is_empty() => PrivateAccessStanding::Guest,
+        Ok(Some(_)) => PrivateAccessStanding::Member,
+    }
+}
+
+/// Private access is for registered members (owner's answer 13): guests and
+/// bots are refused, whatever their token claims.
+async fn require_member(state: &AppState, auth: &AuthUser) -> Result<()> {
+    if auth.is_guest
+        || auth.is_bot
+        || private_access_standing(&state.wdb, &state.bot_registry, auth.user_id).await
+            != PrivateAccessStanding::Member
+    {
+        return Err(AppError::Forbidden(
+            "Private access is for registered members".into(),
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Debug, Deserialize)]
@@ -157,12 +212,14 @@ async fn list_keys(
     ))
 }
 
-/// POST /api/addons/tailcat/keys — a member registers their own client key.
+/// POST /api/addons/tailcat/keys — a registered member registers their own
+/// client key. Guests and bots are refused before anything is stored.
 async fn register_key(
     auth: AuthUser,
     State(state): State<Arc<AppState>>,
     Json(req): Json<RegisterKeyRequest>,
 ) -> Result<Json<serde_json::Value>> {
+    require_member(&state, &auth).await?;
     let record = state
         .tailcat
         .register_key(auth.user_id, req.public_key, req.label)
@@ -204,11 +261,14 @@ async fn revoke_key(
     Ok(Json(json!({ "revoked": key_id })))
 }
 
-/// GET /api/addons/tailcat/connect — member connection info.
+/// GET /api/addons/tailcat/connect — connection info for registered
+/// members. Guests and bots are refused before any read, so they learn
+/// neither `enabled`, `registered` nor `pipePort`.
 async fn connect_info(
     auth: AuthUser,
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<ConnectInfo>> {
+    require_member(&state, &auth).await?;
     let address = state.tailcat.address_for(auth.user_id).await;
     let registered = state
         .tailcat
