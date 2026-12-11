@@ -2,27 +2,10 @@
  "about": "Build order for the owner's answers of 10 December, composed from round8-plan.json. orchestrator_note on a task and the plan document override the task text where they differ. On 11 December the eleven tasks for the owner's sixth reply (ids starting q13b-, q14b-, q15b-, q16b-; plans in q13-16-plan.json) were added: seven to round 8c, one to 8e and three to 8f. Also on 11 December the 76 tasks of planning round wf_5115a370-d4a (plans in followup-plan.json) were added: the owner's fourth reply (ids q10b-, q11b-, q12b-), the admin dashboard (dash-) and the nine answers of the fifth reply (q32-, f2-, q14-announcement-, f4-, f5-, f6-, f7-, f8-, f9-). Seven older held records (q14-announcement-other-writes and the six q32- ones) were replaced by refreshed plans and released; four new tasks are held for the owner. The four tasks planned for the end of round 8b sit first in 8c, because 8b had already started. The ten tasks of verification round wf_8168e20a-3f6 (ids pl-, plans in planning-leads.json) were added on 11 December too: seven in 8c, two in 8d, and one held for the owner.",
  "rounds": [
   {
-   "name": "8b",
-   "title": "Plain refusals",
-   "ids": [
-    "test-q20-voice-call-signal-barrier",
-    "q39-lore-health-needs-account",
-    "q39-payment-access-needs-account",
-    "q39-addon-inventory-needs-account",
-    "q14-announcement-staff-posting",
-    "q30-wiki-delete-author-or-higher-staff",
-    "q35-relinking-a-detached-lore-repo-needs-lore-admin",
-    "q35-importing-over-an-existing-lore-repo-needs-lore-admin",
-    "q35-linking-over-an-existing-lore-repo-needs-lore-admin",
-    "q46-pin-upload-token-as-capability",
-    "test-helper-shared-rs-reads-connect-answer-by-packet",
-    "q45-forwarder-admits-only-its-own-host-and-app-origins"
-   ]
-  },
-  {
    "name": "8c",
    "title": "Accounts, guests and hosting behaviour",
    "ids": [
+    "test-staff-peer-classification-follows-renamed-helpers",
     "q12b-lan-route-names-only-call-helpers-for-media-rooms",
     "f4-storage-lists-hide-private-chat-files",
     "f4-revoke-refusal-says-nothing-about-private-chat-uploaders",
@@ -239,7 +222,19 @@
   "q22-turn-credentials-refuse-bots": "built in round 8b1 (8c51bb5); the round sweep also closed helper addresses on the media routes for bots and anonymous callers (8787575)",
   "q6-forum-guest-votes-server": "built in round 8b1 (e99b284)",
   "q4-guests-cannot-request-or-control-assistant-work": "built in round 8b1 (b5a01bb)",
-  "q28-media-room-assign-refuses-staff-outside-private-chats": "built in round 8a (0c53eb4)"
+  "q28-media-room-assign-refuses-staff-outside-private-chats": "built in round 8a (0c53eb4)",
+  "test-q20-voice-call-signal-barrier": "built in round 8b2 (5735d8c)",
+  "q39-lore-health-needs-account": "built in round 8b2 (16a2aed, repaired in 98e7e8e)",
+  "q39-payment-access-needs-account": "built in round 8b2 (b0b93d9, repaired in 277817a)",
+  "q39-addon-inventory-needs-account": "built in round 8b2 (9f574d5, repaired in bbffa51)",
+  "q14-announcement-staff-posting": "built in round 8b2 (2d6d247, repaired in 564a1ad)",
+  "q30-wiki-delete-author-or-higher-staff": "built in round 8b2 (fd06cd6)",
+  "q35-relinking-a-detached-lore-repo-needs-lore-admin": "built in round 8b2 (adba6ca, repaired in f344565)",
+  "q35-importing-over-an-existing-lore-repo-needs-lore-admin": "built in round 8b2 (5b6a6c1, repaired in 3ed3e3c)",
+  "q35-linking-over-an-existing-lore-repo-needs-lore-admin": "built in round 8b2 (98c95ab)",
+  "q46-pin-upload-token-as-capability": "built in round 8b2 (caa61e9)",
+  "test-helper-shared-rs-reads-connect-answer-by-packet": "built in round 8b2 (b2812b7, repaired in 01cbc47)",
+  "q45-forwarder-admits-only-its-own-host-and-app-origins": "built in round 8b2 (6caae2d)"
  },
  "tasks": {
   "q28-media-room-assign-refuses-staff-outside-private-chats": {
@@ -5204,7 +5199,8 @@
    "group": "staff",
    "question": "fifth reply, 3 (question 14)",
    "blocked_on_owner": false,
-   "source": "docs/audits/evidence/2026-12-authz/results/followup-plan.json : wf_5115a370-d4a/fu-revise:announce"
+   "source": "docs/audits/evidence/2026-12-authz/results/followup-plan.json : wf_5115a370-d4a/fu-revise:announce",
+   "orchestrator_note": "Round 8b2's repairs touched this area after the task was planned: 564a1ad ('Rank a bot's forum write in an Announcement channel without rereading the bot registry') and 2edcfc5 ('... keep bot refusals off the registry lock'). Read the code as it is now first. Build only what is still missing; if nothing is, write the test that proves the rule already holds and say so in your result."
   },
   "q14-announcement-write-sites-listed": {
    "id": "q14-announcement-write-sites-listed",
@@ -6427,7 +6423,7 @@
    "question": "found while planning (11 December)",
    "group": "planning-leads",
    "source": "docs/audits/evidence/2026-12-authz/results/planning-leads.json : wf_8168e20a-3f6/plan:bot-nested-read",
-   "orchestrator_note": "Round 8b2's repair of the Announcement posting task added bot tests in src/api/forum.rs before this was planned: re-read that file and channel_access.rs as they are now before following steps 5 and 6."
+   "orchestrator_note": "Round 8b2's repair of the Announcement posting task added bot tests in src/api/forum.rs before this was planned: re-read that file and channel_access.rs as they are now before following steps 5 and 6. Round 8b2's repairs touched this area after the task was planned: 564a1ad ('Rank a bot's forum write in an Announcement channel without rereading the bot registry') and 2edcfc5 ('... keep bot refusals off the registry lock'). Read the code as it is now first. Build only what is still missing; if nothing is, write the test that proves the rule already holds and say so in your result."
   },
   "pl-folder-keep-moves-only-direct-children": {
    "id": "pl-folder-keep-moves-only-direct-children",
@@ -6666,6 +6662,31 @@
    "group": "planning-leads",
    "source": "docs/audits/evidence/2026-12-authz/results/planning-leads.json : wf_8168e20a-3f6/plan:refresh-token-replay-signs-out-everywhere",
    "orchestrator_note": "Released on 11 December 2026. The owner asked what the standard practice is (\"U2 what is basic security protocol? I like discord because I can have different tabs/machines/app open at the same time\"); the common practice is to end the one sign-in a used token belongs to, which is this task. Ignore the word HELD anywhere in this record. Keep today's account-wide response for tokens from before sign-in ids, as the title says."
+  },
+  "test-staff-peer-classification-follows-renamed-helpers": {
+   "id": "test-staff-peer-classification-follows-renamed-helpers",
+   "question": "found by build round 8b2's full run",
+   "group": "tests",
+   "title": "The staff-rank classification table names every rank-helper call again, after two helpers were renamed.",
+   "kind": "test",
+   "today": "staff_peer_classification_contract::every_rank_helper_call_is_classified fails every time at tests/staff_peer_classification_contract.rs:521. Round 8b2's repairs renamed two functions and the table still names the old ones: api/lore.rs import_repo -> import_adoption_allowed (call lore_rank_refuses( ), and channel_access.rs require_announcement_poster -> announcement_poster (call .staff_rank( ). The panic lists two unclassified calls and two table rows with no matching call.",
+   "change": "1. Run the test alone and read its panic text.\n2. For each of the two calls it lists as unclassified, open the function and read the call: what it compares, and whether the owner's equal-rank switch (staff_peer_actions) may ever apply there. Read the commit that renamed it (3ed3e3c for Lore import, 564a1ad for Announcement posting) to see whether the call still does what the old row described.\n3. Only if the call's meaning is unchanged, rename the row's function to the new name and keep its classification. If the meaning changed, classify it afresh by the test file's own rules and say why in the row's comment.\n4. Never delete a row or relax the test's matching to get green. Change no production code. If a production call looks wrong, stop and report it instead.\n5. Run the whole target three times.",
+   "files": [
+    "core/crates/wabi-server/tests/staff_peer_classification_contract.rs"
+   ],
+   "failing_test": "The existing test staff_peer_classification_contract::every_rank_helper_call_is_classified. It fails before the change with 'rank-helper classification is out of date' naming the four entries above, and passes after.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "A row renamed without reading the call could hide a rank check that changed meaning; step 2 guards against it."
+   ],
+   "owner_hands": "none",
+   "depends_on": [],
+   "blocked_on_owner": false,
+   "source": "prove8:8b2 (wf_e79dd39b-6df)",
+   "orchestrator_note": "This is the one failure off the sandbox-only list in round 8b2's full run (1495 passed, 13 failed, 12 ignored at 2edcfc5). It goes first so the next full run can be clean."
   }
  },
  "covered_elsewhere": [
