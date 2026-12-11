@@ -580,8 +580,9 @@ pub async fn deliverable_subscriptions(state: &AppState, user_id: i64) -> Vec<Pu
             )
         });
     if !cut.is_empty() {
-        let endpoints: Vec<String> = cut.into_iter().map(|record| record.endpoint).collect();
-        if let Err(error) = state.push_store.remove_endpoints_for_user(user_id, &endpoints).await {
+        // Only records still stored as judged are deleted: a browser that
+        // registered again meanwhile with a new sign-in keeps its push.
+        if let Err(error) = state.push_store.remove_unchanged_for_user(user_id, &cut).await {
             warn!("push: could not delete signed-out devices of user={user_id}: {error}");
         }
     }

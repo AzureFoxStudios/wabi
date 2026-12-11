@@ -225,18 +225,27 @@ impl WebPushStore {
         Ok(true)
     }
 
-    /// Remove these endpoints of one account in a single write. Returns how
-    /// many were removed; endpoints of other accounts are never touched.
-    pub async fn remove_endpoints_for_user(
+    /// Remove these records of one account in a single write, but only those
+    /// still stored exactly as they were read: a device that re-registered in
+    /// the meantime (same endpoint, a new session or time) is kept. Returns
+    /// how many were removed; records of other accounts are never touched.
+    pub async fn remove_unchanged_for_user(
         &self,
         user_id: i64,
-        endpoints: &[String],
+        judged: &[PushSubscriptionRecord],
     ) -> anyhow::Result<usize> {
         let mut guard = self.inner.write().await;
         let before = guard.subscriptions.len();
-        for endpoint in endpoints {
-            if guard.subscriptions.get(endpoint).is_some_and(|r| r.user_id == user_id) {
-                guard.subscriptions.remove(endpoint);
+        for record in judged {
+            let unchanged = guard.subscriptions.get(&record.endpoint).is_some_and(|r| {
+                r.user_id == user_id
+                    && record.user_id == user_id
+                    && r.session_jti == record.session_jti
+                    && r.session_iat == record.session_iat
+                    && r.updated_at_ms == record.updated_at_ms
+            });
+            if unchanged {
+                guard.subscriptions.remove(&record.endpoint);
             }
         }
         let removed = before - guard.subscriptions.len();
@@ -246,8 +255,9 @@ impl WebPushStore {
         Ok(removed)
     }
 
-    /// Remove every device registered by one sign-in session (by its `jti`),
-    /// used when that single session is signed out. An empty `jti` names no
+    /// Remove every device registered by exactly this access token (`jti`),
+    /// used when the owner revokes that token by id. A device registered by
+    /// another token of the same sign-in is not matched. An empty `jti` names no
     /// session and removes nothing (legacy records carry an empty one).
     pub async fn remove_for_session_jti(&self, jti: &str) -> anyhow::Result<usize> {
         if jti.is_empty() {
@@ -478,6 +488,40 @@ mod tests {
         let subs = store.list_for_user(1).await;
         assert_eq!(subs.len(), 1);
         assert_eq!(subs[0].endpoint, "https://push.example/new");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn deleting_a_judged_record_keeps_a_device_that_registered_again_meanwhile() {
+        let dir = test_dir("judged");
+        let store = WebPushStore::new_persistent(&dir);
+        let old = PushSubscriptionRecord {
+            session_jti: "ended-sign-in.token".into(),
+            session_iat: 100,
+            ..subscription_at(1, "https://push.example/phone", "phone", 1_000)
+        };
+        store.upsert(old.clone(), 10).await.unwrap();
+        store.upsert(subscription(1, "https://push.example/laptop", "laptop"), 10).await.unwrap();
+        let judged = store.list_for_user(1).await.into_iter().filter(|r| r.device_id == "phone").collect::<Vec<_>>();
+        // Between judging and deleting, the browser signs in again and
+        // re-registers the same endpoint with its new session.
+        let fresh = PushSubscriptionRecord {
+            session_jti: "new-sign-in.token".into(),
+            session_iat: 200,
+            ..subscription_at(1, "https://push.example/phone", "phone", 2_000)
+        };
+        store.upsert(fresh, 10).await.unwrap();
+        assert_eq!(store.remove_unchanged_for_user(1, &judged).await.unwrap(), 0);
+        let phone = store.list_for_user(1).await.into_iter().find(|r| r.device_id == "phone");
+        assert_eq!(
+            phone.map(|r| r.session_jti),
+            Some("new-sign-in.token".to_string()),
+            "the fresh registration was deleted with the judged one"
+        );
+        // Twin: a judged record that is still stored as read is deleted.
+        assert_eq!(store.remove_unchanged_for_user(1, &store.list_for_user(1).await).await.unwrap(), 2);
+        assert!(store.list_for_user(1).await.is_empty());
+        assert_eq!(store.remove_unchanged_for_user(2, &[old]).await.unwrap(), 0);
         let _ = std::fs::remove_dir_all(dir);
     }
 

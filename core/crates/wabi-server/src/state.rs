@@ -384,8 +384,9 @@ impl RevocationStore {
     /// `user_id` has been signed out, so the device must stop getting push.
     /// Applies the global epoch, whole-user and per-user floor (with the
     /// exempted session) arms of `is_revoked`. The explicit-jti arm is left
-    /// out because its entries are pruned after expiry; a single-session
-    /// sign-out removes that session's devices directly instead. An ended
+    /// out because its entries are pruned after expiry; the owner revoking
+    /// one access token by id removes only the devices that exact token
+    /// registered (it does not end the sign-in). An ended
     /// sign-in (owner's fifth reply, answer 8) does count: its devices are
     /// also deleted at sign-out, so the pruning of that entry later does
     /// not bring them back.

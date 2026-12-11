@@ -1,11 +1,16 @@
 //! Owner decision 12 (docs/plans/2026-12-08-authorization-adjudication.md):
 //! push notifications to a person's devices stop after a ban, a deactivation,
-//! a staff password reset, a per-account sign-out, a single-session sign-out
+//! a staff password reset, a per-account sign-out, signing out one sign-in
 //! or sign-everyone-out. A device that signs in again gets push at once.
+//! The owner revoking one access token by its id removes only a device that
+//! token itself registered; it does not end the sign-in, so a device that
+//! registered with an earlier token of the same sign-in keeps push.
 //!
 //! Every push goes through `send_push_to_user`, which delivers only to
-//! `deliverable_subscriptions`; these tests drive that set directly. Real
-//! delivery to a push service is not testable here.
+//! `deliverable_subscriptions`. Most tests check that set directly;
+//! `sending_to_a_signed_out_account_attempts_no_delivery` goes through
+//! `send_push_to_user` itself. Real delivery to a push service is not
+//! testable here.
 use std::sync::Arc;
 
 use axum::{
@@ -17,11 +22,12 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use serde_json::{json, Value};
 use tower::ServiceExt;
 use wabi_server::{
-    api::push::deliverable_subscriptions,
+    api::push::{deliverable_subscriptions, send_push_to_user},
     auth_extractor::JwtClaims,
     config::{LoreAddonConfig, ServerConfig, ServerRole},
     push_store::{now_ms, PushSubscriptionRecord},
     state::AppState,
+    web_push::Urgency,
 };
 use wabidb::{domain::{ChannelKind, MemberRole}, engine::wabi_store::WabiStore};
 
@@ -273,7 +279,7 @@ async fn sign_everyone_out_stops_push_for_all() {
 }
 
 #[tokio::test]
-async fn owner_revoking_one_session_stops_its_push() {
+async fn owner_revoking_the_token_that_registered_a_device_removes_that_device() {
     let f = fixture().await;
     let issued = now();
     register(&f.state, record(f.a, "a-phone", "a-phone-session", issued)).await;
@@ -289,7 +295,7 @@ async fn owner_revoking_one_session_stops_its_push() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(stored(&f.state, f.a).await, ["a-laptop"], "the signed-out session's device is removed");
+    assert_eq!(stored(&f.state, f.a).await, ["a-laptop"], "the revoked token's device is removed");
     assert_eq!(deliverable(&f.state, f.a).await, ["a-laptop"], "the other session keeps push");
 }
 
@@ -458,4 +464,31 @@ async fn ended_sign_in_gets_no_push_at_delivery() {
     f.state.end_sign_in("0123abcd-0e0d".into()).await.unwrap();
     assert_eq!(deliverable(&f.state, f.a).await, ["a-laptop", "a-legacy"], "an ended sign-in still gets push");
     assert_eq!(stored(&f.state, f.a).await, ["a-laptop", "a-legacy"], "the ended sign-in's device is deleted");
+}
+
+/// The send path itself, not only the filter: sending to a signed-out
+/// account or an ended sign-in attempts no delivery at all (an empty set
+/// returns (0, 0) before any push service is contacted) and deletes the
+/// cut-off records. If sending read every stored record instead, it would
+/// try the `push.invalid` endpoints and report failures.
+#[tokio::test]
+async fn sending_to_a_signed_out_account_attempts_no_delivery() {
+    let f = fixture().await;
+    let issued = now();
+    register(&f.state, record(f.a, "a-phone", "a-session", issued)).await;
+    register(&f.state, record(f.b, "b-phone", "0123abcd-0e0d.token-one", issued)).await;
+
+    f.state.revoke_user(f.a as i64).await.unwrap();
+    f.state.end_sign_in("0123abcd-0e0d".into()).await.unwrap();
+    // The sign-out's own clean-up is not what is tested here: put the
+    // ended sign-in's device back as if that deletion had failed.
+    register(&f.state, record(f.b, "b-phone", "0123abcd-0e0d.token-one", issued)).await;
+
+    let sent = send_push_to_user(&f.state, f.a as i64, &json!({}), Urgency::Normal, 60, None).await;
+    assert_eq!(sent, (0, 0), "a delivery was attempted to a signed-out account");
+    assert!(stored(&f.state, f.a).await.is_empty(), "the signed-out account's device is deleted");
+
+    let sent = send_push_to_user(&f.state, f.b as i64, &json!({}), Urgency::Normal, 60, None).await;
+    assert_eq!(sent, (0, 0), "a delivery was attempted to an ended sign-in");
+    assert!(stored(&f.state, f.b).await.is_empty(), "the ended sign-in's device is deleted");
 }
