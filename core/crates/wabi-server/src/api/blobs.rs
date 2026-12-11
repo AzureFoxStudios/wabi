@@ -253,7 +253,12 @@ async fn blob_meta(
     Ok(Json(meta))
 }
 
-/// GET /api/blobs/
+/// GET /api/blobs
+///
+/// Admin-only. A blob tagged with a DM or group the caller is not in is left
+/// out unless the caller is the owner or uploaded it (fifth reply, answer 4);
+/// see `private_file_removal::storage_row_hidden_from`. The tag is whatever
+/// chat id the uploader declared. A membership read error answers 503.
 async fn list_blobs(
     auth: AuthUser,
     State(state): State<Arc<AppState>>,
@@ -261,7 +266,28 @@ async fn list_blobs(
     if !state.is_admin(auth.user_id).await {
         return Err(BlobApiError::Unauthorized);
     }
-    let blobs = state.blob_registry.list_blobs().await;
+    let is_owner = state.is_owner(auth.user_id).await;
+    let caller = auth.user_id.to_string();
+    let mut hidden_cache = std::collections::HashMap::new();
+    let mut blobs = Vec::new();
+    for meta in state.blob_registry.list_blobs().await {
+        let hidden = crate::private_file_removal::storage_row_hidden_from(
+            &state,
+            auth.user_id,
+            is_owner,
+            meta.channel_id.as_deref(),
+            meta.uploaded_by.as_deref() == Some(caller.as_str()),
+            &mut hidden_cache,
+        )
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "failed to check blobs against private chats");
+            BlobApiError::Unavailable
+        })?;
+        if !hidden {
+            blobs.push(meta);
+        }
+    }
     Ok(Json(BlobListResponse { blobs }))
 }
 
@@ -271,6 +297,8 @@ pub enum BlobApiError {
     NotFound,
     Unauthorized,
     Io(String),
+    /// A check the answer depends on could not be read.
+    Unavailable,
 }
 
 impl From<BlobRegistryError> for BlobApiError {
@@ -297,6 +325,9 @@ impl IntoResponse for BlobApiError {
             }
             BlobApiError::Unauthorized => {
                 return (StatusCode::UNAUTHORIZED, "unauthorized").into_response();
+            }
+            BlobApiError::Unavailable => {
+                (StatusCode::SERVICE_UNAVAILABLE, "storage could not be checked")
             }
         };
         (status, body).into_response()

@@ -596,3 +596,94 @@ async fn admin_revoke_refusal_for_a_private_chat_file_names_no_uploader() {
     assert_eq!(status, StatusCode::OK, "an admin still revokes its own file in that chat: {body}");
     assert!(state.upload_registry.is_revoked("mine.bin").await);
 }
+
+/// Upload `bytes` through `POST /blobs/upload` as `bearer`, tagged with
+/// `channel_id` when given.
+async fn upload_blob(app: &Router, bearer: &str, name: &str, channel_id: Option<&str>, bytes: &[u8]) {
+    let mut uri = format!("/blobs/upload?originalName={name}&mimeType=text%2Fplain");
+    if let Some(channel_id) = channel_id {
+        uri.push_str(&format!("&channelId={channel_id}"));
+    }
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(uri)
+                .header("authorization", format!("Bearer {bearer}"))
+                .header("content-type", "application/octet-stream")
+                .body(Body::from(bytes.to_vec()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    assert_eq!(status, StatusCode::OK, "upload {name}: {}", String::from_utf8_lossy(&body));
+}
+
+fn blob_names(raw: &str) -> std::collections::BTreeSet<String> {
+    let body: Value = serde_json::from_str(raw).unwrap();
+    body["blobs"]
+        .as_array()
+        .unwrap_or_else(|| panic!("blobs is not a list: {body}"))
+        .iter()
+        .map(|blob| blob["originalName"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn admins_are_not_listed_blobs_tagged_with_private_chats_they_are_not_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (owner, admin_a, admin_b, member) = seed(&state).await;
+    let app = app(&state);
+    let g = private_chat(&state, "secret group", ChannelKind::GroupDm, &[member, admin_b]).await;
+    let t = state.wdb.create_channel("general", ChannelKind::Text, owner, false).await.unwrap();
+    let member_token = token(&state, member, "member-session", false);
+    let admin_a_token = token(&state, admin_a, "admin-a-session", false);
+    let admin_b_token = token(&state, admin_b, "admin-b-session", false);
+    let owner_token = token(&state, owner, "owner-session", false);
+    upload_blob(&app, &member_token, "g-blob.txt", Some(&g), b"g blob bytes").await;
+    upload_blob(&app, &member_token, "gone-blob.txt", Some("dm-gone-123"), b"gone blob bytes").await;
+    upload_blob(&app, &member_token, "t-blob.txt", Some(&t), b"t blob bytes").await;
+    upload_blob(&app, &member_token, "free-blob.txt", None, b"free blob bytes").await;
+    upload_blob(&app, &admin_a_token, "mine-blob.txt", Some(&g), b"mine blob bytes").await;
+    let before = applied(&state);
+    let set = |names: &[&str]| -> std::collections::BTreeSet<String> {
+        names.iter().map(|name| name.to_string()).collect()
+    };
+
+    // (1) An admin outside g and the gone DM is not told those blobs exist.
+    let (status, raw) = raw_get(&app, "/blobs", &admin_a_token).await;
+    assert_eq!(status, StatusCode::OK, "{raw}");
+    assert_eq!(blob_names(&raw), set(&["t-blob.txt", "free-blob.txt", "mine-blob.txt"]), "{raw}");
+    for hidden in ["g-blob", "dm-gone-123", "gone-blob"] {
+        assert!(!raw.contains(hidden), "the blob list names {hidden}: {raw}");
+    }
+
+    // (2) The owner sees every blob.
+    let (status, raw) = raw_get(&app, "/blobs", &owner_token).await;
+    assert_eq!(status, StatusCode::OK, "{raw}");
+    assert_eq!(
+        blob_names(&raw),
+        set(&["g-blob.txt", "gone-blob.txt", "t-blob.txt", "free-blob.txt", "mine-blob.txt"]),
+        "{raw}"
+    );
+
+    // (3) A member of g sees g's blobs, not the gone DM's.
+    let (status, raw) = raw_get(&app, "/blobs", &admin_b_token).await;
+    assert_eq!(status, StatusCode::OK, "{raw}");
+    assert_eq!(
+        blob_names(&raw),
+        set(&["g-blob.txt", "t-blob.txt", "free-blob.txt", "mine-blob.txt"]),
+        "{raw}"
+    );
+
+    // (4) The list stays admin-only.
+    let (status, raw) = raw_get(&app, "/blobs", &member_token).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{raw}");
+
+    // (5) Listing writes nothing.
+    assert_eq!(applied(&state), before, "a list wrote to the store");
+}
