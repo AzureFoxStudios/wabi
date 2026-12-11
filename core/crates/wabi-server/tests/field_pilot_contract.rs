@@ -128,8 +128,27 @@ async fn field_routes_require_operator_opt_in_and_consent_then_purge_reports() {
     let outsider_token = token(&state, outsider);
 
     let disabled = create_api_router(state.clone()).with_state(state.clone());
+    // Answer 39: whether this optional feature is on is for signed-in people
+    // only. A caller with no credential gets 401 whether the pilot is on or
+    // off, from the probe and from the session routes alike.
     let (status, _, headers) =
         call(&disabled, Method::GET, "/field/capability", "", json!(null)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_no_store(&headers);
+    for (method, path) in [
+        (Method::GET, "/field/sessions"),
+        (Method::POST, "/field/sessions"),
+        (Method::GET, "/field/sessions/1"),
+        (Method::POST, "/field/sessions/1/checkins"),
+    ] {
+        assert_eq!(
+            call(&disabled, method.clone(), path, "", json!({})).await.0,
+            StatusCode::UNAUTHORIZED,
+            "{method} {path} with the pilot off"
+        );
+    }
+    let (status, _, headers) =
+        call(&disabled, Method::GET, "/field/capability", &owner_token, json!(null)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_no_store(&headers);
     assert_eq!(
@@ -147,11 +166,21 @@ async fn field_routes_require_operator_opt_in_and_consent_then_purge_reports() {
 
     std::env::set_var("WABI_FIELD_PILOT", "1");
     let app = create_api_router(state.clone()).with_state(state.clone());
-    let (status, capability, headers) =
+    let (status, _, headers) =
         call(&app, Method::GET, "/field/capability", "", json!(null)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_no_store(&headers);
+    let (status, capability, headers) =
+        call(&app, Method::GET, "/field/capability", &owner_token, json!(null)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(capability, json!({"enabled":true}));
     assert_no_store(&headers);
+    assert_eq!(
+        call(&app, Method::POST, "/field/sessions/1/checkins", "", json!({}))
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
     assert_eq!(
         call(&app, Method::GET, "/field/sessions", "", json!(null))
             .await

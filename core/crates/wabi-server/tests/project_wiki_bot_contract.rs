@@ -2093,3 +2093,97 @@ async fn a_bot_cannot_delete_a_page_it_did_not_write() {
     assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), seq);
     assert!(!state.wdb.get_wiki_page(&project, &page).await.unwrap().unwrap().is_deleted);
 }
+
+/// The refusal above must not read the bot registry a second time while the
+/// bot's own credential (a registry reader) is held: with a rotation of any
+/// bot queued behind that reader, a second read waits for ever, and every
+/// later registry reader (is_admin for every account) waits behind it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bot_refused_a_page_delete_does_not_wait_behind_a_queued_bot_rotation() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let human = state.wdb.create_user("lock-human", None, "test-hash").await.unwrap();
+    state.wdb.claim_owner(human).await.unwrap();
+    *state.owner_user_id.write().await = Some(human as i64);
+    let bot = state.wdb.create_user("lock-bot", None, "test-hash").await.unwrap();
+    let other = state.wdb.create_user("lock-other-bot", None, "test-hash").await.unwrap();
+    let (token, _) = state.bot_registry.create(bot).await.unwrap();
+    state.bot_registry.create(other).await.unwrap();
+    let credential = format!("Bot {token}");
+    let project = state.wdb.create_channel("Lock project", ChannelKind::Planning, human, false).await.unwrap();
+    state.wdb.add_channel_member(&project, human, MemberRole::Member).await.unwrap();
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    assert_eq!(
+        request_with(&app, Method::POST, "/bot/project-access", &jwt(&state, human),
+            Some(&stepup(&state, human)), json!({"botUserId":bot, "channelId":project, "allow":true})).await.0,
+        StatusCode::OK,
+    );
+    let page = state
+        .wdb
+        .create_wiki_page(&project, "Human notes", "written by a person", human, "", "", 0)
+        .await
+        .unwrap();
+    let stamp = state.wdb.get_wiki_page(&project, &page).await.unwrap().unwrap().updated_at_micros;
+
+    // Park the delete after its admission, so it holds the bot credential (a
+    // registry reader) before the authorship check runs. The blacklist is read
+    // before admission (credential extractor) and again after it (admission
+    // ban check, channel checks). The lock is fair, so queueing the next write
+    // before releasing the held one lets the request through exactly one
+    // blacklist read per step, until it waits there holding its credential.
+    let mut parked = state.blacklist.write().await;
+    let delete = {
+        let (app, credential) = (app.clone(), credential.clone());
+        let uri = format!("/wiki/{project}/pages/{page}?expectedUpdatedAtMicros={stamp}");
+        tokio::spawn(async move { request(&app, Method::DELETE, &uri, &credential, json!(null)).await })
+    };
+    let mut steps = 0;
+    loop {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(!delete.is_finished(), "the delete finished before it could be parked");
+        if state.bot_registry.credential_write_blocked() {
+            break;
+        }
+        steps += 1;
+        assert!(steps < 100, "the bot's delete never waited while holding its credential");
+        let next = state.blacklist.write();
+        tokio::pin!(next);
+        assert!(futures::poll!(next.as_mut()).is_pending());
+        drop(parked);
+        parked = next.await;
+    }
+    let rotation = {
+        let state = state.clone();
+        tokio::spawn(async move { state.bot_registry.rotate(other).await })
+    };
+    // A new reader queues only once the rotation waits behind the held reader.
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let reader = state.bot_registry.is_bot(other);
+            tokio::pin!(reader);
+            if futures::poll!(reader.as_mut()).is_pending() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the rotation never queued behind the bot's credential");
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(!rotation.is_finished(), "the rotation must still wait for the bot's held credential");
+    drop(parked);
+
+    let (status, body) = tokio::time::timeout(std::time::Duration::from_secs(5), delete)
+        .await
+        .expect("the bot's delete deadlocked behind the queued rotation")
+        .unwrap();
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(body.to_string().contains("Only the author or a moderator of higher rank"), "{body}");
+    tokio::time::timeout(std::time::Duration::from_secs(5), rotation)
+        .await
+        .expect("the rotation never finished")
+        .unwrap()
+        .unwrap()
+        .expect("the other bot is rotated");
+    assert!(!state.wdb.get_wiki_page(&project, &page).await.unwrap().unwrap().is_deleted);
+}

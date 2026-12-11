@@ -38,7 +38,6 @@ const PUBLIC_ROUTES: &[(&str, &str, &str)] = &[
     ("POST", "/auth/guest", "anonymous by design, gated by auth policy/raid mode/IP limits (api/auth.rs:276-285, 625-661)"),
     ("GET", "/media/runtime", "capability snapshot is public; helper/LiveKit URL only to signed-in non-bot callers (answer 8, choice 8; tests/media_helper_address_contract.rs); anonymous 200 asserted in tests/turn_configuration_contract.rs:126"),
     ("GET", "/push/vapid-public-key", "VAPID public key; the only route not marked (auth) in the api/push.rs module doc"),
-    ("GET", "/field/capability", "pilot probe: stub answers 404 to everyone unless WABI_FIELD_PILOT=1 (api/field.rs:219-226)"),
 ];
 
 /// Routes that authenticate with something other than an account bearer
@@ -63,7 +62,7 @@ const NON_ACCOUNT_OR_BODY_FIRST: &[Listed] = &[
     ("POST", "/standby/snapshots", 422, Some((r#"{"manifest":{"snapshotId":"s","authorityNodeId":"a","createdAt":"2026-01-01T00:00:00Z","schemaVersion":1,"snapshotKind":"live_state","retentionAppliedAt":"2026-01-01T00:00:00Z","includedTables":[],"excludedTables":[],"payloadSha256":"00","encryption":{"version":1,"algorithm":"x","recipientNodeId":"n"}},"encryptedPayloadB64":""}"#, 401)), "standby node id/secret headers; body parsed first (api/standby.rs:100-105)"),
     ("POST", "/operator/reset-owner", 422, Some((r#"{"userId":1}"#, 403)), "loopback + WABI_OPERATOR_SECRET, no account (api/operator.rs:1-10); body parsed first"),
     ("PUT", "/upload/resumable/chunk", 400, None, "per-upload token in the query, parsed before the token check (api/upload.rs upload_chunk)"),
-    ("GET", "/steam/link/callback", 404, None, "Steam OpenID return URL, authenticated by a one-time connection ticket; the Steam add-on is off by default"),
+    ("GET", "/steam/link/callback", 400, None, "Steam OpenID return URL, authenticated by a one-time connection ticket; answers the same 400 whether Steam is on or off (answer 39; tests/game_profile_contract.rs steam_callback_answers_an_anonymous_caller_the_same_whether_steam_is_on_or_off)"),
     // Account/admin guards that run after `Json(...)` has parsed the body.
     ("POST", "/addons/{id}/switch", 422, Some((r#"{"enabled":true}"#, 401)), "admin_auth after Json"),
     ("POST", "/addons/tailcat/enable", 422, Some((r#"{"confirm":true}"#, 401)), "admin_auth after Json"),
@@ -116,9 +115,14 @@ const OPEN_PENDING_OWNER_DECISION: &[(&str, &str, &str, &str)] = &[];
 const GATES: &[(&str, &str)] = &[
     ("feature:wabi-lore", "Lore add-on routes, compiled only with --features wabi-lore/addons (api/addons.rs:440-441)"),
     ("env:WABIDB_EXPERIMENTAL_REPLICATION", "/sync/* is nested only when this is truthy at router build (api/routes.rs); tests never set it"),
-    ("env:WABI_FIELD_PILOT", "field session routes exist only with WABI_FIELD_PILOT=1 (api/field.rs:219-227); tests never set it"),
-    ("env-unset:WABI_FIELD_PILOT", "the disabled-pilot /field/capability stub replaces them otherwise"),
+    ("env:WABI_FIELD_PILOT", "field session routes exist only with WABI_FIELD_PILOT=1 (api/field.rs routes); tests never set it"),
+    ("env-unset:WABI_FIELD_PILOT", "the disabled-pilot /field/capability stub replaces them otherwise; it and the /field fallback authenticate, then answer 404 (answer 39)"),
 ];
+
+/// Gates whose unmounted routes are still answered by an authenticating
+/// fallback, so a caller with no credential gets this status instead of 404:
+/// whether the feature is on is for signed-in people only (answer 39).
+const GATED_OFF_ANONYMOUS_STATUS: &[(&str, u16)] = &[("env:WABI_FIELD_PILOT", 401)];
 
 fn table() -> Vec<Value> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../docs/audits/authz-routes.json");
@@ -298,7 +302,13 @@ async fn every_api_route_refuses_an_anonymous_caller_unless_listed() {
                     continue;
                 }
                 let (status, _) = anonymous(&app, &method, &uri).await;
-                if status != StatusCode::NOT_FOUND && status != StatusCode::METHOD_NOT_ALLOWED {
+                if let Some((_, expected)) = GATED_OFF_ANONYMOUS_STATUS.iter().find(|(g, _)| *g == gate) {
+                    if status.as_u16() != *expected {
+                        failures.push(format!(
+                            "{method} {path} ({source}) has gate {gate}, which is off here; a caller with no credential must get {expected}, got {status}"
+                        ));
+                    }
+                } else if status != StatusCode::NOT_FOUND && status != StatusCode::METHOD_NOT_ALLOWED {
                     failures.push(format!(
                         "{method} {path} ({source}) has gate {gate}, which is off here, yet answered {status}"
                     ));

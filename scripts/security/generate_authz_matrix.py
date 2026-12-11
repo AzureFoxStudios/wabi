@@ -68,8 +68,9 @@ ENV_GATES = {
     # api/routes.rs: /sync is nested only when WABIDB_EXPERIMENTAL_REPLICATION
     # is truthy when the router is built.
     "experimental_replication_enabled": "env:WABIDB_EXPERIMENTAL_REPLICATION",
-    # api/field.rs: without WABI_FIELD_PILOT=1 only a /capability stub that
-    # answers 404 is mounted (early return); the session routes need the flag.
+    # api/field.rs: without WABI_FIELD_PILOT=1 only a /capability stub (plus
+    # a fallback) is mounted (early return); both authenticate, then answer
+    # 404. The session routes need the flag.
     "pilot_enabled": "env:WABI_FIELD_PILOT",
 }
 # A route mounted only while that condition is false gets the gate

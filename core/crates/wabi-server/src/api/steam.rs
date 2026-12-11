@@ -191,9 +191,13 @@ fn verified_body(bytes: &[u8]) -> bool {
     fields.get("ns")==Some(&NS) && fields.get("is_valid")==Some(&"true")
 }
 async fn callback(State(state): State<Arc<AppState>>, RawQuery(raw): RawQuery) -> Result<Response> {
-    require_enabled(&state).await?;
+    // Anonymous by necessity (Steam's browser redirect lands here), so it must
+    // not tell a stranger whether Steam is on (answer 39): with Steam off it
+    // answers exactly as for a ticket that names no connection.
+    let enabled=enabled_for(&state).await;
     let fields=callback_fields(raw.as_deref().unwrap_or(""))?;
     let ticket=fields.get("ticket").filter(|s|valid_secret(s)).ok_or_else(||bad("Missing connection ticket"))?;
+    if !enabled {return Err(bad("Connection expired; start again in Wabi"));}
     let (steam_id, nonce)={
         let mut runtime=state.steam_cache.lock().await; runtime.prune();
         let flow=runtime.flows.get(ticket).ok_or_else(||bad("Connection expired; start again in Wabi"))?;

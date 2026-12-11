@@ -226,3 +226,40 @@ async fn steam_link_complete_binds_only_for_starting_session_when_verified() {
     assert!(reply.to_string().contains("Connection expired"),"{reply}");
     std::env::remove_var("WABI_STEAM_PUBLIC_URL");
 }
+/// Answer 39: whether Steam is switched on is for signed-in people only. The
+/// OpenID return URL stays anonymous (Steam's browser redirect lands on it),
+/// so with Steam off it answers exactly as it does on for a ticket that names
+/// no connection: no 404, nothing that differs between the two states.
+#[tokio::test]
+async fn steam_callback_answers_an_anonymous_caller_the_same_whether_steam_is_on_or_off() {
+    let _env=STEAM_ENV.lock().await;
+    let dir=tempfile::tempdir().unwrap();let state=server(dir.path()).await;
+    let app=create_api_router(state.clone()).with_state(state.clone());
+    let random="0123456789abcdef".repeat(4);
+    let probes=[
+        "/steam/link/callback".to_string(),
+        format!("/steam/link/callback?ticket={random}"),
+        format!("/steam/link/callback?ticket={random}&openid.mode=id_res&openid.ns=x"),
+        "/steam/link/callback?ticket=NOT-HEX".to_string(),
+        "/steam/link/callback?ticket=a&ticket=b".to_string(),
+        "/steam/link/callback?url=https://evil.invalid".to_string(),
+    ];
+    let mut answers=std::collections::BTreeMap::new();
+    for on in [false,true] {
+        state.set_addon_enabled("steam",on).await.unwrap();
+        for probe in &probes {
+            let (status,body)=request(&app,Method::GET,probe,"",json!(null)).await;
+            assert_ne!(status,StatusCode::NOT_FOUND,"{probe} with Steam on={on}: {body}");
+            answers.entry(probe.clone()).or_insert_with(Vec::new).push((status,body));
+        }
+    }
+    for (probe,seen) in &answers {
+        assert_eq!(seen[0],seen[1],"{probe}: Steam off vs on answered differently");
+    }
+    let (status,body)=&answers[&format!("/steam/link/callback?ticket={random}")][0];
+    assert_eq!(*status,StatusCode::BAD_REQUEST);
+    assert!(body.to_string().contains("Connection expired; start again in Wabi"),"{body}");
+    let (status,body)=&answers["/steam/link/callback"][0];
+    assert_eq!(*status,StatusCode::BAD_REQUEST);
+    assert!(body.to_string().contains("Missing connection ticket"),"{body}");
+}

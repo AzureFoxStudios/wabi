@@ -19,6 +19,16 @@ pub(crate) async fn require_author_or_moderator(
     if author_user_id == auth.user_id as u64 {
         return Ok(());
     }
+    let refused = || {
+        AppError::Forbidden("Only the author or a moderator of higher rank can change this content".into())
+    };
+    // A bot holds no staff rank (answer 14), so only authorship admits it.
+    // Its callers may hold its bot credential, a bot registry reader; the
+    // staff checks below read the registry again and would wait for ever
+    // behind a rotation or disable queued on that reader.
+    if auth.is_bot {
+        return Err(refused());
+    }
     let channel = crate::channel_access::require_access(state, auth.user_id, channel_id).await?;
     if !auth.is_guest
         && auth.user_id > 0
@@ -31,9 +41,7 @@ pub(crate) async fn require_author_or_moderator(
     {
         return Ok(());
     }
-    Err(AppError::Forbidden(
-        "Only the author or a moderator of higher rank can change this content".into(),
-    ))
+    Err(refused())
 }
 
 pub fn routes(state: Arc<AppState>) -> axum::Router<Arc<AppState>> {
