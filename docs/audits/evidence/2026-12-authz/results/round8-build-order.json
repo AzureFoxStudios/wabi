@@ -1,5 +1,5 @@
 {
- "about": "Build order for the owner's answers of 10 December, composed from round8-plan.json. orchestrator_note on a task and the plan document override the task text where they differ. On 11 December the eleven tasks for the owner's sixth reply (ids starting q13b-, q14b-, q15b-, q16b-; plans in q13-16-plan.json) were added: seven to round 8c, one to 8e and three to 8f. Also on 11 December the 76 tasks of planning round wf_5115a370-d4a (plans in followup-plan.json) were added: the owner's fourth reply (ids q10b-, q11b-, q12b-), the admin dashboard (dash-) and the nine answers of the fifth reply (q32-, f2-, q14-announcement-, f4-, f5-, f6-, f7-, f8-, f9-). Seven older held records (q14-announcement-other-writes and the six q32- ones) were replaced by refreshed plans and released; four new tasks are held for the owner. The four tasks planned for the end of round 8b sit first in 8c, because 8b had already started.",
+ "about": "Build order for the owner's answers of 10 December, composed from round8-plan.json. orchestrator_note on a task and the plan document override the task text where they differ. On 11 December the eleven tasks for the owner's sixth reply (ids starting q13b-, q14b-, q15b-, q16b-; plans in q13-16-plan.json) were added: seven to round 8c, one to 8e and three to 8f. Also on 11 December the 76 tasks of planning round wf_5115a370-d4a (plans in followup-plan.json) were added: the owner's fourth reply (ids q10b-, q11b-, q12b-), the admin dashboard (dash-) and the nine answers of the fifth reply (q32-, f2-, q14-announcement-, f4-, f5-, f6-, f7-, f8-, f9-). Seven older held records (q14-announcement-other-writes and the six q32- ones) were replaced by refreshed plans and released; four new tasks are held for the owner. The four tasks planned for the end of round 8b sit first in 8c, because 8b had already started. The ten tasks of verification round wf_8168e20a-3f6 (ids pl-, plans in planning-leads.json) were added on 11 December too: seven in 8c, two in 8d, and one held for the owner.",
  "rounds": [
   {
    "name": "8b",
@@ -27,6 +27,10 @@
     "f4-storage-lists-hide-private-chat-files",
     "f4-revoke-refusal-says-nothing-about-private-chat-uploaders",
     "f4-blob-list-hides-private-chat-blobs",
+    "pl-blob-upload-refuses-room-tag-caller-cannot-open",
+    "pl-folder-keep-moves-only-direct-children",
+    "pl-voice-room-delete-refuses-keeping-breakouts",
+    "pl-q19-parent-writers-record-fix",
     "q1-guest-access-off-until-owner-turns-it-on",
     "q2-server-guests-signed-out-when-guest-access-closes",
     "q24-expired-messages-never-return-on-reopen",
@@ -35,8 +39,10 @@
     "f8-logout-ends-the-sign-in",
     "f8-push-follows-ended-sign-in",
     "f8-tui-logout-tells-server",
+    "pl-refresh-stale-token-plain-refusal",
     "q9-lookalike-names-refused",
     "q10-staff-reset-recorded-and-told",
+    "pl-password-change-returns-fresh-sign-in",
     "q42-q43-cli-restore-signing-key",
     "q43-sidecar-lane-never-carries-signing-key",
     "q42-rotate-signing-key-command",
@@ -50,7 +56,8 @@
     "q13b-docs-private-access-members-only",
     "q14b-runtime-turn-address-signed-in",
     "q14b-docs-relay-address-sign-in",
-    "q16b-pin-guest-media-room-follows-channel-access"
+    "q16b-pin-guest-media-room-follows-channel-access",
+    "pl-lore-file-changed-audience-record"
    ]
   },
   {
@@ -64,6 +71,7 @@
     "q10b-lore-promote-does-not-name-a-chat-to-outsiders",
     "q14-announcement-lore-writes",
     "q14-announcement-chat-check-bot-shortcut",
+    "pl-bot-status-read-never-waits-on-registry-lock",
     "q20-mute-ends-running-peer-share",
     "q19-staff-mute-deafen-reads-follow-breakouts",
     "q19-breakout-livekit-and-roster-follow-main-room-mute",
@@ -89,6 +97,7 @@
     "f5-access-revoked-only-to-earlier-viewers",
     "f5-access-policy-update-names-room-only-to-viewers",
     "f5-role-change-revokes-only-rooms-seen-before",
+    "pl-ban-names-only-breakouts-seen-before",
     "f5-reaction-roles-update-only-to-room-viewers"
    ]
   },
@@ -209,7 +218,8 @@
   "f2-case-lift-clears-every-community-timeout": "waits for the owner: should lifting a timeout from one report end every community timeout on that member (it would replace the rule f2-case-lift-reports-remaining builds)",
   "f2-staff-lift-timeout-without-report": "waits for the owner: may staff who outrank a member end a word-filter timeout early without a report; a screen task for it is not planned yet",
   "f9-own-lore-access-route": "waits for the owner: should each person's Lore buttons follow the Lore rights the server enforces for them (a new own-access route)",
-  "f9-lore-buttons-follow-own-access": "waits for the owner (same choice as f9-own-lore-access-route); its screen also cannot be checked in the sandbox"
+  "f9-lore-buttons-follow-own-access": "waits for the owner (same choice as f9-own-lore-access-route); its screen also cannot be checked in the sandbox",
+  "pl-reused-refresh-ends-only-its-sign-in": "waits for the owner: when a used refresh token comes back, sign out only that sign-in or every device (it narrows a theft response the owner has not been asked to narrow)"
  },
  "already_built": {
   "q28-media-jobs-of-private-chats-hidden-from-staff": "built in round 8a (c07043d)",
@@ -3423,7 +3433,7 @@
    "who_may_change": "The server owner only; turning it on needs a password step-up made in the last 120 s, turning it off does not. Admins may read it (GET /api/admin/policies/channel_deletion stays admin-only).",
    "owner_hands": "none",
    "group": "extras",
-   "orchestrator_note": "UNBLOCKED by the owner on 10 December: a setting, default owner only, the owner can open it to admins. Changed by the owner only, with NO second password prompt. f5-channel-deleted-only-to-viewers (built earlier) replaced the channel-deleted broadcast in delete_channel with a per-viewer one. Keep it, and do not assert a broadcast to everyone in any test."
+   "orchestrator_note": "UNBLOCKED by the owner on 10 December: a setting, default owner only, the owner can open it to admins. Changed by the owner only, with NO second password prompt. f5-channel-deleted-only-to-viewers (built earlier) replaced the channel-deleted broadcast in delete_channel with a per-viewer one. Keep it, and do not assert a broadcast to everyone in any test. pl-voice-room-delete-refuses-keeping-breakouts (built earlier) added a 400 refusal in delete_channel; your owner-or-switch check must run before it, and both stay."
   },
   "q47-ui-channel-deletion-switch": {
    "id": "q47-ui-channel-deletion-switch",
@@ -3873,7 +3883,7 @@
    "question": "sixth reply, 15",
    "blocked_on_owner": false,
    "source": "docs/audits/evidence/2026-12-authz/results/q13-16-plan.json : wf_25b7f9d9-8e7/q1316-revise:q15-bot-fingerprint-downloads",
-   "orchestrator_note": "When the owner settings overview (the dashboard the owner asked for on 10 December) is added to this build order, it must list this setting as a link to its one control. No second copy of the control."
+   "orchestrator_note": "When the owner settings overview (the dashboard the owner asked for on 10 December) is added to this build order, it must list this setting as a link to its one control. No second copy of the control. pl-blob-upload-refuses-room-tag-caller-cannot-open (built earlier) may already have added a refusal variant to BlobApiError: reuse it or keep both, do not remove it."
   },
   "q15b-ui-bot-blob-download-switch": {
    "id": "q15b-ui-bot-blob-download-switch",
@@ -5425,7 +5435,8 @@
    "question": "fifth reply, 5",
    "group": "public-pages",
    "blocked_on_owner": false,
-   "source": "docs/audits/evidence/2026-12-authz/results/followup-plan.json : wf_5115a370-d4a/fu-revise:room-pushes"
+   "source": "docs/audits/evidence/2026-12-authz/results/followup-plan.json : wf_5115a370-d4a/fu-revise:room-pushes",
+   "orchestrator_note": "pl-folder-keep-moves-only-direct-children (built earlier) changed the keep branch of delete_channel: only the deleted room's direct children move, and breakouts stay under their voice room. Take your snapshot of the deleted ids after that branch, and keep its behaviour."
   },
   "f5-access-revoked-only-to-earlier-viewers": {
    "id": "f5-access-revoked-only-to-earlier-viewers",
@@ -5873,7 +5884,7 @@
    "group": "guests-2",
    "blocked_on_owner": false,
    "source": "docs/audits/evidence/2026-12-authz/results/followup-plan.json : wf_5115a370-d4a/fu-revise:guest-member-list",
-   "orchestrator_note": "f5-channel-deleted-only-to-viewers (built earlier) replaced the channel-deleted broadcast in delete_channel with a per-viewer one. Keep it, and do not assert a broadcast to everyone in any test."
+   "orchestrator_note": "f5-channel-deleted-only-to-viewers (built earlier) replaced the channel-deleted broadcast in delete_channel with a per-viewer one. Keep it, and do not assert a broadcast to everyone in any test. pl-ban-names-only-breakouts-seen-before (built earlier) changed the walk in evict_channel_user; add your call after that walk and keep both."
   },
   "f7-ui-guest-member-merge": {
    "id": "f7-ui-guest-member-merge",
@@ -6295,6 +6306,361 @@
    "group": "lore",
    "blocked_on_owner": true,
    "source": "docs/audits/evidence/2026-12-authz/results/followup-plan.json : wf_5115a370-d4a/fu-revise:lore-roles-push"
+  },
+  "pl-blob-upload-refuses-room-tag-caller-cannot-open": {
+   "id": "pl-blob-upload-refuses-room-tag-caller-cannot-open",
+   "title": "A signed-in account (member, moderator, admin or bot key) can no longer upload a file through POST /api/blobs/upload with a channelId it cannot open (a room it is not let into, a DM or group it is not in, or an id that does not exist): it gets one 403 'channel tag refused' and nothing is stored; untagged uploads and uploads tagged with a room the caller can open work as today.",
+   "kind": "refusal",
+   "today": "core/crates/wabi-server/src/api/blobs.rs:74-102 upload_blob checks only `if auth.is_guest { return Err(BlobApiError::Unauthorized); }` (:80-82) and then passes `q.channel_id, q.message_id` (:91-92) straight into state.blob_registry.store_blob. blobs/mod.rs:82-153 store_blob never reads channel_id; it only copies it into BlobMeta. So any non-guest account, bot keys included, can stamp a file with any room id, including another person's group, a DM it is not in, or an invented 'dm-...' id. Today the tag is only shown back (in /meta, the admin list and a duplicate upload's reply). Once the planned task f4-blob-list-hides-private-chat-blobs is built, list_blobs hides a blob whose tag is a DM/group the admin is not in, and channel_access.rs:76-83 private_chat_hidden_from treats a dm-/group- id with no live chat as hidden, so an invented tag keeps a file off every non-owner admin's list. f4 accepts this as a risk (round8-build-order.json:5318). Recorded as findings.json blobs-sync-service-access#2 (backlog, low), round7-plan.json:1094-1097 (owner-decision) and docs/plans/2026-12-08-authorization-adjudication.md:339 ('Found while planning, not planned'). No planned task edits upload_blob.",
+   "change": "Build AFTER f4-blob-list-hides-private-chat-blobs (same file and same test file).\n1. core/crates/wabi-server/src/api/blobs.rs, enum BlobApiError (:268-274): add two variants, `TagRefused` and `TagUnavailable`. In `impl IntoResponse for BlobApiError` (:282-304) map TagRefused to (403, \"channel tag refused\") and TagUnavailable to (503, \"the room could not be checked\"). Keep f4's Unavailable variant as it is; do not reuse it.\n2. blobs.rs upload_blob (:74-102): keep the guest check first. Directly after it, before `uploaded_by` and before store_blob, add:\n   `if let Some(channel_id) = q.channel_id.as_deref() { match crate::channel_access::require_access(&state, auth.user_id, channel_id).await { Ok(_) => {}, Err(crate::error::AppError::NotFound(_)) | Err(crate::error::AppError::Forbidden(_)) => return Err(BlobApiError::TagRefused), Err(e) => { tracing::warn!(\"blob upload tag check failed: {e}\"); return Err(BlobApiError::TagUnavailable); } } }`\n   (match the real AppError paths/variant names used in channel_access.rs; any variant other than NotFound/Forbidden must fail closed as TagUnavailable). Use require_access, NOT require_participation: the tag is a label, so a timeout or unaccepted rules must not refuse it. Every refusal (missing id of any shape, DM/group the caller is not in, ban, role gate, ordinary room the caller has not joined and is not admin for) gives the same 403 and the same body, so the route does not become a way to test whether a room exists. An empty `channelId=` is checked like any other id (it is refused). message_id is left as an unchecked label (unchanged). Nothing is stored when the tag is refused.\n3. blobs.rs module doc (:1-16): add that upload needs a non-guest account and, when channelId is given, that the caller passes the ordinary room access check for it; a refused tag gets 403 'channel tag refused' whatever the reason. Say plainly that a duplicate upload of bytes already stored returns the first upload's details and keeps its labels (uploader, channelId, messageId); the later caller's tag is not recorded.\n4. tests/admin_rank_contract.rs, f4's test admins_are_not_listed_blobs_tagged_with_private_chats_they_are_not_in: its setup uploads 'gone-blob.txt' tagged dm-gone-123 and admin_a's 'mine-blob.txt' tagged g (admin_a is not in g) through the route; both are now refused. Write those two with `state.blob_registry.store_blob(bytes, name, mime, Some(uploader.to_string()), Some(tag), None, None)` instead, as stand-ins for records stored before this check, with a one-line comment saying so. If its 't-blob.txt' upload by member now gets 403 because member is not a member of t, add member to t with add_channel_member. Keep every assertion of that test unchanged.\n5. Docs in the same commit: (a) docs/SECURITY-MODEL.md, replace the sentence f4 adds ('a blob's chat id is declared by whoever uploaded it and is not checked') with: the upload route now checks the chat id against the uploader's room access; blobs stored before this change, and duplicates of already stored bytes, keep the labels they were first stored with. (b) docs/plans/2026-12-08-authorization-adjudication.md :339 bullet: mark it built on this branch only (not merged or deployed), naming the 403.",
+   "files": [
+    "core/crates/wabi-server/src/api/blobs.rs",
+    "core/crates/wabi-server/tests/admin_rank_contract.rs",
+    "docs/SECURITY-MODEL.md",
+    "docs/plans/2026-12-08-authorization-adjudication.md"
+   ],
+   "failing_test": "core/crates/wabi-server/tests/admin_rank_contract.rs, new test `blob_upload_refuses_a_room_tag_the_uploader_cannot_open`, using server(), seed(), private_chat(), app() and token(). The api router nests blobs at /blobs (api/routes.rs:87), so the path is /blobs/upload?originalName=...&channelId=...; send distinct raw bytes per request (a small raw-body helper, or request() with a distinct json string body).\nSetup: g = private_chat GroupDm of admin_b and owner (member and admin_a are not in it). t = Text channel created by owner; add member to t with add_channel_member. u = Text channel created by owner that member has NOT joined.\nRefusals (each must answer 403 with the identical body 'channel tag refused'):\n- member tags g;\n- admin_a tags g (rank gives no reach into a group);\n- member tags dm-invented-1;\n- member tags group-invented-1;\n- member tags no-such-room (today require_access would say 404 here; the route must not);\n- member tags u.\nAfter the refusals, state.blob_registry.list_blobs() contains no blob, and applied_commit_seq is unchanged.\nTwins (must answer 200 and keep the tag in meta.channelId): member tags t; admin_b tags g; admin_a tags u (admin reach into ordinary rooms is unchanged). A member upload with no channelId answers 200 with channelId null. A guest token (is_guest true) still gets 401.\nWhy it fails today: every refused case answers 200 and stores a blob carrying the tag (blobs.rs:80-96 checks only is_guest).\nAlso must still pass unchanged: request_body_limit_contract.rs (uploads with no channelId, :440), the blobs.rs unit tests, and f4's test after the setup change in step 4.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "An outside script that uploads to /api/blobs/upload with a channelId it cannot open now gets 403 instead of 200. Nothing in frontend, Tauri or the terminal client calls this route (grep for 'blobs/upload' finds only the server and request_body_limit_contract.rs:440, which sends no channelId).",
+    "A member tagging an ordinary room it can see but has not joined is refused, because require_access (channel_access.rs:168-205) needs membership unless the caller is an admin. That matches who may read that room's messages.",
+    "Blobs already in blob_registry.json with invented or foreign tags keep them. blob_registry.json is a serde_json sidecar (blobs/mod.rs:67-71), not a WabiDB record, so no migration is needed or done.",
+    "Dedupe stickiness remains: whoever first uploads given bytes with a tag for a chat they really are in fixes that tag for every later identical upload (blobs/mod.rs:99-106). Only invented tags and chats the uploader is not in are closed here.",
+    "docs/plans/2026-12-08-authorization-adjudication.md:337 records an unverified possible hang when the access check runs for a bot that is not a member of an ordinary room. A bot tagging such a room reaches require_access through this new path. The test does not include a bot; if the builder adds one and it hangs, stop and report rather than drop the check.",
+    "A store or blacklist read error now refuses a tagged upload with 503 (fail closed); untagged uploads are unaffected."
+   ],
+   "owner_hands": [],
+   "depends_on": [
+    "f4-blob-list-hides-private-chat-blobs"
+   ],
+   "conflicts_with": [
+    "f4-blob-list-hides-private-chat-blobs: also edits BlobApiError/IntoResponse in api/blobs.rs, the same test file and the same SECURITY-MODEL sentence; build f4 first, then this task (step 4 adapts f4's test setup).",
+    "q15b-server-bot-blob-download-setting: edits admit_blob_reader and adds a BlobApiError::Forbidden variant in the same enum/IntoResponse; not the same function as upload_blob, either order works, but rebase the enum match carefully."
+   ],
+   "blocked_on_owner": false,
+   "question": "found while planning (11 December)",
+   "group": "planning-leads",
+   "source": "docs/audits/evidence/2026-12-authz/results/planning-leads.json : wf_8168e20a-3f6/plan:blob-upload-channel-tag",
+   "orchestrator_note": "Agent's choice of 11 December, the cautious side (the owner has been asked and has not answered): refuse. No app screen sends a room tag on this route, so nobody loses anything they use."
+  },
+  "pl-ban-names-only-breakouts-seen-before": {
+   "id": "pl-ban-names-only-breakouts-seen-before",
+   "title": "When someone is channel-banned from a voice room, their devices are told 'access revoked' only for the breakout rooms under it that they could open before the ban; they are no longer sent the ids of breakouts they could never open. Leaving and cleanup for every breakout stay exactly as today.",
+   "kind": "behaviour",
+   "today": "evict_channel_user (core/crates/wabi-server/src/socketio/shared.rs:49-83) walks every Voice child of the banned room, and their children. For each child where `!matches!(crate::channel_access::channel_role_allows(state, user_id, &child.channel_id).await, Ok(true))` (shared.rs:76) it calls evict_channel_user_rooms, which sends every socket of that account `device.emit(\"channel-access-revoked\", &json!({ \"channelId\": channel_id }))` (shared.rs:102). After a ban on a Voice parent, channel_role_allows fails for every breakout under it (channel_access.rs:121-127: `is_channel_banned(&parent_id, user_id)` or not a member of the parent and not admin), so the banned account is told the id of every breakout, including ones it could never open: a breakout under a main room it had left, or a breakout of a breakout whose middle room it was never a member of. Who can set it off: a moderator or admin channel-banning a report's author (api/server_center.rs:1497 restrict_channel, :1519 evict_channel_user). Who learns: that registered member, ids only, no names. The automatic safety-rule bans (socketio/messages.rs:56-58, api/messages.rs:222-224) only hit people who passed require_access (channel_access.rs:201-206, membership or admin), so they leak only for a breakout of a breakout. Recorded as not planned: docs/plans/2026-12-08-authorization-adjudication.md:339 and followup-plan.json:9241. No planned task changes it: f5-role-change-revokes-only-rooms-seen-before step 5 says evict_channel_user stays unchanged for the ban paths.",
+   "change": "Fix this in the descendant walk, not by taking a snapshot at the three ban sites. restrict_channel only writes a blacklist entry (core/crates/wabi-server/src/blacklist.rs:225-235) and never removes membership, so every check except the new ban still reads as it did before the ban.\n\n1. core/crates/wabi-server/src/channel_access.rs: make `own_channel_role_allows` (:136) `pub(crate)`. Do not change its body. Do not change channel_role_allows, require_access or discoverable_channels.\n\n2. core/crates/wabi-server/src/channel_access.rs: add `pub(crate) async fn breakout_link_was_open(state: &AppState, user_id: i64, parent_id: &str, child_id: &str) -> Result<bool>`. It ignores any ban on parent_id: that ban is either the new one, or was already checked when parent_id was itself a child. It returns Ok(true) only when all of these hold:\n   (a) the user is not channel-banned from child_id. Read the blacklist with state.get_blacklist(), and return Err(AppError::Internal) when it is None, as require_access does at :183-186;\n   (b) own_channel_role_allows(state, user_id, child_id)? is true;\n   (c) is_member(state, user_id, parent_id).await? is true, or state.is_admin(user_id).await is true.\n   Each read error propagates as Err. Add a doc comment saying it decides only who is told about a breakout, never who may open one.\n\n3. core/crates/wabi-server/src/socketio/shared.rs, evict_channel_user (:49-83). Only the notice changes. Every leave, admission removal, roster and call eviction for every child stays as it is.\n   a. Before the walk, compute the banned room's own flag: `let root_seen = matches!(crate::channel_access::own_channel_role_allows(state, user_id, channel_id).await, Ok(true));`. Use only the room's own gate here, not channel_role_allows. channel_role_allows errors on a cyclic parent chain, and that would break channel_eviction_terminates_on_cyclic_voice_parents. If own_channel_role_allows returns Err, set `refresh_needed = true` (step 3d).\n   b. The call for the banned room itself (shared.rs:50) keeps announcing, as today.\n   c. Change `pending` (shared.rs:68) to hold `(String, bool)`, the room id and whether the user could open it before. Start with `vec![(channel_id.to_string(), root_seen)]`. Keep `evicted` as it is. For each child that the existing check evicts (the unchanged `!matches!(channel_role_allows(..), Ok(true))` test at :76):\n      - set `seen = parent_seen && matches!(breakout_link_was_open(state, user_id, &parent, &child.channel_id).await, Ok(true))`. Call breakout_link_was_open only when parent_seen is true. If it returns Err, set seen to false and refresh_needed to true;\n      - call evict_channel_user_rooms for the child with announce = seen (step 4);\n      - push `(child.channel_id.clone(), seen)`.\n      Children that pass channel_role_allows are still skipped and not walked, as today.\n   d. After the walk, if refresh_needed is true, send every socket of this user (same SioIdentity filter as shared.rs:94) a bare `channel-access-policy-updated` with payload `{}`. The web client already refetches its room list on a payload with no roleChangedUserId (frontend/src/lib/socketConnectionCore.ts:831-840).\n   e. The early return when list_channels fails (shared.rs:55-65) stays as it is: auth-revoked and disconnect.\n\n4. core/crates/wabi-server/src/socketio/shared.rs, evict_channel_user_rooms (:86): use the announce flag that f5-role-change-revokes-only-rooms-seen-before adds (its step 2). The emit at :102 runs only when announce is true. If that task has not landed, add `announce: bool` here in the same way. Every other caller passes true.\n\n5. Do not touch the three ban sites (socketio/messages.rs:56-58, api/messages.rs:222-224, api/server_center.rs:1497-1519). Do not touch evict_channel_user_seen from the f5 task.\n\n6. Record the build in docs/plans/2026-12-08-authorization-adjudication.md. Under 'Found while planning, not planned and not yet verified' (:339), mark the channel-ban breakout line as fixed by this task and name the commit.",
+   "files": [
+    "core/crates/wabi-server/src/channel_access.rs",
+    "core/crates/wabi-server/src/socketio/shared.rs",
+    "core/crates/wabi-server/tests/realtime_security_contract.rs",
+    "docs/plans/2026-12-08-authorization-adjudication.md"
+   ],
+   "failing_test": "Add `#[tokio::test] async fn channel_ban_names_only_breakouts_the_person_could_open()` to core/crates/wabi-server/tests/realtime_security_contract.rs, right after channel_eviction_terminates_on_cyclic_voice_parents (about :4837-4876). Build the server the same way that test does (server, accounts, app, SocketClient::connect, jwt, claims), and copy its barrier-then-filter check (client.barrier().await, then filter client.events for event[0] == \"channel-access-revoked\" and event[1][\"channelId\"] == id).\n\nSetup through state.wdb, as at :4841-4852:\n- the owner creates Voice rooms P, C and C2;\n- update_channel C {parent_id: P}, then C2 {parent_id: C};\n- A = `member` from accounts(), a member of P only;\n- B = a new registered user (create_user with a non-empty hash, as at :3382-3386), a member of C and C2 but not of P. This is like someone who was copied into the breakouts and then left the main room.\nConnect A and B.\n\nSteps: for each of A and B, restrict_channel(P, uid, \"ban\", None), then wabi_server::socketio::evict_channel_user(&io, &state, &P, uid). Then barrier both clients.\n\nAsserts:\n- A gets channel-access-revoked for P and for C (passes today, and must keep passing);\n- A gets none for C2 (fails today: shared.rs:76-78 and :102);\n- B gets one for P (passes today);\n- B gets none for C and none for C2 (fails today);\n- require_access(A, C) and require_access(B, C2) are both Err after the ban (passes today; proves the cleanup and the ban did not get weaker).\n\nExisting tests that must still pass unchanged:\n- channel_ban_in_voice_parent_evicts_existing_breakout_child_receivers (:3378);\n- channel_eviction_terminates_on_cyclic_voice_parents (:4837). Its rooms have no role gate and the member belongs to each one, so each room is still announced.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "Only the notice changes. If a step drops a leave, an admission removal or a roster or call eviction for a child that is not announced, the banned person keeps live access. The asserts on require_access and the existing test at :3378 guard this; the builder must keep the evict_channel_user_rooms call for every evicted child.",
+    "Using channel_role_allows for the banned room's own flag would turn the cycle error into 'not seen' and break channel_eviction_terminates_on_cyclic_voice_parents. Step 3a uses own_channel_role_allows for this reason.",
+    "Left as it is, and stated here: the banned room's own ancestors are not checked. Suppose P is itself a breakout of Q, and the person had already lost access to Q. They could still be told about P's breakouts. This needs a ban on a breakout of a breakout after losing the main room: rare, ids only.",
+    "Left as it is: if the person was already banned from P before this second ban, the walk cannot tell. They may be told about P's breakouts as if they had been able to open them. Rare, ids only.",
+    "Locks: the new checks read the blacklist, membership and server_center, the same things channel_role_allows already reads in this walk at all three ban sites. So they add no new lock order. Do not wrap them in publication_gate: compute `seen` before calling evict_channel_user_rooms.",
+    "Not checked: whether the web client keeps a breakout it learned from breakout-rooms-created in its room list. If it does, an id that is not announced stays listed until the next room-list refresh. Opening it is refused by require_access.",
+    "f5-role-change-revokes-only-rooms-seen-before also edits evict_channel_user_rooms (the announce flag) and copies this walk into evict_channel_user_seen. Build it first, so the remaining callers of evict_channel_user are the three ban paths plus anything it leaves out."
+   ],
+   "owner_hands": [],
+   "depends_on": [
+    "f5-role-change-revokes-only-rooms-seen-before"
+   ],
+   "conflicts_with": [
+    "f5-role-change-revokes-only-rooms-seen-before (edits evict_channel_user_rooms in shared.rs for its announce flag, and copies the walk into evict_channel_user_seen; build it first, then this task)",
+    "f7-guest-shrink-signal (adds a call at the end of evict_channel_user in shared.rs; either order works, the builder merges by keeping both; recommend this task first so its call sits after the walk on the success path)"
+   ],
+   "blocked_on_owner": false,
+   "question": "found while planning (11 December)",
+   "group": "planning-leads",
+   "source": "docs/audits/evidence/2026-12-authz/results/planning-leads.json : wf_8168e20a-3f6/plan:ban-names-unseen-breakouts"
+  },
+  "pl-bot-status-read-never-waits-on-registry-lock": {
+   "id": "pl-bot-status-read-never-waits-on-registry-lock",
+   "title": "A bot's request no longer reads the bot list a second time through its lock while it holds its own bot key. If the owner creates, rotates or disables a bot key at the same moment, the server can no longer freeze until restart. Nobody's access changes.",
+   "kind": "behaviour",
+   "today": "Who: a bot (anyone holding a bot key) plus the server owner. Neither does anything they are not allowed to do. What happens: a bot request takes a read lock on the bot list and keeps it for the whole write. admit_current does this at core/crates/wabi-server/src/auth_extractor.rs:150-156: `state.bot_registry.admit_fingerprint(...)` ... `CurrentCredentialGuard::Bot { _guard: guard }`. admit_fingerprint calls `self.inner.clone().read_owned().await` (bot_registry.rs:225), and the lock is tokio's fair RwLock (bot_registry.rs:23,48). Later in the same request the code reads the list again through `BotRegistry::is_bot`, which is `self.inner.read().await.bots.contains_key(&bot_user_id)` (bot_registry.rs:200-202). Every role helper calls it first: has_role (state.rs:823), is_admin (state.rs:854) and staff_rank_with_owner (state.rs:875). Where the second read happens:\n(a) require_access, for a bot that is not a member of an ordinary channel: `is_member(...) || (!is_conversation(...) && user_id > 0 && state.is_admin(user_id).await)` (channel_access.rs:201-203). This runs inside the read-gate middleware for GET on forum, gallery, incidents and wiki (channel_access.rs:404-414), and inside admit_mutation/run on write paths.\n(b) own_channel_role_allows, for any caller in a role-gated channel: is_owner, then is_admin, then has_role (channel_access.rs:146-153).\n(c) gallery require_author_or_moderator (gallery.rs:22-25) and forum can_moderate (forum.rs:25-29), when a member bot edits or deletes someone else's content.\n(d) require_announcement_poster -> staff_rank (channel_access.rs:310-325).\nThe owner is the only writer: create, rotate and disable all go through mutate, which does `registry.inner.write().await` (bot_registry.rs:256), and only the owner can call them (require_owner, api/bots.rs:101). If the owner's write is queued between the bot's two reads, the write waits for the first read, and the second read waits behind the write. Neither can move. On write routes the work runs in a detached task (auth_extractor.rs:107-120), so the 30 s API timeout (app_router.rs:1023-1032) cannot free it. Every later Bearer sign-in then calls ensure_human_principal -> is_bot (auth_extractor.rs:261-266) and waits too, until the process restarts. Nobody can trigger this on purpose without the owner acting in a window of a few milliseconds. It is an outage bug, not a permission leak. The adjudication plan lists it as found but not verified (docs/plans/2026-12-08-authorization-adjudication.md:338). It is not in findings.json. Planned task q14-announcement-chat-check-bot-shortcut fixes only read (d), and its 'today' and 'risks' fields say read (a) stays open.",
+   "change": "Approach: bots are never removed from the registry. create only inserts. rotate and disable change a record but never its key (bot_registry.rs:150-198; there is no delete). So is_bot can read a separate id set behind a std (non-async) lock. That lock is held for one statement and never across an await. It is published under the existing tokio writer. This fixes reads (a) to (d), and any similar nested read not yet found, in one place. No signature changes, and the roughly 40 is_bot callers stay as they are.\n1. core/crates/wabi-server/src/bot_registry.rs, struct BotRegistry (:46-51): add the field `bot_ids: Arc<std::sync::RwLock<std::collections::HashSet<u64>>>,`. Doc comment: 'Every registered bot id, enabled or disabled. It is replaced under the registry writer right after `inner` changes, and ids are never removed. `is_bot` reads only this, never the async lock, so a request that holds its bot credential can classify accounts while a credential change waits. Never hold this lock across an await.'\n2. Same file, new_persistent_with_operations (:83-127): before `inner: Arc::new(RwLock::new(data))`, compute `let bot_ids: std::collections::HashSet<u64> = data.bots.keys().copied().collect();`. Add `bot_ids: Arc::new(std::sync::RwLock::new(bot_ids)),` to the returned Self. Grep the file for any other `Self {` or `BotRegistry {` constructor and do the same there. Today there is none.\n3. Same file, mutate (:249-266): directly after `*guard = candidate;` and before `Ok(response)`, while `guard` is still held, add `let ids: std::collections::HashSet<u64> = guard.bots.keys().copied().collect();` then `*registry.bot_ids.write().unwrap_or_else(std::sync::PoisonError::into_inner) = ids;`. Do not publish on any error path. A failed `change` or `persist` must leave bot_ids untouched, just as it leaves `guard` untouched.\n4. Same file, is_bot (:199-202): keep `pub async fn is_bot(&self, bot_user_id: u64) -> bool` unchanged so callers do not change. Replace the body with `self.bot_ids.read().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&bot_user_id)`. Replace the doc with: 'True if `bot_user_id` has a bot account (enabled or disabled). Never waits on the registry lock, so it is safe under a held `BotCredentialGuard`. A read that overlaps a create sees the list as it was before that create, as a read just before it would.' Leave authenticate, admit_fingerprint, BotCredentialGuard::is_bot_user, credential_write_blocked and ownership_count unchanged.\n5. core/crates/wabi-server/src/channel_access.rs, require_announcement_poster doc comment (:313-314). Replace 'Reads the bot registry (through `staff_rank`), so a bot path must call it before it holds its bot credential.' with 'Reads bot status through `BotRegistry::is_bot`, which never waits on the registry lock, so a bot path may call it while it holds its bot credential.' If q14-announcement-other-writes or q14-announcement-chat-check-bot-shortcut has landed, also edit the doc lines it added on require_contribution and require_chat_participation. Delete only the clause saying require_access or require_participation 'may still read the bot list for a bot that is not a channel member'. Keep the rest of each line and all code, including their caller_is_bot short-cuts.\n6. Test probes. Some existing tests detect a queued rotation by polling a fresh `state.bot_registry.is_bot(..)` until it is pending. After step 4 that never pends, so the loops would spin until timeout. Grep src/ and tests/ for `bot_registry.is_bot(` inside a poll or timeout loop. In each such probe, change only the probed call to `state.bot_registry.authenticate(\"wbt_queue_probe\")`. That call takes the same async read lock (bot_registry.rs:208), so the probe means the same thing. Known sites: src/auth_extractor.rs held_bot_guard_classifies_members_without_reentering_a_queued_registry_writer (~:627); tests/project_assistant_contract.rs cancelled_worker_step_retains_admission_through_tool_and_checkpoint (~:1704); tests/dm_encryption_contract.rs bot_post_does_not_deadlock_when_rotation_queues_while_it_holds_its_credential (~:2144, `timeout(20ms, ...)` loop); and, if it has landed, src/api/forum.rs announcement_bot_tests (~:471). Change no assertion, timeout or other line in those tests. Do not touch calls that assert on is_bot's answer, such as create_rotate_disable_lifecycle.\n7. Add the tests in failing_test.",
+   "files": [
+    "core/crates/wabi-server/src/bot_registry.rs",
+    "core/crates/wabi-server/src/channel_access.rs",
+    "core/crates/wabi-server/src/auth_extractor.rs",
+    "core/crates/wabi-server/tests/project_assistant_contract.rs",
+    "core/crates/wabi-server/tests/dm_encryption_contract.rs",
+    "core/crates/wabi-server/src/api/forum.rs"
+   ],
+   "failing_test": "Main test, failing first: in the tests module of core/crates/wabi-server/src/auth_extractor.rs (it has the `state(secret)` fixture at :456), next to held_bot_guard_classifies_members_without_reentering_a_queued_registry_writer, add #[tokio::test] bot_status_reads_never_wait_behind_a_rotation_queued_on_a_held_bot_credential.\n\nSetup:\n- `let state = Arc::new(state(...).1)` (keep the TempDir alive).\n- human = state.wdb.create_user(\"nested-human\", None, \"hash\").\n- bot = state.wdb.create_user(\"nested-bot\", None, \"dummy-bot-hash\"). Use a non-empty hash, as the product does at api/bots.rs:130.\n- (opaque, _) = state.bot_registry.create(bot).\n- outside = state.wdb.create_channel(\"outside\", ChannelKind::Text, human, false). The bot is not a member.\n- room = create_channel(\"bot-room\", ChannelKind::Text, human, false), then add_channel_member(&room, bot, MemberRole::Member).\n- Optional: gated = a third Text channel with the bot as member, and `channel_min_roles` set to \"member\" for it, written directly into state.server_center as server_center.rs inherit_channel_gates (:304-319) does, without persisting. If the fields are not reachable from this module, skip the gated case and say so in the commit.\n\nHold and queue:\n- auth = bot_auth_user(&state, &opaque).await.unwrap().unwrap(); admission = auth.admit_current(&state).await.unwrap().\n- Spawn state.bot_registry.rotate(bot).\n- Within 5 s, poll until a pinned `state.bot_registry.authenticate(\"wbt_queue_probe\")` future is pending (same loop shape as the neighbouring test). The rotation's writer is now queued.\n\nThen, inside tokio::time::timeout(2 s), assert:\n- state.bot_registry.is_bot(bot) is true, and is_bot(human) is false;\n- !state.is_admin(bot as i64), !state.has_role(bot as i64, \"Moderator\"), and state.staff_rank(bot as i64) == Some(0);\n- crate::channel_access::require_access(&state, bot as i64, &outside) is Err(AppError::Forbidden(m)) with m == \"Channel access denied\";\n- crate::api::gallery::require_author_or_moderator(&state, &auth, &room, human, None) is Err(AppError::Forbidden(m)) with m containing \"Only the author or a moderator of higher rank\";\n- if the gated case was built, require_access(&state, bot as i64, &gated) is Ok. A bot still ranks as member there.\n- ensure_human_principal(&state, human as i64) is Ok. Human sign-in is not stuck.\n\nAfter the timeout block:\n- assert !rotation.is_finished();\n- drop(admission);\n- the rotation completes within 5 s with Ok(Some(_));\n- is_bot(bot) is still true.\n\nToday the timeout(2 s) block fails on the first is_bot call, because it queues behind the rotation's writer.\n\nSupporting test (passes before and after; it pins publication order): in the tests module of src/bot_registry.rs, add bot_ids_follow_only_published_registry_changes.\n- create(7), then assert is_bot(7).\n- Replace bots.json with a directory, as failed_bot_revocation_does_not_publish_a_successful_ram_only_change does (:340-353).\n- Assert create(8) is Err and !is_bot(8).\n- Assert is_bot(7) is still true and disable(7) is Err.\n- Reopen in a fresh tempdir holding a valid registry written by another instance, and assert is_bot reports its ids right after new_persistent.\n\nAll existing tests must still pass with only the probe-line swaps from step 6.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "Ordering: today an is_bot read that arrives during a create waits and then sees the new bot. Afterwards it sees the list as it was before the create, until the create publishes. A window like this already exists today: between create_user and registry.create in api/bots.rs:130-140, is_bot already answers false for the new account. Nobody holds a key or a human token for that fresh account yet. Once create() returns, every later read sees the bot.",
+    "The std lock must never be held across an await. Steps 3 and 4 each use it in a single expression. A reviewer should check this.",
+    "Poison handling uses into_inner. That is safe because the set is only ever replaced whole in one assignment, so a reader cannot see half a write. This was chosen over answering 'bot' on poison. Answering 'bot' would refuse every human sign-in, and it would invert checks such as `if !is_bot -> 404` at api/bots.rs:262 and project_runs.rs:390.",
+    "A test that polls is_bot to detect a queued writer and is missed in step 6 would spin until its timeout and fail. It would not pass silently. The grep in step 6 finds them all.",
+    "Not fixed by this task: is_owner reads the owner_user_id tokio lock (state.rs:806-811). own_channel_role_allows and require_rules_for_mutation call it for a bot that holds its credential. A three-way hang needs the owner to queue an ownership transfer (auth_credentials.rs:178) and a bot-key change (owner_bot_operation holds the owner_user_id reader, auth_credentials.rs:111-112) in the same few milliseconds. This is recorded in notes, not planned."
+   ],
+   "owner_hands": [],
+   "depends_on": [
+    "q14-announcement-chat-check-bot-shortcut"
+   ],
+   "conflicts_with": [
+    "q14-announcement-chat-check-bot-shortcut (being built in the working copy now: src/api/forum.rs announcement_bot_tests polls is_bot as its queue probe, and it adds a doc line on require_chat_participation). Build this task after it, then swap that probe and trim that doc clause (steps 5 and 6).",
+    "q14-announcement-other-writes (adds require_contribution next to require_announcement_poster in channel_access.rs, with a doc line saying require_participation may still read the bot list). Build this task after it and trim that clause (step 5)."
+   ],
+   "blocked_on_owner": false,
+   "question": "found while planning (11 December)",
+   "group": "planning-leads",
+   "source": "docs/audits/evidence/2026-12-authz/results/planning-leads.json : wf_8168e20a-3f6/plan:bot-nested-read",
+   "orchestrator_note": "Round 8b2's repair of the Announcement posting task added bot tests in src/api/forum.rs before this was planned: re-read that file and channel_access.rs as they are now before following steps 5 and 6."
+  },
+  "pl-folder-keep-moves-only-direct-children": {
+   "id": "pl-folder-keep-moves-only-direct-children",
+   "title": "Deleting a folder with 'Delete folder, keep channels' moves only the rooms directly inside it to the top level; breakout rooms stay under their voice room, so an admin or the owner can no longer cut a breakout loose from its still-existing voice room (and that room's ban, membership and lock checks) by deleting the folder around it.",
+   "kind": "behaviour",
+   "today": "core/crates/wabi-server/src/api/channels.rs delete_channel (:420-546). Lines :447-463 collect every active descendant of the deleted room, not only direct children (the loop repeats `.is_some_and(|parent| deleted_ids.iter().any(|id| id == parent))` until nothing changes). With preserve_children, :488-496 writes `{ \"parent_id\": null, \"position\": root_position }` on `deleted_ids.iter().skip(1)`, that is on every descendant, grandchildren included. So for folder F > voice room V > breakout B, deleting F with ?preserve_children=true moves V AND B to the top level, although V is not deleted. channel_access.rs channel_role_allows (:88-134) applies V's ban, V membership and V's current role gate to B only while B.parent_id points at a Voice room (:106-108 `let Some(parent_id) = channel.parent_id else { return Ok(true); };`, :121-127 `is_channel_banned(&parent_id, user_id)` ... `|| !(is_member(state, user_id, &parent_id).await? || state.is_admin(user_id).await)`). Once B is unlinked, a registered member who is in B but banned from V, not a member of V, or below V's later-raised gate passes require_access (channel_access.rs:173-207) for B again and can read its history. The web client reaches this: frontend/src/lib/components/sidebar/channelSidebarHelpers.ts:161-169 offers 'Delete folder, keep channels' for folders, and its message counts only direct children. Who can trigger it: any admin and the owner (is_admin check at channels.rs:433-437). Not recorded as a finding; examined.json (revocation-lifecycle, 'delete_channel preserve_children only loosens') called it clean, and followup-plan.json:7593/:9246 and the adjudication plan (:341) list it as seen but unchecked. No planned task in round8-build-order.json changes this branch.",
+   "change": "1. core/crates/wabi-server/src/api/channels.rs, delete_channel, inside `if query.preserve_children {` (:480-500): keep the root_position computation. Replace `for channel_id in deleted_ids.iter().skip(1) {` with a loop over only the DIRECT children of the deleted room: iterate `deleted_ids.iter().skip(1)` and skip any id whose channel in `all_channels` does not have `is_active && parent_id.as_deref() == Some(id.as_str())`. For each remaining id, make the same `state.wdb.update_channel(channel_id, &serde_json::json!({ \"parent_id\": null, \"position\": root_position }), auth.user_id as u64)` call as today and increment root_position. Do not touch grandchildren: their parent survives, so their parent_id stays as it is.\n2. Keep `deleted_ids.truncate(1);` after the loop, so only the target is deleted, exactly as today.\n3. Leave the descendant collection at :447-463 unchanged: the conversation refusal at :464-479 and the delete-without-keep path still need every descendant.\n4. Do not change any other check in delete_channel (is_admin, the dm- lookup, the conversation loop, the broadcast).\n5. docs/audits/evidence/2026-12-authz/results/findings.json: append a finding for this route (id 'rest-delete-preserve-children-unlinks-breakouts', entry 'DELETE /api/channels/{id}?preserve_children=true', handler 'delete_channel', attacker 'admin or owner', severity low, status fixed by this commit), copying the key set of the neighbouring entries (title, class, severity, entry, handler, file_line, attacker, steps, impact, evidence, fix, test_idea, confidence, id, unit, source, round, note_decision, status, final_severity).",
+   "files": [
+    "core/crates/wabi-server/src/api/channels.rs",
+    "core/crates/wabi-server/tests/channel_access_contract.rs",
+    "docs/audits/evidence/2026-12-authz/results/findings.json"
+   ],
+   "failing_test": "core/crates/wabi-server/tests/channel_access_contract.rs, new #[tokio::test] `keeping_a_deleted_folders_rooms_leaves_breakouts_under_their_voice_room`, set up like admins_cannot_tell_an_existing_dm_from_a_missing_one (:4424): `server(dir.path())`, `users(&state)` -> (member, _admin, owner), the same `create_api_router(...).with_state(...).layer(create_socket_layer(...))` app, `jwt(&state, owner)`, and the `request` helper. Use the owner token so q47's later owner-only rule does not affect the test. Setup with state.wdb: Category F; Voice V and Category G, each `update_channel(.., json!({\"parent_id\": F}), owner)`; Voice B with parent V; Text T with parent G. `add_channel_member(&B, member, MemberRole::Member)` but not to V. Before the delete, assert `channel_access::require_access(&state, member as i64, &B)` is Err (member is not in V). Act: `request(&app, Method::DELETE, &format!(\"/channels/{F}?preserve_children=true\"), &owner_token, json!(null))` answers 200. Assert: get_channel(F) is None; V.parent_id is None and G.parent_id is None (direct children still move up, as today); B.parent_id == Some(V); T.parent_id == Some(G); require_access(member, B) is still Err. Fails today: B.parent_id and T.parent_id are None, and require_access(member, B) is Ok because member is in ungated, top-level B. Twin in the same test: owner channel-bans member from V only (`get_blacklist().await.unwrap()` then the ban call used elsewhere in this file) instead of leaving them out of V; same delete and same assertions.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "Nested folders change too: a folder inside a deleted folder now stays a folder with its contents instead of everything being flattened to the top level. Nothing is deleted or lost; the operator docs and the UI copy ('keep them at the top level') still describe the direct children correctly.",
+    "Old clients that relied on grandchildren reaching the top level see them stay nested; no client is known to rely on it."
+   ],
+   "owner_hands": [],
+   "depends_on": [],
+   "conflicts_with": [
+    "q47-server-channel-deletion-switch: edits delete_channel right after the is_admin check (:433-437); independent lines, either order, whichever lands second keeps the other's check.",
+    "f5-channel-deleted-only-to-viewers: snapshots deleted_ids after the preserve_children branch trims it and replaces the broadcast (:532-539); build this first or rebase, and keep f5's per-viewer emit.",
+    "f7-guest-shrink-signal: reads members of deleted_ids before the delete loop (:501); independent lines, either order."
+   ],
+   "blocked_on_owner": false,
+   "question": "found while planning (11 December)",
+   "group": "planning-leads",
+   "source": "docs/audits/evidence/2026-12-authz/results/planning-leads.json : wf_8168e20a-3f6/plan:delete-gated-voice-room-opens-breakouts",
+   "orchestrator_note": "findings.json and examined.json are regenerated from the run records by collect.py, so a hand edit is lost: do not edit them. Put the correction in the plan document and the report instead; the verified lead itself is on record in planning-leads.json."
+  },
+  "pl-voice-room-delete-refuses-keeping-breakouts": {
+   "id": "pl-voice-room-delete-refuses-keeping-breakouts",
+   "title": "An admin or the owner can no longer delete a voice room while keeping its voice sub-rooms (breakouts): DELETE with preserve_children=true on a voice room that holds a voice room directly is refused with 400 and nothing changes, so a breakout never outlives the voice room whose ban, membership and current lock it depends on.",
+   "kind": "refusal",
+   "today": "After pl-folder-keep-moves-only-direct-children, deleting a Voice room V with ?preserve_children=true still sets parent_id null on V's direct children (channels.rs preserve branch :480-500). For a direct child B that is Voice, channel_role_allows (channel_access.rs:103-128) then stops applying V's channel ban, V membership and V's current gate to B; only B's own gate applies. That is a one-time copy made at breakout creation (server_center.rs inherit_channel_gates :302-320, called from breakout_ops.rs :409) or nothing at all for a voice sub-room an admin created by hand under V (channels.rs create_channel :276-340 copies no gate). So a registered member who was banned from V, not in V, or below V's later-raised gate (set_channel_gate updates only V, server_center.rs:657-669) can open B, join it and read its history. No client sends preserve_children for a voice room (channelSidebarHelpers.ts:173-178 gives non-folders no secondary button), so this needs a hand-made REST call by an admin or the owner. Text children of a voice room lose nothing (channel_access.rs:103-105 stops at non-voice rooms).",
+   "change": "1. core/crates/wabi-server/src/api/channels.rs, delete_channel: after the conversation-refusal loop (:464-479) and before `if query.preserve_children {` (:480), add: if `query.preserve_children` and the target (`all_channels.iter().find(|c| c.channel_id == id)`) exists with `channel_kind == ChannelKind::Voice`, and any channel in all_channels has `is_active && parent_id.as_deref() == Some(id.as_str()) && channel_kind == ChannelKind::Voice`, return `Err(AppError::BadRequest(\"A voice room's breakout rooms cannot be kept when it is deleted. Delete them with it, or move them out first.\".into()))`. This runs before any write, so nothing is moved or deleted.\n2. Import ChannelKind in channels.rs if it is not already in scope (it is used by create_channel).\n3. Do not refuse a voice room with only text or other non-voice children, and do not refuse deletes without preserve_children (they already delete the breakouts with the parent).\n4. Do not add a gate-copy, ban-copy or eviction path: refusing avoids new blacklist and membership writes.",
+   "files": [
+    "core/crates/wabi-server/src/api/channels.rs",
+    "core/crates/wabi-server/tests/channel_access_contract.rs"
+   ],
+   "failing_test": "core/crates/wabi-server/tests/channel_access_contract.rs, new #[tokio::test] `deleting_a_voice_room_cannot_keep_its_breakouts`, same setup helpers as the previous task, owner token. Voice V; Voice B with parent V (update_channel parent_id); Text N with parent V; member added to B only; owner raises V's gate with `request(&app, Method::PUT, &format!(\"/server-center/channel-gates/{V}\"), &owner_token, json!({\"minRole\": \"moderator\"}))` (200). Act: DELETE `/channels/{V}?preserve_children=true` -> assert 400 and the body's error contains 'breakout rooms cannot be kept'. Assert V still exists, B.parent_id == Some(V), N.parent_id == Some(V), and require_access(member, B) is Err. Fails today: answer 200, V gone, B top level, require_access(member, B) Ok. Twin passes in the same test: (a) Voice W with only a Text child, DELETE ?preserve_children=true -> 200 and the text child is top level; (b) DELETE `/channels/{V}` without the query -> 200 and V and B are both gone (get_channel None).",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "Takes away a REST-only option no client offers: keeping breakouts when deleting their voice room. Admins can still move a breakout out on purpose through update-channel-settings (wiring_handlers.rs), which q19-unlink-cannot-shed-restrictions guards, or delete the room with its breakouts.",
+    "If the owner picks option (c) in the owner question, this task is dropped; if (b), the refusal becomes 'delete voice children with the parent', a small change to the same lines."
+   ],
+   "owner_hands": [],
+   "depends_on": [
+    "pl-folder-keep-moves-only-direct-children"
+   ],
+   "conflicts_with": [
+    "pl-folder-keep-moves-only-direct-children: same preserve_children branch; build that one first.",
+    "q47-server-channel-deletion-switch: also edits delete_channel (after :433-437); either order, keep both checks; q47's owner/switch check must run before this refusal.",
+    "f5-channel-deleted-only-to-viewers: edits the broadcast at the end of delete_channel; either order.",
+    "f7-guest-shrink-signal: edits delete_channel around the delete loop; either order."
+   ],
+   "blocked_on_owner": false,
+   "question": "found while planning (11 December)",
+   "group": "planning-leads",
+   "source": "docs/audits/evidence/2026-12-authz/results/planning-leads.json : wf_8168e20a-3f6/plan:delete-gated-voice-room-opens-breakouts",
+   "orchestrator_note": "Agent's choice of 11 December, the cautious side (the owner has been asked and has not answered): refuse the delete while a breakout is directly inside."
+  },
+  "pl-q19-parent-writers-record-fix": {
+   "id": "pl-q19-parent-writers-record-fix",
+   "title": "The audit record no longer says Socket.IO is the only way to change a room's parent: the q19 task, the examined notes and the plan's 'found while planning' list name the REST delete-with-keep route and say it no longer unlinks a breakout.",
+   "kind": "evidence-fix",
+   "today": "docs/audits/evidence/2026-12-authz/results/round8-build-order.json, task q19-unlink-cannot-shed-restrictions, 'change' (:2209) says 'Socket.IO reorder-channels and update-channel-settings are the only writers of parent_id for existing channels ... REST/bot API/terminal client have no relink path'. That is wrong: delete_channel with preserve_children writes parent_id null (channels.rs:488-496). docs/audits/evidence/2026-12-authz/results/examined.json (revocation-lifecycle entry, line ~508) says 'delete_channel preserve_children only loosens', treating loosening as clean. docs/plans/2026-12-08-authorization-adjudication.md:341 lists the lead under 'Found while planning, not planned and not yet verified'.",
+   "change": "1. round8-build-order.json, q19-unlink-cannot-shed-restrictions.change: replace the 'only writers of parent_id' sentence with: 'Writers of parent_id for existing channels: Socket.IO reorder-channels and update-channel-settings, and REST DELETE /api/channels/{id}?preserve_children=true, which after pl-folder-keep-moves-only-direct-children and pl-voice-room-delete-refuses-keeping-breakouts clears parent_id only on direct children of the deleted room and refuses when that room is Voice with a Voice child, so it never removes a Voice-under-Voice link and needs no q19 check. Bot API and terminal client have no relink path.' Change nothing else in q19.\n2. examined.json: change 'delete_channel preserve_children only loosens' to say it loosened breakout access (cut breakouts loose from their voice parent's ban, membership and gate) and is fixed by the two pl- tasks.\n3. Adjudication plan :341: mark the bullet as checked and planned, naming the two pl- task ids; add the owner question below to the next batch of questions.\n4. docs/audits/2026-12-authorization-adjudication.md: add a row for the finding next to sio-channel-ops#1 (:466) once the code tasks land, with their commits and test names.",
+   "files": [
+    "docs/audits/evidence/2026-12-authz/results/round8-build-order.json",
+    "docs/audits/evidence/2026-12-authz/results/examined.json",
+    "docs/plans/2026-12-08-authorization-adjudication.md",
+    "docs/audits/2026-12-authorization-adjudication.md"
+   ],
+   "failing_test": "None: records only. A reviewer checks that grep for 'only writers of parent_id' in round8-build-order.json now also names the REST delete route, and that 'only loosens' no longer appears in examined.json.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "Do not edit q19's build steps; only its description of entry points."
+   ],
+   "owner_hands": [],
+   "depends_on": [
+    "pl-folder-keep-moves-only-direct-children",
+    "pl-voice-room-delete-refuses-keeping-breakouts"
+   ],
+   "conflicts_with": [],
+   "blocked_on_owner": false,
+   "question": "found while planning (11 December)",
+   "group": "planning-leads",
+   "source": "docs/audits/evidence/2026-12-authz/results/planning-leads.json : wf_8168e20a-3f6/plan:delete-gated-voice-room-opens-breakouts",
+   "orchestrator_note": "findings.json and examined.json are regenerated from the run records by collect.py, so a hand edit is lost: do not edit them. Put the correction in the plan document and the report instead; the verified lead itself is on record in planning-leads.json. In round8-build-order.json change only the text of the q19 task this names, and keep the file's formatting (indent 1, non-ASCII kept as is, one trailing newline)."
+  },
+  "pl-lore-file-changed-audience-record": {
+   "id": "pl-lore-file-changed-audience-record",
+   "title": "The audit record no longer claims that the lore:file-changed live update reaches nobody: it now says it reaches whoever passed the access-checked join-channel for that Lore channel (members, guests who are members included, and non-member admins on ungated channels).",
+   "kind": "evidence-fix",
+   "today": "The code is right and the record is wrong. The only sender is emit_lore_file_changed, core/crates/wabi-server/src/api/lore.rs:270-277: `let room = format!(\"ch_{:x}\", channel_id); ... io.to(room).emit(\"lore:file-changed\", &payload)`, called from lore.rs:1664 (snapshot), :2220 (staged upload), :2271 (upload), :2467 (recording upload), :2838 (delete). The room name is the channel's own wire id: core/crates/wabidb/src/projections/channels.rs:185 `channel.channel_id = format!(\"ch_{:x}\", event.commit_seq);`. Sockets do join it: on_join_channel (core/crates/wabi-server/src/socketio/presence.rs:765) runs can_access_channel (:783) and then `socket.join(channel_id.clone());` (:814). can_access_channel is require_access, which ends at core/crates/wabi-server/src/channel_access.rs:201-202 `is_member(...) || (!is_conversation(channel.channel_kind) && user_id > 0 && state.is_admin(user_id).await)`. There is no guest exclusion there. The web client sends it: frontend/src/lib/channelStore.ts:128 `sock.emit('join-channel', channelId)`. At connect only conversation rooms are joined (presence.rs:109). Sockets leave through evict_channel_user_rooms / evict_channel_disallowed (socketio/shared.rs:86-97, :135-146). The Lore REST reads use ensure_channel_member (lore.rs:483), so the audiences are the same apart from a non-member admin. Yet docs/audits/evidence/2026-12-authz/results/broadcast-check.json says in three places that nobody joins a ch_ room: line 3 (summary), lines 286-291 (the lore:file-changed entry) and line 630. Its own room entry at line 469 is correct. No task in round8-build-order.json edits this file. The drafted correction f9-lore-file-changed-audience-pinned (followup-plan.json:6657) was set aside as not_planned (followup-plan.json:8821).",
+   "change": "Edit only docs/audits/evidence/2026-12-authz/results/broadcast-check.json, plus one new fence test. Make the replacements as exact string replacements. Do not reflow the file. Keep it valid JSON, and use no unescaped double quotes inside the new strings.\n\n1. broadcast-check.json line 3, inside the top-level \"summary\" string. Replace the sentence\nOLD: lore:file-changed goes to a room named `ch_<hex>` that no code ever joins, so it reaches nobody.\nNEW: lore:file-changed goes to the channel room `ch_<hex>` (the channel's own wire id, wabidb projections/channels.rs:185). Sockets join that room only through the access-checked join-channel (presence.rs:765-814), so the update reaches the channel's members, guests who are members included, and admins who opened an ungated channel. It is not dead and not a leak. (Corrected 2026-12: an earlier version of this record said no code joins the room.)\n\n2. broadcast-check.json, the entry whose \"name\" is \"lore:file-changed\" (line 286).\n2a. \"where\".\nOLD: core/crates/wabi-server/src/api/lore.rs:268-276 (callers :1616, :2172, :2223, :2419, :2790)\nNEW: core/crates/wabi-server/src/api/lore.rs:270-277 emit_lore_file_changed (callers :1664 snapshot, :2220 staged upload, :2271 upload, :2467 recording upload, :2838 delete)\n2b. \"scope\" (line 288).\nOLD: Room ch_<hex channel id>. No socket.join for a ch_ room exists anywhere in socketio/ or api/ (grep of .join( calls).\nNEW: Room ch_<hex channel id>, which is the channel's own wire id (wabidb projections/channels.rs:185). It is joined only through join-channel after can_access_channel / require_access (socketio/presence.rs:765-814; channel_access.rs:173-207): channel members, guests who are members included, plus non-member admins on ungated channels (channel_access.rs:201-202). It is not joined at connect (presence.rs:109 joins conversations only). Sockets leave it through evict_channel_user_rooms / evict_channel_disallowed (socketio/shared.rs:86-97, :135-146). (Corrected 2026-12: an earlier version said no socket.join for a ch_ room exists; the room entry for <channel_id> below was right.)\n2c. \"detail\".\nOLD: Payload: the Lore file change. Trigger: Lore file writes over REST.\nNEW: Payload: action, path, revision, authorUserId, cursor; uploads add etag, pendingReview and reviewBranch; a snapshot sends path *snapshot and no etag (lore.rs:1664-1675, :2271-2285, :2838-2846). No file contents, no channelId. Trigger: Lore snapshot, upload, staged upload, recording upload and delete over REST.\n2d. \"concern\" (line 291).\nOLD: Not a leak: the push reaches no one, so the live update looks dead.\nNEW: Not a leak. The audience is the same as for the Lore REST reads (ensure_channel_member, lore.rs:483), except a non-member admin, who gets the push after opening the channel. The stale-socket cases are the ones listed for the <channel_id> room entry (a guest still in the room after guest access is switched off; a timed-out member, kept on purpose).\n\n3. broadcast-check.json line 630, the string in the notes list.\nOLD: lore:file-changed goes to a ch_<hex> room nobody joins, so it reaches no one (a dead live update, not a leak).\nNEW: lore:file-changed goes to the channel room ch_<hex>, which sockets join through the access-checked join-channel (presence.rs:765-814), so it reaches the channel's members (guests who are members included) and admins who opened an ungated channel. Not dead, not a leak. (Corrected 2026-12: an earlier version said nobody joins this room.)\n\n4. Add scripts/tests/test_broadcast_check_lore_record.py, a unittest in the style of scripts/tests/test_authz_routes.py (ROOT = pathlib.Path(__file__).resolve().parents[2]). It loads broadcast-check.json with json.load. It asserts (a) that the entry named lore:file-changed has a scope containing 'join-channel' and 'presence.rs:765-814' and not containing 'No socket.join for a ch_ room exists'; (b) that the concern does not contain 'reaches no one'; (c) that no string anywhere in the file (walk recursively) contains 'that no code ever joins, so it reaches nobody' or 'room nobody joins, so it reaches no one'. CI already runs it through .github/workflows/ci.yml:53 (`python3 -m unittest discover -s scripts/tests -p 'test_*.py'`).\n\nDo not touch line 469 or 470, which are correct. Do not change any server code or test.",
+   "files": [
+    "docs/audits/evidence/2026-12-authz/results/broadcast-check.json",
+    "scripts/tests/test_broadcast_check_lore_record.py"
+   ],
+   "failing_test": "scripts/tests/test_broadcast_check_lore_record.py (new). It asserts that the lore:file-changed entry in broadcast-check.json names join-channel / presence.rs:765-814 as the way into the room, and that the strings 'No socket.join for a ch_ room exists', 'reaches no one' (in that entry's concern), 'that no code ever joins, so it reaches nobody' and 'room nobody joins, so it reaches no one' appear nowhere in the file. It fails today because broadcast-check.json:3, :288, :291 and :630 contain those strings. Run it with python3 -m unittest scripts/tests/test_broadcast_check_lore_record.py. No cargo is needed.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "broadcast-check.json is one long line per field. The builder must use exact string replacement and then confirm the file still parses with json.load, or the evidence file breaks.",
+    "The new wording must not narrow the audience to 'registered members'. Guests who joined the channel over REST are in it too (second reader; broadcast-check.json:470).",
+    "Line numbers in the new text are pinned to HEAD bbffa51. If a parallel task edits lore.rs or presence.rs first, they may shift, which only makes the record stale, not wrong."
+   ],
+   "owner_hands": [],
+   "depends_on": [],
+   "conflicts_with": [],
+   "blocked_on_owner": false,
+   "question": "found while planning (11 December)",
+   "group": "planning-leads",
+   "source": "docs/audits/evidence/2026-12-authz/results/planning-leads.json : wf_8168e20a-3f6/plan:lore-file-changed-audience-record",
+   "orchestrator_note": "The same wrong sentence is repeated in docs/audits/evidence/2026-12-authz/guard-model-primer.md (item 14 of its list, \"which no socket code joins\"): correct it there too, in the same commit, and let the new test cover that file as well. Do not edit findings.json (collect.py regenerates it)."
+  },
+  "pl-refresh-stale-token-plain-refusal": {
+   "id": "pl-refresh-stale-token-plain-refusal",
+   "title": "A refresh token that is only out of date (older than the person's own password change, a 'sign everyone out', or an account cut-off) now gets a plain 401 and signs nobody out; only a refresh token that was already used once still signs the person out on every device.",
+   "kind": "behaviour",
+   "today": "consume_refresh (core/crates/wabi-server/src/auth_credentials.rs:292-365) treats any refused refresh token as theft: `let reused = guard.is_revoked(&jti, user_id, iat);` (:310), then writes `Operation::UserFloor { floor: guard.next_user_floor(..), exempt_jtis: vec![], clear_legacy: true }` (:312-318), closes sockets (:351-353) and answers \"token reuse detected; all sessions revoked\" (:355-358). is_revoked (core/crates/wabi-server/src/state.rs:293-321) also says yes for a token below a user cut-off (:304-314), below the global epoch (:295-297) or for a legacy whole-account entry (:299-301), not only for a used id (`self.jtis.contains_key(jti)`, :317). replace_password (auth_credentials.rs:469-478) spares only the access token's id (`exempt_jtis: vec![actor.jti]`), so after any registered member (owner and admins included) changes their own password, the next refresh from that device or any older device signs them out everywhere, including devices signed in after the change, because next_user_floor returns at least now+1 (state.rs:283-289). The empty exemption list also drops the password-change exemption (auth_credentials.rs:41-42).",
+   "change": "Server only. No stored record changes.\n1. core/crates/wabi-server/src/auth_credentials.rs, AppState::consume_refresh: replace `let reused = guard.is_revoked(&jti, user_id, iat);` with\n```\n// Only a refresh token that was already exchanged is evidence of theft.\n// One refused for any other reason (a password change, a global or\n// account cut-off) is simply refused and changes nothing.\nlet reused = guard.jtis.contains_key(&jti);\nif !reused && guard.is_revoked(&jti, user_id, iat) {\n    return Err(denied());\n}\n```\nKeep everything after it unchanged: the reused branch still writes the account-wide UserFloor with clear_legacy true and returns \"token reuse detected; all sessions revoked\"; the success branch still burns the id. The early return happens before the commit, so a refused out-of-date token writes nothing (no floor, no prune batch) and closes no socket.\n2. If f8-logout-ends-the-sign-in is already built, its `if guard.sign_in_ended(&jti) { return Err(denied()); }` stays where it is, before these lines. If f8-sign-in-id-in-token-id is built, its sign-in arm in is_revoked is covered by the new plain refusal; do not change is_revoked.\n3. Do not touch is_revoked, next_user_floor, replace_password or the existing test refresh_reuse_detects_theft_and_revokes_family (core/crates/wabi-server/src/api/auth.rs:1452).",
+   "files": [
+    "core/crates/wabi-server/src/auth_credentials.rs",
+    "core/crates/wabi-server/src/api/auth.rs"
+   ],
+   "failing_test": "Test module of core/crates/wabi-server/src/api/auth.rs, next to refresh_reuse_detects_theft_and_revokes_family (:1452), using make_test_state and handle_register as that test does, and AuthUser::from_claims(decode_token(..)) as :1101 does.\n1. `refresh_after_own_password_change_does_not_sign_out_everywhere`: register 'pwchange' with password123 -> (access1, refresh1). handle_change_password with access1 (new password 'password456'). handle_login with the new password -> (access2, refresh2), standing for a device signed in after the change. Record `state.revocations.read().await.account_watermark(uid)`. handle_refresh(refresh1) -> Err(Unauthorized(msg)) where msg does NOT contain \"reuse detected\". The watermark is unchanged, refresh1's jti is not in `jtis`, is_token_revoked(access2) is false, and handle_refresh(refresh2) succeeds. Fails today: msg is \"token reuse detected; all sessions revoked\" and access2 is revoked.\n2. `refresh_after_sign_everyone_out_is_refused_without_a_new_cut_off`: register -> (_, refresh1); state.revoke_all_tokens(); handle_login -> access2. handle_refresh(refresh1) -> Unauthorized without \"reuse detected\"; account_watermark(uid).1 unchanged (no user floor written); access2 not revoked. Fails today (a user floor is written and access2 is revoked).\n3. Twin that must pass before and after: `reused_refresh_token_below_a_password_cut_off_still_signs_out_everywhere`: register -> (_, refresh1); handle_refresh(refresh1) -> (access1b, _); handle_change_password with access1b; handle_login -> access3. handle_refresh(refresh1) -> Unauthorized containing \"reuse detected\", and is_token_revoked(access3) is true. Pins that the narrowing does not cover a reused token.\nrefresh_reuse_detects_theft_and_revokes_family and refresh_happy_path stay unchanged and passing.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "A thief who already exchanged a stolen refresh token still holds used ids; replaying one still signs the owner out everywhere. That is the intended theft response and this task keeps it.",
+    "Used ids are pruned from `jtis` only an hour after the token expires (auth_credentials.rs:325-332), and an expired token is refused at decode, so a used refresh token is recognised for its whole life.",
+    "A token refused for a legacy whole-account entry no longer clears that entry (today the theft branch sets clear_legacy true). It stays refused until a password login clears it (api/auth.rs:522), which fails closed.",
+    "The device that changed its password is still signed out on that device at its next refresh (about 15 minutes); pl-password-change-returns-fresh-sign-in fixes that."
+   ],
+   "owner_hands": [],
+   "depends_on": [],
+   "conflicts_with": [
+    "f8-logout-ends-the-sign-in (both edit consume_refresh at the same spot; build this after it and keep its sign_in_ended early return first)"
+   ],
+   "blocked_on_owner": false,
+   "question": "found while planning (11 December)",
+   "group": "planning-leads",
+   "source": "docs/audits/evidence/2026-12-authz/results/planning-leads.json : wf_8168e20a-3f6/plan:refresh-token-replay-signs-out-everywhere"
+  },
+  "pl-password-change-returns-fresh-sign-in": {
+   "id": "pl-password-change-returns-fresh-sign-in",
+   "title": "A registered member who changes their own password stays signed in on the device they used: the server returns a new token pair made after the new cut-off, and the web and desktop app store it, while every other older device is still signed out.",
+   "kind": "behaviour",
+   "today": "handle_change_password (core/crates/wabi-server/src/api/auth.rs:749-771) answers only `{\"success\": true}` (:770). replace_password (core/crates/wabi-server/src/auth_credentials.rs:395-) exempts only the access token's id (:469-478); the device's refresh token has a different random id (api/auth.rs:811) and an older iat, so it is refused at the next refresh. The web client's changePassword (frontend/src/lib/api/auth.ts:88-106) returns nothing and ProfileSettingsTab (frontend/src/lib/components/settings/ProfileSettingsTab.svelte:296-302) only clears the form, so the device keeps a refresh token that no longer works and is signed out within about 15 minutes. The state.rs comment (state.rs:258-262) says the session that made the change is meant to stay alive.",
+   "change": "1. core/crates/wabi-server/src/auth_credentials.rs, replace_password: change the return type to `Result<(u64, u64)>`. After `publish_operation(&mut guard, operation);` capture `let watermark = guard.account_watermark(target);` while the write guard is still held, and return `Ok(watermark)` at the end. Callers that ignore it (api/admin.rs:1111 `if let Err(error) = ...`, the tests in auth_credentials.rs) only need `.map(|_| ())` or nothing where they match on Err/is_ok; adjust only patterns that compare against `Ok(())`.\n2. core/crates/wabi-server/src/api/auth.rs, handle_change_password: before calling replace_password, copy what is needed from `auth` (it is moved in). Take the returned watermark. Load the user row with state.wdb.get_user(target as u64) for the username. Mint with `generate_account_jwts(&state, target, &username, false, Some(watermark))` (if f8-sign-in-id-in-token-id is built, pass the sign-in id of the caller's access token, `sign_in_of(&auth.jti)`, so the new pair continues the same sign-in). Return `{\"success\": true, \"accessToken\": access, \"refreshToken\": refresh}`. Keep the handler's return type Json<Value> so `success` stays. Never read the watermark after replace_password returns: a later admin reset or sign-everyone-out would then be bypassed. If minting fails (\"Account sessions changed during authentication\"), return that 401: the password is changed and the person signs in again.\n3. frontend/src/lib/api/auth.ts, changePassword: before the request capture `const base = normalizeServerUrl(getServerUrl())` and `const generation = authSessionGeneration(base)`. On success parse the JSON body; when it has both accessToken and refreshToken and `authSessionGeneration(base) === generation && getAuthToken(base) === token`, call setAuthToken(accessToken, base), setRefreshToken(refreshToken, base) and persistRememberedAuthAfterRefresh(base), the same three steps tryRefresh uses (frontend/src/lib/api/authRefresh.ts:137-140). A body without the pair (older server) changes nothing. Keep the Promise<void> signature so ProfileSettingsTab needs no change. If q12-push-stops-after-ban-reset-signout is built, store the pair before its autoSubscribePush() call.\nNo stored record changes.",
+   "files": [
+    "core/crates/wabi-server/src/auth_credentials.rs",
+    "core/crates/wabi-server/src/api/auth.rs",
+    "frontend/src/lib/api/auth.ts",
+    "frontend/src/lib/api/changePasswordKeepsDevice.test.ts"
+   ],
+   "failing_test": "1. Test module of core/crates/wabi-server/src/api/auth.rs: `own_password_change_returns_a_pair_that_survives_the_cut_off`. Register 'keepdevice' -> (access1, refresh1). handle_change_password with access1 -> body has string accessToken and refreshToken. authenticate_access_token(new access) is Ok; handle_refresh(new refresh) succeeds. handle_refresh(refresh1) is Unauthorized and, after pl-refresh-stale-token-plain-refusal, the new pair still works afterwards (is_token_revoked false, a second handle_refresh with the rotated new refresh succeeds). Fails today: the body has no tokens.\n2. Same module, twin: `admin_reset_still_returns_no_tokens` is not needed (admin path is in admin.rs and unchanged); instead keep overlong_password_change_and_registration_are_rejected_without_changing_legacy_credentials (:1092) passing unchanged.\n3. New frontend/src/lib/api/changePasswordKeepsDevice.test.ts, copying the storage/fetch setup of frontend/src/lib/api/adminResetUserPassword.test.ts: stub fetch to answer {success:true, accessToken:'A2', refreshToken:'R2'}; after changePassword('A1', ...) getAuthToken is 'A2' and getRefreshToken is 'R2'. Second case: a body {success:true} leaves 'A1'/'R1'. Third: if the stored access token changed during the request, the pair is not stored. Fails today: tokens stay 'A1'/'R1'.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "medium",
+   "risks": [
+    "The change-password response gains two fields. Older clients ignore them and behave as today.",
+    "A refresh that finishes in the same tab while the password change is in flight wins the race: the stillCurrent-style check then skips storing, and that device is signed out at its next refresh, as today.",
+    "Minting must use the watermark captured under the write guard in replace_password; reading it later would let a token outlive an admin reset or sign-everyone-out that landed in between.",
+    "The terminal client has no change-password call (grep of core/crates/wabi-tui/src found none); the Tauri app uses the same web code and persistRememberedAuthAfterRefresh covers its native store."
+   ],
+   "owner_hands": [
+    "In a real browser with and without 'remember me', and in the desktop app: change your password in Profile settings, wait at least 16 minutes, and confirm you are still signed in and messages still send.",
+    "On a second device signed in before the change: confirm it is signed out at its next refresh, and that the first device is NOT signed out by that."
+   ],
+   "depends_on": [
+    "pl-refresh-stale-token-plain-refusal"
+   ],
+   "conflicts_with": [
+    "q10-staff-reset-recorded-and-told (both edit handle_change_password and its admin-reset caller of replace_password; build this after it and keep its close_notices step right after replace_password succeeds, before minting)",
+    "q12-push-stops-after-ban-reset-signout (both edit frontend changePassword; build this after it and store the new pair before autoSubscribePush)",
+    "f8-sign-in-id-in-token-id (changes generate_account_jwts' signature; build this after it and pass the caller's sign-in id)"
+   ],
+   "blocked_on_owner": false,
+   "question": "found while planning (11 December)",
+   "group": "planning-leads",
+   "source": "docs/audits/evidence/2026-12-authz/results/planning-leads.json : wf_8168e20a-3f6/plan:refresh-token-replay-signs-out-everywhere"
+  },
+  "pl-reused-refresh-ends-only-its-sign-in": {
+   "id": "pl-reused-refresh-ends-only-its-sign-in",
+   "title": "HELD: when a refresh token that was already used comes back (for example from a duplicated browser tab), the server ends only that one sign-in (every tab sharing it) instead of signing the person out on all their devices; tokens from before sign-in ids keep today's account-wide response.",
+   "kind": "behaviour",
+   "today": "The reused branch of consume_refresh (core/crates/wabi-server/src/auth_credentials.rs:312-318) writes an account-wide UserFloor with no exemption, so every device of the person is signed out. In the web client without 'remember me', the refresh token lives only in sessionStorage (frontend/src/lib/api/authRefresh.ts:22-52), which 'Duplicate tab' copies. getRememberedWebAuthPair returns null without a remembered token (frontend/src/lib/authSession.ts:140-157), so the second tab cannot see the first tab's rotation and sends the used token (authRefresh.ts:99-114). Any registered member or guest who duplicates a tab is signed out on every device within about 15 minutes. pl-refresh-stale-token-plain-refusal does not change this, because the token really was used.",
+   "change": "Build only after the owner answers (a). Server only, no stored record change.\n1. core/crates/wabi-server/src/auth_credentials.rs, consume_refresh, reused branch: if `RevocationStore::sign_in_of(&jti)` (from f8-sign-in-id-in-token-id) is Some(sign_in), write `Operation::Token { jti: sign_in_revocation_key(sign_in), expires_at: now + 30 days + 15 minutes }` (the same entry and lifetime f8-logout-ends-the-sign-in's end_sign_in writes) instead of the UserFloor, and answer Unauthorized(\"token reuse detected; this sign-in was ended\"). If sign_in_of is None (an old-style id minted before sign-in ids), keep today's account-wide UserFloor and message exactly.\n2. Sockets: keep the existing disconnect_revoked_sockets call after the commit; with f8-sign-in-id's is_revoked arm it closes only that sign-in's sockets.\n3. Keep refresh_reuse_detects_theft_and_revokes_family passing by giving it an old-style token, or rename it to the old-style case and add the new case below.",
+   "files": [
+    "core/crates/wabi-server/src/auth_credentials.rs",
+    "core/crates/wabi-server/src/api/auth.rs"
+   ],
+   "failing_test": "Test module of core/crates/wabi-server/src/api/auth.rs: `reused_refresh_ends_only_its_own_sign_in`. Log in twice as one member -> sign-in A (accessA, refreshA) and sign-in B (accessB, refreshB). handle_refresh(refreshA) -> (accessA2, refreshA2). handle_refresh(refreshA) again -> Unauthorized containing \"reuse detected\". Then accessA, accessA2 are revoked and handle_refresh(refreshA2) is refused; accessB is NOT revoked and handle_refresh(refreshB) succeeds; account_watermark(uid) is unchanged. Fails before: accessB is revoked by the account-wide floor. Twin: `reused_old_style_refresh_still_signs_out_everywhere`: a refresh token minted with a plain UUID jti (encode JwtClaims directly as refresh_expired_token_rejected does at :1522, with a valid exp and the user's sub), used twice, still revokes accessB.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "Narrows the theft response: a stolen token that is replayed ends only the sign-in it came from. A thief who stole tokens from several sign-ins is only cut off on the one that was replayed. This is why it is held for the owner.",
+    "Duplicated tabs are still both signed out (they share the sign-in); only the person's other devices are spared.",
+    "Needs both f8 tasks: without sign-in ids every token takes the old-style path and nothing changes."
+   ],
+   "owner_hands": [
+    "In a real browser with 'remember me' off: sign in on a second device, then duplicate a tab on the first and leave both tabs open 16 minutes. Confirm the second device stays signed in."
+   ],
+   "depends_on": [
+    "f8-sign-in-id-in-token-id",
+    "f8-logout-ends-the-sign-in",
+    "pl-refresh-stale-token-plain-refusal"
+   ],
+   "conflicts_with": [
+    "f8-logout-ends-the-sign-in (edits consume_refresh at the same spot; build this after it)",
+    "pl-refresh-stale-token-plain-refusal (same function; build this after it)"
+   ],
+   "blocked_on_owner": true,
+   "question": "found while planning (11 December)",
+   "group": "planning-leads",
+   "source": "docs/audits/evidence/2026-12-authz/results/planning-leads.json : wf_8168e20a-3f6/plan:refresh-token-replay-signs-out-everywhere"
   }
  },
  "covered_elsewhere": [
