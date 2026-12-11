@@ -76,6 +76,16 @@
       "path": "docs/audits/evidence/2026-12-authz/collect.py",
       "values": ["10.0.0.0", "100.64.0.0", "169.254.0.0", "169.254.169.254", "172.16.0.0", "192.168.0.0", "10.0.0.1", "10.0.0.5"],
       "reason": "The private ranges the collector rewrites to documentation addresses, and the addresses it keeps: the metadata address and two examples whose point is that they are private. Range definitions and examples, not hosts."
+    },
+    {
+      "path": "docs/audits/evidence/2026-12-authz/results/ninth-reply-plans.json",
+      "values": ["10.0.0.0", "10.255.255.255", "100.64.0.0", "100.127.255.255", "169.254.0.0", "169.254.255.255", "169.254.169.254", "172.16.0.0", "172.31.255.255", "192.168.0.0", "192.168.255.255", "10.0.0.1", "10.0.0.5"],
+      "reason": "The same kept addresses as findings.json: the first and last address of each private, shared and link-local range and the cloud metadata address, quoted by the plan that makes the bundled call relay refuse those destinations, plus the two kept examples 10.0.0.1 and 10.0.0.5. No real host. collect.py rewrites every other private address in this file to 192.0.2.0/24."
+    },
+    {
+      "path": "docs/audits/evidence/2026-12-authz/results/round8-build-order.json",
+      "values": ["10.0.0.0", "10.255.255.255", "100.64.0.0", "100.127.255.255", "169.254.0.0", "169.254.255.255", "169.254.169.254", "172.16.0.0", "172.31.255.255", "192.168.0.0", "192.168.255.255", "10.0.0.1", "10.0.0.5"],
+      "reason": "The same kept addresses as findings.json, in the build tasks copied from that plan: the ranges the bundled call relay must refuse, which the builder has to see as written. No real host. collect.py rewrites every other private address in this file to 192.0.2.0/24."
     }
   ]
 }
