@@ -218,6 +218,71 @@ pub async fn channel_expiry_micros(state: &crate::state::AppState, channel_id: &
     })
 }
 
+/// Delete every message in one channel whose retention ran out by
+/// `now_micros`, in batches of `batch_limit`, until each expired range is
+/// empty. Holds `retention_policy_lock` through selection and deletion.
+/// Any policy, lookup or delete failure is returned, never skipped, so a
+/// caller that must not serve unchecked history can refuse. Returns the
+/// number of messages deleted.
+pub(crate) async fn sweep_expired_channel(
+    state: &crate::state::AppState,
+    channel_id: &str,
+    now_micros: i64,
+    batch_limit: usize,
+) -> anyhow::Result<usize> {
+    use wabidb::engine::wabi_store::WabiStore;
+    let _policy_guard = state.retention_policy_lock.lock().await;
+    let ranges = match epochs(&state.config.data_dir, channel_id)? {
+        Some(epochs) => expired_ranges(&epochs, now_micros),
+        None => match channel_expiry_micros(state, channel_id).await? {
+            Some(micros) => vec![(0, now_micros.saturating_sub(micros))],
+            None => return Ok(0),
+        },
+    };
+    let mut deleted = std::collections::HashSet::new();
+    for (from, through) in ranges {
+        loop {
+            let messages = wabidb::projections::messages::MessagesProjection::list_messages_in_time_range(
+                &state.wdb.engine().projection_state(), channel_id, from, through, batch_limit,
+            )?;
+            let batch_len = messages.len();
+            for message in messages {
+                // A message that is still listed after its delete committed
+                // would make this loop spin; fail instead.
+                anyhow::ensure!(deleted.insert(message.message_id.clone()), "retention sweep made no progress in {channel_id}");
+                state.wdb.delete_message(&message.message_id, 0).await?;
+                state
+                    .session_messages
+                    .write()
+                    .await
+                    .entry(channel_id.to_string())
+                    .or_default()
+                    .retain(|item| {
+                        item.get("id").and_then(|value| value.as_str())
+                            != Some(message.message_id.as_str())
+                    });
+                if let Some(io) = state.socket_io() {
+                    let _ = io.to(channel_id.to_string()).emit("message-deleted", &serde_json::json!({"channelId": channel_id, "messageId": message.message_id})).await;
+                }
+            }
+            if batch_len < batch_limit { break; }
+        }
+    }
+    Ok(deleted.len())
+}
+
+/// Channels the full retention sweep visits: the listed channels plus every
+/// channel with an exact retention entry, so a deleted DM or group whose
+/// entry remains is still swept. No duplicates; listed order first.
+pub(crate) fn sweep_ids(listed: Vec<String>, sidecar_keys: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut ids: Vec<String> = listed.into_iter().filter(|id| seen.insert(id.clone())).collect();
+    let mut extra: Vec<String> = sidecar_keys.into_iter().filter(|id| seen.insert(id.clone())).collect();
+    extra.sort();
+    ids.extend(extra);
+    ids
+}
+
 /// Milliseconds for timed labels. `live` and `forever` intentionally return
 /// None because they are distinct modes, not "no configured timer" aliases.
 pub fn timed_ms(label: &str) -> Option<u64> {
@@ -395,6 +460,77 @@ mod tests {
         assert!(all(root).is_err());
         assert!(set(root, "room", "live").is_err());
         assert!(path(root).is_dir());
+    }
+
+    async fn sweep_state() -> (tempfile::TempDir, std::sync::Arc<crate::state::AppState>) {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().to_string_lossy().to_string();
+        let uploads_dir = dir.path().join("uploads");
+        std::fs::create_dir_all(&uploads_dir).unwrap();
+        let config = crate::config::ServerConfig {
+            host: "127.0.0.1".into(),
+            port: 3001,
+            data_dir,
+            uploads_dir: uploads_dir.to_string_lossy().to_string(),
+            jwt_secret: "test-secret".into(),
+            turn_enabled: false,
+            turn_uri: None,
+            turn_secret: None,
+            node_id: "test-node".into(),
+            is_primary: true,
+            server_role: crate::config::ServerRole::Authority,
+            authority_url: None,
+            admin_user_ids: vec![],
+            blacklist_file: dir.path().join("blacklist.txt").to_string_lossy().to_string(),
+            max_body_size: None,
+            mesh_enabled: false,
+            mesh_peers: vec![],
+            lore: Default::default(),
+        };
+        let state = std::sync::Arc::new(crate::state::AppState::new(config).await.unwrap());
+        (dir, state)
+    }
+
+    #[tokio::test]
+    async fn sweep_loops_past_the_batch_limit_and_keeps_unexpired_messages() {
+        use wabidb::{domain::{ChannelKind, MemberRole}, engine::wabi_store::WabiStore};
+        let (_dir, state) = sweep_state().await;
+        let user = state.wdb.create_user("sweeper", None, "registered-test-hash").await.unwrap();
+        let room = state.wdb.create_channel("timed", ChannelKind::Text, user, false).await.unwrap();
+        state.wdb.add_channel_member(&room, user, MemberRole::Member).await.unwrap();
+        set(&state.config.data_dir, &room, "5s").unwrap();
+        let mut expired = Vec::new();
+        for index in 0..5 {
+            expired.push(state.wdb.send_message(&room, user, &format!("old {index}"), false, &[]).await.unwrap());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        let cutoff = chrono::Utc::now().timestamp_micros();
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        let kept = state.wdb.send_message(&room, user, "new", false, &[]).await.unwrap();
+        let now = cutoff + 5_000_000;
+        assert_eq!(sweep_expired_channel(&state, &room, now, 2).await.unwrap(), 5);
+        for id in &expired {
+            assert!(state.wdb.get_message_typed(id).await.unwrap().unwrap().is_deleted, "{id} survived");
+        }
+        assert!(!state.wdb.get_message_typed(&kept).await.unwrap().unwrap().is_deleted);
+        assert_eq!(sweep_expired_channel(&state, &room, now, 2).await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn sweep_fails_when_the_retention_file_is_damaged() {
+        let (_dir, state) = sweep_state().await;
+        std::fs::write(path(&state.config.data_dir), b"{ not json").unwrap();
+        let now = chrono::Utc::now().timestamp_micros();
+        assert!(sweep_expired_channel(&state, "dm-user-1-user-2", now, 1000).await.is_err());
+    }
+
+    #[test]
+    fn sweep_ids_is_a_union_without_duplicates() {
+        let ids = sweep_ids(
+            vec!["a".into(), "b".into(), "a".into()],
+            vec!["c".to_string(), "b".into(), "d".into(), "c".into()],
+        );
+        assert_eq!(ids, ["a", "b", "c", "d"]);
     }
 
 }

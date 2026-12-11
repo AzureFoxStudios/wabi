@@ -663,10 +663,20 @@ pub async fn run_with_modules(
                             }
                         };
                         last_full_sweep = Some(std::time::Instant::now());
-                        channels
+                        let listed = channels
                             .into_iter()
                             .map(|channel| channel.channel_id)
-                            .collect()
+                            .collect();
+                        // Deleted DMs and groups drop out of the channel list;
+                        // an exact retention entry still reaches them.
+                        let sidecar_keys: Vec<String> = match api::retention_policy::all(&state.config.data_dir) {
+                            Ok(entries) => entries.into_keys().collect(),
+                            Err(error) => {
+                                tracing::warn!("[retention-reaper] failed to read retention entries: {error}");
+                                Vec::new()
+                            }
+                        };
+                        api::retention_policy::sweep_ids(listed, sidecar_keys)
                     } else {
                         state
                             .fast_retention_channels
@@ -678,65 +688,10 @@ pub async fn run_with_modules(
                     };
                     let now_micros = chrono::Utc::now().timestamp_micros();
                     for channel_id in channel_ids {
-                        // Serialize against policy changes through this deletion batch.
-                        let _policy_guard = state.retention_policy_lock.lock().await;
-                        let ranges = match api::retention_policy::epochs(
-                            &state.config.data_dir,
-                            &channel_id,
-                        ) {
-                            Ok(Some(epochs)) => {
-                                api::retention_policy::expired_ranges(&epochs, now_micros)
-                            }
-                            Ok(None) => {
-                                match api::retention_policy::channel_expiry_micros(&state, &channel_id)
-                                    .await
-                                {
-                                    Ok(Some(micros)) => vec![(0, now_micros.saturating_sub(micros))],
-                                    Ok(None) => continue,
-                                    Err(error) => {
-                                        tracing::warn!(channel = %channel_id, "[retention-reaper] policy lookup failed: {error}");
-                                        continue;
-                                    }
-                                }
-                            }
-                            Err(error) => {
-                                tracing::warn!(channel = %channel_id, "[retention-reaper] policy lookup failed: {error}");
-                                continue;
-                            }
-                        };
-                        for (from, through) in ranges {
-                            let messages = match wabidb::projections::messages::MessagesProjection::list_messages_in_time_range(
-                                &state.wdb.engine().projection_state(), &channel_id, from, through, 1000,
-                            ) {
-                                Ok(messages) => messages,
-                                Err(error) => {
-                                    tracing::warn!(channel = %channel_id, "[retention-reaper] message lookup failed: {error}");
-                                    continue;
-                                }
-                            };
-                            for message in messages {
-                                if state
-                                    .wdb
-                                    .delete_message(&message.message_id, 0)
-                                    .await
-                                    .is_err()
-                                {
-                                    continue;
-                                }
-                                state
-                                    .session_messages
-                                    .write()
-                                    .await
-                                    .entry(channel_id.clone())
-                                    .or_default()
-                                    .retain(|item| {
-                                        item.get("id").and_then(|value| value.as_str())
-                                            != Some(message.message_id.as_str())
-                                    });
-                                if let Some(io) = state.socket_io() {
-                                    let _ = io.to(channel_id.clone()).emit("message-deleted", &serde_json::json!({"channelId": channel_id, "messageId": message.message_id})).await;
-                                }
-                            }
+                        if let Err(error) = api::retention_policy::sweep_expired_channel(
+                            &state, &channel_id, now_micros, 1000,
+                        ).await {
+                            tracing::warn!(channel = %channel_id, "[retention-reaper] sweep failed: {error}");
                         }
                     }
                 }).await;

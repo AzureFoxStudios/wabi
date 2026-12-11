@@ -4433,6 +4433,63 @@ async fn timed_out_dm_participant_cannot_delete_the_dm() {
     assert!(state.wdb.get_channel(&dm).await.unwrap().is_none());
 }
 
+/// Owner's answer 24: messages whose retention ran out never come back when a
+/// deleted DM is opened again. Reopening a DM that was never deleted goes
+/// through the `existing` path, which create-dm does not sweep.
+#[tokio::test]
+async fn expired_messages_do_not_return_when_a_deleted_dm_is_reopened() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, _, invited) = users(&state).await;
+    let app = create_api_router(state.clone())
+        .with_state(state.clone())
+        .layer(wabi_server::socketio::create_socket_layer(state.clone()));
+    let dm = format!("dm-user-{member}-user-{invited}");
+    state
+        .wdb
+        .create_dm_channel(
+            &dm,
+            "timed DM",
+            Some(&[format!("user-{member}"), format!("user-{invited}")]),
+            member as i64,
+        )
+        .await
+        .unwrap();
+    wabi_server::api::retention_policy::set(&state.config.data_dir, &dm, "5s").unwrap();
+    state.channel_auto_delete_label.write().await.insert(dm.clone(), "5s".into());
+    state.channel_auto_delete_ms.write().await.insert(dm.clone(), 5_000);
+    let expired = state.wdb.send_message(&dm, member, "expired canary", false, &[]).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_secs(6)).await;
+    let fresh = state.wdb.send_message(&dm, member, "fresh message", false, &[]).await.unwrap();
+    let is_deleted = |id: String| {
+        let state = state.clone();
+        async move { state.wdb.get_message_typed(&id).await.unwrap().unwrap().is_deleted }
+    };
+
+    // Twin: an existing DM is reopened without a sweep (the reaper covers it).
+    let mut client = SocketClient::connect(&app, &jwt(&state, member)).await;
+    client.emit("create-dm", json!({"targetUserId": format!("user-{invited}")})).await;
+    let (name, event) = first_of(&mut client, &["dm-error", "dm-created"]).await;
+    assert_eq!(name, "dm-created", "{event}");
+    assert!(!is_deleted(expired.clone()).await, "create-dm swept a DM that was never deleted");
+
+    state.wdb.delete_channel(&dm, member).await.unwrap();
+    assert!(state.wdb.get_channel(&dm).await.unwrap().is_none());
+
+    client.emit("create-dm", json!({"targetUserId": format!("user-{invited}")})).await;
+    let (name, event) = first_of(&mut client, &["dm-error", "dm-created"]).await;
+    assert_eq!(name, "dm-created", "{event}");
+    assert_eq!(event["channelId"], json!(dm));
+    client.emit("load-history", json!({"channelId": dm, "limit": 50})).await;
+    let (name, loaded) = first_of(&mut client, &["history-error", "history-loaded"]).await;
+    assert_eq!(name, "history-loaded", "{loaded}");
+    let ids: Vec<&Value> = loaded["messages"].as_array().unwrap().iter().map(|m| &m["id"]).collect();
+    assert!(!ids.contains(&&json!(expired)), "an expired message came back on reopen: {loaded}");
+    assert!(ids.contains(&&json!(fresh)), "{loaded}");
+    assert!(is_deleted(expired).await, "the expired message was not deleted on the server");
+    assert!(!is_deleted(fresh).await);
+}
+
 /// Server rank gives no power inside a DM, so the admin-only channel delete
 /// and channel-gate routes must not tell an existing DM from a missing one.
 #[tokio::test]

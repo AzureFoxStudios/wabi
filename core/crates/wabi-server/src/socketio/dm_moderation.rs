@@ -84,6 +84,14 @@ async fn on_create_dm(socket: SocketRef, data: Value, state: SioState, io: Socke
     // Register the encrypted-by-default boundary before the new channel can
     // accept messages. Reopening an older DM preserves its existing policy.
     if !existing {
+        // A deleted DM keeps its messages; re-creating it must not serve the
+        // ones whose retention ran out. If expiry cannot be checked, refuse.
+        let now_micros = chrono::Utc::now().timestamp_micros();
+        if let Err(error) = crate::api::retention_policy::sweep_expired_channel(&state.app, &channel_id, now_micros, 1000).await {
+            warn!("[sio] create-dm: retention sweep failed for {}: {}", channel_id, error);
+            let _ = socket.emit("dm-error", &json!({ "error": "Failed to open DM", "channelId": channel_id }));
+            return;
+        }
         if let Err(error) = crate::api::e2ee::mark_new_room_pending(&state.app.config.data_dir, &channel_id) {
             warn!("[e2ee] failed to prepare new DM {}: {}", channel_id, error);
             let _ = socket.emit("dm-error", &json!({ "error": "Could not prepare private conversation", "channelId": channel_id }));
