@@ -1,5 +1,5 @@
 {
- "about": "Build order for the owner's answers of 10 December, composed from round8-plan.json. orchestrator_note on a task and the plan document override the task text where they differ.",
+ "about": "Build order for the owner's answers of 10 December, composed from round8-plan.json. orchestrator_note on a task and the plan document override the task text where they differ. On 11 December the eleven tasks for the owner's sixth reply (ids starting q13b-, q14b-, q15b-, q16b-; plans in q13-16-plan.json) were added: seven to round 8c, one to 8e and three to 8f.",
  "rounds": [
   {
    "name": "8b",
@@ -35,7 +35,14 @@
     "q42-desktop-restore-writes-new-signing-key",
     "q44-operator-door-on-its-own-loopback-port",
     "q44-operator-tests-use-the-door-router",
-    "q44-main-listener-refuses-operator-routes"
+    "q44-main-listener-refuses-operator-routes",
+    "q13b-private-access-routes-refuse-guests-and-bots",
+    "q13b-pipe-stops-accepting-guest-and-bot-keys",
+    "q13b-pipe-rechecks-after-failed-owner-read",
+    "q13b-docs-private-access-members-only",
+    "q14b-runtime-turn-address-signed-in",
+    "q14b-docs-relay-address-sign-in",
+    "q16b-pin-guest-media-room-follows-channel-access"
    ]
   },
   {
@@ -79,7 +86,8 @@
     "q9-account-names-setting-server",
     "q9-owner-lists-lookalike-clashes",
     "q40-desk-visibility-setting-server",
-    "q47-server-channel-deletion-switch"
+    "q47-server-channel-deletion-switch",
+    "q15b-server-bot-blob-download-setting"
    ]
   },
   {
@@ -103,7 +111,10 @@
     "q14-announcement-composer-note",
     "q41-role-card-says-which-rooms-it-opens",
     "q24-delete-dm-dialog-says-for-you-only",
-    "q10-clients-show-staff-reset"
+    "q10-clients-show-staff-reset",
+    "q15b-ui-bot-blob-download-switch",
+    "q13b-admin-key-list-says-not-accepted",
+    "q13b-member-card-says-members-only"
    ]
   },
   {
@@ -3444,6 +3455,366 @@
     "q20-server-mute-refuses-peer-screen-share"
    ],
    "orchestrator_note": "Added after build round 8b1's full run at 8787575 (1473 passed, 13 failed: 12 on the sandbox-only list and this one). Changing the marker follows the owner's answer 20; it is not weakening a test."
+  },
+  "q13b-private-access-routes-refuse-guests-and-bots": {
+   "id": "q13b-private-access-routes-refuse-guests-and-bots",
+   "title": "Registering a private-access device key (POST /api/addons/tailcat/keys) and reading connection info (GET /api/addons/tailcat/connect) are refused with 403 to guests and bots; registered members and staff are unchanged.",
+   "kind": "refusal",
+   "today": "core/crates/wabi-server/src/api/tailcat.rs:161-172 register_key accepts any AuthUser. That includes guest JWTs and bot tokens (auth_extractor.rs:333-339). The key is stored as allowed straight away (core/addons/tailcat/backend/src/lib.rs:530-541).\n\ntailcat.rs:208-226 connect_info accepts any AuthUser. It returns enabled, registered and pipePort to everyone, and the address to anyone holding an allowed key (lib.rs:618-632).\n\ntests/tailcat_private_access_contract.rs:786-841 pins 200 and an allowed key for both a guest and a bot.",
+   "change": "All in api/tailcat.rs.\n\n1) Add `pub(crate) enum PrivateAccessStanding { Member, Guest, Bot, NoAccount, Unknown }`.\n\n2) Add `pub(crate) async fn private_access_standing(wdb: &WdbAdapter, bots: &BotRegistry, user_id: i64) -> PrivateAccessStanding`. It checks in this order:\n- user_id <= 0 gives NoAccount;\n- bots.is_bot(user_id as u64) gives Bot (convert to u64 after the > 0 check, as state.rs:854 does);\n- wdb.get_user gives Ok(None) → NoAccount, Err → Unknown, a row with an empty password_hash → Guest, any other row → Member.\nThe guest reading is the same as auth.rs:485 and field.rs:601. is_active is not read here, because AuthUser already refuses inactive accounts on these routes (auth_extractor.rs:251-256).\n\n3) Add `async fn require_member(state, &auth) -> Result<()>`. It returns AppError::Forbidden(\"Private access is for registered members\") when auth.is_guest, or auth.is_bot, or the standing is anything other than Member.\n\n4) Call require_member first in register_key, before anything is stored. Call it first in connect_info, before any read, so a refused caller learns neither enabled, registered nor pipePort.\n\n5) Update the module doc (:1-10) and the handler docs to say \"registered members\".\n\nAdmin routes, the rank rule and the Tailcat manager are not touched.",
+   "files": [
+    "core/crates/wabi-server/src/api/tailcat.rs",
+    "core/crates/wabi-server/tests/tailcat_private_access_contract.rs"
+   ],
+   "failing_test": "In tests/tailcat_private_access_contract.rs, replace `enrollment_is_self_service_for_guest_and_bot_auth_users` (:786-841) with `private_access_refuses_guest_and_bot_auth_users`, and remove the characterization comment at :786-787.\n\nAssertions that change. The callers stay the same: a guest with a Bearer JWT, and a bot with a Bot token.\n- `assert_eq!(response.status(), StatusCode::OK)` on POST /keys becomes FORBIDDEN.\n- `any(|k| k.user_id == user_id && k.allowed)` becomes `!any(|k| k.user_id == user_id)`, so nothing is stored.\n- The existing 'enrollment alone does not enable transport' assertion stays.\n\nNew in the same test:\n(a) Seed a key for the guest and one for the bot directly through state.tailcat.register_key, standing for keys from before the rule. GET /connect with each credential returns 403, and the body contains neither \"address\" nor \"pipePort\".\n(b) A registered member (create_user with a non-empty password) still gets 200 from POST /keys and has a stored allowed key.\nThe test does NOT enable the pipe and does NOT set WABI_TAILCAT_BINARY. A 403 does not depend on the listener, so this test cannot race the env-var test at :169-388.\n\nThe member /connect assertion in `http_surface_admin_gating_and_member_connect` (:508-645) is unchanged and must still pass.\n\nThe new test fails before the change because both routes answer 200 to guests and bots.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "Until q13b-member-card-says-members-only lands, a guest who opens the desktop Settings card sees a status-check error.",
+    "An owner or admin account with an empty password would be refused. No code path creates one: register sets a hash (auth.rs:364), and only guests get an empty one (auth.rs:719). Whether any import or restore path creates member rows with empty passwords: not checked.",
+    "Each call adds two reads (the bot registry and the user row). The cost is negligible."
+   ],
+   "owner_hands": "In the desktop app signed in as a guest: Settings > Server > Private access no longer registers this device. Signed in as a member: it still registers and connects.\n\nA guest who was already connected through private access before the upgrade still reaches the server until the listener restarts. They can still press Disconnect to get back to the usual address (see q13b-member-card-says-members-only).",
+   "depends_on": [],
+   "question": "sixth reply, 13",
+   "group": "private-access",
+   "blocked_on_owner": false,
+   "source": "docs/audits/evidence/2026-12-authz/results/q13-16-plan.json : wf_25b7f9d9-8e7/q1316-revise:q13-tailcat-keys"
+  },
+  "q13b-pipe-stops-accepting-guest-and-bot-keys": {
+   "id": "q13b-pipe-stops-accepting-guest-and-bot-keys",
+   "title": "Device keys held by a guest, a bot or an account that no longer exists, including keys registered before this rule, are left off the private-access listener's allow list every time the listener starts. A block on a device still blocks it whoever holds it. keys.json is not rewritten.",
+   "kind": "behaviour",
+   "today": "core/addons/tailcat/backend/src/lib.rs:713-727 allow_list puts every allowed key on the listener's --allow= list, whoever owns it. The blocked set comes from all keys (:715-719).\n\nspawn_listener (:371) reads the list at :381 and refuses to start when it is empty (:382-385).\n\naddress_for (:618-632) takes the inner read lock (:619) and gives the address to any account that holds an allowed key.\n\nThe add-on knows nothing about guests or bots. tailcat.rs:72-75 key_view shows only `allowed`.",
+   "change": "In the add-on (lib.rs):\n\n1) Add `pub enum KeyOwnerVerdict { Accepted, Refused(&'static str), Unknown(String) }` and `pub type KeyOwnerCheck = Arc<dyn Fn(i64) -> Pin<Box<dyn Future<Output = KeyOwnerVerdict> + Send>> + Send + Sync>`. Both use only the standard library; there is no new dependency. Also add a `key_owner_check: std::sync::OnceLock<KeyOwnerCheck>` field and `pub fn set_key_owner_check(&self, check)`.\n\n2) Make allow_list async, returning the list plus how many owners came back Unknown.\n- `blocked` is still computed from ALL keys, exactly as today (:715-719). This includes keys whose owner the check refuses.\n- The allowed set keeps only keys whose owner gets Accepted. The check is awaited once for each distinct user_id.\n- Unknown leaves those keys off, which is the strict side.\n- With no check installed, the function behaves exactly as today.\n\n3) spawn_listener awaits allow_list at :381. When some owners came back Unknown, the listener still starts with the accepted keys. lastError is set to \"Could not check the account for N device keys\". (The builder confirms that a later set_running does not wipe this message.) When nothing is accepted, the existing 'No allowed device keys' refusal and the existing backoff apply.\n\n4) address_for runs the check for user_id BEFORE it takes the inner read lock, and returns None unless the answer is Accepted.\n\n5) Add `pub async fn key_owner_access(&self, user_id) -> &'static str`. It returns \"member\", \"guest\", \"bot\", \"no_account\" or \"unknown\", for the admin view.\n\nIn the server:\n\n6) In AppState::new, right after TailcatManager::new (state.rs:564), install a check. It captures the Arc<WdbAdapter> and a BotRegistry clone (BotRegistry is Clone, bot_registry.rs:45), and maps private_access_standing to a verdict:\n- Member → Accepted;\n- Guest → Refused(\"guest\");\n- Bot → Refused(\"bot\");\n- NoAccount → Refused(\"no_account\");\n- Unknown → Unknown.\nInactive accounts are NOT refused here; that is choice 1.\n\n7) The key views returned by /status and /keys gain `\"ownerAccess\"`. This is an HTTP field only; store.rs MemberKeyRecord does not change.",
+   "files": [
+    "core/addons/tailcat/backend/src/lib.rs",
+    "core/crates/wabi-server/src/state.rs",
+    "core/crates/wabi-server/src/api/tailcat.rs",
+    "core/crates/wabi-server/tests/tailcat_owner_filter_contract.rs",
+    "frontend/src/lib/api/tailcat.ts"
+   ],
+   "failing_test": "New file core/crates/wabi-server/tests/tailcat_owner_filter_contract.rs. It is a separate test binary, so it cannot race the WABI_TAILCAT_BINARY test in tailcat_private_access_contract.rs (:169, :388).\n\nThe file declares one `static ENV_LOCK: tokio::sync::Mutex<()>`. Every test in it that sets WABI_TAILCAT_BINARY holds that lock for its whole run. The file copies the mock-binary, open, wait_for and last_spawn_args helpers from tailcat_private_access_contract.rs (:63, :96, :122, :137); there is no shared tests/common module today.\n\nTest `guest_bot_and_missing_account_keys_never_reach_the_listener`.\nSetup: create a guest (create_user with password \"\"), a bot (create_user with a hash, then bot_registry.create) and a member (hash \"unused\").\n1) Write <data_dir>/tailcat/keys.json directly with allowed keys for the guest, the bot, and a user_id that has no account. Enable the pipe. The status is not running, and lastError contains 'No allowed device keys'.\n2) Rewrite keys.json to add an allowed member key, and trigger a respawn (register a second member key through state.tailcat.register_key). The last spawn args contain the member keys, and contain neither the guest key, the bot key nor the missing-account key.\n3) GET /status as the owner shows ownerAccess \"guest\", \"bot\", \"no_account\" and \"member\" for the right keys.\n4) The block case. Rewrite keys.json so that ONE device key K has two records: the guest's copy with allowed:false, and the member's copy with allowed:true. Respawn. K is not in the last spawn args. This proves that blocked is still computed from all keys, including keys whose owner the filter drops. A builder who computed blocked only from accepted owners would fail this step.\n\nTest `connect_refuses_address_to_filtered_owner` (no binary needed): address_for returns None for a guest that holds an allowed key.\n\nPlus an add-on unit test in lib.rs: with no check installed, allow_list output is identical to today's.\n\nThe new tests fail before the change because allow_list includes every allowed key (lib.rs:720-726) and the key views have no ownerAccess.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "medium",
+   "risks": [
+    "A failed account read leaves that account's devices off, and this could include the owner's own device. q13b-pipe-rechecks-after-failed-owner-read brings them back. The admin panel and the usual server address keep working.",
+    "The check runs from monitor_task (lib.rs:292), not under the changes lock. It must not take an AppState lock that a route holds while calling into the Tailcat manager. The captured WdbAdapter and BotRegistry take no owner or membership locks.",
+    "A device a guest registered before the upgrade stops connecting at the first listener start after the upgrade. A guest connected at that moment loses the tunnel and must press Disconnect."
+   ],
+   "owner_hands": "On a real server with private access turned on, a device a guest registered earlier can no longer connect, and a member's device still connects. In the admin Private access panel, the guest's device shows as not accepted (after q13b-admin-key-list-says-not-accepted).",
+   "depends_on": [
+    "q13b-private-access-routes-refuse-guests-and-bots"
+   ],
+   "question": "sixth reply, 13",
+   "group": "private-access",
+   "blocked_on_owner": false,
+   "source": "docs/audits/evidence/2026-12-authz/results/q13-16-plan.json : wf_25b7f9d9-8e7/q1316-revise:q13-tailcat-keys"
+  },
+  "q13b-pipe-rechecks-after-failed-owner-read": {
+   "id": "q13b-pipe-rechecks-after-failed-owner-read",
+   "title": "When an account check fails while the private-access listener starts, the server checks again after a bounded delay and restarts the listener only if the allow list would change, so a member's device is not left off indefinitely.",
+   "kind": "behaviour",
+   "today": "After q13b-pipe-stops-accepting-guest-and-bot-keys, keys whose owner check returns Unknown are left off and lastError names the failure. Nothing checks again until a key, port or enable change, or until the listener exits. The backoff at core/addons/tailcat/backend/src/lib.rs:322-335 runs only when the whole start fails.",
+   "change": "In lib.rs:\n\n1) Keep the allow-list string the running listener was started with in Inner.\n\n2) When a start had any Unknown owners, spawn one re-check task (never more than one at a time). It waits, starting at 30 seconds and doubling up to 5 minutes, then recomputes the allow list.\n- If the list differs from the running one, it calls rebounce.notify_one(). This is the existing restart path at :345-352.\n- If every owner now resolves, lastError is cleared and the task stops.\n- The task also stops on shutdown or disable.\n- A list that has not changed never restarts the listener, so connected members are not dropped by re-checks.\n\n3) Add `pub fn set_owner_recheck_delay_for_tests(Duration)`, so tests do not wait 30 seconds.",
+   "files": [
+    "core/addons/tailcat/backend/src/lib.rs",
+    "core/crates/wabi-server/tests/tailcat_owner_filter_contract.rs"
+   ],
+   "failing_test": "Test `failed_owner_check_is_retried` in tailcat_owner_filter_contract.rs. It holds ENV_LOCK and uses the mock binary.\n\nSetup: install a check through state.tailcat.set_key_owner_check that returns Unknown for member A while a shared AtomicBool is false, and Accepted otherwise. Member B is always Accepted. Set the re-check delay to 50 ms. Write allowed keys for A and B.\n\nAsserts:\n1) After enable, the spawn args contain B's key and not A's, and lastError mentions the failed check.\n2) Flip the AtomicBool. Within a bounded wait, the last spawn args contain both keys, and lastError is cleared.\n3) A second run where every check returns Accepted: the args log shows exactly one spawn over several delay periods, so there is no needless restart.\n\nThe test fails before the change because nothing respawns the listener after a partial Unknown.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "medium",
+   "risks": [
+    "A re-check task that is wrongly unbounded or duplicated could restart the listener in a loop and drop connections. The single-task rule and the 'restart only on change' rule guard against this, and the test checks for exactly one spawn.",
+    "If the account store is down for a long time, devices stay off until it recovers. That is the strict side."
+   ],
+   "owner_hands": "None in practice. This only matters if the account database briefly fails to answer while private access starts.",
+   "depends_on": [
+    "q13b-pipe-stops-accepting-guest-and-bot-keys"
+   ],
+   "question": "sixth reply, 13",
+   "group": "private-access",
+   "blocked_on_owner": false,
+   "source": "docs/audits/evidence/2026-12-authz/results/q13-16-plan.json : wf_25b7f9d9-8e7/q1316-revise:q13-tailcat-keys"
+  },
+  "q13b-admin-key-list-says-not-accepted": {
+   "id": "q13b-admin-key-list-says-not-accepted",
+   "title": "The admin Private access panel says why a device key is not accepted (guest account, bot account, account no longer exists, or account check failed) next to its Allowed or Blocked state, and keeps every existing button.",
+   "kind": "ui",
+   "today": "frontend/src/lib/components/admin/TailcatPanel.svelte:219 shows Allowed or Blocked from key.allowed alone. After q13b-pipe-stops-accepting-guest-and-bot-keys, a guest's key would read 'Allowed' even though it no longer connects, which is untrue (AGENTS.md rule 13).",
+   "change": "1) New pure helper frontend/src/lib/components/admin/tailcatKeyAccess.ts:\n`tailcatKeyAccess(key: {allowed: boolean; ownerAccess?: string}): { state: 'allowed' | 'blocked' | 'not_accepted' | 'unknown'; reason: 'guest' | 'bot' | 'no_account' | null }`.\n- A key that is not allowed gives state 'blocked'. Its reason is still filled in when ownerAccess is guest, bot or no_account, so a blocked guest key shows both facts.\n- An allowed key with ownerAccess guest, bot or no_account gives 'not_accepted' with that reason.\n- ownerAccess 'unknown' gives 'unknown'.\n- ownerAccess 'member' or missing (an older server) gives 'allowed'.\n\n2) TailcatPanel.svelte:219 calls the helper and shows the i18n keys tailcat.not_accepted_guest, tailcat.not_accepted_bot, tailcat.not_accepted_no_account and tailcat.owner_check_failed. Example: 'Not accepted: guest account. Guests and bots cannot use private access. Forget this key so a member can register this device.' Use the existing muted or semantic token styles; add no new colour.\n\n3) No button is hidden. Allow/Block and Forget stay for every key, under the same rank rule as before (tailcat.rs:176-205, :253-275).\n\n4) Add the strings to en, es and th.",
+   "files": [
+    "frontend/src/lib/components/admin/tailcatKeyAccess.ts",
+    "frontend/src/lib/components/admin/tailcatKeyAccess.test.ts",
+    "frontend/src/lib/components/admin/TailcatPanel.svelte",
+    "frontend/src/lib/api/tailcat.ts",
+    "frontend/src/lib/i18n/locales/en.json",
+    "frontend/src/lib/i18n/locales/es.json",
+    "frontend/src/lib/i18n/locales/th.json"
+   ],
+   "failing_test": "frontend/src/lib/components/admin/tailcatKeyAccess.test.ts (bun) asserts:\n- {allowed:true, ownerAccess:'guest'} gives {state:'not_accepted', reason:'guest'};\n- {allowed:true, ownerAccess:'bot'} gives reason 'bot';\n- {allowed:true, ownerAccess:'no_account'} gives reason 'no_account';\n- {allowed:false, ownerAccess:'guest'} gives {state:'blocked', reason:'guest'};\n- {allowed:true, ownerAccess:'unknown'} gives state 'unknown';\n- {allowed:true, ownerAccess:'member'} and {allowed:true} give {state:'allowed', reason:null}.\n\nIt fails before the change because the module does not exist. Whether an i18n key-existence test exists that must also pass: not checked. The builder runs it if present.",
+   "stored_data_change": false,
+   "needs_ui": true,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "An admin may press Allow on a guest key expecting it to connect. The reason label says it will not, and nothing is loosened: the server still leaves the key off."
+   ],
+   "owner_hands": "In Admin > Private access, a key a guest registered earlier shows 'Not accepted: guest account', and Forget still removes it.",
+   "depends_on": [
+    "q13b-pipe-stops-accepting-guest-and-bot-keys"
+   ],
+   "question": "sixth reply, 13",
+   "group": "private-access",
+   "blocked_on_owner": false,
+   "source": "docs/audits/evidence/2026-12-authz/results/q13-16-plan.json : wf_25b7f9d9-8e7/q1316-revise:q13-tailcat-keys"
+  },
+  "q13b-member-card-says-members-only": {
+   "id": "q13b-member-card-says-members-only",
+   "title": "A guest who opens Settings > Server > Private access in the desktop app sees 'Private access is for registered members' instead of a status error, with no register or connect control, while a guest whose tunnel is still connected keeps the Disconnect button.",
+   "kind": "ui",
+   "today": "In frontend/src/lib/components/settings/TailcatConnectionCard.svelte, refresh() treats any failure of GET /connect as tail.err_status ('status check failed'). The label and controls check `desktop && tunnel?.connected` first, and then the info states.\n\nThe request helper in frontend/src/lib/api/tailcat.ts:46-64 throws a plain Error and loses the HTTP status. After q13b-private-access-routes-refuse-guests-and-bots, a guest gets 403 and would see a misleading error.",
+   "change": "1) In api/tailcat.ts, the request helper throws `TailcatApiError extends Error`, which carries `status`.\n\n2) New pure helper frontend/src/lib/tailcatCardState.ts:\n`tailcatCardState({info, desktop, connected, refusedStatus}): 'connected' | 'members_only' | 'error' | 'checking' | 'not_offered' | 'needs_app' | 'not_registered' | 'registered'`.\nIt checks in this order:\n- desktop && connected gives 'connected' (always first, as today);\n- refusedStatus 403 gives 'members_only';\n- any other refusedStatus or failure gives 'error';\n- the rest follows the existing branch order.\n\n3) The card stores the refusal status and renders its label, hint and controls from the helper.\n- members_only shows the new keys tail.state_members_only and tail.hint_members_only, with no button, and hides the register row.\n- connected keeps the Disconnect button, and disconnect() still calls restoreTailcatConnection.\n\n4) Add the strings to en, es and th.",
+   "files": [
+    "frontend/src/lib/api/tailcat.ts",
+    "frontend/src/lib/tailcatCardState.ts",
+    "frontend/src/lib/tailcatCardState.test.ts",
+    "frontend/src/lib/components/settings/TailcatConnectionCard.svelte",
+    "frontend/src/lib/i18n/locales/en.json",
+    "frontend/src/lib/i18n/locales/es.json",
+    "frontend/src/lib/i18n/locales/th.json"
+   ],
+   "failing_test": "frontend/src/lib/tailcatCardState.test.ts (bun) asserts:\n- {desktop:true, connected:true, refusedStatus:403} gives 'connected', so a stuck guest keeps Disconnect;\n- {desktop:true, connected:false, refusedStatus:403} gives 'members_only';\n- refusedStatus 500 gives 'error';\n- info {enabled:true, registered:false} on desktop gives 'not_registered';\n- info null with no refusal gives 'checking'.\n\nIt fails before the change because the helper does not exist.",
+   "stored_data_change": false,
+   "needs_ui": true,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "The card is desktop-only (ServerSettingsTab.svelte:76). Its final look can only be checked in the real desktop app, which is not available in the sandbox.",
+    "The held q45 tasks also edit this Svelte file (connect(), the tunnel key) and the locale files. Whoever builds second merges."
+   ],
+   "owner_hands": "In the desktop app signed in as a guest, the Private access card shows the members-only sentence and no buttons. Signed in as a member, it is unchanged.\n\nA guest who was connected through private access before the upgrade can still press Disconnect and reach the usual address.",
+   "depends_on": [
+    "q13b-private-access-routes-refuse-guests-and-bots"
+   ],
+   "question": "sixth reply, 13",
+   "group": "private-access",
+   "blocked_on_owner": false,
+   "source": "docs/audits/evidence/2026-12-authz/results/q13-16-plan.json : wf_25b7f9d9-8e7/q1316-revise:q13-tailcat-keys"
+  },
+  "q13b-docs-private-access-members-only": {
+   "id": "q13b-docs-private-access-members-only",
+   "title": "The Tailcat skill, the private-access plan, the handoff doc and the adjudication progress say that only registered members and staff register device keys or get private-access connection info, and that older guest and bot keys are not accepted.",
+   "kind": "docs",
+   "today": ".agents/skills/wabi-tailcat-access/SKILL.md:21 says 'Members register per-device client pubkeys', and :48 says members 'self-register keys; /connect returns address + pipePort for key holders'. Neither line says that guests and bots are refused.\n\ndocs/plans/2026-09-01-tailcat-private-access.md:19 says 'Per-member keys'.\n\ndocs/deployment/HERMES_TAILCAT_HANDOFF.md:14 mentions the 'member card' only.\n\ndocs/plans/2026-12-08-authorization-adjudication.md records answer 13 but not its build.",
+   "change": "1) SKILL.md: correct :21 and :48, and add a hard rule. Key registration and /connect are refused (403) to guests and bots. The listener allow list leaves off keys whose owner is a guest, a bot or a missing account, using the check installed in AppState::new. Blocks still come from all keys. A failed account read leaves keys off and is re-checked. keys.json is never rewritten for this.\n\n2) The 2026-09-01 plan: add one paragraph saying the same, plus the guest-to-member catch: an admin forgets the old guest key.\n\n3) HERMES_TAILCAT_HANDOFF.md: add 'registered members only' where the member card is named. Read the rest of the file for any self-registration wording.\n\n4) Adjudication Progress: record the build round and the commit SHAs only once they exist.\n\n5) Wording follows rule 13. The private connection is transport only. Refusing guests is about who gets a way in, not a privacy promise.",
+   "files": [
+    ".agents/skills/wabi-tailcat-access/SKILL.md",
+    "docs/plans/2026-09-01-tailcat-private-access.md",
+    "docs/deployment/HERMES_TAILCAT_HANDOFF.md",
+    "docs/plans/2026-12-08-authorization-adjudication.md"
+   ],
+   "failing_test": "None, because this is a documentation task. Check by reading: the statements match tailcat.rs and lib.rs after the server tasks are built.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "Do not claim the build happened before its commits exist (AGENTS.md rule 14)."
+   ],
+   "owner_hands": "None.",
+   "depends_on": [
+    "q13b-private-access-routes-refuse-guests-and-bots",
+    "q13b-pipe-stops-accepting-guest-and-bot-keys",
+    "q13b-pipe-rechecks-after-failed-owner-read"
+   ],
+   "question": "sixth reply, 13",
+   "group": "private-access",
+   "blocked_on_owner": false,
+   "source": "docs/audits/evidence/2026-12-authz/results/q13-16-plan.json : wf_25b7f9d9-8e7/q1316-revise:q13-tailcat-keys"
+  },
+  "q14b-runtime-turn-address-signed-in": {
+   "id": "q14b-runtime-turn-address-signed-in",
+   "title": "GET /api/media/runtime gives the call relay's host and port only to a signed-in, currently admitted caller who is not a bot; everyone else still gets a 200 answer saying whether the relay is set up and whether it uses TLS, with server and port null.",
+   "kind": "refusal",
+   "today": "core/crates/wabi-server/src/api/media.rs:938-946 fills `turn.server` and `turn.port` from config.turn_endpoint() for every caller. The gate `may_see_helper` (media.rs:897-900: signed in, not a bot, admit_current ok) is applied only to `livekit.url` (media.rs:960). The test runtime_and_credentials_share_actual_endpoint_and_hmac_for_registered_and_guest_accounts (turn_configuration_contract.rs:108-142) pins the anonymous answer at :126-132 as {\"configured\":true,\"server\":host,\"port\":port,\"useTurns\":tls} for three endpoint shapes (:110-114). The fence entry at authz_default_deny_contract.rs:39 lists the route as public.",
+   "change": "1. media.rs:938-946: `server: turn_endpoint.as_ref().filter(|_| may_see_helper).map(|e| e.server.clone())` and `port: turn_endpoint.as_ref().filter(|_| may_see_helper).map(|e| e.port)`. `configured` and `use_turns` are unchanged. `boosterRelay.components.turnConfigured` is unchanged.\n2. Reword the comment at media.rs:893-896 so it names both addresses (LiveKit and relay) and both owner answers (8 and 14).\n3. authz_default_deny_contract.rs:39: keep the route in PUBLIC_ROUTES and reword only the reason text: \"capability snapshot is public; relay host/port and LiveKit URL only to signed-in non-bot callers (answers 8 and 14; tests/media_helper_address_contract.rs, tests/turn_configuration_contract.rs)\".\n4. turn_configuration_contract.rs, existing test runtime_and_credentials_share_actual_endpoint_and_hmac_for_registered_and_guest_accounts: change one assertion and add one.\n- Change: the assertion at :128-131 goes from {\"configured\":true,\"server\":host,\"port\":port,\"useTurns\":tls} to {\"configured\":true,\"server\":null,\"port\":null,\"useTurns\":tls}.\n- Add: `assert!(!runtime.to_string().contains(host))` next to the secret check at :132.\n- Unchanged: the 200 assertion (:127), the no-secret assertion (:132) and the whole turn-credentials loop (:133 onward). Do not add a signed-in runtime check here; the new test covers that.\n5. The test disabled_or_incomplete_turn_never_advertises_a_working_configuration (:188-192) is unchanged and still passes.\nNo frontend change: mediaRuntime.ts:236-245 already sends the token, and no client reads turn.server or turn.port from this route.",
+   "files": [
+    "core/crates/wabi-server/src/api/media.rs",
+    "core/crates/wabi-server/tests/turn_configuration_contract.rs",
+    "core/crates/wabi-server/tests/authz_default_deny_contract.rs"
+   ],
+   "failing_test": "Write this first: a new test `runtime_names_the_relay_address_only_to_signed_in_people` in core/crates/wabi-server/tests/turn_configuration_contract.rs.\n\nSet-up: loop over the same three endpoint shapes as :110-114: (\"turn.example:3478\", \"turn.example\", 3478, false), (\"turn://192.0.2.5:4910\", \"192.0.2.5\", 4910, false) and (\"turns:[2001:db8::5]:443\", \"[2001:db8::5]\", 443, true). For each shape, start server(dir, true, Some(uri), Some(TURN_SECRET)) and create:\n- a member (create_user with a password hash);\n- a guest (empty hash);\n- a bot (create_user plus state.bot_registry.create).\nFor the `Bot ...` request, build the request directly, as the helper at :348 does, because get() only sends Bearer.\n\nAssertions:\n- These callers get a 200 answer with media.turn == {\"configured\":true,\"server\":null,\"port\":null,\"useTurns\":tls}, and the body text does not contain the host: no credential; a `Bot {opaque}` header; a Bearer token signed with the wrong key (token(..., wrong_signature=true)).\n- The member and the guest, each with a Bearer token, get a 200 answer with {\"configured\":true,\"server\":host,\"port\":port,\"useTurns\":tls}.\n\nWhy it fails before the change: media.rs:938-946 gives the host and port to the anonymous caller, the bot and the bad token. The member and guest assertions already pass, which proves the change refuses no one who should get an answer.\n\nAlso run: media_helper_address_contract.rs (unchanged; it runs with the relay off, :36-38, and must still pass), the edited existing test, and authz_default_deny_contract.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "Operators or scripts that check the relay with an anonymous `curl /api/media/runtime` will now see server and port null even though the relay is set up. They need a member's Bearer header, as they already do for the LiveKit URL since 8787575. The docs task covers this.",
+    "A browser tab that signs out keeps its last answer in memory (mediaRuntime.ts:91,257,318) until the next check. Only the person who was signed in on that device sees it, and no app code reads the host or port from it. This is unchanged and is noted at docs/audits/2026-12-authorization-adjudication.md:1974.",
+    "Behind an Anchor, the answer depends on the Authorization header being forwarded. The WebSocket path forwards it (anchor.rs:509-517, test at anchor.rs:962). Not checked: the HTTP proxy path, line by line.",
+    "The guest assertion in the new test pins the agent's choice that guests get the host and port with no condition about rooms. If question 16's task limits guests per room, it must change that assertion, and the guest expectations in the turn-credentials loop at turn_configuration_contract.rs:133-140. The q16 plan should name this test in its risks or depends_on.",
+    "Other round-8 tasks touch media.rs, turn_configuration_contract.rs and the fence file. q22-turn-credentials-last-two-hours (held) edits the same existing test function. Build them one after another, not at the same time."
+   ],
+   "owner_hands": "On a real server with the relay switched on:\n1. In a private browser window that is not signed in, open https://<server>/api/media/runtime. Check that media.turn shows configured true, with server and port null.\n2. Sign in as a member, then as a guest, and make a voice call that has to go through the relay. Check that it still connects.",
+   "depends_on": [],
+   "question": "sixth reply, 14",
+   "group": "public-pages",
+   "blocked_on_owner": false,
+   "source": "docs/audits/evidence/2026-12-authz/results/q13-16-plan.json : wf_25b7f9d9-8e7/q1316-revise:q14-relay-address"
+  },
+  "q14b-docs-relay-address-sign-in": {
+   "id": "q14b-docs-relay-address-sign-in",
+   "title": "The docs say truthfully that the server gives the call relay's host and port only to signed-in members, staff and guests, mark question 14 as answered and built, and say that relay values baked into the web app at build time are public.",
+   "kind": "docs",
+   "today": "These docs still say that anyone, or bots, can see the relay host and port, or still list question 14 as open:\n- docs/SECURITY-MODEL.md:205-215 says a bot gets /api/media/runtime \"like an anonymous caller, without the LiveKit or helper URL\". It does not mention the relay host and port.\n- docs/deployment/SHARED_MEDIA_NODE_SETUP.md:211-220 says the route \"still tells anyone whether LiveKit is configured\".\n- docs/deployment/TURN_SETUP.md:48-50 warns that only VITE_TURN_USERNAME/PASSWORD are public in the built app files. TURN_SETUP.md:103-105 (\"Prove traffic\" step 1) checks the runtime status without sign-in.\n- docs/plans/2026-12-08-authorization-adjudication.md:199 (row 8) says callers who are not signed in, and bots, still see the relay host and port. Plan :269 lists question 14 as an open bullet. Plan :301 records answer 14a.\n- docs/audits/2026-12-authorization-adjudication.md:296 and :1974 say the same as plan row 8. Audit :1985 lists question 14 as an open question put to the owner.\n- docs/audits/2026-12-authorization-adjudication-rows.md:306 marks GET /api/media/runtime as PUBLIC_BY_DESIGN, with the \"anonymous 200 asserted at tests/turn_configuration_contract.rs:126-132\".\nIn fact scripts/launch.sh:715-716 and scripts/setup-forWindows.ps1:293-305 also write VITE_TURN_SERVER and VITE_TURN_PORT, and frontend/src/lib/turnConfig.ts:41-44 compiles them into the app files that are served to everyone.",
+   "change": "Re-read every file below at HEAD before editing; other rounds edit them.\n1. SECURITY-MODEL.md (the paragraph at :205-215): GET /api/media/runtime gives the relay host and port, and the LiveKit URL, only to a signed-in account that is not a bot. Anonymous callers and bots see only whether each service is set up.\n2. SHARED_MEDIA_NODE_SETUP.md:211-220: add the same sentence for the relay host and port, and say that an anonymous curl shows them as null.\n3. TURN_SETUP.md:\n- Next to :48-50, say that VITE_TURN_SERVER and VITE_TURN_PORT, which the setup scripts write, are also compiled into the public app files. So anyone can see them, whatever the sign-in rule says. A server that hands out runtime credentials does not need them.\n- In \"Prove traffic\" step 1 (:103-105), say to check the runtime status with a member's Bearer header.\n4. Plan:\n- In row 8 (:199), remove \"and the call relay's host and port\" from what callers who are not signed in, and bots, still see.\n- At :269, mark the question 14 bullet as answered (14a) and built, with the commit.\n- In row 14 (:301), add the commit, and say that the sign-in screen needs nothing from this route (+page.svelte:576-590).\n5. Audit report: change :296 and :1974 to match row 8. At :1985, mark item 2 as answered (14a) and built, with the commit.\n6. Rows file :306: keep the verdict PUBLIC_BY_DESIGN for the capability snapshot. Reword the reason: the anonymous 200 is still asserted, but server and port are null for anonymous callers, bots and bad tokens (runtime_names_the_relay_address_only_to_signed_in_people). Give the current line numbers in turn_configuration_contract.rs.\nDo not touch PROJECT_STATUS maturity claims; no feature changes maturity. Do not write \"hidden\" in a way that suggests whoever runs the machine cannot see the address: it is in the server's own configuration.",
+   "files": [
+    "docs/SECURITY-MODEL.md",
+    "docs/deployment/SHARED_MEDIA_NODE_SETUP.md",
+    "docs/deployment/TURN_SETUP.md",
+    "docs/plans/2026-12-08-authorization-adjudication.md",
+    "docs/audits/2026-12-authorization-adjudication.md",
+    "docs/audits/2026-12-authorization-adjudication-rows.md"
+   ],
+   "failing_test": "None: this is a docs task. Check it by reading it against the behaviour that q14b-runtime-turn-address-signed-in's test, runtime_names_the_relay_address_only_to_signed_in_people, proves. Then grep the six files for \"relay\" together with \"host\" or \"port\", and confirm that no sentence still says anonymous callers or bots get them from the server.",
+   "stored_data_change": false,
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "risks": [
+    "Wording could overclaim. The address is still known to every signed-in member and guest, to anyone who has app files built with VITE_TURN_SERVER set, and to whoever runs the machine. Say so.",
+    "The audit, rows and plan files are edited by other rounds, and line numbers may have moved. Re-read them at HEAD and match by text, not by line number."
+   ],
+   "owner_hands": "None.",
+   "depends_on": [
+    "q14b-runtime-turn-address-signed-in"
+   ],
+   "question": "sixth reply, 14",
+   "group": "public-pages",
+   "blocked_on_owner": false,
+   "source": "docs/audits/evidence/2026-12-authz/results/q13-16-plan.json : wf_25b7f9d9-8e7/q1316-revise:q14-relay-address"
+  },
+  "q15b-server-bot-blob-download-setting": {
+   "id": "q15b-server-bot-blob-download-setting",
+   "title": "An owner-only setting decides whether a bot's key may download a file or its details by fingerprint. With nothing saved, bots may. A setting that cannot be read or is malformed refuses bots. People, guests and blob-cache helpers are unaffected.",
+   "kind": "setting-server",
+   "today": "core/crates/wabi-server/src/api/blobs.rs:107-133 admit_blob_reader admits any Some(AuthUser) (:113-115), bot keys included (auth_extractor.rs:375-381 sets is_bot true). download_blob (:135-155, which also serves HEAD) and blob_meta (:238-254) both use it. No setting exists: GET or POST /api/admin/policies/bot_blob_downloads answers 404 'Unknown policy key', because is_valid_policy_key (admin.rs:824-838) does not list it. The template is staff_peer_actions: policy_default at admin.rs:764; the save branch at admin.rs:1270-1335, where a missing stored value counts as false (admin.rs:1290-1297) and any false-to-true change needs a step-up (admin.rs:1299-1320); the reader at state.rs:958-990.",
+   "change": "Storage: a new key `bot_blob_downloads` in the existing admin_policies.json PolicyStore. No second store and no WabiDB record change.\n(1) api/admin.rs:\n  - policy_default (:747) gains \"bot_blob_downloads\" => {\"botsMayDownload\": true}.\n  - is_valid_policy_key (:824) lists the new key.\n  - New `#[serde(deny_unknown_fields, rename_all = \"camelCase\")] struct BotBlobDownloadsInput { bots_may_download: bool }`.\n(2) save_policy (:1251): the key gets its own branch, copied from staff_peer_actions.\n  - The owner check runs before the body is read; anyone else gets 403 'Only the server owner can change this setting'.\n  - A body that is not exactly {\"botsMayDownload\": bool} gets 400.\n  - The current value is read under the write guard. A stored value that is missing or not a real bool counts as false (the strict side). An unreadable file gets the shared 503 (policy_unavailable, :631).\n  - A request for true when the current value counts as false needs an X-Stepup-Token that passes verify_stepup_token and whose iat is at most 120 s old. Otherwise the answer is 401 and the value is unchanged. This applies even when NOTHING is saved, although bots may already download at the default: the owner gives a fresh step-up, and the saved record then carries changedBy. This is deliberate and pinned by the test. Do not 'simplify' it into skipping the step-up.\n  - Turning it off never needs a step-up.\n  - The stored value is {botsMayDownload, changedBy, changedAt}. Log it with tracing::info and broadcast 'bot-blob-downloads-updated' with an empty payload.\n(3) state.rs: new `pub async fn bot_blob_downloads_allowed(&self) -> bool`, beside admin_peer_actions_granted (:964). It re-reads admin_policies.json on every call, with no cache and no PolicyStore lock. It never returns an error.\n  - true: the file is missing (NotFound), or it is a valid JSON object without the key.\n  - false, with a warn log: any other read error, bad JSON, a top level that is not an object, a key value that is not an object, or botsMayDownload missing or not a bool.\n  - Otherwise: the stored bool.\n(4) api/blobs.rs:\n  - admit_blob_reader returns an enum: Admit, Unauthorized or BotRefused.\n  - When auth.0 is Some(user), user.is_bot is true and state.bot_blob_downloads_allowed().await is false, it returns BotRefused without looking at node headers. Every other caller is handled exactly as today.\n  - download_blob and blob_meta map BotRefused to a new BlobApiError::Forbidden: 403 with the body 'bot downloads are off on this server'.\n  - Both checks still run before get_meta, so a stored and an absent fingerprint get the same answer.\n  - Update the module doc comment (blobs.rs:8-14).\n(5) Docs, in the same commit:\n  - docs/SECURITY-MODEL.md:209-214: replace 'whether bots keep that is an open owner question' with the rule as built. Say it covers only /api/blobs/{hash} and /meta, not uploads and not /uploads links.\n  - docs/deployment/BACKUP_AND_RECOVERY.md: add a paragraph beside 'Admins-on-admins switch' (:35-37). Restoring an older admin_policies.json, or promoting an experimental standby, can turn bot downloads back on. A missing file means bots may download; an unreadable or malformed file refuses bots. No startup log line exists for this setting.\n  - docs/plans/2026-12-08-authorization-adjudication.md: mark the row for 15 as built on this branch only, not shipped.",
+   "files": [
+    "core/crates/wabi-server/src/api/admin.rs",
+    "core/crates/wabi-server/src/state.rs",
+    "core/crates/wabi-server/src/api/blobs.rs",
+    "core/crates/wabi-server/tests/bot_blob_download_policy_contract.rs",
+    "docs/SECURITY-MODEL.md",
+    "docs/deployment/BACKUP_AND_RECOVERY.md",
+    "docs/plans/2026-12-08-authorization-adjudication.md"
+   ],
+   "failing_test": "New file core/crates/wabi-server/tests/bot_blob_download_policy_contract.rs.\nSetup:\n  - Copy the server()/seed() fixtures from tests/staff_peer_actions_contract.rs:28-60.\n  - Use create_api_router: blobs is nested at /blobs (api/routes.rs:87) and admin at /admin (routes.rs:77).\n  - Make a bot with wdb.create_user plus bot_registry.create, as auth_extractor.rs:585-590 does.\n  - Pair a BlobCache helper with node_registry.create_pairing_token and join_with_token (nodes/mod.rs:274-275, :313), as blobs.rs:427-453 does.\n  - Store one blob with blob_registry.store_blob.\n  - Write or replace admin_policies.json only after AppState::new.\n(1) bots_are_refused_on_both_routes_when_the_owner_turned_downloads_off. Write {\"bot_blob_downloads\":{\"botsMayDownload\":false}}.\n  - A `Bot <token>` GET and HEAD on /blobs/{hash}, and a GET on /blobs/{hash}/meta, for both the stored hash and an absent hash, all get 403 with identical bodies.\n  - With the same file, a member bearer, a guest bearer (is_guest true), the owner and the helper's node headers each get 200 with the right bytes.\n  - A request with no credential still gets 401.\n(2) bots_keep_downloads_when_nothing_is_saved. With no file, and with a file holding only another key, the bot gets 200 on the bytes and on the details. This pins today's default.\n(3) an_unreadable_or_malformed_setting_refuses_bots. Each case gets 403 for the bot, and in every case the member and the helper still get 200:\n  - bad JSON;\n  - a directory named admin_policies.json (read error);\n  - {\"bot_blob_downloads\":true};\n  - {\"bot_blob_downloads\":{}};\n  - {\"bot_blob_downloads\":{\"botsMayDownload\":\"true\"}}.\n(4) only_the_owner_changes_it_and_turning_on_needs_a_fresh_step_up:\n  - An Admin-role account POSTs /admin/policies/bot_blob_downloads with a valid body: 403, and the file is unchanged.\n  - The bot is refused by admin_auth: assert the answer is not 2xx.\n  - With NOTHING saved, the owner POSTs {botsMayDownload:true} with no step-up: 401, and no key is written. With a fresh step-up: 200, and the stored value carries changedBy = owner.\n  - The owner turns it off with no step-up: 200, and the stored value carries changedBy and changedAt.\n  - Turning it on with no step-up: 401, and the value stays false. With a step-up 121 s old: 401. With a fresh step-up: 200.\n  - A body with an extra field: 400.\n  - A GET by an admin with nothing saved returns {\"botsMayDownload\":true}.\nWhy it fails today: (1), (3) and (4) fail because the route admits any bot key (blobs.rs:113-115), so the bot gets 200, and because the policy key is unknown, so the admin route answers 404 (admin.rs:824-838). (2) passes today; it pins the default.",
+   "stored_data_change": false,
+   "stored_data_path": "none: sidecar key bot_blob_downloads in data_dir/admin_policies.json (already listed in instance_sidecars.rs:10)",
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "medium",
+   "default_when_unset": "Bots may download by fingerprint ({\"botsMayDownload\": true}), which is today's behaviour. A file or value that cannot be read or is malformed refuses bots.",
+   "who_may_change": "The owner only. Turning bot downloads on, including when nothing is saved yet, needs a password step-up the owner made within 120 seconds. Turning them off needs none. Admins may read the setting through GET.",
+   "risks": [
+    "Abuse: an admin cannot widen it, because the owner check runs before the body is read. Anyone who can write the data directory can flip it: the operator, a restored backup, or a promoted experimental standby. This is documented in BACKUP_AND_RECOVERY.md.",
+    "Limit, not a bypass: a bot can still upload with POST /api/blobs/upload, and the answer returns that file's details (blobs.rs:95-98). /uploads/{filename} links stay readable by anyone who holds them (app_router.rs:35-51). Wording must not claim more than the /api/blobs routes.",
+    "A bot program that runs with a person's own account is a person to the server. This setting cannot tell it apart.",
+    "An outside bot integration that fetches /api/blobs gets 403 once the owner turns downloads off. Nothing built into Wabi uses that route with a bot key (repo grep; the helper copy job uses node headers, helper_client.rs:395-427).",
+    "Upgrade: a server whose admin_policies.json is already damaged starts refusing bots on these two routes. That is the strict side.",
+    "Merge conflicts: many round-8 tasks also edit core/crates/wabi-server/src/api/admin.rs (policy_default, is_valid_policy_key, save_policy) and add readers to state.rs: q1-guest-access-off-until-owner-turns-it-on, q2-server-guests-signed-out-when-guest-access-closes, q2-server-guest-notice-choice, q7-guest-images-setting-server, q7-guest-images-shown-by-setting, q9-account-names-setting-server, q9-owner-lists-lookalike-clashes, q10-staff-reset-recorded-and-told, q12-push-stops-after-ban-reset-signout, q16-safety-rules-for-admins-setting, q17-report-handling-setting-server, q27-owner-private-chat-file-removal-confirm-and-log-server, q28-media-jobs-of-private-chats-hidden-from-staff, q40-desk-visibility-setting-server, q47-server-channel-deletion-switch (round8-build-order.json 'files' entries). Build them one at a time.",
+    "No owner-settings dashboard is planned in round8-build-order.json or under docs/ (grep for 'dash-'). If one is planned later, list this key there as a link to the one control."
+   ],
+   "owner_hands": "On a real Authority:\n- Create a bot.\n- As a member, upload a file through POST /api/blobs/upload. With the bot's key, fetch /api/blobs/{hash}: expect 200.\n- Turn bot downloads off and fetch again: expect 403.\n- Check that a real blob-cache helper's mirror job still succeeds.\n- Turn bot downloads back on: expect a password prompt.",
+   "depends_on": [
+    "q38-blob-download-needs-account-or-helper"
+   ],
+   "group": "bots",
+   "question": "sixth reply, 15",
+   "blocked_on_owner": false,
+   "source": "docs/audits/evidence/2026-12-authz/results/q13-16-plan.json : wf_25b7f9d9-8e7/q1316-revise:q15-bot-fingerprint-downloads",
+   "orchestrator_note": "When the owner settings overview (the dashboard the owner asked for on 10 December) is added to this build order, it must list this setting as a link to its one control. No second copy of the control."
+  },
+  "q15b-ui-bot-blob-download-switch": {
+   "id": "q15b-ui-bot-blob-download-switch",
+   "title": "Admin › Storage shows the owner a 'Bots can download files by fingerprint' switch that warns what stops working; admins see it read-only.",
+   "kind": "setting-ui",
+   "today": "No control exists. Admin › Storage mounts only StorageCenter (frontend/src/lib/components/AdminCenterStage.svelte:150-151). There is no bot settings page (adjudication answer 29). The pattern to copy is the owner switch:\n- lib/staffPeerActions.ts: a store with injected dependencies, which is on only for a real boolean true; the socket binding is at :126-134.\n- components/admin/StaffPeerActionsRow.svelte: ui/Switch, w-srow, a password step-up form for turning on (:84-88), and loading, error, retry and 'changed by' states.\nAdminPolicyKey is at frontend/src/lib/api/admin.ts:21-31, and canManageServer at adminNavigation.ts:33.",
+   "change": "(1) lib/api/admin.ts: add 'bot_blob_downloads' to AdminPolicyKey.\n(2) New lib/botBlobDownloads.ts, copied from lib/staffPeerActions.ts:\n  - readBotBlobDownloads(config): botsMayDownload = (config.botsMayDownload === true); changedBy and changedAt are read the same way.\n  - A load failure or a 403 gives state 'error' and claims neither value.\n  - It resets on a server or account change, drops late answers, and re-reads on the socket event 'bot-blob-downloads-updated'.\n  - Only the owner and admins load it.\n(3) New components/admin/BotBlobDownloadsRow.svelte, written with runes and copied from StaffPeerActionsRow.svelte:\n  - Turning it on opens the same password step-up form (ensureFreshAccessToken, requestStepupToken, then saveAdminPolicy(bearer,'bot_blob_downloads',{botsMayDownload:true},stepup)). Turning it off saves at once.\n  - Admins see it disabled, with 'Only the server owner changes this.'\n  - It has loading, error-with-retry and 'changed by / when' notes.\n  - Errors use translated keys, never the server's raw text. Only semantic theme tokens are used.\n(4) Mount it in AdminCenterStage.svelte's storage branch, directly above <StorageCenter />, as `{#if canManageServer(role)}<BotBlobDownloadsRow />{/if}`. One control; no copy anywhere else.\n(5) Add bot_blob.* keys to en.json, es.json and th.json in the same commit, with identical key sets. English wording:\n  - label: 'Bots can download files by fingerprint'\n  - owner hint: 'Bots you added can fetch any stored file, and its uploader, room and name, if they know its fingerprint (/api/blobs). People, guests and helper machines are not affected.'\n  - warning: 'Turning this off refuses every bot key at that address, so a bot program that fetches files there stops working. It does not remove bots, stop bots uploading, or close chat-attachment links (/uploads), which anyone with the link can still open.'\n  - Also: admin hint, loading, load failed, retry, saved, wrong password, refused, changed by.",
+   "files": [
+    "frontend/src/lib/api/admin.ts",
+    "frontend/src/lib/botBlobDownloads.ts",
+    "frontend/src/lib/botBlobDownloads.test.ts",
+    "frontend/src/lib/components/admin/BotBlobDownloadsRow.svelte",
+    "frontend/src/lib/components/AdminCenterStage.svelte",
+    "frontend/src/lib/i18n/locales/en.json",
+    "frontend/src/lib/i18n/locales/es.json",
+    "frontend/src/lib/i18n/locales/th.json"
+   ],
+   "failing_test": "New frontend/src/lib/botBlobDownloads.test.ts (bun), copied from staffPeerActions.test.ts. It asserts:\n- readBotBlobDownloads gives botsMayDownload true only for {botsMayDownload:true}, and false for 'true', 1, {} and null.\n- With fake dependencies, a load error or a 403 gives state 'error'.\n- A scope change resets the state, and a late answer for an old scope is dropped.\n- The 'bot-blob-downloads-updated' signal triggers a re-read.\n- Wiring, checked from source text:\n  - AdminCenterStage.svelte mounts BotBlobDownloadsRow only inside the section === 'storage' branch and behind canManageServer.\n  - BotBlobDownloadsRow.svelte calls saveAdminPolicy with 'bot_blob_downloads', and calls requestStepupToken only on the turn-on path.\n- en, es and th have the same bot_blob.* keys, and the es and th values differ from en.\nIt fails today because the module and the row do not exist.",
+   "stored_data_change": false,
+   "stored_data_path": "none",
+   "needs_ui": true,
+   "sandbox_provable": false,
+   "size": "medium",
+   "default_when_unset": "The switch shows ON (bots may download) when the server returns the default. It shows OFF for any stored value that is not a real boolean true, matching the server's refusal. On a load error it shows an error with a retry and is disabled.",
+   "who_may_change": "The owner only. Admins see the row read-only; everyone else does not see it.",
+   "risks": [
+    "The client is only a convenience; the server stays the authority.",
+    "The wording must stay truthful (AGENTS.md rule 13). It covers /api/blobs only, not /uploads links or uploads, and it does not remove bots.",
+    "Because the switch shows ON at the default, the owner never sends a turn-on request with nothing saved. If a future change lets that happen, the server still asks for a step-up.",
+    "AdminCenterStage.svelte is also edited by q17-report-handling-setting-ui (round8-build-order.json); build them one at a time.",
+    "No owner-settings dashboard is planned (no 'dash-' id in round8-build-order.json or docs/). If one is planned later, it should link to this control, not copy it."
+   ],
+   "owner_hands": "In a real browser, as the owner:\n- Open Admin › Storage and turn the switch off. Expect no password prompt and the warning visible.\n- Turn it on. Expect a password prompt; a wrong password keeps the form open.\n- Check that a second admin's view updates live and is read-only.\n- Check the row at phone width and in Thai.",
+   "depends_on": [
+    "q15b-server-bot-blob-download-setting"
+   ],
+   "group": "bots",
+   "question": "sixth reply, 15",
+   "blocked_on_owner": false,
+   "source": "docs/audits/evidence/2026-12-authz/results/q13-16-plan.json : wf_25b7f9d9-8e7/q1316-revise:q15-bot-fingerprint-downloads",
+   "orchestrator_note": "When the owner settings overview (the dashboard the owner asked for on 10 December) is added to this build order, it must list this setting as a link to its one control. No second copy of the control."
+  },
+  "q16b-pin-guest-media-room-follows-channel-access": {
+   "id": "q16b-pin-guest-media-room-follows-channel-access",
+   "title": "A guest gets a media room, and its helper's address, for a text channel or any other non-voice channel only while that guest can open the channel (member, not banned, and meeting its role gate), exactly as for a voice channel; a guest never gets one for a channel they are not in, a channel whose role gate they fail, or a group.",
+   "kind": "test",
+   "today": "The code does not change. This test pins what the code already does. The four routes that return a room (and with it the helper's id and address) all call require_access before answering, whatever the channel kind:\n- create_room: media.rs:156.\n- get_room: media.rs:298-301, after the private-chat outsider check, which answers NotFound (channel_access.rs:76-84).\n- find_by_channel: media.rs:311-313.\n- get_endpoint: media.rs:523-526, after the same outsider check.\nrequire_access (channel_access.rs:173-207) refuses a channel ban (:185-193). On an ordinary channel it refuses a failed role gate (:194-200); a guest's rank is 0 (:146-156), so a 'member' gate refuses a guest. It admits a member, or an admin on an ordinary channel (:201-205). Guests are not admins.\nThe existing test media_room_routes_refuse_bots_and_keep_members_and_guests (tests/media_helper_address_contract.rs:197-298) covers a guest only inside a voice channel. No test covers a guest in a text, Forum or Announcement channel, in a channel they are not in, in a role-gated channel, or a guest who has been removed.",
+   "change": "Add no server code.\n\n1. Add one test to core/crates/wabi-server/tests/media_helper_address_contract.rs. Add it to the file as it stands at HEAD; do not rewrite the file.\n\n2. Add this exact line to the row for question 16 under \"Sixth reply\" in docs/plans/2026-12-08-authorization-adjudication.md (the row is at line 303 at HEAD), after the existing text. Put the real short commit id in place of <commit>:\n\"As built (<commit>): already true in the code, nothing changed; pinned by guest_media_rooms_follow_channel_access_for_every_channel_kind. This is the agent's choice, not the owner's, and can be reversed.\"",
+   "files": [
+    "core/crates/wabi-server/tests/media_helper_address_contract.rs",
+    "docs/plans/2026-12-08-authorization-adjudication.md"
+   ],
+   "failing_test": "Write a new test, guest_media_rooms_follow_channel_access_for_every_channel_kind, in core/crates/wabi-server/tests/media_helper_address_contract.rs. Reuse server(), account_token(), call() and online_media_helper(&state,&app,false) from the same file. LAN_ADDRESS appears in every room reply, and online_media_helper returns the helper id.\n\nSetup:\n- Accounts: owner, member (\"registered-hash\") and guest (empty hash, token made with account_token(.., true)). The guest must be a plain guest account. Do not use a guest token for an admin account.\n- Channels, all made with state.wdb.create_channel and add_channel_member, as at media_helper_address_contract.rs:222-232:\n  - text_in: ChannelKind::Text, with member and guest.\n  - forum_in: ChannelKind::Forum, with member and guest.\n  - announce_in: ChannelKind::Announcement, with member and guest.\n  - text_out: ChannelKind::Text, with only member.\n  - text_gated: ChannelKind::Text, with member and guest, then given the gate {\"minRole\":\"member\"} through PUT /server-center/channel-gates/{id} with an owner or admin token, as channel_access_contract.rs:3754 does. The builder copies how that file makes a token that admin_auth accepts; that part was not checked here. Assert that the PUT answers 200.\n- A group made with create_group(\"group-g16\", .., member, &[member, owner]).\n- The member creates a room in each channel and the group with POST /media/rooms. Each answers 200. Keep each room id.\n\nAssertions (\"no leak\" means the reply body contains neither LAN_ADDRESS nor the helper id):\n(1) On text_in, forum_in and announce_in, the guest gets 200 on all four routes: POST /media/rooms, GET /media/rooms/{id}, GET /media/rooms/by-channel/{channel} and GET /media/rooms/{id}/endpoint. The create reply contains LAN_ADDRESS. This is the twin that shows a guest keeps what a voice channel gives.\n(2) On text_out, the guest gets 403 on all four routes, with no leak.\n(3) On text_gated, the guest gets 403 on all four routes, with no leak. The member gets 200 on GET room, which shows the gate does not block members.\n(4) On the group room, the guest's GET room and GET endpoint answer the same status and body as GET /media/rooms/no-such-room (404, the q28 outsider check). POST create and GET by-channel answer 403. No reply leaks.\n(5) Call state.wdb.remove_channel_member(&text_in, guest) (WabiStore, wabi_store.rs:78). After that, the guest's GET room and GET endpoint on the text_in room answer 403, with no leak. This shows the check reads membership at the moment of the call, not when the room was made.\n(6) The member still gets 200 on all four routes for text_out.\n\nWhy it does not fail first: the code already does this, so the test passes before and after. That is expected for a \"test\" task, and the commit message must say so.\n\nOptional check that the test can catch a change: do it only in a separate git worktree outside <repo> (git worktree add <scratch dir> HEAD). Never do it in the shared checkout, where another agent is building. In that worktree, delete the require_access call in find_by_channel, run the new test, see assertion (2) or (3) fail, then remove the worktree. If no separate worktree can be made, skip this check. Say in the commit that refusals (2)-(5) have the same shape as the bot refusals already pinned in media_room_routes_refuse_bots_and_keep_members_and_guests. In every case, git diff on core/crates/wabi-server/src/api/media.rs must be empty in the commit. Run the new test 3 times.",
+   "stored_data_change": false,
+   "stored_data_path": "none (the gate goes into the Server Center side file through its existing route, in a temporary directory; no WabiDB record type changes)",
+   "needs_ui": false,
+   "sandbox_provable": true,
+   "size": "small",
+   "default_when_unset": "n/a (no setting)",
+   "who_may_change": "n/a (no setting)",
+   "risks": [
+    "This changes no behaviour, so nothing can break for users. The risk is a test that proves less than it claims. Every refusal assertion must check the reply body for LAN_ADDRESS and the helper id, not only the status code.",
+    "Status codes. Today a require_access refusal becomes MediaApiError::Forbidden (403), and the private outsider check in get_room and get_endpoint gives 404 (q28). Assert those exact codes. If other work changes them first, keep a refusal for the same callers and record why.",
+    "Guest admission work (q1-guest-access-off-until-owner-turns-it-on and q2-server-guests-signed-out-when-guest-access-closes, round 8c). From the build-order text, q1 changes only guest creation, and q2 revokes guest tokens only from its own entry points. Neither says it changes admit_current (media.rs:117-120), and this test mints its token directly. So the order of building should not matter. Not checked in code. If either one makes the guest token refused here, change the fixture so guest access is switched on through the store that task adds; do not drop the guest cases. A guest cannot be wrongly counted as refused, because the twin assertions (1) still expect 200.",
+    "The fixture must be a plain guest account (empty password hash, guest token). A guest token for an admin account is a different case (channel_access_contract.rs:4616). It may pass the admin bypass at channel_access.rs:202, which checks is_admin, not is_guest. Do not use one here.",
+    "The test file and the plan document may be open in another agent's work. Read HEAD first and add to the file; do not rewrite it. Any check that the test can fail happens only in a separate worktree, never in the shared checkout."
+   ],
+   "owner_hands": "None. This is a server rule with no screen and no media path that a real device would test differently.",
+   "depends_on": [],
+   "question": "sixth reply, 16",
+   "group": "guests-2",
+   "blocked_on_owner": false,
+   "source": "docs/audits/evidence/2026-12-authz/results/q13-16-plan.json : wf_25b7f9d9-8e7/q1316-revise:q16-guest-media-rooms"
   }
  },
  "covered_elsewhere": [
