@@ -13,9 +13,15 @@ use the application relay first either way. See the
 [route handshake](../architecture/CALLING_TRANSPORT_ARCHITECTURE.md#direct-call-route-handshake-2026-11-29).
 
 An HTTP tunnel can expose Wabi behind CGNAT, but does not make that host's TURN
-listener and UDP relay ports publicly reachable. Keep `WABI_TURN_ENABLED=false`
-until you have tested a reachable TURN endpoint. Do not advertise a private
-address to public clients or treat the proxied app hostname as a TURN address.
+listener and UDP relay ports publicly reachable. If you set TURN up by hand,
+keep `WABI_TURN_ENABLED=false` until you have tested a reachable TURN endpoint.
+Installs made by the setup scripts (`scripts/launch.sh`,
+`scripts/setup-forWindows.ps1`) switch the relay on by themselves when they
+start coturn and the address is public; see
+[Installs made by the setup scripts](#installs-made-by-the-setup-scripts).
+Those owners should still run the check described there. Do not advertise a
+private address to public clients or treat the proxied app hostname as a TURN
+address.
 
 ## Runtime credentials, not frontend secrets
 
@@ -48,6 +54,69 @@ STUN. Google STUN remains opt-in.
 Never put the HMAC secret in `VITE_*` values. Explicit legacy
 `VITE_TURN_USERNAME`/`VITE_TURN_PASSWORD` compatibility remains, but these values
 are public in compiled assets and are not the recommended deployment path.
+
+The relay password's lifetime is set by the server (24 hours today), not by a
+`.env` line.
+
+## Installs made by the setup scripts
+
+`scripts/launch.sh` and `scripts/setup-forWindows.ps1` write `TURN_HMAC_KEY`,
+the secret coturn and the server share. When they start coturn and
+`TURN_EXTERNAL_IP` is a public IP, they also write `WABI_TURN_ENABLED=true` and
+`WABI_TURN_URI=turn:<TURN_EXTERNAL_IP>:3478`. With `127.0.0.1`, a private or
+CGNAT address, or something that is not an IP, the relay stays off and the
+script says so.
+
+What `launch.sh` does on later runs:
+
+- It never changes a `WABI_TURN_ENABLED`, `WABI_TURN_URI` or `WABI_TURN_SECRET`
+  line you set yourself.
+- It marks the switch it turned on itself with `LAUNCH_CALL_RELAY_SWITCH`, and
+  turns only that switch off on a run that does not start coturn
+  (`--no-turn-profile`, or `CALLS=off` or `CALLS=external_turn` in
+  `wabi.config`).
+- It stops with a plain message when a relay line in `.env` would stop the
+  server, including an empty `WABI_TURN_ENABLED`, or `WABI_TURN_ENABLED=true`
+  with an empty `WABI_TURN_SECRET`.
+
+Earlier scripts wrote `TURN_SHARED_SECRET`, which was never read by anything,
+so on those installs neither coturn nor the server's relay worked. Running the
+new `launch.sh` once adds `TURN_HMAC_KEY`; after that you can delete the old
+`TURN_SHARED_SECRET` line. The Windows script rewrites `.env` on every run.
+
+UDP and TCP port 3478 and UDP ports 49160-49200 must reach the machine from
+outside. A Cloudflare tunnel does not carry them.
+
+How to check:
+
+1. `docker ps` shows `wabi-coturn` as Up.
+2. `GET /api/media/runtime` shows `turn` with `configured: true`. This describes
+   configuration, not measured reachability.
+3. During a call between two different networks, `chrome://webrtc-internals`
+   shows a selected candidate pair of type `relay`. The fuller test is in
+   [Prove traffic, not merely startup](#prove-traffic-not-merely-startup).
+
+The way back: set `WABI_TURN_ENABLED=false` in `.env` and recreate the server.
+
+## Where the relay may send traffic
+
+The bundled coturn (`turn-server/turnserver.conf.template`) refuses to relay
+traffic to private, CGNAT, link-local, loopback, multicast and Docker-internal
+addresses, and does no TCP relaying (`no-tcp-relay`, `no-multicast-peers` and
+one `denied-peer-ip` line per range). Without these lines anyone who can get a
+relay password, guests included where guests are on, could reach this
+machine's own network and the services on it through the relay.
+
+To allow chosen private addresses, set `TURN_ALLOWED_PEER_IPS` in `.env`: single
+addresses or `start-end` ranges, private only, separated by commas, for example
+`TURN_ALLOWED_PEER_IPS=<first address of your home range>-<last address>`. Any
+other value stops coturn with a plain message. Recreate coturn after changing it
+(`docker compose --profile turn up -d --force-recreate coturn`). Allowing the
+whole 172.16-172.31 private block reopens Docker's internal network, so list
+only the addresses you need.
+
+For coturn installed by hand, copy the same `denied-peer-ip`, `no-tcp-relay`
+and `no-multicast-peers` lines from `turn-server/turnserver.conf.template`.
 
 ## Optional coturn deployment
 

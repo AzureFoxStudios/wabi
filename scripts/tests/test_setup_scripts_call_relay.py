@@ -396,5 +396,54 @@ class WindowsSetupCallRelayTest(unittest.TestCase):
         self.assertNotIn('will not connect', text)
 
 
+TURN_SETUP = ROOT / 'docs' / 'deployment' / 'TURN_SETUP.md'
+ENV_EXAMPLE = ROOT / '.env.example'
+
+
+class CallRelayDocsTest(unittest.TestCase):
+    """TURN_SETUP.md says what the setup scripts do with the call relay.
+
+    It cannot prove that the words match what a real install does; the
+    launch.sh, Windows and coturn tests above and the owner's checks cover that.
+    """
+
+    def doc(self) -> str:
+        return TURN_SETUP.read_text()
+
+    def test_has_the_script_and_peer_sections(self):
+        headings = [line.lstrip('#').strip() for line in self.doc().splitlines()
+                    if line.startswith('#')]
+        self.assertIn('Installs made by the setup scripts', headings)
+        self.assertIn('Where the relay may send traffic', headings)
+
+    def test_old_secret_name_is_called_unread(self):
+        doc = self.doc()
+        self.assertIn('TURN_SHARED_SECRET', doc)
+        self.assertRegex(doc, r'TURN_SHARED_SECRET[^.]*never read')
+
+    def test_names_the_settings_ports_and_limits(self):
+        doc = self.doc()
+        for word in ('TURN_HMAC_KEY', 'WABI_TURN_ENABLED', 'WABI_TURN_URI',
+                     'LAUNCH_CALL_RELAY_SWITCH', 'TURN_ALLOWED_PEER_IPS',
+                     '49160-49200', '3478', 'tunnel', 'no-tcp-relay'):
+            self.assertIn(word, doc)
+
+    def test_cgnat_paragraph_mentions_the_setup_scripts(self):
+        paragraphs = re.split(r'\n\s*\n', self.doc())
+        cgnat = [p for p in paragraphs if p.startswith('An HTTP tunnel can expose Wabi behind CGNAT')]
+        self.assertEqual(len(cgnat), 1)
+        paragraph = ' '.join(cgnat[0].split())
+        self.assertIn('setup scripts', paragraph)
+        self.assertIn('Do not advertise a private address to public clients', paragraph)
+
+    def test_makes_no_availability_promises(self):
+        doc = self.doc()
+        self.assertNotIn('production HA', doc)
+        self.assertNotIn('guaranteed', doc.lower())
+
+    def test_plain_compose_example_keeps_the_relay_off(self):
+        self.assertRegex(ENV_EXAMPLE.read_text(), r'(?m)^WABI_TURN_ENABLED=false$')
+
+
 if __name__ == '__main__':
     unittest.main()
