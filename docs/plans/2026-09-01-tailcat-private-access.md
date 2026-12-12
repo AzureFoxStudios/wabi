@@ -45,7 +45,8 @@ Blocked devices still come from all keys, so a block holds whoever holds the dev
 whose account cannot be read is left off and checked again after a bounded delay. `keys.json` is
 never rewritten for this: refused keys stay in it until an admin forgets them. One catch: the
 desktop app uses one fixed key per computer, and a key another account already holds cannot be
-registered again (409, "ask an admin"), so a guest who later registers as a member gets a new
+registered again (409 `DEVICE_KEY_HELD` since `06910fd`, answer P2: "Ask the server owner or an
+admin to forget the old key"; before that it was 400 "Device key belongs to another member"), so a guest who later registers as a member gets a new
 account and cannot register the same computer until an admin forgets the old guest key (admins
 outrank guests, so they can). This decides who gets a way in; it is not a privacy promise — the
 pipe stays transport only (decision 6).
