@@ -216,12 +216,21 @@ async fn open(data_dir: &Path) -> Fixture {
 /// Switch an account off in the users projection (pattern from
 /// `auth_credentials.rs`'s owner-target tests).
 fn switch_off(state: &AppState, user_id: i64) {
+    set_active(state, user_id, false);
+}
+
+/// Switch an account back on, the same way.
+fn switch_on(state: &AppState, user_id: i64) {
+    set_active(state, user_id, true);
+}
+
+fn set_active(state: &AppState, user_id: i64, active: bool) {
     let projection = state.wdb.engine().projection_state();
     let key = (user_id as u64).to_be_bytes();
     let mut record =
         wabidb::projections::users::decode_record(&projection.get("users", &key).unwrap())
             .unwrap();
-    record.is_active = false;
+    record.is_active = active;
     projection.insert(
         "users",
         key.to_vec(),
@@ -335,6 +344,19 @@ async fn banned_and_switched_off_devices_leave_the_listener_and_return_on_unban(
     tokio::time::sleep(Duration::from_millis(600)).await;
     assert_eq!(spawn_count(&args_log), before + 1, "unchanged re-check restarted the listener");
 
+    // 4b) Switching B back on and asking for a re-check brings B back, with
+    // one restart and no new registration.
+    let before = spawn_count(&args_log);
+    switch_on(&state, b);
+    state.tailcat.recheck_key_owners().await;
+    let args = wait_for_spawn_after(&args_log, before, "after switching B back on").await;
+    assert!(args.contains(&nodekey('3')), "switched-on B's key did not come back: {args}");
+    assert!(args.contains(&nodekey('1')), "owner's key dropped: {args}");
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(spawn_count(&args_log), before + 1, "exactly one restart");
+    assert_eq!(access_of(&owner_access(&state, viewer).await, "b-key"), "member");
+    wait_for(&state, |s| s.running, "listener running after B came back").await;
+
     // 5) Two bans, each followed at once by a re-check, run together: one
     // restart, and it leaves both off.
     let before = spawn_count(&args_log);
@@ -363,6 +385,58 @@ async fn banned_and_switched_off_devices_leave_the_listener_and_return_on_unban(
         keys_before,
         "keys.json changed"
     );
+
+    state.tailcat.set_enabled(false, owner).await.unwrap();
+    state.tailcat.shutdown().await;
+    std::env::remove_var("WABI_TAILCAT_BINARY");
+}
+
+/// The owner's own devices stay on the listener when the owner's account is
+/// switched off; a member switched off by the same re-check is left off, so
+/// the re-check is seen to run.
+#[tokio::test]
+async fn switching_the_owner_off_keeps_the_owners_devices_on_the_listener() {
+    let _env = ENV_LOCK.lock().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let args_log = tmp.path().join("spawn-args.log");
+    let mock = write_mock_binary(tmp.path(), &args_log);
+    std::env::set_var("WABI_TAILCAT_BINARY", &mock);
+    let data_dir = tmp.path().join("data");
+    let Fixture { state, owner, a, c, viewer, .. } = open(&data_dir).await;
+
+    write_keys(
+        &data_dir,
+        &[
+            record("owner-key", owner, '1', true),
+            record("a-key", a, '2', true),
+            record("c-key", c, '4', true),
+        ],
+    );
+    state.tailcat.set_enabled(true, owner).await.unwrap();
+    wait_for(
+        &state,
+        |s| s.running && spawn_count(&args_log) > 0,
+        "listener running",
+    )
+    .await;
+    let args = last_spawn_args(&args_log);
+    assert!(args.contains(&nodekey('1')) && args.contains(&nodekey('2')), "{args}");
+
+    let before = spawn_count(&args_log);
+    switch_off(&state, owner);
+    switch_off(&state, a);
+    state.tailcat.recheck_key_owners().await;
+    let args = wait_for_spawn_after(&args_log, before, "after switching A off").await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(spawn_count(&args_log), before + 1, "exactly one restart");
+    assert_eq!(last_spawn_args(&args_log), args);
+    assert!(!args.contains(&nodekey('2')), "switched-off A's key reached the listener: {args}");
+    assert!(args.contains(&nodekey('4')), "C's key missing: {args}");
+    assert!(args.contains(&nodekey('1')), "switched-off owner's key was cut off: {args}");
+
+    let json = owner_access(&state, viewer).await;
+    assert_eq!(access_of(&json, "owner-key"), "member", "{json}");
+    assert_eq!(access_of(&json, "a-key"), "inactive", "{json}");
 
     state.tailcat.set_enabled(false, owner).await.unwrap();
     state.tailcat.shutdown().await;
