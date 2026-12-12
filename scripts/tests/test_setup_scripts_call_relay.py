@@ -352,9 +352,51 @@ class LaunchShCallRelayTest(unittest.TestCase):
                             f'WABI_TURN_ENABLED=true\nWABI_TURN_URI={uri}\n')
                     env_file, code, output, _ = self.run_settle(text, profile=profile)
                     self.assertEqual(code, 1, output)
-                    self.assertIn('WABI_TURN_URI in .env is', output)
+                    self.assertIn('WABI_TURN_URI in .env is not an address the server accepts', output)
+                    self.assertIn('line 4', output)
+                    launch_lines = '\n'.join(l for l in output.splitlines() if l.startswith('[launch]'))
+                    raw = uri.strip('"')
+                    self.assertNotIn(raw, launch_lines)
                     self.assertNotIn('Call relay: on', output)
                     self.assertEqual(env_file.read_text(), text)
+
+    def test_refused_relay_line_never_repeats_its_value(self):
+        # A login or password written into WABI_TURN_URI must never be printed.
+        # This cannot prove what a terminal, CI or journal keeps.
+        cases = [
+            ('WABI_TURN_ENABLED=true\nWABI_TURN_URI=turn:u:zq-pass@relay.example.org:3478\n',
+             'WABI_TURN_URI', 'line 4', 'zq-pass', 'it contains a login (@)'),
+            ('WABI_TURN_ENABLED=true\nWABI_TURN_URI=turn:relay.example.org/zq-path\n',
+             'WABI_TURN_URI', 'line 4', 'zq-path', 'it contains a space, path, query or comment'),
+            ('WABI_TURN_ENABLED=true\nWABI_TURN_URI=turn:[zq-brkt]:3478\n',
+             'WABI_TURN_URI', 'line 4', 'zq-brkt', 'the host is not a valid name or IP address'),
+            ('WABI_TURN_ENABLED=zq-maybe\n',
+             'WABI_TURN_ENABLED', 'line 3', 'zq-maybe', 'is not true or false'),
+        ]
+        for tail, name, line, value, phrase in cases:
+            for profile in (True, False):
+                with self.subTest(value=value, profile=profile):
+                    text = 'TURN_HMAC_KEY=k1\nTURN_EXTERNAL_IP=203.0.113.7\n' + tail
+                    env_file, code, output, _ = self.run_settle(text, profile=profile)
+                    self.assertEqual(code, 1, output)
+                    self.assertEqual(env_file.read_text(), text)
+                    self.assertIn(name, output)
+                    self.assertIn(line, output)
+                    self.assertIn(phrase, output)
+                    self.assertNotIn(value, output)
+                    self.assertNotIn('Call relay: on', output)
+
+    def test_refused_relay_uri_names_the_line_in_force(self):
+        text = ('TURN_HMAC_KEY=k1\nWABI_TURN_URI=turn:203.0.113.7:3478\nTURN_EXTERNAL_IP=203.0.113.7\n'
+                'WABI_TURN_ENABLED=true\nWABI_TURN_URI=turn:host:99999\n')
+        for profile in (True, False):
+            with self.subTest(profile=profile):
+                env_file, code, output, _ = self.run_settle(text, profile=profile)
+                self.assertEqual(code, 1, output)
+                self.assertEqual(env_file.read_text(), text)
+                self.assertIn('line 5', output)
+                self.assertIn('the port is not 1-65535', output)
+                self.assertNotIn('99999', output)
 
     def test_operator_uri_the_server_accepts_passes(self):
         for uri in self.ACCEPTED_URIS:

@@ -461,6 +461,54 @@ settle_call_relay_env() {
     fi
     return 0
   }
+  # Prints a fixed phrase saying why _relay_uri_ok refused a value. It never
+  # repeats the value, which may hold a login and a password.
+  _relay_uri_reason() {
+    local LC_ALL=C rest="$1" host port=""
+    if [[ "${rest,,}" == turns:* ]]; then
+      rest="${rest:6}"
+    elif [[ "${rest,,}" == turn:* ]]; then
+      rest="${rest:5}"
+    fi
+    rest="${rest#//}"
+    if [[ -z "$rest" ]]; then
+      echo 'it is empty'
+    elif [[ "$rest" == *@* ]]; then
+      echo 'it contains a login (@)'
+    elif [[ "$rest" =~ [[:space:]/?#\\] ]]; then
+      echo 'it contains a space, path, query or comment'
+    else
+      if [[ "$rest" == \[* ]]; then
+        host="${rest#\[}"
+        host="${host%%\]*}"
+        if [[ "$rest" != *\]* ]] || ! _relay_ipv6_ok "$host"; then
+          echo 'the host is not a valid name or IP address'
+          return 0
+        fi
+        rest="${rest#*\]}"
+        if [[ "$rest" == :* ]]; then port="${rest#:}"; elif [[ -n "$rest" ]]; then
+          echo 'it does not match host[:port] or turn[s]:host[:port]'
+          return 0
+        fi
+      else
+        host="${rest%%:*}"
+        if [[ "$rest" == *:* ]]; then port="${rest#*:}"; fi
+        if ! _relay_uri_ok "$host"; then
+          echo 'the host is not a valid name or IP address'
+          return 0
+        fi
+      fi
+      if [[ "$rest" == *:* ]] && ! _relay_uri_ok "turn:example.org:$port"; then
+        echo 'the port is not 1-65535'
+      else
+        echo 'it does not match host[:port] or turn[s]:host[:port]'
+      fi
+    fi
+  }
+  # Prints the number of the line in .env that is in force (the last one).
+  _relay_line_number() {
+    grep -nE "^$1=" "$ENV_FILE" 2>/dev/null | tail -n 1 | cut -d: -f1 || true
+  }
 
   if [[ ! -f "$ENV_FILE" ]]; then
     return 0
@@ -484,7 +532,7 @@ settle_call_relay_env() {
     case "$enabled" in
       true|false|1|0) ;;
       *)
-        echo "[launch] WABI_TURN_ENABLED in .env is '$enabled_raw'. The server refuses to start unless it is true or false. Fix or delete that line and run again." >&2
+        echo "[launch] WABI_TURN_ENABLED in .env is not true or false (line $(_relay_line_number WABI_TURN_ENABLED)). The server refuses to start like that. Fix or delete that line and run again." >&2
         exit 1
         ;;
     esac
@@ -531,8 +579,9 @@ settle_call_relay_env() {
         _relay_write LAUNCH_CALL_RELAY_SWITCH on
         enabled="true"
       fi
-    elif [[ -n "$host" && -n "$uri_value" ]]; then
+    elif [[ -n "$host" && -n "$uri_value" ]] && _relay_uri_ok "$uri_value"; then
       # ENABLED is true: warn when the URI names another IP. Change nothing.
+      # A URI the server refuses is reported in (d) without its value.
       uri_host="${uri_value#*:}"
       [[ "${uri_value,,}" == turn:* || "${uri_value,,}" == turns:* ]] || uri_host="$uri_value"
       uri_host="${uri_host#//}"
@@ -573,7 +622,7 @@ settle_call_relay_env() {
       exit 1
     fi
     if ! _relay_uri_ok "$uri_value"; then
-      echo "[launch] WABI_TURN_URI in .env is '$uri_value'. The server refuses to start unless it is host[:port] or turn[s]:host[:port] (bracketed IPv6, no path, credentials or query). Fix that line or set WABI_TURN_ENABLED=false, and run again." >&2
+      echo "[launch] WABI_TURN_URI in .env is not an address the server accepts (line $(_relay_line_number WABI_TURN_URI): $(_relay_uri_reason "$uri_value")). The server refuses to start like that. Fix that line or set WABI_TURN_ENABLED=false, and run again." >&2
       exit 1
     fi
     if [[ -z "$effective_secret" ]]; then
