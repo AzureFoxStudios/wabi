@@ -8787,5 +8787,319 @@
   "frontend": "frontend/ changed since 78ff243 (one file: frontend/src/lib/api/tailcat.ts, +4 lines). bun test --isolate src/lib: 3699 pass, 3 skip, 1 fail, 1 error; the only failure is src/lib/workspaces/sheets/fileAdapter.test.ts (Cannot find package 'xlsx'; node_modules/xlsx is absent), which is the documented proxy-tarball issue in the skill. bun run check: 4 errors, all \"Cannot find module 'xlsx'\" (fileAdapter.ts lines 1, 38, 92 and fileAdapter.test.ts line 2), plus 115 warnings, matching the documented xlsx-only pattern. node scripts/check-i18n.mjs: all locale files match base keys (OK).",
   "tree_clean": true,
   "notes": "Full suite (cargo test --locked -p wabi-server --features addons --no-fail-fast, 92 \"test result\" lines, exit 101) log: <scratch>/after-8c4-tests.log. Totals summed from those lines: 1606 passed, 12 failed, 12 ignored. All 12 failures are on the sandbox-only list (empty frontend/build, no IPv6, root user), so no non-listed failure and no repeat runs were needed. Per-target failures: boot_brand_injection 6, lib 4 (anchor, app_router, rate_limit, listener), channel_access_contract 1, recovery_peer_operator_contract 1. src-tauri/ has no changes since 78ff243, so no Tauri tests were needed. The per-target repeat logs are rep1.log to rep3.log in the same scratchpad directory. git status --short is empty. Not run: power-loss and features-full CI jobs, and workspace-wide tests beyond wabi-server and wabi-tailcat lib."
+ },
+ "wf_3a19bb17-55f/fix8:r8c3-docs-restore-step-builds-and-fits-podman": {
+  "status": "fixed",
+  "what_changed": "Only docs and a new test. BACKUP_AND_RECOVERY.md:\n(1) Both places that build wabi-instance-snapshot (the paragraph on the stopped-instance tool and restore step 7) now run `mkdir -p frontend/build` before the cargo build. They name the toolchain: Rust 1.93 from rust-toolchain.toml, plus pkg-config and libssl-dev. For an operator with no Rust installed they give a build inside docker.io/library/rust:1.93, the image the Dockerfile uses. They also say what was tried and what was not.\n(2) Step 7 now has a separate Docker line (sudo -u '#1000') and a rootless Podman line (`podman unshare` to run the tool, then `podman unshare chown -R 1000:1000 data/wabi-server`). It says the Podman line was checked by reading docker-compose.yml only.\n(3) If the tool was run as root, step 7 now says to chown -R the whole restored data directory, not only jwt_secret. That covers a wabidb/.lock created by root, and the step says to change that lock's owner, never remove it. It also says a root-owned signed-out-on-restore file is harmless, because the server only removes it.\n(4) A leftover .jwt_secret-<random>.tmp file holds an unused key and can be deleted; the old key stays in force until a run completes.\n(5) A new paragraph after the plain-restore paragraph: an archive or snapshot taken before the restored copy's first start carries the marker, so restoring it signs everyone out too. If the server refuses to start because it cannot record the sign-out, fix the cause and start again; do not delete the marker. The one exception: the server says everyone was signed out but the marker could not be removed, and asks for it to be removed by hand (that message is in auth_revocations.rs).\nSELF-HOST-GUIDE.md now gives the first-start sign-out as the reason Lore connect tokens stop working. The Dockerfile, the notification sentences and the rate-limit sentences were not touched.",
+  "files": [
+   "docs/deployment/BACKUP_AND_RECOVERY.md",
+   "docs/deployment/SELF-HOST-GUIDE.md",
+   "scripts/tests/test_restore_guide_contract.py"
+  ],
+  "targets_touched": [
+   "scripts/tests (python unittest)"
+  ],
+  "test": "scripts/tests/test_restore_guide_contract.py checks five things:\n- Every paragraph or step that builds the tool runs `mkdir -p frontend/build` before the build and names rust-toolchain.toml, its channel, pkg-config, libssl-dev and the Dockerfile's rust image (the channel and image are read from those files).\n- Step 7 has `podman unshare`.\n- The root fallback has chown -R, names signed-out-on-restore and .jwt_secret-, and no longer says only 'repeat step 5 for data/jwt_secret'.\n- The paragraph after the plain-restore paragraph covers the marker, the first start and 'do not delete the marker'.\n- SELF-HOST-GUIDE gives the first-start sign-out as the cause.\nIt shows the words are there, not that the commands work. Results: the new test passes 5 of 5, and all 119 tests under scripts/tests pass.\n\nThe build claim was proven once by hand, in a fresh clone in the scratchpad (since deleted), with CARGO_TARGET_DIR pointing at this repo's target folder. Without frontend/build, `cargo check --locked -p wabi-server --bin wabi-instance-snapshot` failed with \"error: #[derive(RustEmbed)] folder '<scratch>/fresh/core/crates/wabi-server/../../../frontend/build' does not exist\". After `mkdir -p frontend/build` it finished in 36.62s (rustc 1.93.1).",
+  "failed_before_fix": "FAILED (failures=6): 'mkdir -p frontend/build' not found in the tool paragraph or in step 7; 'podman unshare' not found in step 7; 'repeat step 5 for `data/jwt_secret`' unexpectedly found in step 7; 'signed-out-on-restore' not found in the paragraph after the plain-restore paragraph; 'its first start signs every account out' not found in SELF-HOST-GUIDE.md.",
+  "left_visible": "Not run here: rootless Podman (no Podman in this sandbox), the docker/podman run build inside rust:1.93, and the release build; only cargo check was tried. The guide says this in its own words. The owner still has to restore a copy on real Docker and Podman, follow step 7, start the server and sign in. A tool built inside the rust image may not run on an older host because of glibc/OpenSSL versions; the guide says to run it inside the same image in that case.",
+  "not_done": "The Dockerfile was not changed: whether the image should ship the tool is question R5, which the owner has not answered.",
+  "commit": "b868f94"
+ },
+ "wf_3a19bb17-55f/fix8:q44-bad-port-value-refuses-and-refusal-names-no-port": {
+  "status": "fixed",
+  "commit": "86b6f82",
+  "what_changed": "1) startup.rs: WABI_OPERATOR_PORT is read with std::env::var_os. operator_door_plan now takes Option<&OsStr>. When a secret is set, a value that is present but not valid UTF-8 returns OperatorDoor::Invalid. Its message names WABI_OPERATOR_PORT and says \"not valid text\", so the server refuses to start. Without a secret the door stays closed with the same warning as before. 2) app_router.rs refuse_operator_paths: the 403 text is now \"Operator commands are served only on this machine's operator door; see the break-glass operator section of docs/SECURITY-MODEL.md\". It names no port, no variable name and does not say whether a door is open. The status code and the Cache-Control \"no-store, private\" header are unchanged. The door, its secret check and its start-up messages are unchanged. 3) The REFUSAL constant in tests/operator_door_contract.rs follows the new text, so every existing refusal assertion still checks it. docs/SECURITY-MODEL.md section 7 quotes the new text and says a non-text value is malformed. The docs that tell the owner the port (3091 / WABI_OPERATOR_PORT) are untouched. tests/checkpoint_operator_contract.rs does not quote the text, so it was not changed, and it still passes (9 passed, 1 ignored).",
+  "files": [
+   "core/crates/wabi-server/src/startup.rs",
+   "core/crates/wabi-server/src/app_router.rs",
+   "core/crates/wabi-server/tests/operator_door_contract.rs",
+   "docs/SECURITY-MODEL.md"
+  ],
+  "targets_touched": [
+   "wabi-server --lib",
+   "operator_door_contract",
+   "checkpoint_operator_contract"
+  ],
+  "test": "New tests:\n- Unit test startup::operator_door_tests::operator_door_plan_refuses_a_port_that_is_not_text: bytes b\"30\\xff91\" with a secret set give Invalid naming WABI_OPERATOR_PORT.\n- Contract test operator_door_contract::main_router_refusal_names_no_port: GET /api/operator/status on build_app_router, both without and with the secret. It checks for a 403 whose text has no \"3091\", no digit, no WABI_OPERATOR_PORT, names docs/SECURITY-MODEL.md and equals REFUSAL.\n- Contract test operator_door_contract::operator_port_that_is_not_text_refuses_to_start: starts the real binary with a non-UTF-8 WABI_OPERATOR_PORT and expects it to refuse to start, with a message naming the variable.\n\nResults after the change:\n- operator_door_contract: 10/10 passed.\n- checkpoint_operator_contract: 9 passed, 1 ignored.\n- --lib: 668 passed, 4 failed, 3 ignored. All 4 failures are on the sandbox-only list (frontend build or IPv6).",
+  "failed_before_fix": "Unit test, with the signature already taking OsStr but the old to_str().ok() behaviour: \"panicked at core/crates/wabi-server/src/startup.rs:991:9: Defaulted(3091)\".\nRouter test before the text change: \"panicked at core/crates/wabi-server/tests/operator_door_contract.rs:185:9: Operator commands are served only on the local operator port (WABI_OPERATOR_PORT, default 3091)\".\nBinary test with the old startup.rs restored for the run (startup.rs checked out, run, then the new version copied back; never committed): \"panicked at core/crates/wabi-server/tests/operator_door_contract.rs:324:13: wabi-server kept running although its operator door could not open\" (120 s).",
+  "left_visible": "Any caller, including an anonymous internet caller, still gets a 403 from the main listener for /api/operator paths, so they still learn that the routes exist. They no longer learn a port number or whether a door is configured. Anyone who can run programs on the server machine and read its environment can still use the door, as before. The record's row 44 text, which says the 403 reveals the door's port, was not edited, because the task named only these files.",
+  "not_done": "rustfmt is not installed for the pinned toolchain in this sandbox, so formatting was not machine-checked; the code was kept to the existing style. The full server suite was not run, only the touched targets. No frontend change. Not tried on a real server."
+ },
+ "wf_3a19bb17-55f/fix8:r2-door-weak-secret-warns-loudly": {
+  "status": "fixed",
+  "what_changed": "Added `operator_secret_weakness` and `operator_secret_warning` to `api/operator.rs`. A secret counts as weak if it is shorter than 24 characters (counted with `chars()`), wrapped in angle brackets, starts with `REPLACE_ME` (case ignored), or equals one of the documentation's example values: `<your-local-operator-secret>` or `<secret>`. A grep of `docs/` found no other examples.\n\nIn `startup.rs`, once the door has bound in the Explicit/Defaulted arm, a weak secret produces one `tracing::warn` line with the text the task gives. The value is never in it. The server still starts and the door stays open.\n\n`OperatorStatus` gained an optional `secretWarning` field, sent only when the secret is weak. With a strong secret the status reply is unchanged. An empty or unset secret still means no door and no warning.\n\n`operator_door_plan` and its test, `operator_auth` and the secret comparison are untouched.\n\nThe test file's running-server helper was split into `start_with_door` plus `start_command`, so a test can start the server with a different secret. Existing tests behave the same.",
+  "files": [
+   "core/crates/wabi-server/src/api/operator.rs",
+   "core/crates/wabi-server/src/startup.rs",
+   "core/crates/wabi-server/tests/operator_door_contract.rs"
+  ],
+  "targets_touched": [
+   "operator_door_contract",
+   "wabi-server --lib"
+  ],
+  "test": "Subprocess test `weak_operator_secret_starts_and_warns` in `tests/operator_door_contract.rs`, run three times against the real binary:\n- `short-secret`: server comes up, log has the warning exactly once, status reply on the door is 200 with `secretWarning`.\n- `<your-local-operator-secret>`: same checks as above.\n- A random 38-character value: no warning, and the reply keeps only its three old keys.\n\nIn every run, neither the log nor stderr nor the reply contains the secret.\n\nUnit test `operator_secret_weakness_flags_short_and_example_values` in `api/operator.rs`:\n- Some for `secret`, a 23-character value, both example values in either case, and REPLACE_ME values.\n- None for a 24-character value, 64-character hex, a 32-character uuid, and the three integration-test secrets copied in.\n\nResults after the change:\n- `operator_door_contract`: 11/11 pass.\n- `--lib`: 669 pass, 4 fail. All four are on the sandbox-only list: `anchor`, `app_router` embedded, `listener` IPv6 and `rate_limit` cold boot.",
+  "failed_before_fix": "panicked at core/crates/wabi-server/tests/operator_door_contract.rs:598:17: the log warns about a weak secret (WABI_OPERATOR_SECRET is weak)\n\n(This was the `short-secret` run. The server had started, and the door's status call had already answered 200 before this assertion. The unit test did not compile before the change because the function did not exist.)",
+  "left_visible": "- **Secret is still guessable.** A weak secret still opens the door, as the owner's warn default requires. Any local program can guess it at full speed until the owner replaces it, the same as before.\n- **Where the warning shows.** The log line goes only to the server's log file under `WABI_LOG_DIR` (default `./logs`), the only place this server writes tracing. It is not printed to stderr, so it will not show in `docker logs` unless that folder is looked at.\n- **Who sees `secretWarning`.** Only callers who already know the secret and come in through the door on 127.0.0.1. It never contains the value.\n- **Not caught.** Secrets like 24 copies of `a` pass. Nobody can prove that anyone reads the log.",
+  "not_done": "- Refusing to start on a weak secret (the other answer to question T2) is not built.\n- No docs were changed, because the task listed no doc files.\n- Not tried in Docker or on a real server.",
+  "commit": "173a5ad"
+ },
+ "wf_3a19bb17-55f/fix8:r2-door-never-throttles-the-operator": {
+  "status": "fixed",
+  "commit": "e849838",
+  "what_changed": "I removed the rate-limit layer and its comment from build_operator_router in core/crates/wabi-server/src/app_router.rs. In their place is a comment: every caller of the door is 127.0.0.1, so a throttle cannot tell the operator from a guesser. What protects the door is a long random secret, and a weak one is warned about. These stay as they were: the nest, the instance_operations layer, where the checkpoint merge sits, the body limits and the main listener's limiter.\n\nI renamed operator_door_rate_limits_repeated_secret_attempts to operator_door_never_turns_the_right_secret_away and rewrote its doc comment. It sends 30 wrong-secret requests each to status, checkpoints/ and reset-owner (reset-owner with a valid body). Every one must get exactly 403 and none may get 429, and the owner must be unchanged afterwards. Right after those, the right secret must get 200 on status and 200 on revoke-all.\n\nNo permission check changed: operator_auth and the secret comparison are untouched. The commit message says this, notes that guessing was already unlimited through the checkpoint routes, and explains the changed test expectation. All 11 tests in operator_door_contract pass. The commit is pushed to claude/bold-pasteur-gfch5s and git status is empty.\n\nThe commit trailer uses \"[tool name removed]\", the attribution from the session's system reminder, not the \"[tool name removed]\" line in the task text.",
+  "files": [
+   "core/crates/wabi-server/src/app_router.rs",
+   "core/crates/wabi-server/tests/operator_door_contract.rs"
+  ],
+  "targets_touched": [
+   "operator_door_contract"
+  ],
+  "test": "CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons --test operator_door_contract operator_door_never_turns_the_right_secret_away",
+  "failed_before_fix": "panicked at core/crates/wabi-server/tests/operator_door_contract.rs:540:9: /api/operator/status: a wrong-secret flood got 429: [403 x20, 429 x10]",
+  "left_visible": "Anyone who can run programs on the server machine can now guess WABI_OPERATOR_SECRET through status, reset-owner and revoke-all as fast as the machine allows. That was already true through the checkpoint routes. A weak secret is only warned about, not refused (question T2 is still with the owner). A local program can still flood the door and use CPU, but the right secret is never answered with 429. Wrong secrets still get 403. Nothing about a real multi-user machine is proven.",
+  "not_done": "Docs were not edited, because the task named only the two files. The row for answer 44 in docs/plans/2026-12-08-authorization-adjudication.md still says the door has a per-peer rate limit and needs updating when the round is recorded. I did not run the full wabi-server suite, only the touched test target."
+ },
+ "wf_3a19bb17-55f/fix8:r2-door-refusals-say-what-happened": {
+  "status": "fixed",
+  "what_changed": "operator_auth keeps its 403 and the same checks, but the two refusal texts changed. A wrong or missing secret now gets \"Wrong or missing operator secret. Send the value of WABI_OPERATOR_SECRET from this server's settings in the x-operator-secret header.\" A forwarded or non-loopback request gets \"Operator commands must come straight from a program on this machine, not through a proxy, tunnel or forwarder.\" The checkpoint routes call operator_auth, so they get the same texts. reset_owner now takes Result<Json<ResetOwnerInput>, JsonRejection> and runs operator_auth before it reads the body. With the right secret, a bad body gets 400 \"reset-owner needs a JSON body such as {\\\"userId\\\": 2}\". build_operator_router has a fallback that answers 404 {\"error\":\"This port serves only the operator commands under /api/operator.\"}. That also covers unknown paths under /api/operator. The reset-owner entry is removed from NON_ACCOUNT_OR_BODY_FIRST, so the stricter default rule (401 or 403) now covers it. The main listener's refusal text is unchanged. The existing assertions in operator_door_serves_break_glass_and_checkpoints are unchanged and pass. The texts say nothing about the secret's value or length.",
+  "files": [
+   "core/crates/wabi-server/src/api/operator.rs",
+   "core/crates/wabi-server/src/app_router.rs",
+   "core/crates/wabi-server/tests/operator_door_contract.rs",
+   "core/crates/wabi-server/tests/authz_default_deny_contract.rs"
+  ],
+  "targets_touched": [
+   "operator_door_contract",
+   "authz_default_deny_contract"
+  ],
+  "commit": "845ed6a",
+  "test": "New test operator_door_refusals_say_what_happened in tests/operator_door_contract.rs. It checks the exact texts for a wrong secret, no secret and a forwarded request on status and checkpoints. It checks that reset-owner with a wrong or missing secret and the body \"not json\" gets 403, and a forwarded reset-owner gets the forwarded text. It checks that reset-owner with the right secret and a bad body (\"not json\", {}, {\"userId\":\"two\"}) gets 400 with the new text, and that the owner is unchanged. It checks that /api/channels, / and /api/operator/no-such-command get 404 with the fallback text. In authz_default_deny_contract, with the reset-owner entry removed, the route must answer 401 or 403 to an anonymous {}. After the change both targets pass in full: 12/12 and 1/1. These related targets also pass: checkpoint_operator, instance_checkpoint, service_access, request_body_limit, account_recovery, restore_sign_out, live_checkpoint_archive, install_from_nothing, metrics_access, tailcat_ban_cutoff and field_pilot. Two tests failed, and both are on the skill's sandbox-only list. recovery_peer_operator_contract::allocated_cleanup_failure_closes_admission_and_restart_refuses_remnants needs a non-root user. app_router::embedded_immutable_tests::only_exact_public_immutable_paths_are_local needs a real frontend build.",
+  "failed_before_fix": "operator_door_contract: \"assertion `left == right` failed: /api/operator/status secret given: true / left: String(\\\"Operator secret required (set WABI_OPERATOR_SECRET)\\\") / right: \\\"Wrong or missing operator secret. Send the value of WABI_OPERATOR_SECRET from this server's settings in the x-operator-secret header.\\\"\". authz_default_deny_contract: \"POST /operator/reset-owner (core/crates/wabi-server/src/api/operator.rs) answered 422 Unprocessable Entity to a request with no credential: Failed to deserialize the JSON body into the target type: missing field `userId` at line 1 column 2\".",
+  "left_visible": "Any local program that can reach 127.0.0.1 on the door port still gets a 403 that shows the operator routes exist and names the WABI_OPERATOR_SECRET setting and the x-operator-secret header. It does not get the secret's value or length. A local caller also learns from the fallback text that the port is the operator door. A caller with the right secret learns what body reset-owner expects. Nobody has judged whether the new wording reads well to a person.",
+  "not_done": "Nothing the task named is left. The main listener's refusal text is unchanged on purpose: q44-bad-port-value-refuses-and-refusal-names-no-port owns it."
+ },
+ "wf_3a19bb17-55f/fix8:r2-door-timeout-ignores-http-timeout-setting": {
+  "status": "fixed",
+  "what_changed": "The operator door no longer uses the main listener's timeout, so `WABI_HTTP_TIMEOUT_SECS` can no longer make status, reset-owner or revoke-all fail there. I also ran the end-to-end check on the old code first, and it did fail, so review note #3 is confirmed by a run, not just by reading.\n\nChanges:\n- In `app_router.rs`, a new `pub fn operator_door_timeout() -> Duration` always returns 30 seconds and never reads the environment.\n- A new `pub async fn operator_door_timeout_middleware` wraps the request in `tokio::time::timeout(operator_door_timeout(), next.run(request))`. When time runs out it answers 408 with `{\"error\":\"The operator command did not finish within 30 seconds. Check the server log before trying again; part of it may already have been done.\"}`.\n- `build_operator_router` uses this middleware on the `/api/operator` nest where it used `api_timeout_layer()` before.\n- Unchanged: `api_timeout_layer()`, the main listener's `/api` timeout, and the checkpoint routes, which get no new timeout.\n- One file the task did not list: the `[dev-dependencies]` of `core/crates/wabi-server/Cargo.toml` now include tokio's `test-util` feature, which the paused-clock test the task asks for (`#[tokio::test(start_paused = true)]`) needs. `Cargo.lock` did not change, and the tests ran with `--locked`.\n\nPushed as commit 47bc989 to `claude/bold-pasteur-gfch5s`; `git status --short` is empty.",
+  "files": [
+   "core/crates/wabi-server/src/app_router.rs",
+   "core/crates/wabi-server/tests/operator_door_timeout_contract.rs",
+   "core/crates/wabi-server/Cargo.toml"
+  ],
+  "targets_touched": [
+   "operator_door_timeout_contract",
+   "operator_door_contract",
+   "checkpoint_operator_contract"
+  ],
+  "test": "New test file `core/crates/wabi-server/tests/operator_door_timeout_contract.rs`. Before any AppState is built, a `Once` sets `WABI_HTTP_TIMEOUT_SECS=0` and a 38-character `WABI_OPERATOR_SECRET`. It has three tests:\n- `operator_door_timeout_is_thirty_seconds_whatever_the_http_timeout_setting` checks that `operator_door_timeout()` is 30 seconds while the setting is 0.\n- `door_middleware_cuts_off_at_thirty_seconds_in_plain_words` runs on a paused clock: a handler that sleeps 31 seconds gets 408 with the new text, and one that sleeps 29 seconds gets 200.\n- `door_commands_work_with_http_timeout_zero` sends status, reset-owner and revoke-all to `build_operator_router`. All three get 200 and the owner changes.\n\nAfter the change, all 3 pass. The other two touched targets also pass: `operator_door_contract` (12 passed) and `checkpoint_operator_contract` (9 passed, 1 ignored).",
+  "failed_before_fix": "Stop condition: on the old code the new file did not compile: \"error[E0432]: unresolved imports `wabi_server::app_router::operator_door_timeout`, `wabi_server::app_router::operator_door_timeout_middleware`\".\n\nEnd-to-end check on the old code (a temporary copy holding only the end-to-end test; it was deleted and not committed): \"assertion `left == right` failed: reset-owner on the door: null / left: 408 / right: 200\". Status answered 200 first. Then reset-owner answered 408 with an empty body once `WABI_HTTP_TIMEOUT_SECS=0` was set.",
+  "left_visible": "`WABI_HTTP_TIMEOUT_SECS` still sets the main listener's `/api` timeout, including 0. On the door, the 30 seconds cannot be changed by any setting.\n\nTwo existing installs behave differently on the door now:\n- An install that set the value below 30 now waits up to 30 seconds there.\n- An install that set it above 30 is now cut off at 30.\n\nA command cut off at 30 seconds may already be partly done, as it could be before; for example, reset-owner may have saved the new owner but not yet signed everyone out. The new message tells the operator to check the server log, which whoever runs the machine can read.\n\nThe checkpoint routes on the door still have no general timeout and keep their own deadlines.\n\nNone of this shows how long durable writes take on the owner's own disk.",
+  "not_done": "- I did not run the full server suite, only the three touched targets.\n- Nothing was tried on a real server or with a real operator.\n- I did not change any docs that describe the door's timeout, because the task names only code and test files. Those docs may still say the door uses the main listener's timeout, which the 8c3 repair `f962f5d` described.",
+  "commit": "47bc989"
+ },
+ "wf_3a19bb17-55f/fix8:r2-docs-operator-door-secret-and-no-throttle": {
+  "status": "fixed",
+  "what_changed": "I made docs-only changes to match the code built earlier this round (173a5ad, e849838, 47bc989).\n\n- **docs/SECURITY-MODEL.md section 7:** removed the paragraph that claimed a per-peer rate limit and a 429. It now says:\n  - the door has no rate limit, and why: every caller is 127.0.0.1;\n  - a random secret of at least 24 characters is what protects the door (for example `openssl rand -hex 32`);\n  - the server checks only length and known example values, not randomness;\n  - on a weak secret it warns at start and in the status reply, and it still starts;\n  - a word, name or patterned phrase can be guessed even when long, so passing the check does not make a secret safe;\n  - the door's commands get a fixed 30 seconds whatever WABI_HTTP_TIMEOUT_SECS says, and the checkpoint routes keep their own deadlines.\n- **Rest of SECURITY-MODEL.md:**\n  - Guard 2 now gives the minimum and the warning.\n  - The closing advice now says \"at least 24 random characters, for example `openssl rand -hex 32`\". The sentence about anyone who can run programs on the machine is kept.\n  - The runbook step 1 and the settings-table row now give the minimum. Step 1 also gives the Docker step.\n  - The \"Commands, before and after this change\" block is unchanged.\n  - Guard 2's line reference `operator.rs:52` pointed at the wrong line, so it is now just `operator.rs`.\n- **OPERATOR_CHECKPOINT_CONTROL.md:**\n  - It now shows how to make the value and states the 24-random-character rule.\n  - It now gives the Docker step: edit .env, then `docker compose up -d`.\n  - It now has one sentence saying the door has no rate limit and the secret's randomness protects it.\n- **INSTALL.md:** the WABI_HTTP_TIMEOUT_SECS row now says the operator door ignores the setting, and its status, reset-owner and revoke-all commands always get 30 seconds.\n- **.env.example:** a commented-out block says what WABI_OPERATOR_SECRET opens and how to make one. Nothing is set, so the default stays \"no door\".\n- **api/operator.rs:** the module comment now names the no-limit reason, the strength rule and the warning. This is a comment only; no code changed.\n- **CHECKPOINT_PEER_CANDIDATES.md:** not changed. The new test guards it against claiming a limit.",
+  "files": [
+   "docs/SECURITY-MODEL.md",
+   "docs/deployment/OPERATOR_CHECKPOINT_CONTROL.md",
+   "docs/deployment/INSTALL.md",
+   ".env.example",
+   "core/crates/wabi-server/src/api/operator.rs",
+   "scripts/tests/test_operator_door_docs.py"
+  ],
+  "targets_touched": [
+   "wabi-server (lib, comment only; operator_secret unit test run)",
+   "scripts/tests (python unittest)"
+  ],
+  "test": "New test scripts/tests/test_operator_door_docs.py has 15 tests, including guards that already passed:\n- no non-comment line in .env.example sets the secret;\n- CHECKPOINT_PEER_CANDIDATES.md makes no rate-limit, throttle or 429 claim;\n- every command line of the \"Commands, before and after this change\" block is still in SECURITY-MODEL.md, word for word;\n- the machine-access sentence is kept.\n\nAfter the change:\n- `python3 -m unittest discover -s scripts/tests -p 'test_*.py'`: all 134 tests pass.\n- `cargo test --locked -p wabi-server --features addons --lib operator_secret`: 1 passed. I ran this to check that operator.rs, whose only change is a comment, still compiles.",
+  "failed_before_fix": "Before the doc edits, 11 of 15 tests failed (\"FAILED (failures=11)\"), for example:\n- `AssertionError: 'per-peer rate' unexpectedly found in '# Wabi Server — Owner & Admin Security Model...`\n- `AssertionError: [] is not true : no paragraph in section 7 has 24, random and the openssl command`\n- `AssertionError: False is not true : no sentence says the server checks length and not randomness`\n- `AssertionError: 'fixed 30 seconds' not found in ...`\n- `AssertionError: 'openssl rand -hex 32' not found in \"# Local operator checkpoint control...`\n- `AssertionError: 'operator door' not found in '| `WABI_HTTP_TIMEOUT_SECS` | 30 | API request timeout...`\n- `AssertionError: '24' not found in '//! Break-glass operator endpoints...`",
+  "left_visible": "The docs now say openly that the door has no rate limit and that only the secret's randomness protects it. Anyone who can run programs on the server machine and read its environment can still use the commands; the docs keep saying so. A long but guessable secret passes the server's check, and the docs say that passing the check does not make a secret safe. The test checks that the words are in the files; it cannot show that they are clear to a beginner or that the commands work on a real machine.",
+  "not_done": "The owner has not yet read the new paragraph in SECURITY-MODEL.md section 7 to say whether it is clear. Question T2 (warn or refuse to start on a weak secret) is still with the owner; the docs describe the warn default that was built. No commands were tried on a real machine or in Docker.",
+  "commit": "1fcedd2"
+ },
+ "wf_3a19bb17-55f/fix8:q14b-runtime-turn-address-signed-in": {
+  "status": "fixed",
+  "what_changed": "GET /api/media/runtime now fills `turn.server` and `turn.port` only when the caller passes the `may_see_helper` gate: signed in, not a bot, and `admit_current` ok. That is the same gate the LiveKit URL already uses. `configured`, `useTurns` and `boosterRelay.components.turnConfigured` are unchanged. The comment above the gate now names both addresses and both owner answers (8 and 14). The route stays in PUBLIC_ROUTES in the fence file; only its reason text changed to the wording the task gives.\n\nOne existing test was changed to follow the decision: runtime_and_credentials_share_actual_endpoint_and_hmac_for_registered_and_guest_accounts now expects server and port to be null for a caller who is not signed in. A new assertion checks the host does not appear in the body. Its 200 check, its no-secret check and its turn-credentials loop are unchanged.\n\nA new test, runtime_names_the_relay_address_only_to_signed_in_people, uses the three endpoint shapes. It checks that a caller with no sign-in, a `Bot` credential and a Bearer token signed with the wrong key each get a 200 with server and port null, and that the host is not in the body. It also checks that a member and a guest with a valid Bearer token get the host and port.\n\nAll tests in turn_configuration_contract (8), media_helper_address_contract (2) and authz_default_deny_contract (1) pass. Commit fa4ca3e is pushed to claude/bold-pasteur-gfch5s, and git status is clean.\n\nThere is no frontend change, as the task says. rustfmt is not installed for the pinned 1.93 toolchain, so I checked formatting of my new lines with the stable toolchain's rustfmt. I left formatting differences that were already in these files alone.",
+  "files": [
+   "core/crates/wabi-server/src/api/media.rs",
+   "core/crates/wabi-server/tests/turn_configuration_contract.rs",
+   "core/crates/wabi-server/tests/authz_default_deny_contract.rs"
+  ],
+  "targets_touched": [
+   "turn_configuration_contract",
+   "authz_default_deny_contract",
+   "media_helper_address_contract"
+  ],
+  "commit": "fa4ca3e",
+  "test": "core/crates/wabi-server/tests/turn_configuration_contract.rs::runtime_names_the_relay_address_only_to_signed_in_people (plus the edited runtime_and_credentials_share_actual_endpoint_and_hmac_for_registered_and_guest_accounts)",
+  "failed_before_fix": "panicked at tests/turn_configuration_contract.rs:218:13: assertion `left == right` failed: turn.example:3478 anonymous: ... left: Object {\"configured\": Bool(true), \"port\": Number(3478), \"server\": String(\"turn.example\"), \"useTurns\": Bool(false)} right: Object {\"configured\": Bool(true), \"port\": Null, \"server\": Null, \"useTurns\": Bool(false)}",
+  "left_visible": "Anyone, including callers who are not signed in, bots and bad tokens, still sees at /api/media/runtime whether the relay is set up (configured, boosterRelay.components.turnConfigured) and whether it uses TLS (useTurns). Members and guests with a current sign-in see the relay host and port. Guests get them with no condition about rooms (agent choice 8; question 16 may narrow this). A browser tab that signs out keeps its last answer in memory until the next check. Whoever runs the machine can read the relay settings in the config. Anonymous curl checks by operators now see server and port null. Behind an Anchor, the answer depends on the Authorization header being forwarded on the HTTP proxy path; I did not check that path.",
+  "not_done": "The docs update for operators (anonymous curl now shows server and port null) belongs to a separate docs task and was not done here. The owner's manual check on a real server with the relay switched on has not been done."
+ },
+ "wf_3a19bb17-55f/fix8:q14b-docs-relay-address-sign-in": {
+  "status": "fixed",
+  "what_changed": "I updated six docs to match what fa4ca3e built (answer 14a). That commit makes GET /api/media/runtime give the call relay's host and port only to signed-in members and guests who are not bots. Anonymous callers, bots and bad tokens still get a 200 answer saying whether the relay is set up and whether it uses TLS, but with server and port null.\n\n- SECURITY-MODEL.md: describes this rule.\n- SHARED_MEDIA_NODE_SETUP.md: says the same, and that an anonymous curl shows both fields as null.\n- TURN_SETUP.md: now says VITE_TURN_SERVER and VITE_TURN_PORT, which the setup scripts write, are compiled into the public app files. A server that hands out runtime credentials does not need them. \"Prove traffic\" step 1 now says to check the runtime status with a member's Bearer header.\n- The plan: row 8 no longer says anonymous callers and bots see the relay address. The question 14 bullet is marked answered (14a) and built in fa4ca3e. Row 14 has the commit, the test name, and a note that the sign-in screen needs nothing from this route (+page.svelte shows only Login before sign-in).\n- The audit report (:295, :2000, :2011): matches row 8, with item 2 marked answered and built.\n- The rows file: keeps the verdict PUBLIC_BY_DESIGN. The reason now says server and port are null for anonymous callers, bots and bad tokens, with the current line numbers (126-133 and the new test at 176-234).\n\nLine numbers had moved since the task was written, so every edit was matched by text at HEAD. A final grep of the six files finds no sentence still saying anonymous callers or bots get the relay address from the server.",
+  "files": [
+   "docs/SECURITY-MODEL.md",
+   "docs/deployment/SHARED_MEDIA_NODE_SETUP.md",
+   "docs/deployment/TURN_SETUP.md",
+   "docs/plans/2026-12-08-authorization-adjudication.md",
+   "docs/audits/2026-12-authorization-adjudication.md",
+   "docs/audits/2026-12-authorization-adjudication-rows.md"
+  ],
+  "targets_touched": [],
+  "commit": "b256e6b",
+  "test": "None (docs task). Wording was checked against runtime_names_the_relay_address_only_to_signed_in_people in core/crates/wabi-server/tests/turn_configuration_contract.rs:176-234 and the media.rs change in fa4ca3e.",
+  "left_visible": "The relay host and port are still visible to:\n- every signed-in member and guest, from /api/media/runtime and the credential routes;\n- anyone who can download app files built with VITE_TURN_SERVER set. The setup scripts still write it until the P3 follow-up lands.\n- whoever runs the machine, since the address is in the server's own configuration.\n\nAnonymous callers and bots still learn whether the relay is configured and whether it uses TLS. The docs now say all of this.",
+  "not_done": "PROJECT_STATUS was left alone, as the task says. The commit was pushed to claude/bold-pasteur-gfch5s and is not merged or deployed. No tests were run, because only docs changed."
+ },
+ "wf_3a19bb17-55f/fix8:q16b-pin-guest-media-room-follows-channel-access": {
+  "status": "not-needed",
+  "what_changed": "No server code changed: the code already does this. I added one test, guest_media_rooms_follow_channel_access_for_every_channel_kind, to core/crates/wabi-server/tests/media_helper_address_contract.rs. It covers these cases:\n- A plain guest (empty password hash, guest token) gets 200 on all four room routes in Text, Forum and Announcement channels they are in, and the create reply contains the helper's address.\n- In a Text channel the guest is not in, the guest gets 403 on all four routes with no leak.\n- In a channel with a {\"minRole\":\"member\"} gate, the guest gets 403 on all four routes with no leak, and the member still gets 200. The owner sets the gate through PUT /server-center/channel-gates/{id}, which answers 200.\n- In a group the guest is not in, GET room and GET endpoint return the same status and body as GET /media/rooms/no-such-room (404); create and by-channel return 403.\n- After remove_channel_member, the guest gets 403 on GET room and GET endpoint, with no leak.\n- The member still gets 200 on all four routes for the channel the guest is not in.\n\n\"No leak\" means the reply body contains neither LAN_ADDRESS nor the helper id; every refusal is checked for both.\n\nIn docs/plans/2026-12-08-authorization-adjudication.md, I added the as-built line with the real commit id (7f60476) to the end of the question 16 row under \"Sixth reply\". That row is at line 471, not 303 as the task said.\n\nCommits 7f60476 (test) and 9f0512b (doc) are pushed to claude/bold-pasteur-gfch5s. git diff on src/api/media.rs is empty. The new test passed 3 times in a row, and the whole media_helper_address_contract target passes (3 of 3).\n\nCheck that the test can fail: in a separate worktree in the scratchpad (it shared the main target directory but none of the main checkout's files), I removed the require_access call in find_by_channel. Assertion (2) then failed with \"guest GET /media/rooms/by-channel/ch_10 ... left: 200 right: 403\", and the reply included sfuEndpoint http://192.0.2.77:7880. I removed the worktree afterwards.\n\nrustfmt is not installed for the pinned toolchain, so the formatting of the test was not checked.",
+  "files": [
+   "core/crates/wabi-server/tests/media_helper_address_contract.rs",
+   "docs/plans/2026-12-08-authorization-adjudication.md"
+  ],
+  "targets_touched": [
+   "media_helper_address_contract"
+  ],
+  "test": "guest_media_rooms_follow_channel_access_for_every_channel_kind in core/crates/wabi-server/tests/media_helper_address_contract.rs (cargo test --locked -p wabi-server --features addons --test media_helper_address_contract)",
+  "failed_before_fix": "Not applicable: this is a test-only task for behaviour the code already has, so the test passes before and after, and the commit message says so. Mutation proof (separate worktree, require_access removed from find_by_channel): \"assertion `left == right` failed: guest GET /media/rooms/by-channel/ch_10: {\\\"room\\\":{...\\\"sfuEndpoint\\\":\\\"http://192.0.2.77:7880\\\"...}} left: 200 right: 403\"",
+  "left_visible": "Nothing in the code changed. A guest still gets a media room and its helper address in any non-voice channel they can open (member, not banned, meeting the role gate), as in a voice channel. Members are unaffected. One file I did not touch remains untracked in the checkout: docs/audits/evidence/2026-12-authz/results/r8c4-repair-review-and-plans.json, from another agent; it is the only entry in git status --short, which is therefore not empty.",
+  "not_done": "Formatting of the test was not checked, because rustfmt is not installed for the pinned 1.93 toolchain.",
+  "commit": "7f60476 (test), 9f0512b (adjudication doc as-built line)"
+ },
+ "wf_3a19bb17-55f/repair8:q44-bad-port-value-refuses-and-refusal-names-no-port": {
+  "status": "fixed",
+  "what_changed": "I checked the problem against the code and it holds. refuse_operator_paths in core/crates/wabi-server/src/app_router.rs (around line 917) returns a 403 that names no port. In startup.rs, operator_door_plan treats a WABI_OPERATOR_PORT value that is not valid UTF-8 as malformed and refuses the start. Both behaviours came in with 86b6f82.\n\nI changed only the record, in two places:\n- **Row 44:** 86b6f82 is added to the list of repairs. The text now says a port value that is not valid text refuses the start (before, it counted as unset and the door opened on 3091). It also says the main listener's 403 names no port and does not say whether a door is open. The \"Still possible\" sentence now says only that the 403 shows the /api/operator routes exist on that server.\n- **Round 8d note:** it now says the q44 task was built in 86b6f82.\n\nBehaviour and tests are unchanged.",
+  "files": [
+   "docs/plans/2026-12-08-authorization-adjudication.md"
+  ],
+  "targets_touched": [],
+  "commit": "5e98ab8",
+  "test": "No new test and no cargo run: this fix only changes wording in the record. Tests added in 86b6f82 already cover the behaviour the record now describes: main_router_refusal_names_no_port in app_router.rs, which checks the refusal text has no digits, and the non-UTF-8 port test in startup.rs, which checks the bad value refuses the start.",
+  "failed_before_fix": "Not applicable, since this is a wording fix with no code change. Before the fix, row 44 (line 250) still said an anonymous caller \"learns from the 403 that the routes exist and which port the door uses\", which the code at HEAD no longer does.",
+  "left_visible": "Anyone, including an anonymous internet caller, can still learn from the main listener's 403 that /api/operator routes exist on that server. The 403 does not show the door's port or whether a door is open. Anyone who can run programs on the server machine and read its environment can still use the operator commands. The other \"Still possible\" items in row 44 are unchanged.",
+  "not_done": "Nothing left from this problem. The commit was pushed to claude/bold-pasteur-gfch5s and git status --short is empty."
+ },
+ "wf_3a19bb17-55f/repair8:r2-door-weak-secret-warns-loudly": {
+  "status": "fixed",
+  "what_changed": "The reviewers were right. The weak-secret branch in startup.rs (the `if let Some(warning)` after the door binds) only called tracing::warn!. Tracing writes only to the rolling file in WABI_LOG_DIR, and under docker-compose that file is not mounted, so the warning never showed in `docker logs`. I added eprintln!(\"{warning}\") next to the tracing::warn!. It prints the same text and never the secret value. The door, operator_auth and operator_door_plan are unchanged, and a weak secret still lets the server start. The test weak_operator_secret_starts_and_warns now also checks stderr: for the two weak runs it must contain \"WABI_OPERATOR_SECRET is weak\", \"openssl rand -hex 32\" and \"docker compose up -d\", with the first exactly once; for the strong run it must not contain the warning. The existing log-file checks and the checks that the secret never appears are kept.",
+  "files": [
+   "core/crates/wabi-server/src/startup.rs",
+   "core/crates/wabi-server/tests/operator_door_contract.rs"
+  ],
+  "targets_touched": [
+   "operator_door_contract"
+  ],
+  "test": "CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons --test operator_door_contract: 12 passed, 0 failed (including weak_operator_secret_starts_and_warns)",
+  "failed_before_fix": "thread 'weak_operator_secret_starts_and_warns' panicked at core/crates/wabi-server/tests/operator_door_contract.rs:701:17:\nstderr warns about a weak secret (WABI_OPERATOR_SECRET is weak)",
+  "commit": "77cea49 (pushed to claude/bold-pasteur-gfch5s)",
+  "left_visible": "With a weak secret the server still starts and the door stays open, as the owner decided. Whoever can see the server's stderr (a terminal or `docker logs`, which means the machine's operator) now sees the warning once at start. It is also in the log file and in secretWarning from /api/operator/status. The secret value is never printed. With a strong secret nothing changes.",
+  "not_done": "None. I left .env.example:84 (\"is warned about at start\") as it was, because with this fix it is now true for Docker installs as well."
+ },
+ "wf_3a19bb17-55f/repair8:r2-door-never-throttles-the-operator": {
+  "status": "fixed",
+  "what_changed": "The reviewer's point holds. The old limiter kept one bucket per caller and per route (MatchedPath). The test never sent anything to revoke-all, so its closing check that revoke-all with the right secret gets 200 would also pass on the old code. In operator_door_never_turns_the_right_secret_away I added (\"POST\", \"/api/operator/revoke-all\", \"\") to the flood list: 30 wrong-secret calls, each must get 403 and none 429. The right-secret 200 checks for status and revoke-all are unchanged, and the comment now says 120 wrong requests. To prove the test, I put the old rate_limit layer back in build_operator_router for a moment. The flood fails on status, and with revoke-all moved first in the list it fails on revoke-all too. I then restored app_router.rs with git checkout. No production code changed.",
+  "files": [
+   "core/crates/wabi-server/tests/operator_door_contract.rs"
+  ],
+  "targets_touched": [
+   "operator_door_contract"
+  ],
+  "test": "operator_door_never_turns_the_right_secret_away (tests/operator_door_contract.rs). The whole operator_door_contract target passes: 12 passed, 0 failed.",
+  "failed_before_fix": "With the old rate_limit layer put back temporarily: \"panicked at core/crates/wabi-server/tests/operator_door_contract.rs:616:9: /api/operator/revoke-all: a wrong-secret flood got 429: [403 x20, 429 x10]\". The same happened for status: \"/api/operator/status: a wrong-secret flood got 429: [403 x20, 429 x10]\".",
+  "commit": "94360bb (pushed to claude/bold-pasteur-gfch5s)",
+  "left_visible": "Nothing in production changed: the door has no rate limit, as e849838 made it, and wrong secrets still get 403. Any local process can still try secrets against the door without a throttle; this is the owner's decision for answer 44, so a long random secret protects the door and a weak one is warned about. git status --short is empty.",
+  "not_done": "I did not separately check the closing right-secret revoke-all 200 against the old code, because the flood assertion fails first. Even without the flood assertion, that check would get 429, because the revoke-all bucket is now used up before it runs."
+ },
+ "wf_3a19bb17-55f/repair8:r2-door-refusals-say-what-happened": {
+  "status": "fixed",
+  "what_changed": "Confirmed: start_peer_verification (core/crates/wabi-server/src/checkpoint_jobs.rs) used a Json<PeerVerificationRequest> extractor, so axum rejected a bad body before operator_auth ran. It now takes the body as Result<Json<..>, JsonRejection>, runs operator_auth first, and only after that returns rejection.into_response() for a bad body. That keeps the existing 422 pin for a forged field sent with the right secret (recovery_peer_operator_contract.rs:441-455), so no existing expectation changed. The non-Linux branch still uses `input`. operator_door_refusals_say_what_happened now POSTs to /api/operator/checkpoints/peer-verifications with the bodies \"not json\" and {\"unknownField\":1}. With a wrong secret or no secret it must get 403 with WRONG_SECRET_TEXT; forwarded with the secret it must get FORWARDED_TEXT. No permission check was loosened and no stored record was touched.",
+  "files": [
+   "core/crates/wabi-server/src/checkpoint_jobs.rs",
+   "core/crates/wabi-server/tests/operator_door_contract.rs"
+  ],
+  "targets_touched": [
+   "operator_door_contract",
+   "recovery_peer_operator_contract"
+  ],
+  "commit": "65e043f",
+  "test": "operator_door_contract::operator_door_refusals_say_what_happened (extended). After the fix operator_door_contract passes 12/12. recovery_peer_operator_contract passes 3/4; the failing test is allocated_cleanup_failure_closes_admission_and_restart_refuses_remnants, which is listed in the wabi-run-tests skill as failing only for the root user, and it fails the same way at the base commit.",
+  "failed_before_fix": "thread 'operator_door_refusals_say_what_happened' panicked at core/crates/wabi-server/tests/operator_door_contract.rs:210:13: assertion `left == right` failed: /api/operator/checkpoints/peer-verifications body not json, secret given: true  left: 400  right: 403",
+  "left_visible": "A caller that has the right secret and connects directly from this machine still gets axum's own rejection text for a bad body (400, 415 or 422, naming the expected fields); that is kept on purpose to preserve the existing 422 pin. Callers without the secret, or coming through a forwarder, now see only the 403 wrong-secret or forwarded text.",
+  "not_done": "The authenticated bad-body reply was not changed to a plain 400 (the reviewer allowed keeping rejection.into_response()). Pushed to claude/bold-pasteur-gfch5s. git status --short is not empty: docs/audits/evidence/2026-12-authz/results/r8c4-repair-review-and-plans.json and docs/plans/2026-12-08-authorization-adjudication.md were changed by another agent during this run (status was clean at the start). I did not commit or revert them."
+ },
+ "wf_3a19bb17-55f/repair8:q16b-pin-guest-media-room-follows-channel-access": {
+  "status": "fixed",
+  "what_changed": "#1 (held): guest_media_rooms_follow_channel_access_for_every_channel_kind now adds a text-banned channel (Text) with member and guest as members; member creates a room; the guest alone is banned via get_blacklist().restrict_channel (same as message_delivery_contract.rs). The test asserts the guest is still a member, gets 403 with no LAN_ADDRESS or helper id on all four routes (POST /media/rooms, GET room, GET by-channel, GET endpoint), and the member still gets 200 on GET room; text_in remains the unbanned twin returning 200. Doc comment now names the banned case. No src/ change. #2 (held): the adjudication record's sentence after the q13-16 table no longer says 14 and 16 are unbuilt; it says 14 is built in fa4ca3e with docs in b256e6b, 16 needed no code change and is pinned by the test in 7f60476 (with this round's ban case) and recorded in 9f0512b, neither merged nor deployed, and only q13's two screen tasks and the tasks for 15 remain unbuilt. Only that one line was committed; the other agent's concurrent edits to the same file landed separately in 48ae716 and are intact.",
+  "files": [
+   "core/crates/wabi-server/tests/media_helper_address_contract.rs",
+   "docs/plans/2026-12-08-authorization-adjudication.md"
+  ],
+  "targets_touched": [
+   "media_helper_address_contract"
+  ],
+  "commit": "88922b8",
+  "test": "CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p wabi-server --features addons --test media_helper_address_contract (3 passed)",
+  "failed_before_fix": "With the ban branch of require_access briefly switched off (restored with git checkout, never committed): \"assertion `left == right` failed: banned guest POST /media/rooms: {\\\"room\\\":{...\\\"sfuEndpoint\\\":\\\"http://192.0.2.77:7880\\\",...}} left: 200 right: 403\" at media_helper_address_contract.rs:456",
+  "left_visible": "No behaviour changed. A guest who is a member of a channel, is not banned from it and meets its role gate still gets a media room and the helper's address there, as the agent's reversible choice for question 16 says. Members, the server operator and anyone with database access still see room data as before.",
+  "not_done": "No frontend or locale changes were needed. The q13 screen tasks and the q15 tasks are still not built, and this repair was not meant to build them."
+ },
+ "wf_3a19bb17-55f/repair8:sweep": {
+  "status": "fixed",
+  "what_changed": "sweep#1 holds. If WABI_OPERATOR_SECRET has a byte outside visible ASCII (0x20-0x7E), or a space or tab at either end, no client can send a header that matches it. HeaderValue::to_str drops the value, and the parser trims spaces and tabs at the ends. Before this change, the door still opened and no warning was given.\n\nIn core/crates/wabi-server/src/api/operator.rs, the new helper secret_cannot_be_sent detects these secrets. operator_secret_weakness checks it first and returns \"it contains characters that cannot be sent in the x-operator-secret header, so the door can never be opened\". operator_secret_warning gives such a secret its own message. That message says the door can never be opened, says every emergency command gets 403, and tells the operator to use visible ASCII only with no space at either end, for example `openssl rand -hex 32`. It never contains the value and drops the \"could guess it\" sentence, which would not be true here. The warning reaches the start-up log and the status reply's secretWarning through the paths that already exist.\n\noperator_secret_ok is unchanged: no trimming, no normalising, and the comparison is exactly as strict as before. The server still starts with such a secret. Whether to refuse the start instead is left as open question (1). No setting, record or event changed.",
+  "files": [
+   "core/crates/wabi-server/src/api/operator.rs"
+  ],
+  "targets_touched": [
+   "wabi-server --lib",
+   "operator_door_contract"
+  ],
+  "test": "api::operator::tests::operator_secret_weakness_flags_secrets_that_cannot_be_sent checks six secrets of 30 or more characters: one with é, one with a trailing space, one with a leading space, one with a BEL control character, one with a trailing tab and one with an emoji. Each must warn with the unsendable reason, the warning must not contain the value, and it must not say \"could guess it\". A secret with a space inside and a 64-character hex secret must give no warning.\n\nAfter the fix it passes. In the --lib target, 670 passed and 4 failed; all 4 are on the sandbox-only list in .agents/skills/wabi-run-tests/SKILL.md. operator_door_contract passed 12/12.",
+  "failed_before_fix": "panicked at core/crates/wabi-server/src/api/operator.rs:311:13: \"abcdefghijklmnopqrstuvwxyzabcé\" cannot be sent, got None",
+  "left_visible": "The server still starts and opens the door when the secret cannot be sent. Only a warning is given, in the start-up log and in the status reply. Until the operator replaces the secret, every emergency command is refused with 403. Anyone who can read the server's environment or logs on that machine can still see the secret's value, as before; the warning never prints it.",
+  "not_done": "Refusing the start for an unsendable secret was not built; it stays open question (1) for the owner. The fix was not tried against a real running server.",
+  "commit": "05f76c7"
+ },
+ "wf_3a19bb17-55f/prove8:8c5": {
+  "repeat_runs": [
+   "scripts/tests python unittest x3: 134 tests OK each time",
+   "wabi-server --lib x3: 670 passed, 4 failed, 3 ignored each time; same 4 failures every run (all on sandbox list)",
+   "operator_door_contract x3: 12 passed each",
+   "checkpoint_operator_contract x3: 9 passed, 1 ignored each",
+   "authz_default_deny_contract x3: 1 passed each",
+   "operator_door_timeout_contract x3: 3 passed each",
+   "turn_configuration_contract x3: 8 passed each",
+   "media_helper_address_contract x3: 3 passed each",
+   "recovery_peer_operator_contract x3: 3 passed, 1 failed each (allocated_cleanup_failure_closes_admission_and_restart_refuses_remnants, on sandbox list, root user)",
+   "the operator_secret unit test is inside --lib and passed in all 3 runs"
+  ],
+  "unstable": [],
+  "passed": 1617,
+  "failed": 13,
+  "ignored": 12,
+  "failing_tests": [
+   "anchor::tests::anchor_serves_embedded_immutable_assets_locally_and_forwards_missing_versions",
+   "app_router::embedded_immutable_tests::only_exact_public_immutable_paths_are_local",
+   "rate_limit::tests::cold_boot_assets_do_not_exhaust_the_unmatched_allowance_but_missing_versions_do",
+   "listener::tests::explicit_ipv6_loopback_is_preserved",
+   "boot_brand_injection::brand_json_cannot_break_out_of_script",
+   "boot_brand_injection::injects_brand_into_index_and_deep_links",
+   "boot_brand_injection::publication_with_unchanged_mtime_cannot_pin_stale_branding",
+   "boot_brand_injection::recomposes_when_policy_changes",
+   "boot_brand_injection::rejects_non_hex_accent",
+   "boot_brand_injection::stock_server_serves_untouched_shell",
+   "channel_access_contract::failed_retention_write_preserves_policy_and_rolls_back_new_channel",
+   "recovery_peer_operator_contract::allocated_cleanup_failure_closes_admission_and_restart_refuses_remnants",
+   "realtime_security_contract::closing_breakouts_needs_to_outrank_every_occupant_and_creator"
+  ],
+  "not_on_sandbox_list": [
+   "realtime_security_contract::closing_breakouts_needs_to_outrank_every_occupant_and_creator: panicked at core/crates/wabi-server/tests/realtime_security_contract.rs:133:10: \"socket transport timed out: Elapsed(())\". Failed once in the full run (that target: 76 passed, 1 failed, 46.67s, a loaded run). Run alone 5 times it passed 5 of 5 (about 0.3s each), so 1 failure in 6 runs. It looks like a socket timeout under load, not a logic failure. The source is unchanged since c9bc973 apart from files outside this test's path, but I did not repeat the full-suite run to confirm."
+  ],
+  "frontend": "not touched (git diff --stat c9bc973..HEAD -- frontend is empty), so bun test, bun run check and check-i18n were not run. src-tauri is also unchanged since c9bc973, so no src-tauri tests were needed.",
+  "tree_clean": true,
+  "notes": "Full run log: <scratch>/after-8c5-tests.log. It has 93 \"test result\" lines: 1617 passed, 13 failed, 12 ignored. The previous run at e5af214 was 1606 passed, 12 failed, 12 ignored. The 12 sandbox-list failures are the same as before (the 6 boot_brand_injection tests, anchor, app_router, rate_limit, listener ipv6, channel_access_contract retention, recovery_peer_operator_contract cleanup). The one extra failure is the realtime_security timeout above. I created an empty frontend/build, which is git-ignored, and git status --short is empty. Per-run logs are in <scratch> (lib1-3.log, py1-3.log and <target>1-3.log)."
  }
 }

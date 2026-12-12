@@ -89,8 +89,8 @@
     },
     {
       "path": "docs/audits/evidence/2026-12-authz/results/round8-build-order.json",
-      "values": ["10.0.0.0", "10.255.255.255", "100.64.0.0", "100.127.255.255", "169.254.0.0", "169.254.255.255", "169.254.169.254", "172.16.0.0", "172.31.255.255", "192.168.0.0", "192.168.255.255", "10.0.0.1", "10.0.0.5"],
-      "reason": "The same kept addresses as findings.json, in the build tasks copied from that plan: the ranges the bundled call relay must refuse, which the builder has to see as written. No real host. collect.py rewrites every other private address in this file to 192.0.2.0/24."
+      "values": ["10.0.0.0", "10.255.255.255", "100.64.0.0", "100.127.255.255", "169.254.0.0", "169.254.255.255", "169.254.169.254", "172.16.0.0", "172.31.255.255", "192.168.0.0", "192.168.255.255", "10.0.0.1", "10.0.0.5", "64:ff9b::1", "64:ff9b::6440:0", "64:ff9b::647f:ffff", "64:ff9b::7f00:0", "64:ff9b::7fff:ffff", "64:ff9b::a00:0", "64:ff9b::a00:1", "64:ff9b::a9fe:0", "64:ff9b::a9fe:a9fe", "64:ff9b::a9fe:ffff", "64:ff9b::ac10:0", "64:ff9b::ac1f:ffff", "64:ff9b::aff:ffff", "64:ff9b::c000:0", "64:ff9b::c000:ff", "64:ff9b::c0a8:0", "64:ff9b::c0a8:ffff", "64:ff9b::c612:0", "64:ff9b::c613:ffff", "64:ff9b::c633:6407", "64:ff9b::e000:0", "64:ff9b::ff:ffff", "64:ff9b::ffff:ffff"],
+      "reason": "The same kept addresses as findings.json, in the build tasks copied from that plan: the ranges the bundled call relay must refuse, which the builder has to see as written. No real host. collect.py rewrites every other private address in this file to 192.0.2.0/24. The build tasks merged on 12 December from the repair plans for the relay's deny list also quote the planned deny lines for the NAT64 well-known prefix 64:ff9b::/96 (first and last address of each refused range written in that prefix) and four test peers inside it: the same generic values that are allowed for r8c4-repair-review-and-plans.json, which the builder has to see as written."
     },
     {
       "path": "docs/audits/evidence/2026-12-authz/results/round8-reviews.json",

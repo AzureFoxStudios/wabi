@@ -1,5 +1,5 @@
 {
- "about": "Read-only round wf_42d85539-d0e (12 December 2026, finished about 03:09 UTC) on what build round 8c4 left. Part one: independent reviewers read the round's seven repair commits and its docs step, which until then only their builders had read (rreview8c4:launch = 00d2ebf; rreview8c4:windows = 8b41708; rreview8c4:words = 69e3add, c305aa4, e898e33, 389e846, e5af214 and the docs step 2a767c1), and a second reader checked every reported problem (rverify8c4:). The second reader confirmed four problems rated blocker: r8c4-launch#1 (launch.sh checks the relay lines as raw text, so a hand-written line with a trailing comment or a ${VAR} stops the script although the server would start), r8c4-launch#2 (the refusal repeats the relay address as written, so a password inside it is printed), r8c4-windows#1 (every rerun of the Windows script replaces the whole .env and keeps only the relay lines, so any other line the operator added is deleted without a copy, a database key kept only there included; the whole-file rewrite is older than this branch's work) and r8c4-windows#3 (the Windows script never checks a hand-written relay address and can itself switch the relay on next to one the server refuses). Scratch runs outside the repository were allowed; no server, relay or Docker was started; the Windows findings were checked by reading the code and, where the reviewer says so, by scratch runs under PowerShell 7 on Linux, never on Windows. Part two: a plan for each of four leftovers (plan:), a second reader who tried to break it (attack:; three said needs-changes and one, the relay deny list, said unsound because one planned line would have made the relay refuse every IPv4 peer) and the plan revised to settle that reader's problems (revise:). Nothing was built. No task from these plans is in round8-build-order.json until a last reader has checked each revision against the code. The last check (run wf_f5c9fc5c-438, 12 December, about 03:16 to 03:36 UTC; keys check:<plan>): one independent reader per revised plan, with scratch runs (compose-go v2.18.0 and python-dotenv 1.2.3 on .env cases, the launch.sh functions from HEAD, the Windows script's functions under PowerShell 7 on Linux, and a real coturn 4.6.1 from the Ubuntu archive on 127.0.0.1; the image installs 4.6.2). All four said needs-changes and gave exact changes: launch.sh 13 points (5 high), the Windows script 17 (1 high), the relay deny list 5 (1 high), private access 10 (none high). The relay reader also found that the deny list already built in c117b1e refuses calls where both people need the relay on a Docker install with a single TURN_EXTERNAL_IP, because coturn checks a send to its own public address as a send to its own container address; question N2's 'As built: no' was therefore wrong. The exact changes are being folded into the task records and verified change by change (run wf_ec2d55c7-036), and the relay-to-relay repair is planned separately (run wf_8d9c6480-d8e); no task is in round8-build-order.json until those finish. Recorder's note: private example addresses in these entries are written with an x in the third place (192.168.x.10 stands for one address in 192.168.0.0/16, 10.0.x.255 for one in 10.0.0.0/8, 100.64.x.1 for one in 100.64.0.0/10, and so on), so that the evidence scrub does not move them into a public documentation range and change what the sentences say. Range boundaries and the kept example 10.0.0.1 are as the readers wrote them. The readers' own files and the tests have the real values. Added 2026-12-12 about 06:30 UTC: run wf_ec2d55c7-036 (per plan, an integrator folded the last reader's exact changes into complete task records and an independent verifier compared the result with the old plan: all four verdicts are needs-changes, with small exact corrections and text that the rewriting had dropped; a later pass applies those as exact edit operations by program), and run wf_8d9c6480-d8e (plan, attack, revision and last check of the repair for calls where both people need the bundled relay, tasks f3d-relay-...; the last check asks for three small exact changes). Private example addresses in these entries are written with an x in the third place, as above.",
+ "about": "Read-only round wf_42d85539-d0e (12 December 2026, finished about 03:09 UTC) on what build round 8c4 left. Part one: independent reviewers read the round's seven repair commits and its docs step, which until then only their builders had read (rreview8c4:launch = 00d2ebf; rreview8c4:windows = 8b41708; rreview8c4:words = 69e3add, c305aa4, e898e33, 389e846, e5af214 and the docs step 2a767c1), and a second reader checked every reported problem (rverify8c4:). The second reader confirmed four problems rated blocker: r8c4-launch#1 (launch.sh checks the relay lines as raw text, so a hand-written line with a trailing comment or a ${VAR} stops the script although the server would start), r8c4-launch#2 (the refusal repeats the relay address as written, so a password inside it is printed), r8c4-windows#1 (every rerun of the Windows script replaces the whole .env and keeps only the relay lines, so any other line the operator added is deleted without a copy, a database key kept only there included; the whole-file rewrite is older than this branch's work) and r8c4-windows#3 (the Windows script never checks a hand-written relay address and can itself switch the relay on next to one the server refuses). Scratch runs outside the repository were allowed; no server, relay or Docker was started; the Windows findings were checked by reading the code and, where the reviewer says so, by scratch runs under PowerShell 7 on Linux, never on Windows. Part two: a plan for each of four leftovers (plan:), a second reader who tried to break it (attack:; three said needs-changes and one, the relay deny list, said unsound because one planned line would have made the relay refuse every IPv4 peer) and the plan revised to settle that reader's problems (revise:). Nothing was built. No task from these plans is in round8-build-order.json until a last reader has checked each revision against the code. The last check (run wf_f5c9fc5c-438, 12 December, about 03:16 to 03:36 UTC; keys check:<plan>): one independent reader per revised plan, with scratch runs (compose-go v2.18.0 and python-dotenv 1.2.3 on .env cases, the launch.sh functions from HEAD, the Windows script's functions under PowerShell 7 on Linux, and a real coturn 4.6.1 from the Ubuntu archive on 127.0.0.1; the image installs 4.6.2). All four said needs-changes and gave exact changes: launch.sh 13 points (5 high), the Windows script 17 (1 high), the relay deny list 5 (1 high), private access 10 (none high). The relay reader also found that the deny list already built in c117b1e refuses calls where both people need the relay on a Docker install with a single TURN_EXTERNAL_IP, because coturn checks a send to its own public address as a send to its own container address; question N2's 'As built: no' was therefore wrong. The exact changes are being folded into the task records and verified change by change (run wf_ec2d55c7-036), and the relay-to-relay repair is planned separately (run wf_8d9c6480-d8e); no task is in round8-build-order.json until those finish. Recorder's note: private example addresses in these entries are written with an x in the third place (192.168.x.10 stands for one address in 192.168.0.0/16, 10.0.x.255 for one in 10.0.0.0/8, 100.64.x.1 for one in 100.64.0.0/10, and so on), so that the evidence scrub does not move them into a public documentation range and change what the sentences say. Range boundaries and the kept example 10.0.0.1 are as the readers wrote them. The readers' own files and the tests have the real values. Added 2026-12-12 about 06:30 UTC: run wf_ec2d55c7-036 (per plan, an integrator folded the last reader's exact changes into complete task records and an independent verifier compared the result with the old plan: all four verdicts are needs-changes, with small exact corrections and text that the rewriting had dropped; a later pass applies those as exact edit operations by program), and run wf_8d9c6480-d8e (plan, attack, revision and last check of the repair for calls where both people need the bundled relay, tasks f3d-relay-...; the last check asks for three small exact changes). Private example addresses in these entries are written with an x in the third place, as above. The verifier's corrections were then turned into exact edit operations that a program applied (runs wf_4f8b7cfb-a66 for launch.sh, the Windows script and the deny list, wf_474f9915-a1c for private access, wf_8baee438-a97 for the relay-to-relay repair): one agent wrote the operations (ops:), the program applied them, and an independent reader checked every changed field against the verifier's list and added a few small operations of its own (opscheck:, extra_ops). The orchestrator re-ran the program on the returned operations for all five plans and got the same records as the agents. Those records, with the orchestrator's notes, are in round8-build-order.json and are the ones to build from; an agent's scratch path in these results no longer exists.",
  "wf_42d85539-d0e/rreview8c4:launch": {
   "verdict": "00d2ebf fixes the two confirmed problems. For every address shape I tried (more than 60 hand-picked values, plus all 47 refused and 20 accepted values in the test lists), the shell copy _relay_uri_ok gives the same answer as TurnEndpoint::parse. The one gap is spaces at the start or end, and the script trims those before it calls the check. The new tests fail on the parent commit for the right reason, and no old assertion was changed. Two blockers remain, both at the new exit-1 refusal in step (d). (1) The script checks the raw text of the line, but the server gets the value after Compose has parsed the .env file. So a hand-written WABI_TURN_URI with a trailing comment or a ${VAR} now stops launch.sh, even though the server would start: a new stop for an install that works today. (2) The refusal message prints the address as written, so a user:password@host address is printed to the terminal, although the server itself never prints the address. Smaller issues: the script can switch the relay on itself and then refuse its own value. The new secrets warning says \"calls cannot use it\" for an outside relay that is fine. Several documents still say the script never prints a secret and stops only on lines the server would refuse.",
   "problems": [
@@ -9083,5 +9083,2675 @@
    "Standing rules hold: no new path stops coturn (checked by running it), nothing deploys or restarts the live server, and the owner check is marked for a test machine. No task decides N1, N3 or N4."
   ],
   "notes": "WHAT THE RUNS SHOW (real coturn 4.6.1, loopback stand-in):\n- The HEAD settings, and the refuse switch, refuse calls where both people need the relay (403 Forbidden IP). This reproduces the finding.\n- The revised configuration, with the one allowed line the entrypoint writes for the relay's own address, carries those calls: 10 of 10.\n- These stay refused with 403: another private address, loopback, a neighbouring address, 10.0.0.1, 172.17.x.1, 192.168.x.1 and 169.254.169.254 (cloud metadata).\n\nWHAT THE REVISION ADDED, AND WHAT IT OPENS:\n- New lines: the TCP-listener guard, the TURN_RELAY_TO_RELAY switch, and its compose line.\n- None of them can stop coturn starting. Every failure inside the /proc reading is caught and takes the strict side, a short or garbage row included. The switch never calls fail(). The compose line defaults to empty, which means allow.\n- The guard opens nothing. It only makes the allowance rarer.\n- What someone holding a relay password gains is unchanged from the earlier plan: UDP to the relay's own address, any port.\n- In the Compose container only coturn is there. In my run, an unrelated UDP program on that address was reachable. That is why the guard exists, and why the host-network caution in the docs matters.\n- Not new, and already in the plan's risks: an attacker can send into the relay ports of calls that are themselves relay-to-relay, because coturn grants those calls' permissions to the relay's own address.\n\nTHE f3c TASKS:\n- I checked the revised f3c plan in the committed r8c4 file, not the one 'being finalised' now. If the finalised plan brings back a task with the 'mapped-hint' id, re-check the conflicts_with lists.\n- The new IPv6 deny lines cannot cancel the allowance. coturn checks allowed lines before denied lines (ns_turn_server.c:260-330 as cited). An IPv4 peer is never inside an IPv6 range under ioa_addr_in_range (ns_turn_ioaddr.c:431-467 as cited by the plan).\n- f3c-relay-test-names-every-deny-line step 7 renders with two arguments, so it never sees the own-address line.\n\nFILES BOTH TOUCH:\n- core/crates/wabi-server/tests/turn_configuration_contract.rs\n- docs/deployment/TURN_SETUP.md\n- scripts/tests/test_setup_scripts_call_relay.py\n- turn-server/turnserver.conf.template: the f3c ipv6 and nat64 tasks write it; the f3d tasks only read it.\n- No f3c task touches turn-server/docker-entrypoint.sh or docker-compose.yml.\n\nNOT CHECKED:\n- Docker; the Alpine coturn 4.6.2 binary; the real container's /proc at start (that Docker's DNS on 127.0.0.11 is the only listener); whether user 1000 can read /proc/net/tcp inside the image.\n- Whether coturn opens a TLS or DTLS port 5349 with the real template, which has no no-tls or no-dtls. My runs set both off.\n- The pair-form whitelisting (I relied on the citation of mainrelay.c:2019 and did not re-run it).\n- IPv6; Podman; host networking on a real machine.\n- Browsers, file transfers and screen share.\n- coturn source: I read none myself this round. I relied on earlier citations and my runs.\n- The exact name of coturn's log file without simple-log.\n\nScratch files: <scratch>/rrelay-own/rev4/ (renderer.py, insert.py, the p_* fixtures, run_*.conf, r.sh, *.log)."
+ },
+ "wf_4f8b7cfb-a66/ops:f3c-launch-sh": {
+  "ops_file": "<scratch>/rops-8c4/f3c-launch-sh/ops.json",
+  "applier_output": "applied 23 operations; 9 tasks",
+  "ops": [
+   {
+    "target": "task",
+    "task_id": "f3c-launch-read-relay-lines-like-compose",
+    "field": "change",
+    "kind": "replace",
+    "old": "4. Step (a) exits 1 only when ENABLED is certain and refused.",
+    "new": "4. Step (a) exits 1 only when ENABLED is certain and refused. When the ENABLED line is uncertain and none of its readings is on, print the step 5 warning for WABI_TURN_ENABLED, write no relay line, and return 0; the server decides.",
+    "implements": "problems[0]; per_task f3c-launch-read-relay-lines-like-compose: step 4; changes_checked[7] partly; changes_checked[27] partly",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "f3c-launch-read-relay-lines-like-compose",
+    "field": "change",
+    "kind": "replace",
+    "old": "10. On a run that starts coturn, when .env has Windows line endings (CR), print the CR warning given in failing_test. The script writes nothing for this.",
+    "new": "10. On a run that starts coturn, when .env has Windows line endings (CR), print the CR warning given in failing_test instead of any \"Call relay: on at <uri>\" line. The script writes nothing for this.",
+    "implements": "problems[2]; per_task f3c-launch-read-relay-lines-like-compose: step 10; changes_checked[13] partly; changes_checked[27] partly",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "f3c-launch-read-relay-lines-like-compose",
+    "field": "failing_test",
+    "kind": "replace",
+    "old": "Each case runs with and without coturn and asserts exit 0, .env byte-identical, and the output given:",
+    "new": "Each case runs with and without coturn unless it says otherwise, and asserts exit 0, .env byte-identical and the output given, unless it says otherwise:",
+    "implements": "problems[8]; per_task f3c-launch-read-relay-lines-like-compose: failing_test lead sentence",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "f3c-launch-relay-checks-before-it-writes",
+    "field": "change",
+    "kind": "replace",
+    "old": "COMPOSE_DISPLAY and COMPOSE_FILE, all set by then.",
+    "new": "COMPOSE_DISPLAY and COMPOSE_FILE, all set by then. Every \"exit 0\" in the f3c-launch tasks means settle_call_relay_env returns 0 and launch.sh goes on to write .env and start the stack; only the exit 1 paths end the script.",
+    "implements": "problems[1]; per_task f3c-launch-relay-checks-before-it-writes: step 6",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "f3c-launch-relay-checks-before-it-writes",
+    "field": "failing_test",
+    "kind": "replace",
+    "old": "Its existing assertions stay.",
+    "new": "Its existing assertions stay. It also asserts that the body of settle_call_relay_env contains no \"exit 0\".",
+    "implements": "problems[1]; per_task f3c-launch-relay-checks-before-it-writes: ordering-test bullet",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "f3c-launch-relay-checks-before-it-writes",
+    "field": "change",
+    "kind": "replace",
+    "old": "Otherwise they write no relay line and print \"[launch] Call relay: off. launch.sh cannot read the relay secret in .env for sure, so it left the relay off.\", then exit 0.",
+    "new": "Otherwise they write no relay line and return 0, printing today's message (:519) when WABI_TURN_SECRET is certainly empty, and otherwise \"[launch] Call relay: off. launch.sh cannot read the relay secret in .env for sure, so it left the relay off.\"",
+    "implements": "problems[6]; per_task f3c-launch-relay-checks-before-it-writes: step 3 bullet ending",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "f3c-launch-relay-checks-before-it-writes",
+    "field": "risks",
+    "kind": "list_replace",
+    "old": "Those are lines the server accepts; see not_planned.",
+    "new": "Those are lines the server accepts; making every launch.sh stop leave .env byte-identical is outside F3 and not planned.",
+    "implements": "problems[5] (checks task risks[1]); per_task f3c-launch-relay-checks-before-it-writes: risks[1]; other_differences[4]",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "f3c-launch-deploy-clean-updates-wabi-server",
+    "field": "change",
+    "kind": "replace",
+    "old": "2. Nothing else in deploy-clean.sh. The stale mode/runtime words and the missing docker-compose.bun.yml are left as they are (see not_planned).",
+    "new": "2. Nothing else in deploy-clean.sh. The stale mode/runtime words, the missing docker-compose.bun.yml and the SFU auto reading are left as they are; they are not relay faults and are not planned here.",
+    "implements": "problems[5] (deploy-clean-updates step 2); per_task f3c-launch-deploy-clean-updates-wabi-server: step 2 (when released); other_differences[4]",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "f3c-launch-deploy-clean-updates-wabi-server",
+    "field": "change",
+    "kind": "replace",
+    "old": "3. In TURN_SETUP.md remove \"and it names services that docker-compose.yml does not define\" from the deploy-clean.sh sentence.",
+    "new": "3. In TURN_SETUP.md remove \"; it names services that docker-compose.yml does not define\" from the deploy-clean.sh sentence.",
+    "implements": "problems[4]; per_task f3c-launch-deploy-clean-updates-wabi-server: step 3 (when released); changes_checked[21] partly",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "f3c-launch-deploy-clean-starts-relay-only-when-server-uses-it",
+    "field": "today",
+    "kind": "replace",
+    "old": "most likely stops at :155 before this step",
+    "new": "most likely stops at :156 before this step",
+    "implements": "problems[9]; per_task f3c-launch-deploy-clean-starts-relay-only-when-server-uses-it: today (when released)",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "f3c-launch-deploy-clean-starts-relay-only-when-server-uses-it",
+    "field": "change",
+    "kind": "replace",
+    "old": "before `compose config` (:152)",
+    "new": "before `compose config` (:153)",
+    "implements": "problems[9]; per_task f3c-launch-deploy-clean-starts-relay-only-when-server-uses-it: step 3 (when released)",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "f3c-launch-docs-relay-reading-and-deploy-clean",
+    "field": "change",
+    "kind": "replace",
+    "old": "1. TURN_SETUP.md :91-94: launch.sh checks before it writes.",
+    "new": "1. TURN_SETUP.md :91-94: launch.sh's relay step checks every relay line before it writes one.",
+    "implements": "problems[3]; per_task f3c-launch-docs-relay-reading-and-deploy-clean: step 1; changes_checked[36] partly",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "f3c-launch-docs-relay-reading-and-deploy-clean",
+    "field": "change",
+    "kind": "replace",
+    "old": "1. TURN_SETUP.md :91-94:",
+    "new": "1. TURN_SETUP.md :97-100:",
+    "implements": "problems[7]; per_task f3c-launch-docs-relay-reading-and-deploy-clean: line numbers; changes_checked[25] no; changes_checked[35] partly",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "f3c-launch-docs-relay-reading-and-deploy-clean",
+    "field": "change",
+    "kind": "replace",
+    "old": "2. :95-97:",
+    "new": "2. :101-103:",
+    "implements": "problems[7]; per_task f3c-launch-docs-relay-reading-and-deploy-clean: line numbers; changes_checked[25] no; changes_checked[35] partly",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "f3c-launch-docs-relay-reading-and-deploy-clean",
+    "field": "change",
+    "kind": "replace",
+    "old": "3. :100-102:",
+    "new": "3. :105-108:",
+    "implements": "problems[7]; per_task f3c-launch-docs-relay-reading-and-deploy-clean: line numbers; changes_checked[25] no; changes_checked[35] partly",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "f3c-launch-docs-relay-reading-and-deploy-clean",
+    "field": "today",
+    "kind": "replace",
+    "old": "TURN_SETUP.md:91-94 says",
+    "new": "TURN_SETUP.md:97-100 says",
+    "implements": "problems[7]; per_task f3c-launch-docs-relay-reading-and-deploy-clean: line numbers; changes_checked[25] no",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "f3c-launch-docs-relay-reading-and-deploy-clean",
+    "field": "today",
+    "kind": "replace",
+    "old": "- :95-97 gives",
+    "new": "- :101-103 gives",
+    "implements": "problems[7]; per_task f3c-launch-docs-relay-reading-and-deploy-clean: line numbers; changes_checked[25] no",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "f3c-launch-docs-relay-reading-and-deploy-clean",
+    "field": "today",
+    "kind": "replace",
+    "old": "- :100-102 says",
+    "new": "- :105-108 says",
+    "implements": "problems[7]; per_task f3c-launch-docs-relay-reading-and-deploy-clean: line numbers; changes_checked[25] no",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "f3c-launch-docs-relay-reading-and-deploy-clean",
+    "field": "today",
+    "kind": "replace",
+    "old": "docs/plans/2026-12-08-authorization-adjudication.md:704)",
+    "new": "docs/plans/2026-12-08-authorization-adjudication.md:725)",
+    "implements": "problems[7]; per_task f3c-launch-docs-relay-reading-and-deploy-clean: record F3 line :725; changes_checked[25] no",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "f3c-launch-docs-relay-reading-and-deploy-clean",
+    "field": "today",
+    "kind": "replace",
+    "old": "(:374-382)",
+    "new": "(:375-383)",
+    "implements": "problems[7]; per_task f3c-launch-docs-relay-reading-and-deploy-clean: Left by build round 8c4 :375-383; changes_checked[25] no",
+    "wording": "verifier"
+   },
+   {
+    "target": "plan",
+    "field": "not_planned",
+    "kind": "set",
+    "old_value": null,
+    "value": [
+     "Anything that decides N1 to N4: no Windows script change (N3), no relay deny-list change (N2), nothing about private access (N1, N4).",
+     "Making every launch.sh stop leave .env byte-identical. Non-relay stops later in the script (validate_security_config, the profile lock, the tunnel token) still come after some writes of values the server accepts. Outside F3.",
+     "Writing TURN_HMAC_KEY on runs without coturn (input c). The doc is corrected instead.",
+     "--reconfigure rewriting .env from scratch (configure_defaults) and dropping hand-written relay lines. This is older than the round and touched by the 8h tasks.",
+     "deploy-clean.sh's stale mode/runtime words, its missing docker-compose.bun.yml, and its SFU 'auto' reading only the shell environment. Not relay faults; they wait for the owner's answer.",
+     "A new deploy-clean.sh stop on relay lines the server would refuse. Dropped, because the owner did not ask for a new stop; it warns instead.",
+     "Stopping an old coturn container automatically in deploy-clean.sh. It prints the command instead.",
+     "Resolving host names to decide whether WABI_TURN_URI points at this machine. Unreliable behind NAT; the wording says 'if'.",
+     "Making trailing-comment lines certain after a real Compose check. Possible later from the owner's `docker compose config` result. Not planned now.",
+     "The wabi-deploy skill's TURN_HMAC_KEY wording and the items in 'Left by build round 8c4' that are not about launch.sh or deploy-clean.sh."
+    ],
+    "implements": "other_differences[4] (not_planned restored)",
+    "wording": "old_plan"
+   },
+   {
+    "target": "plan",
+    "field": "not_checked",
+    "kind": "set",
+    "old_value": null,
+    "value": [
+     "The review of repair commit 00d2ebf (INPUT 1). It is not in round8-reviews.json under any key containing 'launch' or '00d2', and no doc names 'r8c4-launch'. I could not confirm that every confirmed item in it, in particular a #2, is settled.",
+     "How Docker Compose v2, docker-compose v1 or podman-compose read env_file lines with a trailing comment, quotes plus a comment, ${VAR}, a backslash, export or CR. No Compose was run. The plan is built so that it does not depend on the answer.",
+     "Whether Compose exits on `up ... backend frontend` when those services are missing (deploy-clean.sh:155). Reasoned from the compose file.",
+     "Whether --remove-orphans removes a coturn whose profile is not active on that run.",
+     "Whether the scratch runs cited from the first plan and the second reader still reproduce at 845ed6a. The scripts are unchanged since b868f94 per git diff, but I did not re-run them in this round.",
+     "The git grep for other scripts and service files that start coturn was not re-run in this round. That list comes from the first plan.",
+     "The repairers' own reports in fix-results.json.",
+     "Any real coturn, Docker, Windows or two-network call."
+    ],
+    "implements": "other_differences[4] (not_checked restored)",
+    "wording": "old_plan"
+   },
+   {
+    "target": "plan",
+    "field": "existing_tasks",
+    "kind": "set",
+    "old_value": null,
+    "value": [
+     {
+      "id": "f3-launch-sh-relay-on-when-it-starts-coturn",
+      "action": "keep",
+      "why": "Built in round 8c4 (f37fcd7, repaired in 00d2ebf). The f3c-launch- tasks repair what its reviews found."
+     },
+     {
+      "id": "f3-docs-script-installs-call-relay",
+      "action": "keep",
+      "why": "Built (75bd0f3, e898e33). Its leftover note #3 is settled by f3c-launch-docs-relay-reading-and-deploy-clean."
+     },
+     {
+      "id": "cf-launch-proxy-switch",
+      "action": "keep",
+      "why": "Round 8h, not built (launch.sh has no FRONT_DOOR code at HEAD). Its read-only checks after .env is sourced must come before the settle call, so a proxy stop leaves .env unchanged. Whichever of the two is built second places the code by text. f3c-launch-relay-checks-before-it-writes states this order."
+     },
+     {
+      "id": "p3-launch-sh-app-env-without-relay-address",
+      "action": "keep",
+      "why": "Edits configure_defaults' frontend heredoc, not the relay function."
+     },
+     {
+      "id": "cf-google-stun-off-by-default",
+      "action": "keep",
+      "why": "Different sections of launch.sh and TURN_SETUP.md."
+     },
+     {
+      "id": "q14b-docs-relay-address-sign-in",
+      "action": "keep",
+      "why": "Other sections of TURN_SETUP.md and the audit docs; matched by text."
+     },
+     {
+      "id": "p3-docs-build-time-values-are-public",
+      "action": "keep",
+      "why": "Other sections of TURN_SETUP.md and the record."
+     },
+     {
+      "id": "cf-server-says-when-call-relay-off",
+      "action": "keep",
+      "why": "Edits config.rs in a different section from the new fixture test."
+     }
+    ],
+    "implements": "other_differences[4] (existing_tasks restored)",
+    "wording": "old_plan"
+   }
+  ],
+  "covered": [
+   {
+    "verifier_ref": "problems[0] / per_task f3c-launch-read-relay-lines-like-compose step 4 / changes_checked[7] partly",
+    "op_indexes": [
+     0
+    ]
+   },
+   {
+    "verifier_ref": "problems[1] / per_task f3c-launch-relay-checks-before-it-writes step 6 and ordering-test bullet",
+    "op_indexes": [
+     3,
+     4
+    ]
+   },
+   {
+    "verifier_ref": "problems[2] / per_task f3c-launch-read-relay-lines-like-compose step 10 / changes_checked[13] partly",
+    "op_indexes": [
+     1
+    ]
+   },
+   {
+    "verifier_ref": "changes_checked[27] partly (read-lines per-task gaps)",
+    "op_indexes": [
+     0,
+     1
+    ]
+   },
+   {
+    "verifier_ref": "problems[3] / per_task docs step 1 / changes_checked[36] partly",
+    "op_indexes": [
+     11
+    ]
+   },
+   {
+    "verifier_ref": "problems[4] / per_task f3c-launch-deploy-clean-updates-wabi-server step 3 / changes_checked[21] partly",
+    "op_indexes": [
+     8
+    ]
+   },
+   {
+    "verifier_ref": "problems[5] / per_task checks risks[1] and deploy-clean-updates step 2",
+    "op_indexes": [
+     6,
+     7
+    ]
+   },
+   {
+    "verifier_ref": "problems[6] / per_task checks step 3 bullet",
+    "op_indexes": [
+     5
+    ]
+   },
+   {
+    "verifier_ref": "problems[7] / per_task docs line numbers / changes_checked[25] no / changes_checked[35] partly",
+    "op_indexes": [
+     12,
+     13,
+     14,
+     15,
+     16,
+     17,
+     18,
+     19
+    ]
+   },
+   {
+    "verifier_ref": "problems[8] / per_task read-lines failing_test lead sentence",
+    "op_indexes": [
+     2
+    ]
+   },
+   {
+    "verifier_ref": "problems[9] / per_task f3c-launch-deploy-clean-starts-relay-only-when-server-uses-it",
+    "op_indexes": [
+     9,
+     10
+    ]
+   },
+   {
+    "verifier_ref": "other_differences[4] (not_planned, not_checked, existing_tasks dropped; dangling 'see not_planned')",
+    "op_indexes": [
+     6,
+     7,
+     20,
+     21,
+     22
+    ]
+   }
+  ],
+  "not_applied": [
+   {
+    "verifier_ref": "other_differences[4]: reading and options_weighed",
+    "why": "I did not restore these two old_plan fields word for word. They describe the earlier rule where quotes could be kept or stripped, which the last reader replaced and the records now state as 'stripped up to the matching quote'. They also give the deploy-clean.sh echo-line numbers :152 and :155, which the verifier corrected to :153 and :156. Restoring them would contradict the records. The verifier's stated harm (references pointing at nothing, lost out-of-scope facts) is fully covered by restoring not_planned, not_checked and existing_tasks."
+   }
+  ],
+  "noticed_not_changed": [
+   {
+    "where": "plan not_checked[2] (restored word for word)",
+    "what": "Says deploy-clean.sh:155 for the `up ... backend frontend` call. The verifier places that command at :156 (the record now says :156)."
+   },
+   {
+    "where": "plan follow_ups_not_planned vs not_planned",
+    "what": "The last reader asked for the bash-source item to go in not_planned. The integrator put it in follow_ups_not_planned. I kept it there and did not copy it into the restored not_planned, so it is not listed twice."
+   },
+   {
+    "where": "f3c-launch-read-relay-lines-like-compose change step 5 and the checks task step 2/3",
+    "what": "These still say 'exit 0'. Under the new checks-task step 6 sentence this now means 'return 0', so the wording is left as the verifier wanted."
+   },
+   {
+    "where": "plan not_planned[4]",
+    "what": "Says the deploy-clean.sh stale words 'wait for the owner's answer'. The held deploy-clean-updates step 2 now says they 'are not planned here'. Both are true, but the wording differs."
+   }
+  ],
+  "plain_summary": "23 exact edits were applied to the f3c-launch-sh records, and the applier ran cleanly. The two medium faults are fixed. An uncertain WABI_TURN_ENABLED line with no reading that is \"on\" now gets the warning and returns 0. Step 6 of the checks task now says every \"exit 0\" means settle_call_relay_env returns 0 and launch.sh carries on, and its ordering test now checks that the function body contains no \"exit 0\". The low and nit fixes are in too, including the \"when released\" changes for the held deploy-clean tasks and HEAD's line numbers for the docs task. The not_planned, not_checked and existing_tasks lists are restored word for word from the old plan, and the two \"see not_planned\" references are reworded as the verifier gave them. The old reading and options_weighed fields were left out, because they would bring back the quote rule the last reader replaced and the line numbers the verifier corrected."
+ },
+ "wf_4f8b7cfb-a66/ops:f3c-windows": {
+  "ops_file": "<scratch>/rops-8c4/f3c-windows/ops.json",
+  "applier_output": "applied 16 operations; 12 tasks",
+  "ops": [
+   {
+    "target": "plan",
+    "field": "not_planned",
+    "kind": "set",
+    "old_value": null,
+    "value": [
+     "Review problems #2, #3 and #8 of the review of 8b41708: that review (INPUT 1) was not available to this revision and is not in the repository, so they are neither settled nor rejected here. The orchestrator must match them to a task or send them back.",
+     "r8c4-windows#7 (installs made by b5edc54, relay lines with no marker): no code change. That commit exists only on this unshipped branch, and guessing could flip an operator's switch. The docs task adds one sentence.",
+     "Owner question N3: not decided. Every relay task holds under either answer, and the docs say N3 is open.",
+     "Owner question H4 (should coturn and the server refuse the placeholder key): not decided. The keys task only keeps today's behaviour of replacing a placeholder in .env, as launch.sh:496 already does.",
+     "N1, N2 and N4: untouched.",
+     "The same ::/8 gap in scripts/launch.sh (scripts/launch.sh:306): to be planned with the launch.sh leftovers in the 'Left by build round 8c4' block.",
+     "A '#Requires -Version' line or refusing Windows PowerShell 5.1: the script is meant to run there (scripts/launch-forWindows.ps1:40). The writer gives the same bytes under 5.1 and 7, and the owner checks 5.1.",
+     "A yes/no prompt before overwriting: the dated copy plus the list of changes gives the same protection under -NonInteractive.",
+     "Merging hand edits into the Caddyfile: it follows the domain answer, and it now gets a dated copy.",
+     "Deleting old .bak copies automatically.",
+     "Restore tools that write data/jwt_secret while a JWT_SECRET line in .env overrides it (instance_archive/mod.rs:1150 warns): outside the Windows rerun. Raise it with whoever owns the restore guide."
+    ],
+    "implements": "problems[0]; other_differences[2]; per_task f3c-windows-relay-address-classification-fixes (the 'see not_planned' in risks[1] now points at this restored list)",
+    "wording": "old_plan"
+   },
+   {
+    "target": "plan",
+    "field": "not_checked",
+    "kind": "set",
+    "old_value": null,
+    "value": [
+     "Review problems #2, #3 and #8 of the review of 8b41708: the review text was not available. Scratch runs of a byte-order mark, CRLF, UTF-16 and an empty WABI_TURN_SECRET all behaved correctly under PowerShell 7, but that does not show what those problems were.",
+     "Windows PowerShell 5.1: not run. Its Get-Content and Set-Content encoding defaults are from memory.",
+     "How Docker Compose reads 'export NAME=value', 'NAME = value', unquoted ' # comments', CRLF, a byte-order mark, and a name on two lines (which one wins). There is no Docker here.",
+     "Whether bot tokens (api/bots.rs:142) or push subscriptions depend on JWT_SECRET.",
+     "Whether REFUSED_URIS and ACCEPTED_URIS (scripts/tests/test_setup_scripts_call_relay.py:324-345) match the Rust TurnEndpoint::parse in every case. The Rust parser was not run.",
+     "What a real coturn does with a rotated key mid-call, or with an IPv6 relay address.",
+     "The working-tree versions of .env.example and other files the other agent has modified were not read."
+    ],
+    "implements": "problems[0] (the bot tokens / push line); other_differences[4] note",
+    "wording": "old_plan"
+   },
+   {
+    "target": "task",
+    "task_id": "f3c-windows-rerun-keeps-sign-in-and-relay-keys",
+    "field": "change",
+    "kind": "replace",
+    "old": "Use a function Test-WabiJwtKey(value), mirroring validate_jwt_secret: remove one pair of matching quotes, then trim, then refuse fewer than 32 UTF-8 bytes or 'dev-secret-change-in-production'.",
+    "new": "Use a function Test-WabiJwtKey(value), mirroring validate_jwt_secret. It is given the value from ConvertFrom-EnvValue, which has already removed one pair of matching quotes and any comment, as Compose does. It does not remove quotes again: it trims, then refuses fewer than 32 UTF-8 bytes or 'dev-secret-change-in-production'.",
+    "implements": "problems[2]; per_task f3c-windows-rerun-keeps-sign-in-and-relay-keys (1)",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "f3c-windows-rerun-keeps-sign-in-and-relay-keys",
+    "field": "change",
+    "kind": "replace",
+    "old": "Such a WABI_JWT_KEY is kept and gets a yellow warning that it is a public example value, never a stop; never print the value.",
+    "new": "A WABI_JWT_KEY that starts with replace_with, REPLACE_ME or YOUR_ (any case) and that the server accepts is kept, with a yellow warning that it is a public example value; one the server refuses still stops under (a). Never print the value. This placeholder check for JWT_SECRET applies only when no non-empty WABI_JWT_KEY line is present.",
+    "implements": "problems[3]; per_task f3c-windows-rerun-keeps-sign-in-and-relay-keys (2); changes_checked[15] note",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "f3c-windows-rerun-keeps-sign-in-and-relay-keys",
+    "field": "failing_test",
+    "kind": "replace",
+    "old": "\nThese fail today: :224-225 always make new keys.",
+    "new": "\n- WABI_JWT_KEY=replace_with_long_random_jwt_secret with data/wabi-server/wabidb/0000.seg. Assert exit 0, the line byte-identical, stdout warning that it is a public example value, and no 'replace_with_long' in the output.\nThese fail today: :224-225 always make new keys.",
+    "implements": "problems[3]; per_task f3c-windows-rerun-keeps-sign-in-and-relay-keys (3)",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "f3c-windows-rerun-keeps-sign-in-and-relay-keys",
+    "field": "who_may_change",
+    "kind": "replace",
+    "old": " (choice 2)",
+    "new": "",
+    "implements": "problems[5]; per_task f3c-windows-rerun-keeps-sign-in-and-relay-keys (4); changes_checked[30] note",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "f3c-windows-rerun-keeps-every-other-env-line",
+    "field": "risks",
+    "kind": "list_replace",
+    "old": "Choice 1 and the docs say so.",
+    "new": "The docs say so, and the owner is told this is the safe default.",
+    "implements": "problems[5]; per_task f3c-windows-rerun-keeps-every-other-env-line; changes_checked[30] note",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "f3c-windows-start-command-follows-usable-relay",
+    "field": "change",
+    "kind": "replace",
+    "old": "3. When the reason is 'hand-on' and the printed command has no --profile turn (TurnEnabled false, or RelayAddressUsable false), add a yellow line: 'WABI_TURN_ENABLED is on in .env (set by you), but you chose not to run the bundled relay, so the command above does not start it. If WABI_TURN_URI points at this machine, start with --profile turn instead, or set WABI_TURN_ENABLED=false.'",
+    "new": "3. When the reason is 'hand-on' and the printed command has no --profile turn, add a yellow line. If TurnEnabled is false: 'WABI_TURN_ENABLED is on in .env (set by you), but you chose not to run the bundled relay, so the command above does not start it. If WABI_TURN_URI points at this machine, start with --profile turn instead, or set WABI_TURN_ENABLED=false.' If TurnEnabled is true but RelayAddressUsable is false: 'WABI_TURN_ENABLED is on in .env (set by you), but the address you gave is one the bundled relay cannot use, so the command above does not start it. If WABI_TURN_URI points at this machine, run again with its public address, or set WABI_TURN_ENABLED=false.'",
+    "implements": "problems[1]; per_task f3c-windows-start-command-follows-usable-relay; changes_checked[14] note",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "f3c-windows-start-command-follows-usable-relay",
+    "field": "failing_test",
+    "kind": "replace",
+    "old": "- Hand-written 'WABI_TURN_ENABLED=true' with the relay chosen at 192.168.x.10: the warning line is present.",
+    "new": "- Hand-written 'WABI_TURN_ENABLED=true' with the relay chosen at 192.168.x.10: the warning line is present and says 'the address you gave is one the bundled relay cannot use', not 'you chose not to run the bundled relay'.",
+    "implements": "problems[1] (the private-address test asserts the second wording); per_task f3c-windows-start-command-follows-usable-relay",
+    "wording": "mine"
+   },
+   {
+    "target": "task",
+    "task_id": "f3c-windows-docs-rerun-and-relay-exceptions",
+    "field": "change",
+    "kind": "replace",
+    "old": "- a missing or placeholder relay key, or a sign-in key the server refuses, is made new and the run says so;",
+    "new": "- a missing or placeholder relay key, or one the bundled relay refuses, is made new; a JWT_SECRET that is a public example or that the server refuses is made new; each time the run says so. A WABI_JWT_KEY the server refuses stops the run with the fix.",
+    "implements": "problems[4]; per_task f3c-windows-docs-rerun-and-relay-exceptions; changes_checked[26] note",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "f3c-windows-docs-rerun-and-relay-exceptions",
+    "field": "conflicts_with",
+    "kind": "list_append",
+    "value": "q13c-docs-relay-and-backlog-words-true (same PROJECT_STATUS.md:134 sentence, F3 row and TURN_SETUP.md paragraphs; either order, the later one re-reads by text)",
+    "implements": "problems[4]; per_task f3c-windows-docs-rerun-and-relay-exceptions; changes_checked[29] note",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "f3c-windows-docs-rerun-and-relay-exceptions",
+    "field": "depends_on",
+    "kind": "list_append",
+    "value": "q14b-docs-relay-address-sign-in",
+    "implements": "problems[4]; per_task f3c-windows-docs-rerun-and-relay-exceptions; changes_checked[13] partly (the q14b-first part)",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "cf-google-stun-off-by-default",
+    "field": "today",
+    "kind": "replace",
+    "old": "4. Effects with no STUN and no TURN: calling_impl_core.ts:270-275, :343; callRouteHandshake.ts:34, :57-64; directDmSession.ts:203; p2pFileTransfer.ts:240-243.",
+    "new": "4. With no STUN and no TURN, between two home routers: a 1:1 call in auto mode moves to the server relay after 8 s with a notice (frontend/src/lib/callRouteHandshake.ts:34, :57-64; calling_impl_core.ts:343); a direct-only call stops with a notice (calling_impl_core.ts:270-275); a direct DM fails with a message (directDm/directDmSession.ts:203; en.json:8755); a direct file send ends 'failed' (p2pFileTransfer.ts:240-243).",
+    "implements": "problems[7]; per_task cf-google-stun-off-by-default",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "p3-docs-build-time-values-are-public",
+    "field": "change",
+    "kind": "replace",
+    "old": "and only when the server's relay is switched on.",
+    "new": "and only when the server's relay is switched on (WABI_TURN_ENABLED, WABI_TURN_URI).",
+    "implements": "problems[8]; per_task p3-docs-build-time-values-are-public (step 1(d))",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "p3-docs-build-time-values-are-public",
+    "field": "change",
+    "kind": "replace",
+    "old": "'which setup scripts before <commit of p3-launch-sh-app-env-without-relay-address> wrote'.",
+    "new": "'which setup scripts before <commit of p3-launch-sh-app-env-without-relay-address> wrote', for example: 'VITE_TURN_SERVER and VITE_TURN_PORT, which setup scripts before <commit> wrote, are also compiled into the public app files.'",
+    "implements": "problems[8]; per_task p3-docs-build-time-values-are-public (step 2)",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "p3-docs-build-time-values-are-public",
+    "field": "failing_test",
+    "kind": "replace",
+    "old": "These fail today: TURN_SETUP.md lacks these words.",
+    "new": "These fail today: TURN_SETUP.md lacks these words. Once q14b is built and before step 2, the second, third and fourth asserts also fail on q14b's 'which the setup scripts write', so a builder who skips the rewording cannot pass.",
+    "implements": "problems[8]; per_task p3-docs-build-time-values-are-public (failing_test)",
+    "wording": "verifier"
+   }
+  ],
+  "covered": [
+   {
+    "verifier_ref": "problems[0] (lost not_planned list) + other_differences[2]",
+    "op_indexes": [
+     0,
+     1
+    ],
+    "note": "As the task instructs, old_plan.not_planned is restored word for word as a plan-level not_planned list, and follow_ups_not_planned is left unchanged. The verifier's six paraphrased items are all in the restored list in their original wording; the bot-tokens line comes back through not_checked. The address task's 'see not_planned' is therefore true again, so its wording was not changed."
+   },
+   {
+    "verifier_ref": "per_task f3c-windows-relay-address-classification-fixes",
+    "op_indexes": [
+     0
+    ],
+    "note": "The reference 'see not_planned' now points at the restored list, as the task instructs, rather than being changed to 'see follow_ups_not_planned'."
+   },
+   {
+    "verifier_ref": "problems[1] + per_task f3c-windows-start-command-follows-usable-relay + changes_checked[14] note",
+    "op_indexes": [
+     7,
+     8
+    ]
+   },
+   {
+    "verifier_ref": "problems[2] + per_task keys (1) (Test-WabiJwtKey double unquote, hard rule)",
+    "op_indexes": [
+     2
+    ]
+   },
+   {
+    "verifier_ref": "problems[3] + per_task keys (2),(3) + changes_checked[15] note",
+    "op_indexes": [
+     3,
+     4
+    ]
+   },
+   {
+    "verifier_ref": "problems[4] + per_task f3c-windows-docs-rerun-and-relay-exceptions + changes_checked[26] and [29] notes",
+    "op_indexes": [
+     9,
+     10,
+     11
+    ]
+   },
+   {
+    "verifier_ref": "problems[5] + per_task writer risks[0] + per_task keys (4) + changes_checked[30] note",
+    "op_indexes": [
+     5,
+     6
+    ]
+   },
+   {
+    "verifier_ref": "problems[7] + per_task cf-google-stun-off-by-default",
+    "op_indexes": [
+     12
+    ]
+   },
+   {
+    "verifier_ref": "problems[8] + per_task p3-docs-build-time-values-are-public",
+    "op_indexes": [
+     13,
+     14,
+     15
+    ]
+   },
+   {
+    "verifier_ref": "changes_checked[13] P12 partly",
+    "op_indexes": [
+     11
+    ],
+    "note": "Only the part that belongs in the records is covered: q14b now comes first through depends_on. Placing the tasks in a round is not_applied."
+   }
+  ],
+  "not_applied": [
+   {
+    "verifier_ref": "problems[6] (fill question and orchestrator_note for the nine f3c-windows tasks); per_task f3c-windows-behaviour-test-harness (optional)",
+    "why": "The task says the orchestrator fills question, source and orchestrator_note later, and that these fields must be left alone."
+   },
+   {
+    "verifier_ref": "changes_checked[13] P12 partly (place the nine tasks in a round after 8c and before 8h, with f3c-launch-relay-uri-cases-shared-with-server ahead of the URI task)",
+    "why": "Scheduling into round8-build-order.json is the orchestrator's job; the verifier says so, and it is not a field of these records. Only the q14b dependency is recorded (op 11)."
+   },
+   {
+    "verifier_ref": "problems[0] fix as literally written (append six items to follow_ups_not_planned and change 'see not_planned' to 'see follow_ups_not_planned')",
+    "why": "The task overrides it: restore old_plan.not_planned word for word as its own list and leave follow_ups_not_planned unchanged. The verifier's intent is fully met by ops 0 and 1."
+   }
+  ],
+  "noticed_not_changed": [
+   {
+    "where": "plan not_checked (restored from old_plan)",
+    "what": "Two old_plan items were left out because the last reader settled them. 'Whether the ubuntu-latest CI image has pwsh' was dropped: the reader found PowerShell 7.6.10 in the image, and the harness task now says CI runs these tests. 'Whether launch.sh --reconfigure really makes a new JWT_SECRET' was dropped: the reader confirmed it at scripts/launch.sh:1003-1004, :1039, :1050, :1190. The other seven items are word for word."
+   },
+   {
+    "where": "f3c-windows-docs-rerun-and-relay-exceptions change step 1, second bullet",
+    "what": "The verifier's wording, used word for word, ends with a full stop ('...stops the run with the fix.'), while the other bullets in the list end with ';'. This is a matter of style only."
+   },
+   {
+    "where": "f3c-windows-start-command-follows-usable-relay failing_test, third bullet (enable_turn=False)",
+    "what": "This bullet still asserts only that 'the warning line is present'. It does not pin the first wording, so the first wording has no test. The verifier did not ask for one."
+   }
+  ],
+  "plain_summary": "I wrote 16 exact edit operations to <scratch>/rops-8c4/f3c-windows/ops.json, and the applier applied all of them. The old plan's not_planned list is back word for word as its own plan-level list, so the address task's 'see not_planned' is true again. A not_checked list is restored as well, carrying the bot-tokens/push line; I left out its two items that the last reader settled. The verifier's fixes went in word for word: the Test-WabiJwtKey sentence no longer strips quotes a second time (the hard-rule problem), the WABI_JWT_KEY placeholder wording now has a test, the start-command warning has two wordings, and the docs bullet, conflict and q14b dependency are added; the stale choice references are fixed and the lost lines in the cf and p3-docs records are restored. I did not touch question/orchestrator_note or the round placement, because both belong to the orchestrator."
+ },
+ "wf_4f8b7cfb-a66/ops:f3c-relay-deny-list": {
+  "ops_file": "<scratch>/rops-8c4/f3c-relay-deny-list/ops.json",
+  "applier_output": "applied 6 operations; 5 tasks",
+  "ops": [
+   {
+    "target": "plan",
+    "field": "not_planned",
+    "kind": "set",
+    "old_value": null,
+    "value": [
+     "Refusing the relay's own public address is owner question N2. Reading coturn 4.6.2 (ns_turn_msg.c:1549, ns_turn_ioaddr.c:557-567, mainrelay.c:3133-3145) and a coturn 4.6.1 run show that with a single TURN_EXTERNAL_IP, coturn checks a send to its own public address as a send to its own private (container) address. Template :19 or :21 already refuses that. So relay-to-relay calls are refused on this branch today. This plan changes nothing about it and decides nothing about N2. The orchestrator must correct N2's 'As built' before the owner answers.",
+     "A deny line for the IPv6 unspecified address `::`. coturn 4.6.2 already refuses it (ns_turn_server.c:270). A line starting at `::` would have no lower bound and, with an IPv6 end, would refuse every IPv4 peer.",
+     "An IPv4-compatible twin for 0.0.0.0/8 (::/104). Its start would be all zeros. :: and ::1 inside it are already refused by coturn itself, and 0/8 is not routable.",
+     "Refusing the whole IPv4-mapped block ::ffff:0:0/96 or the whole well-known NAT64 prefix. That would refuse public peers. Only twins of the refused ranges are planned.",
+     "6to4 (2002::/16) and Teredo (2001::/32) spellings. They need a 6to4 or Teredo relay on the relay's own network, and nobody asked. They can be added later with the same twin test.",
+     "Moving to a newer coturn image that reduces IPv4-in-IPv6 to IPv4 itself (#1945). Not checked which Alpine ships it. It also stops on a malformed line (#1872), which needs a real run.",
+     "Turning IPv6 relaying off with relay-ip or listening-ip. It would change starts for operators who chose IPv6.",
+     "A hint in the TURN_ALLOWED_PEER_IPS refusal message. The owner did not ask for it, so the refusal is only pinned by a test.",
+     "Refusing non-CIDR IPv6 ranges in TURN_ALLOWED_PEER_IPS. coturn's byte-by-byte comparison makes such a range allow fewer addresses than written, so it fails closed. Refusing it would stop coturn for an operator who already wrote one.",
+     "Anything about N1, N3 or N4. None of these tasks touches them."
+    ],
+    "implements": "problems[0]; other_differences[1] (first bullet as the last reader changed it, other nine from old_plan)",
+    "wording": "old_plan"
+   },
+   {
+    "target": "plan",
+    "field": "not_checked",
+    "kind": "set",
+    "old_value": null,
+    "value": [
+     "The coturn binary and any Alpine patches actually in the image. Read instead: the alpine 3.20 APKBUILD (4.6.2) and the coturn 4.6.2 source.",
+     "Whether that binary accepts the 29 new lines at run time. Not run.",
+     "Whether the coturn container has ::1 or any routable IPv6 address, and what a socket bound to ::1 can reach.",
+     "Whether Linux in the container routes IPv4-compatible addresses (::a.b.c.d) to IPv4. This needs a SIT tunnel.",
+     "Whether the owner's Docker daemon turns IPv6 on for new networks by default.",
+     "Whether 'Black listing', 'Wrong address format' and 'denied in the range' appear in docker logs, in the log file, or in both, given no-stdout-log.",
+     "The exact log file name under /var/log/turnserver. The command uses grep -r on the directory for that reason.",
+     "The python3 version in the image. The renderer was run with the sandbox's python3.",
+     "Nothing was tried against a real coturn, Docker or a call."
+    ],
+    "implements": "problems[0] (not_checked part); other_differences[2]",
+    "wording": "old_plan"
+   },
+   {
+    "target": "task",
+    "task_id": "f3c-relay-ipv6-forms-of-denied-ranges",
+    "field": "owner_hands",
+    "kind": "replace",
+    "old": "still connects through the relay.\n3.",
+    "new": "still connects through the relay. On this branch a call where both people need the relay is refused for a separate reason that this plan does not change (see follow_ups_not_planned); coturn's log then shows 'denied in the range' with the relay's own private address, not a public one. If that is what you see, do not put the old template back: it would not help.\n3.",
+    "implements": "problems[1] (ipv6-forms part); per_task f3c-relay-ipv6-forms-of-denied-ranges; changes_checked[4] partly",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "f3c-relay-docs-ipv6-forms-and-log-check",
+    "field": "change",
+    "kind": "replace",
+    "old": "(a) after recreating coturn, confirm that a call between two networks still connects through the relay;",
+    "new": "(a) after recreating coturn, confirm that a call between two networks still connects through the relay. On this branch a call where both people need the relay is refused for a separate reason that a separate repair addresses; in that case the log's 'denied in the range' line names the relay's own private address, not a public one, and putting the old template back does not help;",
+    "implements": "problems[1] (docs step 2(a)); per_task f3c-relay-docs-ipv6-forms-and-log-check; changes_checked[4] partly",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "f3c-relay-docs-ipv6-forms-and-log-check",
+    "field": "owner_hands",
+    "kind": "append",
+    "new": " On this branch a call where both people need the relay is refused for a separate reason that a separate repair addresses; in that case the log's 'denied in the range' line names the relay's own private address, not a public one, and putting the old template back does not help.",
+    "implements": "problems[1] (docs owner_hands); per_task f3c-relay-docs-ipv6-forms-and-log-check",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "f3c-relay-test-names-every-deny-line",
+    "field": "title",
+    "kind": "set",
+    "old_value": "The relay contract test names every denied-peer-ip line in the bundled template, and it checks each line the way coturn 4.6.2 parses and matches it, so a removed line, a malformed line, or a line that would refuse public peers fails the test.",
+    "value": "The relay contract test names every denied-peer-ip line in the bundled template, reads each line more strictly than coturn 4.6.2 parses it, and matches it the way coturn 4.6.2's source does, so a removed line, a line not written as full addresses, or a line that would refuse public peers fails the test.",
+    "implements": "problems[2]; per_task f3c-relay-test-names-every-deny-line; changes_checked[5] (title)",
+    "wording": "verifier"
+   }
+  ],
+  "covered": [
+   {
+    "verifier_ref": "problems[0] / other_differences[1] (not_planned dropped)",
+    "op_indexes": [
+     0
+    ],
+    "note": "Restored as plan-level not_planned, as the task brief asks, not appended to follow_ups_not_planned as the verifier's fix says. The first bullet is the last reader's replacement text, which is the same as follow_ups_not_planned[0]. The other nine are old_plan not_planned[1..9], word for word. Those nine are the verifier's quoted text."
+   },
+   {
+    "verifier_ref": "problems[0] / other_differences[2] (not_checked dropped)",
+    "op_indexes": [
+     1
+    ],
+    "note": "old_plan not_checked restored unchanged as plan-level not_checked."
+   },
+   {
+    "verifier_ref": "problems[1] + per_task f3c-relay-ipv6-forms-of-denied-ranges + changes_checked[4] partly",
+    "op_indexes": [
+     2
+    ],
+    "note": "The verifier's sentence is added inside step 2, so steps 3 to 5 keep their numbers."
+   },
+   {
+    "verifier_ref": "problems[1] + per_task f3c-relay-docs-ipv6-forms-and-log-check + changes_checked[4] partly",
+    "op_indexes": [
+     3,
+     4
+    ],
+    "note": "Step 2(a) is replaced with the verifier's text. The added sentence is appended to owner_hands."
+   },
+   {
+    "verifier_ref": "problems[2] (nit) + per_task f3c-relay-test-names-every-deny-line + changes_checked[5] title note",
+    "op_indexes": [
+     5
+    ]
+   }
+  ],
+  "not_applied": [],
+  "noticed_not_changed": [
+   {
+    "where": "plan not_planned[0] and follow_ups_not_planned[0]",
+    "what": "The two items now hold the same text, because the brief asked for the first not_planned bullet as the last reader changed it. Its last sentence, asking the orchestrator to correct N2's 'As built', is stale: the verifier says docs/plans/2026-12-08-authorization-adjudication.md:369 already does this."
+   },
+   {
+    "where": "f3c-relay-docs-ipv6-forms-and-log-check change step 2(a) and owner_hands; ipv6-forms owner_hands step 2",
+    "what": "The brief describes the separate repair as tasks named f3d-relay-.... The verifier's wording, which is used word for word, says only 'a separate repair' or 'see follow_ups_not_planned' and names no f3d task id."
+   },
+   {
+    "where": "plain_summary",
+    "what": "It says the new test 'copies coturn's own matching rules'. It does not claim the test parses exactly like coturn, but it does not mention that the test's parser is stricter. The verifier did not name this, so it is unchanged."
+   }
+  ],
+  "plain_summary": "Six operations, all applied: the applier printed \"applied 6 operations; 5 tasks\". The dropped not_planned list (10 bullets, with the first as the last reader changed it) and the not_checked list (9 items) are restored word for word from old_plan as plan-level lists. The verifier's own fix said to append the nine bullets to follow_ups_not_planned, but I followed the brief and made a separate not_planned list, so its first bullet repeats follow_ups_not_planned[0]. Both owner check steps and the docs step 2(a), plus the docs owner_hands, now say in the verifier's words that a call where both people need the relay is refused on this branch for a separate reason, so nobody blames the new lines or puts the old template back. The test task's title now says the test reads each line more strictly than coturn 4.6.2 parses it, so no text claims the test matches coturn's parsing exactly."
+ },
+ "wf_4f8b7cfb-a66/opscheck:f3c-launch-sh": {
+  "verdict": "needs-changes",
+  "applier_rerun": "I ran apply_ops.py on input.json and ops.json into <scratch>/rops-8c4/f3c-launch-sh/check/applied2.json. It printed \"applied 23 operations; 9 tasks\". cmp found the file byte-identical to applied.json, and json equality was True.",
+  "verifier_items": [
+   {
+    "ref": "problems[0] (uncertain ENABLED with no 'on' reading gets no warning)",
+    "in_records": "yes",
+    "note": "Op 0 adds the verifier's sentence. Read-lines step 4 now matches the verifier's fix word for word, so the U+00A0 ENABLED test has a code path."
+   },
+   {
+    "ref": "problems[1] ('exit 0' must mean return 0)",
+    "in_records": "partly",
+    "note": "The step 6 sentence and the 'no \"exit 0\"' assertion are in the checks task, word for word. But read-lines is built first, and its step 5 still says 'Then exit 0' and 'warn and exit 0'. At HEAD the settle call is at launch.sh:1381 and 'up -d wabi-server' is at :1405, so a literal exit 0 would skip starting the server, and the read-lines tests check only the exit code. Extra ops 0 and 1 settle this."
+   },
+   {
+    "ref": "problems[2] (CR step 10 must drop 'Call relay: on at <uri>')",
+    "in_records": "yes",
+    "note": "Op 1, verifier's wording."
+   },
+   {
+    "ref": "problems[3] (docs step 1 'launch.sh checks before it writes')",
+    "in_records": "yes",
+    "note": "Op 11. Step 1 now reads 'TURN_SETUP.md :97-100: launch.sh's relay step checks every relay line before it writes one.'"
+   },
+   {
+    "ref": "problems[4] (deploy-clean-updates step 3 phrase)",
+    "in_records": "yes",
+    "note": "Op 8. '; it names services ...' now matches the docs task's step 4 interim sentence."
+   },
+   {
+    "ref": "problems[5] (dangling 'see not_planned')",
+    "in_records": "yes",
+    "note": "Ops 6 and 7 use the verifier's wording. Neither record says 'see not_planned' any more, and not_planned has also been restored."
+   },
+   {
+    "ref": "problems[6] (certainly-blank secret should get today's :519 message)",
+    "in_records": "yes",
+    "note": "Op 5, verifier's wording. It also turns 'then exit 0' into 'return 0' there."
+   },
+   {
+    "ref": "problems[7] (docs line numbers)",
+    "in_records": "yes",
+    "note": "Ops 12-19. I checked them against HEAD: TURN_SETUP.md :97-100, :101-103 and :105-108 are right (the split sentence is at :106-107), the plan's F3 line is at :725, 'Left by build round 8c4' starts at :375, and the paused exception is at :88-92."
+   },
+   {
+    "ref": "problems[8] (test lead sentence)",
+    "in_records": "yes",
+    "note": "Op 2, verifier's wording. Extra op 2 adds a default TURN_HMAC_KEY=k1 (see findings)."
+   },
+   {
+    "ref": "problems[9] (deploy-clean :153/:156)",
+    "in_records": "yes",
+    "note": "Ops 9 and 10. HEAD has config at :153 and up at :156. The restored not_checked[2] still says :155, which extra op 3 fixes."
+   },
+   {
+    "ref": "per_task read-lines (steps 4, 10, lead sentence)",
+    "in_records": "yes",
+    "note": "All three are in."
+   },
+   {
+    "ref": "per_task checks-before-it-writes (step 6, ordering bullet, step 3 ending, risks[1])",
+    "in_records": "yes",
+    "note": "All four are in."
+   },
+   {
+    "ref": "per_task deploy-clean-updates (when released)",
+    "in_records": "yes",
+    "note": "Steps 2 and 3 are in."
+   },
+   {
+    "ref": "per_task deploy-clean-starts-relay (when released)",
+    "in_records": "yes",
+    "note": "today :156 and step 3 :153 are in."
+   },
+   {
+    "ref": "per_task docs (step 1, line numbers)",
+    "in_records": "yes",
+    "note": "All are in."
+   },
+   {
+    "ref": "changes_checked[7] partly",
+    "in_records": "yes",
+    "note": "Settled by problems[0]."
+   },
+   {
+    "ref": "changes_checked[13] partly",
+    "in_records": "yes",
+    "note": "Settled by problems[2]."
+   },
+   {
+    "ref": "changes_checked[21] partly",
+    "in_records": "yes",
+    "note": "Settled by problems[4]."
+   },
+   {
+    "ref": "changes_checked[25] no",
+    "in_records": "yes",
+    "note": "Settled by problems[7]."
+   },
+   {
+    "ref": "changes_checked[27] partly",
+    "in_records": "yes",
+    "note": "Both gaps (U+00A0 on ENABLED, CR on a coturn run) are closed."
+   },
+   {
+    "ref": "changes_checked[35] partly",
+    "in_records": "yes",
+    "note": "The line numbers are in."
+   },
+   {
+    "ref": "changes_checked[36] partly",
+    "in_records": "yes",
+    "note": "The docs step 1 wording is fixed."
+   },
+   {
+    "ref": "other_differences[4] (reading, options_weighed, existing_tasks, not_planned, not_checked dropped)",
+    "in_records": "partly",
+    "note": "Compared by program, not_planned (10 items), not_checked (8) and existing_tasks (8) equal old_plan exactly. reading and options_weighed were not restored. I agree with the other agent's reason: both describe the superseded rule where quotes could be kept or stripped, and they carry stale line numbers. The verifier's stated harm (dangling references, lost out-of-scope facts) is fully covered."
+   }
+  ],
+  "unexplained_changes": [],
+  "findings": [
+   {
+    "severity": "medium",
+    "task_id": "f3c-launch-read-relay-lines-like-compose",
+    "what": "Step 5 still says 'Then exit 0.' and 'warn and exit 0'. The sentence defining 'exit 0' as 'return 0' lives only in f3c-launch-relay-checks-before-it-writes, which is built after this task. Built literally, launch.sh would end inside settle_call_relay_env before compose starts or updates the server, and this task's tests (exit code, .env, output) would still pass.",
+    "evidence": "HEAD scripts/launch.sh:1381 calls settle_call_relay_env and :1405 runs 'up -d --build wabi-server'. The function ends with 'return 0' at :600. The 'no \"exit 0\" in the body' assertion arrives only with the checks task.",
+    "hard_rule": "a set-up script must never stop an operator whose install the server itself would start"
+   },
+   {
+    "severity": "low",
+    "task_id": "f3c-launch-read-relay-lines-like-compose",
+    "what": "Several test cases run with coturn and assert .env byte-identical, but give no TURN_HMAC_KEY: the '# on' case, the comment, quote+comment and ${VAR} URI cases, export, both U+00A0 cases and the uncertain-switch case. HEAD (:494-498) and checks-task step 4 both write TURN_HMAC_KEY on such coturn runs, so a literal reading of the test contradicts the other task. Only two cases were given k1 by the integrator (other_differences[2]).",
+    "evidence": "Every existing test .env in scripts/tests/test_setup_scripts_call_relay.py starts with TURN_HMAC_KEY=k1 and TURN_EXTERNAL_IP=203.0.113.7. Checks-task step 4 writes the key 'on every exit-0 path where it is empty'.",
+    "hard_rule": "none"
+   },
+   {
+    "severity": "nit",
+    "task_id": "",
+    "what": "The restored plan not_checked[2] says deploy-clean.sh:155 for the 'up ... backend frontend' call. It is :156 at HEAD.",
+    "evidence": "sed -n 150,157p scripts/deploy-clean.sh at HEAD.",
+    "hard_rule": "none"
+   },
+   {
+    "severity": "nit",
+    "task_id": "f3c-launch-deploy-clean-starts-relay-only-when-server-uses-it",
+    "what": "The change says 'Dropped for \"remove\" or \"wrapper\"', and the choices list does offer a wrapper. held_for lists only three options and omits the wrapper. The task is held, and the choices text is complete, so I left it unchanged.",
+    "evidence": "held_for versus choices[0].alternatives.",
+    "hard_rule": "none"
+   }
+  ],
+  "extra_ops": [
+   {
+    "target": "task",
+    "task_id": "f3c-launch-read-relay-lines-like-compose",
+    "field": "change",
+    "kind": "replace",
+    "old": "without a comment.' Then exit 0.",
+    "new": "without a comment.' Then return 0: settle_call_relay_env returns and launch.sh goes on to write .env and start the stack. Nothing in this task ends the script except the exit 1 paths.",
+    "implements": "problems[1] (the 'exit 0' meaning, carried into the task built before f3c-launch-relay-checks-before-it-writes)",
+    "wording": "mine"
+   },
+   {
+    "target": "task",
+    "task_id": "f3c-launch-read-relay-lines-like-compose",
+    "field": "change",
+    "kind": "replace",
+    "old": "warn and exit 0, whatever TURN_HMAC_KEY holds.",
+    "new": "warn and return 0, whatever TURN_HMAC_KEY holds.",
+    "implements": "problems[1] (the 'exit 0' meaning, read-lines step 5 bullet)",
+    "wording": "mine"
+   },
+   {
+    "target": "task",
+    "task_id": "f3c-launch-read-relay-lines-like-compose",
+    "field": "failing_test",
+    "kind": "replace",
+    "old": "and the output given, unless it says otherwise:",
+    "new": "and the output given, unless it says otherwise. Unless a case says otherwise, its .env also holds TURN_HMAC_KEY=k1 and TURN_EXTERNAL_IP=203.0.113.7, as the existing tests do, so a run with coturn has no key to write. Here 'exit 0' is the exit code of the whole run; settle_call_relay_env itself only returns:",
+    "implements": "problems[8] and other_differences[2] (the lead sentence must not contradict f3c-launch-relay-checks-before-it-writes step 4, which writes TURN_HMAC_KEY on coturn runs where it is missing)",
+    "wording": "mine"
+   },
+   {
+    "target": "plan",
+    "field": "not_checked",
+    "kind": "list_replace",
+    "old": "(deploy-clean.sh:155)",
+    "new": "(deploy-clean.sh:156)",
+    "implements": "problems[9] (the same echo-line correction, in the restored not_checked)",
+    "wording": "verifier"
+   }
+  ],
+  "extra_ops_applier_output": "I made <scratch>/rops-8c4/f3c-launch-sh/check/base.json ({\"integrated\": applied.json's integrated}) and ran apply_ops.py on it with <scratch>/rops-8c4/f3c-launch-sh/check/extra_ops.json into <scratch>/rops-8c4/f3c-launch-sh/check/applied3.json. It printed \"applied 4 operations; 9 tasks\".",
+  "per_task": [
+   {
+    "id": "f3c-launch-relay-refusal-hides-the-address",
+    "ready": "build",
+    "why": "Unchanged and sound. The refusal prints a reason phrase and a line number, never the value."
+   },
+   {
+    "id": "f3c-launch-read-relay-lines-like-compose",
+    "ready": "build-after-extra-ops",
+    "why": "Step 5 must say 'return 0' itself, because this task is built before the checks task that defines the term. The test lead needs the default TURN_HMAC_KEY=k1 so it does not contradict checks-task step 4."
+   },
+   {
+    "id": "f3c-launch-relay-checks-before-it-writes",
+    "ready": "build",
+    "why": "All verifier changes are in. Step 6 defines exit 0 as return 0, and the ordering test asserts there is no 'exit 0' in the function."
+   },
+   {
+    "id": "f3c-launch-outside-relay-secret-wording",
+    "ready": "build",
+    "why": "Unchanged. Wording only; <uri_host> is printed only after the URI passed the check, so it holds no login."
+   },
+   {
+    "id": "f3c-launch-relay-uri-cases-shared-with-server",
+    "ready": "build",
+    "why": "Unchanged. The builder runs cargo only once the other agent's test run is done."
+   },
+   {
+    "id": "f3c-launch-docs-relay-reading-and-deploy-clean",
+    "ready": "build",
+    "why": "Step 1 is fixed. Line numbers were checked against HEAD and are right."
+   },
+   {
+    "id": "f3c-launch-relay-rules-in-one-file",
+    "ready": "hold-for-owner",
+    "why": "Waits for the deploy-clean.sh question; only the deploy-clean task needs it."
+   },
+   {
+    "id": "f3c-launch-deploy-clean-updates-wabi-server",
+    "ready": "hold-for-owner",
+    "why": "Waits for the deploy-clean.sh question. The verifier's 'when released' changes are in."
+   },
+   {
+    "id": "f3c-launch-deploy-clean-starts-relay-only-when-server-uses-it",
+    "ready": "hold-for-owner",
+    "why": "Waits for the deploy-clean.sh question; built only for the 'repair, read-only' answer. The :153/:156 fixes are in."
+   }
+  ],
+  "build_order": [
+   "f3c-launch-relay-refusal-hides-the-address",
+   "f3c-launch-read-relay-lines-like-compose",
+   "f3c-launch-relay-checks-before-it-writes",
+   "f3c-launch-outside-relay-secret-wording",
+   "f3c-launch-relay-uri-cases-shared-with-server",
+   "f3c-launch-docs-relay-reading-and-deploy-clean"
+  ],
+  "build_order_ok": "Yes. Each build task's depends_on comes earlier in this order:\n- read-lines depends on refusal.\n- checks depends on read-lines.\n- outside-wording depends on read-lines and checks.\n- uri-cases depends on refusal.\n- docs depends on refusal, read-lines, checks and outside-wording.\n\nNo build task depends on any of the three held tasks. The held tasks depend only on build tasks or on each other. This order equals the integrated build_order.",
+  "owner_questions": [
+   {
+    "question": "There is an old extra script, scripts/deploy-clean.sh. It most likely does not work today: it asks for two parts (backend, frontend) that no longer exist, and no guide mentions it. If it did run, it would start the call relay without telling the server to use it. Should we fix it, or remove it and use scripts/launch.sh for everything?",
+    "today": "Probably it stops at its own line 156 before doing anything useful. If someone made it run, it would start the relay (coturn) even while the server is not using it, and it would never say so.",
+    "recommended": "Fix it so it only updates the server and never edits your settings file (.env). It starts the relay only when .env already says the relay is on for this machine, and prints one line saying whether the relay is on.",
+    "other_answers": [
+     "Remove it and use scripts/launch.sh only.",
+     "Fix it and let it switch the relay on itself, like launch.sh. This is closest to your F3 words, but a second script would then edit .env and make a secret.",
+     "Turn it into a short wrapper that runs launch.sh."
+    ],
+    "holds_tasks": [
+     "f3c-launch-relay-rules-in-one-file",
+     "f3c-launch-deploy-clean-updates-wabi-server",
+     "f3c-launch-deploy-clean-starts-relay-only-when-server-uses-it"
+    ]
+   }
+  ],
+  "notes": "What I ran: the applier three times, all under <scratch>/rops-8c4/f3c-launch-sh/check/:\n- the rerun, which gave a byte-identical result;\n- a program that diffs every field of integrated against applied (diff.py);\n- the extra ops on top of applied.\n\nWhat I compared by program: every field difference maps to one of the 23 ops, and there is no other difference. Task ids and their order are unchanged. The restored not_planned, not_checked and existing_tasks equal old_plan.\n\nWhat I only read, at HEAD 05f76c7 and without running anything:\n- scripts/launch.sh: the settle function at :332-601, the call at :1381, compose up at :1405, and the key write at :494-498, which comes before step (a).\n- scripts/deploy-clean.sh: :150-156.\n- docs/deployment/TURN_SETUP.md: :86-108.\n- The plan record: :375 and :725.\n- The audit report: :2447.\n- The existing test helpers, which all use a TURN_HMAC_KEY=k1 base .env.\n\nI ran no bash, coturn or PowerShell copy of the functions; the remaining doubts were settled by reading.\n\nChecks against the hard rules:\n- No task decides N1 to N4, and none deploys anything.\n- Every new message names a key or a reason, never a value.\n- 'Call relay: on at <uri>' prints only after the URI passed the check, which refuses '@'.\n\nWhat remains is settled by the 4 small extra ops: the read-lines 'exit 0' wording (medium), the default TURN_HMAC_KEY in that test (low), and the not_checked line number (nit).\n\nI agree with the other agent's notes that not_planned[4] ('wait for the owner's answer') and the held deploy-clean-updates step 2 ('not planned here') are both true, and that the bash-source item stays in follow_ups_not_planned only."
+ },
+ "wf_4f8b7cfb-a66/opscheck:f3c-windows": {
+  "verdict": "needs-changes",
+  "applier_rerun": "I ran apply_ops.py on input.json and ops.json into <scratch>/rops-8c4/f3c-windows/check/applied2.json. It printed \"applied 16 operations; 12 tasks\". cmp says the file is byte-identical to applied.json, and json.load says the two are equal. My five extra operations, in <scratch>/rops-8c4/f3c-windows/check/extra_ops.json, apply on top of applied.json: the input was check/applied_as_input.json = {\"integrated\": applied.json's integrated}, and the output is check/applied3.json.",
+  "verifier_items": [
+   {
+    "ref": "problems[0] (lost not_planned; 'see not_planned' points at nothing)",
+    "in_records": "yes",
+    "note": "Op 0 restores plan-level not_planned, and it equals old_plan.not_planned exactly (checked by program, 11 items). That list covers every item the verifier named: review #2/#3/#8, the launch.sh ::/8 gap, restore tools, b5edc54, H4, and N1-N4. The bot-tokens line is back in plan not_checked (op 1). follow_ups_not_planned is unchanged. 'see not_planned' in the address task's risks[1] now points at the ::/8 item. The verifier asked for follow_ups_not_planned and 'see follow_ups_not_planned', but the task text overrides that, so the different shape is correct."
+   },
+   {
+    "ref": "problems[1] (two wordings for the hand-on warning)",
+    "in_records": "yes",
+    "note": "Op 7 uses the verifier's step 3 word for word. Op 8 pins the second wording in the private-address test. The first wording still had no test, so my extra op 4 adds one."
+   },
+   {
+    "ref": "problems[2] (Test-WabiJwtKey removes quotes twice; hard rule)",
+    "in_records": "yes",
+    "note": "Op 2 uses the verifier's sentence word for word. I checked HEAD: ConvertFrom-EnvValue trims and removes one pair of quotes (setup-forWindows.ps1:201-209), and validate_jwt_secret only trims and counts bytes (secrets.rs:44-52), so the two now match. I found a neighbouring hard-rule gap the verifier did not raise (a sign-in key name on two lines). Extra ops 0 and 1 close it."
+   },
+   {
+    "ref": "problems[3] (placeholder WABI_JWT_KEY 'never a stop' contradicts (a); warning has no test)",
+    "in_records": "yes",
+    "note": "Ops 3 and 4 use the verifier's words."
+   },
+   {
+    "ref": "problems[4] (docs bullet, q13c conflict, q14b in depends_on)",
+    "in_records": "yes",
+    "note": "Ops 9, 10 and 11 use the verifier's words."
+   },
+   {
+    "ref": "problems[5] (stale 'Choice 1' / '(choice 2)')",
+    "in_records": "yes",
+    "note": "Op 6 replaces the writer task's risks[0]. Op 5 deletes ' (choice 2)'. No other choice reference is left in any task record."
+   },
+   {
+    "ref": "problems[6] (question/source/orchestrator_note of the nine f3c tasks)",
+    "in_records": "no",
+    "note": "Rightly not done: the orchestrator fills these fields later. Not a fault."
+   },
+   {
+    "ref": "problems[7] (cf today item 4)",
+    "in_records": "yes",
+    "note": "Op 12 uses the verifier's words. Change step 7's 'four effects with their messages' now points at that item."
+   },
+   {
+    "ref": "problems[8] (p3-docs 1(d), step 2 example, failing_test line)",
+    "in_records": "yes",
+    "note": "Ops 13, 14 and 15 use the verifier's words."
+   },
+   {
+    "ref": "per_task f3c-windows-rerun-keeps-every-other-env-line",
+    "in_records": "yes",
+    "note": "Op 6."
+   },
+   {
+    "ref": "per_task f3c-windows-rerun-keeps-sign-in-and-relay-keys (1)-(4)",
+    "in_records": "yes",
+    "note": "Ops 2, 3, 4 and 5."
+   },
+   {
+    "ref": "per_task f3c-windows-relay-address-classification-fixes",
+    "in_records": "yes",
+    "note": "Done by restoring not_planned rather than by renaming the reference, as the task requires."
+   },
+   {
+    "ref": "per_task f3c-windows-start-command-follows-usable-relay",
+    "in_records": "yes",
+    "note": "Ops 7 and 8."
+   },
+   {
+    "ref": "per_task f3c-windows-docs-rerun-and-relay-exceptions",
+    "in_records": "yes",
+    "note": "Ops 9, 10 and 11. Step 6 is unchanged."
+   },
+   {
+    "ref": "per_task cf-google-stun-off-by-default",
+    "in_records": "yes",
+    "note": "Op 12."
+   },
+   {
+    "ref": "per_task p3-docs-build-time-values-are-public",
+    "in_records": "yes",
+    "note": "Ops 13, 14 and 15."
+   },
+   {
+    "ref": "per_task f3c-windows-behaviour-test-harness (optional question/orchestrator_note)",
+    "in_records": "no",
+    "note": "Left for the orchestrator, as instructed."
+   },
+   {
+    "ref": "changes_checked[13] P12 partly (scheduling into a round after 8c and before 8h)",
+    "in_records": "partly",
+    "note": "q14b is now in the docs task's depends_on. Placing the tasks in round8-build-order.json, with f3c-launch-relay-uri-cases-shared-with-server ahead of the URI task, is the orchestrator's job and not a field of these records."
+   },
+   {
+    "ref": "other_differences[2] (not_planned replaced) acceptable=no",
+    "in_records": "yes",
+    "note": "Restored word for word (op 0)."
+   },
+   {
+    "ref": "other_differences[4] note (bot tokens line survives only in choices.why)",
+    "in_records": "yes",
+    "note": "Op 1 restores not_checked with that line. It restores 7 of the 9 old_plan items word for word. It leaves out old items 3 (pwsh on ubuntu-latest) and 6 (launch.sh --reconfigure). I checked both against last_check and the last reader did settle them (PowerShell 7.6.10 in the image; launch.sh:1003-1004, :1039, :1050, :1190)."
+   }
+  ],
+  "unexplained_changes": [
+   {
+    "where": "plan not_checked (op 1)",
+    "what": "The verifier asked only for the bot-tokens/push line. The op restored the whole old not_checked list instead, minus two items the last reader settled, and it is labelled wording 'old_plan' although it is not the full list.",
+    "harmful": "No. The 7 items are old_plan text word for word (checked by program), and the 2 that were left out are settled in last_check."
+   }
+  ],
+  "findings": [
+   {
+    "severity": "low",
+    "task_id": "f3c-windows-rerun-keeps-sign-in-and-relay-keys",
+    "what": "The task does not say which line the sign-in key checks read when WABI_JWT_KEY or JWT_SECRET (or TURN_HMAC_KEY) is on more than one line. Read-WabiEnvLines returns every line. If a builder takes the first one, then .env with 'WABI_JWT_KEY=<short stale>' followed by 'WABI_JWT_KEY=<valid>' makes the script stop, while Compose (last line wins, as the env-lines task itself states) gives the server a valid key and it starts. Case (c) also does not say which of two JWT_SECRET lines it rewrites.",
+    "evidence": "Change step 3(a)-(c) say 'WABI_JWT_KEY is present' with no rule for several lines. The env-lines task's step 4 rule ('the checks use the last value') covers only relay names, and the writer's rule (f) covers only $answers, which this task takes JWT_SECRET and TURN_HMAC_KEY out of.",
+    "hard_rule": "a set-up script must never stop an operator whose install the server itself would start"
+   },
+   {
+    "severity": "low",
+    "task_id": "f3c-windows-rerun-keeps-sign-in-and-relay-keys",
+    "what": "In the test 'WABI_JWT_KEY=short ... no 'short' in the output', the value 'short' is an ordinary word that the printed <reason> may well contain ('too short'). Correct code could then fail the no-secret assertion, or a builder could word the reason around the test.",
+    "evidence": "failing_test bullet 5; the message template (a) contains '(<reason>)', and the reason is not fixed.",
+    "hard_rule": "none"
+   },
+   {
+    "severity": "low",
+    "task_id": "f3c-windows-rerun-keeps-every-other-env-line",
+    "what": "The second test bullet first says 'Assert no new copy is made.' and then, in brackets, says to assert the opposite (the copy count rises by exactly one). A literal builder writes a test that contradicts itself.",
+    "evidence": "failing_test bullet 2. The keys task already holds the no-new-copy assertion (its first bullet).",
+    "hard_rule": "none"
+   },
+   {
+    "severity": "nit",
+    "task_id": "f3c-windows-start-command-follows-usable-relay",
+    "what": "The first wording of step 3 (TurnEnabled false) has no test. The enable_turn=False bullet asserts only that 'the warning line is present', so a builder could print the second wording in both cases.",
+    "evidence": "failing_test bullet 3 compared with bullet 4, which pins the second wording.",
+    "hard_rule": "none"
+   },
+   {
+    "severity": "nit",
+    "task_id": "f3c-windows-behaviour-test-harness",
+    "what": "depends_on is [\"\"], a list holding one empty string, not an empty list. A program that resolves ids may report a missing task.",
+    "evidence": "applied.json, task 1, depends_on.",
+    "hard_rule": "none"
+   },
+   {
+    "severity": "nit",
+    "task_id": "p3-docs-build-time-values-are-public",
+    "what": "risks[2] still says the launch.sh half of step 1(c) was not re-checked beyond :83 and :1039, but the last reader confirmed it (launch.sh:1003-1004, :1039, :1050, :1190). The risk is stale, not wrong in effect.",
+    "evidence": "last_check problems: 'launch.sh --reconfigure really does make new secrets'.",
+    "hard_rule": "none"
+   }
+  ],
+  "extra_ops": [
+   {
+    "target": "task",
+    "task_id": "f3c-windows-rerun-keeps-sign-in-and-relay-keys",
+    "field": "change",
+    "kind": "replace",
+    "old": "A WABI_JWT_KEY or JWT_SECRET line whose value is empty after ConvertFrom-EnvValue and trimming counts as absent",
+    "new": "When WABI_JWT_KEY, JWT_SECRET or TURN_HMAC_KEY is on more than one line, the checks use the last line's value, as Compose does (the env-lines task's rule), and no line of that name is changed or added. If the server would use that value (WABI_JWT_KEY, or JWT_SECRET when no non-empty WABI_JWT_KEY line is present) and refuses it, stop before writing as in (a), naming the key and saying it is on N lines. Otherwise keep every line, also where (c) or step 2 would make a new key, and print that the name is on N lines and this script changed none of them. Never print a value.\nA WABI_JWT_KEY or JWT_SECRET line whose value is empty after ConvertFrom-EnvValue and trimming counts as absent",
+    "implements": "independent reader: a sign-in key name on two lines (first refused, last accepted) must not stop an install the server starts (hard rule); same family as problems[2]",
+    "wording": "mine"
+   },
+   {
+    "target": "task",
+    "task_id": "f3c-windows-rerun-keeps-sign-in-and-relay-keys",
+    "field": "failing_test",
+    "kind": "replace",
+    "old": "These fail today: :224-225 always make new keys.",
+    "new": "- Two WABI_JWT_KEY lines, the first 'q7-test-only' and the last 'test-only-wabi-jwt-key-' plus 30 z's, with data/wabi-server/wabidb/0000.seg. Assert exit 0, both lines byte-identical, stdout saying WABI_JWT_KEY is on 2 lines, and neither value in the output.\nThese fail today: :224-225 always make new keys.",
+    "implements": "independent reader: regression test for the duplicate sign-in key line rule above",
+    "wording": "mine"
+   },
+   {
+    "target": "task",
+    "task_id": "f3c-windows-rerun-keeps-sign-in-and-relay-keys",
+    "field": "failing_test",
+    "kind": "replace",
+    "old": "- WABI_JWT_KEY=short. Assert a non-zero exit, .env unchanged, the message naming WABI_JWT_KEY, and no 'short' in the output.",
+    "new": "- WABI_JWT_KEY=q7-test-only. Assert a non-zero exit, .env unchanged, the message naming WABI_JWT_KEY, and no 'q7-test-only' in the output (a reason such as 'too short' must not decide this test).",
+    "implements": "independent reader: the test value 'short' can appear in the printed <reason>, so the no-secret assertion could fail on correct code",
+    "wording": "mine"
+   },
+   {
+    "target": "task",
+    "task_id": "f3c-windows-rerun-keeps-every-other-env-line",
+    "field": "failing_test",
+    "kind": "replace",
+    "old": "- Run again with the same answers. Assert no new copy is made. (JWT_SECRET is still new each run in this commit, so this assertion goes in the keys task. Here, assert only that the copy count rises by exactly one and nothing besides JWT_SECRET and TURN_HMAC_KEY changed.)",
+    "new": "- Run again with the same answers. JWT_SECRET is still new each run in this commit, so the 'no new copy' assertion belongs to the keys task. Here, assert only that the copy count rises by exactly one and nothing besides JWT_SECRET and TURN_HMAC_KEY changed.",
+    "implements": "independent reader: the bullet asserted 'no new copy' and then the opposite; the keys task already holds the no-new-copy assertion",
+    "wording": "mine"
+   },
+   {
+    "target": "task",
+    "task_id": "f3c-windows-start-command-follows-usable-relay",
+    "field": "failing_test",
+    "kind": "replace",
+    "old": "'WABI_TURN_URI=turn:203.0.113.5:3478': the warning line is present.",
+    "new": "'WABI_TURN_URI=turn:203.0.113.5:3478': the warning line is present and says 'you chose not to run the bundled relay'.",
+    "implements": "problems[1] (the first wording of step 3 gets a test, as the second does)",
+    "wording": "mine"
+   }
+  ],
+  "extra_ops_applier_output": "python3 apply_ops.py check/applied_as_input.json check/extra_ops.json check/applied3.json -> \"applied 5 operations; 12 tasks\"",
+  "per_task": [
+   {
+    "id": "f3c-windows-behaviour-test-harness",
+    "ready": "build",
+    "why": "Complete. The depends_on [\"\"] is a harmless nit."
+   },
+   {
+    "id": "f3c-windows-env-lines-read-as-compose-reads-them",
+    "ready": "build",
+    "why": "No remaining fault."
+   },
+   {
+    "id": "f3c-windows-rerun-keeps-every-other-env-line",
+    "ready": "build-after-extra-ops",
+    "why": "Extra op 3 removes the test bullet that contradicts itself."
+   },
+   {
+    "id": "f3c-windows-rerun-keeps-sign-in-and-relay-keys",
+    "ready": "build-after-extra-ops",
+    "why": "Extra ops 0-2: a sign-in key name on two lines uses the last line, as Compose does (hard rule), and the 'short' test value is replaced. Case (f) builds the recommended answer to the open lost-key question. That is consistent with the server, which refuses to start in that state too, so the task does not wait on the owner."
+   },
+   {
+    "id": "f3c-windows-hand-relay-uri-checked-by-server-rule",
+    "ready": "build",
+    "why": "Complete. It needs f3c-launch-relay-uri-cases-shared-with-server (launch.sh plan) built first, which the orchestrator must schedule."
+   },
+   {
+    "id": "f3c-windows-relay-switch-owner-by-exact-text",
+    "ready": "build",
+    "why": "No remaining fault."
+   },
+   {
+    "id": "f3c-windows-relay-address-classification-fixes",
+    "ready": "build",
+    "why": "'see not_planned' now points at the restored ::/8 item."
+   },
+   {
+    "id": "f3c-windows-start-command-follows-usable-relay",
+    "ready": "build-after-extra-ops",
+    "why": "Extra op 4 pins the first warning wording in the test."
+   },
+   {
+    "id": "f3c-windows-docs-rerun-and-relay-exceptions",
+    "ready": "build",
+    "why": "The verifier's fixes are in, and q14b is in depends_on."
+   },
+   {
+    "id": "cf-google-stun-off-by-default",
+    "ready": "build",
+    "why": "Today item 4 is restored."
+   },
+   {
+    "id": "p3-windows-setup-app-env-without-relay-address",
+    "ready": "build",
+    "why": "Unchanged, and the verifier found it right."
+   },
+   {
+    "id": "p3-docs-build-time-values-are-public",
+    "ready": "build",
+    "why": "Lost items are restored. Its stale risk line is a nit."
+   }
+  ],
+  "build_order": [
+   "f3c-windows-behaviour-test-harness",
+   "f3c-windows-env-lines-read-as-compose-reads-them",
+   "f3c-windows-rerun-keeps-every-other-env-line",
+   "f3c-windows-rerun-keeps-sign-in-and-relay-keys",
+   "f3c-windows-hand-relay-uri-checked-by-server-rule",
+   "f3c-windows-relay-switch-owner-by-exact-text",
+   "f3c-windows-relay-address-classification-fixes",
+   "f3c-windows-start-command-follows-usable-relay",
+   "f3c-windows-docs-rerun-and-relay-exceptions",
+   "cf-google-stun-off-by-default",
+   "p3-windows-setup-app-env-without-relay-address",
+   "p3-docs-build-time-values-are-public"
+  ],
+  "build_order_ok": "Yes, checked by program on applied3.json: every depends_on inside this plan comes earlier in build_order. The external dependencies are q14b-docs-relay-address-sign-in (8c #8), f3c-launch-relay-uri-cases-shared-with-server (launch.sh plan, not yet scheduled), cf-launch-proxy-switch (8h #1), p3-launch-sh-app-env-without-relay-address (8h #7), and three f3 tasks that are already built. None of them is held. The orchestrator must place the nine f3c-windows tasks after round 8c (q14b) and after f3c-launch-relay-uri-cases-shared-with-server, and before 8h's cf/p3 tasks. No build task depends on a held task, and no task is held.",
+  "owner_questions": [
+   {
+    "question": "If the .env file has lost its sign-in key, and the server already has users and data but no key file of its own, what should the Windows set-up script do? Stop and explain how to put the old key back, or make a new key, which signs everyone out?",
+    "today": "Every run of the Windows script makes a brand-new sign-in key, so every rerun already signs everyone out. The server itself refuses to start when it has data and no key.",
+    "recommended": "Stop before changing anything and explain how to restore the key from the .env.bak copy, or how to write a new one by hand. The server refuses to start in that state anyway, so stopping loses nothing, and a lost key may still be in a copy.",
+    "other_answers": [
+     "Make a new key, say clearly before writing that everyone will be signed out, and name the .env.bak copy"
+    ],
+    "holds_tasks": []
+   }
+  ],
+  "notes": "What I ran:\n- The applier on input.json and ops.json, compared with applied.json by cmp and json (identical).\n- A diff of integrated against applied, field by field, by program: every difference is one of the 16 ops, and each op names a verifier item.\n- Old_plan comparisons by program: not_planned is equal; not_checked holds 7 of 9 items, all word for word.\n- A check of the verifier fix strings against the applied text, by program.\n- The applier with my 5 extra ops on {\"integrated\": applied.json's integrated} (all apply).\n- The depends_on/build_order check by program.\n\nWhat I only read:\n- HEAD (05f76c7) scripts/setup-forWindows.ps1:195-240 (ConvertFrom-EnvValue) and core/crates/wabi-server/src/secrets.rs:15-95.\n- The last_check entries for the two not_checked items left out.\n\nI did not run pwsh, coturn or launch.sh. The claim that Compose takes the last of two lines with one name is the env-lines task's own stated rule; I did not check it against compose-go.\n\nNo task prints a secret or a relay URI that may hold a login: the keys messages never print values, Format-WabiTurnEndpoint is used only for URIs the rule accepts (no '@'), and the writer shows values only for URL, origin, IP and profile keys. 'exit 0' appears only in test assertions about the process exit code, never as a step instruction. No task decides N1-N4: the start-command task leaves N3 alone, and the docs task says N3 is open.\n\nThe three 'noticed_not_changed' items the other agent reported are accurate. I settled the third with extra op 4. Its first is not a fault: question, source and orchestrator_note are left alone by instruction. The plan's one owner question (lost sign-in key) holds no task: the keys task builds the recommended answer, which matches the server's own refusal, so it can be built while the owner is asked.\n\nScratch files are in <scratch>/rops-8c4/f3c-windows/check/: applied2.json, diff.py, tasks.txt, mk.py, extra_ops.json, applied_as_input.json and applied3.json."
+ },
+ "wf_4f8b7cfb-a66/opscheck:f3c-relay-deny-list": {
+  "verdict": "needs-changes",
+  "applier_rerun": "I ran apply_ops.py on input.json and ops.json into <scratch>/rops-8c4/f3c-relay-deny-list/check/applied2.json. It printed \"applied 6 operations; 5 tasks\". The output is byte-identical to applied.json (cmp found no difference, and json equality is True).",
+  "verifier_items": [
+   {
+    "ref": "problems[0] (not_planned)",
+    "in_records": "yes",
+    "note": "A new plan-level not_planned holds 10 items. Items [1..9] equal old_plan.not_planned[1..9] exactly (checked by program). Item [0] is the last reader's replacement text, word for word, and is identical to follow_ups_not_planned[0]. The verifier's fix said to append the nine to follow_ups_not_planned instead. The brief asked for a separate not_planned list, which is what was done. The content is the same."
+   },
+   {
+    "ref": "problems[0] (not_checked)",
+    "in_records": "yes",
+    "note": "A new plan-level not_checked equals old_plan.not_checked exactly (9 items, checked by program)."
+   },
+   {
+    "ref": "problems[1] ipv6-forms owner_hands",
+    "in_records": "yes",
+    "note": "The verifier's sentence was inserted after step 2, word for word. The brief also asks to name the separate repair (tasks f3d-relay-...). The verifier's text says only 'see follow_ups_not_planned'. Extra op 0 adds the plan name."
+   },
+   {
+    "ref": "problems[1] docs change step 2(a)",
+    "in_records": "yes",
+    "note": "Replaced with the verifier's text, word for word."
+   },
+   {
+    "ref": "problems[1] docs owner_hands",
+    "in_records": "yes",
+    "note": "The verifier's sentence was appended, word for word."
+   },
+   {
+    "ref": "problems[2] test-task title",
+    "in_records": "yes",
+    "note": "The title is the verifier's text. No field now claims the test parses exactly like coturn. Step 3 says the parser is stricter, and step 4's 'exactly like ioa_addr_in_range' is about matching, which is allowed."
+   },
+   {
+    "ref": "per_task f3c-relay-test-names-every-deny-line",
+    "in_records": "yes",
+    "note": "Title only, as the verifier asked."
+   },
+   {
+    "ref": "per_task f3c-relay-ipv6-forms-of-denied-ranges",
+    "in_records": "yes",
+    "note": "See problems[1]."
+   },
+   {
+    "ref": "per_task f3c-relay-docs-ipv6-forms-and-log-check",
+    "in_records": "yes",
+    "note": "See problems[1]."
+   },
+   {
+    "ref": "per_task f3c-relay-allowed-peer-ipv6-forms-stay-refused / f3c-relay-local-nat64-prefix-refused",
+    "in_records": "yes",
+    "note": "No change was asked. Both are unchanged; local NAT64 stays hold-for-owner."
+   },
+   {
+    "ref": "changes_checked[4] partly",
+    "in_records": "yes",
+    "note": "Both check steps now warn that a call where both people need the relay is refused, and that its log line names the relay's private address."
+   },
+   {
+    "ref": "other_differences[1]",
+    "in_records": "yes",
+    "note": "The nine bullets are restored, in not_planned."
+   },
+   {
+    "ref": "other_differences[2]",
+    "in_records": "yes",
+    "note": "not_checked is restored."
+   }
+  ],
+  "unexplained_changes": [],
+  "findings": [
+   {
+    "severity": "low",
+    "task_id": "f3c-relay-docs-ipv6-forms-and-log-check",
+    "what": "The new step 2(a) sentence ('On this branch a call where both people need the relay is refused ...') goes into TURN_SETUP.md, in the same section that f3d-relay-docs-say-refused-until-repaired and f3d-relay-docs-relay-to-relay-after-repair edit. The f3d plan lists this task as a conflict, but this task does not list them back. Nothing tells the builder that the sentence must not be duplicated, or that it becomes false once the f3d repair is built.",
+    "evidence": "In relay-own-results.json (revise:f3d-relay-own-address), tasks[3] and [4] edit docs/deployment/TURN_SETUP.md and CallRelayDocsTest, and their conflicts_with names f3c-relay-docs-ipv6-forms-and-log-check ('Build that one first'). Applied conflicts_with for this task names only cf-google-stun, q22 and local NAT64.",
+    "hard_rule": "none (AGENTS rule 14: a present-tense claim would go stale)"
+   },
+   {
+    "severity": "low",
+    "task_id": "f3c-relay-ipv6-forms-of-denied-ranges",
+    "what": "The brief asks the owner's check steps to name the separate repair (tasks f3d-relay-...). The verifier's wording, used as given, says only 'see follow_ups_not_planned', and follow_ups_not_planned says just 'a separate plan repairs it'.",
+    "evidence": "Applied owner_hands step 2: '...refused for a separate reason that this plan does not change (see follow_ups_not_planned)...'.",
+    "hard_rule": "none"
+   },
+   {
+    "severity": "nit",
+    "task_id": "f3c-relay-test-names-every-deny-line",
+    "what": "f3d-relay-test-model-maps-own-public-address edits the same test file and reuses this task's helpers. The f3d plan lists that conflict, but this task does not list it back.",
+    "evidence": "In the f3d revise tasks[0], conflicts_with says 'f3c-relay-test-names-every-deny-line (same file; adds parse_coturn_line and coturn_in_range). Recommended: build it first'.",
+    "hard_rule": "none"
+   },
+   {
+    "severity": "nit",
+    "task_id": "(plan) not_planned[0] / follow_ups_not_planned[0]",
+    "what": "The last sentence, 'The orchestrator must correct N2's As built before the owner answers', is stale. The verifier says the record already does this at docs/plans/2026-12-08-authorization-adjudication.md:369. The brief asked for the bullet as the last reader changed it, so I left it alone.",
+    "evidence": "verify.notes: 'Stale but harmless'.",
+    "hard_rule": "none"
+   }
+  ],
+  "extra_ops": [
+   {
+    "target": "task",
+    "task_id": "f3c-relay-ipv6-forms-of-denied-ranges",
+    "field": "owner_hands",
+    "kind": "replace",
+    "old": "(see follow_ups_not_planned)",
+    "new": "(see follow_ups_not_planned; the separate repair is the plan f3d-relay-own-address, tasks named f3d-relay-...)",
+    "implements": "problems[1] (brief: name the separate repair, tasks f3d-relay-...)",
+    "wording": "mine"
+   },
+   {
+    "target": "task",
+    "task_id": "f3c-relay-docs-ipv6-forms-and-log-check",
+    "field": "conflicts_with",
+    "kind": "list_append",
+    "value": "f3d-relay-docs-say-refused-until-repaired and f3d-relay-docs-relay-to-relay-after-repair (same TURN_SETUP.md section and the same CallRelayDocsTest). The sentence in change step 2(a) that a call where both people need the relay is refused on this branch describes the separate reason those tasks address: if f3d-relay-docs-say-refused-until-repaired is already in, keep one such sentence, not two; once the repair is built, f3d-relay-docs-relay-to-relay-after-repair must remove or reword it. Build this one before f3d-relay-docs-relay-to-relay-after-repair; either order with f3d-relay-docs-say-refused-until-repaired; re-read at HEAD.",
+    "implements": "problems[1] (the separate repair named; conflicts that the f3d plan already lists from its side)",
+    "wording": "mine"
+   },
+   {
+    "target": "task",
+    "task_id": "f3c-relay-test-names-every-deny-line",
+    "field": "conflicts_with",
+    "kind": "list_append",
+    "value": "f3d-relay-test-model-maps-own-public-address (same test file; it reuses parse_coturn_line and coturn_in_range from this task; build this one first)",
+    "implements": "problems[1] / step 8 (the unmodelled external-ip mapping is the separate f3d repair; conflict the f3d plan already lists from its side)",
+    "wording": "mine"
+   }
+  ],
+  "extra_ops_applier_output": "I wrapped applied.json as the input in <scratch>/rops-8c4/f3c-relay-deny-list/check/base.json and wrote the operations to <scratch>/rops-8c4/f3c-relay-deny-list/check/extra_ops.json. Running apply_ops.py printed \"applied 3 operations; 5 tasks\", and the result is <scratch>/rops-8c4/f3c-relay-deny-list/check/applied3.json.",
+  "per_task": [
+   {
+    "id": "f3c-relay-test-names-every-deny-line",
+    "ready": "build-after-extra-ops",
+    "why": "Sound as applied, and the title fix is in. Extra op 2 only adds the reverse conflict with f3d-relay-test-model-maps-own-public-address. Bite cases (a) to (d) each fail the stated rules, and the accepted renderer cases pass them."
+   },
+   {
+    "id": "f3c-relay-ipv6-forms-of-denied-ranges",
+    "ready": "build-after-extra-ops",
+    "why": "The 29 lines are correct. I loaded them with the 13 existing lines into the real coturn 4.6.1 on 127.0.0.1 and saw 42 'Black listing' lines, no 'Wrong address format', and the server started. The relay-to-relay warning is in. Extra op 0 names the f3d repair, as the brief asks."
+   },
+   {
+    "id": "f3c-relay-allowed-peer-ipv6-forms-stay-refused",
+    "ready": "build",
+    "why": "Unchanged. It pins today's behaviour, and the verifier confirmed the HEAD renderer refuses ::ffff:10.0.0.1."
+   },
+   {
+    "id": "f3c-relay-docs-ipv6-forms-and-log-check",
+    "ready": "build-after-extra-ops",
+    "why": "The warning is in step 2(a) and in owner_hands. Extra op 1 adds the missing two-way conflict with the f3d docs tasks that edit the same section and whose repair makes the new sentence stale. The asserted strings are prefix forms ('::ffff:0:0/96', '64:ff9b::/96'), which the IPV6 full-literal pattern in private_details_check does not flag."
+   },
+   {
+    "id": "f3c-relay-local-nat64-prefix-refused",
+    "ready": "hold-for-owner",
+    "why": "It waits for the owner's answer on the local NAT64 question. No build task depends on it, and it decides none of N1 to N4."
+   }
+  ],
+  "build_order": [
+   "f3c-relay-test-names-every-deny-line",
+   "f3c-relay-ipv6-forms-of-denied-ranges",
+   "f3c-relay-allowed-peer-ipv6-forms-stay-refused",
+   "f3c-relay-docs-ipv6-forms-and-log-check"
+  ],
+  "build_order_ok": "yes. test-names has no depends_on. ipv6-forms and allowed-peer depend only on test-names, which comes first, and allowed-peer also comes after ipv6-forms as its conflict note asks. docs depends only on ipv6-forms, which comes earlier. The held local-NAT64 task is not in the build order, and no build task depends on it: it depends on two build tasks, not the other way round. This matches the applied build_order.",
+  "owner_questions": [
+   {
+    "question": "Most servers never meet this. Suppose your server sits on an IPv6-only network that has its own translator to old-style IPv4 addresses (the local NAT64 prefix 64:ff9b:1::/48). Should the call relay refuse everything that goes through that translator?",
+    "recommended": "Yes, refuse it. Nobody can then use the relay to reach your own private network that way.",
+    "other_answers": [
+     "No. Calls to people who only have old-style addresses through that translator keep working, and the docs say plainly that this path is open."
+    ],
+    "today": "Nothing refuses that prefix, even after the other tasks are built. It only matters when the relay has a working IPv6 address and your own network runs such a translator. On the default Docker setup the relay has no routable IPv6 address.",
+    "holds_tasks": [
+     "f3c-relay-local-nat64-prefix-refused"
+    ]
+   }
+  ],
+  "notes": "Programmatic diff of integrated against applied.json: the plan fields not_planned and not_checked are new, and four task fields changed (the test-names title, the ipv6-forms owner_hands, and the docs change and owner_hands). All six map one-to-one to the six operations, each operation names the verifier item it carries out, and nothing else changed.\n\nWhat I ran:\n- The applier: on the agent's ops, and on my extra ops on top of applied.json.\n- The real coturn 4.6.1 (/usr/bin/turnserver), on 127.0.0.1 port 34781 only, with HEAD's 13 deny lines plus the 29 new ones. It started, logged 42 'Black listing' lines and no 'Wrong address format'. It was stopped by timeout, and pgrep shows no process left.\n\nWhat I only read:\n- The coturn byte-by-byte comparison, which I walked by hand for the public peers ::c633:6407 and ::ffff:198.51.100.7 against the twin lines.\n- private_details_check.py's IPV6 pattern, which requires full literals.\n- TURN_SETUP.md :145-171 at HEAD 05f76c7. git diff dc0d1ab..HEAD is empty for every file the plan touches, so its line numbers hold.\n- The f3d-relay-own-address plan in <scratch>/relay-own-results.json.\n\nHard rules: no task touches a set-up script or .env, none prints a secret (the grep shows only deny and allow ranges and peer addresses), no new line refuses a public address, coturn still starts with the lines, and none decides N1 to N4. No 'exit 0' could end a script: the only one is in a scratch bite run of the renderer.\n\nMy scratch files are in <scratch>/rops-8c4/f3c-relay-deny-list/check/: applied2.json, base.json, extra_ops.json, applied3.json, and run/t.conf with run/out2.log."
+ },
+ "wf_474f9915-a1c/ops:q13c-private-access": {
+  "ops_file": "<scratch>/rops-8c4/q13c-private-access/ops.json",
+  "applier_output": "applied 20 operations; 6 tasks",
+  "ops": [
+   {
+    "target": "task",
+    "task_id": "p1-server-ban-and-lift-refresh-private-access",
+    "field": "failing_test",
+    "kind": "replace",
+    "old": "(c) If a failed revoke or sign-out commit can be forced (not checked), add `ban_with_failed_signout_still_cuts_off_the_device`. Otherwise the commit says this case rests on the call order.",
+    "new": "(c) If the builder can make revoke_user or the socket sign-out commit fail in a test (not checked whether this is possible), add `ban_with_failed_signout_still_cuts_off_the_device`. It asserts that M's key leaves the args even though the ban answer is an error. If it cannot be forced, the commit says this case is not checked by a test and rests on the call order in steps 2-3.",
+    "implements": "problems[0]; per_task p1-server-ban-and-lift-refresh-private-access; other_differences[8]; changes_checked[34] partly",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "p1-server-ban-and-lift-refresh-private-access",
+    "field": "failing_test",
+    "kind": "replace",
+    "old": "and assert it is still start+1;\n",
+    "new": "and assert it is still start+1. A wrong call on either channel action would make it start+3;\n",
+    "implements": "problems[0]; per_task p1-server-ban-and-lift-refresh-private-access; other_differences[8]",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "p1-server-ban-and-lift-refresh-private-access",
+    "field": "failing_test",
+    "kind": "replace",
+    "old": "a copy of SocketClient from tests/realtime_security_contract.rs.",
+    "new": "a copy of SocketClient from tests/realtime_security_contract.rs. The report steps copy that file's report-case helpers.",
+    "implements": "other_differences[8]; changes_checked[34] partly",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "p1-server-ban-and-lift-refresh-private-access",
+    "field": "failing_test",
+    "kind": "replace",
+    "old": "`socket_ban_and_unban_ask_for_recheck_and_move_the_device`:\n",
+    "new": "`socket_ban_and_unban_ask_for_recheck_and_move_the_device`:\n- Member M has an allowed key, N has none, and the pipe is enabled;\n",
+    "implements": "other_differences[8]; changes_checked[34] partly",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "p1-server-ban-and-lift-refresh-private-access",
+    "field": "risks",
+    "kind": "list_replace",
+    "old": "and the ban handlers. Rerun",
+    "new": "and the ban handlers. A careless merge could drop a rank check. Rerun",
+    "implements": "problems[0]; per_task p1-server-ban-and-lift-refresh-private-access; other_differences[9]; changes_checked[34] partly",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "p1-server-ban-and-lift-refresh-private-access",
+    "field": "conflicts_with",
+    "kind": "list_replace",
+    "old": "q15-peer-admin-channel-timeout-and-ban (build first)",
+    "new": "q15-peer-admin-channel-timeout-and-ban (edits apply_report_action rank lines and adds a gate; build it first, then add these calls)",
+    "implements": "problems[0]; per_task p1-server-ban-and-lift-refresh-private-access; other_differences[9]",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "p1-server-ban-and-lift-refresh-private-access",
+    "field": "conflicts_with",
+    "kind": "list_replace",
+    "old": "f2-staff-lift-timeout-without-report (build first)",
+    "new": "f2-staff-lift-timeout-without-report (edit apply_report_action's lift branches; build first)",
+    "implements": "problems[0]; per_task p1-server-ban-and-lift-refresh-private-access; other_differences[9]",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "p1-server-ban-and-lift-refresh-private-access",
+    "field": "change",
+    "kind": "replace",
+    "old": "For a ban, call it before revoke_user.",
+    "new": "For a ban, call it before revoke_user, so a later revoke failure still leaves the device cut off.",
+    "implements": "problems[0]; per_task p1-server-ban-and-lift-refresh-private-access; other_differences[9]",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "p1-server-ban-and-lift-refresh-private-access",
+    "field": "change",
+    "kind": "replace",
+    "old": "- no call when add_user or remove_user itself fails.",
+    "new": "- no call when add_user or remove_user itself fails, because then nothing changed.",
+    "implements": "other_differences[9]; changes_checked[34] partly",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "p1-docs-ban-cuts-private-access",
+    "field": "change",
+    "kind": "replace",
+    "old": "4) The 2026-09-01 plan: correct :21, and add one paragraph with the rule.",
+    "new": "4) The 2026-09-01 plan: correct :21 to say that a key, block or ban change restarts the listener and briefly drops every open tunnel (rarely twice); add one paragraph with the rule.",
+    "implements": "problems[1]; per_task p1-docs-ban-cuts-private-access; other_differences[10]; changes_checked[34] partly",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "p1-docs-ban-cuts-private-access",
+    "field": "conflicts_with",
+    "kind": "list_append",
+    "value": "q45-forwarder-admits-only-its-own-host-and-app-origins and q13b docs edits to docs/deployment/HERMES_TAILCAT_HANDOFF.md (not touched here)",
+    "implements": "problems[1]; per_task p1-docs-ban-cuts-private-access; other_differences[11]",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "p1-docs-ban-cuts-private-access",
+    "field": "failing_test",
+    "kind": "replace",
+    "old": "New scripts/tests/test_tailcat_ban_docs.py. It asserts:",
+    "new": "New scripts/tests/test_tailcat_ban_docs.py, a Python unittest that reads file text the way scripts/tests/test_runtime_files.py does. It asserts:",
+    "implements": "problems[1]; per_task p1-docs-ban-cuts-private-access; other_differences[11]",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "p1-docs-ban-cuts-private-access",
+    "field": "today",
+    "kind": "append",
+    "new": "\n- docs/plans/2026-12-08-authorization-adjudication.md records P1 (a), but not its build.",
+    "implements": "problems[1]; per_task p1-docs-ban-cuts-private-access; other_differences[11]",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "q13c-docs-relay-and-backlog-words-true",
+    "field": "owner_hands",
+    "kind": "set",
+    "old_value": "Read the TURN_SETUP 'later runs' and 'The way back' paragraphs and say whether an operator can follow them. On a real Windows PC:\n1. Run setup-forWindows.ps1 with -DisableTurn, then again without it at a public address, and check that WABI_TURN_ENABLED becomes true.\n2. Set WABI_TURN_ENABLED=false, delete SETUP_WINDOWS_CALL_RELAY_SWITCH, run with and without -DisableTurn, and check that it stays false.\n3. Set it to true with no mark line, run with -DisableTurn, and check that it stays true.",
+    "value": "Read the TURN_SETUP.md Tailscale paragraph and the INSTALL.md relay sentence and say whether an operator can follow them.",
+    "implements": "problems[2]; per_task q13c-docs-relay-and-backlog-words-true",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "q13c-docs-relay-and-backlog-words-true",
+    "field": "change",
+    "kind": "replace",
+    "old": "The other agent has uncommitted edits elsewhere in INSTALL.md: build after their commit, and merge by hand.",
+    "new": "Other queued docs tasks may edit INSTALL.md; re-find the sentence by its text.",
+    "implements": "problems[2]; per_task q13c-docs-relay-and-backlog-words-true; changes_checked[29] partly",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "q13c-docs-relay-and-backlog-words-true",
+    "field": "risks",
+    "kind": "list_replace",
+    "old": "Several queued docs tasks, and the other agent's uncommitted INSTALL.md edit, touch the same files.",
+    "new": "Several queued docs tasks touch the same files.",
+    "implements": "problems[2]; per_task q13c-docs-relay-and-backlog-words-true; changes_checked[29] partly",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "q13c-docs-relay-and-backlog-words-true",
+    "field": "today",
+    "kind": "replace",
+    "old": "A grep finds no reply to R1 to R5 at 47bc989.\n",
+    "new": "A grep finds no reply to R1 to R5 at 47bc989.\n- R6 (:329), T1 to T3, H1, H2, H4, H5, A1 to A6, V1 and V2 are also open and missing.\n",
+    "implements": "problems[4]; per_task q13c-docs-relay-and-backlog-words-true (optional nit)",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "q13c-docs-relay-and-backlog-words-true",
+    "field": "conflicts_with",
+    "kind": "list_replace",
+    "old": "(same plan file, different rows; either order)",
+    "new": "(same plan file, different rows; the routes task also edits the audit report at a different line; either order)",
+    "implements": "problems[4]; per_task q13c-docs-relay-and-backlog-words-true (optional nit)",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "q13c-owner-recheck-survives-listener-restart",
+    "field": "today",
+    "kind": "replace",
+    "old": "4) The second check (lib.rs:920-924) is already done under one write lock.",
+    "new": "4) The second check (lib.rs:914-918) is already done under one write lock.",
+    "implements": "problems[3]; per_task q13c-owner-recheck-survives-listener-restart",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "q13c-owner-recheck-survives-listener-restart",
+    "field": "change",
+    "kind": "replace",
+    "old": "at :920-924",
+    "new": "at :914-918",
+    "implements": "problems[3]; per_task q13c-owner-recheck-survives-listener-restart",
+    "wording": "verifier"
+   }
+  ],
+  "covered": [
+   {
+    "verifier_ref": "problems[0]",
+    "op_indexes": [
+     0,
+     1,
+     4,
+     5,
+     6,
+     7
+    ]
+   },
+   {
+    "verifier_ref": "per_task p1-server-ban-and-lift-refresh-private-access",
+    "op_indexes": [
+     0,
+     1,
+     4,
+     5,
+     6,
+     7
+    ]
+   },
+   {
+    "verifier_ref": "other_differences[8]",
+    "op_indexes": [
+     0,
+     1,
+     2,
+     3
+    ],
+    "note": "The two lines not given in problems[0] (report-case helpers, M/N/pipe setup) use the verifier's quotes, which match round8-build-order.json word for word."
+   },
+   {
+    "verifier_ref": "other_differences[9]",
+    "op_indexes": [
+     4,
+     5,
+     6,
+     7,
+     8
+    ],
+    "note": "'because then nothing changed' is restored from the verifier's quote, which matches the queued record."
+   },
+   {
+    "verifier_ref": "problems[1]",
+    "op_indexes": [
+     9,
+     10,
+     11,
+     12
+    ]
+   },
+   {
+    "verifier_ref": "per_task p1-docs-ban-cuts-private-access",
+    "op_indexes": [
+     9,
+     10,
+     11,
+     12
+    ]
+   },
+   {
+    "verifier_ref": "other_differences[10]",
+    "op_indexes": [
+     9
+    ]
+   },
+   {
+    "verifier_ref": "other_differences[11]",
+    "op_indexes": [
+     10,
+     11,
+     12
+    ],
+    "note": "The today line uses the problems[1] wording, which leaves out ':411'."
+   },
+   {
+    "verifier_ref": "changes_checked[34] partly",
+    "op_indexes": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7,
+     8,
+     9,
+     10,
+     11,
+     12
+    ]
+   },
+   {
+    "verifier_ref": "problems[2]",
+    "op_indexes": [
+     13,
+     14,
+     15
+    ]
+   },
+   {
+    "verifier_ref": "per_task q13c-docs-relay-and-backlog-words-true",
+    "op_indexes": [
+     13,
+     14,
+     15,
+     16,
+     17
+    ]
+   },
+   {
+    "verifier_ref": "changes_checked[29] partly",
+    "op_indexes": [
+     14,
+     15
+    ]
+   },
+   {
+    "verifier_ref": "problems[3]",
+    "op_indexes": [
+     18,
+     19
+    ]
+   },
+   {
+    "verifier_ref": "per_task q13c-owner-recheck-survives-listener-restart",
+    "op_indexes": [
+     18,
+     19
+    ]
+   },
+   {
+    "verifier_ref": "problems[4]",
+    "op_indexes": [
+     16,
+     17
+    ]
+   }
+  ],
+  "not_applied": [
+   {
+    "verifier_ref": "changes_checked[3] partly",
+    "why": "The hand-over text is already in changes_to_other_queued_tasks. What is still open is whether the f3c-launch-docs and f3c-windows-docs tasks were actually changed. Those tasks are in other plans, not in this record set, so there is nothing here to edit."
+   }
+  ],
+  "noticed_not_changed": [
+   {
+    "where": "plan follow_ups_not_planned[0] and [1]",
+    "what": "These two items say that the docs task's owner_hands and its change item 8 'uncommitted' sentence are still stale. Ops 13-15 fixed both, so the two items are now out of date. The verifier did not name them."
+   },
+   {
+    "where": "plan level (integrated)",
+    "what": "old_plan.not_planned and old_plan.not_checked have no plan-level list in integrated. The verifier did not say they were dropped, and no task text refers to them, so they were not restored."
+   },
+   {
+    "where": "p1-docs-ban-cuts-private-access today, 5th item",
+    "what": "It cites 'lib.rs:862-867, :918-926' for the second restart. The verifier says lib.rs :913-923 is the stop check plus the changed/rebounce block, so ':918-926' may be slightly off. The verifier did not name it."
+   },
+   {
+    "where": "p1-server-ban-and-lift-refresh-private-access failing_test (a)",
+    "what": "The restored setup line 'Member M has an allowed key' sits just above the existing words 'member M (who has a key)', so the fact is now stated twice. Harmless, and left alone."
+   }
+  ],
+  "plain_summary": "I wrote 20 exact edit operations covering all five verifier problems and the per-task changes they carry. The applier accepted every operation (\"applied 20 operations; 6 tasks\"). They restore the lines the two queued p1 records had lost against round8-build-order.json: test (c)'s assertion, the start+3 line, the setup and helper lines, the rank-check risk, the conflict reasons, the two 'so / because' clauses, the full :21 wording, the HERMES conflict line, the test_runtime_files.py hint and the P1 (a) today line. In the docs task they replace the stale owner_hands and the 'uncommitted INSTALL.md' sentences, and add the two optional nits. In the recheck task they change lib.rs:920-924 to :914-918. One item was not applied, changes_checked[3], because it concerns tasks in other plans. Two follow_ups_not_planned entries are now out of date, and both are listed as noticed but not changed."
+ },
+ "wf_474f9915-a1c/opscheck:q13c-private-access": {
+  "verdict": "needs-changes",
+  "applier_rerun": "I ran apply_ops.py on input.json and ops.json into <scratch>/rops-8c4/q13c-private-access/check/applied2.json. It printed \"applied 20 operations; 6 tasks\". cmp shows applied2.json is byte-identical to applied.json, and the parsed JSON is equal too.",
+  "verifier_items": [
+   {
+    "ref": "problems[0] p1-server: test (c) assertion, '+3' in (b), 'careless merge' risk, q15/f2 conflict reasons, 'so a later revoke failure...' in step 2",
+    "in_records": "yes",
+    "note": "Ops 0, 1, 4, 5, 6 and 7 apply them. I checked each resulting string against the verifier's fix text by program."
+   },
+   {
+    "ref": "problems[1] p1-docs: step 4 wording of :21, q45/HERMES conflict line, test_runtime_files.py hint, 'records P1 (a), but not its build' today line",
+    "in_records": "yes",
+    "note": "Ops 9 to 12. The today line appears once."
+   },
+   {
+    "ref": "problems[2] docs task: owner_hands, change item 8 'uncommitted' sentence, risks[0]",
+    "in_records": "partly",
+    "note": "Ops 13 to 15 apply the verifier's wording. Op 13 also deleted the three Windows rerun checks from owner_hands. The verifier said they move to f3c-windows-docs-rerun-and-relay-exceptions, but no record now carries them: that task's owner_hands is 'None.' in the f3c-windows plan. Extra op 0 adds the hand-over. plan follow_ups_not_planned[0] and [1] are now untrue; extra ops 1 and 2 remove them."
+   },
+   {
+    "ref": "problems[3] recheck task: lib.rs :920-924 to :914-918",
+    "in_records": "yes",
+    "note": "Ops 18 and 19. I checked git show HEAD:lib.rs: :914 is the write lock, :915-918 is the stop check and :919-923 is changed/rebounce. The same error survives in p1-docs today as ':918-926'; extra op 3 fixes it."
+   },
+   {
+    "ref": "problems[4] docs task nit: today 11 extra open questions, conflicts_with[1] audit-report note",
+    "in_records": "yes",
+    "note": "Ops 16 and 17, in the verifier's words."
+   },
+   {
+    "ref": "per_task recheck / routes / owner-devices / docs / p1-server / p1-docs",
+    "in_records": "yes",
+    "note": "Each per_task change is carried by the ops above. Routes needed none. owner-devices is hold-for-owner, with blocked_on_owner true and held_for set."
+   },
+   {
+    "ref": "changes_checked[3] partly (items 1/7 to f3c-launch-docs, items 2/3 to f3c-windows-docs)",
+    "in_records": "yes",
+    "note": "Checked in the sibling plans' applied.json. f3c-launch-docs-relay-reading-and-deploy-clean change item 8 and f3c-windows-docs-rerun-and-relay-exceptions change item 6 take them over, and f3c-windows-docs conflicts_with names q13c-docs. Nothing to edit here."
+   },
+   {
+    "ref": "changes_checked[29] partly (INSTALL.md edit is committed)",
+    "in_records": "yes",
+    "note": "Ops 14 and 15."
+   },
+   {
+    "ref": "changes_checked[34] partly (p1 records: other dropped lines)",
+    "in_records": "yes",
+    "note": "Ops 2, 3 and 8 restore the lines named in other_differences. The rest of the diff against the queued record (bo.json) is paraphrase or additions, with no lost assertion."
+   },
+   {
+    "ref": "other_differences[8] p1-server failing_test lost lines",
+    "in_records": "yes",
+    "note": "Ops 0 to 3."
+   },
+   {
+    "ref": "other_differences[9] p1-server risk, conflict reasons and change lines",
+    "in_records": "yes",
+    "note": "Ops 4 to 8."
+   },
+   {
+    "ref": "other_differences[10] p1-docs step 4 :21 wording",
+    "in_records": "yes",
+    "note": "Op 9."
+   },
+   {
+    "ref": "other_differences[11] p1-docs conflict, test hint and today line",
+    "in_records": "yes",
+    "note": "Ops 10 to 12."
+   },
+   {
+    "ref": "dropped lists: old_plan.not_planned and old_plan.not_checked",
+    "in_records": "no",
+    "note": "integrated has no plan-level list for either. not_planned records that N1 and N4 are left to the owner and that the double restart is left by the agent's choice. Extra ops 4 and 5 restore both word for word; I compared them with old_plan by program."
+   }
+  ],
+  "unexplained_changes": [],
+  "findings": [
+   {
+    "severity": "medium",
+    "task_id": "q13c-docs-relay-and-backlog-words-true",
+    "what": "Op 13 (the verifier's owner_hands fix) deleted the three Windows real-PC rerun checks. These check -DisableTurn, a deleted SETUP_WINDOWS_CALL_RELAY_SWITCH and a hand-set true. The verifier said they move to f3c-windows-docs-rerun-and-relay-exceptions, but no op carries them, and that task's owner_hands is 'None.' (f3c-windows/applied.json). The owner's only real Windows check of the relay-switch behaviour is now lost from every record.",
+    "evidence": "input.json integrated owner_hands, compared with applied.json; f3c-windows/applied.json lists owner_hands for every task, and none mentions -DisableTurn.",
+    "hard_rule": "none"
+   },
+   {
+    "severity": "low",
+    "task_id": "",
+    "what": "plan follow_ups_not_planned[0] and [1] still say that the docs task's owner_hands and its item 8 'uncommitted' sentence are stale. Ops 13 to 15 fixed both, so these two items are now untrue.",
+    "evidence": "applied.json follow_ups_not_planned[0] and [1].",
+    "hard_rule": "none"
+   },
+   {
+    "severity": "low",
+    "task_id": "",
+    "what": "old_plan.not_planned and old_plan.not_checked were dropped from the plan. not_planned records that the timed-ban/N4 and flag-hiding/N1 points are deliberately left to the owner, and that the double restart is left by the agent's judgement.",
+    "evidence": "integrated has no not_planned or not_checked key; old_plan has both.",
+    "hard_rule": "none"
+   },
+   {
+    "severity": "nit",
+    "task_id": "p1-docs-ban-cuts-private-access",
+    "what": "today cites 'lib.rs:862-867, :918-926' for the second restart. At HEAD the rebounce from the owner re-check is :919-923; :918 is the end of the stop check and :924-926 is the unchecked-keys branch. This is the same line drift the verifier fixed in the recheck task.",
+    "evidence": "git show HEAD:core/addons/tailcat/backend/src/lib.rs, lines 914-926.",
+    "hard_rule": "none"
+   }
+  ],
+  "extra_ops": [
+   {
+    "target": "plan",
+    "field": "changes_to_other_queued_tasks",
+    "kind": "list_append",
+    "value": {
+     "id": "f3c-windows-docs-rerun-and-relay-exceptions",
+     "field": "owner_hands",
+     "text_to_append": "On a real Windows PC:\n1. Run setup-forWindows.ps1 with -DisableTurn, then again without it at a public address, and check that WABI_TURN_ENABLED becomes true.\n2. Set WABI_TURN_ENABLED=false, delete SETUP_WINDOWS_CALL_RELAY_SWITCH, run with and without -DisableTurn, and check that it stays false.\n3. Set it to true with no mark line, run with -DisableTurn, and check that it stays true."
+    },
+    "implements": "problems[2] / per_task q13c-docs-relay-and-backlog-words-true: '(The Windows rerun steps move to f3c-windows-docs-rerun-and-relay-exceptions.)' - op 13 removed them and no record carries them",
+    "wording": "old_plan"
+   },
+   {
+    "target": "plan",
+    "field": "follow_ups_not_planned",
+    "kind": "list_remove",
+    "old": "The owner_hands field of q13c-docs-relay-and-backlog-words-true still asks the owner to read the TURN_SETUP 'later runs' and 'The way back' paragraphs and to try three Windows reruns; those belong to items 2 and 3, now cut, so the reader should move that text to f3c-windows-docs-rerun-and-relay-exceptions (not changed here because no reader named it).",
+    "implements": "problems[2]: settled by op 13 and the hand-over above; the item now says something untrue",
+    "wording": "mine"
+   },
+   {
+    "target": "plan",
+    "field": "follow_ups_not_planned",
+    "kind": "list_remove",
+    "old": "Change item 8 of q13c-docs-relay-and-backlog-words-true still says the other agent's INSTALL.md edit is uncommitted; the reader found it committed (1fcedd2 is an ancestor of HEAD), and only the conflict line was named for removal.",
+    "implements": "problems[2]: settled by op 14; the item now says something untrue",
+    "wording": "mine"
+   },
+   {
+    "target": "task",
+    "task_id": "p1-docs-ban-cuts-private-access",
+    "field": "today",
+    "kind": "replace",
+    "old": "(lib.rs:862-867, :918-926)",
+    "new": "(lib.rs:862-867, :919-923)",
+    "implements": "problems[3]: the same lib.rs stop-check/rebounce line error, here in p1-docs (verifier: :913-923 is the stop check plus the changed/rebounce block)",
+    "wording": "mine"
+   },
+   {
+    "target": "plan",
+    "field": "not_planned",
+    "kind": "set",
+    "old_value": null,
+    "value": [
+     "Timed bans that run out, and hand edits of the ban list, re-checking private access (p1#3, sweep#2): owner question N4. The docs only say what the code does at build time.",
+     "Hiding whether private access is on from guests and bots (sweep#3 code side): owner question N1.",
+     "Removing the double listener restart when a re-check lands during a restart (rechecks#3, p1#4): it costs one extra restart, and a fix needs new shared state across four functions. Left, with a docs sentence (the agent's judgement).",
+     "Restarting the listener when a registered account is deleted or made a bot (pipe-stops#4): no production path does either. Covered by a doc-comment line and a skill rule.",
+     "Lowering the repeated 'could not check account' warnings (r8c4-code#2): not a regression, and quieter logs could hide a store that is down.",
+     "Letting a switched-off owner through require_member: AuthUser already refuses inactive accounts (auth_extractor.rs:246-256).",
+     "Changing setup-forWindows.ps1 or launch.sh so a false left after the script's own off switch is kept, or so launch.sh's paused path refuses a mismatched secret: script behaviour for the 8c4 script-leftover planning, and near N3. Only the docs are made true here.",
+     "Changing launch.sh's paused path to check TURN_EXTERNAL_IP: left to the launch.sh leftover planning.",
+     "The bundled relay's deny list, deploy-clean.sh or the Windows IPv6 ::/8 point: relay and script leftovers, not private access.",
+     "A pure unit test of the add-on with a stand-in Unknown check (pipe-stops#1): covered by failed_owner_check_is_retried (tailcat_owner_filter_contract.rs:421-560)."
+    ],
+    "implements": "dropped list: old_plan.not_planned (N1, N4 and the double-restart decisions) has no plan-level list in integrated",
+    "wording": "old_plan"
+   },
+   {
+    "target": "plan",
+    "field": "not_checked",
+    "kind": "set",
+    "old_value": null,
+    "value": [
+     "Whether this coturn version honours the denied and allowed peer lines (no coturn run).",
+     "setup-forWindows.ps1 behaviour: read from the code only; PowerShell was not run.",
+     "Whether two tailnet devices connect without the relay.",
+     "Whether the re-check race happens in practice under load.",
+     "The bodies of repair commits 389e846 and e5af214 beyond the HEAD text, and c305aa4 beyond its message and test names.",
+     "The exact revoke_user, early-return and ack lines in server_center.rs and wiring_handlers.rs.",
+     "How owner_user_id is loaded at start (relevant to choice 1).",
+     "Whether the desktop app reconnects private access by itself after a listener restart.",
+     "Whether any client retries on a 500 from /connect or /keys.",
+     "The B-20 counts for 8b2 and the 'three small follow-up questions'. Only the 8c1, 8c2, 8c3 and 8c4 blocks were checked (8c3's R1 to R5 have no reply at 47bc989, found by grep only).",
+     "Whether an i18n key-existence test exists (no screen strings are added)."
+    ],
+    "implements": "dropped list: old_plan.not_checked has no plan-level list in integrated",
+    "wording": "old_plan"
+   }
+  ],
+  "extra_ops_applier_output": "I wrote {\"integrated\": applied.json's integrated} to <scratch>/rops-8c4/q13c-private-access/check/applied_as_input.json and ran apply_ops.py with check/extra_ops.json into check/final.json. It printed \"applied 6 operations; 6 tasks\". In final.json, not_planned and not_checked equal old_plan's lists, and follow_ups_not_planned has 2 items left.",
+  "per_task": [
+   {
+    "id": "q13c-owner-recheck-survives-listener-restart",
+    "ready": "build",
+    "why": "Line refs checked at HEAD 05f76c7: :905-911, :914-918, :547-550, :57-58, :136, :166, :888, :939, :485, :541, :1036 and :1055 all match. The test and the change agree."
+   },
+   {
+    "id": "q13c-private-access-routes-say-try-again-when-account-unreadable",
+    "ready": "build",
+    "why": "Checked at HEAD: the comment at :52-55 contains 'refused like every standing other than'; SKILL.md rule 8 contains 'missing or unreadable account)' (across a line break, :43-44); plan :489 and report :2450 have no '500' today, so test (c) fails first. The guest/bot short-circuit stays first."
+   },
+   {
+    "id": "q13c-owner-devices-stay-on-when-owner-row-unreadable",
+    "ready": "hold-for-owner",
+    "why": "Waits for choice 1. blocked_on_owner is true and readiness is hold-for-owner; it is not in build_order."
+   },
+   {
+    "id": "q13c-docs-relay-and-backlog-words-true",
+    "ready": "build",
+    "why": "The record is right as applied. The anchor #where-the-relay-may-send-traffic exists (TURN_SETUP.md:145). Entrypoint :48-66 lists exactly the five blocks, and any other value stops coturn. startup.rs:446 propagates the TURN config error, so item 12 is true. INSTALL.md has no 'loopback' today. The only extra op that concerns it is the plan-level hand-over of the removed Windows owner checks."
+   },
+   {
+    "id": "p1-server-ban-and-lift-refresh-private-access",
+    "ready": "build",
+    "why": "The restored lines match the verifier and the queued record. The bookkeeping fields (blocked_on_owner, group, question, source, orchestrator_note, kind, size, needs_ui, sandbox_provable, stored_data_change) equal the queued record."
+   },
+   {
+    "id": "p1-docs-ban-cuts-private-access",
+    "ready": "build-after-extra-ops",
+    "why": "Only the :918-926 to :919-923 'today' pointer (nit). Otherwise right; it depends on routes and p1-server, both earlier."
+   }
+  ],
+  "build_order": [
+   "q13c-owner-recheck-survives-listener-restart",
+   "q13c-private-access-routes-say-try-again-when-account-unreadable",
+   "p1-server-ban-and-lift-refresh-private-access",
+   "q13c-docs-relay-and-backlog-words-true",
+   "p1-docs-ban-cuts-private-access"
+  ],
+  "build_order_ok": "Yes. p1-server depends only on p1-private-access-check-leaves-banned-and-switched-off-accounts-off, which is already built. p1-docs depends on that task and on q13b-docs-private-access-members-only (both already built), and on p1-server and the routes task, which both come earlier. The recheck, routes and docs tasks have no depends_on. No build task depends on the held owner-devices task, and there is no loop. Rounds: recheck and routes in 8e before p1-server; docs and p1-docs in 8f.",
+  "owner_questions": [
+   {
+    "question": "If the server's database briefly cannot read your own account, should your own computers stay connected over private access?",
+    "today": "Your computers are cut off from private access while your account cannot be read. When the database recovers, the website works again at once, but your computers wait for the next automatic check, up to about 5 minutes. Every other account that cannot be read is also kept off and checked again.",
+    "recommended": "(a) Yes, keep the owner's own computers connected. The server already knows who the owner is without reading the database, so no one else gains access. Every other account that cannot be read stays off.",
+    "other_answers": [
+     "(b) No, leave them off until your account can be read again, as it works now."
+    ],
+    "holds_tasks": [
+     "q13c-owner-devices-stay-on-when-owner-row-unreadable"
+    ]
+   }
+  ],
+  "notes": "What I ran: the applier three times (rerun, extra ops on a copy, self-checks), Python diff scripts under <scratch>/rops-8c4/q13c-private-access/check/ (diff.py: integrated against applied, by field; diff2.py: the p1 records against the queued bo.json), and read-only git show / git grep at HEAD 05f76c7.\n\nWhat I only read: the task text, lib.rs, api/tailcat.rs, the tailcat SKILL.md, TURN_SETUP.md, INSTALL.md, docker-entrypoint.sh, config.rs, startup.rs, the plan row :489, the audit row :2450, and the sibling plans' applied.json.\n\nResults:\n- Every differing field between integrated and applied comes from one of the 20 ops, and every op names a verifier item. Ops 2, 3 and 8 restore lines that the verifier listed in other_differences[8] and [9] rather than in problems.\n- No task touches launch.sh, setup-forWindows.ps1 or deploy-clean.sh. No task prints a secret, changes stored data, deploys, or decides N1 to N4 (p1-docs says 'N4: decide nothing', and the routes task leaves GET /api/addons alone).\n\nNot done: no cargo, pwsh or coturn run, because no task here changes script or relay behaviour.\n\nFinal files:\n- <scratch>/rops-8c4/q13c-private-access/check/extra_ops.json\n- <scratch>/rops-8c4/q13c-private-access/check/final.json (applied.json plus the extra ops)"
+ },
+ "wf_8baee438-a97/ops:f3d-relay-own-address": {
+  "ops_file": "<scratch>/rops-8c4/f3d-relay-own-address/ops.json",
+  "applier_output": "applied 21 operations; 5 tasks",
+  "ops": [
+   {
+    "target": "task",
+    "task_id": "f3d-relay-test-model-maps-own-public-address",
+    "field": "conflicts_with",
+    "kind": "list_remove",
+    "old": "f3c-relay-allowed-peer-mapped-hint (same test file). Either order; re-read at HEAD.",
+    "implements": "problems[0]; per_task f3d-relay-test-model-maps-own-public-address",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "f3d-relay-test-model-maps-own-public-address",
+    "field": "conflicts_with",
+    "kind": "list_append",
+    "value": "f3c-relay-allowed-peer-ipv6-forms-stay-refused (same test file). Either order; re-read at HEAD.",
+    "implements": "problems[0]; per_task f3d-relay-test-model-maps-own-public-address",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "f3d-relay-test-model-maps-own-public-address",
+    "field": "conflicts_with",
+    "kind": "list_append",
+    "value": "f3c-relay-local-nat64-prefix-refused (template and test file). Either order: the model reads the template.",
+    "implements": "problems[0]; per_task f3d-relay-test-model-maps-own-public-address",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "f3d-relay-entrypoint-allows-own-container-address",
+    "field": "conflicts_with",
+    "kind": "list_replace",
+    "old": "f3c-relay-allowed-peer-mapped-hint (same renderer Python, the peer_address/private_network section :54-66; this task edits :17 and adds code after :84). Recommended: build that one first; re-read at HEAD.",
+    "new": "f3c-relay-allowed-peer-ipv6-forms-stay-refused (same test file; adds refused TURN_ALLOWED_PEER_IPS values to the existing test at :412; does not touch docker-entrypoint.sh). Either order; re-read at HEAD.",
+    "implements": "problems[0]; per_task f3d-relay-entrypoint-allows-own-container-address",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "f3d-relay-operator-switch-turn-relay-to-relay",
+    "field": "conflicts_with",
+    "kind": "list_remove",
+    "old": "f3c-relay-allowed-peer-mapped-hint (renderer Python). Either order.",
+    "implements": "problems[0]; per_task f3d-relay-operator-switch-turn-relay-to-relay",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "f3d-relay-docs-say-refused-until-repaired",
+    "field": "conflicts_with",
+    "kind": "list_append",
+    "value": "f3c-relay-local-nat64-prefix-refused (TURN_SETUP.md peer section and CallRelayDocsTest). Either order; re-read at HEAD.",
+    "implements": "problems[0]; per_task f3d-relay-docs-say-refused-until-repaired",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "f3d-relay-docs-relay-to-relay-after-repair",
+    "field": "conflicts_with",
+    "kind": "list_append",
+    "value": "f3c-relay-local-nat64-prefix-refused (TURN_SETUP.md peer section and CallRelayDocsTest). Either order; re-read at HEAD.",
+    "implements": "problems[0]; per_task f3d-relay-docs-relay-to-relay-after-repair",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "f3d-relay-operator-switch-turn-relay-to-relay",
+    "field": "change",
+    "kind": "replace",
+    "old": "        return None, \"TURN_RELAY_TO_RELAY=refuse has no effect while TURN_EXTERNAL_IP is a public/private pair, because coturn always allows the private part; write TURN_EXTERNAL_IP as one address\"",
+    "new": "        print(\"coturn: TURN_RELAY_TO_RELAY=refuse has no effect while TURN_EXTERNAL_IP is a public/private pair: coturn itself allows the private part, so calls where both people need this relay are still allowed. Write TURN_EXTERNAL_IP as one address to refuse them.\", file=sys.stderr); return None, None",
+    "implements": "problems[1]; per_task f3d-relay-operator-switch-turn-relay-to-relay",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "f3d-relay-operator-switch-turn-relay-to-relay",
+    "field": "failing_test",
+    "kind": "replace",
+    "old": "- \"refuse\" with TURN_EXTERNAL_IP=203.0.113.50/172.18.x.2 prints the pair sentence;",
+    "new": "- \"refuse\" with TURN_EXTERNAL_IP=203.0.113.50/172.18.x.2 exits 0, adds no line, prints \"still allowed\" and \"one address\", and does NOT print \"will be refused\";",
+    "implements": "problems[1]; per_task f3d-relay-operator-switch-turn-relay-to-relay",
+    "wording": "mine"
+   },
+   {
+    "target": "task",
+    "task_id": "f3d-relay-docs-relay-to-relay-after-repair",
+    "field": "change",
+    "kind": "replace",
+    "old": "A direct-only 1:1 or small group call, and a direct file transfer, fail.",
+    "new": "A 1:1 or small group call on a device set to direct only, and a direct file transfer, fail.",
+    "implements": "problems[2]; per_task f3d-relay-docs-relay-to-relay-after-repair",
+    "wording": "verifier"
+   },
+   {
+    "target": "task",
+    "task_id": "f3d-relay-docs-relay-to-relay-after-repair",
+    "field": "change",
+    "kind": "replace",
+    "old": "\n- If f3d-relay-operator-switch-turn-relay-to-relay is built: TURN_RELAY_TO_RELAY=refuse refuses these calls; unset means allow.",
+    "new": "",
+    "implements": "task: no other task may need the switch (docs sentence moved to the switch task)",
+    "wording": "mine"
+   },
+   {
+    "target": "task",
+    "task_id": "f3d-relay-docs-relay-to-relay-after-repair",
+    "field": "change",
+    "kind": "replace",
+    "old": "- :369: rewrite N2 as in this plan's n2_as_it_should_now_be_put. Keep",
+    "new": "- :369: rewrite N2 as in this plan's n2_as_it_should_now_be_put, leaving out what_switching_to_refuse_takes, which names a setting that is not built; the switch task adds it. Keep",
+    "implements": "task: no other task may need the switch (N2 switch wording moved to the switch task)",
+    "wording": "mine"
+   },
+   {
+    "target": "task",
+    "task_id": "f3d-relay-docs-relay-to-relay-after-repair",
+    "field": "failing_test",
+    "kind": "replace",
+    "old": "\n- \"TURN_RELAY_TO_RELAY=refuse\" when the switch task is built;",
+    "new": "",
+    "implements": "task: no other task may need the switch (test assertion moved to the switch task)",
+    "wording": "mine"
+   },
+   {
+    "target": "task",
+    "task_id": "f3d-relay-entrypoint-allows-own-container-address",
+    "field": "who_may_change",
+    "kind": "replace",
+    "old": "- TURN_RELAY_TO_RELAY=refuse, once f3d-relay-operator-switch-turn-relay-to-relay is built;\n",
+    "new": "",
+    "implements": "task: no other task may need the switch (the switch task's own who_may_change already says this)",
+    "wording": "mine"
+   },
+   {
+    "target": "task",
+    "task_id": "f3d-relay-operator-switch-turn-relay-to-relay",
+    "field": "change",
+    "kind": "append",
+    "new": "\n\n4. docs/deployment/TURN_SETUP.md, 'Where the relay may send traffic', in the paragraph f3d-relay-docs-relay-to-relay-after-repair wrote: add \"TURN_RELAY_TO_RELAY=refuse refuses these calls; unset means allow.\"\n\n5. docs/plans/2026-12-08-authorization-adjudication.md:369 (N2): add the text of this plan's n2_as_it_should_now_be_put.what_switching_to_refuse_takes.",
+    "implements": "task: no other task may need the switch (switch task adds the docs and N2 words when built)",
+    "wording": "mine"
+   },
+   {
+    "target": "task",
+    "task_id": "f3d-relay-operator-switch-turn-relay-to-relay",
+    "field": "failing_test",
+    "kind": "replace",
+    "old": "(parsed as at :545) contains \"- TURN_RELAY_TO_RELAY=${TURN_RELAY_TO_RELAY:-}\".",
+    "new": "(parsed as at :545) contains \"- TURN_RELAY_TO_RELAY=${TURN_RELAY_TO_RELAY:-}\";\n- in scripts/tests/test_setup_scripts_call_relay.py, CallRelayDocsTest.test_peer_section_says_relay_to_relay_allowed_only_for_own_address also asserts \"TURN_RELAY_TO_RELAY=refuse\" in the 'Where the relay may send traffic' section.",
+    "implements": "task: no other task may need the switch (docs test assertion moved here)",
+    "wording": "mine"
+   },
+   {
+    "target": "task",
+    "task_id": "f3d-relay-operator-switch-turn-relay-to-relay",
+    "field": "failing_test",
+    "kind": "replace",
+    "old": "and compose does not pass the setting.",
+    "new": "compose does not pass the setting, and the guide does not name it.",
+    "implements": "task: no other task may need the switch",
+    "wording": "mine"
+   },
+   {
+    "target": "task",
+    "task_id": "f3d-relay-operator-switch-turn-relay-to-relay",
+    "field": "files",
+    "kind": "list_append",
+    "value": "docs/deployment/TURN_SETUP.md",
+    "implements": "task: no other task may need the switch",
+    "wording": "mine"
+   },
+   {
+    "target": "task",
+    "task_id": "f3d-relay-operator-switch-turn-relay-to-relay",
+    "field": "files",
+    "kind": "list_append",
+    "value": "docs/plans/2026-12-08-authorization-adjudication.md",
+    "implements": "task: no other task may need the switch",
+    "wording": "mine"
+   },
+   {
+    "target": "task",
+    "task_id": "f3d-relay-operator-switch-turn-relay-to-relay",
+    "field": "files",
+    "kind": "list_append",
+    "value": "scripts/tests/test_setup_scripts_call_relay.py",
+    "implements": "task: no other task may need the switch",
+    "wording": "mine"
+   },
+   {
+    "target": "task",
+    "task_id": "f3d-relay-operator-switch-turn-relay-to-relay",
+    "field": "depends_on",
+    "kind": "list_append",
+    "value": "f3d-relay-docs-relay-to-relay-after-repair",
+    "implements": "task: no other task may need the switch (step 4 writes into that task's paragraph)",
+    "wording": "mine"
+   }
+  ],
+  "covered": [
+   {
+    "verifier_ref": "problems[0]",
+    "op_indexes": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5,
+     6
+    ],
+    "note": "Removed the f3c-relay-allowed-peer-mapped-hint entry from all three tasks. Added the revised f3c ids in the verifier's own words."
+   },
+   {
+    "verifier_ref": "problems[1]",
+    "op_indexes": [
+     7,
+     8
+    ],
+    "note": "The pair branch now prints its own 'still allowed' line and returns None, None. The test asserts 'still allowed' and 'one address', and that 'will be refused' is absent."
+   },
+   {
+    "verifier_ref": "problems[2]",
+    "op_indexes": [
+     9
+    ]
+   },
+   {
+    "verifier_ref": "per_task f3d-relay-test-model-maps-own-public-address",
+    "op_indexes": [
+     0,
+     1,
+     2
+    ]
+   },
+   {
+    "verifier_ref": "per_task f3d-relay-entrypoint-allows-own-container-address",
+    "op_indexes": [
+     3
+    ],
+    "note": "Used problems[0]'s longer wording, which includes the per_task wording."
+   },
+   {
+    "verifier_ref": "per_task f3d-relay-operator-switch-turn-relay-to-relay",
+    "op_indexes": [
+     4,
+     7,
+     8
+    ],
+    "note": "Applied now even though the task is held."
+   },
+   {
+    "verifier_ref": "per_task f3d-relay-docs-say-refused-until-repaired",
+    "op_indexes": [
+     5
+    ],
+    "note": "The build-order rule ('build only before the entrypoint task') is kept unchanged."
+   },
+   {
+    "verifier_ref": "per_task f3d-relay-docs-relay-to-relay-after-repair",
+    "op_indexes": [
+     6,
+     9
+    ]
+   },
+   {
+    "verifier_ref": "task: no other task may need the switch TURN_RELAY_TO_RELAY",
+    "op_indexes": [
+     10,
+     11,
+     12,
+     13,
+     14,
+     15,
+     16,
+     17,
+     18,
+     19,
+     20
+    ],
+    "note": "Took out of build tasks: the after-repair docs bullet, the docs test assertion, the N2 what_switching_to_refuse_takes text from the :369 rewrite, and the entrypoint's who_may_change line. Added to the switch task: docs step 4, N2 step 5, the docs test assertion, the files, and a depends_on on the after-repair docs task. The entrypoint's log line and compose text never named the switch."
+   }
+  ],
+  "not_applied": [],
+  "noticed_not_changed": [
+   {
+    "where": "f3d-relay-operator-switch-turn-relay-to-relay question",
+    "what": "It still says 'only the after-repair docs' switch paragraph depends on it'. After these ops nothing depends on the switch. The orchestrator owns this field, so I left it alone."
+   },
+   {
+    "where": "f3d-relay-operator-switch-turn-relay-to-relay change step 3",
+    "what": "Step 3 says the shared 'will be refused' line carries the reason. That is no longer true for the refuse-plus-pair case, which now prints its own line. The step is still true for every other reason."
+   },
+   {
+    "where": "f3d-relay-entrypoint-allows-own-container-address risks[4]",
+    "what": "It says 'Two f3c tasks touch the renderer or the test file'. No f3c task now touches the renderer. Both listed f3c tasks touch only the test file."
+   },
+   {
+    "where": "plan plain_summary and n2_as_it_should_now_be_put.what_switching_to_refuse_takes",
+    "what": "Plan-level text still names the .env switch as the way to get answer (b). It is owner-facing and says 'once ... is built', so I did not edit it. Only the docs task's copy into plans :369 was changed."
+   },
+   {
+    "where": "plan not_planned / not_checked",
+    "what": "These were not dropped. Here 'integrated' is the revised plan and already has both lists, so nothing was restored. No task refers to them."
+   }
+  ],
+  "plain_summary": "I wrote 21 exact edit operations, and the applier ran all of them on the five f3d-relay records. The first set follows the verifier. It removes the f3c-relay-allowed-peer-mapped-hint task, which no longer exists, from the conflicts lists and adds the revised f3c tasks in their place. It makes the switch's refuse-plus-pair log line truthful ('still allowed'), with a test to match. It fixes the 'direct only' wording so the docs test can pass. The second set takes every TURN_RELAY_TO_RELAY mention out of the build tasks (the after-repair docs bullet, its test assertion, the switch steps in the N2 rewrite, and the entrypoint's who_may_change line) and puts that work into the held switch task, so nothing that is built now names a setting that does not exist. No verifier fix broke a hard rule, and the interim docs task keeps its 'build only before the entrypoint task' rule."
+ },
+ "wf_8baee438-a97/opscheck:f3d-relay-own-address": {
+  "verdict": "needs-changes",
+  "applier_rerun": "I ran apply_ops.py on input.json and ops.json into <scratch>/rops-8c4/f3d-relay-own-address/check/applied2.json. It printed \"applied 21 operations; 5 tasks\". cmp shows the file is byte-identical to applied.json.",
+  "verifier_items": [
+   {
+    "ref": "problems[0] (stale f3c-relay-allowed-peer-mapped-hint and the two missing f3c tasks)",
+    "in_records": "yes",
+    "note": "Ops 0-6. The mapped-hint entry is gone from the test-model, entrypoint and switch tasks. The verifier's exact entries for allowed-peer-ipv6-forms-stay-refused and local-nat64-prefix-refused were added to the test-model, entrypoint, interim-docs and after-repair-docs tasks. One leftover: entrypoint risks[4] still says 'touch the renderer'. Extra op 3 fixes it."
+   },
+   {
+    "ref": "problems[1] (the refuse-plus-pair case printed a false 'will be refused')",
+    "in_records": "yes",
+    "note": "Op 7 puts in the verifier's code word for word. Op 8 changes the test case to: exit 0, no line, 'still allowed', 'one address', and 'will be refused' absent. I ran it and it behaves that way. Step 3 still claims the shared line carries every reason. Extra op 1 aligns it."
+   },
+   {
+    "ref": "problems[2] ('direct-only' versus the test's 'direct only')",
+    "in_records": "yes",
+    "note": "Op 9 uses the verifier's sentence. The test's literal 'direct only' now matches."
+   },
+   {
+    "ref": "per_task f3d-relay-test-model-maps-own-public-address",
+    "in_records": "yes",
+    "note": "conflicts_with: one entry removed, two added, as the verifier asked."
+   },
+   {
+    "ref": "per_task f3d-relay-entrypoint-allows-own-container-address",
+    "in_records": "yes",
+    "note": "The mapped-hint entry was replaced with the verifier's text."
+   },
+   {
+    "ref": "per_task f3d-relay-operator-switch-turn-relay-to-relay",
+    "in_records": "yes",
+    "note": "Pair branch and test fixed. Mapped-hint entry removed."
+   },
+   {
+    "ref": "per_task f3d-relay-docs-say-refused-until-repaired",
+    "in_records": "yes",
+    "note": "nat64 entry added. The 'build only before the entrypoint task' rule is kept word for word."
+   },
+   {
+    "ref": "per_task f3d-relay-docs-relay-to-relay-after-repair",
+    "in_records": "yes",
+    "note": "Bullet reworded and nat64 entry added."
+   },
+   {
+    "ref": "orchestrator item: no other task may need the TURN_RELAY_TO_RELAY switch",
+    "in_records": "yes",
+    "note": "Ops 10-20 do the move. The docs sentence, the docs test assertion, the :369 what_switching_to_refuse_takes text and the entrypoint's who_may_change bullet left the build tasks. The switch task gained steps 4-5, the test assertion, three files, and depends_on the after-repair docs task. By program, the string TURN_RELAY_TO_RELAY now appears in no task except the switch task. Extra op 2 drops the 'Once ... is built:' opening when the switch task copies the N2 text."
+   },
+   {
+    "ref": "changes_checked / other_differences",
+    "in_records": "yes",
+    "note": "Both are empty in this verify, so there is nothing to carry out."
+   },
+   {
+    "ref": "dropped lists (not_planned, not_checked)",
+    "in_records": "yes",
+    "note": "integrated is the revised plan itself and has both lists (6 and 12 items). Nothing was lost and nothing needs restoring."
+   }
+  ],
+  "unexplained_changes": [],
+  "findings": [
+   {
+    "severity": "low",
+    "task_id": "f3d-relay-operator-switch-turn-relay-to-relay",
+    "what": "Change step 3 says the shared 'will be refused' line always carries the reason. After op 7 the refuse-plus-pair case prints its own line and returns no reason. A builder could re-route it through the shared line and bring back the false 'will be refused' claim (AGENTS rule 13).",
+    "evidence": "Step 2 now contains 'print(...still allowed...); return None, None'. Step 3 still reads 'already carries the reason.' My scratch run of the combined code printed only the 'still allowed' line in the pair case.",
+    "hard_rule": "none (truthful security wording, AGENTS.md rule 13)"
+   },
+   {
+    "severity": "nit",
+    "task_id": "f3d-relay-operator-switch-turn-relay-to-relay",
+    "what": "Step 5 copies what_switching_to_refuse_takes into the N2 record. That text begins 'Once f3d-relay-operator-switch-turn-relay-to-relay is built:', which reads oddly when the switch task itself writes it.",
+    "evidence": "n2_as_it_should_now_be_put.what_switching_to_refuse_takes, first line.",
+    "hard_rule": "none"
+   },
+   {
+    "severity": "nit",
+    "task_id": "f3d-relay-entrypoint-allows-own-container-address",
+    "what": "risks[4] still says 'Two f3c tasks touch the renderer or the test file'. Both f3c tasks now listed touch only the test file, and the verifier states that no f3c task touches docker-entrypoint.sh.",
+    "evidence": "applied risks[4]. The verifier's notes say 'No f3c task touches turn-server/docker-entrypoint.sh or docker-compose.yml'.",
+    "hard_rule": "none"
+   }
+  ],
+  "extra_ops": [
+   {
+    "target": "task",
+    "task_id": "f3d-relay-operator-switch-turn-relay-to-relay",
+    "field": "change",
+    "kind": "replace",
+    "old": "3. The \"will be refused\" stderr line from the previous task already carries the reason.",
+    "new": "3. The \"will be refused\" stderr line from the previous task already carries the reason. The pair case above is the exception: it prints its own line and returns no reason, so that line is not printed.",
+    "implements": "problems[1] follow-through (step 3 must agree with the new pair branch)",
+    "wording": "mine"
+   },
+   {
+    "target": "task",
+    "task_id": "f3d-relay-operator-switch-turn-relay-to-relay",
+    "field": "change",
+    "kind": "replace",
+    "old": "add the text of this plan's n2_as_it_should_now_be_put.what_switching_to_refuse_takes.",
+    "new": "add the text of this plan's n2_as_it_should_now_be_put.what_switching_to_refuse_takes, without its opening words \"Once f3d-relay-operator-switch-turn-relay-to-relay is built:\", because this task builds it.",
+    "implements": "task: no other task may need the switch (the moved N2 words read true once added)",
+    "wording": "mine"
+   },
+   {
+    "target": "task",
+    "task_id": "f3d-relay-entrypoint-allows-own-container-address",
+    "field": "risks",
+    "kind": "list_replace",
+    "old": "Two f3c tasks touch the renderer or the test file (see conflicts_with).",
+    "new": "Two f3c tasks touch the test file (see conflicts_with). No f3c task touches docker-entrypoint.sh.",
+    "implements": "problems[0] follow-through (the mapped-hint task that touched the renderer is gone)",
+    "wording": "mine"
+   }
+  ],
+  "extra_ops_applier_output": "The ops are in <scratch>/rops-8c4/f3d-relay-own-address/check/extra_ops.json. I applied them to <scratch>/rops-8c4/f3d-relay-own-address/check/base.json, which is {\"integrated\": applied.json's integrated}. The applier printed \"applied 3 operations; 5 tasks\" and wrote <scratch>/rops-8c4/f3d-relay-own-address/check/applied3.json.",
+  "per_task": [
+   {
+    "id": "f3d-relay-test-model-maps-own-public-address",
+    "ready": "build",
+    "why": "conflicts_with is corrected. The test-only task is otherwise unchanged and was already found sound."
+   },
+   {
+    "id": "f3d-relay-entrypoint-allows-own-container-address",
+    "ready": "build-after-extra-ops",
+    "why": "The code is sound. I rebuilt the renderer from HEAD plus the task's code and ran it: it accepts the Docker fixture, exits 0 and prints nothing to stdout. Only the risks[4] wording needs the extra op. It no longer mentions the unbuilt switch."
+   },
+   {
+    "id": "f3d-relay-operator-switch-turn-relay-to-relay",
+    "ready": "hold-for-owner",
+    "why": "The orchestrator holds it for N2. Its record is corrected by ops 4, 7, 8 and 14-20 and by extra ops 1-2. I ran the switch code: unset, empty and allow add the line; refuse, 'REFUSE ' and maybe give no line and a 'will be refused' reason ('maybe' is not echoed); refuse with the pair gives 'still allowed', and all exit 0. Its question field still says the after-repair docs depend on it. That is no longer true, but the field belongs to the orchestrator."
+   },
+   {
+    "id": "f3d-relay-docs-say-refused-until-repaired",
+    "ready": "build",
+    "why": "Every test literal ('both people can only connect through it', '8 seconds', 'direct only', 'small group call', 'one address') is in its text. The build-order rule is kept: build it only before the entrypoint task, or skip it."
+   },
+   {
+    "id": "f3d-relay-docs-relay-to-relay-after-repair",
+    "ready": "build",
+    "why": "Every test literal is in its change bullets, including 'direct only'. It no longer names TURN_RELAY_TO_RELAY, and its :369 rewrite leaves out the switch text. It depends only on the entrypoint task."
+   }
+  ],
+  "build_order": [
+   "f3d-relay-docs-say-refused-until-repaired",
+   "f3d-relay-test-model-maps-own-public-address",
+   "f3d-relay-entrypoint-allows-own-container-address",
+   "f3d-relay-docs-relay-to-relay-after-repair"
+  ],
+  "build_order_ok": "Yes. The interim docs task has no depends_on and comes before the entrypoint task, as its rule requires. The test-model task has none. The entrypoint task depends only on the test-model task, which comes before it. The after-repair docs task depends only on the entrypoint task, which comes before it. No build task depends on the held switch task. The switch's own depends_on (entrypoint, after-repair docs) are both earlier build tasks, so it can be built last once N2 allows.",
+  "owner_questions": [
+   {
+    "question": "N2: Sometimes both people in a call can only reach each other through your server's call relay, so the relay has to pass the call to itself. Should it be allowed to do that?",
+    "today": "On this branch (never deployed), these calls are refused by accident since 11 December on Docker installs with one public address. A 1:1 call on Automatic moves to the server after about 8 seconds. Calls on a device set to direct only, small group calls and direct file transfers fail. Voice channels are not affected.",
+    "recommended": "(a) Yes: allow it. The planned repair restores these calls. Someone with a relay password still cannot reach your home network, other containers, Docker's network or cloud metadata, only the relay itself.",
+    "other_answers": [
+     "(b) No: refuse them. This is a little tighter. The cost: 1:1 calls on Automatic go through the server after about 8 seconds, and direct-only calls and direct file transfers fail. It needs the held switch task built (TURN_RELAY_TO_RELAY=refuse in .env)."
+    ],
+    "holds_tasks": [
+     "f3d-relay-operator-switch-turn-relay-to-relay"
+    ]
+   }
+  ],
+  "notes": "What I ran:\n- The applier, twice: the rerun into applied2.json, and my extra ops on a copy.\n- A program diff of input.json's integrated against applied.json. The plan-level fields are identical. Task order and ids are unchanged. The 12 task fields that differ are exactly the fields the 21 ops touch, and every op names its item. There are no unexplained changes.\n- A scratch renderer: HEAD's docker-entrypoint.sh Python (from git show), plus the entrypoint task's code, plus the switch code placed at the start of own_relay_address(). I ran it with env -i, a random key that was never printed, and the task's fib_trie, tcp and udp fixtures (in check/proc/net). Results were as listed in per_task, and every run exited 0 with empty stdout.\n\nWhat I only read:\n- The docs tasks' test literals against their change text.\n- The coturn behaviour; I relied on the verifier's runs and did not start turnserver.\n\nPoints left alone because the orchestrator or owner owns them:\n- The switch task's question field.\n- The plan-level plain_summary, and n2_as_it_should_now_be_put.what_switching_to_refuse_takes. Both are owner-facing and still describe the .env switch as the route to answer (b), conditioned on it being built.\n\nHard-rule checks:\n- Nothing printed holds a secret. The own container address is printed, TURN_EXTERNAL_IP is not, and the switch value is not echoed.\n- No path stops coturn.\n- No task decides N1-N4.\n- Nothing deploys.\n\nScratch files are in <scratch>/rops-8c4/f3d-relay-own-address/check/."
  }
 }
