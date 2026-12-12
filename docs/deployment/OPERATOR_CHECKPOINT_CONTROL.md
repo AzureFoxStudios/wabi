@@ -32,8 +32,11 @@ The operator secret must be at least 24 random characters. Make one with
 `openssl rand -hex 32` and put its output in place of
 `<your-local-operator-secret>`. The server checks only the length and known
 example values, not randomness: a shorter or example value still opens the
-door, but the server warns in its log and in the operator status reply. A
-word, a name or a patterned phrase is guessable even when it is long. With
+door, but the server warns at start, in its log and on stderr (`docker logs`
+with Docker), and in the operator status reply. A word, a name or a patterned
+phrase is guessable even when it is long. Use only visible ASCII characters
+with no space at either end: any other character can never be sent in the
+`x-operator-secret` header, so every operator request would get 403. With
 Docker, put the line in `.env`, then run `docker compose up -d` (a plain
 restart does not re-read `.env`).
 

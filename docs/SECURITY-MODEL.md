@@ -480,8 +480,24 @@ On the door, both guards must still pass or the request is rejected:
    (compared as SHA-256 digests in constant time, so the length does not leak,
    `operator.rs`). The secret should be at least 24 random characters. A
    shorter one, or an example value from these docs, still opens the door, but
-   the server warns in its log at start and in every `status` reply
-   (`secretWarning`; the value itself is never printed).
+   the server warns once at start, in its log file and on stderr (so it shows
+   in `docker logs`), and in every `status` reply (`secretWarning`; the value
+   itself is never printed). Use only visible ASCII characters with no space at
+   either end: a secret with any other character, or a leading or trailing
+   space or tab, can never be sent in the header, so every command is refused
+   with 403; the server still starts and warns that the door can never be
+   opened.
+
+A refused request says why: a wrong or missing secret gets 403 "Wrong or
+missing operator secret. Send the value of WABI_OPERATOR_SECRET from this
+server's settings in the x-operator-secret header."; a forwarded or
+non-loopback request gets 403 "Operator commands must come straight from a
+program on this machine, not through a proxy, tunnel or forwarder." Neither
+text says anything about the secret's value or length. `reset-owner` and
+starting a peer verification check the secret before they read the request
+body. The Docker command below uses `wget -q`, which by default does not print
+the body of a 403, so a Docker operator sees a failed exit status rather than
+these texts.
 
 The door has no rate limit (`app_router.rs` `build_operator_router`). Every
 caller of the door is `127.0.0.1`, so a limit cannot tell the operator from a
