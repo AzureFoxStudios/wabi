@@ -83,7 +83,8 @@ the secret coturn and the server share. They also write
 With `127.0.0.1`, a private or CGNAT address, or something that is not an IP,
 the relay stays off and the script says so.
 
-What `launch.sh` does on later runs:
+What `launch.sh` does on later runs (an ordinary run; the last item covers
+`--reconfigure` and a run with `.env` or `frontend/.env` missing):
 
 - It does not change a `WABI_TURN_ENABLED`, `WABI_TURN_URI` or
   `WABI_TURN_SECRET` line you set yourself, with one exception: after a run
@@ -124,12 +125,19 @@ What `launch.sh` does on later runs:
   When it names another IP address, the script says that relay is not the
   coturn this run started and must use the server's secret. With no
   `WABI_TURN_ENABLED` line and a differing secret, the relay stays off and the
-  script says why. It never changes `WABI_TURN_SECRET`; it adds
-  `TURN_HMAC_KEY` only when that line is missing or a placeholder (a
+  script says why. It never changes `WABI_TURN_SECRET` on an ordinary run; it
+  adds `TURN_HMAC_KEY` only when that line is missing or a placeholder (a
   placeholder followed by a comment counts). On a run that starts coturn, a
   `TURN_HMAC_KEY` line with a trailing comment may reach coturn and the server
   as two different keys, so the script does not switch the relay on from it and
   never calls that key shared; it warns instead.
+- The exception: `launch.sh --reconfigure`, or a run when `.env` or
+  `frontend/.env` is missing or empty, writes `.env` again from scratch and
+  keeps no copy. This happens before the relay step, with or without coturn.
+  It drops the relay lines you wrote (`WABI_TURN_ENABLED`, `WABI_TURN_URI`,
+  `WABI_TURN_SECRET` and `LAUNCH_CALL_RELAY_SWITCH`), generates a new
+  `TURN_HMAC_KEY`, and generates a new `JWT_SECRET`, which signs everyone out.
+  Copy `.env` first.
 
 `scripts/deploy-clean.sh` does not switch the server's call relay on and never
 changes `.env`; it names services that `docker-compose.yml` does not define;

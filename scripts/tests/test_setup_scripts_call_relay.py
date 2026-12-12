@@ -926,6 +926,7 @@ class WindowsSetupCallRelayTest(unittest.TestCase):
 TURN_SETUP = ROOT / 'docs' / 'deployment' / 'TURN_SETUP.md'
 ENV_EXAMPLE = ROOT / '.env.example'
 AUDIT_REPORT = ROOT / 'docs' / 'audits' / '2026-12-authorization-adjudication.md'
+RECORD = ROOT / 'docs' / 'plans' / '2026-12-08-authorization-adjudication.md'
 
 
 class CallRelayDocsTest(unittest.TestCase):
@@ -1052,6 +1053,28 @@ class CallRelayDocsTest(unittest.TestCase):
         # The paused path as built in cdc3166.
         self.assertNotIn('the next run that starts coturn sets it back to `true`.', doc)
         self.assertIn('names the three lines to delete', doc)
+
+    def test_docs_name_the_rewrite_from_scratch(self):
+        # configure_defaults runs on --reconfigure or when .env or
+        # frontend/.env is missing or empty, and writes .env again with
+        # `cat >` and no copy: relay lines go, TURN_HMAC_KEY and JWT_SECRET are
+        # new. The "never changes" sentences hold only for ordinary runs.
+        doc = ' '.join(self.doc().split())
+        self.assertIn('--reconfigure', doc)
+        self.assertIn('`frontend/.env` is missing or empty', doc)
+        self.assertIn('keeps no copy', doc)
+        self.assertIn('new `JWT_SECRET`', doc)
+        self.assertIn('Copy `.env` first', doc)
+        self.assertNotIn('It never changes `WABI_TURN_SECRET`; it adds', doc)
+        self.assertIn('It never changes `WABI_TURN_SECRET` on an ordinary run', doc)
+        for path in (AUDIT_REPORT, RECORD):
+            rows = [' '.join(line.split()) for line in path.read_text().splitlines()
+                    if line.startswith('| **F3, `scripts/launch.sh`.**')
+                    or line.startswith('| F3, call relay |')]
+            self.assertEqual(len(rows), 1, path)
+            self.assertIn('--reconfigure', rows[0], path)
+            self.assertIn('keeps no copy', rows[0], path)
+            self.assertNotIn('It never deletes a line.', rows[0], path)
 
     def test_docs_say_deploy_clean_does_not_set_up_the_relay(self):
         doc = ' '.join(self.doc().split())
