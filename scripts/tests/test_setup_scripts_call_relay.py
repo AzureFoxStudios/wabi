@@ -61,7 +61,8 @@ def top_level_lines(text: str):
 
 
 class LaunchShCallRelayTest(unittest.TestCase):
-    def run_settle(self, env_text: str, profile: bool, env_file: pathlib.Path | None = None):
+    def run_settle(self, env_text: str, profile: bool, env_file: pathlib.Path | None = None,
+                   extra: str = ''):
         if env_file is None:
             directory = tempfile.mkdtemp()
             self.addCleanup(lambda: subprocess.run(['rm', '-rf', directory]))
@@ -71,6 +72,7 @@ class LaunchShCallRelayTest(unittest.TestCase):
         script = '\n'.join([
             'set -euo pipefail',
             functions,
+            extra,
             f'ENV_FILE={str(env_file)!r}',
             f'USE_TURN_PROFILE={"true" if profile else "false"}',
             'COMPOSE_DISPLAY="docker compose"',
@@ -543,6 +545,123 @@ class LaunchShCallRelayTest(unittest.TestCase):
                 checked += 1
         self.assertGreater(checked, 6)
 
+    # Checks before it writes (f3c-launch-relay-checks-before-it-writes).
+    PAUSED_LINES = ('WABI_TURN_ENABLED', 'WABI_TURN_URI', 'LAUNCH_CALL_RELAY_SWITCH')
+
+    def test_paused_switch_with_missing_or_refused_uri_stays_off(self):
+        cases = {
+            'missing': '',
+            'refused': 'WABI_TURN_URI=turn:203.0.113.7:3478?transport=udp\n',
+        }
+        for name, uri_line in cases.items():
+            with self.subTest(uri=name):
+                text = (self.BASE + 'WABI_TURN_ENABLED=false\n' + uri_line
+                        + 'LAUNCH_CALL_RELAY_SWITCH=paused\n')
+                env_file, code, output, exports = self.run_settle(text, profile=True)
+                self.assertEqual(code, 0, output)
+                self.assertEqual(env_file.read_bytes(), text.encode(), output)
+                self.assertIn('Call relay: off', output)
+                self.assertIn('paused its own relay switch earlier', output)
+                for line in self.PAUSED_LINES:
+                    self.assertIn(line, output)
+                self.assertNotIn('Call relay: on', output)
+                launch_lines = '\n'.join(l for l in output.splitlines() if l.startswith('[launch]'))
+                self.assertNotIn('transport=udp', launch_lines)
+                self.assertEqual(exports['WABI_TURN_ENABLED'], 'false')
+
+    def test_following_the_paused_advice_switches_the_relay_on(self):
+        # Second reader #1: the advice printed on the paused path works.
+        text = self.BASE + 'WABI_TURN_ENABLED=false\nLAUNCH_CALL_RELAY_SWITCH=paused\n'
+        env_file, code, output, _ = self.run_settle(text, profile=True)
+        self.assertEqual(code, 0, output)
+        kept = [line for line in env_file.read_text().splitlines(keepends=True)
+                if not line.startswith(tuple(f'{name}=' for name in self.PAUSED_LINES))]
+        self.assertIn('TURN_HMAC_KEY=k1\n', kept)
+        self.assertIn('TURN_EXTERNAL_IP=203.0.113.7\n', kept)
+        env_file.write_text(''.join(kept))
+        _, code, output, _ = self.run_settle('', profile=True, env_file=env_file)
+        self.assertEqual(code, 0, output)
+        values = self.file_values(env_file)
+        self.assertEqual(values.get('WABI_TURN_ENABLED'), 'true')
+        self.assertEqual(values.get('WABI_TURN_URI'), 'turn:203.0.113.7:3478')
+        self.assertIn('Call relay: on', output)
+
+    def test_all_zero_ipv6_external_ip_keeps_relay_off(self):
+        for address in ('0::', '0:0:0:0:0:0:0:0', '::0'):
+            with self.subTest(address=address):
+                text = f'TURN_HMAC_KEY=k1\nTURN_EXTERNAL_IP={address}\n'
+                env_file, code, output, _ = self.run_settle(text, profile=True)
+                self.assertEqual(code, 0, output)
+                written = env_file.read_text()
+                self.assertNotRegex(written, r'(?m)^WABI_TURN_ENABLED=')
+                self.assertNotRegex(written, r'(?m)^WABI_TURN_URI=')
+                self.assertIn('not an address other devices can reach', output)
+
+    def test_script_made_uri_that_fails_keeps_relay_off(self):
+        stub = "turn_relay_host_from_external_ip() { echo 'bad host'; }"
+        text = self.BASE
+        env_file, code, output, _ = self.run_settle(text, profile=True, extra=stub)
+        self.assertEqual(code, 0, output)
+        written = env_file.read_text()
+        for name in self.PAUSED_LINES:
+            self.assertNotRegex(written, r'(?m)^' + name + '=')
+        self.assertEqual(written, text)
+        self.assertIn('Call relay: off', output)
+        self.assertIn('could not build a relay address from TURN_EXTERNAL_IP', output)
+
+    def test_relay_stop_writes_nothing(self):
+        text = ('TURN_HMAC_KEY=\nTURN_EXTERNAL_IP=203.0.113.7\n'
+                'WABI_TURN_ENABLED=true\nWABI_TURN_URI=turn:u@h\n')
+        env_file, code, output, _ = self.run_settle(text, profile=True)
+        self.assertEqual(code, 1, output)
+        self.assertEqual(env_file.read_bytes(), text.encode(), output)
+
+    def test_fresh_path_with_uncertain_secret_stays_off(self):
+        text = 'COTURN_KEY=\nTURN_HMAC_KEY=${COTURN_KEY}\nTURN_EXTERNAL_IP=203.0.113.7\n'
+        env_file, code, output, _ = self.run_settle(text, profile=True)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(env_file.read_bytes(), text.encode(), output)
+        self.assertIn('Call relay: off', output)
+        self.assertIn('cannot read the relay secret in .env for sure', output)
+
+    def uri_passes_the_check(self, uri: str) -> bool:
+        functions = '\n'.join(self.nested_function_text(name) for name in
+                              ('_relay_ipv4_ok', '_relay_ipv6_groups', '_relay_ipv6_ok', '_relay_uri_ok'))
+        result = subprocess.run(['bash', '-c', functions + '\n_relay_uri_ok "$1"', 'check', uri],
+                                capture_output=True, text=True)
+        return result.returncode == 0
+
+    def test_every_partial_write_is_accepted_by_the_server(self):
+        # A run that stops after any one write still leaves .env the server starts with.
+        cases = {
+            'fresh': 'TURN_EXTERNAL_IP=203.0.113.7\n',
+            'paused': ('TURN_EXTERNAL_IP=203.0.113.7\nWABI_TURN_ENABLED=false\n'
+                       'WABI_TURN_URI=turn:203.0.113.7:3478\nLAUNCH_CALL_RELAY_SWITCH=paused\n'),
+        }
+        for name, text in cases.items():
+            env_file, code, output, _ = self.run_settle(text, profile=True)
+            self.assertEqual(code, 0, output)
+            self.assertEqual(self.file_values(env_file).get('WABI_TURN_ENABLED'), 'true', output)
+            calls = env_file.read_text().count('\n')  # an upper bound on the writes
+            checked = 0
+            for k in range(1, calls + 1):
+                wrap = ('eval "original_$(declare -f upsert_env_file_key)"\n'
+                        'RELAY_TEST_CALLS=0\n'
+                        'upsert_env_file_key() {\n'
+                        '  original_upsert_env_file_key "$@"\n'
+                        '  RELAY_TEST_CALLS=$((RELAY_TEST_CALLS + 1))\n'
+                        f'  if (( RELAY_TEST_CALLS >= {k} )); then exit 0; fi\n'
+                        '}')
+                with self.subTest(path=name, k=k):
+                    env_file, _, output, _ = self.run_settle(text, profile=True, extra=wrap)
+                    values = self.file_values(env_file)
+                    if values.get('WABI_TURN_ENABLED') == 'true':
+                        checked += 1
+                        self.assertTrue(self.uri_passes_the_check(values.get('WABI_TURN_URI', '')),
+                                        env_file.read_text())
+                        self.assertNotEqual(values.get('TURN_HMAC_KEY', ''), '', env_file.read_text())
+            self.assertGreater(checked, 0)
+
     # 13
     def test_no_relay_without_coturn_changes_nothing(self):
         text = 'TURN_HMAC_KEY=k1\nTURN_EXTERNAL_IP=203.0.113.7\n'
@@ -576,6 +695,10 @@ class LaunchShCallRelayTest(unittest.TestCase):
         self.assertLess(first(r'source "\$ENV_FILE"'), settle)
         self.assertLess(settle, first(r'^validate_security_config\s*$'))
         self.assertLess(settle, first(r'\bup -d\b'))
+        # It checks every relay value before .env is written by anything.
+        self.assertLess(settle, first(r'^upsert_env_file_key "\$ENV_FILE"'))
+        self.assertLess(settle, first(r'^\s+upsert_env_file_key "\$ENV_FILE"'))
+        self.assertNotIn('exit 0', function_text('settle_call_relay_env'))
 
     def test_no_will_not_connect_wording(self):
         self.assertNotIn('will not connect', launch_text())

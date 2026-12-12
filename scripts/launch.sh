@@ -304,7 +304,8 @@ turn_relay_host_from_external_ip() {
       fi
     fi
     if [[ "$verdict" == "public" ]]; then
-      if [[ "$lower" == "::" || "$lower" == "::1" || "$lower" == ff* ]]; then
+      # All zero (::, 0::, ::0, 0:0:0:0:0:0:0:0) is the unspecified address.
+      if [[ ! "${lower//:/}" =~ [1-9a-f] || "$lower" == "::1" || "$lower" == ff* ]]; then
         verdict="unusable"
       elif [[ "$lower" =~ ^(fc|fd|fe[89ab]) ]]; then
         verdict="private"
@@ -331,12 +332,16 @@ turn_relay_host_from_external_ip() {
 # secret. Each relay line is read every way an env-file reader may read it
 # (_relay_read); the script stops only when the server refuses the line under
 # every reading, and otherwise warns, writes nothing and lets the server decide.
+# It checks before it writes: _relay_decide plans every relay value that will
+# be in force and checks the planned values; a stop (exit 1) happens before
+# anything is written, and only then does _relay_commit write the plan.
 settle_call_relay_env() {
   local enabled_present="" enabled_certain="" enabled="" enabled_verdicts="" enabled_any_on=false
   local uri_present="" uri_certain="" uri_verdict="" uri_value="" uri_host=""
   local secret_present="" secret_certain="" secret_verdict="" secret_readings="" secret_key="" secret_match=""
   local mark_certain="" mark="" lines_certain=false crlf=false unsure_said=""
-  local hmac_key="" hmac_readings="" host="" reason=""
+  local hmac_key="" hmac_readings="" host="" reason="" hmac_generate=false
+  local plan_enabled="" plan_uri="" plan_switch="" paused_uri="" secret_in_force=""
   local RELAY_PRESENT="" RELAY_READINGS="" RELAY_OPAQUE="" RELAY_VERDICTS="" RELAY_VERDICT="" RELAY_CERTAIN=""
   local crlf_warning='[launch] Warning: .env has Windows line endings (CR). coturn gets TURN_HMAC_KEY and TURN_EXTERNAL_IP through this script with the CR kept and will not start. Save .env with Unix line endings (for example: cp .env .env.crlf-copy && sed -i "s/\r$//" .env) and run again.'
 
@@ -517,6 +522,60 @@ settle_call_relay_env() {
     upsert_env_file_key "$ENV_FILE" "$1" "$2"
     export "$1=$2"
   }
+  # Writes the plan. Switching on: TURN_HMAC_KEY, WABI_TURN_URI,
+  # LAUNCH_CALL_RELAY_SWITCH, then WABI_TURN_ENABLED=true last. Switching off:
+  # WABI_TURN_ENABLED=false first. A run stopped between two writes leaves
+  # lines the server accepts.
+  _relay_commit() {
+    if [[ "$plan_enabled" == "false" ]]; then
+      _relay_write WABI_TURN_ENABLED false
+      [[ -z "$plan_switch" ]] || _relay_write LAUNCH_CALL_RELAY_SWITCH "$plan_switch"
+      return 0
+    fi
+    if [[ "$hmac_generate" == "true" ]]; then
+      _relay_write TURN_HMAC_KEY "$hmac_key"
+      _relay_read TURN_SHARED_SECRET
+      if [[ -n "$RELAY_READINGS" ]]; then
+        echo "[launch] Wrote TURN_HMAC_KEY, the secret coturn and the server both read. TURN_SHARED_SECRET in .env was never read by anything; you may delete that line."
+      else
+        echo "[launch] Wrote TURN_HMAC_KEY, the secret coturn and the server both read."
+      fi
+    fi
+    [[ -z "$plan_uri" ]] || _relay_write WABI_TURN_URI "$plan_uri"
+    [[ -z "$plan_switch" ]] || _relay_write LAUNCH_CALL_RELAY_SWITCH "$plan_switch"
+    [[ -z "$plan_enabled" ]] || _relay_write WABI_TURN_ENABLED "$plan_enabled"
+    return 0
+  }
+  # Sets secret_in_force to what the server will sign with once the plan is
+  # written: set, blank (WABI_TURN_SECRET certainly empty) or uncertain.
+  _relay_secret_in_force() {
+    if [[ "$secret_present" != "no" ]]; then
+      if [[ "$secret_present" != "yes" || "$secret_certain" != "true" ]]; then
+        secret_in_force=uncertain
+      elif [[ "$secret_verdict" == "blank" ]]; then
+        secret_in_force=blank
+      else
+        secret_in_force=set
+      fi
+    elif [[ "$hmac_generate" == "true" ]]; then
+      secret_in_force=set
+    else
+      _relay_verdict_of TURN_HMAC_KEY
+      if [[ "$RELAY_CERTAIN" == "true" && "$RELAY_VERDICT" == "set" ]]; then
+        secret_in_force=set
+      else
+        secret_in_force=uncertain
+      fi
+    fi
+  }
+  # Prints why the relay stays off when the secret in force is not set.
+  _relay_secret_off_message() {
+    if [[ "$secret_in_force" == "blank" ]]; then
+      echo "[launch] Call relay: off. WABI_TURN_SECRET in .env is empty, and the server treats that as no secret. Delete that line (TURN_HMAC_KEY is used instead) and run again."
+    else
+      echo "[launch] Call relay: off. launch.sh cannot read the relay secret in .env for sure, so it left the relay off."
+    fi
+  }
   # The shape checks of TurnEndpoint::parse in config.rs, which the server
   # runs at start when the relay is on.
   _relay_ipv4_ok() {
@@ -670,10 +729,10 @@ settle_call_relay_env() {
     grep -nE "^$1=" "$ENV_FILE" 2>/dev/null | tail -n 1 | cut -d: -f1 || true
   }
 
-  if [[ ! -f "$ENV_FILE" ]]; then
-    return 0
-  fi
-
+  # Plans and checks the relay lines. It writes nothing: it sets
+  # hmac_generate, hmac_key and the plan_* values, which _relay_commit writes.
+  # Its only stops (exit 1) therefore come before any write.
+  _relay_decide() {
   _relay_verdict_of WABI_TURN_ENABLED
   enabled_present="$RELAY_PRESENT"; enabled_certain="$RELAY_CERTAIN"
   enabled="$RELAY_VERDICT"; enabled_verdicts="$RELAY_VERDICTS"
@@ -710,15 +769,10 @@ settle_call_relay_env() {
     hmac_readings="$RELAY_READINGS"
     hmac_key="$(_relay_first_reading)"
     if [[ "$RELAY_PRESENT" == "no" ]] || [[ "$RELAY_CERTAIN" == "true" && ( -z "$hmac_key" || "$hmac_key" == REPLACE_ME* || "$hmac_key" == replace_with* ) && "$RELAY_READINGS" != *$'\n'* ]]; then
+      # To be generated: written by _relay_commit, never before an exit 1.
       hmac_key="$(generate_secret)"
       hmac_readings="$hmac_key"
-      _relay_write TURN_HMAC_KEY "$hmac_key"
-      _relay_read TURN_SHARED_SECRET
-      if [[ -n "$RELAY_READINGS" ]]; then
-        echo "[launch] Wrote TURN_HMAC_KEY, the secret coturn and the server both read. TURN_SHARED_SECRET in .env was never read by anything; you may delete that line."
-      else
-        echo "[launch] Wrote TURN_HMAC_KEY, the secret coturn and the server both read."
-      fi
+      hmac_generate=true
     fi
   fi
 
@@ -736,13 +790,30 @@ settle_call_relay_env() {
     if [[ "$enabled_certain" != "true" ]]; then
       : # Reported after step (d).
     elif [[ "$enabled" == "off" && "$enabled_present" != "no" ]]; then
-      if [[ "$mark" == "paused" && "$lines_certain" == "true" ]]; then
-        _relay_write WABI_TURN_ENABLED true
-        _relay_write LAUNCH_CALL_RELAY_SWITCH on
-        enabled="on"; enabled_any_on=true
-      elif [[ "$mark_certain" != "true" || ( "$mark" == "paused" && "$uri_certain" != "true" ) ]]; then
-        [[ "$mark_certain" == "true" ]] || _relay_unsure LAUNCH_CALL_RELAY_SWITCH
-        [[ "$uri_certain" == "true" ]] || _relay_unsure WABI_TURN_URI
+      if [[ "$mark" == "paused" && "$mark_certain" == "true" ]]; then
+        # Switch back on only when the URI in force is one the server accepts
+        # and the secret in force is set.
+        _relay_verdict_of WABI_TURN_URI
+        paused_uri=""
+        if [[ "$RELAY_CERTAIN" != "true" ]]; then
+          paused_uri="a line launch.sh cannot read for sure"
+        elif [[ "$RELAY_PRESENT" == "no" || -z "$(_relay_first_reading)" ]]; then
+          paused_uri="missing"
+        elif [[ "$RELAY_VERDICT" != "ok" ]]; then
+          paused_uri="not an address the server accepts"
+        fi
+        _relay_secret_in_force
+        if [[ -n "$paused_uri" ]]; then
+          echo "[launch] Call relay: off. launch.sh paused its own relay switch earlier, but WABI_TURN_URI in .env is $paused_uri, so it was left off. Fix that line, or delete the WABI_TURN_ENABLED, WABI_TURN_URI and LAUNCH_CALL_RELAY_SWITCH lines so launch.sh writes them again, and run again."
+        elif [[ "$secret_in_force" != "set" ]]; then
+          _relay_secret_off_message
+        else
+          plan_switch=on
+          plan_enabled=true
+          enabled="on"; enabled_any_on=true
+        fi
+      elif [[ "$mark_certain" != "true" ]]; then
+        _relay_unsure LAUNCH_CALL_RELAY_SWITCH
         echo "[launch] Call relay: off. WABI_TURN_ENABLED=false in .env, and launch.sh did not switch it on because it cannot be sure how to read the lines named above."
       else
         echo "[launch] Call relay: off. coturn is running, but WABI_TURN_ENABLED=false in .env, so the server hands out no relay passwords."
@@ -766,11 +837,18 @@ settle_call_relay_env() {
       elif [[ "$lines_certain" != "true" ]]; then
         _relay_unsure LAUNCH_CALL_RELAY_SWITCH
         echo "[launch] Call relay: off. launch.sh did not switch it on because it cannot be sure how to read LAUNCH_CALL_RELAY_SWITCH."
+      elif ! _relay_uri_ok "turn:$host:3478"; then
+        echo "[launch] Call relay: off. launch.sh could not build a relay address from TURN_EXTERNAL_IP that the server accepts. Set TURN_EXTERNAL_IP to this machine's public IP in .env and run again."
       else
-        _relay_write WABI_TURN_ENABLED true
-        _relay_write WABI_TURN_URI "turn:$host:3478"
-        _relay_write LAUNCH_CALL_RELAY_SWITCH on
-        enabled="on"; enabled_any_on=true
+        _relay_secret_in_force
+        if [[ "$secret_in_force" != "set" ]]; then
+          _relay_secret_off_message
+        else
+          plan_uri="turn:$host:3478"
+          plan_switch=on
+          plan_enabled=true
+          enabled="on"; enabled_any_on=true
+        fi
       fi
     elif [[ -n "$host" && "$uri_certain" == "true" ]]; then
       # ENABLED is certainly on: warn when the URI names another IP. Change
@@ -797,8 +875,8 @@ settle_call_relay_env() {
     if [[ "$enabled_certain" == "true" && "$enabled" == "on" && ( "$mark" == "on" || "$mark_certain" != "true" ) ]]; then
       [[ "$mark_certain" == "true" ]] || _relay_unsure LAUNCH_CALL_RELAY_SWITCH
       if [[ "$lines_certain" == "true" ]]; then
-        _relay_write WABI_TURN_ENABLED false
-        _relay_write LAUNCH_CALL_RELAY_SWITCH paused
+        plan_enabled=false
+        plan_switch=paused
         enabled="off"; enabled_any_on=false
         echo "[launch] Call relay: off. This run did not start coturn, so the relay setting this script switched on earlier is now off. coturn from an earlier run may still be running; stop it with: ${COMPOSE_DISPLAY:-docker compose} -f ${COMPOSE_FILE:-docker-compose.yml} --profile turn stop coturn."
       fi
@@ -818,6 +896,10 @@ settle_call_relay_env() {
   _relay_verdict_of WABI_TURN_URI
   uri_present="$RELAY_PRESENT"; uri_certain="$RELAY_CERTAIN"; uri_verdict="$RELAY_VERDICT"
   uri_value="$(_relay_first_reading)"
+  if [[ -n "$plan_uri" ]]; then
+    # The planned value, checked above with _relay_uri_ok.
+    uri_present=yes; uri_certain=true; uri_verdict=ok; uri_value="$plan_uri"
+  fi
   if [[ "$secret_present" == "yes" ]]; then
     secret_key=WABI_TURN_SECRET
   elif [[ "$secret_present" == "maybe" ]]; then
@@ -827,6 +909,10 @@ settle_call_relay_env() {
     secret_key=TURN_HMAC_KEY
     _relay_verdict_of TURN_HMAC_KEY
     secret_certain="$RELAY_CERTAIN"; secret_verdict="$RELAY_VERDICT"
+    if [[ "$hmac_generate" == "true" ]]; then
+      # The key this run will write.
+      secret_certain=true; secret_verdict=set
+    fi
   fi
   if [[ "$secret_present" == "maybe" ]]; then
     secret_verdict=mixed
@@ -886,6 +972,15 @@ settle_call_relay_env() {
   else
     echo "[launch] Call relay: on at $uri_value. coturn and the server share TURN_HMAC_KEY. People outside your network need UDP and TCP port 3478 and UDP ports 49160-49200 open to this machine. A Cloudflare tunnel does not carry these ports. If calls get slower, set WABI_TURN_ENABLED=false in .env and run again."
   fi
+  return 0
+  }
+
+  if [[ ! -f "$ENV_FILE" ]]; then
+    return 0
+  fi
+
+  _relay_decide
+  _relay_commit
   return 0
 }
 
@@ -1512,6 +1607,10 @@ if [[ "$WABI_RUNTIME" != "rust" ]]; then
   exit 1
 fi
 
+# The relay step checks every relay value before anything writes .env; its
+# only stops (exit 1) come before any write.
+settle_call_relay_env
+
 if [[ "$WABI_CONFIG_HAS_VIDEO_COMPRESSION_METRICS" == "true" ]]; then
   WABI_VIDEO_COMPRESSION_CLIENT_METRICS_ENABLED="$(normalize_bool "${WABI_CONFIG_VIDEO_COMPRESSION_METRICS_VALUE:-false}" "false")"
   VITE_VIDEO_COMPRESSION_CLIENT_METRICS="$(normalize_bool "${WABI_CONFIG_VIDEO_COMPRESSION_METRICS_VALUE:-${WABI_VIDEO_COMPRESSION_CLIENT_METRICS_ENABLED}}" "${WABI_VIDEO_COMPRESSION_CLIENT_METRICS_ENABLED}")"
@@ -1667,7 +1766,6 @@ upsert_env_file_key "$ENV_FILE" "STATE_REDUCER_INGRESS_ENABLED" "$STATE_REDUCER_
 upsert_env_file_key "$ENV_FILE" "STATE_REDUCER_INGRESS_REQUIRE_SIGNATURE" "$STATE_REDUCER_INGRESS_REQUIRE_SIGNATURE"
 upsert_env_file_key "$ENV_FILE" "STATE_REDUCER_INGRESS_MAX_SKEW_MS" "$STATE_REDUCER_INGRESS_MAX_SKEW_MS"
 upsert_env_file_key "$ENV_FILE" "STATE_REDUCER_INGRESS_MAX_BODY_BYTES" "$STATE_REDUCER_INGRESS_MAX_BODY_BYTES"
-settle_call_relay_env
 validate_security_config
 
 enforce_profile_lock
