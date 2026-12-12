@@ -415,6 +415,14 @@ pub async fn run_with_modules(
             })?;
             let door = TcpListener::from_std(door)?;
             let port = door.local_addr()?.port();
+            // Owner's question T2, warn default: a weak secret still opens
+            // the door; say once what to change, never the value.
+            if let Some(warning) = std::env::var("WABI_OPERATOR_SECRET")
+                .ok()
+                .and_then(|secret| crate::api::operator::operator_secret_warning(&secret))
+            {
+                tracing::warn!("{warning}");
+            }
             Some((door, port))
         }
     };

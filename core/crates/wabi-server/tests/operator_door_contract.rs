@@ -379,13 +379,24 @@ fn defaulted_operator_port_that_cannot_open_refuses_to_start() {
 /// Starts the binary with its operator door on a free port; returns the
 /// server, the main listener's address and the door's port once ready.
 async fn start_with_door() -> (Server, String, u16, reqwest::Client) {
+    let root = tempfile::tempdir().unwrap();
+    let mut child = command(root.path(), None);
+    child.stderr(Stdio::null());
+    start_command(root, child).await
+}
+
+/// Starts `command` (built by `command()` for `root`) with its operator door
+/// on a free port; returns once the main listener answers /readyz.
+async fn start_command(
+    root: tempfile::TempDir,
+    mut command: Command,
+) -> (Server, String, u16, reqwest::Client) {
     let port = {
         let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         probe.local_addr().unwrap().port()
     };
-    let root = tempfile::tempdir().unwrap();
-    let mut child = command(root.path(), Some(OsStr::new(&port.to_string())))
-        .stderr(Stdio::null())
+    let mut child = command
+        .env("WABI_OPERATOR_PORT", port.to_string())
         .spawn()
         .unwrap();
     let stdout = child.stdout.take().unwrap();
@@ -517,4 +528,90 @@ async fn operator_door_rate_limits_repeated_secret_attempts() {
     // Once throttled, even the right secret waits.
     let (status, _) = call(&door, "GET", "/api/operator/status", Some(SECRET), false, "").await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+}
+
+/// A secret long and random enough to carry no warning (38 characters).
+fn strong_secret() -> String {
+    format!("{}{}", uuid::Uuid::new_v4().simple(), &uuid::Uuid::new_v4().simple().to_string()[..6])
+}
+
+/// Owner's question T2, the warn default: a short secret or an example value
+/// from the docs still opens the door, but the log says what to change, the
+/// door's status reply carries the same warning, and the value is never
+/// printed. A long random secret gets neither.
+#[tokio::test]
+async fn weak_operator_secret_starts_and_warns() {
+    let strong = strong_secret();
+    assert_eq!(strong.chars().count(), 38);
+    for (secret, weak) in [
+        ("short-secret", true),
+        ("<your-local-operator-secret>", true),
+        (strong.as_str(), false),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let logs = root.path().join("logs");
+        let mut command = self::command(root.path(), None);
+        command.env("WABI_OPERATOR_SECRET", secret);
+        let (mut server, _main, port, client) = start_command(root, command).await;
+        let stderr = server.child.stderr.take().unwrap();
+        let stderr = std::thread::spawn(move || std::io::read_to_string(stderr).unwrap_or_default());
+
+        // The log is written by a background thread; wait for the ready line.
+        let read_logs = || -> String {
+            std::fs::read_dir(&logs)
+                .map(|entries| {
+                    entries
+                        .filter_map(Result::ok)
+                        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
+                .unwrap_or_default()
+        };
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut log = read_logs();
+        while !log.contains("Server ready on") {
+            assert!(Instant::now() < deadline, "the server never logged that it is ready");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            log = read_logs();
+        }
+
+        let response = client
+            .get(format!("http://127.0.0.1:{port}/api/operator/status"))
+            .header("x-operator-secret", secret)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::OK, "the door stays open");
+        let raw = response.text().await.unwrap();
+        assert!(!raw.contains(secret), "the status reply never prints the secret");
+        let body: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(body["enabled"], true);
+
+        // Still up after the status call.
+        assert!(server.child.try_wait().unwrap().is_none(), "the server stays up");
+        drop(server);
+        let output = format!("{log}\n{}", stderr.join().unwrap());
+        assert!(!output.contains(secret), "the log never prints the secret");
+        if weak {
+            for needle in ["WABI_OPERATOR_SECRET is weak", "openssl rand -hex 32", "docker compose up -d"] {
+                assert!(log.contains(needle), "the log warns about a weak secret ({needle})");
+            }
+            assert_eq!(log.matches("WABI_OPERATOR_SECRET is weak").count(), 1, "warned once");
+            let warning = body["secretWarning"].as_str().expect("a secretWarning field");
+            for needle in ["WABI_OPERATOR_SECRET is weak", "openssl rand -hex 32", "docker compose up -d"] {
+                assert!(warning.contains(needle), "secretWarning says what to change ({needle})");
+            }
+        } else {
+            assert!(!log.contains("WABI_OPERATOR_SECRET is weak"), "no warning for a strong secret");
+            assert!(body.get("secretWarning").is_none(), "no secretWarning for a strong secret");
+            let mut keys = body.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+            keys.sort();
+            assert_eq!(
+                keys,
+                ["enabled", "loopback_only", "owner_user_id"],
+                "a strong secret leaves the reply unchanged"
+            );
+        }
+    }
 }

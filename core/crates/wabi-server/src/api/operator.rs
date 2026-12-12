@@ -41,6 +41,55 @@ struct OperatorStatus {
     enabled: bool,
     owner_user_id: Option<i64>,
     loopback_only: bool,
+    /// Present only when the configured secret is weak (owner's question
+    /// T2, warn default). Never carries the secret itself.
+    #[serde(rename = "secretWarning", skip_serializing_if = "Option::is_none")]
+    secret_warning: Option<String>,
+}
+
+/// Example values the docs show for `WABI_OPERATOR_SECRET`. Compared ignoring
+/// ASCII case.
+const DOCUMENTED_EXAMPLE_SECRETS: [&str; 2] = ["<your-local-operator-secret>", "<secret>"];
+
+/// Shortest operator secret that carries no warning, in characters.
+const MIN_OPERATOR_SECRET_CHARS: usize = 24;
+
+/// Why a configured operator secret is weak, or `None` when it is not. An
+/// empty value is not judged here: it means no door at all. The reason never
+/// contains the value.
+pub(crate) fn operator_secret_weakness(secret: &str) -> Option<&'static str> {
+    if DOCUMENTED_EXAMPLE_SECRETS
+        .iter()
+        .any(|example| secret.eq_ignore_ascii_case(example))
+    {
+        return Some("it is an example value from the documentation");
+    }
+    if secret.starts_with('<') && secret.ends_with('>') {
+        return Some("it looks like a placeholder in angle brackets");
+    }
+    if secret
+        .get(..10)
+        .is_some_and(|start| start.eq_ignore_ascii_case("REPLACE_ME"))
+    {
+        return Some("it starts with REPLACE_ME, a placeholder");
+    }
+    if secret.chars().count() < MIN_OPERATOR_SECRET_CHARS {
+        return Some("it is shorter than 24 characters");
+    }
+    None
+}
+
+/// The warning for a weak operator secret, said once in the log at start and
+/// in every door status reply. Never contains the value.
+pub(crate) fn operator_secret_warning(secret: &str) -> Option<String> {
+    operator_secret_weakness(secret).map(|reason| {
+        format!(
+            "WABI_OPERATOR_SECRET is weak ({reason}). Any program on this machine could guess it and use the \
+             emergency commands. Replace it with at least 24 random characters, for example the output of \
+             `openssl rand -hex 32`. Bare metal: edit .env and restart the server. Docker: edit .env, then run \
+             `docker compose up -d` (a plain restart does not re-read .env)."
+        )
+    })
 }
 
 /// True only when the request originated from the loopback interface.
@@ -122,10 +171,15 @@ async fn operator_status(
         return resp;
     }
     let owner = *state.owner_user_id.read().await;
+    // operator_auth admitted the request, so the secret is set and not empty.
+    let secret_warning = std::env::var("WABI_OPERATOR_SECRET")
+        .ok()
+        .and_then(|secret| operator_secret_warning(&secret));
     Json(json!(OperatorStatus {
         enabled: true,
         owner_user_id: owner,
         loopback_only: true,
+        secret_warning,
     }))
     .into_response()
 }
@@ -182,4 +236,43 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/reset-owner", post(reset_owner))
         .route("/revoke-all", post(revoke_all))
         .with_state(state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{operator_secret_warning, operator_secret_weakness};
+
+    #[test]
+    fn operator_secret_weakness_flags_short_and_example_values() {
+        let weak = [
+            "secret",
+            "abcdefghijklmnopqrstuvw", // 23 characters
+            "<your-local-operator-secret>",
+            "<YOUR-LOCAL-OPERATOR-SECRET>",
+            "<secret>",
+            "REPLACE_ME_operator_secret_value_00",
+            "replace_me_operator_secret_value_00",
+        ];
+        for value in weak {
+            assert!(operator_secret_weakness(value).is_some(), "{value} is weak");
+            let warning = operator_secret_warning(value).unwrap();
+            assert!(!warning.contains(value), "the warning never prints the value");
+        }
+        assert_eq!("abcdefghijklmnopqrstuvw".chars().count(), 23);
+        let strong = [
+            "abcdefghijklmnopqrstuvwx", // 24 characters
+            "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+            "0b5c3d2e8f1a4b6c9d7e2f3a1b4c5d6e",
+            // Copied from the integration tests, which a unit test cannot reach.
+            "isolated-operator-door-contract-secret",
+            "isolated-checkpoint-contract-operator-secret",
+            "disposable-peer-verification-fixture-secret",
+        ];
+        for value in strong {
+            assert_eq!(operator_secret_weakness(value), None, "{value} is not weak");
+            assert_eq!(operator_secret_warning(value), None);
+        }
+        // Length counts characters, not bytes.
+        assert!(operator_secret_weakness("ééééééééééééé").is_some());
+    }
 }
