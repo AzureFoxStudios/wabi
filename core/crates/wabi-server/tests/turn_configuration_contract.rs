@@ -405,7 +405,7 @@ fn coturn_renderer_requires_an_explicit_ip_and_rejects_config_injection_before_o
 }
 
 /// Every `denied-peer-ip=` value in the bundled template, in order.
-const DENIED_PEER_IPS: [&str; 13] = [
+const DENIED_PEER_IPS: [&str; 42] = [
     "0.0.0.0-0.255.255.255",
     "10.0.0.0-10.255.255.255",
     "100.64.0.0-100.127.255.255",
@@ -419,10 +419,53 @@ const DENIED_PEER_IPS: [&str; 13] = [
     "::1",
     "fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
     "fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+    // The same IPv4 ranges written as IPv4-mapped IPv6 (::ffff:a.b.c.d).
+    "::ffff:0.0.0.0-::ffff:0.255.255.255",
+    "::ffff:10.0.0.0-::ffff:10.255.255.255",
+    "::ffff:100.64.0.0-::ffff:100.127.255.255",
+    "::ffff:127.0.0.0-::ffff:127.255.255.255",
+    "::ffff:169.254.0.0-::ffff:169.254.255.255",
+    "::ffff:172.16.0.0-::ffff:172.31.255.255",
+    "::ffff:192.0.0.0-::ffff:192.0.0.255",
+    "::ffff:192.168.0.0-::ffff:192.168.255.255",
+    "::ffff:198.18.0.0-::ffff:198.19.255.255",
+    "::ffff:224.0.0.0-::ffff:255.255.255.255",
+    // As well-known NAT64 (64:ff9b::/96).
+    "64:ff9b::-64:ff9b::ff:ffff",
+    "64:ff9b::a00:0-64:ff9b::aff:ffff",
+    "64:ff9b::6440:0-64:ff9b::647f:ffff",
+    "64:ff9b::7f00:0-64:ff9b::7fff:ffff",
+    "64:ff9b::a9fe:0-64:ff9b::a9fe:ffff",
+    "64:ff9b::ac10:0-64:ff9b::ac1f:ffff",
+    "64:ff9b::c000:0-64:ff9b::c000:ff",
+    "64:ff9b::c0a8:0-64:ff9b::c0a8:ffff",
+    "64:ff9b::c612:0-64:ff9b::c613:ffff",
+    "64:ff9b::e000:0-64:ff9b::ffff:ffff",
+    // As IPv4-compatible IPv6 (::a.b.c.d); none for 0/8, whose start would
+    // be all zeros, which coturn reads as no bound.
+    "::a00:0-::aff:ffff",
+    "::6440:0-::647f:ffff",
+    "::7f00:0-::7fff:ffff",
+    "::a9fe:0-::a9fe:ffff",
+    "::ac10:0-::ac1f:ffff",
+    "::c000:0-::c000:ff",
+    "::c0a8:0-::c0a8:ffff",
+    "::c612:0-::c613:ffff",
+    "::e000:0-::ffff:ffff",
 ];
 
 /// Public peers that no deny line and no allowed line may match.
-const PUBLIC_PEERS: [&str; 4] = ["198.51.100.7", "203.0.113.5", "192.0.2.5", "2001:db8::1"];
+/// The last three are the public IPv4 address 198.51.100.7 written as NAT64,
+/// IPv4-mapped and IPv4-compatible IPv6.
+const PUBLIC_PEERS: [&str; 7] = [
+    "198.51.100.7",
+    "203.0.113.5",
+    "192.0.2.5",
+    "2001:db8::1",
+    "64:ff9b::c633:6407",
+    "::ffff:198.51.100.7",
+    "::c633:6407",
+];
 
 fn directives(text: &str) -> Vec<String> {
     text.lines()
@@ -521,7 +564,7 @@ fn check_peer_line(value: &str) -> Result<(), String> {
 }
 
 /// Checks a coturn config file: the `denied-peer-ip=` values are exactly
-/// the bundled thirteen, in order; `no-tcp-relay` and `no-multicast-peers`
+/// the bundled forty-two, in order; `no-tcp-relay` and `no-multicast-peers`
 /// are present; every deny and allowed line passes `check_peer_line`.
 ///
 /// What this proves: the file's text, and how coturn 4.6.2 matches peers as
@@ -560,6 +603,47 @@ fn check_deny_lines(text: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// For every IPv4 `denied-peer-ip=` line, the template must also refuse the
+/// same range written as IPv4-mapped IPv6 (::ffff:0:0/96), as well-known
+/// NAT64 (64:ff9b::/96) and, unless its start is 0.0.0.0 (an all-zero IPv6
+/// bound is no bound in coturn), as IPv4-compatible IPv6 (::/96).
+fn check_ipv6_twins(text: &str) -> Result<(), String> {
+    let ranges: Vec<(IpAddr, IpAddr)> = directives(text)
+        .iter()
+        .filter_map(|line| line.strip_prefix("denied-peer-ip="))
+        .map(parse_coturn_line)
+        .collect::<Result<_, _>>()?;
+    for (start, end) in &ranges {
+        let (IpAddr::V4(start), IpAddr::V4(end)) = (start, end) else {
+            continue;
+        };
+        let (start, end) = (u32::from(*start) as u128, u32::from(*end) as u128);
+        let mut twins = vec![
+            ("IPv4-mapped", 0xffff_u128 << 32),
+            ("NAT64", 0x0064_ff9b_u128 << 96),
+        ];
+        if start != 0 {
+            twins.push(("IPv4-compatible", 0));
+        }
+        for (form, prefix) in twins {
+            let twin = (
+                IpAddr::V6((prefix | start).into()),
+                IpAddr::V6((prefix | end).into()),
+            );
+            if !ranges.contains(&twin) {
+                return Err(format!(
+                    "no {form} deny line {}-{} for IPv4 range {}-{}",
+                    twin.0,
+                    twin.1,
+                    std::net::Ipv4Addr::from(start as u32),
+                    std::net::Ipv4Addr::from(end as u32)
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The bundled relay must not carry a relay password holder's traffic into
 /// the machine's own network, Docker's network or cloud metadata. Only the
 /// person running the machine may open chosen private ranges, through
@@ -579,6 +663,32 @@ fn coturn_relay_refuses_private_and_internal_peers_unless_listed() {
     let template_lines = directives(template);
     check_deny_lines(template).unwrap();
     assert!(allowed(&template_lines).is_empty());
+    check_ipv6_twins(template).unwrap();
+
+    // coturn orders every IPv6 peer above every IPv4 address, so no IPv4
+    // line refuses an IPv6 spelling of a private IPv4 address. The template
+    // refuses those spellings with lines of their own.
+    let deny_ranges: Vec<(IpAddr, IpAddr)> = directives(template)
+        .iter()
+        .filter_map(|line| line.strip_prefix("denied-peer-ip="))
+        .map(|value| parse_coturn_line(value).unwrap())
+        .collect();
+    for peer in [
+        "::ffff:10.0.0.1",
+        "::ffff:127.0.0.1",
+        "::ffff:169.254.169.254",
+        "::a00:1",
+        "64:ff9b::a9fe:a9fe",
+        "64:ff9b::1",
+    ] {
+        let address: IpAddr = peer.parse().unwrap();
+        assert!(
+            deny_ranges
+                .iter()
+                .any(|(min, max)| coturn_in_range(*min, *max, address)),
+            "no deny line refuses {peer}"
+        );
+    }
 
     let entrypoint = include_str!("../../../../turn-server/docker-entrypoint.sh");
     let script = entrypoint
