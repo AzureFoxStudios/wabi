@@ -9,7 +9,7 @@ use hmac::{Hmac, Mac};
 use serde_json::Value;
 use sha1::Sha1;
 use sha2::digest::KeyInit;
-use std::{path::Path, sync::Arc};
+use std::{net::IpAddr, path::Path, sync::Arc};
 use tower::ServiceExt;
 use wabi_server::{
     api::routes::create_api_router,
@@ -404,40 +404,169 @@ fn coturn_renderer_requires_an_explicit_ip_and_rejects_config_injection_before_o
     }
 }
 
+/// Every `denied-peer-ip=` value in the bundled template, in order.
+const DENIED_PEER_IPS: [&str; 13] = [
+    "0.0.0.0-0.255.255.255",
+    "10.0.0.0-10.255.255.255",
+    "100.64.0.0-100.127.255.255",
+    "127.0.0.0-127.255.255.255",
+    "169.254.0.0-169.254.255.255",
+    "172.16.0.0-172.31.255.255",
+    "192.0.0.0-192.0.0.255",
+    "192.168.0.0-192.168.255.255",
+    "198.18.0.0-198.19.255.255",
+    "224.0.0.0-255.255.255.255",
+    "::1",
+    "fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+    "fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+];
+
+/// Public peers that no deny line and no allowed line may match.
+const PUBLIC_PEERS: [&str; 4] = ["198.51.100.7", "203.0.113.5", "192.0.2.5", "2001:db8::1"];
+
+fn directives(text: &str) -> Vec<String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Reads one peer-ip value more strictly than coturn 4.6.2's
+/// `add_ip_list_range` (userdb.c): split on the first '-', and with no '-'
+/// the end equals the start. Each end must be a full address that
+/// `std::net::IpAddr` parses. coturn hands anything `inet_pton` refuses to
+/// `getaddrinfo` (`make_ioa_addr`, ns_turn_ioaddr.c:193-289 of the coturn
+/// 4.6.2 tag, the call at :242), which accepts names and short IPv4 forms
+/// such as `10.255.255`; this refuses them.
+fn parse_coturn_line(value: &str) -> Result<(IpAddr, IpAddr), String> {
+    let (start, end) = value.split_once('-').unwrap_or((value, value));
+    let parse = |text: &str| {
+        text.parse::<IpAddr>()
+            .map_err(|_| format!("`{value}`: `{text}` is not a full IP address"))
+    };
+    Ok((parse(start)?, parse(end)?))
+}
+
+/// Whether coturn 4.6.2 counts `peer` as inside the range `min`-`max`, the
+/// way `ioa_addr_in_range` and `addr_less_eq` do (ns_turn_ioaddr.c:431-467
+/// of the coturn 4.6.2 tag; `addr_any` at :54-73):
+/// - an all-zero bound means no bound;
+/// - addresses of different families are ordered by family number
+///   (AF_INET 2 before AF_INET6 10 on Linux);
+/// - IPv4 is compared as one number;
+/// - IPv6 is compared byte by byte: a <= b only when every byte of a is <=
+///   the same byte of b.
+fn coturn_in_range(min: IpAddr, max: IpAddr, peer: IpAddr) -> bool {
+    fn family(addr: IpAddr) -> u8 {
+        match addr {
+            IpAddr::V4(_) => 2,
+            IpAddr::V6(_) => 10,
+        }
+    }
+    fn less_eq(a: IpAddr, b: IpAddr) -> bool {
+        match (a, b) {
+            (IpAddr::V4(a), IpAddr::V4(b)) => u32::from(a) <= u32::from(b),
+            (IpAddr::V6(a), IpAddr::V6(b)) => {
+                a.octets().iter().zip(b.octets()).all(|(x, y)| *x <= y)
+            }
+            _ => family(a) < family(b),
+        }
+    }
+    (min.is_unspecified() || less_eq(min, peer)) && (max.is_unspecified() || less_eq(peer, max))
+}
+
+/// The rules every peer-ip line must meet, and no line may match a public peer.
+fn check_peer_line(value: &str) -> Result<(), String> {
+    let (start, end) = parse_coturn_line(value)?;
+    match (start, end) {
+        (IpAddr::V4(a), IpAddr::V4(b)) => {
+            if u32::from(a) > u32::from(b) {
+                return Err(format!("`{value}`: start is after end"));
+            }
+            // An all-zero IPv4 bound is no bound in coturn; allow it only
+            // when the other end is a non-zero IPv4 address.
+            if a.is_unspecified() && b.is_unspecified() {
+                return Err(format!("`{value}`: both ends are all zeros"));
+            }
+        }
+        (IpAddr::V6(a), IpAddr::V6(b)) => {
+            if a.is_unspecified() || b.is_unspecified() {
+                return Err(format!("`{value}`: an IPv6 bound is all zeros"));
+            }
+            let (a, b) = (u128::from(a), u128::from(b));
+            if a > b {
+                return Err(format!("`{value}`: start is after end"));
+            }
+            // One CIDR block: the size is a power of two and the start is
+            // aligned to it. coturn's byte-by-byte comparison then agrees
+            // with numeric containment.
+            let size = (b - a).checked_add(1);
+            let one_block = match size {
+                None => false,
+                Some(size) => size.is_power_of_two() && a % size == 0,
+            };
+            if !one_block {
+                return Err(format!("`{value}`: not one IPv6 CIDR block"));
+            }
+        }
+        _ => return Err(format!("`{value}`: the two ends are different families")),
+    }
+    for peer in PUBLIC_PEERS {
+        if coturn_in_range(start, end, peer.parse().unwrap()) {
+            return Err(format!("`{value}`: coturn would match public peer {peer}"));
+        }
+    }
+    Ok(())
+}
+
+/// Checks a coturn config file: the `denied-peer-ip=` values are exactly
+/// the bundled thirteen, in order; `no-tcp-relay` and `no-multicast-peers`
+/// are present; every deny and allowed line passes `check_peer_line`.
+///
+/// What this proves: the file's text, and how coturn 4.6.2 matches peers as
+/// read from its source. It does not prove what a running coturn does, nor
+/// that the binary in the image behaves like the 4.6.2 source. It does not
+/// model coturn's external-ip mapping (ns_turn_msg.c:1549), which checks a
+/// send to the relay's own public address as a send to its private address.
+fn check_deny_lines(text: &str) -> Result<(), String> {
+    let lines = directives(text);
+    for required in ["no-tcp-relay", "no-multicast-peers"] {
+        if !lines.iter().any(|line| line == required) {
+            return Err(format!("missing `{required}`"));
+        }
+    }
+    let mut denied = Vec::new();
+    for line in &lines {
+        for (key, is_denied) in [("denied-peer-ip", true), ("allowed-peer-ip", false)] {
+            if !line.starts_with(key) {
+                continue;
+            }
+            let value = line
+                .strip_prefix(key)
+                .and_then(|rest| rest.strip_prefix('='))
+                .ok_or_else(|| format!("`{line}` is not written as `{key}=<value>`"))?;
+            check_peer_line(value)?;
+            if is_denied {
+                denied.push(value);
+            }
+        }
+    }
+    if denied != DENIED_PEER_IPS {
+        return Err(format!(
+            "denied-peer-ip values {denied:?} are not exactly {DENIED_PEER_IPS:?}"
+        ));
+    }
+    Ok(())
+}
+
 /// The bundled relay must not carry a relay password holder's traffic into
 /// the machine's own network, Docker's network or cloud metadata. Only the
 /// person running the machine may open chosen private ranges, through
 /// TURN_ALLOWED_PEER_IPS, and a bad value keeps the last good file.
+/// `check_deny_lines` says what the deny-line checks prove and do not prove.
 #[test]
 fn coturn_relay_refuses_private_and_internal_peers_unless_listed() {
-    const DENIED: [&str; 8] = [
-        "denied-peer-ip=10.0.0.0-10.255.255.255",
-        "denied-peer-ip=172.16.0.0-172.31.255.255",
-        "denied-peer-ip=192.168.0.0-192.168.255.255",
-        "denied-peer-ip=100.64.0.0-100.127.255.255",
-        "denied-peer-ip=169.254.0.0-169.254.255.255",
-        "denied-peer-ip=127.0.0.0-127.255.255.255",
-        "denied-peer-ip=::1",
-        "denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
-    ];
-    fn directives(text: &str) -> Vec<String> {
-        text.lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty() && !line.starts_with('#'))
-            .map(str::to_owned)
-            .collect()
-    }
-    fn assert_refusing(lines: &[String]) {
-        for required in ["no-tcp-relay", "no-multicast-peers"]
-            .into_iter()
-            .chain(DENIED)
-        {
-            assert!(
-                lines.iter().any(|line| line == required),
-                "missing `{required}`"
-            );
-        }
-    }
     fn allowed(lines: &[String]) -> Vec<String> {
         lines
             .iter()
@@ -448,7 +577,7 @@ fn coturn_relay_refuses_private_and_internal_peers_unless_listed() {
 
     let template = include_str!("../../../../turn-server/turnserver.conf.template");
     let template_lines = directives(template);
-    assert_refusing(&template_lines);
+    check_deny_lines(template).unwrap();
     assert!(allowed(&template_lines).is_empty());
 
     let entrypoint = include_str!("../../../../turn-server/docker-entrypoint.sh");
@@ -489,8 +618,8 @@ fn coturn_relay_refuses_private_and_internal_peers_unless_listed() {
     for value in [None, Some(""), Some("   ")] {
         let (result, rendered) = run(value);
         assert!(result.status.success(), "{value:?}: {result:?}");
+        check_deny_lines(&rendered).unwrap_or_else(|why| panic!("{value:?}: {why}"));
         let lines = directives(&rendered);
-        assert_refusing(&lines);
         assert!(allowed(&lines).is_empty(), "{value:?}");
     }
 
@@ -504,8 +633,8 @@ fn coturn_relay_refuses_private_and_internal_peers_unless_listed() {
     ] {
         let (result, rendered) = run(Some(value));
         assert!(result.status.success(), "{value:?}: {result:?}");
+        check_deny_lines(&rendered).unwrap_or_else(|why| panic!("{value:?}: {why}"));
         let lines = directives(&rendered);
-        assert_refusing(&lines);
         assert_eq!(allowed(&lines), expected, "{value:?}");
     }
 
@@ -554,6 +683,56 @@ fn coturn_relay_refuses_private_and_internal_peers_unless_listed() {
         coturn_block.contains("- TURN_ALLOWED_PEER_IPS=${TURN_ALLOWED_PEER_IPS:-}"),
         "docker-compose.yml passes TURN_ALLOWED_PEER_IPS to coturn"
     );
+}
+
+/// The template check must fail when a deny line is removed, when a line is
+/// not written as full addresses, when an IPv6 range is not one CIDR block,
+/// and when a line would refuse public peers under coturn 4.6.2's matching.
+#[test]
+fn coturn_deny_check_bites() {
+    let template = include_str!("../../../../turn-server/turnserver.conf.template");
+    check_deny_lines(template).unwrap();
+    let removed_line = "denied-peer-ip=224.0.0.0-255.255.255.255\n";
+    assert!(template.contains(removed_line));
+    let added =
+        |line: &str| template.replacen("no-tcp-relay\n", &format!("no-tcp-relay\n{line}\n"), 1);
+    for (why, edited, reason) in [
+        (
+            "multicast line removed",
+            template.replacen(removed_line, "", 1),
+            "are not exactly",
+        ),
+        (
+            "short IPv4 form",
+            added("denied-peer-ip=10.0.0.0-10.255.255"),
+            "is not a full IP address",
+        ),
+        (
+            "IPv6 range not one CIDR block",
+            added("denied-peer-ip=fd00::5-fd00::1:3"),
+            "not one IPv6 CIDR block",
+        ),
+        (
+            "all-zero IPv6 bound refusing IPv4 peers",
+            added("denied-peer-ip=::-::ffff:ffff"),
+            "an IPv6 bound is all zeros",
+        ),
+    ] {
+        assert_ne!(edited, template, "{why}: the edit applied");
+        match check_deny_lines(&edited) {
+            Ok(()) => panic!("{why}: the check accepted the edited template"),
+            Err(error) => assert!(error.contains(reason), "{why}: wrong reason: {error}"),
+        }
+    }
+    // In the coturn 4.6.2 model, `::-::ffff:ffff` refuses a public IPv4 peer:
+    // the all-zero start is no bound, and IPv4 orders before IPv6.
+    let (min, max) = parse_coturn_line("::-::ffff:ffff").unwrap();
+    assert!(coturn_in_range(min, max, "198.51.100.7".parse().unwrap()));
+    // And every bundled line leaves that peer alone.
+    for value in DENIED_PEER_IPS {
+        let (min, max) = parse_coturn_line(value).unwrap();
+        assert!(!coturn_in_range(min, max, "198.51.100.7".parse().unwrap()), "{value}");
+    }
 }
 
 const TURN_ROUTES: [(&str, &str); 3] = [
