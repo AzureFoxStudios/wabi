@@ -41,11 +41,15 @@ listener allow-lists those keys whose owner passes the account check (hard rule 
    server port.
 8. **Private access is for registered members only** (owner's answer 13, 2026-12-11). Key
    registration (`POST /keys`) and `/connect` answer 403 to guests and bots, before anything is
-   stored or read, so a refused caller learns neither `enabled`, `registered`, the address nor
-   `pipePort`. The listener's `--allow` list leaves off every key whose owner is a guest, a bot
+   stored or read, so those two routes tell a refused caller neither `enabled`, `registered`,
+   the address nor `pipePort`. `GET /api/addons` and `GET /api/addons/tailcat` still show any
+   signed-in user, guests and bots included, whether private access is on (never the address or
+   port). The listener's `--allow` list leaves off every key whose owner is a guest, a bot
    or an account that no longer exists, keys registered before the rule included, using the
    check `AppState::new` installs (`set_key_owner_check`; the same check also leaves off banned
-   and switched-off accounts, answer P1). Blocked devices still come from ALL keys, whoever
+   and switched-off accounts, answer P1, but only when the listener starts or restarts: nothing
+   yet re-checks when a ban is saved, so a member banned while the listener runs keeps the pipe
+   until the next restart; task `p1-server-ban-and-lift-refresh-private-access` adds that). Blocked devices still come from ALL keys, whoever
    holds them, so the check never loosens a block. An owner whose account cannot be read is
    left off too; the listener starts with the rest and re-checks after 30 s, doubling up to
    5 min. `keys.json` is never rewritten for this; refused keys stay in it, and the admin key

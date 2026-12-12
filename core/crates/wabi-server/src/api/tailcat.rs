@@ -8,7 +8,9 @@
 //!   guests and bots are refused (owner's answer 13, 2026-12-11), and only
 //!   admins list/revoke keys;
 //! - `/connect` is for registered members only: a guest or bot learns
-//!   nothing from it, not even whether the pipe is enabled. A registered
+//!   nothing from it, not even whether the pipe is enabled (the add-on list,
+//!   `GET /api/addons` and `GET /api/addons/tailcat`, still shows any
+//!   signed-in user whether private access is on). A registered
 //!   member gets their dial address iff the pipe is enabled AND they hold a
 //!   registered key — pipe possession is never auth.
 

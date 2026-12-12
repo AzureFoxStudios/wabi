@@ -38,7 +38,9 @@ cognitive-friction ON toggle, localhost-only services).
 **Members only (owner's answer 13, 2026-12-11; built on the branch in `f9c7749`, `ae78dad` and
 `92ddd7b`, not merged or deployed).** "Per-member keys" means registered members and staff:
 guests and bots get 403 from key registration (`POST /api/addons/tailcat/keys`) and from
-`/connect`, so they learn neither whether the pipe is on nor its address. The listener's `--allow`
+`/connect`, so those two routes tell them nothing, neither whether the pipe is on nor its address.
+`GET /api/addons` and `GET /api/addons/tailcat` still show any signed-in user, guests and bots
+included, whether private access is on (never the address or port). The listener's `--allow`
 list leaves off every key whose owner is a guest, a bot or an account that no longer exists,
 including keys registered before the rule, using the account check `AppState::new` installs.
 Blocked devices still come from all keys, so a block holds whoever holds the device. An owner
