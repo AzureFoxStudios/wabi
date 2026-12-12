@@ -15,9 +15,11 @@ use the application relay first either way. See the
 An HTTP tunnel can expose Wabi behind CGNAT, but does not make that host's TURN
 listener and UDP relay ports publicly reachable. If you set TURN up by hand,
 keep `WABI_TURN_ENABLED=false` until you have tested a reachable TURN endpoint.
-Installs made by the setup scripts (`scripts/launch.sh`,
-`scripts/setup-forWindows.ps1`) switch the relay on by themselves when they
-start coturn and the address is public; see
+Installs made by the setup scripts can have the relay switched on by the
+script: `scripts/launch.sh` does it when that run starts coturn and the address
+is public. `scripts/setup-forWindows.ps1` starts nothing: it does it when TURN
+was not turned down and the address is public, and the relay then works only if
+you start the stack with the `--profile turn` command it prints; see
 [Installs made by the setup scripts](#installs-made-by-the-setup-scripts).
 Those owners should still run the check described there. Do not advertise a
 private address to public clients or treat the proxied app hostname as a TURN
@@ -61,16 +63,27 @@ The relay password's lifetime is set by the server (24 hours today), not by a
 ## Installs made by the setup scripts
 
 `scripts/launch.sh` and `scripts/setup-forWindows.ps1` write `TURN_HMAC_KEY`,
-the secret coturn and the server share. When they start coturn and
-`TURN_EXTERNAL_IP` is a public IP, they also write `WABI_TURN_ENABLED=true` and
-`WABI_TURN_URI=turn:<TURN_EXTERNAL_IP>:3478`. With `127.0.0.1`, a private or
-CGNAT address, or something that is not an IP, the relay stays off and the
-script says so.
+the secret coturn and the server share. They also write
+`WABI_TURN_ENABLED=true` and `WABI_TURN_URI=turn:<TURN_EXTERNAL_IP>:3478`:
+
+- `launch.sh` when this run starts coturn and `TURN_EXTERNAL_IP` is a public IP.
+- `setup-forWindows.ps1` when you keep the TURN profile (no `-DisableTurn`, and
+  not answering no to the TURN prompt) and give a public IP. This script starts
+  nothing; it prints a `--profile turn up -d --build` command. If you start the
+  stack without `--profile turn`, coturn is not running but the server still
+  hands out relay passwords, so then set `WABI_TURN_ENABLED=false` (or re-run
+  the script with `-DisableTurn`).
+
+With `127.0.0.1`, a private or CGNAT address, or something that is not an IP,
+the relay stays off and the script says so.
 
 What `launch.sh` does on later runs:
 
-- It never changes a `WABI_TURN_ENABLED`, `WABI_TURN_URI` or `WABI_TURN_SECRET`
-  line you set yourself.
+- It does not change a `WABI_TURN_ENABLED`, `WABI_TURN_URI` or
+  `WABI_TURN_SECRET` line you set yourself, with one exception: after a run
+  without coturn has set `LAUNCH_CALL_RELAY_SWITCH=paused`, it cannot tell a
+  `WABI_TURN_ENABLED=false` you leave in place from its own, and the next run
+  that starts coturn sets it back to `true`.
 - It marks the switch it turned on itself with `LAUNCH_CALL_RELAY_SWITCH`, and
   turns only that switch off on a run that does not start coturn
   (`--no-turn-profile`, or `CALLS=off` or `CALLS=external_turn` in
@@ -109,6 +122,13 @@ How to check:
    [Prove traffic, not merely startup](#prove-traffic-not-merely-startup).
 
 The way back: set `WABI_TURN_ENABLED=false` in `.env` and recreate the server.
+On a `launch.sh` install, also delete the `LAUNCH_CALL_RELAY_SWITCH` line, or
+keep running it without coturn (`--no-turn-profile`, or `CALLS=off` in
+`wabi.config`); otherwise, when
+that line says `paused`, the next run that starts coturn switches the relay back
+on. On Windows, a `WABI_TURN_ENABLED=false` you write by hand is kept by later
+runs; re-running the script with `-DisableTurn`, or answering no to the TURN
+prompt, also turns the relay off.
 
 ## Where the relay may send traffic
 

@@ -558,6 +558,28 @@ class CallRelayDocsTest(unittest.TestCase):
         self.assertIn('setup scripts', paragraph)
         self.assertIn('Do not advertise a private address to public clients', paragraph)
 
+    def test_windows_script_is_not_said_to_start_coturn(self):
+        # setup-forWindows.ps1 starts nothing; it prints the compose command.
+        doc = ' '.join(self.doc().split())
+        self.assertNotIn('when they start coturn', doc.lower())
+        self.assertNotIn('When they start coturn', doc)
+        self.assertIn('--profile turn', doc)
+        paragraphs = re.split(r'\n\s*\n', self.doc())
+        cgnat = [' '.join(p.split()) for p in paragraphs
+                 if p.startswith('An HTTP tunnel can expose Wabi behind CGNAT')]
+        self.assertEqual(len(cgnat), 1)
+        self.assertIn('starts nothing', cgnat[0])
+        self.assertIn('--profile turn', cgnat[0])
+
+    def test_way_back_covers_the_paused_mark_and_windows(self):
+        paragraphs = [' '.join(p.split()) for p in re.split(r'\n\s*\n', self.doc())]
+        way_back = [p for p in paragraphs if p.startswith('The way back:')]
+        self.assertEqual(len(way_back), 1)
+        self.assertIn('LAUNCH_CALL_RELAY_SWITCH', way_back[0])
+        self.assertIn('-DisableTurn', way_back[0])
+        doc = ' '.join(self.doc().split())
+        self.assertNotIn('It never changes a `WABI_TURN_ENABLED`', doc)
+
     def test_makes_no_availability_promises(self):
         doc = self.doc()
         self.assertNotIn('production HA', doc)
