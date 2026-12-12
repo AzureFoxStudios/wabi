@@ -472,14 +472,24 @@ On the door, both guards must still pass or the request is rejected:
    machine itself (inside the container, with Docker).
 2. **Operator secret** — `x-operator-secret` header must equal `WABI_OPERATOR_SECRET`
    (compared as SHA-256 digests in constant time, so the length does not leak,
-   `operator.rs:52`).
+   `operator.rs`). The secret should be at least 24 random characters. A
+   shorter one, or an example value from these docs, still opens the door, but
+   the server warns in its log at start and in every `status` reply
+   (`secretWarning`; the value itself is never printed).
 
-On the door, `status`, `reset-owner` and `revoke-all` keep the per-peer rate
-limit (`WABI_RATE_LIMIT_RPS`/`WABI_RATE_LIMIT_BURST`, default 10 a second with a
-burst of 20) and the `/api` request timeout they had on the main listener
-(`app_router.rs` `build_operator_router`), so a local process cannot guess the
-secret without limit there. Once the limit trips, the real operator also gets
-429 until it refills. The checkpoint routes have no rate limit, as before.
+The door has no rate limit (`app_router.rs` `build_operator_router`). Every
+caller of the door is `127.0.0.1`, so a limit cannot tell the operator from a
+guesser, and it would let any local program turn the operator away. What
+protects the door is a random secret of at least 24 characters, for example
+the output of `openssl rand -hex 32`, which cannot be guessed in any useful
+time. The server checks only the length and known example values, not
+randomness: when the secret is too short or is an example, it warns at start
+and in the status reply, and it still starts. A word, a name or a patterned
+phrase can be guessed even when it is long, so a secret that passes the check
+is not safe for that reason alone. The door's commands (`status`,
+`reset-owner`, `revoke-all`) get a fixed 30 seconds, whatever
+`WABI_HTTP_TIMEOUT_SECS` says. The checkpoint routes keep their own deadlines
+(`docs/deployment/OPERATOR_CHECKPOINT_CONTROL.md`).
 
 Endpoints (on `127.0.0.1:<WABI_OPERATOR_PORT>` only):
 - `GET  /api/operator/status` — shows current owner + whether enabled.
@@ -504,8 +514,9 @@ docker exec wabi-server sh -c 'wget -qO- --header "x-operator-secret: $WABI_OPER
 
 These bypass normal JWT auth by design; the separate loopback door plus the
 secret is the only thing standing between the network and full takeover, so
-never publish or forward the operator port off-machine and always use a long
-random `WABI_OPERATOR_SECRET`. Anyone who can run programs on the server machine
+never publish or forward the operator port off-machine and always use a
+`WABI_OPERATOR_SECRET` of at least 24 random characters, for example
+`openssl rand -hex 32`. Anyone who can run programs on the server machine
 and read its environment can use these commands.
 
 ---
@@ -575,8 +586,9 @@ Codes issued before a transfer of ownership no longer work, whoever holds
 them: the transfer spends them. After a transfer, only the new owner's codes recover the server.
 
 **Lost password AND no recovery codes, but have machine console:**
-1. Ensure `WABI_OPERATOR_SECRET` is set (restart after setting it) and the
-   log shows `Operator break-glass on 127.0.0.1:<port> (loopback only)`.
+1. Ensure `WABI_OPERATOR_SECRET` is set to at least 24 random characters
+   (for example `openssl rand -hex 32`; restart after setting it, and with
+   Docker run `docker compose up -d`) and the log shows `Operator break-glass on 127.0.0.1:<port> (loopback only)`.
 2. On the server machine (inside the container with Docker), `POST
    http://127.0.0.1:<port>/api/operator/reset-owner` (port 3091 unless
    `WABI_OPERATOR_PORT` is set) with the new owner `userId` → ownership
@@ -606,7 +618,7 @@ delete the file: an existing community then refuses to start. See
 | Variable | Purpose |
 |----------|---------|
 | `WABI_ADMIN_USER_IDS` | Comma-separated user IDs granted admin (in addition to owner/role). |
-| `WABI_OPERATOR_SECRET` | Opens the break-glass operator door on `127.0.0.1`; send via `x-operator-secret`. Leave unset to disable (no door). |
+| `WABI_OPERATOR_SECRET` | Opens the break-glass operator door on `127.0.0.1`; send via `x-operator-secret`. Use at least 24 random characters (`openssl rand -hex 32`); a shorter or example value still opens the door but is warned about. Leave unset to disable (no door). |
 | `WABI_OPERATOR_PORT` | Port of the operator door (default `3091`); ignored without `WABI_OPERATOR_SECRET`. If it is malformed, the main port or cannot be bound, or the default cannot be bound, the server refuses to start. |
 | `JWT_SECRET` | Override the persisted `jwt_secret`. |
 | `<data_dir>/jwt_secret` | Auto-generated, persisted signing secret. |

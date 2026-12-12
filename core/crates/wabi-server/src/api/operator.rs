@@ -8,6 +8,13 @@
 //!
 //! Because they bypass normal auth, BOTH guards (loopback + operator secret)
 //! must pass or the request is rejected.
+//!
+//! The door has no rate limit (every caller is 127.0.0.1, so a limit could not
+//! tell the operator from a guesser). What protects it is a secret of at least
+//! 24 random characters. The server checks only length and known example
+//! values, not randomness: a weak secret still opens the door, but the server
+//! warns at start and in the status reply (`operator_secret_warning`), never
+//! printing the value.
 
 use std::net::SocketAddr;
 

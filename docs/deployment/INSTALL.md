@@ -145,7 +145,7 @@ Wabi to the public internet, review these env vars first (all optional, see
 | Env var | Default | Public-instance guidance |
 |---|---|---|
 | `WABI_MAX_BODY_SIZE` | 50 GiB | File/transport ceiling in bytes. Ordinary API JSON, auth POST and whiteboard document PUT have a separate 2 MiB ceiling; a smaller operator limit still wins. Lower the file ceiling for public instances; 50 GiB suits trusted LAN media backups. |
-| `WABI_HTTP_TIMEOUT_SECS` | 30 | API request timeout. Uploads/static are exempt. 30s is fine publicly; raise only if long API operations matter to you. |
+| `WABI_HTTP_TIMEOUT_SECS` | 30 | API request timeout. Uploads/static are exempt. 30s is fine publicly; raise only if long API operations matter to you. The operator door (`WABI_OPERATOR_PORT`) ignores this setting: its status, reset-owner and revoke-all commands always get 30 seconds. |
 | `WABI_RATE_LIMIT_RPS` / `WABI_RATE_LIMIT_BURST` | see `.env.example` | Keep enabled behind a trusted proxy; set `WABI_TRUSTED_PROXIES` so rate limiting sees real client IPs. |
 | `WABI_METRICS_PUBLIC` | false (admin-gated) | Leave false on public instances. When false, `/metrics` answers only a server admin's bearer token or `WABI_METRICS_TOKEN`; anyone else gets 401/403. `1`/`true`/`yes` serves it to anyone without auth and logs a warning at startup. |
 | `WABI_METRICS_TOKEN` | unset | Scrape secret for Prometheus: send it as `Authorization: Bearer <token>` (in Prometheus, `authorization: { credentials: <token> }` on the scrape job). It opens `/metrics` only, no other route. Use a long random value, e.g. `openssl rand -hex 32`. |
