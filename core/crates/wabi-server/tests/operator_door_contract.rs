@@ -502,32 +502,57 @@ async fn operator_door_opens_on_its_own_loopback_port() {
     drop(server);
 }
 
-/// Before answer 44 moved them, the operator routes were throttled by the main
-/// router's per-peer, per-route rate limit (default 10/s, burst 20), loopback
-/// included. The door keeps that throttle, so a local process cannot try
-/// `WABI_OPERATOR_SECRET` values without limit.
+/// Every caller of the operator door is 127.0.0.1, so no limit keyed on the
+/// caller can tell the operator from a guesser: a throttle charged before the
+/// secret is checked let any local program keep the operator out with 429
+/// (review r8c3-door#2), and the checkpoint routes, which check the same
+/// secret, were never limited. The door therefore has no rate limit; a long
+/// random secret protects it, and a weak one is warned about. Wrong secrets are
+/// still refused with 403, every time, and the right secret always gets in.
 #[tokio::test]
-async fn operator_door_rate_limits_repeated_secret_attempts() {
+async fn operator_door_never_turns_the_right_secret_away() {
     let root = tempfile::tempdir().unwrap();
     let state = Arc::new(AppState::new(config(root.path())).await.unwrap());
+    let owner = state
+        .wdb
+        .create_user("door_flood_owner", None, "generated-fixture-hash")
+        .await
+        .unwrap();
+    let other = state
+        .wdb
+        .create_user("door_flood_other", None, "generated-fixture-hash")
+        .await
+        .unwrap();
+    state.claim_ownership(owner as i64, "door_flood_owner").await.unwrap();
     let door = build_operator_router(state.clone());
 
-    let mut statuses = Vec::new();
-    for _ in 0..30 {
-        let (status, _) = call(&door, "GET", "/api/operator/status", Some("guess"), false, "").await;
-        statuses.push(status);
+    let reset = format!(r#"{{"userId":{other}}}"#);
+    for (method, path, body) in [
+        ("GET", "/api/operator/status", ""),
+        ("GET", "/api/operator/checkpoints/", ""),
+        ("POST", "/api/operator/reset-owner", reset.as_str()),
+    ] {
+        let mut statuses = Vec::new();
+        for _ in 0..30 {
+            let (status, _) = call(&door, method, path, Some("guess"), false, body).await;
+            statuses.push(status);
+        }
+        assert!(
+            !statuses.contains(&StatusCode::TOO_MANY_REQUESTS),
+            "{path}: a wrong-secret flood got 429: {statuses:?}"
+        );
+        assert!(
+            statuses.iter().all(|s| *s == StatusCode::FORBIDDEN),
+            "{path}: every wrong secret is refused with 403: {statuses:?}"
+        );
     }
-    assert!(
-        statuses.iter().all(|s| *s == StatusCode::FORBIDDEN || *s == StatusCode::TOO_MANY_REQUESTS),
-        "{statuses:?}"
-    );
-    assert!(
-        statuses.contains(&StatusCode::TOO_MANY_REQUESTS),
-        "30 rapid wrong-secret attempts on the door were never throttled: {statuses:?}"
-    );
-    // Once throttled, even the right secret waits.
-    let (status, _) = call(&door, "GET", "/api/operator/status", Some(SECRET), false, "").await;
-    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(*state.owner_user_id.read().await, Some(owner as i64), "no wrong secret reset the owner");
+
+    // Right after the 90 wrong requests, the operator still gets in.
+    let (status, body) = call(&door, "GET", "/api/operator/status", Some(SECRET), false, "").await;
+    assert_eq!(status, StatusCode::OK, "status with the right secret after a flood: {body}");
+    let (status, body) = call(&door, "POST", "/api/operator/revoke-all", Some(SECRET), false, "").await;
+    assert_eq!(status, StatusCode::OK, "revoke-all with the right secret after a flood: {body}");
 }
 
 /// A secret long and random enough to carry no warning (38 characters).

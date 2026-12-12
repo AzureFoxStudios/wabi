@@ -1108,12 +1108,10 @@ pub fn build_operator_router(state: Arc<AppState>) -> Router {
             "/api/operator",
             crate::api::operator::routes(state.clone()).layer(api_timeout_layer()),
         )
-        // The same per-peer, per-route throttle these routes had on the main
-        // listener, so the secret cannot be guessed without limit locally.
-        .layer(axum::middleware::from_fn_with_state(
-            rate_limit_state_from_env(),
-            crate::rate_limit::rate_limit_middleware,
-        ))
+        // No rate limit here: every caller of the door is 127.0.0.1, so a
+        // throttle cannot tell the operator from a guesser and would let any
+        // local program turn the operator away. What protects the door is a
+        // long random secret, and a weak one is warned about at startup.
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::instance_operations::middleware))
         // Checkpoint control must remain outside operation admission: it drains
         // that gate, and status must remain reachable while it owns the pause.
