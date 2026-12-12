@@ -477,6 +477,15 @@ impl TailcatManager {
         let mut pending_recheck = self.recheck_lock.lock().await;
         let allow = self.allow_list().await;
         *pending_recheck = None;
+        // Nothing to allow because owner checks failed, not because no device
+        // is registered: say so. Still refuse to start; the monitor's spawn
+        // backoff retries the check.
+        if allow.keys.is_empty() && allow.unchecked_keys > 0 {
+            anyhow::bail!(
+                "{UNCHECKED_OWNERS_PREFIX} {} device keys",
+                allow.unchecked_keys
+            );
+        }
         anyhow::ensure!(
             !allow.keys.is_empty(),
             "No allowed device keys. Register or allow a device before connecting."

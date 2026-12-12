@@ -530,5 +530,44 @@ async fn failed_owner_check_is_retried() {
     assert!(manager.status().await.last_error.is_some(), "the failure is still reported");
     manager.set_enabled(false, 1).await.unwrap();
     manager.shutdown().await;
+
+    // Run 4: A's is the only key and A's account cannot be read. The listener
+    // still refuses to start with nothing allowed, but lastError names the
+    // failed check rather than asking the admin to register a device that is
+    // already registered. Once A's account reads, a retry starts it with A.
+    let log_before = spawn_count(&args_log);
+    let data_dir = tmp.path().join("data-only-a");
+    let a_unreadable = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let manager = manager_with_check(&data_dir, member_a, a_unreadable.clone());
+    write_keys(&data_dir, &[record("a-key", member_a, 'a', true)]);
+    manager.set_enabled(true, 1).await.unwrap();
+    let snap = wait_manager(
+        &manager,
+        |s| !s.running && s.last_error.is_some(),
+        "start refused with a reason",
+    )
+    .await;
+    let err = snap.last_error.clone().unwrap_or_default();
+    assert!(
+        err.starts_with("Could not check the account for"),
+        "lastError must name the failed check: {snap:?}"
+    );
+    assert!(!err.contains("Register or allow"), "lastError blames missing devices: {snap:?}");
+    assert_eq!(spawn_count(&args_log), log_before, "listener started with nothing allowed");
+    a_unreadable.store(false, std::sync::atomic::Ordering::SeqCst);
+    let snap = wait_manager(
+        &manager,
+        |s| {
+            s.running
+                && s.last_error.is_none()
+                && spawn_count(&args_log) > log_before
+                && last_spawn_args(&args_log).contains(&nodekey('a'))
+        },
+        "retry starts the listener with A's key",
+    )
+    .await;
+    assert!(snap.running, "{snap:?}");
+    manager.set_enabled(false, 1).await.unwrap();
+    manager.shutdown().await;
     std::env::remove_var("WABI_TAILCAT_BINARY");
 }
