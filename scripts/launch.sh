@@ -340,7 +340,7 @@ settle_call_relay_env() {
   local uri_present="" uri_certain="" uri_verdict="" uri_value="" uri_host="" uri_where="" shared_line=""
   local secret_present="" secret_certain="" secret_verdict="" secret_readings="" secret_key="" secret_match=""
   local mark_certain="" mark="" lines_certain=false crlf=false unsure_said=""
-  local hmac_key="" hmac_readings="" host="" reason="" hmac_generate=false
+  local hmac_key="" hmac_readings="" host="" reason="" hmac_generate=false hmac_placeholder="" reading=""
   local plan_enabled="" plan_uri="" plan_switch="" paused_uri="" secret_in_force=""
   local RELAY_PRESENT="" RELAY_READINGS="" RELAY_OPAQUE="" RELAY_VERDICTS="" RELAY_VERDICT="" RELAY_CERTAIN=""
   local crlf_warning='[launch] Warning: .env has Windows line endings (CR). coturn gets TURN_HMAC_KEY and TURN_EXTERNAL_IP through this script with the CR kept and will not start. Save .env with Unix line endings (for example: cp .env .env.crlf-copy && sed -i "s/\r$//" .env) and run again.'
@@ -351,8 +351,9 @@ settle_call_relay_env() {
   # uses export), RELAY_READINGS (the possible values, one per line, with no
   # duplicates) and RELAY_OPAQUE (true when launch.sh cannot list every
   # reading: '$', a backquote, a backslash, an unclosed quote, export, spaces
-  # around '=' or before the key, or a value whose first or last character is
-  # not printable ASCII). Never prints a value.
+  # around '=' or before the key, or a value or reading whose first or last
+  # character is not printable ASCII: the server's trim strips Unicode spaces
+  # such as U+00A0, which the C-locale trim here keeps). Never prints a value.
   _relay_read() {
     local LC_ALL=C key="$1" found line value base variant quote inner rest prefix reading seen
     local -a readings=()
@@ -413,6 +414,9 @@ settle_call_relay_env() {
     done
     seen=$'\n'
     for reading in "${readings[@]}"; do
+      if [[ -n "$reading" && ( "${reading:0:1}" != [[:print:]] || "${reading: -1}" != [[:print:]] ) ]]; then
+        RELAY_OPAQUE=true
+      fi
       if [[ "$seen" != *$'\n'"$reading"$'\n'* ]]; then
         if [[ "$seen" != $'\n' ]]; then
           RELAY_READINGS+=$'\n'
@@ -547,7 +551,10 @@ settle_call_relay_env() {
     return 0
   }
   # Sets secret_in_force to what the server will sign with once the plan is
-  # written: set, blank (WABI_TURN_SECRET certainly empty) or uncertain.
+  # written: set, blank (WABI_TURN_SECRET certainly empty), hmac_maybe
+  # (TURN_HMAC_KEY has more than one reading, so coturn, which gets bash's
+  # reading, and the server, which reads env_file, may get different keys) or
+  # uncertain. Called only on runs that start coturn.
   _relay_secret_in_force() {
     if [[ "$secret_present" != "no" ]]; then
       if [[ "$secret_present" != "yes" || "$secret_certain" != "true" ]]; then
@@ -561,7 +568,9 @@ settle_call_relay_env() {
       secret_in_force=set
     else
       _relay_verdict_of TURN_HMAC_KEY
-      if [[ "$RELAY_CERTAIN" == "true" && "$RELAY_VERDICT" == "set" ]]; then
+      if [[ "$RELAY_CERTAIN" == "true" && "$RELAY_VERDICT" == "set" && "$RELAY_READINGS" == *$'\n'* ]]; then
+        secret_in_force=hmac_maybe
+      elif [[ "$RELAY_CERTAIN" == "true" && "$RELAY_VERDICT" == "set" ]]; then
         secret_in_force=set
       else
         secret_in_force=uncertain
@@ -572,6 +581,8 @@ settle_call_relay_env() {
   _relay_secret_off_message() {
     if [[ "$secret_in_force" == "blank" ]]; then
       echo "[launch] Call relay: off. WABI_TURN_SECRET in .env is empty, and the server treats that as no secret. Delete that line (TURN_HMAC_KEY is used instead) and run again."
+    elif [[ "$secret_in_force" == "hmac_maybe" ]]; then
+      echo "[launch] Call relay: off. coturn and the server may read TURN_HMAC_KEY in .env differently (launch.sh cannot be sure how Compose reads that line), so launch.sh left the relay off. Write that line as TURN_HMAC_KEY=value without a comment, and run again."
     else
       echo "[launch] Call relay: off. launch.sh cannot read the relay secret in .env for sure, so it left the relay off."
     fi
@@ -764,11 +775,23 @@ settle_call_relay_env() {
   fi
 
   if [[ "$USE_TURN_PROFILE" == "true" ]]; then
-    # coturn reads TURN_HMAC_KEY; write one only when the file certainly has none.
+    # coturn reads TURN_HMAC_KEY; write one only when the file certainly has
+    # none: no line, or a plain line whose every reading is empty or a
+    # placeholder (upsert_env_file_key then replaces that line in place).
     _relay_verdict_of TURN_HMAC_KEY
     hmac_readings="$RELAY_READINGS"
     hmac_key="$(_relay_first_reading)"
-    if [[ "$RELAY_PRESENT" == "no" ]] || [[ "$RELAY_CERTAIN" == "true" && ( -z "$hmac_key" || "$hmac_key" == REPLACE_ME* || "$hmac_key" == replace_with* ) && "$RELAY_READINGS" != *$'\n'* ]]; then
+    hmac_placeholder=false
+    if [[ "$RELAY_PRESENT" == "yes" && "$RELAY_OPAQUE" == "false" ]]; then
+      hmac_placeholder=true
+      while IFS= read -r reading; do
+        reading="$(_relay_trim "$reading")"
+        if [[ -n "$reading" && "$reading" != REPLACE_ME* && "$reading" != replace_with* ]]; then
+          hmac_placeholder=false
+        fi
+      done <<< "$RELAY_READINGS"
+    fi
+    if [[ "$RELAY_PRESENT" == "no" || "$hmac_placeholder" == "true" ]]; then
       # To be generated: written by _relay_commit, never before an exit 1.
       hmac_key="$(generate_secret)"
       hmac_readings="$hmac_key"
@@ -937,6 +960,9 @@ settle_call_relay_env() {
   secret_match=equal
   if [[ "$secret_present" == "yes" ]]; then
     secret_match="$(_relay_compare "$secret_readings" "$hmac_readings")"
+  elif [[ "$hmac_readings" == *$'\n'* ]]; then
+    # coturn gets bash's reading of TURN_HMAC_KEY; the server reads env_file.
+    secret_match=hmac_maybe
   fi
   # Where the URI points, compared with TURN_EXTERNAL_IP. Host names are not
   # resolved, so they stay unknown.
@@ -963,11 +989,15 @@ settle_call_relay_env() {
   fi
   if [[ "$uri_where" == "unknown" && "$secret_match" == "differs" ]]; then
     echo "[launch] Warning: WABI_TURN_SECRET differs from TURN_HMAC_KEY. If WABI_TURN_URI names the coturn this run started, coturn would refuse the server's relay passwords; if it names another relay, that relay must use WABI_TURN_SECRET."
+  elif [[ "$uri_where" == "unknown" && "$secret_match" == "hmac_maybe" ]]; then
+    echo "[launch] Warning: coturn and the server may read TURN_HMAC_KEY in .env differently (launch.sh cannot be sure how Compose reads that line). If WABI_TURN_URI names the coturn this run started, coturn could refuse the server's relay passwords; if it names another relay, that relay must use the same secret as the server. Write that line as TURN_HMAC_KEY=value without a comment."
   elif [[ "$uri_where" == "unknown" && "$secret_match" == "maybe" ]]; then
     echo "[launch] Warning: WABI_TURN_SECRET may differ from TURN_HMAC_KEY (launch.sh cannot be sure how Compose reads those lines). If WABI_TURN_URI names the coturn this run started, coturn could refuse the server's relay passwords; if it names another relay, that relay must use WABI_TURN_SECRET."
   elif [[ "$secret_match" == "differs" ]]; then
     # The server signs with WABI_TURN_SECRET; coturn checks TURN_HMAC_KEY.
     echo "[launch] Warning: WABI_TURN_SECRET in .env differs from TURN_HMAC_KEY, so coturn would refuse the server's relay passwords. Remove WABI_TURN_SECRET or make the two equal, and run again."
+  elif [[ "$secret_match" == "hmac_maybe" ]]; then
+    echo "[launch] Warning: coturn and the server may read TURN_HMAC_KEY in .env differently (launch.sh cannot be sure how Compose reads that line), so coturn could refuse the server's relay passwords. Write that line as TURN_HMAC_KEY=value without a comment, and run again."
   elif [[ "$secret_match" == "maybe" ]]; then
     echo "[launch] Warning: WABI_TURN_SECRET in .env may differ from TURN_HMAC_KEY (launch.sh cannot be sure how Compose reads those lines), so coturn could refuse the server's relay passwords. Remove WABI_TURN_SECRET or write both as KEY=value without a comment, and run again."
   fi
@@ -980,6 +1010,8 @@ settle_call_relay_env() {
     echo "[launch] Call relay: set on at $uri_value, but calls cannot use it until those two secrets match."
   elif [[ "$secret_match" == "maybe" ]]; then
     echo "[launch] Call relay: set on at $uri_value, but calls cannot use it if those two secrets differ."
+  elif [[ "$secret_match" == "hmac_maybe" ]]; then
+    echo "[launch] Call relay: set on at $uri_value, but calls cannot use it if coturn and the server read TURN_HMAC_KEY differently."
   elif [[ "$uri_where" == "unknown" ]]; then
     echo "[launch] Call relay: on at $uri_value. If $uri_value points at this machine, $shared_line"
   else

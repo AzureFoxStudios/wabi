@@ -146,6 +146,50 @@ class LaunchShCallRelayTest(unittest.TestCase):
                 self.assertNotEqual(key, placeholder)
                 self.assertFalse(key.startswith(('REPLACE_ME', 'replace_with')))
 
+    def test_placeholder_secret_with_a_comment_is_replaced(self):
+        # Every reading of the line is a placeholder, so coturn and the server
+        # would both get one; the line is replaced in place.
+        for line in ('TURN_HMAC_KEY=REPLACE_ME # generate', 'TURN_HMAC_KEY=replace_with_x # x',
+                     'TURN_HMAC_KEY="REPLACE_ME" # x'):
+            with self.subTest(line=line):
+                env_file, code, output, exports = self.run_settle(
+                    line + '\nTURN_EXTERNAL_IP=203.0.113.7\n', profile=True)
+                self.assertEqual(code, 0, output)
+                lines = [l for l in env_file.read_text().splitlines() if l.startswith('TURN_HMAC_KEY=')]
+                self.assertEqual(len(lines), 1, lines)
+                key = lines[0].split('=', 1)[1]
+                self.assertNotIn('#', key)
+                self.assertNotEqual(key, '')
+                self.assertFalse(key.startswith(('REPLACE_ME', 'replace_with', '"')))
+                self.assertEqual(exports['TURN_HMAC_KEY'], key)
+                self.assertEqual(self.file_values(env_file).get('WABI_TURN_ENABLED'), 'true')
+
+    def test_key_with_a_comment_is_not_called_shared(self):
+        # coturn gets bash's reading through Compose interpolation; the server
+        # reads env_file, which may keep the comment. They may differ.
+        fresh = 'TURN_HMAC_KEY=k1 # mine\nTURN_EXTERNAL_IP=203.0.113.7\n'
+        env_file, code, output, _ = self.run_settle(fresh, profile=True)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(env_file.read_bytes(), fresh.encode(), output)
+        self.assertIn('Call relay: off', output)
+        self.assertIn('may read TURN_HMAC_KEY in .env differently', output)
+        self.assertNotIn('share TURN_HMAC_KEY', output)
+        self.assertNotIn('k1', output.replace('EXPORT TURN_HMAC_KEY=k1', ''))
+        for uri in ('turn:203.0.113.7:3478', 'turn:relay.example.org:3478'):
+            with self.subTest(uri=uri):
+                text = fresh + f'WABI_TURN_ENABLED=true\nWABI_TURN_URI={uri}\n'
+                env_file, code, output, _ = self.run_settle(text, profile=True)
+                self.assertEqual(code, 0, output)
+                self.assertEqual(env_file.read_bytes(), text.encode(), output)
+                self.assertIn('may read TURN_HMAC_KEY in .env differently', output)
+                self.assertNotIn('share TURN_HMAC_KEY', output)
+                self.assertNotIn('WABI_TURN_SECRET', output)
+        # Without coturn the server alone reads the line: nothing to compare.
+        text = fresh + 'WABI_TURN_ENABLED=true\nWABI_TURN_URI=turn:relay.example.org:3478\n'
+        env_file, code, output, _ = self.run_settle(text, profile=False)
+        self.assertEqual(code, 0, output)
+        self.assertNotIn('differently', output)
+
     # 4
     def test_unreachable_addresses_keep_relay_off_until_a_public_one_is_set(self):
         cases = {
@@ -472,6 +516,14 @@ class LaunchShCallRelayTest(unittest.TestCase):
          (True, False), {'unsure': True}),
         ('WABI_TURN_ENABLED=true\nexport WABI_TURN_URI=turn:u:zq-pass@relay.example.org:3478\n',
          (True, False), {'absent': ['zq-pass']}),
+        # A non-printable edge inside quotes or before a comment: the server's
+        # trim strips U+00A0, so launch.sh cannot be sure (#1 of the review).
+        ('WABI_TURN_ENABLED=true\nWABI_TURN_URI="turn:203.0.113.7:3478' + NBSP + '"\n',
+         (True, False), {'unsure': True, 'absent': ['refuses to start']}),
+        ('WABI_TURN_ENABLED=true\nWABI_TURN_URI=turn:203.0.113.7:3478' + NBSP + ' # x\n',
+         (True, False), {'unsure': True, 'absent': ['refuses to start']}),
+        ('WABI_TURN_ENABLED="true' + NBSP + '"\nWABI_TURN_URI=turn:203.0.113.7:3478\n',
+         (True, False), {'unsure': True, 'absent': ['refuses to start']}),
     ]
 
     def test_relay_lines_are_read_like_an_env_file(self):

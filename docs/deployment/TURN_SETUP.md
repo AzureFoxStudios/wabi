@@ -104,7 +104,9 @@ What `launch.sh` does on later runs:
   `WABI_TURN_ENABLED=true` with a missing or empty `WABI_TURN_URI`, a
   `WABI_TURN_URI` the server cannot parse (see the URI rules above), or an
   empty secret. When it stops it has written no relay line. For a line it
-  cannot be sure of (a trailing comment, `export`, a `$`, a backslash) it warns,
+  cannot be sure of (a trailing comment, `export`, a `$`, a backslash, or a
+  character other than plain printable ASCII at either end of the value, inside
+  quotes or before a comment, such as a no-break space) it warns,
   writes no relay switch or address, and lets the server decide when it starts.
   Its stop and warning messages name the line and the reason, never the value,
   because a relay address may hold a login and a password.
@@ -123,7 +125,11 @@ What `launch.sh` does on later runs:
   coturn this run started and must use the server's secret. With no
   `WABI_TURN_ENABLED` line and a differing secret, the relay stays off and the
   script says why. It never changes `WABI_TURN_SECRET`; it adds
-  `TURN_HMAC_KEY` only when that line is missing or a placeholder.
+  `TURN_HMAC_KEY` only when that line is missing or a placeholder (a
+  placeholder followed by a comment counts). On a run that starts coturn, a
+  `TURN_HMAC_KEY` line with a trailing comment may reach coturn and the server
+  as two different keys, so the script does not switch the relay on from it and
+  never calls that key shared; it warns instead.
 
 `scripts/deploy-clean.sh` does not switch the server's call relay on and never
 changes `.env`; it names services that `docker-compose.yml` does not define;
