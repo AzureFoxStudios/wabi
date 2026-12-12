@@ -594,6 +594,22 @@ class CallRelayDocsTest(unittest.TestCase):
         self.assertLess(call_check, section.index('docker logs wabi-coturn'))
         self.assertLess(call_check, section.index('/var/log/turnserver'))
 
+    def test_peer_section_says_relay_to_relay_allowed_only_for_own_address(self):
+        # Words only: the entrypoint test renders the configuration, and the
+        # owner's check with a real call is what proves such a call works.
+        doc = self.doc()
+        start = doc.index('## Where the relay may send traffic')
+        end = doc.index('\n## ', start + 1)
+        section = ' '.join(doc[start:end].split())
+        for words in ('its own private address', 'White listing',
+                      'calls where both people need this relay are allowed',
+                      'write TURN_EXTERNAL_IP as one address',
+                      "do NOT add allowed-peer-ip for this machine's own LAN address",
+                      'direct only', 'Voice channels are not affected'):
+            self.assertIn(words, section)
+        self.assertNotIn('the relay also refuses calls where both people can only '
+                         'connect through it', ' '.join(doc.split()))
+
     def test_makes_no_availability_promises(self):
         doc = self.doc()
         self.assertNotIn('production HA', doc)

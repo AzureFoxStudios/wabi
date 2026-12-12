@@ -175,17 +175,46 @@ calls to such devices, list their addresses or range here.
 For coturn installed by hand, copy the same `denied-peer-ip`, `no-tcp-relay`
 and `no-multicast-peers` lines from `turn-server/turnserver.conf.template`.
 
-These lines and the setting were added on 11 December 2026, and the IPv6
-spellings on 12 December 2026. They are checked by a test that renders the
-configuration, not by a running coturn. coturn 4.6.2 skips a line it cannot
-read and keeps running without it, rather than stopping. After recreating
-coturn, check in this order:
+Calls where both people can only connect through the relay need the relay to
+pass the call to itself. coturn treats a call to its own public address as a
+call to its own private address, which the lines above refuse. So when the
+bundled relay is alone in its container network, its entrypoint allows that one
+address and no other. Only the relay listens there, over UDP; there is no TCP
+relaying. Your home network, Docker's other containers, loopback and cloud
+metadata stay refused. To check it, look in the container's `docker logs` for
+the line "calls where both people need this relay are allowed", and in coturn's log
+for a `White listing` line naming the same address. When the entrypoint cannot
+tell that the relay is alone, it allows nothing extra, says in `docker logs`
+that these calls will be refused and why, and still starts coturn. That happens
+when the relay has more than one address, when another program listens or
+receives in its network, or when the public address is IPv6. Then a 1:1 call on
+Automatic moves to the server after about 8 seconds, and a 1:1 or small group
+call on a device set to direct only, and a direct file transfer, fail. Voice
+channels are not affected.
 
-1. Confirm that a call between two networks still connects through the relay.
-   On this branch a call where both people need the relay is refused for a
-   separate reason that a separate repair addresses; in that case the log's
-   `denied in the range` line names the relay's own private address, not a
-   public one, and putting the old template back does not help.
+For the bundled Docker relay, write TURN_EXTERNAL_IP as one address. The
+`public/private` form makes coturn allow whatever private address is written
+there, and a wrong one breaks every relayed call.
+
+For coturn installed by hand or run with host networking: do NOT add
+allowed-peer-ip for this machine's own LAN address. It opens every program on
+the machine that receives UDP. Accept that these calls are refused, or run
+coturn in its own container.
+
+These lines and the setting were added on 11 December 2026, the IPv6 spellings
+and the relay's own address on 12 December 2026. They are checked by a test
+that renders the configuration, not by a running coturn; the owner's check with
+a real call (step 1 below, on a test machine) is what shows these calls work.
+coturn 4.6.2 skips a line it cannot read and keeps running without it, rather
+than stopping. After recreating coturn, check in this order:
+
+1. Confirm that a call between two networks still connects through the relay,
+   including one between two phones on mobile data from different carriers with
+   one phone set to direct only. Such a call is refused only when the
+   entrypoint could not tell that the relay is alone in its network (see
+   above); in that case the log's `denied in the range` line names the relay's
+   own private address, not a public one, and putting the old template back
+   does not help.
 2. Read the logs. The template writes coturn's log to files under
    `/var/log/turnserver` and not to the console, so read both:
    `docker logs wabi-coturn` and
