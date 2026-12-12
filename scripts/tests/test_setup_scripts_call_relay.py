@@ -409,6 +409,140 @@ class LaunchShCallRelayTest(unittest.TestCase):
                     self.assertEqual(env_file.read_text(), text)
                     self.assertIn('Call relay: on', output)
 
+    BASE = 'TURN_HMAC_KEY=k1\nTURN_EXTERNAL_IP=203.0.113.7\n'
+    NBSP = ' '
+    UNSURE = 'cannot be sure'
+
+    # (lines after BASE, profiles, extra checks); every case keeps .env as it is.
+    READ_LIKE_AN_ENV_FILE_CASES = [
+        ('WABI_TURN_ENABLED=true # on\nWABI_TURN_URI=turn:203.0.113.7:3478\n',
+         (True, False), {'unsure': True, 'absent': ['refuses to start']}),
+        ('WABI_TURN_ENABLED=true\nWABI_TURN_URI=turn:relay.example.org:3478 # outside relay\n',
+         (True, False), {'unsure': True}),
+        ('WABI_TURN_ENABLED=true\nWABI_TURN_URI="turn:relay.example.org:3478" # x\n',
+         (True, False), {'unsure': True}),
+        ('WABI_TURN_ENABLED=true\nWABI_TURN_URI=turn:${TURN_EXTERNAL_IP}:3478\n',
+         (True, False), {'unsure': True}),
+        ('export WABI_TURN_ENABLED=true\nexport WABI_TURN_URI=turn:relay.example.org:3478\n',
+         (True, False), {'unsure': True}),
+        # Second reader #2: an uncertain switch next to a URI the server refuses.
+        ('export WABI_TURN_ENABLED=true\nWABI_TURN_URI=turn:u@203.0.113.7\n',
+         (True, False), {'unsure': True, 'absent': ['Call relay: on']}),
+        ('WABI_TURN_SECRET=k1 # same\n', (True,), {'absent': ['differs']}),
+        ('WABI_TURN_ENABLED=true\nWABI_TURN_URI=turn:203.0.113.7:3478' + NBSP + '\n',
+         (True, False), {'unsure': True}),
+        ('WABI_TURN_ENABLED=true' + NBSP + '\nWABI_TURN_URI=turn:203.0.113.7:3478\n',
+         (True, False), {'unsure': True}),
+        ('WABI_TURN_ENABLED=true\nexport WABI_TURN_URI=turn:u:zq-pass@relay.example.org:3478\n',
+         (True, False), {'absent': ['zq-pass']}),
+    ]
+
+    def test_relay_lines_are_read_like_an_env_file(self):
+        # Compose, docker-compose v1 and podman-compose may read a line
+        # differently; launch.sh stops only when every reading is refused.
+        # This cannot prove how any real Compose reads env_file.
+        for tail, profiles, checks in self.READ_LIKE_AN_ENV_FILE_CASES:
+            for profile in profiles:
+                with self.subTest(tail=tail, profile=profile):
+                    text = self.BASE + tail
+                    env_file, code, output, _ = self.run_settle(text, profile=profile)
+                    self.assertEqual(code, 0, output)
+                    self.assertEqual(env_file.read_bytes(), text.encode(), output)
+                    if checks.get('unsure'):
+                        self.assertIn(self.UNSURE, output)
+                    launch_lines = '\n'.join(l for l in output.splitlines() if l.startswith('[launch]'))
+                    for absent in checks.get('absent', []):
+                        self.assertNotIn(absent, launch_lines)
+
+        # export lines: nothing is appended next to them.
+        text = self.BASE + 'export WABI_TURN_ENABLED=true\nexport WABI_TURN_URI=turn:relay.example.org:3478\n'
+        for profile in (True, False):
+            with self.subTest(case='export-no-append', profile=profile):
+                env_file, _, output, _ = self.run_settle(text, profile=profile)
+                written = env_file.read_text()
+                self.assertNotRegex(written, r'(?m)^WABI_TURN_ENABLED=')
+                self.assertNotRegex(written, r'(?m)^WABI_TURN_URI=')
+
+        # Windows line endings: the server trims both lines; coturn does not.
+        text = (self.BASE + 'WABI_TURN_ENABLED=true\nWABI_TURN_URI=turn:203.0.113.7:3478\n').replace('\n', '\r\n')
+        env_file, code, output, _ = self.run_settle(text, profile=False)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(env_file.read_bytes(), text.encode())
+        self.assertIn('Call relay: on', output)
+        env_file, code, output, _ = self.run_settle(text, profile=True)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(env_file.read_bytes(), text.encode())
+        self.assertNotIn('Call relay: on at', output)
+        self.assertIn(
+            '[launch] Warning: .env has Windows line endings (CR). coturn gets TURN_HMAC_KEY and '
+            'TURN_EXTERNAL_IP through this script with the CR kept and will not start. Save .env with '
+            'Unix line endings (for example: cp .env .env.crlf-copy && sed -i "s/\\r$//" .env) and run again.',
+            output)
+
+        # An uncertain secret line: warn, change nothing, never print it.
+        text = ('TURN_EXTERNAL_IP=203.0.113.7\nWABI_TURN_ENABLED=true\n'
+                'WABI_TURN_URI=turn:relay.example.org:3478\nexport WABI_TURN_SECRET=zq-s\n')
+        env_file, code, output, _ = self.run_settle(text, profile=False)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(env_file.read_bytes(), text.encode())
+        self.assertIn(self.UNSURE, output)
+        self.assertNotIn('zq-s', output)
+
+        # A quoted switch is read the same by every reader: still refused.
+        text = self.BASE + 'WABI_TURN_ENABLED="true"\nWABI_TURN_URI=turn:u@203.0.113.7\n'
+        for profile in (True, False):
+            with self.subTest(case='quoted-switch-refused-uri', profile=profile):
+                env_file, code, output, _ = self.run_settle(text, profile=profile)
+                self.assertEqual(code, 1, output)
+                self.assertEqual(env_file.read_bytes(), text.encode())
+
+    @staticmethod
+    def nested_function_text(name: str) -> str:
+        match = re.search(r'^  ' + re.escape(name) + r'\(\) \{\n.*?^  \}$', launch_text(), re.M | re.S)
+        if match is None:
+            raise AssertionError(f'{name} is not defined in settle_call_relay_env')
+        return match.group(0)
+
+    def test_bash_value_is_one_of_the_readings(self):
+        # bash `source` is only a partial check of how Compose reads a line:
+        # it agrees with Compose on plain lines and differs on others.
+        lines = [tail.split('\n')[i] for tail, _, _ in self.READ_LIKE_AN_ENV_FILE_CASES
+                 for i in range(tail.count('\n'))]
+        lines += ['WABI_TURN_ENABLED="true"', 'WABI_TURN_URI="turn:a b:3478"',
+                  'WABI_TURN_URI=turn:host#x', 'WABI_TURN_URI=turn:hé.example',
+                  'WABI_TURN_ENABLED=true\r', "WABI_TURN_SECRET='k1'\r"]
+
+        def plain(line: str) -> bool:
+            if 'export' in line or '$' in line or '\\' in line:
+                return False
+            unquoted = re.sub(r'"[^"]*"|\'[^\']*\'', '', line.split('=', 1)[1])
+            return ' ' not in unquoted
+
+        checked = 0
+        for line in lines:
+            if not plain(line):
+                continue
+            key = line.split('=', 1)[0]
+            with self.subTest(line=line):
+                directory = tempfile.mkdtemp()
+                self.addCleanup(lambda d=directory: subprocess.run(['rm', '-rf', d]))
+                env_file = pathlib.Path(directory) / '.env'
+                env_file.write_bytes((line + '\n').encode())
+                script = '\n'.join([
+                    'set -euo pipefail',
+                    self.nested_function_text('_relay_read'),
+                    f'ENV_FILE={str(env_file)!r}',
+                    f'_relay_read {key}',
+                    'printf "%s" "$RELAY_READINGS"',
+                ])
+                readings = subprocess.run(['bash', '-c', script], capture_output=True, check=True).stdout
+                sourced = subprocess.run(
+                    ['bash', '-c', f'set -a; source {str(env_file)!r}; printf "%s" "${{{key}}}"'],
+                    capture_output=True, check=True).stdout
+                self.assertIn(sourced, readings.split(b'\n'), readings)
+                checked += 1
+        self.assertGreater(checked, 6)
+
     # 13
     def test_no_relay_without_coturn_changes_nothing(self):
         text = 'TURN_HMAC_KEY=k1\nTURN_EXTERNAL_IP=203.0.113.7\n'
