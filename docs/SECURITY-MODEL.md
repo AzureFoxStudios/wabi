@@ -205,8 +205,14 @@ On branch `claude/bold-pasteur-gfch5s` (December 2026, not merged) a bot key
 is also refused, with 403, on routes that would tell it about the server's
 call infrastructure: the three TURN credential routes, the helper list and
 LAN route token (`/api/lan/discover`, `/api/lan/route`), and the media room
-routes (`admit_media` in `api/media.rs`). `GET /api/media/runtime` answers a
-bot, like an anonymous caller, without the LiveKit or helper URL. Guests are
+routes (`admit_media` in `api/media.rs`). `GET /api/media/runtime` gives the
+call relay's (TURN) host and port, and the LiveKit URL, only to a signed-in
+account that is not a bot (members and guests). Anonymous callers, bots and
+bad tokens get the same 200 answer with those fields null: they learn only
+whether each service is set up (and whether the relay uses TLS). This does not
+make the relay address secret: every signed-in member and guest gets it, app
+files built with `VITE_TURN_SERVER` set carry it to anyone, and whoever runs
+the machine has it in the server's configuration. Guests are
 refused the two `/api/lan` routes too. `/api/lan/route` for a media room
 names only a helper paired with the media relay power, and answers 204 when
 none is online. A bot key still counts as an account

@@ -213,7 +213,11 @@ longer given to every caller. `GET /api/media/runtime` still tells anyone
 whether LiveKit is configured, but it fills `media.livekit.url` only for a
 signed-in caller that is not a bot. An anonymous `curl` therefore shows
 `"url": null` even when a Media Node is advertised; check with a member's
-`Authorization: Bearer` header instead. The web client now sends the sign-in on
+`Authorization: Bearer` header instead. The same rule covers the call relay
+(TURN): the route says to anyone whether the relay is configured and whether it
+uses TLS, but fills `media.turn.server` and `media.turn.port` only for a
+signed-in caller that is not a bot, so an anonymous `curl` shows both as
+`null`. The web client now sends the sign-in on
 that probe. The media room routes (`POST /api/media/rooms`,
 `GET /api/media/rooms/{id}`, `GET /api/media/rooms/by-channel/{channel_id}`,
 `GET /api/media/rooms/{id}/endpoint`) answer `403` to a bot key. Guests and

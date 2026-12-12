@@ -303,7 +303,7 @@ Each heading names the area of the app first and, in brackets, the short name of
 | GET /api/media/rooms/{room_id}/endpoint | SUFFICIENT | require_access(auth.user_id, room.channel_id) at media.rs:391 |
 | POST /api/media/livekit/token | SUFFICIENT | cfg feature (media.rs:412); !is_bot; admit_current; require_access + kind Voice (428-433); socket owned by caller (438-449); voice_policy::admission_for (450... |
 | GET /api/media/turn-credentials (also /api/media-turn/turn-credentials) | PUBLIC_BY_DESIGN | Guest issuance asserted deliberately (turn_configuration_contract.rs:109,133). Bots also receive it; credential outlives revocation 24h. Design question raised. |
-| GET /api/media/runtime | PUBLIC_BY_DESIGN | Anonymous 200 asserted at tests/turn_configuration_contract.rs:126-132 with no-secret check. Spawns livekit-server subprocess per request. |
+| GET /api/media/runtime | PUBLIC_BY_DESIGN | The capability snapshot stays public: the anonymous 200 is still asserted (tests/turn_configuration_contract.rs:126-133, with no-secret check). Since `fa4ca3e` (answer 14a) the call relay's server and port are null for anonymous callers, bots and bad tokens, and given only to signed-in members and guests (runtime_names_the_relay_address_only_to_signed_in_people, turn_configuration_contract.rs:176-234); the LiveKit URL follows the same rule (answer 8). Spawns livekit-server subprocess per request. |
 
 ## Voice rooms, calls and media (unit routes-inline-voice-policy)
 

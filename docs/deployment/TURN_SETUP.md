@@ -56,6 +56,12 @@ STUN. Google STUN remains opt-in.
 Never put the HMAC secret in `VITE_*` values. Explicit legacy
 `VITE_TURN_USERNAME`/`VITE_TURN_PASSWORD` compatibility remains, but these values
 are public in compiled assets and are not the recommended deployment path.
+`VITE_TURN_SERVER` and `VITE_TURN_PORT`, which `launch.sh` and
+`setup-forWindows.ps1` write, are compiled into the public app files too. So
+anyone who can load the app can read the relay's host and port from them,
+whatever sign-in rule `GET /api/media/runtime` applies (that route names the
+relay only to signed-in members and guests). A server that hands out runtime
+credentials does not need them: the client prefers the runtime relay.
 
 The relay password's lifetime is set by the server (24 hours today), not by a
 `.env` line.
@@ -218,6 +224,10 @@ members and guests still receive them.
 1. Verify Wabi readiness and authenticated credential issuance. Invalid
    authentication must be denied; disabled TURN must not issue credentials.
    Runtime media status describes configuration, not measured reachability.
+   Check `GET /api/media/runtime` with a member's `Authorization: Bearer`
+   header: without a sign-in (or with a bot key) it still says whether the
+   relay is configured, but shows `media.turn.server` and `media.turn.port` as
+   `null`.
 2. From outside the server network, test STUN and authenticated allocation over
    the intended transport. Verify the returned IP and published relay range.
 3. Force WebRTC to `iceTransportPolicy: 'relay'`, exchange media/data, and check
