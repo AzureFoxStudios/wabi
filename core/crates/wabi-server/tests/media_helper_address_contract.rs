@@ -296,3 +296,176 @@ async fn media_room_routes_refuse_bots_and_keep_members_and_guests() {
         }
     }
 }
+
+/// Question 16 (agent's choice, reversible): a guest gets a media room, and
+/// its helper's address, for a text, Forum or Announcement channel exactly as
+/// for a voice channel: only while that guest can open the channel. A guest
+/// gets none for a channel they are not in, a channel whose role gate they
+/// fail, a group they are not in, or a channel they were removed from.
+#[tokio::test]
+async fn guest_media_rooms_follow_channel_access_for_every_channel_kind() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let owner = state
+        .wdb
+        .create_user("owner", None, "registered-hash")
+        .await
+        .unwrap();
+    state.wdb.claim_owner(owner).await.unwrap();
+    *state.owner_user_id.write().await = Some(owner as i64);
+    let member = state
+        .wdb
+        .create_user("member", None, "registered-hash")
+        .await
+        .unwrap();
+    // A plain guest account: empty password hash, guest token.
+    let guest = state.wdb.create_user("guest", None, "").await.unwrap();
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let helper_id = online_media_helper(&state, &app, false).await;
+
+    let owner_credential = format!("Bearer {}", account_token(&state, owner, false));
+    let member_credential = format!("Bearer {}", account_token(&state, member, false));
+    let guest_credential = format!("Bearer {}", account_token(&state, guest, true));
+
+    let mut channels = Vec::new();
+    for (name, kind, with_guest) in [
+        ("text-in", ChannelKind::Text, true),
+        ("forum-in", ChannelKind::Forum, true),
+        ("announce-in", ChannelKind::Announcement, true),
+        ("text-out", ChannelKind::Text, false),
+        ("text-gated", ChannelKind::Text, true),
+    ] {
+        let channel = state
+            .wdb
+            .create_channel(name, kind, owner, false)
+            .await
+            .unwrap();
+        let mut uids = vec![member];
+        if with_guest {
+            uids.push(guest);
+        }
+        for uid in uids {
+            state
+                .wdb
+                .add_channel_member(&channel, uid, MemberRole::Member)
+                .await
+                .unwrap();
+        }
+        channels.push(channel);
+    }
+    let [text_in, forum_in, announce_in, text_out, text_gated] = &channels[..] else {
+        unreachable!()
+    };
+    let (status, body) = call(
+        &app,
+        "PUT",
+        &format!("/server-center/channel-gates/{text_gated}"),
+        Some(&owner_credential),
+        Some(serde_json::json!({"minRole": "member"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "gate: {body}");
+    let group = "group-g16";
+    state
+        .wdb
+        .create_group(group, "guest-free group", member, &[member, owner])
+        .await
+        .unwrap();
+
+    // The member opens a room in every channel and the group.
+    let mut rooms = std::collections::HashMap::new();
+    for channel in channels.iter().map(String::as_str).chain([group]) {
+        let (status, body) = call(
+            &app,
+            "POST",
+            "/media/rooms",
+            Some(&member_credential),
+            Some(serde_json::json!({"channelId": channel, "maxParticipants": 4})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "member create {channel}: {body}");
+        let room: serde_json::Value = serde_json::from_str(&body).unwrap();
+        rooms.insert(
+            channel.to_string(),
+            room["room"]["roomId"].as_str().unwrap().to_string(),
+        );
+    }
+    let routes = |channel: &str| {
+        let room_id = &rooms[channel];
+        [
+            (
+                "POST",
+                "/media/rooms".to_string(),
+                Some(serde_json::json!({"channelId": channel, "maxParticipants": 4})),
+            ),
+            ("GET", format!("/media/rooms/{room_id}"), None),
+            ("GET", format!("/media/rooms/by-channel/{channel}"), None),
+            ("GET", format!("/media/rooms/{room_id}/endpoint"), None),
+        ]
+    };
+    let no_leak = |who: &str, method: &str, path: &str, text: &str| {
+        assert!(!text.contains(LAN_ADDRESS), "{who} {method} {path} leaked: {text}");
+        assert!(!text.contains(&helper_id), "{who} {method} {path} leaked: {text}");
+    };
+
+    // (1) Twins: a guest in a text, Forum or Announcement channel reaches the
+    // room on all four routes, as in a voice channel.
+    for channel in [text_in, forum_in, announce_in] {
+        for (method, path, body) in routes(channel) {
+            let (status, text) = call(&app, method, &path, Some(&guest_credential), body).await;
+            assert_eq!(status, StatusCode::OK, "guest {method} {path}: {text}");
+            if method == "POST" {
+                assert!(text.contains(LAN_ADDRESS), "guest create {channel}: {text}");
+            }
+        }
+    }
+
+    // (2) A channel the guest is not in, and (3) one whose role gate the
+    // guest fails: refused on every route, with no helper address.
+    for channel in [text_out, text_gated] {
+        for (method, path, body) in routes(channel) {
+            let (status, text) = call(&app, method, &path, Some(&guest_credential), body).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "guest {method} {path}: {text}");
+            no_leak("guest", method, &path, &text);
+        }
+    }
+    let gated_room = format!("/media/rooms/{}", rooms[text_gated.as_str()]);
+    let (status, text) = call(&app, "GET", &gated_room, Some(&member_credential), None).await;
+    assert_eq!(status, StatusCode::OK, "the gate keeps members: {text}");
+
+    // (4) A group the guest is not in: its room reads like an unknown id; the
+    // channel-addressed routes refuse.
+    let unknown = call(&app, "GET", "/media/rooms/no-such-room", Some(&guest_credential), None).await;
+    assert_eq!(unknown.0, StatusCode::NOT_FOUND, "{}", unknown.1);
+    for (method, path, body) in routes(group) {
+        let (status, text) = call(&app, method, &path, Some(&guest_credential), body).await;
+        if path.contains(&rooms[group]) {
+            assert_eq!((status, text.clone()), unknown, "guest {method} {path}");
+        } else {
+            assert_eq!(status, StatusCode::FORBIDDEN, "guest {method} {path}: {text}");
+        }
+        no_leak("guest", method, &path, &text);
+    }
+
+    // (5) Removed from text_in, the guest loses its room at once.
+    state
+        .wdb
+        .remove_channel_member(text_in, guest)
+        .await
+        .unwrap();
+    let text_in_room = &rooms[text_in.as_str()];
+    for (method, path, body) in routes(text_in) {
+        if !path.contains(text_in_room) {
+            continue; // GET room and GET endpoint, the routes addressed by room id
+        }
+        let (status, text) = call(&app, method, &path, Some(&guest_credential), body).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "removed guest {method} {path}: {text}");
+        no_leak("removed guest", method, &path, &text);
+    }
+
+    // (6) The member still reaches the room the guest is not in.
+    for (method, path, body) in routes(text_out) {
+        let (status, text) = call(&app, method, &path, Some(&member_credential), body).await;
+        assert_eq!(status, StatusCode::OK, "member {method} {path}: {text}");
+    }
+}
