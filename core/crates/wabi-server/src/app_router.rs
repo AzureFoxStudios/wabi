@@ -1025,6 +1025,32 @@ fn api_timeout_layer() -> TimeoutLayer {
     ))
 }
 
+/// The operator door's request timeout: a fixed 30 seconds (owner's answer
+/// 44). It never reads the environment, so `WABI_HTTP_TIMEOUT_SECS`, which
+/// still sets the main listener's `/api` timeout, cannot make the break-glass
+/// commands fail.
+pub fn operator_door_timeout() -> Duration {
+    Duration::from_secs(30)
+}
+
+/// Cuts an operator door request off after [`operator_door_timeout`] and says
+/// so in plain words. The command may already be partly done.
+pub async fn operator_door_timeout_middleware(
+    request: Request,
+    next: axum::middleware::Next,
+) -> Response {
+    match tokio::time::timeout(operator_door_timeout(), next.run(request)).await {
+        Ok(response) => response,
+        Err(_) => (
+            StatusCode::REQUEST_TIMEOUT,
+            axum::Json(serde_json::json!({
+                "error": "The operator command did not finish within 30 seconds. Check the server log before trying again; part of it may already have been done."
+            })),
+        )
+            .into_response(),
+    }
+}
+
 /// Build the full application router. Extracted from `main()` so tests can
 /// reach the fallback (`serve_static`).
 pub fn build_app_router(state: Arc<AppState>) -> Router {
@@ -1106,7 +1132,8 @@ pub fn build_operator_router(state: Arc<AppState>) -> Router {
     Router::new()
         .nest(
             "/api/operator",
-            crate::api::operator::routes(state.clone()).layer(api_timeout_layer()),
+            crate::api::operator::routes(state.clone())
+                .layer(axum::middleware::from_fn(operator_door_timeout_middleware)),
         )
         // No rate limit here: every caller of the door is 127.0.0.1, so a
         // throttle cannot tell the operator from a guesser and would let any
