@@ -422,6 +422,9 @@ pub async fn run_with_modules(
                 .and_then(|secret| crate::api::operator::operator_secret_warning(&secret))
             {
                 tracing::warn!("{warning}");
+                // Tracing writes only to the log file; stderr is what
+                // `docker logs` and a terminal show.
+                eprintln!("{warning}");
             }
             Some((door, port))
         }

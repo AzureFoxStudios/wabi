@@ -691,12 +691,20 @@ async fn weak_operator_secret_starts_and_warns() {
         // Still up after the status call.
         assert!(server.child.try_wait().unwrap().is_none(), "the server stays up");
         drop(server);
-        let output = format!("{log}\n{}", stderr.join().unwrap());
+        let stderr = stderr.join().unwrap();
+        let output = format!("{log}\n{stderr}");
         assert!(!output.contains(secret), "the log never prints the secret");
         if weak {
             for needle in ["WABI_OPERATOR_SECRET is weak", "openssl rand -hex 32", "docker compose up -d"] {
                 assert!(log.contains(needle), "the log warns about a weak secret ({needle})");
+                // `docker logs` and a terminal show stderr, not the log file.
+                assert!(stderr.contains(needle), "stderr warns about a weak secret ({needle})");
             }
+            assert_eq!(
+                stderr.matches("WABI_OPERATOR_SECRET is weak").count(),
+                1,
+                "stderr warns once"
+            );
             assert_eq!(log.matches("WABI_OPERATOR_SECRET is weak").count(), 1, "warned once");
             let warning = body["secretWarning"].as_str().expect("a secretWarning field");
             for needle in ["WABI_OPERATOR_SECRET is weak", "openssl rand -hex 32", "docker compose up -d"] {
@@ -704,6 +712,10 @@ async fn weak_operator_secret_starts_and_warns() {
             }
         } else {
             assert!(!log.contains("WABI_OPERATOR_SECRET is weak"), "no warning for a strong secret");
+            assert!(
+                !stderr.contains("WABI_OPERATOR_SECRET is weak"),
+                "no stderr warning for a strong secret"
+            );
             assert!(body.get("secretWarning").is_none(), "no secretWarning for a strong secret");
             let mut keys = body.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
             keys.sort();
