@@ -443,15 +443,18 @@ set (`startup.rs` `operator_door_plan`, `app_router.rs`
 `build_operator_router`). The door serves these routes and nothing else; any
 other path there is 404. Without a secret there is no door. When the secret is
 set and the door cannot open (the port is taken, `WABI_OPERATOR_PORT` is
-malformed, or it is the main port, including the default 3091 when the main
-port is 3091), the server refuses to start and the message names the port and
-`WABI_OPERATOR_PORT`, so the emergency commands are never silently missing.
+malformed, including a value that is not valid text, or it is the main port,
+including the default 3091 when the main port is 3091), the server refuses to
+start and the message names the port and `WABI_OPERATOR_PORT`, so the emergency commands are never silently missing.
 Desktop-hosted servers run without an operator secret, so they have no door.
 
 The main listener answers **403** to every `/api/operator` path before any
 route runs, whatever the peer address, the headers or the secret
 (`app_router.rs` `refuse_operator_paths`): `{"error":"Operator commands are
-served only on the local operator port (WABI_OPERATOR_PORT, default 3091)"}`.
+served only on this machine's operator door; see the break-glass operator
+section of docs/SECURITY-MODEL.md"}`. The text is the same for every caller and names no port and
+does not say whether a door is open; this section is where the owner finds the
+port.
 A reverse proxy, tunnel, Anchor relay or the Tailcat pipe forwarder all reach
 the main listener, so none of them can reach these routes, however it is
 configured. The built-in service gateway refuses a `service_endpoints.json`

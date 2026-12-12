@@ -914,7 +914,7 @@ async fn refuse_operator_paths(request: Request, next: axum::middleware::Next) -
             StatusCode::FORBIDDEN,
             [(CACHE_CONTROL, "no-store, private")],
             axum::Json(serde_json::json!({
-                "error": "Operator commands are served only on the local operator port (WABI_OPERATOR_PORT, default 3091)"
+                "error": "Operator commands are served only on this machine's operator door; see the break-glass operator section of docs/SECURITY-MODEL.md"
             })),
         )
             .into_response();

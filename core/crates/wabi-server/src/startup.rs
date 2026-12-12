@@ -397,7 +397,7 @@ pub async fn run_with_modules(
     // storage opens, so a refusal leaves the data untouched.
     let operator_door = match operator_door_plan(
         std::env::var("WABI_OPERATOR_SECRET").ok().as_deref(),
-        std::env::var("WABI_OPERATOR_PORT").ok().as_deref(),
+        std::env::var_os("WABI_OPERATOR_PORT").as_deref(),
         bound_addr.port(),
     ) {
         OperatorDoor::Closed => None,
@@ -929,8 +929,29 @@ pub enum OperatorDoor {
     Invalid(String),
 }
 
-pub fn operator_door_plan(secret: Option<&str>, port: Option<&str>, main_port: u16) -> OperatorDoor {
-    let port = port.map(str::trim).filter(|p| !p.is_empty());
+pub fn operator_door_plan(
+    secret: Option<&str>,
+    port: Option<&std::ffi::OsStr>,
+    main_port: u16,
+) -> OperatorDoor {
+    // A value that is set but is not valid UTF-8 is malformed, not unset: it
+    // must refuse the start like any other bad value (choice for 44).
+    let port = match port.map(|p| p.to_str().ok_or(p)) {
+        None => None,
+        Some(Ok(text)) => Some(text.trim()).filter(|p| !p.is_empty()),
+        Some(Err(raw)) => {
+            if secret.is_none_or(str::is_empty) {
+                tracing::warn!(
+                    "WABI_OPERATOR_PORT is set but WABI_OPERATOR_SECRET is not; the operator door stays closed"
+                );
+                return OperatorDoor::Closed;
+            }
+            return OperatorDoor::Invalid(format!(
+                "WABI_OPERATOR_PORT must be a free port other than the main port (got {:?}, which is not valid text)",
+                raw.to_string_lossy()
+            ));
+        }
+    };
     if secret.is_none_or(str::is_empty) {
         if port.is_some() {
             tracing::warn!(
@@ -954,23 +975,40 @@ pub fn operator_door_plan(secret: Option<&str>, port: Option<&str>, main_port: u
 #[cfg(test)]
 mod operator_door_tests {
     use super::{operator_door_plan, OperatorDoor};
+    use std::ffi::OsStr;
 
     #[test]
     fn operator_door_plan_follows_answer_44() {
         let s = Some("secret");
+        let p = |v: &'static str| Some(OsStr::new(v));
         assert_eq!(operator_door_plan(None, None, 3001), OperatorDoor::Closed);
-        assert_eq!(operator_door_plan(None, Some("4000"), 3001), OperatorDoor::Closed);
-        assert_eq!(operator_door_plan(Some(""), Some("4000"), 3001), OperatorDoor::Closed);
+        assert_eq!(operator_door_plan(None, p("4000"), 3001), OperatorDoor::Closed);
+        assert_eq!(operator_door_plan(Some(""), p("4000"), 3001), OperatorDoor::Closed);
         assert_eq!(operator_door_plan(s, None, 3001), OperatorDoor::Defaulted(3091));
-        assert_eq!(operator_door_plan(s, Some(""), 3001), OperatorDoor::Defaulted(3091));
+        assert_eq!(operator_door_plan(s, p(""), 3001), OperatorDoor::Defaulted(3091));
         assert_eq!(operator_door_plan(s, None, 3091), OperatorDoor::DefaultedConflict);
-        assert_eq!(operator_door_plan(s, Some("4001"), 3001), OperatorDoor::Explicit(4001));
+        assert_eq!(operator_door_plan(s, p("4001"), 3001), OperatorDoor::Explicit(4001));
         for bad in ["abc", "3001", "0", "65536", "-1"] {
             assert!(
-                matches!(operator_door_plan(s, Some(bad), 3001), OperatorDoor::Invalid(ref m) if m.contains("WABI_OPERATOR_PORT")),
+                matches!(operator_door_plan(s, p(bad), 3001), OperatorDoor::Invalid(ref m) if m.contains("WABI_OPERATOR_PORT")),
                 "{bad}"
             );
         }
+    }
+
+    /// A value that is set but is not valid UTF-8 is malformed: it refuses the
+    /// start like any other bad value, and does not count as unset (which
+    /// would open the door on the default port).
+    #[cfg(unix)]
+    #[test]
+    fn operator_door_plan_refuses_a_port_that_is_not_text() {
+        use std::os::unix::ffi::OsStrExt;
+        let bad = OsStr::from_bytes(b"30\xff91");
+        let plan = operator_door_plan(Some("secret"), Some(bad), 3001);
+        assert!(
+            matches!(plan, OperatorDoor::Invalid(ref m) if m.contains("WABI_OPERATOR_PORT")),
+            "{plan:?}"
+        );
     }
 }
 

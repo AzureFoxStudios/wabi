@@ -12,6 +12,7 @@ use axum::{
 };
 use serde_json::Value;
 use std::{
+    ffi::OsStr,
     io::{BufRead, BufReader},
     net::SocketAddr,
     path::Path,
@@ -30,7 +31,7 @@ use wabidb::engine::wabi_store::WabiStore;
 
 const SECRET: &str = "isolated-operator-door-contract-secret";
 const REFUSAL: &str =
-    "Operator commands are served only on the local operator port (WABI_OPERATOR_PORT, default 3091)";
+    "Operator commands are served only on this machine's operator door; see the break-glass operator section of docs/SECURITY-MODEL.md";
 
 fn config(root: &Path) -> ServerConfig {
     assert!(std::env::var_os("WABIDB_ROOT_KEY").is_none());
@@ -169,6 +170,27 @@ async fn me(app: &Router, bearer: &str) -> StatusCode {
     app.clone().oneshot(request).await.unwrap().status()
 }
 
+/// The main listener's refusal names no port and does not say whether a door
+/// exists: it is the same text whatever `WABI_OPERATOR_PORT` holds, with or
+/// without a secret, for an anonymous caller too. It points to the document
+/// that tells the owner which port to use.
+#[tokio::test]
+async fn main_router_refusal_names_no_port() {
+    let root = tempfile::tempdir().unwrap();
+    let state = Arc::new(AppState::new(config(root.path())).await.unwrap());
+    let main = build_app_router(state);
+    for secret in [None, Some(SECRET)] {
+        let (status, answer) = call(&main, "GET", "/api/operator/status", secret, false, "").await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+        let text = answer["error"].as_str().expect("a refusal text");
+        assert!(!text.contains("3091"), "{text}");
+        assert!(!text.chars().any(|c| c.is_ascii_digit()), "no port number: {text}");
+        assert!(!text.contains("WABI_OPERATOR_PORT"), "{text}");
+        assert!(text.contains("docs/SECURITY-MODEL.md"), "{text}");
+        assert_eq!(text, REFUSAL);
+    }
+}
+
 /// Owner's answer 44: the main listener refuses every /api/operator path,
 /// even for the request that operator_auth admits (loopback peer, no
 /// forwarding header, the right secret), so break-glass and checkpoint
@@ -258,7 +280,7 @@ impl Drop for Server {
     }
 }
 
-fn command(root: &Path, operator_port: Option<&str>) -> Command {
+fn command(root: &Path, operator_port: Option<&OsStr>) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_wabi-server"));
     command
         .env_clear()
@@ -280,7 +302,7 @@ fn command(root: &Path, operator_port: Option<&str>) -> Command {
 }
 
 /// The process must exit on its own, unsuccessfully; returns its stderr.
-fn refused_start(root: &Path, operator_port: Option<&str>) -> String {
+fn refused_start(root: &Path, operator_port: Option<&OsStr>) -> String {
     let mut child = command(root, operator_port).spawn().unwrap();
     let stderr = child.stderr.take().unwrap();
     let reader = std::thread::spawn(move || std::io::read_to_string(stderr).unwrap_or_default());
@@ -316,7 +338,7 @@ fn explicit_operator_port_that_cannot_open_refuses_to_start() {
     let occupied = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = occupied.local_addr().unwrap().port().to_string();
     let root = tempfile::tempdir().unwrap();
-    let stderr = refused_start(root.path(), Some(&port));
+    let stderr = refused_start(root.path(), Some(OsStr::new(&port)));
     assert!(stderr.contains("WABI_OPERATOR_PORT"), "{stderr}");
     assert!(stderr.contains(&format!("127.0.0.1:{port}")), "{stderr}");
     drop(occupied);
@@ -325,8 +347,21 @@ fn explicit_operator_port_that_cannot_open_refuses_to_start() {
 #[test]
 fn malformed_operator_port_refuses_to_start() {
     let root = tempfile::tempdir().unwrap();
-    let stderr = refused_start(root.path(), Some("not-a-port"));
+    let stderr = refused_start(root.path(), Some(OsStr::new("not-a-port")));
     assert!(stderr.contains("WABI_OPERATOR_PORT"), "{stderr}");
+}
+
+/// A value that is set but is not valid UTF-8 refuses the start like any
+/// other malformed value; it does not count as unset and open the door on
+/// the default port.
+#[cfg(unix)]
+#[test]
+fn operator_port_that_is_not_text_refuses_to_start() {
+    use std::os::unix::ffi::OsStrExt;
+    let root = tempfile::tempdir().unwrap();
+    let stderr = refused_start(root.path(), Some(OsStr::from_bytes(b"30\xff91")));
+    assert!(stderr.contains("WABI_OPERATOR_PORT"), "{stderr}");
+    assert!(stderr.contains("not valid text"), "{stderr}");
 }
 
 #[test]
@@ -349,7 +384,7 @@ async fn start_with_door() -> (Server, String, u16, reqwest::Client) {
         probe.local_addr().unwrap().port()
     };
     let root = tempfile::tempdir().unwrap();
-    let mut child = command(root.path(), Some(&port.to_string()))
+    let mut child = command(root.path(), Some(OsStr::new(&port.to_string())))
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
