@@ -337,7 +337,7 @@ turn_relay_host_from_external_ip() {
 # anything is written, and only then does _relay_commit write the plan.
 settle_call_relay_env() {
   local enabled_present="" enabled_certain="" enabled="" enabled_verdicts="" enabled_any_on=false
-  local uri_present="" uri_certain="" uri_verdict="" uri_value="" uri_host=""
+  local uri_present="" uri_certain="" uri_verdict="" uri_value="" uri_host="" uri_where="" shared_line=""
   local secret_present="" secret_certain="" secret_verdict="" secret_readings="" secret_key="" secret_match=""
   local mark_certain="" mark="" lines_certain=false crlf=false unsure_said=""
   local hmac_key="" hmac_readings="" host="" reason="" hmac_generate=false
@@ -850,25 +850,6 @@ settle_call_relay_env() {
           enabled="on"; enabled_any_on=true
         fi
       fi
-    elif [[ -n "$host" && "$uri_certain" == "true" ]]; then
-      # ENABLED is certainly on: warn when the URI names another IP. Change
-      # nothing. A URI the server refuses is reported in (d) without its value.
-      _relay_verdict_of WABI_TURN_URI
-      uri_value="$(_relay_first_reading)"
-      if [[ "$RELAY_VERDICT" == "ok" ]]; then
-        uri_host="${uri_value#*:}"
-        [[ "${uri_value,,}" == turn:* || "${uri_value,,}" == turns:* ]] || uri_host="$uri_value"
-        uri_host="${uri_host#//}"
-        if [[ "$uri_host" == \[* ]]; then
-          uri_host="${uri_host%%]*}]"
-          uri_host="${uri_host,,}"
-        else
-          uri_host="${uri_host%%:*}"
-        fi
-        if [[ ( "$uri_host" =~ ^[0-9.]+$ || "$uri_host" == \[* ) && "$uri_host" != "$host" ]]; then
-          echo "[launch] Warning: WABI_TURN_URI in .env points at $uri_host, but TURN_EXTERNAL_IP gives $host. The relay line was left as it is; check that the address is right."
-        fi
-      fi
     fi
   else
     # (c) This run does not start coturn.
@@ -957,20 +938,52 @@ settle_call_relay_env() {
   if [[ "$secret_present" == "yes" ]]; then
     secret_match="$(_relay_compare "$secret_readings" "$hmac_readings")"
   fi
-  if [[ "$secret_match" == "differs" ]]; then
+  # Where the URI points, compared with TURN_EXTERNAL_IP. Host names are not
+  # resolved, so they stay unknown.
+  uri_host="${uri_value#*:}"
+  [[ "${uri_value,,}" == turn:* || "${uri_value,,}" == turns:* ]] || uri_host="$uri_value"
+  uri_host="${uri_host#//}"
+  if [[ "$uri_host" == \[* ]]; then
+    uri_host="${uri_host%%]*}]"
+  else
+    uri_host="${uri_host%%:*}"
+  fi
+  uri_host="${uri_host,,}"
+  while [[ "$uri_host" == *. ]]; do uri_host="${uri_host%.}"; done
+  uri_where=unknown
+  if [[ -n "$host" && "$uri_host" == "$host" ]]; then
+    uri_where=here
+  elif [[ -n "$host" && ( "$uri_host" =~ ^[0-9.]+$ || "$uri_host" == \[* ) ]]; then
+    uri_where=elsewhere
+  fi
+  if [[ "$uri_where" == "elsewhere" ]]; then
+    echo "[launch] Call relay: on, using WABI_TURN_URI from .env (set by you), which names $uri_host, while TURN_EXTERNAL_IP gives $host. The coturn this run started is not that relay; that relay must use the same secret as the server. If WABI_TURN_URI should name this machine, fix it."
+    [[ "$crlf" != "true" ]] || echo "$crlf_warning"
+    return 0
+  fi
+  if [[ "$uri_where" == "unknown" && "$secret_match" == "differs" ]]; then
+    echo "[launch] Warning: WABI_TURN_SECRET differs from TURN_HMAC_KEY. If WABI_TURN_URI names the coturn this run started, coturn would refuse the server's relay passwords; if it names another relay, that relay must use WABI_TURN_SECRET."
+  elif [[ "$uri_where" == "unknown" && "$secret_match" == "maybe" ]]; then
+    echo "[launch] Warning: WABI_TURN_SECRET may differ from TURN_HMAC_KEY (launch.sh cannot be sure how Compose reads those lines). If WABI_TURN_URI names the coturn this run started, coturn could refuse the server's relay passwords; if it names another relay, that relay must use WABI_TURN_SECRET."
+  elif [[ "$secret_match" == "differs" ]]; then
     # The server signs with WABI_TURN_SECRET; coturn checks TURN_HMAC_KEY.
     echo "[launch] Warning: WABI_TURN_SECRET in .env differs from TURN_HMAC_KEY, so coturn would refuse the server's relay passwords. Remove WABI_TURN_SECRET or make the two equal, and run again."
   elif [[ "$secret_match" == "maybe" ]]; then
     echo "[launch] Warning: WABI_TURN_SECRET in .env may differ from TURN_HMAC_KEY (launch.sh cannot be sure how Compose reads those lines), so coturn could refuse the server's relay passwords. Remove WABI_TURN_SECRET or write both as KEY=value without a comment, and run again."
   fi
+  shared_line="coturn and the server share TURN_HMAC_KEY. People outside your network need UDP and TCP port 3478 and UDP ports 49160-49200 open to this machine. A Cloudflare tunnel does not carry these ports. If calls get slower, set WABI_TURN_ENABLED=false in .env and run again."
   if [[ "$crlf" == "true" ]]; then
     echo "$crlf_warning"
+  elif [[ "$uri_where" == "unknown" && "$secret_match" != "equal" ]]; then
+    : # The warning above is the whole report.
   elif [[ "$secret_match" == "differs" ]]; then
     echo "[launch] Call relay: set on at $uri_value, but calls cannot use it until those two secrets match."
   elif [[ "$secret_match" == "maybe" ]]; then
     echo "[launch] Call relay: set on at $uri_value, but calls cannot use it if those two secrets differ."
+  elif [[ "$uri_where" == "unknown" ]]; then
+    echo "[launch] Call relay: on at $uri_value. If $uri_value points at this machine, $shared_line"
   else
-    echo "[launch] Call relay: on at $uri_value. coturn and the server share TURN_HMAC_KEY. People outside your network need UDP and TCP port 3478 and UDP ports 49160-49200 open to this machine. A Cloudflare tunnel does not carry these ports. If calls get slower, set WABI_TURN_ENABLED=false in .env and run again."
+    echo "[launch] Call relay: on at $uri_value. $shared_line"
   fi
   return 0
   }

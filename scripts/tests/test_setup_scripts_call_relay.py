@@ -296,6 +296,58 @@ class LaunchShCallRelayTest(unittest.TestCase):
         self.assertEqual(env_file.read_text(), text)
         self.assertIn('198.51.100.4', output)
         self.assertIn('203.0.113.7', output)
+        # One merged line names both addresses; the old step (b) warning is gone.
+        self.assertEqual(output.count('not that relay'), 1, output)
+        self.assertIn('which names 198.51.100.4, while TURN_EXTERNAL_IP gives 203.0.113.7', output)
+        self.assertNotIn('points at', output)
+        self.assertNotIn('share TURN_HMAC_KEY', output)
+
+    def test_outside_relay_with_its_own_secret_is_not_told_to_change_it(self):
+        base = ('TURN_HMAC_KEY=k1\nTURN_EXTERNAL_IP=203.0.113.7\nWABI_TURN_ENABLED=true\n'
+                'WABI_TURN_SECRET=zq-outside\n')
+        # (a) A literal address that is certainly not this machine.
+        text = base + 'WABI_TURN_URI=turns:198.51.100.4:443\n'
+        env_file, code, output, _ = self.run_settle(text, profile=True)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(env_file.read_text(), text)
+        self.assertEqual(output.count('not that relay'), 1, output)
+        self.assertIn(
+            '[launch] Call relay: on, using WABI_TURN_URI from .env (set by you), which names '
+            '198.51.100.4, while TURN_EXTERNAL_IP gives 203.0.113.7. The coturn this run started '
+            'is not that relay; that relay must use the same secret as the server. If '
+            'WABI_TURN_URI should name this machine, fix it.', output)
+        self.assertNotIn('points at', output)
+        self.assertNotIn('Remove WABI_TURN_SECRET', output)
+        self.assertNotIn('calls cannot use it', output)
+        self.assertNotIn('share TURN_HMAC_KEY', output)
+        self.assertNotIn('zq-outside', output)
+        # (b) A host name: launch.sh cannot tell where it points.
+        text = base + 'WABI_TURN_URI=turns:relay.example.net:443\n'
+        env_file, code, output, _ = self.run_settle(text, profile=True)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(env_file.read_text(), text)
+        self.assertIn('If WABI_TURN_URI names the coturn this run started', output)
+        self.assertNotIn('calls cannot use it', output)
+        self.assertNotIn('not that relay', output)
+        self.assertNotIn('zq-outside', output)
+        # A host name with the same secret: the shared line, said conditionally.
+        text = ('TURN_HMAC_KEY=k1\nTURN_EXTERNAL_IP=203.0.113.7\nWABI_TURN_ENABLED=true\n'
+                'WABI_TURN_URI=turn:Relay.Example.Net.:3478\nWABI_TURN_SECRET=k1\n')
+        env_file, code, output, _ = self.run_settle(text, profile=True)
+        self.assertEqual(code, 0, output)
+        self.assertIn('[launch] Call relay: on at turn:Relay.Example.Net.:3478. If '
+                      'turn:Relay.Example.Net.:3478 points at this machine, '
+                      'coturn and the server share TURN_HMAC_KEY', output)
+        self.assertNotIn('k1', '\n'.join(l for l in output.splitlines() if l.startswith('[launch]')))
+        # The same address written with capitals or a trailing dot is here.
+        text = ('TURN_HMAC_KEY=k1\nTURN_EXTERNAL_IP=2001:db8::7\nWABI_TURN_ENABLED=true\n'
+                'WABI_TURN_URI=turn:[2001:DB8::7]:3478\nWABI_TURN_SECRET=zq-outside\n')
+        env_file, code, output, _ = self.run_settle(text, profile=True)
+        self.assertEqual(code, 0, output)
+        self.assertIn('Remove WABI_TURN_SECRET', output)
+        self.assertIn('calls cannot use it until those two secrets match', output)
+        self.assertNotIn('not that relay', output)
+        self.assertNotIn('zq-outside', output)
 
     def test_operator_on_switch_with_differing_secret_is_not_called_shared(self):
         # The server signs with WABI_TURN_SECRET; coturn checks TURN_HMAC_KEY.
