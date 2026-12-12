@@ -5,16 +5,6 @@
    "name": "8c",
    "title": "Accounts, guests and hosting behaviour",
    "ids": [
-    "f3-coturn-refuses-private-peers",
-    "f3-launch-sh-relay-on-when-it-starts-coturn",
-    "f3-windows-setup-relay-names-the-server-reads",
-    "f3-docs-script-installs-call-relay",
-    "q13b-private-access-routes-refuse-guests-and-bots",
-    "q13b-pipe-stops-accepting-guest-and-bot-keys",
-    "q13b-pipe-rechecks-after-failed-owner-read",
-    "p1-private-access-check-leaves-banned-and-switched-off-accounts-off",
-    "p2-held-device-key-refusal-says-ask-an-admin",
-    "q13b-docs-private-access-members-only",
     "r8c3-docs-restore-step-builds-and-fits-podman",
     "q44-bad-port-value-refuses-and-refusal-names-no-port",
     "r2-door-weak-secret-warns-loudly",
@@ -449,7 +439,17 @@
   "q42-desktop-restore-writes-new-signing-key": "built in round 8c3 (9a5e52f, repaired in 5b266e6 and 4922d76); not tried in a real desktop app, and the native smoke was not run",
   "q44-operator-door-on-its-own-loopback-port": "built in round 8c3 (9d88280, repaired in f962f5d); not tried on a real server",
   "q44-operator-tests-use-the-door-router": "built in round 8c3 (228707a, repaired in c9b9826); test only",
-  "q44-main-listener-refuses-operator-routes": "built in round 8c3 (88d8118); the owner's hands-on steps on a real server are not done"
+  "q44-main-listener-refuses-operator-routes": "built in round 8c3 (88d8118); the owner's hands-on steps on a real server are not done",
+  "f3-coturn-refuses-private-peers": "built in round 8c4 (c117b1e): the bundled relay's configuration refuses private, internal, loopback and multicast peers, with TURN_ALLOWED_PEER_IPS for chosen private ranges; proven by rendering the configuration, not against a real coturn",
+  "f3-launch-sh-relay-on-when-it-starts-coturn": "built in round 8c4 (f37fcd7, repaired in 00d2ebf): launch.sh writes the relay settings under the names the server reads and stops on a relay line the server would refuse; not run with Docker or a real coturn; the repair's address check is being reviewed",
+  "f3-windows-setup-relay-names-the-server-reads": "built in round 8c4 (b5edc54, repaired in 8b41708): the Windows script writes the names the server reads and keeps relay lines written by hand; run only under PowerShell 7 on Linux with a stand-in docker, never on Windows; it still switches the relay on without starting coturn (owner question N3)",
+  "f3-docs-script-installs-call-relay": "built in round 8c4 (75bd0f3, repaired in e898e33); docs and doc tests only",
+  "q13b-private-access-routes-refuse-guests-and-bots": "built in round 8c4 (f9c7749; its module comment corrected in e5af214): guests and bots are refused key registration and connection info; they still see the on/off flag in the add-on list (owner question N1)",
+  "q13b-pipe-stops-accepting-guest-and-bot-keys": "built in round 8c4 (ae78dad): guest, bot and missing-account keys are left off the listener, nothing stored is rewritten",
+  "q13b-pipe-rechecks-after-failed-owner-read": "built in round 8c4 (92ddd7b, repaired in 69e3add): an unreadable owner is left off and checked again; the status names the failed check",
+  "p1-private-access-check-leaves-banned-and-switched-off-accounts-off": "built in round 8c4 (e989145, tests added in c305aa4): the check only; a ban saved while the listener runs takes effect at the next listener start until p1-server-ban-and-lift-refresh-private-access (round 8e) is built",
+  "p2-held-device-key-refusal-says-ask-an-admin": "built in round 8c4 (06910fd): one plain 409, the same whoever holds the key; the desktop card's wording is a later task",
+  "q13b-docs-private-access-members-only": "built in round 8c4 (e829f67, repaired in 389e846 and e5af214); docs only"
  },
  "tasks": {
   "q28-media-room-assign-refuses-staff-outside-private-chats": {

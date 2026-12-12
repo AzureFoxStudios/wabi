@@ -91,6 +91,11 @@
       "path": "docs/audits/evidence/2026-12-authz/results/round8-build-order.json",
       "values": ["10.0.0.0", "10.255.255.255", "100.64.0.0", "100.127.255.255", "169.254.0.0", "169.254.255.255", "169.254.169.254", "172.16.0.0", "172.31.255.255", "192.168.0.0", "192.168.255.255", "10.0.0.1", "10.0.0.5"],
       "reason": "The same kept addresses as findings.json, in the build tasks copied from that plan: the ranges the bundled call relay must refuse, which the builder has to see as written. No real host. collect.py rewrites every other private address in this file to 192.0.2.0/24."
+    },
+    {
+      "path": "docs/audits/evidence/2026-12-authz/results/round8-reviews.json",
+      "values": ["10.0.0.1", "64:ff9b::ffff:ffff"],
+      "reason": "Quoted by the reviewers of build round 8c4 who list address forms the call relay's deny list does not cover: 10.0.0.1 is the kept example peer inside 10/8 (here written as an IPv4-mapped IPv6 address), and 64:ff9b::ffff:ffff is the last address of the well-known NAT64 prefix 64:ff9b::/96, a range boundary. No real host. collect.py rewrites every other private address in this file to 192.0.2.0/24."
     }
   ]
 }
