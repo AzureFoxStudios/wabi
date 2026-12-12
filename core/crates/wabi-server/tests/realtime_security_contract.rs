@@ -240,10 +240,31 @@ impl SocketClient {
     /// Wait for `name`, polling as often as needed (at most 20 polls), and
     /// fail if it has not come within `deadline` in total.
     async fn event_within(&mut self, name: &str, deadline: Duration) -> Value {
+        self.poll_until(20, deadline, &format!("no {name} event"), |events| {
+            let index = events.iter().position(|event| event[0] == name)?;
+            Some(events.remove(index)[1].clone())
+        })
+        .await
+    }
+
+    /// The one way this target waits on long polls: checks `found` against
+    /// the events received so far, then makes another GET long poll (at most
+    /// `polls` of them), answering pings, until `found` returns a value. The
+    /// GET has no per-request limit (a handler behind a gate may hold it past
+    /// 3 s); `deadline` bounds the whole wait instead. Panics with `missing`
+    /// when the polls run out, and with `missing` and the deadline when the
+    /// time does.
+    async fn poll_until<T>(
+        &mut self,
+        polls: usize,
+        deadline: Duration,
+        missing: &str,
+        mut found: impl FnMut(&mut Vec<Value>) -> Option<T>,
+    ) -> T {
         let wait = async {
-            for _ in 0..20 {
-                if let Some(index) = self.events.iter().position(|event| event[0] == name) {
-                    return self.events.remove(index)[1].clone();
+            for _ in 0..polls {
+                if let Some(value) = found(&mut self.events) {
+                    return value;
                 }
                 let result =
                     Self::exchange(&self.app, Method::GET, &self.path(), String::new()).await;
@@ -255,11 +276,11 @@ impl SocketClient {
                     }
                 }
             }
-            panic!("no {name} event");
+            panic!("{missing}");
         };
         tokio::time::timeout(deadline, wait)
             .await
-            .unwrap_or_else(|_| panic!("no {name} event within {deadline:?}"))
+            .unwrap_or_else(|_| panic!("{missing} within {deadline:?}"))
     }
 
     async fn barrier(&mut self) {
@@ -346,6 +367,44 @@ async fn an_event_that_arrives_after_a_slow_handler_is_still_received() {
     assert!(started.elapsed() >= stall, "the handler was not held: {:?}", started.elapsed());
     assert_eq!(rooms["parentChannelId"], parent);
     release.await.unwrap();
+}
+
+/// The hand-written outcome waits (`reorder_outcome`,
+/// `own_parent_change_accepted`) poll under the same event deadline: a
+/// reorder answer held behind the membership gate for longer than one
+/// request's limit is still received.
+#[tokio::test]
+async fn a_reorder_answer_after_a_slow_handler_is_still_received() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_, owner, _) = accounts(&state).await;
+    let app = app(&state);
+    let mut client = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let stall = Duration::from_secs(4);
+    for wait in ["reorder_outcome", "own_parent_change_accepted"] {
+        let held = state.membership_gate.clone().write_owned().await;
+        let release = tokio::spawn(async move {
+            tokio::time::sleep(stall).await;
+            drop(held);
+        });
+        let started = std::time::Instant::now();
+        client
+            .emit(
+                "reorder-channels",
+                json!({"channels": [{"id": "no-such-channel", "position": 0, "parentId": null}]}),
+            )
+            .await;
+        match wait {
+            "reorder_outcome" => {
+                reorder_outcome(&mut client).await;
+            }
+            _ => {
+                own_parent_change_accepted(&mut client, "no-such-channel").await;
+            }
+        }
+        assert!(started.elapsed() >= stall, "{wait}: the handler was not held");
+        release.await.unwrap();
+    }
 }
 
 /// The longer wait does not hide a missing event: a long poll for an event the
@@ -874,24 +933,14 @@ async fn existing_breakout_applies_later_parent_gate_changes_and_fails_closed_on
 /// Returns the name of the first reorder outcome (`channels-reordered` or
 /// `reorder-channels-error`) delivered to `client`.
 async fn reorder_outcome(client: &mut SocketClient) -> String {
-    for _ in 0..20 {
-        if let Some(index) = client.events.iter().position(|event| {
-            event[0] == "channels-reordered" || event[0] == "reorder-channels-error"
-        }) {
-            return client.events.remove(index)[0].as_str().unwrap().to_string();
-        }
-        let result =
-            SocketClient::transport(&client.app, Method::GET, &client.path(), String::new()).await;
-        for packet in result.split('\u{1e}') {
-            if let Some(event) = packet.strip_prefix("42") {
-                client.events.push(serde_json::from_str(event).unwrap());
-            } else if packet == "2" {
-                SocketClient::transport(&client.app, Method::POST, &client.path(), "3".into())
-                    .await;
-            }
-        }
-    }
-    panic!("no reorder outcome");
+    client
+        .poll_until(20, EVENT_DEADLINE, "no reorder outcome", |events| {
+            let index = events.iter().position(|event| {
+                event[0] == "channels-reordered" || event[0] == "reorder-channels-error"
+            })?;
+            Some(events.remove(index)[0].as_str().unwrap().to_string())
+        })
+        .await
 }
 
 /// Waits for the `channels-reordered` whose first entry is `id` with `parent`,
@@ -1325,31 +1374,27 @@ async fn a_stored_parent_loop_does_not_block_unrelated_reorders() {
 /// Whether the parent change of `id` that `client` sent was accepted: waits
 /// for its own answer, skipping broadcast copies of other clients' batches.
 async fn own_parent_change_accepted(client: &mut SocketClient, id: &str) -> bool {
-    for _ in 0..40 {
-        for (index, event) in client.events.iter().enumerate() {
-            let outcome = match event[0].as_str() {
-                Some("reorder-channels-error" | "channel-settings-error") => Some(false),
-                Some("channels-reordered") if event[1]["channels"][0]["id"] == id => Some(true),
-                Some("channel-settings-updated") if event[1]["channelId"] == id => Some(true),
-                _ => None,
-            };
-            if let Some(accepted) = outcome {
-                client.events.remove(index);
-                return accepted;
-            }
-        }
-        let result =
-            SocketClient::transport(&client.app, Method::GET, &client.path(), String::new()).await;
-        for packet in result.split('\u{1e}') {
-            if let Some(event) = packet.strip_prefix("42") {
-                client.events.push(serde_json::from_str(event).unwrap());
-            } else if packet == "2" {
-                SocketClient::transport(&client.app, Method::POST, &client.path(), "3".into())
-                    .await;
-            }
-        }
-    }
-    panic!("no answer to the parent change of {id}");
+    let missing = format!("no answer to the parent change of {id}");
+    client
+        .poll_until(40, EVENT_DEADLINE, &missing, |events| {
+            let (index, accepted) =
+                events.iter().enumerate().find_map(|(index, event)| {
+                    let outcome = match event[0].as_str() {
+                        Some("reorder-channels-error" | "channel-settings-error") => Some(false),
+                        Some("channels-reordered") if event[1]["channels"][0]["id"] == id => {
+                            Some(true)
+                        }
+                        Some("channel-settings-updated") if event[1]["channelId"] == id => {
+                            Some(true)
+                        }
+                        _ => None,
+                    };
+                    outcome.map(|accepted| (index, accepted))
+                })?;
+            events.remove(index);
+            Some(accepted)
+        })
+        .await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -2823,24 +2868,15 @@ async fn a_reused_username_cannot_edit_or_delete_the_earlier_authors_message() {
     // The thief is in the room, so an accepted change would reach it as the
     // broadcast instead of the error.
     async fn outcome(client: &mut SocketClient, refused: &str, accepted: &str) -> Value {
-        for _ in 0..20 {
-            if let Some(event) = client
-                .events
-                .iter()
-                .find(|event| event[0] == refused || event[0] == accepted)
-            {
-                return event.clone();
-            }
-            let result = SocketClient::transport(&client.app, Method::GET, &client.path(), String::new()).await;
-            for packet in result.split('\u{1e}') {
-                if let Some(event) = packet.strip_prefix("42") {
-                    client.events.push(serde_json::from_str(event).unwrap());
-                } else if packet == "2" {
-                    SocketClient::transport(&client.app, Method::POST, &client.path(), "3".into()).await;
-                }
-            }
-        }
-        panic!("neither {refused} nor {accepted}");
+        let missing = format!("neither {refused} nor {accepted}");
+        client
+            .poll_until(20, EVENT_DEADLINE, &missing, |events| {
+                events
+                    .iter()
+                    .find(|event| event[0] == refused || event[0] == accepted)
+                    .cloned()
+            })
+            .await
     }
     thief
         .emit(
@@ -3948,26 +3984,19 @@ async fn signed_guest_reaction_is_refused_and_not_stored() {
         .await;
     // The guest is in the room, so an accepted reaction would reach it as the
     // broadcast instead of the error.
-    let outcome = 'outcome: {
-        for _ in 0..20 {
-            if let Some(event) = visitor
-                .events
-                .iter()
-                .find(|event| event[0] == "reaction-error" || event[0] == "emoji-reaction-added")
-            {
-                break 'outcome event.clone();
-            }
-            let result = SocketClient::transport(&visitor.app, Method::GET, &visitor.path(), String::new()).await;
-            for packet in result.split('\u{1e}') {
-                if let Some(event) = packet.strip_prefix("42") {
-                    visitor.events.push(serde_json::from_str(event).unwrap());
-                } else if packet == "2" {
-                    SocketClient::transport(&visitor.app, Method::POST, &visitor.path(), "3".into()).await;
-                }
-            }
-        }
-        panic!("neither reaction-error nor emoji-reaction-added");
-    };
+    let outcome = visitor
+        .poll_until(
+            20,
+            EVENT_DEADLINE,
+            "neither reaction-error nor emoji-reaction-added",
+            |events| {
+                events
+                    .iter()
+                    .find(|event| event[0] == "reaction-error" || event[0] == "emoji-reaction-added")
+                    .cloned()
+            },
+        )
+        .await;
     assert_eq!(outcome, json!(["reaction-error", {"messageId": message, "error": "Guests cannot react"}]));
     assert!(state.wdb.list_reactions(&message).await.unwrap().is_empty());
 
@@ -5077,21 +5106,16 @@ async fn queued_self_move_is_refused_after_a_destination_channel_ban() {
 
 /// The first of `names` this client receives, removed from its queue.
 async fn reply_of(client: &mut SocketClient, names: &[&str]) -> (String, Value) {
-    for _ in 0..20 {
-        if let Some(index) = client.events.iter().position(|event| names.iter().any(|name| event[0] == *name)) {
-            let event = client.events.remove(index);
-            return (event[0].as_str().unwrap().to_string(), event[1].clone());
-        }
-        let result = SocketClient::transport(&client.app, Method::GET, &client.path(), String::new()).await;
-        for packet in result.split('\u{1e}') {
-            if let Some(event) = packet.strip_prefix("42") {
-                client.events.push(serde_json::from_str(event).unwrap());
-            } else if packet == "2" {
-                SocketClient::transport(&client.app, Method::POST, &client.path(), "3".into()).await;
-            }
-        }
-    }
-    panic!("no {names:?} event");
+    let missing = format!("no {names:?} event");
+    client
+        .poll_until(20, EVENT_DEADLINE, &missing, |events| {
+            let index = events
+                .iter()
+                .position(|event| names.iter().any(|name| event[0] == *name))?;
+            let event = events.remove(index);
+            Some((event[0].as_str().unwrap().to_string(), event[1].clone()))
+        })
+        .await
 }
 
 /// Lifting a server ban is a staff power on the banned account: a non-owner
