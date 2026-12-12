@@ -766,6 +766,15 @@ fn coturn_relay_refuses_private_and_internal_peers_unless_listed() {
         "fd00::1%eth0",
         "10.0.0.1\nno-auth",
         "10.0.0.1 no-auth",
+        // IPv6 spellings of IPv4 addresses (IPv4-mapped, IPv4-compatible,
+        // NAT64 well-known and local-use prefixes, and the unspecified
+        // address) are not inside fc00::/7 and stay refused.
+        "::ffff:10.0.0.1",
+        "::ffff:192.168.1.20-::ffff:192.168.1.30",
+        "::a00:1",
+        "64:ff9b::a00:1",
+        "64:ff9b:1::a00:1",
+        "::",
     ] {
         let (result, rendered) = run(Some(value));
         assert!(!result.status.success(), "{value:?} must be refused");
