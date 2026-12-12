@@ -82,7 +82,19 @@ What `launch.sh` does on later runs:
 Earlier scripts wrote `TURN_SHARED_SECRET`, which was never read by anything,
 so on those installs neither coturn nor the server's relay worked. Running the
 new `launch.sh` once adds `TURN_HMAC_KEY`; after that you can delete the old
-`TURN_SHARED_SECRET` line. The Windows script rewrites `.env` on every run.
+`TURN_SHARED_SECRET` line.
+
+What `setup-forWindows.ps1` does on later runs: it writes the rest of `.env`
+afresh, including a new `TURN_HMAC_KEY`, but it keeps any `WABI_TURN_ENABLED`,
+`WABI_TURN_URI` or `WABI_TURN_SECRET` line you set yourself, exactly as written,
+and lists the kept lines at the end. It records the values it wrote itself in
+`SETUP_WINDOWS_CALL_RELAY_SWITCH` and `SETUP_WINDOWS_CALL_RELAY_URI`, so a run
+with `-DisableTurn` or without a public address turns off only the switch the
+script turned on. Like `launch.sh`, it stops before writing anything when a kept
+relay line would stop the server, and it leaves the relay off when a
+`WABI_TURN_SECRET` you set differs from the new `TURN_HMAC_KEY`. It also keeps
+the relay off when `-PublicIp` is not written as a plain IP address (for example
+`8.8.8`, a single number, or an IPv6 address with a `%` zone).
 
 UDP and TCP port 3478 and UDP ports 49160-49200 must reach the machine from
 outside. A Cloudflare tunnel does not carry them.

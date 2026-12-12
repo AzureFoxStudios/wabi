@@ -461,6 +461,49 @@ class WindowsSetupCallRelayTest(unittest.TestCase):
         self.assertIn('"turn:${relayHostText}:3478"', text)
         self.assertIn('"turn:[${relayHostText}]:3478"', text)
 
+    def function_body(self) -> str:
+        # The Caddyfile here-strings hold column-0 braces, so cut at the next function.
+        text = self.script_text()
+        start = text.find('\nfunction Write-WabiEnvFiles {\n')
+        self.assertGreaterEqual(start, 0, 'Write-WabiEnvFiles is not defined')
+        end = text.find('\nfunction ', start + 1)
+        return text[start:] if end < 0 else text[start:end]
+
+    def test_existing_relay_lines_are_read_before_env_is_written(self):
+        # A value the operator wrote by hand is never changed (record, F3).
+        body = self.function_body()
+        read = body.find('Get-Content -LiteralPath $envPath')
+        self.assertGreaterEqual(read, 0, 'the existing .env is not read')
+        self.assertLess(read, body.find('Set-Content -Path $envPath'))
+        for name in ['WABI_TURN_ENABLED', 'WABI_TURN_URI', 'WABI_TURN_SECRET',
+                     'SETUP_WINDOWS_CALL_RELAY_SWITCH', 'SETUP_WINDOWS_CALL_RELAY_URI']:
+            self.assertRegex(body, r"'" + name + r"'", f'{name} is not read from the existing .env')
+        self.assertIn('"SETUP_WINDOWS_CALL_RELAY_SWITCH=$relayEnabledValue"', body)
+        # The switch counts as the script's own only while it still holds what the mark says.
+        self.assertIn('$enabledText -eq $markSwitch', body)
+        here = self.env_here_string()
+        self.assertIn('WABI_TURN_ENABLED=$relayEnabledValue', here)
+        self.assertIn('$turnSecretLine', here)
+        self.assertIn('$relayMarkLines', here)
+
+    def test_hand_written_values_the_server_refuses_stop_the_script(self):
+        text = self.script_text()
+        self.assertIn('The server refuses to start unless it is true or false', text)
+        self.assertIn('WABI_TURN_URI is empty or missing', text)
+        self.assertIn('WABI_TURN_SECRET is empty', text)
+
+    def test_next_steps_say_which_relay_lines_were_kept(self):
+        text = self.script_text()
+        self.assertIn('set by you', text)
+        self.assertNotIn('If calls get slower, set WABI_TURN_ENABLED=false in .env.', text)
+
+    def test_relay_address_must_be_written_in_plain_form(self):
+        # .NET accepts 8.8.8, 134744072 and 2001:db8::1%5; coturn or the server refuse them.
+        body = self.function_body()
+        self.assertIn('$relayAddress.ToString() -eq $relayHostText', body)
+        self.assertIn('$relayAddress.ScopeId -eq 0', body)
+        self.assertIn('not written as a plain IP address', self.script_text())
+
     def test_next_steps_say_whether_the_relay_is_on(self):
         text = self.script_text()
         for needle in ['Call relay: on', 'Call relay: off', 'private address']:
@@ -496,9 +539,16 @@ class CallRelayDocsTest(unittest.TestCase):
     def test_names_the_settings_ports_and_limits(self):
         doc = self.doc()
         for word in ('TURN_HMAC_KEY', 'WABI_TURN_ENABLED', 'WABI_TURN_URI',
-                     'LAUNCH_CALL_RELAY_SWITCH', 'TURN_ALLOWED_PEER_IPS',
+                     'LAUNCH_CALL_RELAY_SWITCH', 'SETUP_WINDOWS_CALL_RELAY_SWITCH',
+                     'TURN_ALLOWED_PEER_IPS',
                      '49160-49200', '3478', 'tunnel', 'no-tcp-relay'):
             self.assertIn(word, doc)
+
+    def test_windows_rerun_keeps_hand_written_relay_lines(self):
+        doc = ' '.join(self.doc().split())
+        self.assertNotIn('The Windows script rewrites `.env` on every run.', doc)
+        self.assertIn('SETUP_WINDOWS_CALL_RELAY_SWITCH', doc)
+        self.assertIn('but it keeps any `WABI_TURN_ENABLED`', doc)
 
     def test_cgnat_paragraph_mentions_the_setup_scripts(self):
         paragraphs = re.split(r'\n\s*\n', self.doc())

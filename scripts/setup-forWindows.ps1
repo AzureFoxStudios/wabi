@@ -196,6 +196,18 @@ function Get-ContainerRuntimeInfo {
   throw "No supported container runtime was found. Install Docker Desktop or Podman Desktop, or rerun with -ContainerRuntime Docker|Podman."
 }
 
+# The value of a .env line as compose and the server read it: surrounding
+# blanks and one pair of matching quotes removed. A missing line gives "".
+function ConvertFrom-EnvValue {
+  param([AllowNull()][string]$Value)
+  if ($null -eq $Value) { return "" }
+  $text = $Value.Trim()
+  if ($text.Length -ge 2 -and (($text.StartsWith('"') -and $text.EndsWith('"')) -or ($text.StartsWith("'") -and $text.EndsWith("'")))) {
+    $text = $text.Substring(1, $text.Length - 2)
+  }
+  return $text
+}
+
 function Write-WabiEnvFiles {
   param(
     [string]$Root,
@@ -228,14 +240,33 @@ function Write-WabiEnvFiles {
   # The server's call relay (WABI_TURN_ENABLED) is switched on only when the
   # relay was chosen and the address other devices are given is one they can
   # reach: not loopback, private, carrier-shared (CGNAT), link-local or multicast.
-  $relayHostText = ($viteTurnServer -split '/', 2)[0].Trim()
+  # TryParse also accepts shorthand such as 8.8.8 or 134744072 and IPv6 zone ids
+  # such as %5, which coturn or the server refuse, so the address must also be
+  # written the plain way: the parsed address printed back gives the same text.
+  $relayParts = $viteTurnServer -split '/', 2
+  $relayHostText = $relayParts[0].Trim()
   $relayAddress = $null
   $relayParsed = [System.Net.IPAddress]::TryParse($relayHostText, [ref]$relayAddress)
   $relayUsable = $false
   $relayPrivate = $false
   $relayIsIPv6 = $false
+  $relayNotPlain = $false
   if ($relayParsed) {
     $relayIsIPv6 = $relayAddress.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetworkV6
+    # ScopeId throws for IPv4 addresses, so it is read only for IPv6.
+    $relayPlain = ($relayAddress.ToString() -eq $relayHostText) -and
+      ((-not $relayIsIPv6) -or ($relayAddress.ScopeId -eq 0))
+    if ($relayPlain -and $relayParts.Count -gt 1) {
+      # TURN_EXTERNAL_IP may be "public/private"; coturn checks the second part too.
+      $relayInnerText = $relayParts[1].Trim()
+      $relayInner = $null
+      $relayPlain = [System.Net.IPAddress]::TryParse($relayInnerText, [ref]$relayInner) -and
+        ($relayInner.ToString() -eq $relayInnerText) -and
+        (($relayInner.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetworkV6) -or ($relayInner.ScopeId -eq 0))
+    }
+    $relayNotPlain = -not $relayPlain
+  }
+  if ($relayParsed -and -not $relayNotPlain) {
     $relayReserved = [System.Net.IPAddress]::IsLoopback($relayAddress) -or
       $relayAddress.Equals([System.Net.IPAddress]::Any) -or
       $relayAddress.Equals([System.Net.IPAddress]::IPv6Any) -or
@@ -258,13 +289,98 @@ function Write-WabiEnvFiles {
     $relayPrivate = $relayInternal -and -not $relayReserved
   }
   $serverRelayOn = $EnableTurn -and $relayUsable
-  $serverRelayEnabled = if ($serverRelayOn) { "true" } else { "false" }
-  $turnUri = ""
+  $generatedTurnUri = ""
   if ($serverRelayOn) {
-    $turnUri = if ($relayIsIPv6) { "turn:[${relayHostText}]:3478" } else { "turn:${relayHostText}:3478" }
+    $generatedTurnUri = if ($relayIsIPv6) { "turn:[${relayHostText}]:3478" } else { "turn:${relayHostText}:3478" }
   }
-  # No WABI_TURN_URI line when the relay is off; the server does not read it then.
-  $turnUriLine = if ($serverRelayOn) { "WABI_TURN_URI=$turnUri" } else { "" }
+
+  # Relay lines already in .env. A value the operator wrote by hand is never
+  # changed: it is carried over as it is. SETUP_WINDOWS_CALL_RELAY_SWITCH and
+  # SETUP_WINDOWS_CALL_RELAY_URI record what this script itself wrote, so a later
+  # run changes only those values. WABI_TURN_SECRET is never written by this script.
+  $existingRelay = @{}
+  if (Test-Path -LiteralPath $envPath) {
+    foreach ($line in @(Get-Content -LiteralPath $envPath)) {
+      if ($null -eq $line) { continue }
+      foreach ($name in @('WABI_TURN_ENABLED', 'WABI_TURN_URI', 'WABI_TURN_SECRET',
+          'SETUP_WINDOWS_CALL_RELAY_SWITCH', 'SETUP_WINDOWS_CALL_RELAY_URI')) {
+        if ($line.StartsWith("$name=")) {
+          $existingRelay[$name] = $line.Substring($name.Length + 1)
+        }
+      }
+    }
+  }
+  $hasEnabled = $existingRelay.ContainsKey('WABI_TURN_ENABLED')
+  $hasUri = $existingRelay.ContainsKey('WABI_TURN_URI')
+  $hasSecret = $existingRelay.ContainsKey('WABI_TURN_SECRET')
+  $enabledText = (ConvertFrom-EnvValue $existingRelay['WABI_TURN_ENABLED']).ToLowerInvariant()
+  $uriText = ConvertFrom-EnvValue $existingRelay['WABI_TURN_URI']
+  $secretText = ConvertFrom-EnvValue $existingRelay['WABI_TURN_SECRET']
+  $markSwitch = (ConvertFrom-EnvValue $existingRelay['SETUP_WINDOWS_CALL_RELAY_SWITCH']).ToLowerInvariant()
+  $markUri = ConvertFrom-EnvValue $existingRelay['SETUP_WINDOWS_CALL_RELAY_URI']
+
+  # Values the server refuses to start with stop the script before anything is written.
+  if ($hasEnabled -and $enabledText -notin @('true', 'false', '1', '0')) {
+    throw "WABI_TURN_ENABLED in .env is '$($existingRelay['WABI_TURN_ENABLED'])'. The server refuses to start unless it is true or false. Fix or delete that line and run this script again."
+  }
+
+  $enabledByHand = $hasEnabled -and -not (($markSwitch -in @('true', 'false')) -and ($enabledText -eq $markSwitch))
+  $uriByHand = $hasUri -and ([string]::IsNullOrEmpty($markUri) -or ($uriText -ne $markUri))
+  $relayKept = @()
+  if ($hasSecret) { $relayKept += 'WABI_TURN_SECRET' }
+  $relayMarks = @()
+  $relayReason = ""
+
+  if ($enabledByHand) {
+    # The operator's switch, URI and secret stay exactly as written.
+    $handLines = @('WABI_TURN_ENABLED')
+    if ($uriByHand) { $handLines += 'WABI_TURN_URI' }
+    $relayKept = $handLines + $relayKept
+    $relayEnabledValue = $existingRelay['WABI_TURN_ENABLED']
+    $relayOn = $enabledText -in @('true', '1')
+    $turnUri = if ($hasUri) { $uriText } else { "" }
+    $turnUriLine = if ($hasUri) { "WABI_TURN_URI=$($existingRelay['WABI_TURN_URI'])" } else { "" }
+    if ($hasUri -and -not $uriByHand) { $relayMarks += "SETUP_WINDOWS_CALL_RELAY_URI=$markUri" }
+    if ($relayOn -and [string]::IsNullOrWhiteSpace($uriText)) {
+      throw "WABI_TURN_ENABLED is true in .env but WABI_TURN_URI is empty or missing, and the server refuses to start like that. Set WABI_TURN_URI (for example turn:<public IP>:3478) or set WABI_TURN_ENABLED=false, and run this script again."
+    }
+    if ($relayOn -and $hasSecret -and [string]::IsNullOrWhiteSpace($secretText)) {
+      throw "WABI_TURN_ENABLED is true in .env but WABI_TURN_SECRET is empty, and the server refuses to start like that. Delete the WABI_TURN_SECRET line (TURN_HMAC_KEY is used instead) or set WABI_TURN_ENABLED=false, and run this script again."
+    }
+    $relayReason = if ($relayOn) { "hand-on" } else { "hand-off" }
+  } else {
+    # This script owns the switch.
+    $relayOn = $serverRelayOn
+    if ($relayOn -and $hasSecret -and [string]::IsNullOrWhiteSpace($secretText)) {
+      $relayOn = $false
+      $relayReason = "secret-empty"
+    } elseif ($relayOn -and $hasSecret -and $secretText -ne $turnSecret) {
+      $relayOn = $false
+      $relayReason = "secret-differs"
+    } elseif ($relayOn -and $uriByHand -and (($markSwitch -ne 'true') -or [string]::IsNullOrWhiteSpace($uriText))) {
+      $relayOn = $false
+      $relayReason = "uri-by-hand"
+    }
+    $relayEnabledValue = if ($relayOn) { "true" } else { "false" }
+    $relayMarks += "SETUP_WINDOWS_CALL_RELAY_SWITCH=$relayEnabledValue"
+    if ($uriByHand) {
+      $relayKept = @('WABI_TURN_URI') + $relayKept
+      $turnUri = $uriText
+      $turnUriLine = "WABI_TURN_URI=$($existingRelay['WABI_TURN_URI'])"
+    } elseif ($relayOn) {
+      $turnUri = $generatedTurnUri
+      $turnUriLine = "WABI_TURN_URI=$turnUri"
+      $relayMarks += "SETUP_WINDOWS_CALL_RELAY_URI=$turnUri"
+    } else {
+      # No WABI_TURN_URI line when the relay is off; the server does not read it then.
+      $turnUri = ""
+      $turnUriLine = ""
+    }
+  }
+  $turnSecretLine = if ($hasSecret) { "WABI_TURN_SECRET=$($existingRelay['WABI_TURN_SECRET'])" } else { "" }
+  $relayMarkLines = $relayMarks -join "`n"
+  # The server signs with WABI_TURN_SECRET when it is set; coturn checks TURN_HMAC_KEY.
+  $relaySecretDiffers = $relayOn -and $hasSecret -and ($secretText -ne $turnSecret)
 
   New-Item -ItemType Directory -Force -Path (Join-Path $Root "data") | Out-Null
   New-Item -ItemType Directory -Force -Path (Join-Path $Root "uploads") | Out-Null
@@ -309,8 +425,10 @@ STATIC_DIR=/app/frontend/build
 TURN_EXTERNAL_IP=$viteTurnServer
 TURN_REALM=$turnRealm
 TURN_HMAC_KEY=$turnSecret
-WABI_TURN_ENABLED=$serverRelayEnabled
+WABI_TURN_ENABLED=$relayEnabledValue
 $turnUriLine
+$turnSecretLine
+$relayMarkLines
 
 MEDIA_LOCAL_ENHANCED_ENABLED=true
 MEDIA_SRT_GATEWAY_ENABLED=false
@@ -393,8 +511,12 @@ gateway.$ResolvedDomain {
     BaseUrl = $baseUrl
     TurnEnabled = $EnableTurn
     HasDomain = $hasDomain
-    RelayOn = $serverRelayOn
+    RelayOn = $relayOn
     RelayUri = $turnUri
+    RelayReason = $relayReason
+    RelayKept = $relayKept
+    RelaySecretDiffers = $relaySecretDiffers
+    RelayNotPlain = $relayNotPlain
     RelayPrivate = $relayPrivate
     RelayAddress = $relayHostText
   }
@@ -487,14 +609,32 @@ if ($result.TurnEnabled) {
 }
 
 Write-Host ""
-if ($result.RelayOn) {
-  Write-Host "  Call relay: on at $($result.RelayUri). Open UDP and TCP port 3478 and UDP ports 49160-49200 to this PC. A Cloudflare tunnel does not carry these ports. If calls get slower, set WABI_TURN_ENABLED=false in .env." -ForegroundColor White
+if ($result.RelayReason -eq "hand-on") {
+  Write-Host "  Call relay: on at $($result.RelayUri). WABI_TURN_ENABLED in .env is on (set by you); this script left the relay lines as they were." -ForegroundColor White
+  if ($result.RelaySecretDiffers -and $result.TurnEnabled) {
+    Write-Host "  Warning: WABI_TURN_SECRET in .env (set by you) differs from TURN_HMAC_KEY, which this script writes new on every run, so the bundled relay would refuse the server's relay passwords. Delete WABI_TURN_SECRET unless it belongs to another relay." -ForegroundColor Yellow
+  }
+} elseif ($result.RelayReason -eq "hand-off") {
+  Write-Host "  Call relay: off. WABI_TURN_ENABLED in .env is off (set by you); this script left it as it was." -ForegroundColor White
+} elseif ($result.RelayReason -eq "secret-empty") {
+  Write-Host "  Call relay: off. WABI_TURN_SECRET in .env (set by you) is empty, and the server treats that as no secret. Delete that line (TURN_HMAC_KEY is used instead) and run this script again." -ForegroundColor Yellow
+} elseif ($result.RelayReason -eq "secret-differs") {
+  Write-Host "  Call relay: off. WABI_TURN_SECRET in .env (set by you) differs from TURN_HMAC_KEY, which this script writes new on every run, so the bundled relay would refuse the server's relay passwords. Delete WABI_TURN_SECRET and run this script again." -ForegroundColor Yellow
+} elseif ($result.RelayReason -eq "uri-by-hand") {
+  Write-Host "  Call relay: off. WABI_TURN_URI in .env is set by you but WABI_TURN_ENABLED is not. If that address is right, set WABI_TURN_ENABLED=true in .env yourself; later runs of this script keep it." -ForegroundColor Yellow
+} elseif ($result.RelayOn) {
+  Write-Host "  Call relay: on at $($result.RelayUri). Open UDP and TCP port 3478 and UDP ports 49160-49200 to this PC. A Cloudflare tunnel does not carry these ports. If calls get slower, set WABI_TURN_ENABLED=false in .env; later runs of this script keep a value you set by hand." -ForegroundColor White
+} elseif ($result.TurnEnabled -and $result.RelayNotPlain) {
+  Write-Host "  Call relay: off. $($result.RelayAddress) is not written as a plain IP address, and the relay or the server would refuse it. Run this script again with -PublicIp <your public IP>, written the usual way (for example 203.0.113.5)." -ForegroundColor Yellow
 } elseif ($result.TurnEnabled -and $result.RelayPrivate) {
   Write-Host "  Call relay: off. $($result.RelayAddress) is a private address, so only devices on this network could reach the relay. Run this script again with -PublicIp <your public IP>." -ForegroundColor Yellow
 } elseif ($result.TurnEnabled) {
   Write-Host "  Call relay: off. $($result.RelayAddress) is not an address other devices can reach. Run this script again with -PublicIp <your public IP>." -ForegroundColor Yellow
 } else {
   Write-Host "  Call relay: off. You chose not to run one. 1:1 calls between different networks fall back to this server after a few seconds; direct-only calls, direct DMs and direct file sends between different home networks may not connect." -ForegroundColor White
+}
+if (@($result.RelayKept).Count -gt 0) {
+  Write-Host "  Kept as you wrote them in .env: $(@($result.RelayKept) -join ', ')." -ForegroundColor White
 }
 
 Write-Host ""
