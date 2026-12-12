@@ -44,7 +44,11 @@ included, whether private access is on (never the address or port). The listener
 list leaves off every key whose owner is a guest, a bot or an account that no longer exists,
 including keys registered before the rule, using the account check `AppState::new` installs.
 Blocked devices still come from all keys, so a block holds whoever holds the device. An owner
-whose account cannot be read is left off and checked again after a bounded delay. `keys.json` is
+whose account cannot be read is left off and checked again after a bounded delay. Since
+`e989145` (answer P1) the same check also leaves off the keys of server-banned and switched-off
+accounts, never the owner's, and takes them back when that ends; nothing re-runs it when a ban is
+saved yet, so it takes effect at the next listener start or restart (task
+`p1-server-ban-and-lift-refresh-private-access`). `keys.json` is
 never rewritten for this: refused keys stay in it until an admin forgets them. One catch: the
 desktop app uses one fixed key per computer, and a key another account already holds cannot be
 registered again (409 `DEVICE_KEY_HELD` since `06910fd`, answer P2: "Ask the server owner or an

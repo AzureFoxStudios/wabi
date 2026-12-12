@@ -174,7 +174,7 @@ Also standard: run behind HTTPS (Caddy/cloudflared profile), keep
 
 4. **Investigate repeated login/session-expired redirects.** Stale credentials are one possible cause; verify server readiness and the sign-in response before assuming the cause. Use the app's sign-out/re-authentication path when available. Avoid clearing all site data as a first step: browser-local notes and other local documents may have no server backup. Preserve/export local work before any browser-storage reset.
 
-5. **`TURN_HMAC_KEY` is required when the turn profile runs.** The coturn entrypoint refuses to start without it (compose no longer fails interpolation for everyone else). Generate one: `openssl rand -base64 32`.
+5. **`TURN_HMAC_KEY` is required when the turn profile runs.** The coturn entrypoint refuses to start without it (compose no longer fails interpolation for everyone else). Generate one: `openssl rand -base64 32`. `scripts/launch.sh` and `scripts/setup-forWindows.ps1` write it for you (older versions wrote `TURN_SHARED_SECRET`, which nothing reads). The bundled coturn refuses to relay to private and internal addresses unless you list them in `TURN_ALLOWED_PEER_IPS`; see [TURN_SETUP.md](TURN_SETUP.md#where-the-relay-may-send-traffic).
 
 6. **Cloudflare tunnel strips WebSocket upgrade.** If your app disconnects immediately behind CF, set `transports: ['websocket', 'polling']` in the socket.io client. See `docs/NETWORKING.md`.
 

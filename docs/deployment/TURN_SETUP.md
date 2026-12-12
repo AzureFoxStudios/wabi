@@ -89,8 +89,12 @@ What `launch.sh` does on later runs:
   (`--no-turn-profile`, or `CALLS=off` or `CALLS=external_turn` in
   `wabi.config`).
 - It stops with a plain message when a relay line in `.env` would stop the
-  server, including an empty `WABI_TURN_ENABLED`, or `WABI_TURN_ENABLED=true`
-  with an empty `WABI_TURN_SECRET`.
+  server, including an empty `WABI_TURN_ENABLED`, `WABI_TURN_ENABLED=true`
+  with an empty `WABI_TURN_SECRET`, or a `WABI_TURN_URI` the server cannot
+  parse (see the URI rules above).
+- When a `WABI_TURN_SECRET` you set differs from `TURN_HMAC_KEY`, it warns that
+  coturn would refuse the server's relay passwords and says the relay is set on
+  but calls cannot use it until the two match. It changes neither line.
 
 Earlier scripts wrote `TURN_SHARED_SECRET`, which was never read by anything,
 so on those installs neither coturn nor the server's relay worked. Running the
@@ -107,7 +111,9 @@ script turned on. Like `launch.sh`, it stops before writing anything when a kept
 relay line would stop the server, and it leaves the relay off when a
 `WABI_TURN_SECRET` you set differs from the new `TURN_HMAC_KEY`. It also keeps
 the relay off when `-PublicIp` is not written as a plain IP address (for example
-`8.8.8`, a single number, or an IPv6 address with a `%` zone).
+`8.8.8`, a single number, or an IPv6 address with a `%` zone). Unlike
+`launch.sh`, it does not check the shape of a `WABI_TURN_URI` you wrote by hand;
+a malformed one kept with the relay on stops the server.
 
 UDP and TCP port 3478 and UDP ports 49160-49200 must reach the machine from
 outside. A Cloudflare tunnel does not carry them.
@@ -145,10 +151,18 @@ addresses or `start-end` ranges, private only, separated by commas, for example
 other value stops coturn with a plain message. Recreate coturn after changing it
 (`docker compose --profile turn up -d --force-recreate coturn`). Allowing the
 whole 172.16-172.31 private block reopens Docker's internal network, so list
-only the addresses you need.
+only the addresses you need. Devices on a Tailscale or Headscale network use
+addresses from the CGNAT block, which the relay now refuses; if your relay must carry
+calls to such devices, list their addresses or range here.
 
 For coturn installed by hand, copy the same `denied-peer-ip`, `no-tcp-relay`
 and `no-multicast-peers` lines from `turn-server/turnserver.conf.template`.
+
+These lines and the setting were added on 11 December 2026 and are checked by
+a test that renders the configuration, not by a running coturn. After
+recreating coturn, read `docker logs wabi-coturn` for configuration errors,
+and check that a relay allocation to an address on your own network is refused
+while a call between two networks still connects through the relay.
 
 ## Optional coturn deployment
 

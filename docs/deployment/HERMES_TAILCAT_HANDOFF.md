@@ -15,7 +15,10 @@
   (registered members only: since owner's answer 13, built on the branch in `f9c7749`, `ae78dad`
   and `92ddd7b` and not deployed, the server refuses key registration and `/connect` to guests
   and bots with 403, and leaves keys held by guests, bots or deleted accounts off the listener;
-  the card itself does not say so yet), API client `frontend/src/lib/api/tailcat.ts`.
+  the card itself does not say so yet; since `e989145` keys of server-banned and switched-off
+  accounts, never the owner's, are left off too, at the next listener start; since `06910fd`
+  registering a key another account holds answers 409 instead of 400, so a deploy check or script
+  that expected 400 there needs updating), API client `frontend/src/lib/api/tailcat.ts`.
 - Tauri: `src-tauri/src/tailcat.rs` commands (`tailcat_register_key`, `tailcat_connect`,
   `tailcat_disconnect`, `tailcat_status`) — expects `tailcat` on PATH (sidecar packaging is the
   follow-up).
