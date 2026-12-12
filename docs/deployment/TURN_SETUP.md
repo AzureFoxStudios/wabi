@@ -88,23 +88,51 @@ What `launch.sh` does on later runs:
 - It does not change a `WABI_TURN_ENABLED`, `WABI_TURN_URI` or
   `WABI_TURN_SECRET` line you set yourself, with one exception: after a run
   without coturn has set `LAUNCH_CALL_RELAY_SWITCH=paused`, it cannot tell a
-  `WABI_TURN_ENABLED=false` you leave in place from its own, and the next run
-  that starts coturn sets it back to `true`.
+  `WABI_TURN_ENABLED=false` you leave in place from its own. The next run that
+  starts coturn sets it back to `true` only when `WABI_TURN_URI` is an address
+  the server accepts and the relay secret is set. When `WABI_TURN_URI` is
+  missing or one the server refuses, that run leaves the relay off and names
+  the three lines to delete (`WABI_TURN_ENABLED`, `WABI_TURN_URI` and
+  `LAUNCH_CALL_RELAY_SWITCH`) so the next run writes them again.
 - It marks the switch it turned on itself with `LAUNCH_CALL_RELAY_SWITCH`, and
   turns only that switch off on a run that does not start coturn
   (`--no-turn-profile`, or `CALLS=off` or `CALLS=external_turn` in
   `wabi.config`).
-- It stops with a plain message when a relay line in `.env` would stop the
-  server, including an empty `WABI_TURN_ENABLED`, `WABI_TURN_ENABLED=true`
-  with an empty `WABI_TURN_SECRET`, or a `WABI_TURN_URI` the server cannot
-  parse (see the URI rules above).
-- When a `WABI_TURN_SECRET` you set differs from `TURN_HMAC_KEY`, it warns that
-  coturn would refuse the server's relay passwords and says the relay is set on
-  but calls cannot use it until the two match. It changes neither line.
+- Its relay step checks every relay line before it writes one. It stops only on
+  a relay line the server would refuse however Compose reads it: a
+  `WABI_TURN_ENABLED` that is not `true` or `false`, or
+  `WABI_TURN_ENABLED=true` with a missing or empty `WABI_TURN_URI`, a
+  `WABI_TURN_URI` the server cannot parse (see the URI rules above), or an
+  empty secret. When it stops it has written no relay line. For a line it
+  cannot be sure of (a trailing comment, `export`, a `$`, a backslash) it warns,
+  writes no relay switch or address, and lets the server decide when it starts.
+  Its stop and warning messages name the line and the reason, never the value,
+  because a relay address may hold a login and a password.
+- Before the relay step, `launch.sh` reads `.env` with bash. A line bash cannot
+  run (spaces around `=`, `KEY: value`, an unquoted space inside a value, or
+  `${VAR}` naming a variable that is not set) stops it there, and bash's error
+  may show part of that line. Write such lines as `KEY=value`, quoting a value
+  that has spaces.
+- When a `WABI_TURN_SECRET` you set differs from `TURN_HMAC_KEY`, the warning
+  comes on a run that starts coturn. The "coturn would refuse the server's
+  relay passwords" warning, with "set on, but calls cannot use it until those
+  two secrets match", is given only when `WABI_TURN_URI` names this machine.
+  When it names a host name, the script says coturn would refuse them if that
+  name is this machine, and that another relay must use `WABI_TURN_SECRET`.
+  When it names another IP address, the script says that relay is not the
+  coturn this run started and must use the server's secret. With no
+  `WABI_TURN_ENABLED` line and a differing secret, the relay stays off and the
+  script says why. It never changes `WABI_TURN_SECRET`; it adds
+  `TURN_HMAC_KEY` only when that line is missing or a placeholder.
+
+`scripts/deploy-clean.sh` does not switch the server's call relay on and never
+changes `.env`; it names services that `docker-compose.yml` does not define;
+use `scripts/launch.sh`.
 
 Earlier scripts wrote `TURN_SHARED_SECRET`, which was never read by anything,
 so on those installs neither coturn nor the server's relay worked. Running the
-new `launch.sh` once adds `TURN_HMAC_KEY`; after that you can delete the old
+new `launch.sh` once with coturn (no `--no-turn-profile`, and `CALLS` not `off`
+or `external_turn`) adds `TURN_HMAC_KEY`; after that you can delete the old
 `TURN_SHARED_SECRET` line.
 
 What `setup-forWindows.ps1` does on later runs: it writes the rest of `.env`

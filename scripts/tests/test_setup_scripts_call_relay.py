@@ -847,6 +847,7 @@ class WindowsSetupCallRelayTest(unittest.TestCase):
 
 TURN_SETUP = ROOT / 'docs' / 'deployment' / 'TURN_SETUP.md'
 ENV_EXAMPLE = ROOT / '.env.example'
+AUDIT_REPORT = ROOT / 'docs' / 'audits' / '2026-12-authorization-adjudication.md'
 
 
 class CallRelayDocsTest(unittest.TestCase):
@@ -951,6 +952,44 @@ class CallRelayDocsTest(unittest.TestCase):
 
     def test_plain_compose_example_keeps_the_relay_off(self):
         self.assertRegex(ENV_EXAMPLE.read_text(), r'(?m)^WABI_TURN_ENABLED=false$')
+
+    # Words only: the LaunchShCallRelayTest cases above run the behaviour these
+    # sentences describe. They cannot prove the docs are complete or easy to
+    # follow.
+    def test_docs_say_when_launch_sh_stops_or_warns(self):
+        doc = ' '.join(self.doc().split())
+        self.assertNotIn('It stops with a plain message when a relay line in `.env` would '
+                         'stop the server', doc)
+        self.assertIn('refuse however Compose reads it', doc)
+        self.assertIn('cannot be sure of', doc)
+        self.assertIn('name the line and the reason, never the value', doc)
+        self.assertIn('reads `.env` with bash', doc)
+        # The coturn warning is only for a relay on this machine.
+        self.assertIn('only when `WABI_TURN_URI` names this machine', doc)
+        # TURN_HMAC_KEY is added only on a run that starts coturn.
+        self.assertNotIn('Running the new `launch.sh` once adds `TURN_HMAC_KEY`', doc)
+        self.assertIn('Running the new `launch.sh` once with coturn', doc)
+        self.assertIn('It never changes `WABI_TURN_SECRET`', doc)
+        self.assertIn('missing or a placeholder', doc)
+        # The paused path as built in cdc3166.
+        self.assertNotIn('the next run that starts coturn sets it back to `true`.', doc)
+        self.assertIn('names the three lines to delete', doc)
+
+    def test_docs_say_deploy_clean_does_not_set_up_the_relay(self):
+        doc = ' '.join(self.doc().split())
+        self.assertIn("`scripts/deploy-clean.sh` does not switch the server's call relay on "
+                      'and never changes `.env`', doc)
+        self.assertIn('use `scripts/launch.sh`', doc)
+
+    def test_audit_report_does_not_claim_launch_never_prints_a_secret(self):
+        rows = [line for line in AUDIT_REPORT.read_text().splitlines()
+                if line.startswith('| **F3, `scripts/launch.sh`.**')]
+        self.assertEqual(len(rows), 1)
+        row = ' '.join(rows[0].split())
+        self.assertNotIn('It never prints a secret', row)
+        self.assertIn('never the value', row)
+        for commit in ('5e9eefc', 'deb0445', 'cdc3166', '2108b6e'):
+            self.assertIn(commit, row)
 
 
 if __name__ == '__main__':
