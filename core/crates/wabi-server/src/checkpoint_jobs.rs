@@ -884,9 +884,12 @@ async fn peer_verification_status(
 
 async fn start_peer_verification(
     State(state): State<Arc<AppState>>, headers: HeaderMap, peer: ConnectInfo<SocketAddr>,
-    Json(input): Json<PeerVerificationRequest>,
+    body: Result<Json<PeerVerificationRequest>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
+    // Who is asking is checked before the body is looked at, so a caller
+    // without the secret learns nothing about what the command expects.
     if let Err(response) = crate::api::operator::operator_auth(&headers, peer) { return response; }
+    let input = match body { Ok(Json(input)) => input, Err(rejection) => return rejection.into_response() };
     #[cfg(target_os = "linux")]
     {
         let peers = state.checkpoint_jobs.0.peer_verification.lock().unwrap_or_else(|e| e.into_inner()).clone();

@@ -201,6 +201,20 @@ async fn operator_door_refusals_say_what_happened() {
     assert_eq!(status, StatusCode::FORBIDDEN, "reset-owner forwarded with a bad body");
     assert_eq!(body["error"], FORWARDED_TEXT);
 
+    // Starting a peer verification also checks the secret before it reads
+    // the body, so the refusal never describes the command's fields.
+    let peer = "/api/operator/checkpoints/peer-verifications";
+    for bad in ["not json", r#"{"unknownField":1}"#] {
+        for secret in [Some("wrong"), None] {
+            let (status, body) = call(&door, "POST", peer, secret, false, bad).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{peer} body {bad}, secret given: {}", secret.is_some());
+            assert_eq!(body["error"], WRONG_SECRET_TEXT, "{peer} body {bad}, secret given: {}", secret.is_some());
+        }
+        let (status, body) = call(&door, "POST", peer, Some(SECRET), true, bad).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{peer} forwarded with body {bad}");
+        assert_eq!(body["error"], FORWARDED_TEXT, "{peer} forwarded with body {bad}");
+    }
+
     for bad in ["not json", "{}", r#"{"userId":"two"}"#] {
         let (status, body) = call(&door, "POST", "/api/operator/reset-owner", Some(SECRET), false, bad).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "reset-owner with the secret and body {bad}");
