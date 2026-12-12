@@ -65,6 +65,9 @@ const MIN_OPERATOR_SECRET_CHARS: usize = 24;
 /// empty value is not judged here: it means no door at all. The reason never
 /// contains the value.
 pub(crate) fn operator_secret_weakness(secret: &str) -> Option<&'static str> {
+    if secret_cannot_be_sent(secret) {
+        return Some(UNSENDABLE_SECRET_REASON);
+    }
     if DOCUMENTED_EXAMPLE_SECRETS
         .iter()
         .any(|example| secret.eq_ignore_ascii_case(example))
@@ -86,9 +89,31 @@ pub(crate) fn operator_secret_weakness(secret: &str) -> Option<&'static str> {
     None
 }
 
+/// Reason given when the secret cannot travel in the header.
+const UNSENDABLE_SECRET_REASON: &str =
+    "it contains characters that cannot be sent in the x-operator-secret header, so the door can never be opened";
+
+/// True when no client can send this secret in the `x-operator-secret`
+/// header: `HeaderValue::to_str` (used by `operator_secret_ok`) rejects any
+/// byte outside visible ASCII, and the HTTP parser trims spaces and tabs at
+/// either end of a header value. The comparison itself is not loosened.
+fn secret_cannot_be_sent(secret: &str) -> bool {
+    secret.bytes().any(|b| !(0x20..=0x7e).contains(&b))
+        || secret.starts_with([' ', '\t'])
+        || secret.ends_with([' ', '\t'])
+}
+
 /// The warning for a weak operator secret, said once in the log at start and
 /// in every door status reply. Never contains the value.
 pub(crate) fn operator_secret_warning(secret: &str) -> Option<String> {
+    if secret_cannot_be_sent(secret) {
+        return Some(format!(
+            "WABI_OPERATOR_SECRET is unusable ({UNSENDABLE_SECRET_REASON}). Every emergency command will be \
+             refused with 403. Replace it with visible ASCII characters only and no space at either end, for \
+             example the output of `openssl rand -hex 32`. Bare metal: edit .env and restart the server. Docker: \
+             edit .env, then run `docker compose up -d` (a plain restart does not re-read .env)."
+        ));
+    }
     operator_secret_weakness(secret).map(|reason| {
         format!(
             "WABI_OPERATOR_SECRET is weak ({reason}). Any program on this machine could guess it and use the \
@@ -289,5 +314,39 @@ mod tests {
         }
         // Length counts characters, not bytes.
         assert!(operator_secret_weakness("ééééééééééééé").is_some());
+    }
+
+    /// A secret that no client can send in the `x-operator-secret` header
+    /// (a byte outside visible ASCII, or a space at either end, which the
+    /// HTTP parser trims) leaves a door nobody can open, so it warns even
+    /// when it is long.
+    #[test]
+    fn operator_secret_weakness_flags_secrets_that_cannot_be_sent() {
+        let unsendable = [
+            "abcdefghijklmnopqrstuvwxyzabcé", // 30 characters with an accented letter
+            "abcdefghijklmnopqrstuvwxyzabc ", // 30 characters, trailing space
+            " abcdefghijklmnopqrstuvwxyzabc", // 30 characters, leading space
+            "abcdefghijklmno\u{7}pqrstuvwxyzabc", // a control character
+            "abcdefghijklmnopqrstuvwxyzabc\t", // trailing tab
+            "abcdefghijklmnopqrstuvwxyzabc\u{1F600}", // an emoji
+        ];
+        for value in unsendable {
+            assert!(value.chars().count() >= 24);
+            let reason = operator_secret_weakness(value);
+            assert!(
+                reason.is_some_and(|r| r.contains("cannot be sent")),
+                "{value:?} cannot be sent, got {reason:?}"
+            );
+            let warning = operator_secret_warning(value).unwrap();
+            assert!(!warning.contains(value), "the warning never prints the value");
+            assert!(warning.contains("can never be opened"), "{warning}");
+            assert!(!warning.contains("could guess it"), "{warning}");
+        }
+        // A space inside the secret can be sent, and a hex secret is fine.
+        assert_eq!(operator_secret_weakness("abcdefghijkl mnopqrstuvwxyzabc"), None);
+        assert_eq!(
+            operator_secret_weakness("9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"),
+            None
+        );
     }
 }
