@@ -116,22 +116,40 @@ struct SocketClient {
     events: Vec<Value>,
 }
 
+/// How long [`SocketClient::event`] waits for one named event, across every
+/// poll it makes. A GET poll is a long poll: the server holds it until it has
+/// a packet, so it lasts as long as the handler that sends the event. Under
+/// disk load a durable commit took up to 0.73 s here, and breakout creation
+/// makes about fourteen in a row before it answers, so its answer took up to
+/// 2.65 s and once more than the 3 s a single request may take. The deadline
+/// covers the whole wait, so an event that never comes still fails, here,
+/// well inside one 25 s ping interval.
+const EVENT_DEADLINE: Duration = Duration::from_secs(10);
+
 impl SocketClient {
     async fn transport(app: &Router, method: Method, path: &str, body: String) -> String {
-        let response = tokio::time::timeout(
+        tokio::time::timeout(
             Duration::from_secs(3),
-            app.clone().oneshot(
+            Self::exchange(app, method, path, body),
+        )
+        .await
+        .expect("socket transport timed out")
+    }
+
+    /// One request with no time limit of its own; callers bound it.
+    async fn exchange(app: &Router, method: Method, path: &str, body: String) -> String {
+        let response = app
+            .clone()
+            .oneshot(
                 Request::builder()
                     .method(method)
                     .uri(path)
                     .header("content-type", "text/plain;charset=UTF-8")
                     .body(Body::from(body))
                     .unwrap(),
-            ),
-        )
-        .await
-        .expect("socket transport timed out")
-        .unwrap();
+            )
+            .await
+            .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         String::from_utf8(
             to_bytes(response.into_body(), 1024 * 1024)
@@ -216,20 +234,32 @@ impl SocketClient {
     }
 
     async fn event(&mut self, name: &str) -> Value {
-        for _ in 0..20 {
-            if let Some(index) = self.events.iter().position(|event| event[0] == name) {
-                return self.events.remove(index)[1].clone();
-            }
-            let result = Self::transport(&self.app, Method::GET, &self.path(), String::new()).await;
-            for packet in result.split('\u{1e}') {
-                if let Some(event) = packet.strip_prefix("42") {
-                    self.events.push(serde_json::from_str(event).unwrap());
-                } else if packet == "2" {
-                    Self::transport(&self.app, Method::POST, &self.path(), "3".into()).await;
+        self.event_within(name, EVENT_DEADLINE).await
+    }
+
+    /// Wait for `name`, polling as often as needed (at most 20 polls), and
+    /// fail if it has not come within `deadline` in total.
+    async fn event_within(&mut self, name: &str, deadline: Duration) -> Value {
+        let wait = async {
+            for _ in 0..20 {
+                if let Some(index) = self.events.iter().position(|event| event[0] == name) {
+                    return self.events.remove(index)[1].clone();
+                }
+                let result =
+                    Self::exchange(&self.app, Method::GET, &self.path(), String::new()).await;
+                for packet in result.split('\u{1e}') {
+                    if let Some(event) = packet.strip_prefix("42") {
+                        self.events.push(serde_json::from_str(event).unwrap());
+                    } else if packet == "2" {
+                        Self::transport(&self.app, Method::POST, &self.path(), "3".into()).await;
+                    }
                 }
             }
-        }
-        panic!("no {name} event");
+            panic!("no {name} event");
+        };
+        tokio::time::timeout(deadline, wait)
+            .await
+            .unwrap_or_else(|_| panic!("no {name} event within {deadline:?}"))
     }
 
     async fn barrier(&mut self) {
@@ -286,6 +316,60 @@ fn connect_poll_is_read_packet_by_packet_in_any_order() {
         std::panic::catch_unwind(|| socket_connect::accepted_socket_id("40{bad")).is_err(),
         "a malformed 40 answer was accepted"
     );
+}
+
+/// A handler that answers slowly (here: held behind the membership gate, as
+/// breakout creation's serial durable commits held it under disk load) is
+/// still waited for: one long poll may take longer than a single request's
+/// limit, as long as the event arrives within the event deadline.
+#[tokio::test]
+async fn an_event_that_arrives_after_a_slow_handler_is_still_received() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_, owner, _) = accounts(&state).await;
+    let parent = unique_relay_channel(&state, "slow breakout parent", owner).await;
+    state.wdb.add_channel_member(&parent, owner, MemberRole::Member).await.unwrap();
+    let app = app(&state);
+    let mut client = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+
+    let held = state.membership_gate.clone().write_owned().await;
+    let stall = Duration::from_secs(4);
+    let release = tokio::spawn(async move {
+        tokio::time::sleep(stall).await;
+        drop(held);
+    });
+    let started = std::time::Instant::now();
+    client
+        .emit("create-breakout-rooms", json!({"parentChannelId": parent, "roomCount": 2}))
+        .await;
+    let rooms = client.event("breakout-rooms-created").await;
+    assert!(started.elapsed() >= stall, "the handler was not held: {:?}", started.elapsed());
+    assert_eq!(rooms["parentChannelId"], parent);
+    release.await.unwrap();
+}
+
+/// The longer wait does not hide a missing event: a long poll for an event the
+/// server never sends fails at the deadline, before any heartbeat (25 s).
+#[tokio::test]
+async fn an_event_that_never_comes_fails_at_the_deadline() {
+    assert!(EVENT_DEADLINE < Duration::from_secs(25));
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_, owner, _) = accounts(&state).await;
+    let app = app(&state);
+    let mut client = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    client.barrier().await;
+    let started = std::time::Instant::now();
+    let deadline = Duration::from_millis(500);
+    let waited = tokio::spawn(async move { client.event_within("never-sent", deadline).await }).await;
+    let panic = waited.expect_err("an event the server never sent was received").into_panic();
+    let message = panic
+        .downcast_ref::<String>()
+        .cloned()
+        .unwrap_or_else(|| panic.downcast_ref::<&str>().unwrap().to_string());
+    assert_eq!(message, "no never-sent event within 500ms");
+    assert!(started.elapsed() >= deadline);
+    assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
 }
 
 /// The wait for the namespace answer is bounded by time as a whole, not only
