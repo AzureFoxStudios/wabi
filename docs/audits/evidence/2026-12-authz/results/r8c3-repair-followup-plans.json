@@ -1,5 +1,5 @@
 {
- "about": "Read-only planning round wf_acefcaf6-49e (11 December 2026) for three fixes that the read-only review of build round 8c3's repairs (wf_32152087-7fa) confirmed and that needed a design before any build: r1, the sign-out at the first start after a restore trusts the machine's clock; r2, the operator door's rate limit neither stops guessing through the checkpoint routes nor leaves the real operator alone; r3, the restore texts and the notification switch after the server removes a device. For each: a plan (plan:), a second reader who tried to break it (attack:; all three said needs-changes) and the plan revised to settle that reader's problems (revise:). Nothing was run and nothing was built. The revised r2 and r3 plans were merged into round8-build-order.json. The revised r1 plan added a new start-path mechanism no reader had checked, so it went to a second pair of readers (run wf_d0fc9aef-a5a) before any merge.",
+ "about": "Read-only planning round wf_acefcaf6-49e (11 December 2026) for three fixes that the read-only review of build round 8c3's repairs (wf_32152087-7fa) confirmed and that needed a design before any build: r1, the sign-out at the first start after a restore trusts the machine's clock; r2, the operator door's rate limit neither stops guessing through the checkpoint routes nor leaves the real operator alone; r3, the restore texts and the notification switch after the server removes a device. For each: a plan (plan:), a second reader who tried to break it (attack:; all three said needs-changes) and the plan revised to settle that reader's problems (revise:). Nothing was run and nothing was built. The revised r2 and r3 plans were merged into round8-build-order.json. The revised r1 plan added a new start-path mechanism no reader had checked, so it went to a second pair of readers (run wf_d0fc9aef-a5a) before any merge. The second read of r1 (wf_d0fc9aef-a5a): two readers with different lenses (attack2:; both needs-changes, twenty points), a second revision that dropped the watcher and the marker counter in favour of a clock warning in the restore tool and a clock-free remedy in the tool output, the log and the docs (revise2:), and a last check (check2:; needs-changes with three small points: the key advice must name which key the server uses and its 32-character minimum, an error-level log line only past five minutes of difference, and one sentence about which stores implement a trait). The orchestrator made those three changes in the task records when merging; the records in round8-build-order.json are the ones to build from.",
  "wf_acefcaf6-49e/plan:r1-restore-sign-out-and-a-wrong-clock": {
   "reading": "git status --short was empty at the start, so the files below were read from the working tree at 62ccc43.\n\n(1) How the floor is made, stored and checked.\n- The floor is made by auth_revocations.rs:67-82 global_floor. It is the largest of: the clock now + 1, the stored epoch + 1, and the highest account floor + 1. Nothing in it comes from the restore.\n- The restore path is apply_restore_sign_out, auth_revocations.rs:92-127. It does only an lstat of the marker (:98) and never reads what is inside. Then it commits the floor (:107-110), publishes it in memory (:111), removes the marker (:112-117), syncs the folder (:118-121) and logs one warning (:122-125). It is called at state.rs:643, before anything serves.\n- The refusal messages are 'inspect <path>; refusing to start' (:103) and 'sign everyone out for <path>; refusing to start' (:110). Neither says what to do, and neither warns against deleting the marker.\n- Checking a token: state.rs:330-362 is_revoked refuses when iat < epoch (:332). push_session_cut_off (state.rs:377-404) uses the same epoch against the session iat (:390). For an old record with no session id it uses updated_at_ms (:381-384).\n- Clamping at sign-in: auth.rs:999-1013 authenticated_issue_time sets iat = max(now, epoch, account floor). Access and refresh tokens use it (auth.rs:952-994), and so do guest logins (generate_account_jwts with is_guest=true at auth.rs:850). Step-up tokens use it too (auth.rs:1020-1053).\n- The test auth.rs:1536-1590 proves that a token clamped to a floor 60-120 s ahead of the clock is accepted. It also proves that the token's lifetime is not made longer.\n- How WabiDB replays the floor: the projection accepts a GlobalFloor only if it is strictly greater than the previous one (wabidb/src/projections/auth_revocations.rs:180-189, 'global revocation floor must advance'). Then it stores it as a plain value (put Value::Global). So on replay it is a value that can only go up, never down. The in-memory copy is a plain assignment (auth_credentials.rs:52). That is safe only because the commit check has already refused any value that does not go up.\n\n(2) The marker today.\n- Its name is RESTORE_SIGN_OUT_MARKER = \"signed-out-on-restore\" (instance_archive/mod.rs:38).\n- The command-line writer is write_sign_out_marker (mod.rs:1119-1136). It keeps any existing regular file as it is (:1122). It refuses any other kind of entry with 'remove it and run again' (:1123-1126). Otherwise it writes the text \"sign everyone out at the next start\\n\" (:1131).\n- So the branch's tools do not write an EMPTY marker; they write that one line. The server ignores the content (auth_revocations.rs:98). An empty file, that line, or any other content must therefore keep signing everyone out.\n- The plain restore writes the marker into the private stage at mod.rs:1006. A failed restore deletes the stage at :1027, which is why a carried directory marker makes an archive impossible to restore (note #3). The stage is made private at :869-875.\n- rotate_signing_key writes the marker before the key (mod.rs:326-327), so a key failure leaves the sign-out queued without saying so (note #9).\n- The tool's output promises the sign-out without any condition: rotate at mod.rs:306, restore at :1052.\n- The desktop app has its own copy: SIGN_OUT_MARKER (src-tauri/src/hosting/archive.rs:413) and write_sign_out_marker (:415-428), with the same line and the same refusal ('unexpected sign-out marker', :418). It is called at :485 with the cause thrown away.\n- The only reader is apply_restore_sign_out.\n\n(3) Times that can be trusted in a restored tree, with no stored-record change.\n- (a) The restoring tool's own clock when it writes the marker. Nothing records it today.\n- (b) The newest commit time in the restored log. Every commit-index entry has timestamp_micros (wabidb/src/commit_index/record.rs:120-121), stamped from the clock with SystemTime::now (sequencer/mod.rs:464-467). That value does not always go up, so the reader must take the maximum, not the last one.\n- An accessor already exists: wabidb::commit_index::batcher::read_all_entries(dir) (batcher.rs:463), which is public (lib.rs:92, commit_index/mod.rs:9). The folder is <data_dir>/wabidb/global/commit-index (state.rs:551 with engine/mod.rs:559).\n- The engine already reads every entry at each open and then drops them (engine/mod.rs:339-344). Nothing removes commit-index files (engine/mod.rs:366-367).\n- A Lore connect token's created_at is now_micros() (adapter/mod.rs:3720-3726), taken before the sequencer stamps its own commit. So every connect token stored in the restored data is older than the newest commit, and this bound always covers them.\n- Sign-ins (JWTs) are not commits. A token the old server issued after its last commit is covered only by (a) or by a correct server clock.\n- (c) The archive has no time of its own. Entry.modified (mod.rs:188-194) is used only to spot a file changing during export (:553, :564, :1305-1336). The desktop Manifest holds only version and files (archive.rs:15-18).\n- (d) File modification times cannot be trusted. Extraction and copying stamp them with the restoring machine's own clock, which is the clock in question, and anyone who can write the folder can set them.\n\n(4) The risk of setting the floor ahead of a clock that is behind. Each item is judged by its own creation time:\n- Access, refresh, guest and step-up tokens: clamped to the floor when made (auth.rs:999-1013), so new sign-ins work.\n- Push registrations: they store the session's clamped iat (api/push.rs:147-149), so they are fine.\n- Recovery codes: they raise the epoch from max(now, epoch) + 1 (recovery_codes.rs:268-292), so they are fine.\n- Staff password resets: they keep only at_ms in a file, never compared with the floor (staff_resets.rs:124-137).\n- LAN helper route tokens: only expires_at is checked (helper_api.rs:96-97, :160-161), never the floor.\n- Bots: they never meet the floor (iat 0, a separate path, auth_extractor.rs:151-158, :295-303), as BACKUP_AND_RECOVERY.md:172 already says.\n- Two things do break:\n  - (i) Lore connect tokens are NOT clamped. created_at = now_micros() (adapter/mod.rs:3725), and it is judged as iat = created_at / 1e6 against the floor (api/lore_auth.rs:112, :166, :200). A member who makes a wabi-sync token after the start while the clock is still behind the floor gets 401 at once. Because created_at is stored, that token stays refused for ever; only a token made after the clock passes the floor works. The one production mint is api/lore.rs:2013.\n  - (ii) Step-up freshness is checked as now - iat <= 120 (admin.rs:1327, auth_credentials.rs:140-144, socketio/wiring_handlers.rs:443). With iat clamped into the future the age is negative, so the 2-minute rule weakens to the step-up token's whole 600 s life (auth_extractor.rs:19) for as long as the clock is behind the floor. If a wrong clock that is ahead put the floor far in the future, that lasts for ever.\n- Nobody is locked out of signing in. JWT decoding does not check iat (auth_extractor.rs:204-206 sets only the leeway, and the clamped test above passes).\n\n(5) Warn and carry on, or refuse to start? I recommend: raise the floor to the trustworthy bound, log a loud warning, and carry on. Refusing would stop the whole community, and on a box with no network time it could stop it for days. That breaks the owner's 'never locked out' rule. With the bound, the only gap left is sign-ins made under an unchanged environment key after both the newest change in the data and the restoring tool's clock.\n\nDesktop hosting clears the server's environment (src-tauri/src/hosting/mod.rs:220) and sets no key (no WABI_JWT_KEY or JWT_SECRET in src-tauri/src). So there the new file key ends every sign-in, the commit bound ends every stored connect token, and the en confirm_restore and msg_snapshot_restored texts (en.json:5981, :6004) become true after this fix.\n\nPlanned tasks and their constraints:\n- No WabiDB record changes. The marker gets one extra text line, read in a way that tolerates anything.\n- The q42 tasks: q42-live-checkpoint-activation-writes-new-key keeps write_sign_out_marker(data) with an unchanged signature, so it is not affected. q42-restore-push-cut-off-pinned-and-desktop-key-error-kept loses its name-tie item, because r1-desktop builds one test that ties the name and the new line together.",
   "options_weighed": [
@@ -1994,5 +1994,568 @@
    "Anything on a real browser or phone. Nothing was run."
   ],
   "plain_summary": "When someone signs in again after a restore, a ban, a password reset or a sign-out, background push usually comes back by itself. The restore texts wrongly say everyone must turn notifications on again, and the Settings switch can still read on in a few cases where the server no longer sends anything. The first task fixes the words in English, Spanish, Thai and the guides, after the restore cut-off has been proven by its own test. The second task adds a read-only server question, 'is this browser's device listed for me and may I use push?'. It answers only about your own account and changes nothing. The third task, in the screens round, makes the switch tell the truth and shows a short note, never to guests. Nobody's cut-off ends without a new sign-in, nothing posts by itself, and no stored WabiDB record changes."
+ },
+ "wf_d0fc9aef-a5a/attack2:simpler-designs-tests-and-owner-words": {
+  "verdict": "needs-changes",
+  "problems": [
+   {
+    "task_id": "r1-restore-sign-out-applies-again-when-clock-catches-up",
+    "severity": "medium",
+    "problem": "The main failing test cannot be built as written. It says to start the server, then 'call the watcher's step with injected now = now+3600+1200' and check tokens. But tests/restore_sign_out_contract.rs runs the real wabi-server binary as a child process. A test cannot inject a time into that process, and the sandbox clock must not be changed. So the one test that would prove the title (a sign-in made after the backup is ended once the clock catches up) has no seam to run through.",
+    "evidence": "core/crates/wabi-server/tests/restore_sign_out_contract.rs:7-11 and :43-49 (Command::new(env!(\"CARGO_BIN_EXE_wabi-server\")) with env_clear and WABI_JWT_KEY). The plan's change step 3 uses Utc::now inside the spawned task.",
+    "fix": "Split the test in two. (1) Keep the contract test, but only for the start: the marker is kept with its pending line, and a token with iat = bound - 60 gets 401. (2) Prove the catch-up in-process, as auth.rs:1548 and lore_auth.rs:489 do: build an AppState, call a seam such as restore_catch_up_tick(&state, now_secs, elapsed), and assert that a token with iat = bound+600 signed with the same key is refused, a fresh login works, and the marker is gone. Say which file holds that test."
+   },
+   {
+    "task_id": "r1-restore-sign-out-applies-again-when-clock-catches-up",
+    "severity": "medium",
+    "problem": "The give-up rules make things less safe and add parts that are not needed. A start commits a new floor only on its first pass, and later starts with the pending line 'commit nothing new'. So repeated sign-outs cannot happen even without a counter. The counter and the 3-start and 24-hour rules do only one thing: they stop a later, correct catch-up. Example: an offline box that gets network time on day 2 never ends the sign-ins the old server made after the backup. That fails answer 42 in the very case the watcher exists for. Under Docker, restart: unless-stopped can also use up three starts in under a minute if the server crashes for some other reason before network time arrives. The moving parts are: a background task, a server-written counter line, a rewrite of the marker through a temp file, and three give-up branches. Each needs its own test.",
+    "evidence": "Plan step 2(b) ('Commit nothing new, because the floor is already there'); restore_clock_step's GiveUp branch; docker-compose.yml restart: unless-stopped (wabi-server service, the plan cites :100; I saw restart: unless-stopped at offset 41 of lines 60-100).",
+    "fix": "Replace 'clock-behind-starts: N' with a single 'waiting-for-clock' line and no counter. Drop both give-up rules. At every start that finds the line: if the clock is caught up, sign out and remove the marker. If not, log one error line and keep watching. The marker then stays until the clock is right, which costs nothing. Tests shrink to Due and Wait plus the two start cases."
+   },
+   {
+    "task_id": "r1-restore-sign-out-applies-again-when-clock-catches-up",
+    "severity": "medium",
+    "problem": "'The clock passed the bound' is treated as proof that the clock is right. When the clock only ticks up to the bound, the second sign-out covers nothing the first floor (bound+1) did not. It still signs out everyone who signed in meanwhile, the owner included, and the log says the clock was earlier than the restore. This happens when the clock is behind by only seconds or minutes, for example one machine that restores and another that starts a little behind it, or an old server whose clock ran a little fast. In those cases a beginner sees an error line and is signed out a second time for no gain.",
+    "evidence": "Plan step 3 (Due when now >= bound); auth_revocations.rs:67-82 (the first floor is already max(now+1, bound+1, ...) after the floor task).",
+    "fix": "Fire the second sign-out only when the wall clock moves forward by more than about 60 s beyond the monotonic clock over one tick, which is a real time sync. Also check at each start. If the clock reaches the bound only by ticking, remove the marker without a second floor and log at info level. Below a small tolerance (for example 5 minutes behind the bound), log a warning instead of an error. Add a pure test for 'ticked' versus 'jumped'."
+   },
+   {
+    "task_id": "r1-cli-marker-carries-restore-time-and-staging-replaces-odd-marker",
+    "severity": "medium",
+    "problem": "The plan dismisses option (e) with a reason that does not hold ('the server does that at its first start'). The restore tool can see both its own clock and the archive's newest commit time before any start, while the operator is still at the console. In the plan's own worst case (same-machine restore, clock behind the backup), the tool's clock is also behind the newest commit, so (e) catches it before anyone can sign in. The server-side check only writes to a log a beginner may never read. The tool also never tells an operator who signs with a key from .env about the one clock-free fix: set a new WABI_JWT_KEY or JWT_SECRET before the first start. Today it only warns when the key is visible in the tool's own environment, and under Docker the key comes from .env through env_file, so the tool usually cannot see it.",
+    "evidence": "instance_archive/mod.rs:1044-1052 and :1138-1150 (env_key_warning checks only the tool's own environment); docker-compose.yml env_file plus its comment that WABI_JWT_KEY comes in from .env; scripts/launch.sh:888 and :924 (writes JWT_SECRET into .env); wabidb commit_index::batcher::read_all_entries (batcher.rs:463-479) can be called from the tool on the stage.",
+    "fix": "In r1-cli: after staging, read the stage's newest commit time (same bounds). If the tool's clock is earlier, print a clear WARNING naming both times: set the clock before the first start. Make it a warning, not a refusal, so nobody is locked out. Always print one true sentence: 'If your server reads WABI_JWT_KEY or JWT_SECRET from .env, putting a new value there before the first start ends every earlier sign-in whatever the clocks say; give any helper nodes the same new value.' Helpers resolve the key themselves (startup.rs:308) and check LAN route tokens with it (lan/mod.rs:85-98, helper_api.rs:91). Add a unit test with an injected tool clock. Put (e) and (d) in options_weighed."
+   },
+   {
+    "task_id": "r1-restore-sign-out-floor-covers-restore-and-newest-change",
+    "severity": "low",
+    "problem": "options_weighed leaves out the clock-free design (c). Having checked it against the code: it is sound in principle but not small, so the plan's choice not to build it is right. It should still be recorded. Mixing a per-restore value, or the current global floor, into the key used for sign-in tokens would mean changing about 25 places that sign or check sign-in tokens (api/auth.rs:981, :1050; auth_credentials.rs:109, :171, :305, :436, :930, :1031, :1085; community_roster.rs:526; blobs.rs:483; auth_extractor.rs:202-219, :399; community.rs:52; admin.rs:1326). Several other things use the same raw key and must not change: LAN route tokens checked by helper processes that read the key on their own (lan/mod.rs:71-98, startup.rs:308, helper_api.rs:91); Lore signed links (lore.rs:2566, :2639); socket stable ids (socketio/shared.rs:2469); and the live checkpoint, which copies config.jwt_secret into a bundle and checks it (instance_checkpoint.rs:171, instance_archive/live.rs:375-388, verify.rs:470). A per-restore value would be a new file in data/, which the archive and audit lists must learn. Lore connect tokens are not sign-in tokens (lore_auth.rs:112), so they still need the floor. Nothing in the repository outside wabi-server checks these tokens (jsonwebtoken appears only in core/crates/wabi-server). A missed signing site would refuse every sign-in, the owner's included.",
+    "evidence": "The paths listed in the problem.",
+    "fix": "Add (c) to options_weighed as 'rejected for this round: clock-free, but touches every sign-in path and the archive lists'. No code change."
+   },
+   {
+    "task_id": "r1-step-up-freshness-counts-from-when-it-was-made",
+    "severity": "low",
+    "problem": "The arithmetic holds: the check is never looser than today. But the stated risk about another TTL is wrong. Unclamped token from this build: exp - 600 = iat, so the answer is the same as today. Clamped token: iat > mint time and exp - 600 = mint time, so the age is real. Token from a build with a longer TTL (900): exp - 600 = mint + 300 > iat, so min = iat, same as today. Token from a build with a shorter TTL (300): exp - 600 = mint - 300 < iat, so made_at = mint - 300 and the age is always 300 s or more. Such a token is always refused, which is stricter, not 'the old answer'. STEPUP_TTL_SECONDS has been 600 since at least 6e9bd60, so the effect is a theoretical admin re-prompt.",
+    "evidence": "auth_extractor.rs:19 (STEPUP_TTL_SECONDS = 600); api/auth.rs:1024-1036 (exp = real now + TTL, iat clamped); admin.rs:1327; auth_credentials.rs:140; wiring_handlers.rs:443.",
+    "fix": "Reword the risk: 'a token from a build with a shorter TTL is treated as older and asks for the password again; never looser.' Add that case to the pure test."
+   },
+   {
+    "task_id": "r1-restore-sign-out-floor-covers-restore-and-newest-change",
+    "severity": "low",
+    "problem": "The bound reads the commit index before the engine opens. I did not check whether the index can be missing the last commits that are in the segment log (it is written by a batcher, batcher.rs:3). If it can, the bound misses the last moments before a backup of a server that was not cleanly stopped. The engine only says that nothing removes index files (engine/mod.rs:366-371).",
+    "evidence": "wabidb/src/commit_index/batcher.rs:3 and :463-479; engine/mod.rs:339-344, :558-563.",
+    "fix": "Have the builder confirm whether the index is flushed before a commit is acknowledged, or at a clean stop. Put the answer in the task's risks. If the index can lag, say so in the log text ('newest indexed change')."
+   },
+   {
+    "task_id": "q42-restore-push-cut-off-pinned-and-desktop-key-error-kept",
+    "severity": "low",
+    "problem": "The changed record in 'tasks' keeps question, group and source but has no orchestrator_note field. The revised note appears only in existing_tasks[0].why. An orchestrator that copies the task record as-is would lose the note.",
+    "evidence": "The plan's tasks[7] has no orchestrator_note key; round8-build-order.json tasks['q42-restore-push-cut-off-pinned-and-desktop-key-error-kept'] has one.",
+    "fix": "Put the revised orchestrator_note text inside the task record itself."
+   },
+   {
+    "task_id": "r1-docs-restore-sign-out-clock",
+    "severity": "low",
+    "problem": "The docs and log lines tell a beginner to run 'sign-everyone-out (operator revoke-all)' but not where or how. Answer 44 is changing how operator console commands are run. PROJECT_STATUS gets the internal label 'round r1'. If the give-up rules are dropped (see above), the '24 hours or three starts' sentences become false.",
+    "evidence": "api/operator.rs:165-183 (/api/operator/revoke-all); api/admin.rs:874 (/revoke/all, the admin-side route); the plan's docs step 1 and step 6.",
+    "fix": "Name both ways: the admin 'sign everyone out' action, and the operator command as documented after answer 44. Drop 'round r1' from PROJECT_STATUS. Keep the docs in step with whichever watcher rules are built. Write the docs after the code, as the plan already says."
+   },
+   {
+    "task_id": "r1-desktop-marker-carries-restore-time-and-replaces-odd-marker",
+    "severity": "nit",
+    "problem": "'Remove them and commit none' could delete real helper programs another agent placed in the git-ignored src-tauri/binaries. The Python text tests check the shared constants and bounds (useful). The docs test only checks that words are present, which the plan admits.",
+    "evidence": "src-tauri/.gitignore:7 (binaries/*); src-tauri/tauri.conf.json:43-46; src-tauri/binaries is empty right now.",
+    "fix": "Remove only the stand-ins this task created, and only if they were not there before."
+   }
+  ],
+  "owner_words_departures": [
+   "Signing everyone out a second time when the clock catches up (the owner too): the owner asked only that everyone be signed out after a restore. The plan puts this cost in the owner question, which is honest.",
+   "Giving up after 24 hours or 3 starts and then leaving sign-ins made after the backup valid: this is the plan's own choice. It works against answer 42 ('If you have to use a backup then it's the safe option'), and it is not needed to avoid repeated sign-outs.",
+   "Treating a clock that ticks past the bound as 'the clock is right' and signing everyone out again: the plan's choice, not the owner's.",
+   "Marker mode 0644, the 2020-2100 bounds, rewriting a pending marker with the larger time, and removing a non-regular marker inside a private staging tree: the plan's choices. They are reasonable, and they touch no live data.",
+   "Raising a Lore connect token's creation time, and the step-up freshness rule: the plan's choices. They are needed so the restore floor locks no one out, which is the owner's standing rule.",
+   "The owner question offers clock strategies to a beginner who asked for judgement calls on technical points. It also leaves out the one clock-free remedy an operator can actually take: a new WABI_JWT_KEY or JWT_SECRET in .env before the first start. Each sentence in the question is true, but this is a technical call the plan could make, and then tell the owner what was done."
+  ],
+  "notes": "What I confirmed by reading the code (at HEAD 06910fd/e829f67; git status was clean). The floor function and the restore step are at auth_revocations.rs:67-127, and they run at state.rs:643, after the engine opens (state.rs:552). The commit index lives at data/wabidb/global/commit-index, and read_all_entries (batcher.rs:463-479) stops at the first missing file. Nothing removes index files (engine/mod.rs:366-371). Sign-in tokens get their iat clamped but keep exp = real clock + TTL (api/auth.rs:959-992, :999-1013). Access tokens last 15 minutes and refresh tokens 30 days (auth.rs:984-991). A refresh makes new tokens with a fresh iat, so a sign-in made after the backup can go on through refreshes until a floor ends it. Decoding checks only exp, with 60 s leeway (auth_extractor.rs:202-210). Lore connect tokens store created_at = now_micros (adapter/mod.rs:3712-3726) and are checked against the floors (lore_auth.rs:112, :200). The WabiStore trait method is at wabidb/src/engine/wabi_store.rs:1045, and it is implemented only there and in the adapter. Adding a parameter changes no stored record layout (rule 5 is kept). The step-up freshness checks are at admin.rs:1327, auth_credentials.rs:140 and wiring_handlers.rs:443, and STEPUP_TTL_SECONDS = 600 (auth_extractor.rs:19). The desktop server clears its environment (src-tauri/src/hosting/mod.rs:219-235), so desktop restores rely on the new file key. src-tauri/binaries is git-ignored. The task ids named in depends_on and conflicts_with exist in round8-build-order.json. r8c3-docs is in round 8c, and both q42 tasks are in round 8d. The existing q42 record has question, group, source and orchestrator_note.\n\nOption (a), the floor alone with no watcher. These sign-ins stay valid: those the old server made after max(marker time, newest commit, the start clock), when the server signs with a key from .env. That happens only when the restore tool's clock was also behind, which in practice means a same-machine restore, before time sync, on a board with no clock battery. They stay valid indefinitely through refreshes until someone runs sign-everyone-out, changes a password, or bans the account. When the tool's clock is right, the marker time alone covers every sign-in made before the restore, whatever the server's clock is at start.\n\nOption (e), a clock check in the restore tool, catches that exact case at the console. Options (a)+(e)+(d) are smaller than the watcher and close most of the gap. A watcher without a counter or give-up rules, firing only on a real forward jump of the clock, is a reasonable addition for hand-copied restores, which have no tool to run (e).\n\nSign-ins made while the clock was behind by more than their TTL already expire when the clock syncs, because their exp comes from the wrong clock. So the second sign-out matters for them only when the clock was behind by minutes to days.\n\nNot checked: how fast time sync usually happens on Docker on a small board, on systemd-timesyncd, or on a laptop running the desktop app. That is general knowledge and nothing in the repository shows it. Also not checked: whether the commit index can lag the segment log; whether src-tauri tests can build here without system libraries; where AppState spawns its start-up tasks; whether rotate-signing-key refuses while the server is running."
+ },
+ "wf_d0fc9aef-a5a/attack2:start-path-and-lock-out": {
+  "verdict": "needs-changes",
+  "problems": [
+   {
+    "task_id": "r1-restore-sign-out-applies-again-when-clock-catches-up",
+    "severity": "medium",
+    "problem": "The plan gives up after 'the third start still behind'. A crash or restart loop can use up that count in seconds, before the clock ever syncs. Then the marker is removed with no catch-up sign-out, which is the case the task exists for. A board that starts before its network time arrives and fails later in start-up (any error after the sign-out step) is restarted by Docker (restart: unless-stopped, per the plan). Three quick failed starts and the marker is gone. The start count is also not needed for its stated purpose. A later start that finds the line already 'commits nothing new', so a board that restarts every night is not signed out again and again.",
+    "evidence": "The plan's restore_clock_step returns GiveUp when starts_so_far >= 3 'at a start'. Step 2(b) removes the marker 'without a new floor'. Every start that reaches auth_revocations::apply_restore_sign_out counts. That call is at state.rs:645 at HEAD, and many steps can still fail after it (state.rs:648 onward). The 24-hour limit uses this run's monotonic time only, so a server that restarts every few hours never reaches it and only the start count ends the wait.",
+    "fix": "Drop the start count. Give up on total running time instead: the watcher rewrites a 'clock-behind-seconds: N' line about once an hour, and the server gives up when N reaches 24 hours. Or count only starts whose run lasted at least an hour. A later start that finds the line keeps committing nothing new, as planned."
+   },
+   {
+    "task_id": "r1-restore-sign-out-applies-again-when-clock-catches-up",
+    "severity": "medium",
+    "problem": "The watcher counts the job as done when the clock reaches the bound by ticking forward, without ever being set right. It then removes the marker and logs 'sign-ins made after the backup have ended'. On a same-machine restore that is false: the bound is the backup's newest change, and sign-ins the old server made between that change and the real restore time are later than the bound. The plan's risk line 'It does no harm beyond that sign-out' is wrong. It also ends the wait and reports success.",
+    "evidence": "Due = now >= bound, with bound = max(marker time, newest commit). On a same-machine restore with a slow clock, the marker time is also slow, so the bound is the newest commit time B. Example: a board with no clock battery that lost power keeps a saved time about an hour old, ticks forward without a network, and reaches B after up to an hour. The second floor is then about B+2 (it is the larger of now+1 and the first floor+1, from global_floor at auth_revocations.rs:67-82). Old-server sign-ins with issue times between B+2 and the real restore time stay valid under a WABI_JWT_KEY or JWT_SECRET from .env.",
+    "fix": "Count it as caught up only when the clock was actually set. Compare how far the wall clock moved since start-up with the monotonic time that passed; a jump of more than about 60 seconds means the clock was set. If the clock only ticked, keep waiting (subject to the give-up), or at least log the give-up text and not 'have ended'. Add a test with an injected tick-only clock."
+   },
+   {
+    "task_id": "r1-restore-sign-out-floor-covers-restore-and-newest-change",
+    "severity": "medium",
+    "problem": "'Newest change' is the largest timestamp over every commit-index entry ever written. One commit stamped by a wrongly fast clock at any time in the server's history (for example 2030 or 2099) then sets the bound for every later restore and every later rotate-signing-key. Each of those starts sets the floor to that time, logs a clock error, waits 24 hours and then logs a give-up that tells the owner to set a clock that is already right. A smaller fast step (a server clock that ran hours fast once) gives a needless second sign-out of everyone hours later. Today one such glitch affects only the floors made at that moment.",
+    "evidence": "The commit time is stamped from SystemTime::now at wabidb sequencer/mod.rs:464-467 (microseconds, i64; a clock before 1970 gives 0). The plan takes 'the largest timestamp_micros/1e6 within the same bounds'. The index is never pruned: there is no remove call in wabidb/src/commit_index/. The archive copies everything under data except lock files (instance_archive/mod.rs:1286-1298), so the index travels with every backup.",
+    "fix": "Use the timestamp of the entry with the highest commit_seq (the last commit), not the largest over all entries. A clock that steps back slightly is then still handled by taking the largest over the last few entries only. Write the risk into the owner question and the docs."
+   },
+   {
+    "task_id": "r1-restore-sign-out-applies-again-when-clock-catches-up",
+    "severity": "low",
+    "problem": "Two problems when the marker rewrite fails after the floor was committed. (1) The plan refuses the start with the floor task's 'Do not delete <marker>' message. At that point everyone is already signed out, so deleting the marker only gives up the catch-up. The owner is told the opposite of the safe way out. (2) Under Docker's automatic restart, each refused retry commits one more sign-everyone-out entry (the floor moves up one second per try) and the server never starts. The 'remove' case today is no better, so this is not a new way to fail, but the message is wrong.",
+    "evidence": "Plan step 2(c), 'refuse the start with the do-not-delete message of the floor task'. The floor commit comes first in step 2(a). Today's removal failure at auth_revocations.rs:112-117 already refuses with 'remove it by hand and start again'.",
+    "fix": "Give the rewrite failure its own message: 'everyone was signed out; the marker could not be updated (<cause>); make the data folder writable, or remove the marker to skip the second sign-out once the clock is right'. Or rewrite the marker before committing, but only if a crash between the two is shown to still commit a floor at the next start (as written, a line with no floor behind it would skip the floor, so keep commit-first)."
+   },
+   {
+    "task_id": "r1-restore-sign-out-applies-again-when-clock-catches-up",
+    "severity": "low",
+    "problem": "A crash between the watcher's second sign-out and the marker's removal makes the next start (clock now caught up, line present) commit a third sign-out of everyone. Also, the plan does not say what the watcher does if revoke_all_tokens_at fails (a commit error): it must not remove the marker.",
+    "evidence": "Plan step 2(b): if now >= bound, commit global_floor_at(store, now, None) and remove the marker. Nothing records that the catch-up already happened. update_revocations (state.rs:1167-1198) returns an error on a commit failure.",
+    "fix": "Write the first floor value into the marker ('first-floor: F1'). At a start with the line, if the stored global epoch is already above F1 and the clock has reached the bound, remove the marker without a new floor. In the watcher, on an error, log it and try again at the next tick; remove the marker only after Ok."
+   },
+   {
+    "task_id": "r1-restore-sign-out-floor-covers-restore-and-newest-change",
+    "severity": "low",
+    "problem": "A restore tool with a wrongly fast clock (year 2099), feeding a server whose clock is right, has a cost the plan understates. The floor is raised to 2099 for good (the projection only lets it go up). The server logs a clock error for 24 hours, then a give-up line telling the owner to set the server's clock, which is already right. The owner question does not mention this. I found no lock-out once r1-lore and r1-step-up land (details in notes). The 2020-2100 bounds stop overflow only; they do not judge whether a time is plausible.",
+    "evidence": "The parse bound in the plan is 1_577_836_800..=4_102_444_800, so 2099-01-01 (4_070_908_800) is accepted. The floor is then 4_070_908_801. That fits i64 at api/auth.rs:1011-1012, and lore created_at_micros 4.07e15 is below i64::MAX. GlobalFloor must only go up (wabidb projections/auth_revocations.rs:180-189). The sequencer has no upper limit on a GlobalFloor (the auth_revocations preflight uses 'now' only for PruneToken, at :253).",
+    "fix": "Keep the bound (raising the floor never weakens a sign-out). The error and give-up text should name which source was ahead (the marker's restore time or the newest change) and say that a restore tool's clock may be the wrong one. Add one sentence to the owner question and the docs: a wrong restore-tool clock raises the sign-out time for good, which is harmless except for odd times shown for Lore tokens."
+   },
+   {
+    "task_id": "r1-desktop-marker-carries-restore-time-and-replaces-odd-marker",
+    "severity": "low",
+    "problem": "Backups include a pending marker, so a snapshot taken while the server was waiting can carry 'clock-behind-starts: N'. The command-line task says the rewrite drops that line. The desktop task only says 'rewritten with the larger of its old time and now'. If the desktop keeps the line, the next start takes the 'line present, clock behind' branch and 'commits nothing new' for a tree whose floor does not cover the restore.",
+    "evidence": "instance_archive/mod.rs:1286-1298 leaves out only lock files when building an archive, so data/signed-out-on-restore is archived. This is plan step 2(b) of r1-restore-sign-out-applies-again-when-clock-catches-up.",
+    "fix": "State that the desktop writer, like the command-line one, keeps only the old line and the time line, and add a desktop test with a staged marker that holds 'clock-behind-starts: 2'."
+   },
+   {
+    "task_id": "r1-cli-marker-carries-restore-time-and-staging-replaces-odd-marker",
+    "severity": "nit",
+    "problem": "'Mode 0644' with a creating umask of 077 (common for root on hardened hosts) still gives 0600, so a root-written marker stays unreadable. That is the case the change is for. The server's read should also check the file type after opening, not only lstat before it.",
+    "evidence": "The plan only says 'created with mode 0644'. Today's writer uses private_new_file (mod.rs:1130).",
+    "fix": "Call set_permissions(0o644) (fchmod) after creating the file, in both writers. In the server, call fstat on the opened handle and refuse a file that is not regular."
+   },
+   {
+    "task_id": "r1-restore-sign-out-applies-again-when-clock-catches-up",
+    "severity": "nit",
+    "problem": "The count is described two ways. The title and summary say it gives up 'at the third start still behind'. The rule (n >= 3 at a start, with the first start writing 1) and test (3), 'a marker with clock-behind-starts: 3 ... is removed', give up at the fourth start.",
+    "evidence": "Plan change 1 and 2(b), and failing_test (3).",
+    "fix": "Pick one and make the title, the rule and the test agree, or remove the count as in the first problem."
+   },
+   {
+    "task_id": "r1-restore-sign-out-floor-covers-restore-and-newest-change",
+    "severity": "nit",
+    "problem": "state.rs line numbers moved since the plan was read. HEAD is now e829f67.",
+    "evidence": "apply_restore_sign_out is now called at state.rs:645 (plan: :643), load_owner at :638, update_revocations at :1167 (plan: :1146-1153) and revoke_all_tokens at :1254 (plan: :1233-1235). The engine opens around state.rs:551-608.",
+    "fix": "The builder re-greps these before editing."
+   }
+  ],
+  "owner_words_departures": [
+   "Answer 42 ('everyone signed out... the safe option'): the plan's give-up after three starts can end the wait before the clock syncs (a restart loop at boot), and a clock that only ticks to the bound reports success while the post-backup gap is still open. In both cases the post-backup sign-ins stay valid under a .env key, against answer 42.",
+   "Owner's standing rule (never lock the owner out): checked and held. With the floor ahead of the clock (18 months behind, or 2099 ahead), the owner can still sign in, refresh, step up and use wabi-sync once r1-lore and r1-step-up land. The rewrite-failure refusal is no worse than today's removal-failure refusal, but its 'do not delete' text points the owner away from the safe way out."
+  ],
+  "notes": "I read the repository at HEAD e829f67 (git status --short was clean). The plan was written against 92ddd7b.\n\nWHAT I CONFIRMED (from the code):\n\n1. Floor arithmetic and checks.\n- global_floor is at auth_revocations.rs:67-82, apply_restore_sign_out at :92-127, the strict-advance rule at wabidb projections/auth_revocations.rs:180-189.\n- is_revoked refuses only iat < epoch (state.rs:330-333), so a token whose iat equals the floor is accepted.\n- authenticated_issue_time (api/auth.rs:999-1013) raises iat to max(now, epoch, account floor). It is used for sign-in, guest, recovery and refresh pairs (generate_account_jwts, auth.rs:952-994; callers :431, :535, :730, :850, :918) and for step-up (auth.rs:1020-1041).\n\n2. The refresh exchange while the clock is behind.\n- decode_token checks only exp, with 60 s leeway (auth_extractor.rs:201-210).\n- consume_refresh refuses through is_revoked (auth_credentials.rs:318-320). A gap token has iat = F1 = epoch, so it passes. The new pair gets iat = F1 again.\n\n3. The jsonwebtoken crate (11.0.0, from Cargo.lock:2817; source read under ~/.cargo/registry) never checks iat. nbf is off by default (validation.rs:130), and only exp and nbf are compared with the clock (validation.rs:267-290). So an iat later than exp, or in the future, is accepted.\n\n4. Everything that compares a credential's creation time with the floor (found by grepping is_revoked, is_token_revoked, account_watermark and push_session_cut_off):\n- JWT access, refresh, guest and step-up tokens: raised to the floor when made.\n- Socket.IO: checked at connect (socketio/shared.rs:1367-1368), and again after every update_revocations through disconnect_revoked_sockets (state.rs:1191-1193, shared.rs:304-321).\n- The call-state socket (/ws): rechecks once a second, per the doc comment at state.rs:1210-1212 (I did not read the loop itself).\n- Push: the registration stores session_iat = auth.iat (api/push.rs:149-150); delivery filters with push_session_cut_off (push.rs:575). A legacy record with an empty jti is judged by updated_at_ms, and with a far-future floor it stays cut off, as it would after any sign-out.\n- Lore connect tokens are NOT raised today (adapter/mod.rs:3725 now_micros; lore_auth.rs:112, :166, :200). r1-lore fixes this. The trait default at wabidb engine/wabi_store.rs:1045 and the WdbAdapter impl at adapter/mod.rs:545 are the only implementers. Callers: lore.rs:2013, lore_auth.rs:368, tests/lore_credential_contract.rs:128 and :698.\n- Step-up freshness: three sites (admin.rs:1327, auth_credentials.rs:140, socketio/wiring_handlers.rs:443). The ownership-transfer path (auth_credentials.rs:195-199) has no freshness check today. STEPUP_TTL_SECONDS = 600 (auth_extractor.rs:19).\n- Upload, whiteboard and booster 'is_revoked' calls are the upload registry's own list, not the floor.\n- I found no floor check on media, relay, LAN-route or signed download links (grep only; not read in depth).\n\n5. Numbers for a clock 18 months behind:\n- Bound B is about 1_797_030_900 (2026-12-11 23:15 UTC). The clock reads about 1_749_683_700. F1 = 1_797_030_901.\n- A sign-in during the gap gets iat 1_797_030_901, access exp 1_749_684_600 and refresh exp 1_752_275_700. It is accepted.\n- When network time arrives, every gap JWT is already expired (its exp is in the old clock's time), so people sign in again whatever the watcher does. Only gap Lore connect tokens depend on the second floor.\n\n6. A clock wrongly ahead (2099): after the two r1 fixes, the owner can sign in for ever. The floor stays at about 4.07e9, every later sign-out adds +1, and the only visible effect is the Lore token list showing a 2099 createdAt (lore.rs:2053).\n\n7. The commit index.\n- wabidb::commit_index::batcher::read_all_entries is pub (commit_index/mod.rs:9; batcher.rs:463-480).\n- A missing folder or a missing 00000000.widx gives Ok(empty). A file shorter than its header gives empty.\n- A torn tail, either all zeros or an unsealed file with a plausible length, is accepted. Other corruption gives an error, and the engine's own read at open (engine/mod.rs:339-341) would then refuse the start anyway.\n- Timestamps are wall-clock microseconds written by the old server (sequencer/mod.rs:464-467).\n- Nothing prunes .widx files.\n- The engine's lock is <data>/wabidb/.lock and is taken at engine/mod.rs:254-255, after any read made before open. The early read is read-only and unlinks nothing (rule 9 holds). If another process holds the lock, open fails afterwards and the value is thrown away.\n\n8. Archive contents.\n- The V1 archive has only directory and file entries (instance_archive/mod.rs:913-944), so a symlink marker cannot come from an archive.\n- The stage is target_parent/.wabi-restore-<uuid>, made private (mod.rs:869-875). remove_dir_all on stage/data/signed-out-on-restore therefore stays inside the stage.\n- Archives include a pending marker; only lock files are left out (mod.rs:1286-1298).\n- rotate_signing_key requires a stopped server (mod.rs:314-330), and restore refuses an existing target (mod.rs:861). So a second restore or a rotation cannot rewrite the marker while the watcher runs. Only a hand edit can.\n\n9. Who can trigger sign-outs. Only someone who can write the data folder, or the machine's clock, drives the marker path. No member, guest or remote caller can make the server sign everyone out repeatedly through this design. A crafted archive with a 2099 commit time is no worse than today, because a crafted archive can already carry a GlobalFloor of 2099.\n\n10. Installs that update and never restore: with no marker, nothing is read or committed. The Lore clamp changes behaviour only when a floor is ahead of the clock (today, a token minted in the same second as a password change is dead on arrival; after the change it works). The step-up rule gives the same answer for tokens that were not raised.\n\n11. The empty marker, the one-line marker and 'restored\\n' all parse to 'no time' and still sign out.\n\nNOT CHECKED:\n- Whether replication ingest or a passive copy writes commit-index entries carrying the peer's timestamps.\n- Where AppState's other start-up tasks are spawned. If the watcher is spawned inside AppState::new, every test that builds a state with a marker would start a 10-second loop.\n- Whether instance_operations still accepts spawned work during shutdown.\n- How long read_all_entries takes, and how much memory it uses, on a large index (not measured). Each entry is at least 65 bytes on disk plus its reference lists.\n- The /ws once-a-second recheck code itself.\n- The desktop app's restart behaviour.\n- Whether a sign-in itself commits anything. A refresh does write a Token entry through consume_refresh; I did not read that branch in full."
+ },
+ "wf_d0fc9aef-a5a/revise2:r1-restore-sign-out-and-a-wrong-clock": {
+  "reading": "Where I read. git status --short was clean at the start. HEAD is 915902a (two docs/plan commits after e829f67). State.rs lines below are at HEAD. I ran nothing; every claim is from reading.\n\nWHAT I CHECKED, AND WHAT I DECIDED\n\n(1) The watcher and its start counter: DROPPED. Both readers are right.\n- The counter only ever stops a later, correct catch-up. A start that finds the line already commits nothing new, so the counter is not needed to prevent repeated sign-outs.\n- Docker restarts the service by itself (docker-compose.yml:100, restart: unless-stopped). A crash loop could use up three starts in seconds.\n- \"The clock reached the bound\" is not proof that the clock was set. A clock that only ticks up to the bound reports success while sign-ins made after the backup stay valid.\n- The plan's main test cannot be built as written. tests/restore_sign_out_contract.rs:46-48 runs the real binary as a child process (Command::new, env_clear, WABI_JWT_KEY), so a test cannot inject a time.\n- Repairing all of this needs: detecting a clock jump against monotonic time, a \"first-floor\" line to survive a crash, its own message when the marker rewrite fails, and an in-process seam. That is many moving parts for one narrow case.\n- The narrow case is: both the restoring tool's clock and the server's clock are behind, AND the server signs with an unchanged key from .env.\n- A clock-free fix covers that case: a new WABI_JWT_KEY or JWT_SECRET before the first start. scripts/launch.sh:924 writes JWT_SECRET into .env. The tool's own warning appears only when the key is visible in the tool's environment (instance_archive/mod.rs:1046-1051, :1140-1152).\n- So the plan becomes: (a) the floor; (b) the restore tool warns at the console when its clock is earlier than the data's newest change, and always prints the clock-free advice; (c) the server logs the remedy when its clock is behind.\n- What stays open, stated in the log, the docs and the choice: sign-ins the old server made after the backup. They stay valid when both clocks were behind, no warning was heeded and the key comes from .env. They end as soon as the operator sets a new key, or signs everyone out once the clock is right. Today's floor is max(now+1, epoch+1, ...) (auth_revocations.rs:67-82), so a sign-out at a right clock covers them.\n- This is the agent's choice. It departs from answer 42 only in that narrow case. It is put to the owner as one question.\n\n(2) \"Newest change\" as the largest time ever written: ACCEPTED (reader 1, medium).\n- The commit time is stamped from SystemTime::now (wabidb sequencer/mod.rs:464-467).\n- read_all_entries reads every .widx file in order (commit_index/batcher.rs:463-480). Nothing prunes them.\n- So one wrong 2099 stamp at any point in history would set the bound for every later restore.\n- New rule: the largest timestamp among the 1000 entries with the highest commit_seq. This still tolerates a small backward clock step between the last few commits, and an old wrong stamp drops out after 1000 commits.\n- It is a pure function tested on hand-built CommitIndexEntry values (record.rs:117-132).\n\n(3) Can the index lag the segment log? REJECTED as a risk.\n- The sequencer waits for the batcher's fsync before it acknowledges a commit (sequencer/mod.rs:335 \"Wait for the batcher to fsync the entry\", :573-576 flush_now).\n- So every acknowledged commit is in the index.\n\n(4) A wrongly fast restore-tool clock (2099) raises the floor for good: ACCEPTED as a risk, kept.\n- Per-account sign-outs still work: next_user_floor = max(now+1, epoch+1, floor+1) (state.rs:291-297). So a ban, password reset or sign-out everywhere (answer 12) still ends that account's sign-ins after the global floor jumps ahead.\n- Once r1-lore and r1-step-up land, nobody is locked out.\n- The log line names which source was ahead, and says the restoring machine's clock may be the wrong one.\n\n(5) Marker mode: ACCEPTED.\n- private_new_file opens with mode 0o600 (instance_archive/mod.rs:1414-1423).\n- A creating umask can strip 0644, so both writers call set_permissions(0o644) after creating the file.\n- The server checks the file type again with fstat on the opened handle, not only lstat before opening.\n\n(6) Moot now that the watcher is gone: the rewrite-failure message, the crash between the catch-up and the removal, and the desktop keeping a server-written line.\n- Both writers still keep only the old line and the time line, so no stray line survives.\n\n(7) The step-up risk was worded wrongly: ACCEPTED.\n- A token from a build with a shorter TTL gives made_at = mint - (600 - TTL). It is treated as older, so it is stricter, never looser.\n- STEPUP_TTL_SECONDS is 600 (auth_extractor.rs:19).\n\n(8) Line numbers now: apply_restore_sign_out is called at state.rs:645, load_owner at :638, the WabiDB folder is set at :552-554, update_revocations is at :1167 and revoke_all_tokens at :1254. The builder re-greps before editing.\n\n(9) q42: orchestrator_note now sits inside the task record.\n\n(10) Docs naming the sign-out route: ACCEPTED.\n- The admin route is /revoke/all (api/admin.rs:874) and the operator route is /revoke-all (api/operator.rs:183).\n- grep found no screen or TUI caller for /revoke/all, so the docs do not promise a button.\n- The main remedy in the docs is the clock-free one: a new key in .env, then restart. The operator command is named as documented by the q44/r2 operator-door work.\n- \"round r1\" is dropped from PROJECT_STATUS.\n\n(11) src-tauri/binaries: ACCEPTED.\n- It is git-ignored (src-tauri/.gitignore:7) and empty now.\n- A builder removes only the stand-ins it created.\n\n(12) Option (e), a clock check in the restore tool: ACCEPTED as the replacement for the watcher.\n- It is a warning, not a refusal, so an offline box can still be restored.\n\n(13) Option (c), mixing a per-restore value into the signing key: recorded and rejected for this round.\n- It is clock-free, but it touches every place that signs or checks a token, plus LAN helper route tokens and the live-checkpoint bundle. That list is reader 2's evidence (lan/mod.rs:71-98, startup.rs:308, instance_checkpoint.rs:171, among others). I did not reread each site.\n- One missed site would refuse every sign-in.\n\nOTHER FACTS CONFIRMED\n- The engine's index path is <data>/wabidb/global/commit-index (state.rs:553; engine/mod.rs:339-340).\n- A restore writes the marker into stage/data at instance_archive/mod.rs:1006.\n- The desktop writer is src-tauri/src/hosting/archive.rs:415-428, and its caller is at :485.\n- The existing writers keep any existing regular file (mod.rs:1122; archive.rs:417).\n- Refreshes commit: consume_refresh records exchanged ids (auth_credentials.rs:292-340). So refreshes up to the backup are in the index.\n- Sign-ins the old server made after the backup are JWTs only. Stored Lore tokens and push registrations made after the backup are not in the restored tree at all.",
+  "options_weighed": [
+   {
+    "option": "CHOSEN. Floor = max(clock+1, marker time+1, newest recent commit+1, existing floors+1); serve; remove the marker as today. If the clock is earlier than that bound, log one error naming each time and the remedy. The restore tool writes its time, warns at the console when its own clock is earlier than the data's newest change, and always prints the clock-free advice (a new WABI_JWT_KEY or JWT_SECRET before the first start). Lore connect tokens are clamped and step-up freshness is fixed first.",
+    "what_it_gives": "The server always starts. Every credential stored in the backup ends. Sign-ins made after the backup end whenever either clock was right, or whenever the operator follows the printed advice. No background task, no server-written marker lines, no stored-record change, and every rule is testable in-process or through the child-process contract.",
+    "what_it_costs": "When both clocks were behind and the key comes from .env, sign-ins the old server made after the backup stay valid until the operator sets a new key or signs everyone out with a right clock. The log, the tool output and the docs say so.",
+    "verdict": "chosen"
+   },
+   {
+    "option": "Watcher with a start counter and a 24-hour give-up (the plan under review).",
+    "what_it_gives": "An automatic second sign-out when the clock catches up.",
+    "what_it_costs": "A crash loop uses up the counter before the clock syncs. A clock that only ticks to the bound reports success while the gap stays open. The main test cannot inject time into the child process. It also needs a marker rewrite, failure texts and crash-recovery lines.",
+    "verdict": "rejected (both new readers)"
+   },
+   {
+    "option": "Watcher with no counter that fires only on a real clock jump (wall clock against monotonic time, more than 60 s), with a first-floor line in the marker.",
+    "what_it_gives": "Closes the both-clocks-behind gap automatically when a time sync arrives while the server runs.",
+    "what_it_costs": "A jump that happens across a restart cannot be told from a tick, so the start path still has to guess. It needs a background task, a marker rewrite through a temp file, crash handling, an in-process seam and its own failure messages. It signs everyone out a second time, the owner included. All this is for a case the tool warning and the key advice already cover at the console.",
+    "verdict": "rejected for this round; offered to the owner as the alternative in the choice"
+   },
+   {
+    "option": "At start, wait a few minutes for the clock to reach the bound before serving.",
+    "what_it_gives": "One clean sign-out when network time comes quickly.",
+    "what_it_costs": "Every such start is delayed. A box that never syncs waits for nothing and still has the gap.",
+    "verdict": "rejected"
+   },
+   {
+    "option": "Refuse to start while the clock is earlier than the bound.",
+    "what_it_gives": "Nothing is missed.",
+    "what_it_costs": "An offline box, or a desktop app that may not retry (not checked), stays down: a lock-out, against the owner's standing rule.",
+    "verdict": "rejected"
+   },
+   {
+    "option": "The restore tool refuses to restore when its clock is earlier than the data's newest change.",
+    "what_it_gives": "Forces the clock to be fixed before the first start.",
+    "what_it_costs": "An offline owner cannot restore at all. A wrong 2099 stamp inside the last 1000 commits would block every restore.",
+    "verdict": "rejected; a warning instead"
+   },
+   {
+    "option": "The restore tool writes a new JWT_SECRET into .env itself.",
+    "what_it_gives": "A clock-free fix with no operator step.",
+    "what_it_costs": "It edits the owner's configuration outside the data folder. Under Docker the tool may not even see that file. Helper nodes must get the same value by hand.",
+    "verdict": "rejected; printed as advice instead"
+   },
+   {
+    "option": "(c) Mix a per-restore value into the key that signs and checks sign-in tokens.",
+    "what_it_gives": "Clock-free: every older sign-in fails whatever the key source.",
+    "what_it_costs": "It touches every signing and checking site. LAN route tokens, Lore signed links, socket ids and the live-checkpoint bundle use the same raw key and must not change. It adds a new data file the archive lists must learn. One missed site refuses every sign-in.",
+    "verdict": "rejected for this round"
+   },
+   {
+    "option": "Newest change = the largest timestamp over every index entry (the plan under review).",
+    "what_it_gives": "Robust to any backward clock step.",
+    "what_it_costs": "One wrong-fast stamp anywhere in history sets the bound for every later restore and rotation, for good.",
+    "verdict": "rejected (reader 1)"
+   },
+   {
+    "option": "Newest change = the timestamp of the single highest commit_seq.",
+    "what_it_gives": "Not poisoned by old stamps.",
+    "what_it_costs": "A slight backward clock step in the last commits gives a bound below a recent Lore token's creation time.",
+    "verdict": "rejected; the largest over the last 1000 commits is used"
+   },
+   {
+    "option": "Read the newest change after the engine opens, or add an engine accessor.",
+    "what_it_gives": "The read sits next to the rest of the restore step.",
+    "what_it_costs": "It races load_owner's commits, or it changes the wabidb engine.",
+    "verdict": "rejected; read before the engine opens"
+   },
+   {
+    "option": "Use only the marker time, or only the newest commit time; or the archive manifest or file modification times; or add a stored restore time to WabiDB.",
+    "what_it_gives": "Fewer sources.",
+    "what_it_costs": "Each misses a case. Modification times can be forged. A stored time is a rule-5 record change.",
+    "verdict": "rejected"
+   },
+   {
+    "option": "Keep the marker at mode 0600.",
+    "what_it_gives": "No change in mode.",
+    "what_it_costs": "A marker written as root or under rootless Podman cannot be read by the server, so the restore time is lost.",
+    "verdict": "rejected; 0644 set with set_permissions after creation"
+   },
+   {
+    "option": "Cap how far ahead of the clock the floor may go.",
+    "what_it_gives": "Limits a wrongly fast clock.",
+    "what_it_costs": "Fails exactly the board that starts at its image date.",
+    "verdict": "rejected; the 2020-2100 bounds stop overflow only"
+   },
+   {
+    "option": "Refuse to make a Lore connect token while a floor is ahead; or leave the step-up window alone.",
+    "what_it_gives": "One task fewer.",
+    "what_it_costs": "wabi-sync is locked out, or the two-minute password re-check becomes ten minutes.",
+    "verdict": "rejected"
+   },
+   {
+    "option": "Docs only.",
+    "what_it_gives": "No code.",
+    "what_it_costs": "The gap stays silent.",
+    "verdict": "rejected"
+   }
+  ],
+  "tasks": [
+   {
+    "id": "r1-lore-connect-token-made-after-a-cutoff-works",
+    "title": "A Lore connect token made after a sign-out cutoff works at once, because its creation time is raised to that cutoff, as sign-in tokens already are.",
+    "kind": "behaviour",
+    "today": "api/lore.rs (around :2007-2014) mints a connect token. adapter/mod.rs (around :3712-3726) stores created_at_micros = now_micros(). api/lore_auth.rs:112 judges it with iat = created_at/1e6 against the global and account floors. When a floor is ahead of the clock (the restore floor, or a password change in the same second: next_user_floor = now+1, state.rs:291-297), the new token gets 401 at once and for ever. Sign-in tokens are clamped by authenticated_issue_time (api/auth.rs:999-1013); connect tokens are not.",
+    "change": "1. Add a created_at_micros: i64 parameter to WabiStore::lore_mint_token (core/crates/wabidb/src/engine/wabi_store.rs:1045) and to the WdbAdapter version. The adapter stores the value it is given. 2. In mint_connect_token (api/lore.rs, before the mint call), read (epoch, floor) = account_watermark(auth.user_id) (state.rs:284-289) and pass max(now_micros, max(epoch, floor) * 1_000_000), saturating. This is the same rule as authenticated_issue_time. 3. The other callers pass now_micros: api/lore_auth.rs (around :368, a test), and tests/lore_credential_contract.rs (around :128 and :698). Re-grep at HEAD first. 4. No record layout changes. 5. lore_auth.rs:200 stays consistent, because it reads the stored value.",
+    "files": [
+     "core/crates/wabidb/src/engine/wabi_store.rs",
+     "core/crates/wabi-server/src/adapter/mod.rs",
+     "core/crates/wabi-server/src/api/lore.rs",
+     "core/crates/wabi-server/src/api/lore_auth.rs",
+     "core/crates/wabi-server/tests/lore_credential_contract.rs"
+    ],
+    "failing_test": "In api/lore_auth.rs's test module, using fixture() (around :489): set the revocation epoch to now + 3600, as the test at auth.rs:1548 does. Mint through the connect-token handler, then call authenticate(). Assert Ok, and assert that stored created_at_micros / 1e6 >= epoch. Before the change it gives 401, because created_at = now < epoch. Second assertion: after revoke_all_tokens the same token is refused. It cannot prove how wabi-sync behaves on a real machine.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "small",
+    "risks": [
+     "Escaping a later sign-out: revoke-all sets the floor to epoch+1, above any clamped value (auth_revocations.rs:67-82). The test pins this.",
+     "The token list (api/lore.rs, around :2053) shows a future createdAt while a floor is ahead. Cosmetic only.",
+     "The trait signature changes. It is implemented by the trait default and WdbAdapter; LocalWabiStore (wabidb engine/wabi_store.rs:1187) relies on the default. The builder re-greps for `impl WabiStore`."
+    ],
+    "owner_hands": "After a restore, run wabi-sync login once and check that it connects.",
+    "depends_on": [],
+    "conflicts_with": []
+   },
+   {
+    "id": "r1-step-up-freshness-counts-from-when-it-was-made",
+    "title": "The 'confirmed your password in the last two minutes' check counts from when the step-up token was actually made, even when its sign-in time was raised to a sign-out cutoff, and it is never looser than today.",
+    "kind": "behaviour",
+    "today": "A step-up token's iat is clamped to the account's cutoff (api/auth.rs:1020-1041). Its exp is the real mint time + 600 s (auth_extractor.rs:19 STEPUP_TTL_SECONDS = 600). The freshness checks compute now - iat <= 120 at api/admin.rs:1327, auth_credentials.rs:140 and socketio/wiring_handlers.rs:443. When iat is in the future the age is negative, so the token counts as fresh for its whole 10 minutes.",
+    "change": "1. Add pub(crate) fn stepup_made_at(iat, exp) = min(iat, exp - STEPUP_TTL_SECONDS) in auth_extractor.rs. 2. Use now - stepup_made_at(..) <= 120 at all three places. 3. For a token that was not clamped, exp - 600 = iat, so the answer is the same as today.",
+    "files": [
+     "core/crates/wabi-server/src/auth_extractor.rs",
+     "core/crates/wabi-server/src/api/admin.rs",
+     "core/crates/wabi-server/src/auth_credentials.rs",
+     "core/crates/wabi-server/src/socketio/wiring_handlers.rs"
+    ],
+    "failing_test": "A unit test in auth_credentials.rs: sign step-up claims with iat = now + 3600 and exp = now - 200 + 600, drive the path at auth_credentials.rs:140, and assert the 'older than two minutes' refusal. Before the change it is accepted. Add pure tests of stepup_made_at for: an unclamped token (same as iat); a clamped token (gives the real mint time); a token from a build with a 900 s TTL (gives iat, same as today); a token from a build with a 300 s TTL (gives mint - 300, so stricter). It cannot prove the admin screens' wording.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "small",
+    "risks": [
+     "A token from a build with a shorter TTL is treated as older and asks for the password again. It is never looser. The TTL has been 600 for a long time, so this is theoretical.",
+     "An admin who confirmed 3 minutes ago is asked again. That is the documented rule."
+    ],
+    "owner_hands": "After a restore, make someone an admin and check that the password is asked for again after two minutes.",
+    "depends_on": [],
+    "conflicts_with": []
+   },
+   {
+    "id": "r1-restore-sign-out-floor-covers-restore-and-newest-change",
+    "title": "At the first start after a restore, the server signs out every sign-in made up to the latest of its own clock, the restore time written in the marker and the newest recent change in the restored data. When its clock is earlier than that, it still starts and logs one error that names each time and the clock-free remedy. A refusal says what to fix and not to delete the marker.",
+    "kind": "behaviour",
+    "today": "global_floor (auth_revocations.rs:67-82) uses only the clock and the stored floors. apply_restore_sign_out (auth_revocations.rs:92-127) only checks that the marker exists (:98) and never reads it. It commits the floor (:107-110), removes the marker (:112-117) and warns (:122-125). It runs at state.rs:645, after the engine opened (WabiDB folder set at state.rs:552-554) and after load_owner (state.rs:638). When the clock is behind and the server signs with an unchanged WABI_JWT_KEY or JWT_SECRET, sign-ins made later than the clock's reading survive, and nothing is logged. The refusals do not say what to do.",
+    "change": "1. In instance_archive/mod.rs, next to RESTORE_SIGN_OUT_MARKER (:38), add: (a) pub const RESTORE_SIGN_OUT_TIME_PREFIX = \"not-before-unix-seconds: \"; (b) pub fn parse_sign_out_marker_time(bytes) -> Option<u64>, returning the largest plain-decimal value on a line with that prefix within 1_577_836_800..=4_102_444_800, else None (an empty file, the old one-line text and 'restored\\n' give None); (c) pub fn newest_recent_commit_secs(entries: &[CommitIndexEntry]) -> Option<u64>, the largest timestamp_micros/1_000_000 within the same bounds among the 1000 entries with the highest commit_seq; (d) pub fn read_newest_recent_commit(data: &Path) -> Result<Option<u64>>, which calls wabidb::commit_index::batcher::read_all_entries(data/wabidb/global/commit-index) and then (c). A missing folder gives Ok(None). 2. In state.rs, BEFORE the engine opens (before state.rs:552): if lstat finds anything at <data_dir>/signed-out-on-restore, call read_newest_recent_commit. On an error, log a warning and use None. Pass the value to apply_restore_sign_out. The read is read-only and touches no lock file (rule 9). 3. In auth_revocations.rs add a pure global_floor_at(store, now_secs, not_before: Option<u64>) = max(now+1, not_before+1, epoch+1, highest account floor+1), all saturating. global_floor becomes global_floor_at(store, Utc::now, None), so revoke_all_tokens is unchanged. 4. Add apply_restore_sign_out_at(data_dir, engine, store, now, newest_commit) -> Result<Option<RestoreSignOutReport>>; apply_restore_sign_out calls it with Utc::now. (a) If lstat says regular file, open with O_NOFOLLOW|O_NONBLOCK on unix, fstat the handle and refuse to read a non-regular file, read at most 4096 bytes and parse. A read error gives None and logs 'the restore time in <marker> could not be read (<cause>); signing out up to the data's newest change and this clock only'. (b) bound = max(marker time, newest commit). (c) Commit global_floor_at(store, now, bound). (d) Remove the marker as today. The report holds floor, now, marker time, newest commit and clock_behind = bound > now. 5. When clock_behind, log at error level one line: 'this server's clock (<now>) is earlier than the restore time (<marker time>) or the newest change in the restored data (<newest>); every sign-in up to <floor> was ended. One of the clocks is wrong: if it is this server's, sign-ins the old server made after the backup may still be valid when this server signs with WABI_JWT_KEY or JWT_SECRET from .env. Set the clock, then put a new value there and restart (give helper nodes the same value), or sign everyone out once the clock is right. If the restoring machine's clock was the wrong one, nothing is needed.' Name which source was the larger. Always add the floor's time to the existing warning (:122-125). 6. Refusal texts: an inspect or commit failure becomes 'could not record the sign-out that <marker> asks for: <cause>. Fix the cause (for example free disk space or make the data folder writable) and start again. Do not delete <marker>: without it every sign-in made before the restore stays valid.' The removal failure keeps its text and adds 'everyone is already signed out, so removing it by hand is safe.' 7. No stored record changes; it is still Operation::GlobalFloor.",
+    "files": [
+     "core/crates/wabi-server/src/auth_revocations.rs",
+     "core/crates/wabi-server/src/instance_archive/mod.rs",
+     "core/crates/wabi-server/src/state.rs",
+     "core/crates/wabi-server/tests/restore_sign_out_contract.rs"
+    ],
+    "failing_test": "(1) In tests/restore_sign_out_contract.rs (child process, WABI_JWT_KEY unchanged), add a_restore_time_ahead_of_the_clock_still_signs_out_later_sign_ins. Sign a token with iat = now+1800 and exp = now+7200. Write the marker \"sign everyone out at the next start\\nnot-before-unix-seconds: <now+3600>\\n\" and start. Assert that the token gets 401, the marker is gone, and a fresh login works and is accepted. Before the change the token gets 200, because the floor is now+1. (2) In-process unit tests in auth_revocations.rs and instance_archive/mod.rs. Parsing gives None for an empty file, the old line, 'restored', garbage, 1970, 2200 and 20 digits, and Some for a good line. newest_recent_commit_secs on hand-built entries: an old 2099 entry at seq 1 followed by 1500 normal entries gives the normal maximum; a small backward step inside the last 1000 gives the larger; out-of-range stamps are ignored; empty gives None. A missing index folder gives Ok(None). With an engine in a temp folder, apply_restore_sign_out_at with an injected now one hour before the newest commit returns a report with clock_behind = true and a floor above that commit. An unreadable marker (mode 0000; skipped when running as root) still commits a floor. The commit-failure text contains 'Do not delete'. (3) The existing tests at lore_auth.rs (around :488-497) and auth_revocation_recovery_contract.rs:355-399 pass unchanged. These cannot prove behaviour on a real board with no clock battery, how long a large index takes to read, or that the owner reads the log.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "medium",
+    "risks": [
+     "A wrongly fast clock where the marker was written (for example 2099) raises the global floor for good, because the projection lets it only go up (wabidb projections/auth_revocations.rs:180-189). Per-account sign-outs still work (next_user_floor uses epoch+1, state.rs:291-297). Nobody is locked out once r1-lore and r1-step-up land; otherwise only displayed times look odd.",
+     "A wrong-fast stamp inside the last 1000 commits still raises the bound for a restore made soon after. Older stamps no longer do.",
+     "An out-of-range value would overflow iat and stop every sign-in (auth.rs:1011-1012). The bounds and their tests guard this.",
+     "A FIFO or symlink swapped in at the path: read only after lstat, with no-follow and non-blocking, and an fstat check on the handle.",
+     "Reading the whole index once on a start that has a marker costs about the same as the engine's own read at open (engine/mod.rs:339-341). Not measured.",
+     "Under Docker's automatic restart, a removal failure commits one more floor per retry. That is today's behaviour; the message now says removing by hand is safe.",
+     "Anyone who can write the data folder can force everyone to be signed out. They already can today."
+    ],
+    "owner_hands": "On a real small server, restore with WABI_JWT_KEY in .env and the clock set back, then read the error line. Check that an old sign-in and an old wabi-sync login are refused and that a fresh sign-in works.",
+    "depends_on": [
+     "r1-lore-connect-token-made-after-a-cutoff-works",
+     "r1-step-up-freshness-counts-from-when-it-was-made"
+    ],
+    "conflicts_with": [
+     "q42-restore-push-cut-off-pinned-and-desktop-key-error-kept (same contract test file; build this first)"
+    ],
+    "default_when_unset": "A marker with no time line (empty, the line today's tools write, or anything else) uses the clock, the stored floors and the newest recent commit only.",
+    "who_may_change": "Only whoever can write the server's data folder can create or edit the marker."
+   },
+   {
+    "id": "r1-cli-marker-carries-restore-time-and-staging-replaces-odd-marker",
+    "title": "The command-line restore and rotate-signing-key write their own time into a readable sign-out marker; a restore replaces an odd marker entry in its private stage instead of failing; the tool warns when its clock is earlier than the data's newest change; and it always says that a new WABI_JWT_KEY or JWT_SECRET in .env before the first start ends every earlier sign-in whatever the clocks say.",
+    "kind": "behaviour",
+    "today": "write_sign_out_marker (instance_archive/mod.rs:1116-1136) writes one fixed line with private_new_file, mode 0600 (:1130, :1414-1423). It keeps any existing regular file (:1122) and refuses a non-regular entry (:1123-1126). In a restore that entry is inside the private stage (:869-875, :1006), which is deleted on failure, so an archive carrying a directory marker can never be restored. rotate_signing_key writes the marker and then the key; a key failure does not say the sign-out is queued. The tool warns about an env key only when it can see one in its own environment (:1046-1051, env_key_warning at :1140-1152). It never compares its clock with the data.",
+    "change": "1. write_sign_out_marker(data) keeps its signature. It writes \"sign everyone out at the next start\\n\" plus RESTORE_SIGN_OUT_TIME_PREFIX and the tool's UTC seconds when they are within the 2020-2100 bounds; otherwise only the old line, and it prints that this machine's clock looks wrong. Create the file, then set_permissions(0o644) so the umask cannot strip it. 2. An existing regular marker is rewritten through a temp file and a rename, holding only the old line and a time line with the larger of its parsed time and now. An unreadable old marker counts as no time. 3. Add write_sign_out_marker_in_stage(stage_data), used only at :1006. After lstat it removes a symlink with remove_file or a directory with remove_dir_all, only at stage/data/signed-out-on-restore, then writes. rotate_signing_key on a live folder keeps refusing a non-regular entry, now saying '<path> is not a regular file; move it aside and run again'. 4. When replace_signing_key fails after the marker was written, rotate_signing_key adds 'the sign-out marker was already written, so the next start still signs everyone out; run this command again to replace the key'. Add a seam rotate_signing_key_with, like replace_signing_key_with (:1090). 5. Add pure fn tool_clock_warning(tool_now, newest_commit: Option<u64>) -> Option<String>. After staging (and in rotate-signing-key on the live data), call read_newest_recent_commit from the floor task. If the tool's clock is earlier, print 'WARNING: this machine's clock (<t>) is earlier than the newest change in the data (<n>). Set the clock right before the server's first start, or sign-ins made after the backup may stay valid.' It is a warning, not a refusal. An index read error prints one line and goes on. 6. Always print, beside the existing sign-out sentence: 'If your server reads WABI_JWT_KEY or JWT_SECRET from .env, putting a new value there before the first start ends every earlier sign-in whatever the clocks say; give any helper nodes the same new value.' 7. Update the doc comment at :1113-1115 (mode 0644, time line).",
+    "files": [
+     "core/crates/wabi-server/src/instance_archive/mod.rs"
+    ],
+    "failing_test": "Unit tests next to plain_restore_and_key_rotation_leave_the_sign_out_marker. (a) Restore a fixture whose data holds a directory signed-out-on-restore/x. Assert success, a regular marker with mode 0644 under a test umask of 077, and parse_sign_out_marker_time between the clock readings before and after. Before the change it fails with 'is not a regular file'. (b) Rotate with an older timed marker plus a junk line: the time is raised and the junk line is gone. With a later time: it is kept. (c) A key write that fails through the seam: the error says 'still signs everyone out' and the marker exists. (d) Rotate on a live tree with a directory marker still refuses with 'move it aside'. (e) tool_clock_warning returns Some when tool_now < newest and None otherwise and for None. (f) The fixed advice text contains 'WABI_JWT_KEY', 'JWT_SECRET' and 'before the first start'. These cannot prove a run on a real Docker host, under rootless Podman, or that the operator reads the output.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "medium",
+    "risks": [
+     "remove_dir_all outside the stage would delete operator data. Only the stage variant removes anything, and only at that one path after lstat; the stage is private (:869-875).",
+     "A temp file left by a killed run is harmless: the server reads only the exact name.",
+     "A 0644 marker shows other local users that a restore happened. It holds no secret.",
+     "A wrong-fast stamp in the recent commits prints a needless clock warning. It is only a warning."
+    ],
+    "owner_hands": "Run a plain restore and rotate-signing-key on a real machine (once as root) and read the printed lines.",
+    "depends_on": [
+     "r1-restore-sign-out-floor-covers-restore-and-newest-change"
+    ],
+    "conflicts_with": [
+     "q42-live-checkpoint-activation-writes-new-key (calls write_sign_out_marker; the signature is unchanged; build this first)"
+    ]
+   },
+   {
+    "id": "r1-desktop-marker-carries-restore-time-and-replaces-odd-marker",
+    "title": "The desktop app's snapshot restore writes the same timed, readable sign-out marker as the command-line tool (only the old line and the time line), replaces an odd marker entry in its private staging copy, and a test fails if the desktop marker name, time line or bounds drift from the server's.",
+    "kind": "behaviour",
+    "today": "src-tauri/src/hosting/archive.rs:412 repeats the marker name as a literal. write_sign_out_marker (:415-428) writes one fixed line with write_private, keeps any regular file (:417) and refuses a non-regular entry (:418). The caller at :485 throws away the cause, so a snapshot that carries a directory marker can never be restored. Nothing ties the literal to the server constant.",
+    "change": "1. Add SIGN_OUT_TIME_PREFIX = \"not-before-unix-seconds: \". The writer writes the old line, then the prefix and the app's UTC seconds when they are within 1_577_836_800..=4_102_444_800, and sets mode 0644 after creating the file. 2. Only in the staging tree (made private at :363-367): after lstat, remove a symlink with remove_file or a directory with remove_dir_all, then write. A regular file is rewritten with only the old line and a time line holding the larger of its old time and now; other lines are dropped. 3. Leave the error mapping at :485 to q42-restore-push-cut-off-pinned-and-desktop-key-error-kept. 4. Add scripts/tests/test_sign_out_marker_format.py. It reads instance_archive/mod.rs and archive.rs as text, extracts the const declarations (anchored on 'const') for the marker name and the time prefix, asserts each pair is equal, and asserts both files contain 1_577_836_800 and 4_102_444_800. 5. Building the src-tauri tests may need empty stand-ins in the git-ignored src-tauri/binaries. Create only missing ones, remove only those this task created, and commit none.",
+    "files": [
+     "src-tauri/src/hosting/archive.rs",
+     "scripts/tests/test_sign_out_marker_format.py"
+    ],
+    "failing_test": "(a) A desktop unit test near the existing restore tests: a snapshot whose data holds signed-out-on-restore/inner. Run install_restore and assert Ok, a regular 0644 marker, and a time line between the test's clock readings. Before the change it returns Err. (b) A staged regular marker holding an extra line ('clock-behind-starts: 2') ends up with only the old line and a time line. (c) The Python test fails before the change, because the desktop file has no time prefix. It proves the two source texts agree, not that the built app and server agree at runtime. No real desktop restore can be tried here.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "small",
+    "risks": [
+     "remove_dir_all outside staging: only the staging path is touched, after lstat.",
+     "The desktop tests may build here only with stand-in helper binaries (not checked)."
+    ],
+    "owner_hands": "Restore a snapshot in the real desktop app, then sign in again and run wabi-sync login again.",
+    "depends_on": [
+     "r1-restore-sign-out-floor-covers-restore-and-newest-change"
+    ],
+    "conflicts_with": [
+     "q42-restore-push-cut-off-pinned-and-desktop-key-error-kept (edits install_restore at archive.rs:485; build this first)"
+    ]
+   },
+   {
+    "id": "r1-docs-restore-sign-out-clock",
+    "title": "The restore and key-rotation docs say that the sign-out after a restore covers sign-ins up to the latest of the restoring machine's clock, the newest change in the data and the server's clock; that a wrong clock can leave sign-ins made after the backup valid when the key comes from .env; and that a new key in .env before the first start closes that whatever the clocks say.",
+    "kind": "docs",
+    "today": "docs/deployment/BACKUP_AND_RECOVERY.md:172 calls the marker 'a private marker file ... (mode 0600)' and says every sign-in made before the restore is refused. Step 7 at :243 says 'the private marker'. docs/architecture/INSTANCE_RECOVERY_INVENTORY.md:38 says it refuses to start, not what to do. docs/deployment/DESKTOP_HOSTING.md:105-112 says 'a private signed-out-on-restore file'. docs/SECURITY-MODEL.md:593-596 and docs/PROJECT_STATUS.md:133 promise the sign-out with no clock condition. r8c3-docs-restore-step-builds-and-fits-podman (round 8c) adds sentences beside :172.",
+    "change": "1. BACKUP_AND_RECOVERY.md:172: describe data/signed-out-on-restore as a readable marker (mode 0644) holding the restore time. Add: 'The sign-out covers every sign-in made up to the latest of the restore's time, the newest change in the restored data and the server's clock at its first start. If both the restoring machine's clock and the server's clock are behind (a small computer with no clock battery, before it gets the time from the internet), sign-ins the old server made after the backup can stay valid when the server reads WABI_JWT_KEY or JWT_SECRET from .env. The restore command warns when its clock looks behind, and the server logs it. Check the clock before the first start. Whatever the clocks say, putting a new value in .env before the first start (the same value on any helper nodes) ends every earlier sign-in.' Do not repeat r8c3-docs' sentences. 2. Step 7 at :243: 'the private marker' becomes 'the marker'; add 'Check the server's clock before that first start (see the plain restore above).' 3. INSTANCE_RECOVERY_INVENTORY.md:38: add 'It holds the restore time. If the start is refused because the sign-out cannot be recorded, fix the cause and start again; do not delete the file, or every old sign-in stays valid.' 4. DESKTOP_HOSTING.md:105-112: 'a private signed-out-on-restore file' becomes 'a signed-out-on-restore file'. Add: 'The desktop server always signs with this jwt_secret, so the new key ends every sign-in whatever the clock says; the marker ends the wabi-sync logins in the snapshot.' 5. SECURITY-MODEL.md:593-596: after 'overrides the file', add '(up to the latest of the command's time, the newest change in the data and the server's clock; when both clocks are behind, set a new key value before the first start)'. 6. PROJECT_STATUS.md:133: add one clause, 'up to the latest of the restore's time, the data's newest change and the server's clock; the command warns when its clock looks behind'. Do not add a round label. 7. Where the docs name signing everyone out once the clock is right, name the operator's sign-everyone-out command as the operator-door docs describe it (the q44 and r2 tasks), and the admin route. Promise no screen button, because grep found no screen that calls /revoke/all. 8. Leave SELF-HOST-GUIDE.md to r8c3-docs. Leave the desktop locale strings unchanged, because the desktop sign-out holds without a clock condition (src-tauri/src/hosting/mod.rs:219-235 clears the environment). Write this only after the r1 code tasks have landed, and quote their log lines as built.",
+    "files": [
+     "docs/deployment/BACKUP_AND_RECOVERY.md",
+     "docs/deployment/DESKTOP_HOSTING.md",
+     "docs/architecture/INSTANCE_RECOVERY_INVENTORY.md",
+     "docs/SECURITY-MODEL.md",
+     "docs/PROJECT_STATUS.md",
+     "scripts/tests/test_restore_sign_out_clock_docs.py"
+    ],
+    "failing_test": "scripts/tests/test_restore_sign_out_clock_docs.py reads the five files and asserts: the BACKUP_AND_RECOVERY paragraph that names signed-out-on-restore contains 'clock', '0644' and 'before the first start', and no longer contains '(mode 0600)' for this file; step 7 mentions the clock and not 'private marker'; the inventory row contains 'do not delete'; the DESKTOP_HOSTING passage contains 'jwt_secret' and not 'private signed-out-on-restore'; the SECURITY-MODEL rotate paragraph contains 'clock'; the PROJECT_STATUS 8c3 entry contains 'clock' and no 'round r1'. No file contains 'once more when the clock catches up'. It fails before the change. It proves the words are there, not that they are true on a real machine.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "small",
+    "risks": [
+     "Docs that promise more than the code: write after the code tasks and quote their texts.",
+     "The same paragraph as r8c3-docs: build after it and add only these sentences.",
+     "PROJECT_STATUS.md is also edited when rounds are recorded: keep this to one clause."
+    ],
+    "owner_hands": "None.",
+    "depends_on": [
+     "r8c3-docs-restore-step-builds-and-fits-podman",
+     "r1-restore-sign-out-floor-covers-restore-and-newest-change",
+     "r1-cli-marker-carries-restore-time-and-staging-replaces-odd-marker",
+     "r1-desktop-marker-carries-restore-time-and-replaces-odd-marker"
+    ],
+    "conflicts_with": [
+     "r8c3-docs-restore-step-builds-and-fits-podman (same paragraph and step 7; that one first)",
+     "q42-live-checkpoint-activation-writes-new-key (may edit BACKUP_AND_RECOVERY.md and the inventory; build this first)"
+    ]
+   },
+   {
+    "id": "q42-restore-push-cut-off-pinned-and-desktop-key-error-kept",
+    "title": "A test proves that phone notifications stop for devices signed out by a command-line restore, and a desktop restore that cannot write the new key, the sign-out marker or the push step says which and why and leaves the live data alone.",
+    "kind": "test",
+    "today": "Two gaps left by build round 8c3. (1) The docs say push stops after a command-line restore, but only from reading the code. The restore leaves data/signed-out-on-restore, and the first start records the sign-everyone-out entry (auth_revocations::apply_restore_sign_out). push_session_cut_off (state.rs, around :377-404, used in api/push.rs) honours that entry. No test checks that a device registered before the restore is left out afterwards. (2) src-tauri/src/hosting/archive.rs install_restore (:485) turns a failure of write_sign_out_marker or replace_signing_key into one fixed sentence, 'Could not write a new sign-in key ...', and drops the cause. No test drives that failure. The marker-name tie is built by r1-desktop-marker-carries-restore-time-and-replaces-odd-marker.",
+    "change": "1. Add a server test. Register a push device for a signed-in account. Write the restore marker as a restore now leaves it: the old line plus a time line no later than the test's clock. Open the state again. Assert that this device is not deliverable, and that a device registered after a fresh sign-in is. Use the existing push fixtures. If it fails, the docs are wrong: stop and fix the cut-off, not the test. 2. In install_restore, map each failure to its own sentence followed by its cause: 'Could not leave the sign-out marker for the restored community: {e}; nothing was replaced', the key ('Could not write a new sign-in key ...: {e}; nothing was replaced'), and the push step. Add unit tests that make the key write fail (a directory named jwt_secret in staging) and that make drop_push_devices fail. Each asserts that the staging folder is gone and that the live data, its jwt_secret and the snapshot are unchanged. 3. Add no second name-tie test. If scripts/tests/test_sign_out_marker_format.py is missing, stop and report. 4. In tests/restore_sign_out_contract.rs, replace the assertion that the key file is 64 characters long (around :189), which the fixture's old key also passes, with one that the key differs from the fixture's key and is lowercase hex. 5. Building src-tauri tests may need empty stand-ins in the git-ignored src-tauri/binaries. Create only missing ones, remove only those this task created, and commit none.",
+    "files": [
+     "core/crates/wabi-server/tests/restore_sign_out_contract.rs",
+     "core/crates/wabi-server/src/api/push.rs",
+     "src-tauri/src/hosting/archive.rs"
+    ],
+    "failing_test": "(1) is a pin: it passes if the docs are right. Prove it by switching the global-floor check in push_session_cut_off off for a moment, quoting the failure, and restoring the check with git checkout. Never commit it switched off. (2) The desktop unit tests fail before the change on the missing cause, and on a marker failure being reported as a key failure. (4) fails on the fixture's own key before the change.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "small",
+    "risks": [
+     "A production check switched off for the proof must be restored before the commit.",
+     "The desktop error text is shown to the owner: one plain sentence plus the cause.",
+     "The same function and test file as the r1 tasks: build after them."
+    ],
+    "owner_hands": "A desktop restore on a real machine, and push on a real phone after a command-line restore.",
+    "depends_on": [
+     "r1-desktop-marker-carries-restore-time-and-replaces-odd-marker",
+     "r1-restore-sign-out-floor-covers-restore-and-newest-change"
+    ],
+    "conflicts_with": [
+     "r1-desktop-marker-carries-restore-time-and-replaces-odd-marker (same function install_restore; that one first)",
+     "r1-restore-sign-out-floor-covers-restore-and-newest-change (same contract test file; that one first)"
+    ],
+    "question": "42",
+    "group": "q42 restore signs everyone out",
+    "source": "build round 8c3 review notes and docs step (wf_5775abc8-1b0/review8:q42-rotate-signing-key-command #4, review8:q42-desktop-restore-writes-new-signing-key #3, docs8:8c3)",
+    "orchestrator_note": "Added after the read-only review of round 8c3's repairs (wf_32152087-7fa, notes r8c3-marker#4, #6 and r8c3-desktop#5, #7). It covers: separate causes for marker, key and push failures; failing-path tests that leave the live data and the snapshot unchanged; and a key assertion that is not vacuous. Note #5 (the marker-name tie) moved to r1-desktop-marker-carries-restore-time-and-replaces-odd-marker, which also ties the time line and its bounds. Built after the r1 restore tasks, which go at the front of round 8d."
+   }
+  ],
+  "existing_tasks": [
+   {
+    "id": "q42-restore-push-cut-off-pinned-and-desktop-key-error-kept",
+    "action": "change",
+    "why": "Its item (b), the marker-name tie, is now built by r1-desktop-marker-carries-restore-time-and-replaces-odd-marker. It edits install_restore (archive.rs:485) and tests/restore_sign_out_contract.rs, so it must follow the r1 tasks. The watcher task it depended on is dropped. The full record, with question, group, source and orchestrator_note, is in tasks. Recommended order at the front of round 8d: r1-lore-connect-token-made-after-a-cutoff-works, r1-step-up-freshness-counts-from-when-it-was-made, r1-restore-sign-out-floor-covers-restore-and-newest-change, r1-cli-marker-carries-restore-time-and-staging-replaces-odd-marker, r1-desktop-marker-carries-restore-time-and-replaces-odd-marker, r1-docs-restore-sign-out-clock; then q42-live-checkpoint-activation-writes-new-key and this task."
+   },
+   {
+    "id": "q42-live-checkpoint-activation-writes-new-key",
+    "action": "keep",
+    "why": "It calls write_sign_out_marker(data). The signature stays the same (instance_archive/mod.rs:1116). Only the content (a time line) and the mode (0644) change. Build it after r1-cli-marker-carries-restore-time-and-staging-replaces-odd-marker."
+   },
+   {
+    "id": "r8c3-docs-restore-step-builds-and-fits-podman",
+    "action": "keep",
+    "why": "It is queued in round 8c, before every r1 task. Its 'a root-owned marker is harmless because the server only removes it' stays true. r1-docs-restore-sign-out-clock adds only the clock, mode and inventory sentences, after it."
+   }
+  ],
+  "choices": [
+   {
+    "question": "Rarely, a backup is restored on a machine whose clock is behind both while restoring and at the first start (for example a small board with no clock battery and no internet time yet), and the server takes its sign-in key from .env. Then sign-ins the old server made after the backup are not ended. The restore command now warns about a clock that looks behind and says how to close this with a new key, and the server's log says the same. Should the server also sign everyone out a second time by itself when its clock gets corrected later?",
+    "recommended": "No. Keep the warning, the log line and the advice (set the clock, or put a new key value in .env before the first start). Nobody is signed out twice, and nothing can stop the server from starting.",
+    "alternatives": [
+     "Yes. The server watches for its clock being corrected and then signs everyone out once more, you included. This closes the gap with no action from you, but it adds a background watcher with more ways to go wrong."
+    ],
+    "why": "Your answer 42 asks that everyone be signed out after a restore. In this one rare case that needs either a right clock or one step from you. An automatic second sign-out does it without you, but it signs everyone out twice. Neither answer can lock you out."
+   }
+  ],
+  "not_planned": [
+   "The watcher task r1-restore-sign-out-applies-again-when-clock-catches-up from the plan under review: dropped. Its start counter could end the wait before the clock syncs. A clock that only ticks would report success. Its main test could not inject time into the child-process server. It can come back only if the owner answers yes to the choice, and then as a no-counter design that fires on a real clock jump, with an in-process test seam.",
+   "Refusing to start, or waiting at start, while the clock is behind: it could lock the owner out.",
+   "Mixing a per-restore value into the signing key (clock-free): it touches every signing and checking site and the checkpoint bundle. Rejected for this round.",
+   "The restore tool editing .env itself: that file is the owner's configuration outside the data folder.",
+   "Detecting a clock that is slow but still later than the data's newest change: nothing in the restored tree can show it. The docs say to check the clock.",
+   "Updating row 42 and the review notes in docs/plans/2026-12-08-authorization-adjudication.md: the orchestrator records results.",
+   "Bots: their keys never meet the sign-out floor. That is already documented, and no change was asked for.",
+   "Any screen showing the clock warning: the tool output and the log are the signals.",
+   "The experimental live (V2) checkpoint and replication paths (AGENTS.md rule 11)."
+  ],
+  "not_checked": [
+   "Whether replication ingest or a passive copy writes commit-index entries with a peer's timestamps.",
+   "How long read_all_entries takes, and how much memory it uses, on a large real index.",
+   "Whether the Docker restore instructions run the tool with .env loaded, so env_key_warning would fire. The new advice is printed either way.",
+   "Whether the desktop app restarts a server that refused to start.",
+   "Whether src-tauri tests build here without system libraries.",
+   "The exact current lines of the Lore mint call sites (api/lore.rs, adapter/mod.rs, lore_auth.rs:368, lore_credential_contract.rs:128 and :698). These come from the readers; the builder re-greps.",
+   "Whether any screen shows a token's iat (it would show a future time while a floor is ahead).",
+   "Each site in reader 2's list for option (c); I relied on it only to reject that option.",
+   "Whether the restore contract harness captures the child's log output. The log line is therefore proven through the in-process report struct, not by reading the log."
+  ],
+  "plain_summary": "When a backup is restored, the restore tool writes the time into the marker file, and the server signs out every sign-in made up to the latest of that time, the data's newest recent change and its own clock. If the clock looks behind, the restore command warns at once, and the server writes one clear line in its log. Both say that putting a new key value in .env before the first start ends every old sign-in whatever the clocks say. The plan no longer has a background watcher that signs everyone out a second time, because the reviewers showed it could stop waiting too early or report success falsely. Two small fixes come first so nobody is locked out, the restore tools stop failing on an odd marker, no saved database record changes, and nothing touches the live server."
+ },
+ "wf_d0fc9aef-a5a/check2:r1-restore-sign-out-and-a-wrong-clock": {
+  "verdict": "needs-changes",
+  "problems": [
+   {
+    "task_id": "r1-cli-marker-carries-restore-time-and-staging-replaces-odd-marker",
+    "severity": "medium",
+    "problem": "The new advice that is always printed is not true for every setup, and following it as written can stop the server from starting. The advice says 'putting a new value in WABI_JWT_KEY or JWT_SECRET'. (1) The server uses WABI_JWT_KEY first and only falls back to JWT_SECRET. So if .env has both and the owner changes JWT_SECRET, the old key stays in use and nothing ends. (2) Outside debug builds the server refuses any key shorter than 32 bytes. A beginner who types a short new value finds the server will not start. The error can be fixed, but the advice led them into it. The same sentence is copied into the server log line (floor task, step 5) and into the docs task. Simply removing the key from .env is not a way out either, because launch.sh refuses an empty JWT_SECRET.",
+    "evidence": "core/crates/wabi-server/src/secrets.rs:33 (resolve_jwt_secret_with(read_env(\"WABI_JWT_KEY\"), read_env(\"JWT_SECRET\"), ...)); instance_archive/mod.rs:1140-1146 (env_key_warning reads WABI_JWT_KEY first; its comment says the server prefers it); secrets.rs:52-55 (outside debug builds, a key under 32 bytes is refused); scripts/launch.sh:888 and :924 (generate_secret, then JWT_SECRET written into .env); launch.sh:981-982 (JWT_SECRET must be set).",
+    "fix": "Use one text everywhere: the tool output (step 6), the log line (step 5) and the docs: 'change the key your server uses (WABI_JWT_KEY if it is set, otherwise JWT_SECRET) to a new random value of at least 32 characters, for example the output of openssl rand -hex 32, before the first start; give helper nodes the same value.' Extend test (f) so the text must contain 'WABI_JWT_KEY if it is set' and '32'. Add the same check to the docs test."
+   },
+   {
+    "task_id": "r1-restore-sign-out-floor-covers-restore-and-newest-change",
+    "severity": "low",
+    "problem": "The error line fires when the clock is behind the bound by any amount, even one second. A restore made on another machine whose clock runs a few seconds ahead, or an old server whose clock ran slightly fast, gives an error-level line telling a beginner that a clock is wrong and that old sign-ins may still be valid. A small difference like that is normal. Reader 2 asked for a tolerance before. The revision kept 'clock_behind = bound > now' and error level with no tolerance.",
+    "evidence": "Plan floor task step 4 ('clock_behind = bound > now') and step 5 ('When clock_behind, log at error level'). The marker time comes from the restoring machine (CLI step 1), and the newest change comes from commit times written by the old server (wabidb sequencer/mod.rs:464-467, per reader 1; not reread).",
+    "fix": "Keep the floor as planned. Log at error level only when the bound is more than about 5 minutes ahead of the clock; below that, log a warning that says the clocks differ by N seconds. Add one pure test for each side of that line."
+   },
+   {
+    "task_id": "r1-lore-connect-token-made-after-a-cutoff-works",
+    "severity": "nit",
+    "problem": "The plan says 'only the trait default and the adapter implement it'. LocalWabiStore also implements WabiStore. It does not override lore_mint_token today, so only the trait default changes. But a builder who trusts the sentence will not look.",
+    "evidence": "core/crates/wabidb/src/engine/wabi_store.rs:1187 (impl WabiStore for LocalWabiStore; no lore_mint_token inside, checked by grep); wabi_store.rs:1045-1053 (trait default); adapter/mod.rs:3712-3726.",
+    "fix": "Reword to: 'implemented by the trait default and WdbAdapter; LocalWabiStore relies on the default'. The builder re-greps for impl WabiStore."
+   }
+  ],
+  "owner_words_departures": [
+   "Answer 42 ('everyone signed out... the safe option'): the plan leaves one narrow gap. Sign-ins the old server made after the backup stay valid when both clocks were behind and the key comes from .env. The plan says this openly and puts it to the owner as one question. The question is truthful and a beginner can answer it: 'Neither answer can lock you out' holds against the code I read. The remedy it names must be worded as in problem 1, or the gap does not close when .env has both keys.",
+   "Standing owner rule (never lock the owner out): the revised design never refuses or delays a start because of a clock. The one way to fail to start that it adds is a beginner following the key advice with a short value (problem 1). That is recoverable, but it should not be invited."
+  ],
+  "notes": "I read the repository at HEAD 915902a. git status --short was clean. I ran nothing except reads.\n\nWHAT I CONFIRMED (from the code):\n- The bound read is safe on index lag. The sequencer fsyncs the commit index before it answers a commit (wabidb sequencer/mod.rs:325-340 doc comment and :573-576 flush_now). So every commit that was answered is in the index.\n- Memory is not a new risk. read_all_entries loads every entry into memory (commit_index/batcher.rs:463-479). The engine does the same full read at open and then drops it (engine/mod.rs:339-344). A pre-open read that is dropped before the engine opens does not raise peak memory.\n- No code refuses a future iat. A grep for comparisons of iat with now in wabi-server/src found only the step-up check at auth_credentials.rs:140. So clamped tokens are not refused on that ground.\n- The Lore check at lore_auth.rs:200 compares created_at_micros/1e6 with auth.iat. auth.iat is set from the same stored value (lore_auth.rs:160-167). So raising created_at at mint time stays consistent.\n- The account-floor check is iat < watermark (state.rs:346-347), and the global check is iat < epoch (state.rs:331). A token clamped to max(epoch, floor) is therefore accepted, and a later revoke-all (auth_revocations.rs:67-82, epoch+1) ends it.\n- The existing test auth_revocation_recovery_contract.rs:355-388 (symlink marker removed, directory marker refused) fits the plan. The server reads only a regular file, and the removal at auth_revocations.rs:112 stays remove_file.\n- rotate_signing_key's stopped.verify only checks the lock inode (instance_archive/mod.rs:1178-1192). A temp-file rewrite of the marker does not trip it.\n- The desktop writer and caller are at src-tauri/src/hosting/archive.rs:412-428 and :484-490, as the plan says.\n- Every id in depends_on and conflicts_with exists in round8-build-order.json. Notes after the ids in conflicts_with follow the file's existing style.\n- The tasks are small or medium, and each has a failing test that can run in-process or through the child-process contract.\n\nNOT CHECKED:\n- Whether replication ingest writes commit-index entries with a peer's timestamps.\n- Whether the Anchor role runs the same AppState path, so the pre-open read could run on a data folder an Anchor does not own.\n- Whether the step-up test seam at auth_credentials.rs:132-140 can be driven from a unit test without much setup.\n- What name the CLI's temp marker file gets, and whether a leftover one matters to any data-folder audit list. A grep found no audit list that names the marker; I did not read the audit code.\n- Whether the desktop tests build here.\n- Whether the Docker restore instructions run the tool with .env loaded.\n- The /ws once-a-second recheck.\n- Real behaviour on a board with no clock battery. This cannot be tried in this sandbox."
  }
 }
