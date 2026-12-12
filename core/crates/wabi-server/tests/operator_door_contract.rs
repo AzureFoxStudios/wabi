@@ -606,6 +606,7 @@ async fn operator_door_never_turns_the_right_secret_away() {
         ("GET", "/api/operator/status", ""),
         ("GET", "/api/operator/checkpoints/", ""),
         ("POST", "/api/operator/reset-owner", reset.as_str()),
+        ("POST", "/api/operator/revoke-all", ""),
     ] {
         let mut statuses = Vec::new();
         for _ in 0..30 {
@@ -623,7 +624,8 @@ async fn operator_door_never_turns_the_right_secret_away() {
     }
     assert_eq!(*state.owner_user_id.read().await, Some(owner as i64), "no wrong secret reset the owner");
 
-    // Right after the 90 wrong requests, the operator still gets in.
+    // Right after the 120 wrong requests, the operator still gets in, on
+    // status and on revoke-all, both of which were flooded above.
     let (status, body) = call(&door, "GET", "/api/operator/status", Some(SECRET), false, "").await;
     assert_eq!(status, StatusCode::OK, "status with the right secret after a flood: {body}");
     let (status, body) = call(&door, "POST", "/api/operator/revoke-all", Some(SECRET), false, "").await;
