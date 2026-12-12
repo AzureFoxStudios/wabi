@@ -481,6 +481,290 @@ function Write-WabiPlanReport {
   }
 }
 
+# False when ConvertFrom-EnvValue may not give what Compose gives for a .env
+# value (the text after '='): Compose replaces $NAME and ${NAME} in unquoted and
+# double-quoted values, reads a backslash inside quotes as an escape, and a
+# quote that is never closed does not end at the line's end. This follows
+# compose-go's dotenv parser and was not checked against Compose here.
+function Test-WabiEnvValuePlain {
+  param([AllowNull()][string]$Value)
+  if ($null -eq $Value) { return $true }
+  $text = $Value.TrimStart()
+  if ($text.Length -eq 0) { return $true }
+  if ($text[0] -eq [char]'"' -or $text[0] -eq [char]"'") {
+    $close = $text.IndexOf($text[0], 1)
+    if ($close -lt 1) { return $false }
+    $inner = $text.Substring(1, $close - 1)
+    if ($inner.Contains('\')) { return $false }
+    return ($text[0] -eq [char]"'") -or (-not $inner.Contains('$'))
+  }
+  $comment = $text.IndexOf(' #')
+  if ($comment -ge 0) { $text = $text.Substring(0, $comment) }
+  return -not $text.Contains('$')
+}
+
+# How many lines of .env carry one name, and the value of the last one as
+# Compose reads it ("" when there is none): Compose uses the last line of a
+# name. Plain is false when this script cannot be sure of that reading.
+# OtherForm is true when a line names the key without '=': Compose also reads
+# 'NAME: value', and takes the value of a bare NAME from the environment it
+# runs in; Read-WabiEnvLines reads neither.
+function Get-WabiEnvKeyLines {
+  param([object[]]$Entries, [string]$Name)
+  $count = 0
+  $last = $null
+  $otherForm = $false
+  $withoutEquals = '^\s*(?:export\s+)?' + [regex]::Escape($Name) + '\s*(?::.*)?$'
+  foreach ($entry in @($Entries)) {
+    if ($null -eq $entry) { continue }
+    if ($null -eq $entry.Name) {
+      if ($entry.Raw -cmatch $withoutEquals) { $otherForm = $true }
+    } elseif ($entry.Name -ceq $Name) {
+      $count += 1
+      $last = $entry.Value
+    }
+  }
+  return [pscustomobject]@{
+    Name = $Name
+    Count = $count
+    Value = (ConvertFrom-EnvValue $last)
+    Plain = (Test-WabiEnvValuePlain $last)
+    OtherForm = $otherForm
+  }
+}
+
+# True for a value copied from a public example: .env.example,
+# turn-server/README.md and older guides write keys as REPLACE_ME...,
+# replace_with... and YOUR_... (in any letter case).
+function Test-WabiExampleValue {
+  param([AllowNull()][string]$Value)
+  if ([string]::IsNullOrEmpty($Value)) { return $false }
+  return [regex]::IsMatch($Value, '^(?:replace_me|replace_with|your_)', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+}
+
+# What the server makes of a sign-in key: validate_jwt_secret in
+# core/crates/wabi-server/src/secrets.rs, as a release build runs it. Value is
+# what ConvertFrom-EnvValue returned, so one pair of quotes and any comment are
+# already gone and are not removed again. The value is trimmed as Rust's
+# str::trim does, then refused when it is the known development key or has
+# fewer than 32 UTF-8 bytes. Empty: nothing is left after trimming, which the
+# server reads as "not set". Example: it is a public example value.
+function Test-WabiJwtKey {
+  param([AllowNull()][string]$Value)
+  $space = '[\u0009-\u000D\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]+'
+  $trimmed = ""
+  if ($null -ne $Value) { $trimmed = [regex]::Replace($Value, ('^' + $space + '|' + $space + '\z'), '') }
+  $reason = ""
+  if ($trimmed.Length -eq 0) {
+    $reason = "it is empty"
+  } elseif ($trimmed -ceq 'dev-secret-change-in-production') {
+    $reason = "it is the known development key"
+  } elseif ([System.Text.Encoding]::UTF8.GetByteCount($trimmed) -lt 32) {
+    $reason = "it is shorter than 32 characters"
+  }
+  return [pscustomobject]@{
+    Accepted = ($reason.Length -eq 0)
+    Empty = ($trimmed.Length -eq 0)
+    Example = (Test-WabiExampleValue $trimmed)
+    Reason = $reason
+  }
+}
+
+# Why a TURN_HMAC_KEY value cannot be kept: '' (it can), 'empty', 'example' (a
+# public example value), 'placeholder' (it starts with '<') or 'refused' (it has
+# a character the bundled coturn refuses: a code below 33 or above 126, '#', '\'
+# or '"'; turn-server/docker-entrypoint.sh).
+function Get-WabiRelayKeyProblem {
+  param([AllowNull()][string]$Value)
+  if ([string]::IsNullOrWhiteSpace($Value)) { return 'empty' }
+  if (Test-WabiExampleValue $Value) { return 'example' }
+  if ($Value[0] -eq [char]'<') { return 'placeholder' }
+  if ($Value -cmatch '[^\x21-\x7E]|[#\\"]') { return 'refused' }
+  return ''
+}
+
+# 'yes' when something is at that path (a link counts, as it does for the
+# server), 'no' when nothing is, 'unknown' when this user cannot find out.
+function Get-WabiPathPresence {
+  param([string]$Path)
+  try {
+    $null = [System.IO.File]::GetAttributes($Path)
+    return 'yes'
+  } catch {
+    $failure = $_.Exception
+    while ($null -ne $failure) {
+      if ($failure -is [System.IO.FileNotFoundException] -or $failure -is [System.IO.DirectoryNotFoundException]) {
+        return 'no'
+      }
+      $failure = $failure.InnerException
+    }
+    return 'unknown'
+  }
+}
+
+# What this script can see of the server's own data in <Root>/data/wabi-server,
+# read the way resolve_jwt_secret (core/crates/wabi-server/src/secrets.rs) reads
+# it when .env names no sign-in key:
+#   'own-key'      jwt_secret is there, and the server uses it
+#   'fresh'        no jwt_secret, and wabidb is missing or holds only start-up
+#                  coordination files (bootstrap_guard.rs): the server makes a key
+#   'data'         no jwt_secret, and wabidb holds anything else: the server
+#                  refuses to start
+#   'unknown-data' no jwt_secret, and wabidb is there but cannot be listed
+#   'unknown-key'  this user cannot find out whether jwt_secret is there
+function Get-WabiServerDataState {
+  param([string]$Root)
+  $serverData = Join-Path (Join-Path $Root "data") "wabi-server"
+  $key = Get-WabiPathPresence (Join-Path $serverData "jwt_secret")
+  if ($key -eq 'yes') { return 'own-key' }
+  if ($key -ne 'no') { return 'unknown-key' }
+  $database = Join-Path $serverData "wabidb"
+  $there = Get-WabiPathPresence $database
+  if ($there -eq 'no') { return 'fresh' }
+  if ($there -ne 'yes') { return 'unknown-data' }
+  try {
+    foreach ($path in [System.IO.Directory]::GetFileSystemEntries($database)) {
+      $name = [System.IO.Path]::GetFileName($path)
+      $attributes = [System.IO.File]::GetAttributes($path)
+      # Only a regular file counts: a folder or a link with such a name is data.
+      $regular = (($attributes -band [System.IO.FileAttributes]::Directory) -eq 0) -and
+        (($attributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0)
+      $startUp = ($name -ceq '.lock') -or ($name -ceq '.wabi-secret-publication.lock') -or
+        ($name.StartsWith('.wabi-secret-', [System.StringComparison]::Ordinal) -and
+          $name.EndsWith('.tmp', [System.StringComparison]::Ordinal))
+      if (-not ($regular -and $startUp)) { return 'data' }
+    }
+  } catch {
+    return 'unknown-data'
+  }
+  return 'fresh'
+}
+
+# Decides this run's sign-in key and relay key from the lines of .env. A usable
+# key is kept and its line stays as written; a new one is made only when the key
+# is missing, a public example or one the server or the bundled relay refuses.
+# Writes nothing, and no message holds a key.
+#   TurnSecret  the TURN_HMAC_KEY in force after this run (kept or new)
+#   JwtSecret   a new JWT_SECRET, or "" when this run writes none
+#   Answers     the keys this run writes: replaced in place, or added
+#   Notes       what to tell the operator once the files are written
+# A name on more than one line is never changed or added to; the last line's
+# value counts, as for Compose. This throws, before anything is written, only
+# when the server itself would refuse to start for want of a sign-in key.
+function Get-WabiKeyPlan {
+  param([string]$Root, [object[]]$Entries)
+
+  $answers = [ordered]@{}
+  $jwtNew = ''
+  $notes = [System.Collections.Generic.List[object]]::new()
+  $wabiLines = Get-WabiEnvKeyLines $Entries 'WABI_JWT_KEY'
+  $jwtLines = Get-WabiEnvKeyLines $Entries 'JWT_SECRET'
+  $relayLines = Get-WabiEnvKeyLines $Entries 'TURN_HMAC_KEY'
+  $oldNameLines = Get-WabiEnvKeyLines $Entries 'TURN_SHARED_SECRET'
+  $exampleWarning = "in .env is a public example value: anyone who knows it can sign in as any account. This script left it as it is. Replace it with a random value of at least 32 characters; everyone then signs in again."
+
+  # The sign-in key. The server reads WABI_JWT_KEY, else JWT_SECRET, else its own
+  # data/wabi-server/jwt_secret. A line that is empty once trimmed counts as not
+  # set, as for the server, and stays as written.
+  $wabiCheck = Test-WabiJwtKey $wabiLines.Value
+  $jwtCheck = Test-WabiJwtKey $jwtLines.Value
+  $unsure = ""
+  if ($wabiLines.OtherForm -or -not $wabiLines.Plain) { $unsure = 'WABI_JWT_KEY' }
+  elseif ($wabiCheck.Empty -and ($jwtLines.OtherForm -or -not $jwtLines.Plain)) { $unsure = 'JWT_SECRET' }
+  if ($unsure.Length -gt 0) {
+    # Never stop, replace or add a key on a reading this script cannot be sure of.
+    $notes.Add([pscustomobject]@{ Kind = 'warn'; Text = "This script cannot be sure how Compose reads the $unsure line in .env: it has a `$, a backslash inside quotes or a quote that is not closed (Compose may replace `$NAME or read the backslash as an escape), or it has no '=' (Compose also reads 'NAME: value', and a bare NAME from its own environment). So it did not check the sign-in key and left WABI_JWT_KEY and JWT_SECRET as they are. The server checks the key when it starts." })
+  } elseif (-not $wabiCheck.Empty) {
+    if (-not $wabiCheck.Accepted) {
+      $where = ""
+      if ($wabiLines.Count -gt 1) { $where = " It is on $($wabiLines.Count) lines in .env, and the last one counts." }
+      throw "WABI_JWT_KEY in .env is not a sign-in key the server accepts ($($wabiCheck.Reason)), and the server will not start.$where Replace it with a random value of at least 32 characters, or delete it, and run this script again."
+    }
+    if ($wabiCheck.Example) {
+      $notes.Add([pscustomobject]@{ Kind = 'warn'; Text = "WABI_JWT_KEY $exampleWarning" })
+    }
+    # The server does not read JWT_SECRET while WABI_JWT_KEY is set: it stays as it is.
+  } elseif (-not $jwtCheck.Empty) {
+    if ($jwtLines.Count -gt 1) {
+      if (-not $jwtCheck.Accepted) {
+        throw "JWT_SECRET in .env is not a sign-in key the server accepts ($($jwtCheck.Reason)), and the server will not start. It is on $($jwtLines.Count) lines in .env, and the last one counts. Replace it with a random value of at least 32 characters, or delete it, and run this script again."
+      }
+      if ($jwtCheck.Example) {
+        $notes.Add([pscustomobject]@{ Kind = 'warn'; Text = "JWT_SECRET $exampleWarning" })
+      }
+    } elseif ($jwtCheck.Example) {
+      $jwtNew = New-SecretBase64
+      $notes.Add([pscustomobject]@{ Kind = 'warn'; Text = "JWT_SECRET in .env was a public example value. Made a new one; everyone signs in again." })
+    } elseif (-not $jwtCheck.Accepted) {
+      $jwtNew = New-SecretBase64
+      $notes.Add([pscustomobject]@{ Kind = 'warn'; Text = "JWT_SECRET in .env was not one the server accepts ($($jwtCheck.Reason)), so the server could not start with it. Made a new one; everyone signs in again." })
+    }
+  } else {
+    $state = Get-WabiServerDataState $Root
+    if ($state -eq 'own-key') {
+      $notes.Add([pscustomobject]@{ Kind = 'ok'; Text = "The server keeps its own sign-in key in data/wabi-server/jwt_secret; this script wrote no JWT_SECRET." })
+    } elseif ($state -eq 'unknown-key') {
+      $notes.Add([pscustomobject]@{ Kind = 'warn'; Text = "This script could not look inside data/wabi-server, so it cannot tell whether the server has its own sign-in key there, and it wrote no JWT_SECRET. The server uses its own key if it has one and makes one on a first start. If it reports that jwt_secret is missing, put JWT_SECRET back from a copy of .env." })
+    } elseif ($state -eq 'data') {
+      $where = ""
+      if ($jwtLines.Count -gt 1) { $where = " JWT_SECRET is on $($jwtLines.Count) lines in .env; keep only one of them." }
+      throw ("This server has data but no sign-in key in .env or data/wabi-server/jwt_secret, and the server will not start like that. Put JWT_SECRET back from a copy of .env (for example a .env.bak- file). If you have no copy, add JWT_SECRET= followed by a new random value of at least 32 characters by hand; everyone then signs in again.$where This PowerShell line prints such a value: " +
+        '$b = New-Object byte[] 48; [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)')
+    } elseif ($jwtLines.Count -gt 1) {
+      $notes.Add([pscustomobject]@{ Kind = 'warn'; Text = "This script made no sign-in key, because it does not change a name that is on several lines. Keep one JWT_SECRET line and run this script again; a server without data makes its own key on its first start." })
+    } elseif ($state -eq 'fresh') {
+      $jwtNew = New-SecretBase64
+      $notes.Add([pscustomobject]@{ Kind = 'ok'; Text = "Made a new sign-in key (JWT_SECRET)." })
+    } else {
+      $jwtNew = New-SecretBase64
+      $notes.Add([pscustomobject]@{ Kind = 'warn'; Text = "Made a new sign-in key (JWT_SECRET). This script could not look inside data/wabi-server/wabidb: if the server already has accounts, everyone signs in again." })
+    }
+  }
+  if ($jwtNew.Length -gt 0) { $answers['JWT_SECRET'] = $jwtNew }
+  foreach ($lines in @($wabiLines, $jwtLines)) {
+    if ($lines.Count -gt 1) {
+      $notes.Add([pscustomobject]@{ Kind = 'warn'; Text = "$($lines.Name) is on $($lines.Count) lines in .env; this script changed none of them." })
+    }
+  }
+
+  # The relay key coturn and the server share.
+  $turnSecret = $relayLines.Value
+  $relayProblem = Get-WabiRelayKeyProblem $relayLines.Value
+  if ($relayLines.Count -gt 1) {
+    $hint = ""
+    if ($relayProblem -eq 'empty') { $hint = " The last one is empty, so the relay has no key; keep one line and run this script again." }
+    elseif ($relayProblem -eq 'example') { $hint = " The last one is a public example value, so anyone could make relay passwords; replace it by hand." }
+    elseif ($relayProblem -eq 'placeholder') { $hint = " The last one is a placeholder; replace it by hand." }
+    elseif ($relayProblem -eq 'refused') { $hint = " The last one has a character the bundled relay refuses; replace it by hand." }
+    $notes.Add([pscustomobject]@{ Kind = 'warn'; Text = "TURN_HMAC_KEY is on $($relayLines.Count) lines in .env; this script changed none of them.$hint" })
+  } elseif ($relayProblem.Length -gt 0 -and -not $relayLines.Plain) {
+    # As for the sign-in key: never replace a key on a reading that may be wrong.
+    $notes.Add([pscustomobject]@{ Kind = 'warn'; Text = "This script cannot be sure how Compose reads the TURN_HMAC_KEY line in .env: it has a `$, a backslash inside quotes or a quote that is not closed. So it left that line as it is. If the bundled relay does not start, write the key without those characters." })
+  } elseif ($relayProblem.Length -gt 0) {
+    $turnSecret = New-SecretBase64
+    $answers['TURN_HMAC_KEY'] = $turnSecret
+    if ($relayProblem -eq 'refused') {
+      $notes.Add([pscustomobject]@{ Kind = 'warn'; Text = "Made a new TURN_HMAC_KEY: the old one had a character the bundled relay refuses." })
+    } elseif ($relayProblem -eq 'example') {
+      $notes.Add([pscustomobject]@{ Kind = 'ok'; Text = "Made a new TURN_HMAC_KEY, the key coturn and the server share (the old value was the public example)." })
+    } elseif ($relayProblem -eq 'placeholder') {
+      $notes.Add([pscustomobject]@{ Kind = 'ok'; Text = "Made a new TURN_HMAC_KEY, the key coturn and the server share (the old value was a placeholder)." })
+    } else {
+      $notes.Add([pscustomobject]@{ Kind = 'ok'; Text = "Made a new TURN_HMAC_KEY, the key coturn and the server share." })
+    }
+  }
+  if ($oldNameLines.Count -gt 0) {
+    $notes.Add([pscustomobject]@{ Kind = 'info'; Text = "TURN_SHARED_SECRET in .env is not read by anything; you may delete that line." })
+  }
+
+  return [pscustomobject]@{
+    TurnSecret = $turnSecret
+    JwtSecret = $jwtNew
+    Answers = $answers
+    Notes = $notes.ToArray()
+  }
+}
+
 function Write-WabiEnvFiles {
   param(
     [string]$Root,
@@ -497,8 +781,15 @@ function Write-WabiEnvFiles {
   $frontendEnvPath = Join-Path $Root "frontend/.env"
   $caddyPath = Join-Path $Root "Caddyfile"
 
-  $jwtSecret = New-SecretBase64
-  $turnSecret = New-SecretBase64
+  # The lines .env has now; the key rules and the relay rules both read them here.
+  $envEntries = @()
+  if (Test-Path -LiteralPath $envPath) { $envEntries = @(Read-WabiEnvLines $envPath) }
+
+  # A usable sign-in key and relay key are kept. $jwtSecret is a new JWT_SECRET
+  # or "" when this run writes none; $turnSecret is the TURN_HMAC_KEY in force.
+  $keyPlan = Get-WabiKeyPlan -Root $Root -Entries $envEntries
+  $jwtSecret = $keyPlan.JwtSecret
+  $turnSecret = $keyPlan.TurnSecret
 
   $hasDomain = -not [string]::IsNullOrWhiteSpace($ResolvedDomain)
   if ($hasDomain) {
@@ -582,16 +873,14 @@ function Write-WabiEnvFiles {
   $relayRaw = @{}
   $relayCount = @{}
   foreach ($name in $relayNames) { $relayRaw[$name] = @(); $relayCount[$name] = 0 }
-  if (Test-Path -LiteralPath $envPath) {
-    foreach ($entry in @(Read-WabiEnvLines $envPath)) {
-      if ($null -eq $entry.Name) { continue }
-      foreach ($name in $relayNames) {
-        # Names are case-sensitive, as Compose and the server read them.
-        if ($entry.Name -ceq $name) {
-          $existingRelay[$name] = $entry.Value
-          $relayRaw[$name] += $entry.Raw
-          $relayCount[$name] += 1
-        }
+  foreach ($entry in $envEntries) {
+    if ($null -eq $entry.Name) { continue }
+    foreach ($name in $relayNames) {
+      # Names are case-sensitive, as Compose and the server read them.
+      if ($entry.Name -ceq $name) {
+        $existingRelay[$name] = $entry.Value
+        $relayRaw[$name] += $entry.Raw
+        $relayCount[$name] += 1
       }
     }
   }
@@ -651,9 +940,16 @@ function Write-WabiEnvFiles {
     if ($relayOn -and $hasSecret -and [string]::IsNullOrWhiteSpace($secretText)) {
       $relayOn = $false
       $relayReason = "secret-empty"
-    } elseif ($relayOn -and $hasSecret -and $secretText -ne $turnSecret) {
+    } elseif ($relayOn -and $hasSecret -and $secretText -cne $turnSecret) {
+      # Compared exactly, letter case included, with the TURN_HMAC_KEY in force.
       $relayOn = $false
       $relayReason = "secret-differs"
+    } elseif ($relayOn -and (-not $hasSecret) -and [string]::IsNullOrWhiteSpace($turnSecret)) {
+      # Only when TURN_HMAC_KEY is on several lines and the last is empty: this
+      # script changes none of them, and the server refuses to start with the
+      # relay on and no relay key.
+      $relayOn = $false
+      $relayReason = "key-empty"
     } elseif ($relayOn -and $uriByHand -and (($markSwitch -ne 'true') -or [string]::IsNullOrWhiteSpace($uriText))) {
       $relayOn = $false
       $relayReason = "uri-by-hand"
@@ -679,7 +975,7 @@ function Write-WabiEnvFiles {
     }
   }
   # The server signs with WABI_TURN_SECRET when it is set; coturn checks TURN_HMAC_KEY.
-  $relaySecretDiffers = $relayOn -and $hasSecret -and ($secretText -ne $turnSecret)
+  $relaySecretDiffers = $relayOn -and $hasSecret -and ($secretText -cne $turnSecret)
 
   $envContent = @"
 FRONTEND_URL=$baseUrl
@@ -793,8 +1089,9 @@ gateway.$ResolvedDomain {
   # .env: values that follow this run's answers change; every other key of the
   # template is added only when missing; every other line stays as written.
   $envAnswerNames = @('FRONTEND_URL', 'PUBLIC_URL', 'ALLOWED_ORIGINS', 'TURN_EXTERNAL_IP', 'TURN_REALM',
-    'ENABLE_TURN_PROFILE', 'VITE_TURN_SERVER', 'JWT_SECRET', 'TURN_HMAC_KEY')
-  # Never added as a default: a sign-in or relay key is either this run's answer or left alone.
+    'ENABLE_TURN_PROFILE', 'VITE_TURN_SERVER')
+  # Never added as a default: a sign-in or relay key is written only when
+  # Get-WabiKeyPlan made a new one ($keyPlan.Answers), and is left alone otherwise.
   $neverDefault = @('JWT_SECRET', 'WABI_JWT_KEY', 'TURN_HMAC_KEY')
   # Names whose lines are always removed. None yet.
   $envRetired = @()
@@ -813,6 +1110,7 @@ gateway.$ResolvedDomain {
     if ($null -eq $entry.Name) { continue }
     if ($envAnswerNames -ccontains $entry.Name) { $envAnswers[$entry.Name] = $entry.Value }
     elseif ($relayAnswers.Contains($entry.Name)) { $envAnswers[$entry.Name] = $relayAnswers[$entry.Name] }
+    elseif ($keyPlan.Answers.Contains($entry.Name)) { $envAnswers[$entry.Name] = $keyPlan.Answers[$entry.Name] }
     elseif ($neverDefault -cnotcontains $entry.Name) { $envDefaults[$entry.Name] = $entry.Value }
   }
 
@@ -845,6 +1143,12 @@ gateway.$ResolvedDomain {
   Write-WabiPlanReport -Plan $envPlan -HoldsSecrets $true -ShowValues $shownValues
   Write-WabiPlanReport -Plan $frontendPlan -HoldsSecrets $true
   Write-WabiPlanReport -Plan $caddyPlan -HoldsSecrets $false
+  # What happened to the sign-in key and the relay key. Never a value.
+  foreach ($note in @($keyPlan.Notes)) {
+    if ($note.Kind -eq 'warn') { Write-Warn $note.Text }
+    elseif ($note.Kind -eq 'ok') { Write-Ok $note.Text }
+    else { Write-Host "  $($note.Text)" }
+  }
 
   return @{
     BaseUrl = $baseUrl
@@ -890,14 +1194,16 @@ function Get-WabiNextSteps {
   if ($Result.RelayReason -eq "hand-on") {
     $lines.Add([pscustomobject]@{ Text = "  Call relay: on at $($Result.RelayUri). WABI_TURN_ENABLED in .env is on (set by you); this script left the relay lines as they were."; Color = 'White' })
     if ($Result.RelaySecretDiffers -and $Result.TurnEnabled) {
-      $lines.Add([pscustomobject]@{ Text = "  Warning: WABI_TURN_SECRET in .env (set by you) differs from TURN_HMAC_KEY, which this script writes new on every run, so the bundled relay would refuse the server's relay passwords. Delete WABI_TURN_SECRET unless it belongs to another relay."; Color = 'Yellow' })
+      $lines.Add([pscustomobject]@{ Text = "  Warning: WABI_TURN_SECRET in .env (set by you) differs from TURN_HMAC_KEY, so the bundled relay would refuse the server's relay passwords. Delete WABI_TURN_SECRET unless it belongs to another relay."; Color = 'Yellow' })
     }
   } elseif ($Result.RelayReason -eq "hand-off") {
     $lines.Add([pscustomobject]@{ Text = "  Call relay: off. WABI_TURN_ENABLED in .env is off (set by you); this script left it as it was."; Color = 'White' })
   } elseif ($Result.RelayReason -eq "secret-empty") {
     $lines.Add([pscustomobject]@{ Text = "  Call relay: off. WABI_TURN_SECRET in .env (set by you) is empty, and the server treats that as no secret. Delete that line (TURN_HMAC_KEY is used instead) and run this script again."; Color = 'Yellow' })
   } elseif ($Result.RelayReason -eq "secret-differs") {
-    $lines.Add([pscustomobject]@{ Text = "  Call relay: off. WABI_TURN_SECRET in .env (set by you) differs from TURN_HMAC_KEY, which this script writes new on every run, so the bundled relay would refuse the server's relay passwords. Delete WABI_TURN_SECRET and run this script again."; Color = 'Yellow' })
+    $lines.Add([pscustomobject]@{ Text = "  Call relay: off. WABI_TURN_SECRET in .env (set by you) differs from TURN_HMAC_KEY, so the bundled relay would refuse the server's relay passwords. Delete WABI_TURN_SECRET and run this script again."; Color = 'Yellow' })
+  } elseif ($Result.RelayReason -eq "key-empty") {
+    $lines.Add([pscustomobject]@{ Text = "  Call relay: off. TURN_HMAC_KEY is on more than one line in .env and the last one is empty, so the server would have no relay key and would refuse to start with the relay on. Keep one TURN_HMAC_KEY line (this script fills an empty one) and run this script again."; Color = 'Yellow' })
   } elseif ($Result.RelayReason -eq "uri-by-hand") {
     $lines.Add([pscustomobject]@{ Text = "  Call relay: off. WABI_TURN_URI in .env is set by you but WABI_TURN_ENABLED is not. If that address is right, set WABI_TURN_ENABLED=true in .env yourself; later runs of this script keep it."; Color = 'Yellow' })
   } elseif ($Result.RelayOn) {

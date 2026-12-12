@@ -153,12 +153,24 @@ What `setup-forWindows.ps1` does on later runs: it keeps every line of `.env`
 it does not own, exactly as written and in place (comments, your own keys,
 `WABIDB_ROOT_KEY`, `WABI_JWT_KEY`). It changes only the values that follow
 this run's answers (`FRONTEND_URL`, `PUBLIC_URL`, `ALLOWED_ORIGINS`,
-`TURN_EXTERNAL_IP`, `TURN_REALM`, `ENABLE_TURN_PROFILE`, `VITE_TURN_SERVER`,
-its own relay lines, and, for now, a new `JWT_SECRET` and `TURN_HMAC_KEY` on
-every run, which signs everyone out), adds any other default key that is
-missing, and never resets one you changed. A value that follows the answers
-replaces one you edited by hand, such as a longer `ALLOWED_ORIGINS`. Before it
-changes `.env`, `frontend/.env` or `Caddyfile` it saves the old file as
+`TURN_EXTERNAL_IP`, `TURN_REALM`, `ENABLE_TURN_PROFILE`, `VITE_TURN_SERVER`
+and its own relay lines), adds any other default key that is missing, and never
+resets one you changed. It keeps a usable `JWT_SECRET` and `TURN_HMAC_KEY`. It
+makes a new one, and says so, only when the key is missing, a public example
+value or placeholder, or one the server or the bundled relay refuses; a new
+`JWT_SECRET` means everyone signs in again, and none is written when
+`WABI_JWT_KEY` is set or the server has its own key in
+`data/wabi-server/jwt_secret`. A key name on more than one line is never
+changed. A sign-in key line it cannot be sure Compose reads the same way (a
+`$`, a backslash inside quotes, an unclosed quote, or no `=`) is neither
+checked nor changed, and the script says so. It stops before writing anything
+when `WABI_JWT_KEY`, or a
+`JWT_SECRET` on more than one line, is one the server refuses, or when the
+server has data and no sign-in key in `.env` or in
+`data/wabi-server/jwt_secret`, and says how to put a key back. A value that
+follows the answers replaces one you edited by hand, such as a longer
+`ALLOWED_ORIGINS`. Before it changes `.env`, `frontend/.env` or `Caddyfile` it
+saves the old file as
 `<file>.bak-<UTC time>` and prints which keys changed; the copies hold your
 secrets, so delete them when you no longer need them. It keeps any
 `WABI_TURN_ENABLED`, `WABI_TURN_URI` or `WABI_TURN_SECRET` line you set
@@ -169,7 +181,7 @@ PowerShell 5.1. It records the values it wrote itself in
 with `-DisableTurn` or without a public address turns off only the switch the
 script turned on. Like `launch.sh`, it stops before writing anything when a kept
 relay line would stop the server, and it leaves the relay off when a
-`WABI_TURN_SECRET` you set differs from the new `TURN_HMAC_KEY`. It also keeps
+`WABI_TURN_SECRET` you set differs from `TURN_HMAC_KEY`. It also keeps
 the relay off when `-PublicIp` is not written as a plain IP address (for example
 `8.8.8`, a single number, or an IPv6 address with a `%` zone). Unlike
 `launch.sh`, it does not check the shape of a `WABI_TURN_URI` you wrote by hand;

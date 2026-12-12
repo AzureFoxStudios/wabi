@@ -922,6 +922,28 @@ class WindowsSetupCallRelayTest(unittest.TestCase):
         self.assertIn('set by you', text)
         self.assertNotIn('If calls get slower, set WABI_TURN_ENABLED=false in .env.', text)
 
+    def test_keys_are_not_new_on_every_run(self):
+        # Text only; WindowsRerunKeysTest in test_setup_windows_behaviour.py runs the rules.
+        text = self.script_text()
+        self.assertNotIn('new on every run', text)
+        self.assertEqual(text.count('differs from TURN_HMAC_KEY, so the bundled relay would refuse'), 2)
+        names = re.search(r'\$envAnswerNames = @\((.*?)\)', text, re.S)
+        self.assertIsNotNone(names, 'the list of answer names is missing')
+        for name in ('JWT_SECRET', 'TURN_HMAC_KEY'):
+            self.assertNotIn(name, names.group(1), f'{name} is still written on every run')
+        # The relay secret is compared with the key in force, letter case included.
+        self.assertIn('$secretText -cne $turnSecret', self.function_body())
+        self.assertNotIn('$secretText -ne $turnSecret', text)
+
+    def test_script_is_plain_ascii(self):
+        # Windows PowerShell 5.1 reads a script without a byte-order mark in the
+        # system code page, so any other character could be read as something else.
+        raw = WINDOWS.read_bytes()
+        self.assertFalse(raw.startswith(b'\xef\xbb\xbf'), 'the script starts with a byte-order mark')
+        other = sorted({number for number, line in enumerate(raw.split(b'\n'), 1)
+                        if any(byte > 126 or (byte < 32 and byte not in (9, 13)) for byte in line)})
+        self.assertEqual(other, [], 'lines with a character outside plain ASCII')
+
     def test_relay_address_must_be_written_in_plain_form(self):
         # .NET accepts 8.8.8, 134744072 and 2001:db8::1%5; coturn or the server refuse them.
         body = self.function_body()
@@ -979,6 +1001,14 @@ class CallRelayDocsTest(unittest.TestCase):
                       'you set yourself, exactly as written', doc)
         self.assertIn('keeps every line of `.env` it does not own', doc)
         self.assertIn('never on Windows or under Windows PowerShell 5.1', doc)
+
+    def test_windows_rerun_is_not_said_to_make_new_keys_every_time(self):
+        # Words only; WindowsRerunKeysTest in test_setup_windows_behaviour.py runs the rules.
+        doc = ' '.join(self.doc().split())
+        self.assertNotIn('on every run, which signs everyone out', doc)
+        self.assertNotIn('differs from the new `TURN_HMAC_KEY`', doc)
+        self.assertIn('keeps a usable `JWT_SECRET` and `TURN_HMAC_KEY`', doc)
+        self.assertIn('stops before writing anything when `WABI_JWT_KEY`', doc)
 
     def test_cgnat_paragraph_mentions_the_setup_scripts(self):
         paragraphs = re.split(r'\n\s*\n', self.doc())

@@ -463,20 +463,17 @@ class WindowsRerunKeepsLinesTest(unittest.TestCase):
         self.assertIn('Changed in .env:', stdout)
         self.assertIn('TURN_EXTERNAL_IP', stdout)
         values = env_lines(out['env'])
-        self.assert_no_secret(stdout + out['stderr'],
-                              self.SECRETS + values['JWT_SECRET'] + values['TURN_HMAC_KEY'])
+        # WABI_JWT_KEY is the sign-in key here, so no JWT_SECRET is written.
+        self.assertFalse('JWT_SECRET' in values, 'a JWT_SECRET line was written next to WABI_JWT_KEY')
+        self.assert_no_secret(stdout + out['stderr'], self.SECRETS + values['TURN_HMAC_KEY'])
 
-        # Same answers again. JWT_SECRET and TURN_HMAC_KEY are still new on
-        # every run in this commit, so the file differs and one more copy is made.
+        # Same answers again: the keys are kept, so nothing differs, nothing is
+        # written and no second copy is made.
         again = self.run_ok(root, self.PUBLIC)
-        self.assertEqual(len(self.copies(root, '.env')), 2)
-        before, after = self.lines(out['env']), self.lines(again['env'])
-        self.assertEqual(len(before), len(after), 'the rerun added or removed lines')
-        changed = {b.split('=', 1)[0] for b, a in zip(before, after) if b != a}
-        self.assertTrue(changed <= {'JWT_SECRET', 'TURN_HMAC_KEY'}, sorted(changed))
-        values = env_lines(again['env'])
-        self.assert_no_secret(again['stdout'] + again['stderr'],
-                              self.SECRETS + values['JWT_SECRET'] + values['TURN_HMAC_KEY'])
+        self.assertEqual(len(self.copies(root, '.env')), 1)
+        self.assertTrue(again['env'] == out['env'], 'the rerun changed .env')
+        self.assertIn('.env (unchanged)', again['stdout'])
+        self.assert_no_secret(again['stdout'] + again['stderr'], self.SECRETS + values['TURN_HMAC_KEY'])
         # The Caddyfile did not change, so it has no copy.
         self.assertEqual(self.copies(root, 'Caddyfile'), [])
 
@@ -556,6 +553,529 @@ class WindowsRerunKeepsLinesTest(unittest.TestCase):
         self.assertEqual(env_lines(out['env'])['TURN_EXTERNAL_IP'], [self.PUBLIC])
         self.assertEqual(len(self.copies(root, '.env')), 1)
         self.assertFalse((self.tmp / 'elsewhere' / '.env').exists())
+
+
+FAKE_JWT_SECRET = 'test-only-sign-in-key-' + 'x' * 30
+FAKE_RELAY_KEY = 'test-only-relay-key-' + 'y' * 30
+FAKE_SERVER_KEY = 'test-only-server-own-key-' + 'k' * 30
+# What the server counts as existing data, and its own key file.
+SEGMENT = {'data/wabi-server/wabidb/0000.seg': b'\x00'}
+OWN_KEY = {'data/wabi-server/jwt_secret': FAKE_SERVER_KEY}
+NEW_SIGN_IN_KEY = 'Made a new sign-in key (JWT_SECRET).'
+NEW_RELAY_KEY = 'Made a new TURN_HMAC_KEY, the key coturn and the server share'
+
+
+@unittest.skipUnless(HAVE_PWSH, 'pwsh not installed')
+class WindowsRerunKeysTest(unittest.TestCase):
+    """A rerun keeps a usable JWT_SECRET and TURN_HMAC_KEY (F3).
+
+    A key is made new only when it is missing, a public example or one the
+    server or the bundled relay refuses, and the script stops before writing
+    only when the server itself would refuse to start for want of a sign-in
+    key. A key line Compose may read differently from this script is never
+    judged. Fake values only.
+
+    What these cannot prove: that a real server keeps its sign-ins after
+    'up -d', a real call through coturn, how Windows PowerShell 5.1 runs it,
+    how Windows reports a folder it may not read, or that Compose reads $NAME,
+    quotes and backslashes the way the script assumes (no Docker here).
+    """
+    PUBLIC = '203.0.113.5'
+
+    def setUp(self):
+        if PWSH_ERROR:
+            self.fail(PWSH_ERROR)
+
+    def run_case(self, env_text: str | None, extra_files: dict | None = None, enable_turn: bool = True,
+                 prepare=None, runs: int = 1) -> dict:
+        """Run the script in a fresh root; runs=2 runs it twice and returns the second run."""
+        with tempfile.TemporaryDirectory(prefix='wabi-win-keys-') as tmp:
+            tmp_path = pathlib.Path(tmp)
+            root = make_root(tmp_path, env_text, extra_files)
+            if prepare:
+                prepare(root)
+            out = None
+            for _ in range(runs):
+                first = out
+                out = run_in_root(tmp_path, root, self.PUBLIC, enable_turn)
+                out['first'] = first
+                out['copies'] = sorted(p.name for p in root.glob('.env.bak-*'))
+            return out
+
+    def ok(self, out: dict) -> dict:
+        self.assertEqual(out['code'], 0, f'the script failed: {out["stderr"][-2000:]}')
+        self.assertIsNotNone(out['json'], 'the runner printed no result')
+        self.assertIsNotNone(out['env'], '.env was not written')
+        return out
+
+    def stopped(self, out: dict, old_text: str | None, before: list[str]):
+        """The script stopped and left the folder as it was (before: its files)."""
+        self.assertNotEqual(out['code'], 0, 'the script did not stop')
+        self.assertIsNone(out['json'], 'the script returned a result')
+        if old_text is None:
+            self.assertIsNone(out['env'], '.env was written although the script stopped')
+        else:
+            self.assertTrue(out['env'] == old_text.encode('utf-8'), '.env changed although the script stopped')
+        self.assertEqual(out['files'], before, 'the script wrote or made something before it stopped')
+
+    @staticmethod
+    def raw_lines(out: dict) -> list[str]:
+        return out['env'].decode('utf-8-sig').splitlines()
+
+    def assert_kept(self, out: dict, text: str, message: str = 'a line that should be kept changed'):
+        """The first lines of .env are still exactly the old ones. Never prints them."""
+        old = text.splitlines()
+        self.assertTrue(self.raw_lines(out)[:len(old)] == old, message)
+
+    def assert_value(self, out: dict, name: str, expected: str):
+        self.assertTrue(env_lines(out['env']).get(name, []) == [expected], f'{name} is not the expected value')
+
+    def one_value(self, out: dict, name: str) -> str:
+        values = env_lines(out['env']).get(name, [])
+        self.assertEqual(len(values), 1, f'.env has {len(values)} {name} lines')
+        return values[0]
+
+    def assert_new_key(self, value: str, old: str):
+        """value is a key this script made: random, long enough, not the old one."""
+        self.assertFalse(value == old, 'the old value is still there')
+        self.assertGreaterEqual(len(value), 32)
+        self.assertRegex(value, r'^[A-Za-z0-9+/=]+$')
+
+    def assert_not_shown(self, out: dict, *values: str):
+        for value in values:
+            self.assertFalse(value in out['stdout'] + out['stderr'], 'the output holds a key or part of one')
+
+    def sign_in_key_lines(self, out: dict) -> list[str]:
+        return [line for line in out['stdout'].splitlines()
+                if 'Made a new' in line and ('sign-in key' in line or 'JWT_SECRET' in line)]
+
+    # Kept keys
+
+    def test_usable_keys_are_kept_and_a_second_run_makes_no_copy(self):
+        text = f'JWT_SECRET={FAKE_JWT_SECRET}\nTURN_HMAC_KEY={FAKE_RELAY_KEY}\n'
+        out = self.ok(self.run_case(text, runs=2))
+        first = self.ok(out['first'])
+        for run in (first, out):
+            self.assert_kept(run, text, 'the two key lines are not kept as written')
+            self.assert_value(run, 'JWT_SECRET', FAKE_JWT_SECRET)
+            self.assert_value(run, 'TURN_HMAC_KEY', FAKE_RELAY_KEY)
+            self.assertNotIn('Made a new', run['stdout'])
+            self.assert_not_shown(run, FAKE_JWT_SECRET, FAKE_RELAY_KEY)
+        # The first run adds the missing defaults and saves one copy; the second changes nothing.
+        self.assertEqual(len(out['copies']), 1, out['copies'])
+        self.assertTrue(out['env'] == first['env'], 'the second run changed .env')
+        self.assertIn('.env (unchanged)', out['stdout'])
+
+    def test_kept_keys_survive_with_existing_data(self):
+        text = f'JWT_SECRET={FAKE_JWT_SECRET}\nTURN_HMAC_KEY={FAKE_RELAY_KEY}\n'
+        out = self.ok(self.run_case(text, SEGMENT))
+        self.assert_kept(out, text)
+        self.assertEqual(self.sign_in_key_lines(out), [])
+
+    def test_matching_relay_secret_keeps_the_scripts_relay_on(self):
+        uri = f'turn:{self.PUBLIC}:3478'
+        text = (f'JWT_SECRET={FAKE_JWT_SECRET}\nTURN_HMAC_KEY={FAKE_RELAY_KEY}\n'
+                f'WABI_TURN_SECRET={FAKE_RELAY_KEY}\nWABI_TURN_ENABLED=true\nWABI_TURN_URI={uri}\n'
+                f'SETUP_WINDOWS_CALL_RELAY_SWITCH=true\nSETUP_WINDOWS_CALL_RELAY_URI={uri}\n')
+        out = self.ok(self.run_case(text))
+        result = out['json']['Result']
+        self.assertTrue(result['RelayOn'])
+        self.assertNotEqual(result['RelayReason'], 'secret-differs')
+        self.assertFalse(result['RelaySecretDiffers'])
+        self.assert_kept(out, text, 'a key or relay line changed')
+        self.assert_not_shown(out, FAKE_RELAY_KEY, FAKE_JWT_SECRET)
+
+    def test_relay_secret_that_differs_from_the_kept_key_keeps_the_relay_off(self):
+        # Also when only the letter case differs: the keys are compared exactly.
+        for secret in ('test-only-another-relay-secret-' + 'w' * 20, FAKE_RELAY_KEY.upper()):
+            with self.subTest(secret=secret[:14]):
+                text = (f'JWT_SECRET={FAKE_JWT_SECRET}\nTURN_HMAC_KEY={FAKE_RELAY_KEY}\n'
+                        f'WABI_TURN_SECRET={secret}\n')
+                out = self.ok(self.run_case(text))
+                result = out['json']['Result']
+                self.assertFalse(result['RelayOn'])
+                self.assertEqual(result['RelayReason'], 'secret-differs')
+                self.assertEqual(env_lines(out['env'])['WABI_TURN_ENABLED'], ['false'])
+                relay = [l['Text'] for l in out['json']['NextSteps'] if 'Call relay:' in l['Text']]
+                self.assertEqual(len(relay), 1, relay)
+                self.assertIn('differs from TURN_HMAC_KEY, so the bundled relay would refuse', relay[0])
+                self.assert_value(out, 'TURN_HMAC_KEY', FAKE_RELAY_KEY)
+
+    # The relay key
+
+    def test_public_example_relay_key_is_replaced(self):
+        for old in ('REPLACE_ME_openssl_rand_base64_32',    # .env.example
+                    'YOUR_OPERATOR_GENERATED_SECRET',       # turn-server/README.md
+                    'replace_with_long_random_shared_secret', 'Replace_Me_later'):
+            with self.subTest(old=old):
+                text = f'JWT_SECRET={FAKE_JWT_SECRET}\nTURN_HMAC_KEY={old}\n'
+                out = self.ok(self.run_case(text))
+                self.assert_new_key(self.one_value(out, 'TURN_HMAC_KEY'), old)
+                self.assertTrue(self.raw_lines(out)[1].startswith('TURN_HMAC_KEY='), 'the line moved')
+                self.assertIn(NEW_RELAY_KEY + ' (the old value was the public example).', out['stdout'])
+                self.assert_not_shown(out, old, self.one_value(out, 'TURN_HMAC_KEY'))
+                self.assert_value(out, 'JWT_SECRET', FAKE_JWT_SECRET)
+                self.assertEqual(len(out['copies']), 1, 'the old .env was not copied')
+
+    def test_empty_or_bracketed_relay_key_is_replaced(self):
+        for old, words in (('', NEW_RELAY_KEY + '.'),
+                           ('<paste-a-key-here>', NEW_RELAY_KEY + ' (the old value was a placeholder).')):
+            with self.subTest(old=old):
+                out = self.ok(self.run_case(f'JWT_SECRET={FAKE_JWT_SECRET}\nTURN_HMAC_KEY={old}\n'))
+                self.assert_new_key(self.one_value(out, 'TURN_HMAC_KEY'), old)
+                self.assertIn(words, out['stdout'])
+                if old:
+                    self.assert_not_shown(out, old)
+
+    def test_relay_key_the_bundled_relay_refuses_is_replaced(self):
+        for line, old in (('TURN_HMAC_KEY="two words and more than thirty two chars"',
+                           'two words and more than thirty two chars'),
+                          ('TURN_HMAC_KEY=test-only-relay-key-with-a-backslash\\-' + 'y' * 20,
+                           'test-only-relay-key-with-a-backslash'),
+                          ('TURN_HMAC_KEY=test-only-relay-key-with-an-accent-\u00e9-' + 'y' * 20,
+                           'test-only-relay-key-with-an-accent')):
+            with self.subTest(old=old):
+                out = self.ok(self.run_case(f'JWT_SECRET={FAKE_JWT_SECRET}\n{line}\n'))
+                self.assert_new_key(self.one_value(out, 'TURN_HMAC_KEY'), old)
+                self.assertIn('Made a new TURN_HMAC_KEY: the old one had a character the bundled relay refuses.',
+                              out['stdout'])
+                self.assert_not_shown(out, old, 'two words')
+
+    def test_relay_key_line_compose_may_read_differently_is_not_replaced(self):
+        # In double quotes Compose reads the backslash as an escape, so what this
+        # script takes for a refused character may not reach the relay at all.
+        line = 'TURN_HMAC_KEY="test-only-relay\\$key-' + 'y' * 20 + '"'
+        out = self.ok(self.run_case(f'JWT_SECRET={FAKE_JWT_SECRET}\n{line}\n'))
+        self.assert_kept(out, f'JWT_SECRET={FAKE_JWT_SECRET}\n{line}\n', 'the TURN_HMAC_KEY line changed')
+        self.assertEqual(len(env_lines(out['env'])['TURN_HMAC_KEY']), 1)
+        self.assertNotIn('Made a new TURN_HMAC_KEY', out['stdout'])
+        warned = [l for l in out['stdout'].splitlines() if 'cannot be sure how Compose reads' in l]
+        self.assertEqual(len(warned), 1, out['stdout'][-1500:])
+        self.assertIn('the TURN_HMAC_KEY line in .env', warned[0])
+        self.assert_not_shown(out, 'test-only-relay')
+
+    def test_unused_old_relay_secret_name_is_pointed_out(self):
+        text = f'JWT_SECRET={FAKE_JWT_SECRET}\nTURN_SHARED_SECRET=test-only-old-relay-secret\n'
+        out = self.ok(self.run_case(text))
+        self.assertTrue('TURN_SHARED_SECRET=test-only-old-relay-secret' in self.raw_lines(out),
+                        'the TURN_SHARED_SECRET line is gone')
+        self.assert_new_key(self.one_value(out, 'TURN_HMAC_KEY'), '')
+        self.assertIn(NEW_RELAY_KEY + '.', out['stdout'])
+        self.assertIn('TURN_SHARED_SECRET in .env is not read by anything; you may delete that line.', out['stdout'])
+        self.assert_not_shown(out, 'test-only-old-relay-secret')
+
+    def test_relay_key_on_two_lines_is_left_alone_and_named(self):
+        for last, hint in ((FAKE_RELAY_KEY, None),
+                           ('REPLACE_ME_openssl_rand_base64_32', 'a public example value'),
+                           ('"two words"', 'has a character the bundled relay refuses')):
+            with self.subTest(last=last[:10]):
+                text = f'JWT_SECRET={FAKE_JWT_SECRET}\nTURN_HMAC_KEY=test-only-first-relay-key\nTURN_HMAC_KEY={last}\n'
+                out = self.ok(self.run_case(text))
+                self.assert_kept(out, text, 'a TURN_HMAC_KEY line changed')
+                self.assertEqual(len(env_lines(out['env'])['TURN_HMAC_KEY']), 2, 'a TURN_HMAC_KEY line was added')
+                named = [l for l in out['stdout'].splitlines() if 'TURN_HMAC_KEY is on 2 lines in .env' in l]
+                self.assertEqual(len(named), 1, out['stdout'][-1500:])
+                self.assertIn('this script changed none of them', named[0])
+                if hint:
+                    self.assertIn(hint, named[0])
+                self.assertNotIn('Made a new TURN_HMAC_KEY', out['stdout'])
+                self.assert_not_shown(out, 'test-only-first-relay-key', FAKE_RELAY_KEY, 'two words')
+
+    def test_empty_relay_key_on_two_lines_keeps_the_scripts_relay_off(self):
+        # The server refuses to start with the relay on and no relay key, and
+        # this script changes neither line, so it must not switch the relay on.
+        text = f'JWT_SECRET={FAKE_JWT_SECRET}\nTURN_HMAC_KEY=test-only-first-relay-key\nTURN_HMAC_KEY=\n'
+        out = self.ok(self.run_case(text))
+        self.assert_kept(out, text)
+        result = out['json']['Result']
+        self.assertFalse(result['RelayOn'])
+        self.assertEqual(result['RelayReason'], 'key-empty')
+        self.assertEqual(env_lines(out['env'])['WABI_TURN_ENABLED'], ['false'])
+        relay = [l['Text'] for l in out['json']['NextSteps'] if 'Call relay:' in l['Text']]
+        self.assertEqual(len(relay), 1, relay)
+        self.assertIn('Call relay: off. TURN_HMAC_KEY', relay[0])
+
+    # The sign-in key
+
+    def test_short_or_development_jwt_secret_is_replaced_and_said(self):
+        # The server trims the value before it counts: 30 letters inside spaces are
+        # too short, also when the spaces are no-break spaces (two bytes each).
+        for old in ('short', 'dev-secret-change-in-production', 'a' * 31,
+                    '"  ' + 'c' * 30 + '  "', '"\u00a0' + 'c' * 30 + '\u00a0"'):
+            with self.subTest(old=ascii(old[:8])):
+                out = self.ok(self.run_case(f'JWT_SECRET={old}\nTURN_HMAC_KEY={FAKE_RELAY_KEY}\n', SEGMENT))
+                self.assert_new_key(self.one_value(out, 'JWT_SECRET'), old)
+                self.assertTrue(self.raw_lines(out)[0].startswith('JWT_SECRET='), 'the line moved')
+                self.assertRegex(out['stdout'], r'JWT_SECRET in \.env was not one the server accepts \([^)]+\), '
+                                                r'so the server could not start with it\. Made a new one; '
+                                                r'everyone signs in again\.')
+                self.assert_not_shown(out, self.one_value(out, 'JWT_SECRET'))
+                if old != 'short':
+                    self.assert_not_shown(out, old, 'c' * 30)
+                self.assertEqual(len(out['copies']), 1, 'the old .env was not copied')
+                self.assert_value(out, 'TURN_HMAC_KEY', FAKE_RELAY_KEY)
+
+    def test_key_of_exactly_32_bytes_is_kept(self):
+        # The server counts bytes after trimming: 32 are enough, in quotes too.
+        for line in ('JWT_SECRET=' + 'b' * 32, 'JWT_SECRET="' + 'b' * 32 + '"',
+                     'JWT_SECRET=' + '\u00e9' * 16, 'JWT_SECRET=' + 'b' * 32 + ' # mine'):
+            with self.subTest(line=line[:14]):
+                out = self.ok(self.run_case(line + '\n', SEGMENT))
+                self.assert_kept(out, line, 'JWT_SECRET is not kept as written')
+                self.assertEqual(len(env_lines(out['env'])['JWT_SECRET']), 1)
+                self.assertEqual(self.sign_in_key_lines(out), [])
+
+    def test_public_example_jwt_secret_is_replaced_and_said(self):
+        old = 'replace_with_long_random_jwt_secret'
+        out = self.ok(self.run_case(f'JWT_SECRET={old}\n', SEGMENT))
+        self.assert_new_key(self.one_value(out, 'JWT_SECRET'), old)
+        self.assertIn('JWT_SECRET in .env was a public example value. Made a new one; everyone signs in again.',
+                      out['stdout'])
+        self.assert_not_shown(out, 'replace_with_long', self.one_value(out, 'JWT_SECRET'))
+
+    def test_wabi_jwt_key_the_server_refuses_stops_the_script(self):
+        # Two refused values, so no single reason decides the test.
+        for old in ('q7-test-only', 'dev-secret-change-in-production'):
+            with self.subTest(old=old):
+                text = f'WABI_JWT_KEY={old}\nJWT_SECRET={FAKE_JWT_SECRET}\n'
+                out = self.run_case(text)
+                self.stopped(out, text, ['.env', 'frontend/'])
+                self.assertIn('WABI_JWT_KEY in .env is not a sign-in key the server accepts', out['stderr'])
+                self.assertIn('the server will not start', out['stderr'])
+                self.assert_not_shown(out, old, FAKE_JWT_SECRET)
+
+    def test_valid_wabi_jwt_key_is_kept_and_no_jwt_secret_is_written(self):
+        line = f'WABI_JWT_KEY={FAKE_WABI_JWT_KEY}'
+        out = self.ok(self.run_case(line + '\n', SEGMENT))
+        self.assert_kept(out, line, 'WABI_JWT_KEY is not kept as written')
+        self.assertFalse('JWT_SECRET' in env_lines(out['env']), 'a JWT_SECRET line was written')
+        self.assertEqual(self.sign_in_key_lines(out), [])
+        self.assert_not_shown(out, FAKE_WABI_JWT_KEY)
+
+    def test_valid_wabi_jwt_key_leaves_any_jwt_secret_untouched(self):
+        for other in ('short', 'replace_with_long_random_jwt_secret'):
+            with self.subTest(other=other):
+                text = f'JWT_SECRET={other}\nWABI_JWT_KEY={FAKE_WABI_JWT_KEY}\n'
+                out = self.ok(self.run_case(text, SEGMENT))
+                self.assert_kept(out, text, 'JWT_SECRET or WABI_JWT_KEY changed')
+                self.assertEqual(self.sign_in_key_lines(out), [])
+                self.assertNotIn('everyone signs in again', out['stdout'])
+
+    def test_public_example_wabi_jwt_key_is_kept_with_a_warning(self):
+        line = 'WABI_JWT_KEY=replace_with_long_random_jwt_secret'
+        out = self.ok(self.run_case(line + '\n', SEGMENT))
+        self.assert_kept(out, line, 'WABI_JWT_KEY is not kept as written')
+        self.assertFalse('JWT_SECRET' in env_lines(out['env']), 'a JWT_SECRET line was written')
+        warned = [l for l in out['stdout'].splitlines() if 'WABI_JWT_KEY in .env is a public example value' in l]
+        self.assertEqual(len(warned), 1, out['stdout'][-1500:])
+        self.assertIn('[!]', warned[0])
+        self.assert_not_shown(out, 'replace_with_long')
+
+    def test_wabi_jwt_key_on_two_lines_uses_the_last_and_changes_neither(self):
+        text = f'WABI_JWT_KEY=q7-test-only\nWABI_JWT_KEY={FAKE_WABI_JWT_KEY}\n'
+        out = self.ok(self.run_case(text, SEGMENT))
+        self.assert_kept(out, text, 'a WABI_JWT_KEY line changed')
+        self.assertEqual(len(env_lines(out['env'])['WABI_JWT_KEY']), 2)
+        self.assertFalse('JWT_SECRET' in env_lines(out['env']), 'a JWT_SECRET line was written')
+        self.assertIn('WABI_JWT_KEY is on 2 lines in .env; this script changed none of them.', out['stdout'])
+        self.assert_not_shown(out, 'q7-test-only', FAKE_WABI_JWT_KEY)
+
+    def test_key_on_two_lines_whose_last_the_server_refuses_stops_the_script(self):
+        for name in ('WABI_JWT_KEY', 'JWT_SECRET'):
+            with self.subTest(name=name):
+                text = f'{name}={FAKE_WABI_JWT_KEY}\n{name}=q7-test-only\n'
+                out = self.run_case(text, SEGMENT)
+                self.stopped(out, text, ['.env', 'data/', 'data/wabi-server/', 'data/wabi-server/wabidb/',
+                                         'data/wabi-server/wabidb/0000.seg', 'frontend/'])
+                self.assertIn(f'{name} in .env is not a sign-in key the server accepts', out['stderr'])
+                self.assertIn('on 2 lines', out['stderr'])
+                self.assert_not_shown(out, 'q7-test-only', FAKE_WABI_JWT_KEY)
+
+    def test_jwt_secret_on_two_lines_is_left_alone_and_named(self):
+        for last, warned in ((FAKE_JWT_SECRET, False), ('replace_with_long_random_jwt_secret', True)):
+            with self.subTest(last=last[:12]):
+                text = f'JWT_SECRET=short\nJWT_SECRET={last}\n'
+                out = self.ok(self.run_case(text, SEGMENT))
+                self.assert_kept(out, text, 'a JWT_SECRET line changed')
+                self.assertEqual(len(env_lines(out['env'])['JWT_SECRET']), 2)
+                self.assertIn('JWT_SECRET is on 2 lines in .env; this script changed none of them.', out['stdout'])
+                self.assertEqual('public example value' in out['stdout'], warned)
+                self.assertEqual(self.sign_in_key_lines(out), [])
+                self.assert_not_shown(out, FAKE_JWT_SECRET, 'replace_with_long')
+
+    def test_empty_wabi_jwt_key_counts_as_absent_and_both_lines_stay(self):
+        text = f'WABI_JWT_KEY=\nJWT_SECRET={FAKE_JWT_SECRET}\n'
+        out = self.ok(self.run_case(text, SEGMENT))
+        self.assert_kept(out, text, 'WABI_JWT_KEY or JWT_SECRET changed')
+        self.assertEqual(len(env_lines(out['env'])['WABI_JWT_KEY']), 1)
+        self.assertEqual(self.sign_in_key_lines(out), [])
+
+    def test_empty_wabi_jwt_key_does_not_hide_a_refused_jwt_secret(self):
+        # The server reads JWT_SECRET when WABI_JWT_KEY is empty, so the short one is replaced.
+        out = self.ok(self.run_case('WABI_JWT_KEY=""\nJWT_SECRET=short\n', SEGMENT))
+        self.assert_kept(out, 'WABI_JWT_KEY=""', 'the empty WABI_JWT_KEY line changed')
+        self.assert_new_key(self.one_value(out, 'JWT_SECRET'), 'short')
+        self.assertIn('everyone signs in again', out['stdout'])
+
+    def test_key_line_compose_may_read_differently_is_never_judged(self):
+        # Compose replaces $NAME, reads a backslash in quotes as an escape, reads
+        # 'NAME: value' and takes a bare NAME from its own environment, so this
+        # script's reading may be wrong: it must not stop, replace the key or
+        # add one. That Compose reads these lines so is not checked here.
+        for text, name in (('WABI_JWT_KEY=${SIGN_IN_KEY}\n', 'WABI_JWT_KEY'),
+                           ('WABI_JWT_KEY="q7\\"test-only"\nJWT_SECRET=short\n', 'WABI_JWT_KEY'),
+                           ('WABI_JWT_KEY="q7-test-only\n', 'WABI_JWT_KEY'),
+                           ('JWT_SECRET=q7$test\n', 'JWT_SECRET'),
+                           ('WABI_JWT_KEY=\nJWT_SECRET="${SIGN_IN_KEY}"\n', 'JWT_SECRET'),
+                           ('JWT_SECRET=short\nJWT_SECRET=$SIGN_IN_KEY\n', 'JWT_SECRET'),
+                           ('FOO=bar\nWABI_JWT_KEY\n', 'WABI_JWT_KEY'),
+                           ('export JWT_SECRET\n', 'JWT_SECRET'),
+                           ('JWT_SECRET: q7-test-only\n', 'JWT_SECRET'),
+                           ('JWT_SECRET=short\n  WABI_JWT_KEY : q7-test-only\n', 'WABI_JWT_KEY')):
+            with self.subTest(text=text):
+                out = self.ok(self.run_case(text, SEGMENT))
+                self.assert_kept(out, text, 'a sign-in key line changed')
+                values = env_lines(out['env'])
+                self.assertEqual(len(values.get('JWT_SECRET', [])), text.count('JWT_SECRET='), 'a JWT_SECRET line was added')
+                self.assertEqual(self.sign_in_key_lines(out), [])
+                self.assertNotIn('everyone signs in again', out['stdout'])
+                warned = [l for l in out['stdout'].splitlines() if 'cannot be sure how Compose reads' in l]
+                self.assertEqual(len(warned), 1, out['stdout'][-1500:])
+                self.assertIn(f'the {name} line in .env', warned[0])
+                self.assertIn('[!]', warned[0])
+                self.assert_not_shown(out, 'q7', 'SIGN_IN_KEY')
+
+    def test_dollar_in_single_quotes_or_in_a_comment_is_read_as_written(self):
+        long_line = "JWT_SECRET='test-only-$ign-in-key-" + 'x' * 30 + "'"
+        for line in (long_line, 'JWT_SECRET=' + 'b' * 32 + ' # costs $5'):
+            with self.subTest(line=line[:16]):
+                out = self.ok(self.run_case(line + '\n', SEGMENT))
+                self.assert_kept(out, line, 'JWT_SECRET is not kept as written')
+                self.assertNotIn('cannot be sure how Compose reads', out['stdout'])
+                self.assertEqual(self.sign_in_key_lines(out), [])
+        # A short one in single quotes is certain, so it is replaced as any short key is.
+        out = self.ok(self.run_case("JWT_SECRET='q7$test'\n", SEGMENT))
+        self.assert_new_key(self.one_value(out, 'JWT_SECRET'), "'q7$test'")
+        self.assertIn('everyone signs in again', out['stdout'])
+
+    # No sign-in key in .env
+
+    def test_first_run_writes_both_keys_and_says_so(self):
+        out = self.ok(self.run_case(None))
+        self.assert_new_key(self.one_value(out, 'JWT_SECRET'), '')
+        self.assert_new_key(self.one_value(out, 'TURN_HMAC_KEY'), '')
+        self.assertFalse(self.one_value(out, 'JWT_SECRET') == self.one_value(out, 'TURN_HMAC_KEY'))
+        self.assertIn(NEW_SIGN_IN_KEY, out['stdout'])
+        self.assertIn(NEW_RELAY_KEY + '.', out['stdout'])
+        self.assertTrue(out['json']['Result']['RelayOn'])
+        self.assert_not_shown(out, self.one_value(out, 'JWT_SECRET'), self.one_value(out, 'TURN_HMAC_KEY'))
+        self.assertEqual(out['copies'], [])
+
+    def test_servers_own_key_file_means_no_jwt_secret_is_written(self):
+        for text in (None, 'FOO=bar\n'):
+            with self.subTest(env=text):
+                out = self.ok(self.run_case(text, dict(OWN_KEY, **SEGMENT)))
+                self.assertFalse('JWT_SECRET' in env_lines(out['env']), 'a JWT_SECRET line was written')
+                self.assertEqual(self.sign_in_key_lines(out), [])
+                self.assertIn('data/wabi-server/jwt_secret', out['stdout'])
+                self.assertIn('wrote no JWT_SECRET', out['stdout'])
+                self.assert_not_shown(out, FAKE_SERVER_KEY)
+
+    def test_empty_jwt_secret_line_stays_empty_next_to_the_servers_own_key(self):
+        for line in ('JWT_SECRET=', 'JWT_SECRET=""', 'JWT_SECRET=   '):
+            with self.subTest(line=line):
+                out = self.ok(self.run_case(line + '\n', OWN_KEY))
+                self.assert_kept(out, line, 'the empty JWT_SECRET line changed')
+                self.assertEqual(len(env_lines(out['env'])['JWT_SECRET']), 1)
+                self.assertEqual(self.sign_in_key_lines(out), [])
+
+    def test_empty_jwt_secret_line_is_filled_on_a_server_without_data(self):
+        out = self.ok(self.run_case('FOO=bar\nJWT_SECRET=\n'))
+        self.assert_new_key(self.one_value(out, 'JWT_SECRET'), '')
+        self.assertTrue(self.raw_lines(out)[1].startswith('JWT_SECRET='), 'the line moved')
+        self.assertIn(NEW_SIGN_IN_KEY, out['stdout'])
+
+    def test_data_without_any_sign_in_key_stops_the_script(self):
+        data = ['data/', 'data/wabi-server/', 'data/wabi-server/wabidb/', 'data/wabi-server/wabidb/0000.seg']
+        # A comment or a longer name is not a sign-in key line.
+        for text in ('FOO=bar\n', None, 'JWT_SECRET=\nWABI_JWT_KEY=\n', 'JWT_SECRET=\nJWT_SECRET=\n',
+                     '# JWT_SECRET\n#WABI_JWT_KEY: later\nJWT_SECRET_OLD\n'):
+            with self.subTest(env=text):
+                out = self.run_case(text, SEGMENT)
+                self.stopped(out, text, ([] if text is None else ['.env']) + data + ['frontend/'])
+                for words in ('This server has data but no sign-in key in .env or data/wabi-server/jwt_secret',
+                              'the server will not start like that', '.env.bak-',
+                              'everyone then signs in again',
+                              '[System.Security.Cryptography.RandomNumberGenerator]'):
+                    self.assertIn(words, out['stderr'])
+
+    def test_anything_but_a_start_up_file_in_the_database_folder_counts_as_data(self):
+        # Only exact regular files qualify (bootstrap_guard.rs): a folder or a
+        # link with such a name is data, and so is any other file.
+        def a_folder(root: pathlib.Path):
+            (root / 'data/wabi-server/wabidb/.lock').mkdir(parents=True)
+
+        def a_link(root: pathlib.Path):
+            (root / 'data/wabi-server/wabidb').mkdir(parents=True)
+            (root / 'data/wabi-server/wabidb/.lock').symlink_to('nowhere')
+
+        def another_name(root: pathlib.Path):
+            (root / 'data/wabi-server/wabidb').mkdir(parents=True)
+            (root / 'data/wabi-server/wabidb/.wabi-secret-1.tmp.bak').write_bytes(b'')
+
+        for prepare in (a_folder, a_link, another_name):
+            with self.subTest(prepare=prepare.__name__):
+                out = self.run_case('FOO=bar\n', prepare=prepare)
+                self.assertNotEqual(out['code'], 0, 'the script did not stop')
+                self.assertTrue(out['env'] == b'FOO=bar\n', '.env changed although the script stopped')
+                self.assertIn('This server has data but no sign-in key', out['stderr'])
+
+    def test_start_up_files_alone_do_not_count_as_data(self):
+        files = {'data/wabi-server/wabidb/.lock': b'', 'data/wabi-server/wabidb/.wabi-secret-publication.lock': b'',
+                 'data/wabi-server/wabidb/.wabi-secret-0b1c.tmp': b'x', 'data/wabi-server/uploads/a.bin': b'x'}
+        for extra in (files, {'data/wabi-server/uploads/a.bin': b'x'}):
+            with self.subTest(files=len(extra)):
+                out = self.ok(self.run_case('FOO=bar\n', extra))
+                self.assert_new_key(self.one_value(out, 'JWT_SECRET'), '')
+                self.assertIn(NEW_SIGN_IN_KEY, out['stdout'])
+                self.assertNotIn('everyone signs in again', out['stdout'])
+
+    def test_database_folder_that_cannot_be_listed_does_not_stop_the_script(self):
+        # Root ignores file permissions, so a file where the folder should be
+        # stands in for a folder this user may not list.
+        out = self.ok(self.run_case('FOO=bar\n', {'data/wabi-server/wabidb': b'not a folder'}))
+        self.assert_new_key(self.one_value(out, 'JWT_SECRET'), '')
+        made = self.sign_in_key_lines(out)
+        self.assertEqual(len(made), 1, out['stdout'][-1500:])
+        self.assertIn('if the server already has accounts, everyone signs in again', made[0])
+
+    def test_server_folder_that_cannot_be_examined_gets_no_new_key(self):
+        # A link that points at itself stands in for a folder this user may not
+        # enter: the server may have its own key there, and a JWT_SECRET in
+        # .env would replace it and sign everyone out.
+        def looped(root: pathlib.Path):
+            (root / 'data').mkdir()
+            (root / 'data/wabi-server').symlink_to('wabi-server')
+
+        out = self.ok(self.run_case('FOO=bar\n', prepare=looped))
+        self.assertFalse('JWT_SECRET' in env_lines(out['env']), 'a JWT_SECRET line was written')
+        self.assertEqual(self.sign_in_key_lines(out), [])
+        self.assertIn('could not look inside data/wabi-server', out['stdout'])
+        self.assertIn('wrote no JWT_SECRET', out['stdout'])
+
+    def test_mutation_that_refuses_every_sign_in_key_is_caught(self):
+        # Proves the harness runs the key rules: with every sign-in key counted
+        # as refused, a usable JWT_SECRET would be replaced.
+        original = "    Accepted = ($reason.Length -eq 0)\n"
+        text = WINDOWS.read_text()
+        self.assertEqual(text.count(original), 1)
+        with tempfile.TemporaryDirectory(prefix='wabi-win-mutant-') as tmp:
+            mutant = pathlib.Path(tmp) / 'setup-forWindows.ps1'
+            mutant.write_text(text.replace(original, "    Accepted = $false\n"))
+            out = run_env_files(f'JWT_SECRET={FAKE_JWT_SECRET}\n', self.PUBLIC, True, script=mutant)
+        self.assertEqual(out['code'], 0, out['stderr'][-2000:])
+        self.assertFalse(env_lines(out['env'])['JWT_SECRET'] == [FAKE_JWT_SECRET], 'the mutant kept the key')
+        self.assertIn('everyone signs in again', out['stdout'])
 
 
 if __name__ == '__main__':
