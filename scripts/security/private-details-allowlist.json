@@ -96,6 +96,11 @@
       "path": "docs/audits/evidence/2026-12-authz/results/round8-reviews.json",
       "values": ["10.0.0.1", "64:ff9b::ffff:ffff"],
       "reason": "Quoted by the reviewers of build round 8c4 who list address forms the call relay's deny list does not cover: 10.0.0.1 is the kept example peer inside 10/8 (here written as an IPv4-mapped IPv6 address), and 64:ff9b::ffff:ffff is the last address of the well-known NAT64 prefix 64:ff9b::/96, a range boundary. No real host. collect.py rewrites every other private address in this file to 192.0.2.0/24."
+    },
+    {
+      "path": "docs/audits/evidence/2026-12-authz/results/r8c4-repair-review-and-plans.json",
+      "values": ["10.0.0.0", "10.255.255.255", "100.64.0.0", "100.127.255.255", "169.254.0.0", "169.254.255.255", "169.254.169.254", "172.16.0.0", "172.31.255.255", "192.168.0.0", "192.168.255.255", "10.0.0.1", "10.0.0.5", "64:ff9b::ff:ffff", "64:ff9b::a00:0", "64:ff9b::aff:ffff", "64:ff9b::6440:0", "64:ff9b::647f:ffff", "64:ff9b::7f00:0", "64:ff9b::7fff:ffff", "64:ff9b::a9fe:0", "64:ff9b::a9fe:ffff", "64:ff9b::ac10:0", "64:ff9b::ac1f:ffff", "64:ff9b::c000:0", "64:ff9b::c000:ff", "64:ff9b::c0a8:0", "64:ff9b::c0a8:ffff", "64:ff9b::c612:0", "64:ff9b::c613:ffff", "64:ff9b::e000:0", "64:ff9b::ffff:ffff", "64:ff9b::1", "64:ff9b::a00:1", "64:ff9b::a9fe:a9fe", "64:ff9b::808:808", "64:ff9b::c633:6407", "1:2:3:4:5::1", "1:2:3:4:5:6::1"],
+      "reason": "The review of build round 8c4's repairs and the plans for the call relay's deny list quote the deny lines themselves, which a reader has to see as written: the first and last address of each private or reserved IPv4 range, and the same ranges written inside the well-known NAT64 prefix 64:ff9b::/96 (64:ff9b::a00:0 is 10.0.0.0 in that prefix). The rest are the readers' test peers: the kept examples 10.0.0.1 and 10.0.0.5, the cloud metadata address 169.254.169.254, their NAT64 forms, 64:ff9b::1, a well-known public resolver and a documentation address in NAT64 form (64:ff9b::808:808, 64:ff9b::c633:6407), and two made-up addresses for address-parsing cases (1:2:3:4:5::1, 1:2:3:4:5:6::1). No real host. collect.py rewrites every other private IPv4 address in this file to 192.0.2.0/24."
     }
   ]
 }

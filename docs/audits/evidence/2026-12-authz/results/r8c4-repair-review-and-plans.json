@@ -1,5 +1,5 @@
 {
- "about": "Read-only round wf_42d85539-d0e (12 December 2026, finished about 03:09 UTC) on what build round 8c4 left. Part one: independent reviewers read the round's seven repair commits and its docs step, which until then only their builders had read (rreview8c4:launch = 00d2ebf; rreview8c4:windows = 8b41708; rreview8c4:words = 69e3add, c305aa4, e898e33, 389e846, e5af214 and the docs step 2a767c1), and a second reader checked every reported problem (rverify8c4:). The second reader confirmed four problems rated blocker: r8c4-launch#1 (launch.sh checks the relay lines as raw text, so a hand-written line with a trailing comment or a ${VAR} stops the script although the server would start), r8c4-launch#2 (the refusal repeats the relay address as written, so a password inside it is printed), r8c4-windows#1 (every rerun of the Windows script replaces the whole .env and keeps only the relay lines, so any other line the operator added is deleted without a copy, a database key kept only there included; the whole-file rewrite is older than this branch's work) and r8c4-windows#3 (the Windows script never checks a hand-written relay address and can itself switch the relay on next to one the server refuses). Scratch runs outside the repository were allowed; no server, relay or Docker was started; the Windows findings were checked by reading the code and, where the reviewer says so, by scratch runs under PowerShell 7 on Linux, never on Windows. Part two: a plan for each of four leftovers (plan:), a second reader who tried to break it (attack:; three said needs-changes and one, the relay deny list, said unsound because one planned line would have made the relay refuse every IPv4 peer) and the plan revised to settle that reader's problems (revise:). Nothing was built. No task from these plans is in round8-build-order.json until a last reader has checked each revision against the code (run wf_f5c9fc5c-438, started 03:16 UTC on 12 December). Recorder's note: private example addresses in these entries are written with an x in the third place (192.168.x.10 stands for one address in 192.168.0.0/16, 10.0.x.255 for one in 10.0.0.0/8, 100.64.x.1 for one in 100.64.0.0/10, and so on), so that the evidence scrub does not move them into a public documentation range and change what the sentences say. Range boundaries and the kept example 10.0.0.1 are as the readers wrote them. The readers' own files and the tests have the real values.",
+ "about": "Read-only round wf_42d85539-d0e (12 December 2026, finished about 03:09 UTC) on what build round 8c4 left. Part one: independent reviewers read the round's seven repair commits and its docs step, which until then only their builders had read (rreview8c4:launch = 00d2ebf; rreview8c4:windows = 8b41708; rreview8c4:words = 69e3add, c305aa4, e898e33, 389e846, e5af214 and the docs step 2a767c1), and a second reader checked every reported problem (rverify8c4:). The second reader confirmed four problems rated blocker: r8c4-launch#1 (launch.sh checks the relay lines as raw text, so a hand-written line with a trailing comment or a ${VAR} stops the script although the server would start), r8c4-launch#2 (the refusal repeats the relay address as written, so a password inside it is printed), r8c4-windows#1 (every rerun of the Windows script replaces the whole .env and keeps only the relay lines, so any other line the operator added is deleted without a copy, a database key kept only there included; the whole-file rewrite is older than this branch's work) and r8c4-windows#3 (the Windows script never checks a hand-written relay address and can itself switch the relay on next to one the server refuses). Scratch runs outside the repository were allowed; no server, relay or Docker was started; the Windows findings were checked by reading the code and, where the reviewer says so, by scratch runs under PowerShell 7 on Linux, never on Windows. Part two: a plan for each of four leftovers (plan:), a second reader who tried to break it (attack:; three said needs-changes and one, the relay deny list, said unsound because one planned line would have made the relay refuse every IPv4 peer) and the plan revised to settle that reader's problems (revise:). Nothing was built. No task from these plans is in round8-build-order.json until a last reader has checked each revision against the code. The last check (run wf_f5c9fc5c-438, 12 December, about 03:16 to 03:36 UTC; keys check:<plan>): one independent reader per revised plan, with scratch runs (compose-go v2.18.0 and python-dotenv 1.2.3 on .env cases, the launch.sh functions from HEAD, the Windows script's functions under PowerShell 7 on Linux, and a real coturn 4.6.1 from the Ubuntu archive on 127.0.0.1; the image installs 4.6.2). All four said needs-changes and gave exact changes: launch.sh 13 points (5 high), the Windows script 17 (1 high), the relay deny list 5 (1 high), private access 10 (none high). The relay reader also found that the deny list already built in c117b1e refuses calls where both people need the relay on a Docker install with a single TURN_EXTERNAL_IP, because coturn checks a send to its own public address as a send to its own container address; question N2's 'As built: no' was therefore wrong. The exact changes are being folded into the task records and verified change by change (run wf_ec2d55c7-036), and the relay-to-relay repair is planned separately (run wf_8d9c6480-d8e); no task is in round8-build-order.json until those finish. Recorder's note: private example addresses in these entries are written with an x in the third place (192.168.x.10 stands for one address in 192.168.0.0/16, 10.0.x.255 for one in 10.0.0.0/8, 100.64.x.1 for one in 100.64.0.0/10, and so on), so that the evidence scrub does not move them into a public documentation range and change what the sentences say. Range boundaries and the kept example 10.0.0.1 are as the readers wrote them. The readers' own files and the tests have the real values.",
  "wf_42d85539-d0e/rreview8c4:launch": {
   "verdict": "00d2ebf fixes the two confirmed problems. For every address shape I tried (more than 60 hand-picked values, plus all 47 refused and 20 accepted values in the test lists), the shell copy _relay_uri_ok gives the same answer as TurnEndpoint::parse. The one gap is spaces at the start or end, and the script trims those before it calls the check. The new tests fail on the parent commit for the right reason, and no old assertion was changed. Two blockers remain, both at the new exit-1 refusal in step (d). (1) The script checks the raw text of the line, but the server gets the value after Compose has parsed the .env file. So a hand-written WABI_TURN_URI with a trailing comment or a ${VAR} now stops launch.sh, even though the server would start: a new stop for an install that works today. (2) The refusal message prints the address as written, so a user:password@host address is printed to the terminal, although the server itself never prints the address. Smaller issues: the script can switch the relay on itself and then refuse its own value. The new secrets warning says \"calls cannot use it\" for an outside relay that is fine. Several documents still say the script never prints a secret and stops only on lines the server would refuse.",
   "problems": [
@@ -3823,5 +3823,1015 @@
    "Whether an i18n key-existence test exists (no screen strings are added)."
   ],
   "plain_summary": "I settled all eight problems the second reader found; I rejected none. Two small server fixes are planned for private access. First, the timed re-check of an account the server could not read keeps running when the listener restarts in the middle of it, and a test fixes its waits (30 seconds, doubling, 5 minutes at most). Second, a member whose account cannot be read for a moment is still refused, but gets a \"server error\" instead of the false \"registered members only\"; guests and bots still get that message straight away, and the skill and the record change in the same task. One docs task corrects every untrue sentence about the call relay and the audit backlog, now including what the Windows script really keeps and which questions are really still waiting. One question goes to you: should your own computers stay on private access when the database briefly cannot read your account? Nothing decides N1 to N4, no stored data changes, and nothing touches your live server."
+ },
+ "wf_f5c9fc5c-438/check:f3c-launch-sh": {
+  "verdict": "needs-changes",
+  "problems": [
+   {
+    "task_id": "f3c-launch-read-relay-lines-like-compose",
+    "problem": "The script can still stop an install the server would start, through the secret line. Step 5 says the secret in force is WABI_TURN_SECRET only when that line is present=yes, otherwise TURN_HMAC_KEY. An 'export WABI_TURN_SECRET=...' line is present=maybe, so the script judges TURN_HMAC_KEY instead. On a run without coturn, with TURN_HMAC_KEY missing, that line is certainly blank, so the script exits 1. The server gets the export line and starts.",
+    "severity": "high",
+    "evidence": "Case: .env holds 'WABI_TURN_ENABLED=true', 'WABI_TURN_URI=turn:relay.example.org:3478' and 'export WABI_TURN_SECRET=<s>', with no TURN_HMAC_KEY, run with --no-turn-profile. I ran it through compose-go v2.18.0 (cli.LoadProject + WithServicesEnvironmentResolved) and python-dotenv 1.2.3 (dotenv_values, what podman-compose 1.6.0 uses at podman_compose.py:1494-1509). Both give the server WABI_TURN_SECRET=<s>, so config.rs:224-227 accepts it. HEAD already exits 1 here ('TURN_HMAC_KEY is empty'); I ran that. Step 5 as written keeps the exit.",
+    "fix": "Add to change step 5: 'When WABI_TURN_SECRET is present=maybe, or its line is uncertain, the secret check is uncertain: warn and exit 0, whatever TURN_HMAC_KEY holds.' Add a case to test_relay_lines_are_read_like_an_env_file: 'export WABI_TURN_SECRET=zq-s' with no TURN_HMAC_KEY, ENABLED=true and a valid URI, without coturn. Expect exit 0, 'cannot be sure', the .env unchanged, and no 'zq-s' in the output."
+   },
+   {
+    "task_id": "f3c-launch-read-relay-lines-like-compose",
+    "problem": "A relay address on an uncertain line can still be printed. Step 5 warns and then says 'exit 0'. Step 8 still prints a final 'Call relay: on' line. The outside-relay task prints '<uri>' or '<uri_host>' in its reports. No task says those reports stay quiet when the URI line is uncertain. So 'export WABI_TURN_URI=turn:u:<password>@relay.example.org:3478', or a ${VAR} line holding a login, reaches the reports. Under every reading the server refuses that address, but the export makes the line uncertain, so the script does not stop. A builder who keeps ':598 Call relay: on at $uri' or step 7's 'If <uri> points at this machine' prints the password. That breaks the rule against printing a secret.",
+    "severity": "high",
+    "evidence": "Plan text: the read-lines task, steps 5 and 8; the outside-wording task, steps 5 and 7. scripts/launch.sh:594 and :598 at HEAD print $uri_value.",
+    "fix": "Add to change step 5: 'After the uncertain warning, print only \"[launch] Call relay: on, as far as launch.sh can tell from .env.\" with no address, then return 0. The here/elsewhere/unknown reports, and every message that shows <uri> or <uri_host>, run only when WABI_TURN_ENABLED and WABI_TURN_URI are certain and the URI passed the check.' Add a case: 'export WABI_TURN_URI=turn:u:zq-pass@relay.example.org:3478' with ENABLED=true, with and without coturn. Expect exit 0, and 'zq-pass' absent from the output."
+   },
+   {
+    "task_id": "f3c-launch-relay-checks-before-it-writes",
+    "problem": "The script can still write WABI_TURN_ENABLED=true itself, and the server then refuses to start. The paused and fresh paths are kept from writing only when ENABLED, URI or SWITCH is uncertain (read-lines step 6). Nothing covers an uncertain or blank secret. Step 4 makes TURN_HMAC_KEY only when it is 'empty or a placeholder'. Take 'TURN_HMAC_KEY=${COTURN_KEY}' with 'COTURN_KEY=' set earlier in .env. Its only reading is non-empty text, so no key is made. The fresh path then writes ENABLED=true and a URI, but Compose fills in the empty value and the server refuses: the secret is blank.",
+    "severity": "high",
+    "evidence": "Reasoned from the plan's steps 1-4 and read-lines step 6. config.rs:224-227 refuses a blank secret. Compose fills ${VAR} from the project environment first (compose-go v2.18.0, types/project.go:941-968). launch.sh exports every .env value at :1199-1204 before Compose runs. Not run against the plan's code, which does not exist yet.",
+    "fix": "Add to change step 3: 'The paused and fresh paths switch the relay on only when the secret in force is certain and set, after any TURN_HMAC_KEY this run makes. Otherwise they write no relay line and print \"[launch] Call relay: off. launch.sh cannot read the relay secret in .env for sure, so it left the relay off.\", then exit 0.' Add to change step 4: 'TURN_HMAC_KEY is generated only when its line is missing, or certain and blank or a placeholder. A line using export, $, a backquote or a backslash is never written over.' Add test test_fresh_path_with_uncertain_secret_stays_off: 'COTURN_KEY=' and 'TURN_HMAC_KEY=${COTURN_KEY}', TURN_EXTERNAL_IP=203.0.113.7, with coturn. Expect exit 0, the .env byte-identical and 'Call relay: off'."
+   },
+   {
+    "task_id": "f3c-launch-read-relay-lines-like-compose",
+    "problem": "A trailing no-break space or other Unicode space still stops an install the server would start. The server trims with Rust's str::trim. Compose trims with unicode.IsSpace. Bash's [[:space:]] does not match a no-break space, so a builder who follows 'trim as config.rs' in bash judges the line certainly refused and exits 1. HEAD already does this; the plan carries it over.",
+    "severity": "high",
+    "evidence": "I ran HEAD's functions on 'WABI_TURN_URI=turn:203.0.113.7:3478<U+00A0>' and on 'WABI_TURN_ENABLED=true<U+00A0>': exit 1 both times. compose-go v2.18.0 and python-dotenv 1.2.3 both hand the server the clean values, which config.rs:101 and :205-207 accept.",
+    "fix": "Add to change step 1: 'RELAY_OPAQUE is also true when the value's first or last character (after dropping one CR) is not printable ASCII.' Use the edges only, so the refused value 'turn:hé.example' stays certain and keeps exit 1. Add two cases to the new test: a URI ending in U+00A0, and ENABLED=true followed by U+00A0. Each must exit 0, say 'cannot be sure' and leave .env unchanged."
+   },
+   {
+    "task_id": "f3c-launch-docs-relay-reading-and-deploy-clean",
+    "problem": "Some lines still stop launch.sh although the server would start, and the plan neither fixes nor names them. launch.sh runs bash `source .env` under set -euo pipefail before any relay code (scripts/launch.sh:1199-1204). Bash stops on 'KEY = value', on 'KEY: value', on an unquoted space inside a value, and on a ${VAR} that is not set. The plan's summary and the planned docs say launch.sh stops only when the server would refuse a line however it is read, which is then untrue. Bash's error can also print part of a value: 'WABI_TURN_SECRET=abc zqleak' prints 'zqleak: command not found'. This is older than the plan, but it falls under the hard rules on stopping and on printing secrets.",
+    "severity": "high",
+    "evidence": "Ran HEAD's sourcing step with 'WABI_TURN_URI = turn:203.0.113.7:3478': exit 127, 'WABI_TURN_URI: command not found'. Ran 'WABI_TURN_URI: turn:...': exit 127. Ran 'WABI_TURN_URI=${RELAY_URI}' with RELAY_URI unset: exit 1, 'RELAY_URI: unbound variable'. Ran 'WABI_TURN_SECRET=abc zqleak': exit 127, and the output held 'zqleak'. compose-go v2.18.0 reads the first two forms as the relay address (dotenv/parser.go locateKeyName accepts spaces and ':'). python-dotenv 1.2.3 reads the spaced form and skips the colon form.",
+    "fix": "Add to the docs task, change step 1: 'launch.sh first reads .env with bash. A line bash cannot run (spaces around =, KEY: value, an unquoted space inside a value, or ${VAR} naming an unset variable) stops it before the relay step, and bash's error may show part of that line. Write such lines as KEY=value, quoting a value that has spaces.' Add to the plan's not_planned: 'launch.sh:1199-1204 sources .env with bash and stops on lines Compose accepts, and bash's error text can show part of a value. A separate task should read .env without running it. Queued as a follow-up, not built here.'"
+   },
+   {
+    "task_id": "f3c-launch-read-relay-lines-like-compose",
+    "problem": "The 'quotes kept literally' reading turns every quoted relay line into an uncertain one. A plain 'WABI_TURN_URI=\"turn:203.0.113.7:3478\"' that HEAD reports as on now gets the 'cannot be sure' warning. 'WABI_TURN_ENABLED=\"true\"' next to a URI the server refuses no longer stops the script: HEAD exits 1, and the plan only warns. That removes a refusal for a line every real reader treats the same way, which the plan itself rejected as weakening a check (options_weighed, 'Turn every launch.sh relay stop into a warning'). No start path keeps the quotes. The env_file 'path:/required:' form at docker-compose.yml:66-68 needs Compose v2.24.0 or later (Compose spec, spec.md, env_file 'required' section). The only reader that keeps quotes is 'format: raw', which is not set.",
+    "severity": "medium",
+    "evidence": "compose-go v2.18.0, python-dotenv 1.2.3 and bash all strip the quotes from '\"turn:203.0.113.7:3478\"' and from the single-quoted form; I ran all three. Spec text: 'VAR=\"VAL\" -> VAL', \"VAR='VAL' -> VAL\". docker-compose v1 was not run.",
+    "fix": "In change step 2, replace 'quotes kept literally or, when the value starts with a quote, stripped up to the matching quote' with 'when the value starts with a quote, stripped up to the matching quote (an unclosed quote makes the line opaque)'. Add a case: 'WABI_TURN_ENABLED=\"true\"' with 'WABI_TURN_URI=turn:u@203.0.113.7'. Expect exit 1 and the .env unchanged, as at HEAD."
+   },
+   {
+    "task_id": "f3c-launch-read-relay-lines-like-compose",
+    "problem": "The CRLF case pins a false 'Call relay: on' on runs that start coturn. launch.sh exports every .env value after bash sourcing, and bash keeps the CR. Compose fills ${TURN_HMAC_KEY:-} and ${TURN_EXTERNAL_IP:-} for coturn (docker-compose.yml:166-169) from that environment first. So coturn gets 'k1\\r'. Its entrypoint refuses any character below 33 (turn-server/docker-entrypoint.sh, scalar()), and coturn does not start. Calls cannot use the relay while the script says it is on.",
+    "severity": "medium",
+    "evidence": "compose-go v2.18.0, run after bash 'set -a; source .env' on a CRLF .env: coturn TURN_HMAC_KEY=\"k1\\r\", while wabi-server got TURN_HMAC_KEY=\"k1\". In podman-compose 1.6.0 the process environment also wins (podman_compose.py:2876-2882). HEAD prints 'Call relay: on at ...' for this .env; I ran it.",
+    "fix": "Change the CRLF case to assert 'Call relay: on' only without coturn. With coturn, assert this added warning and no 'Call relay: on at': '[launch] Warning: .env has Windows line endings (CR). coturn gets TURN_HMAC_KEY and TURN_EXTERNAL_IP through this script with the CR kept and will not start. Save .env with Unix line endings (for example: cp .env .env.crlf-copy && sed -i \"s/\\r$//\" .env) and run again.' The script writes nothing for this."
+   },
+   {
+    "task_id": "f3c-launch-relay-checks-before-it-writes",
+    "problem": "The plan does not say in which order the relay lines are written. Each write is a separate upsert_env_file_key call: sed -i (a rename) or an append with >> (scripts/launch.sh:230-237). If the script is interrupted between 'WABI_TURN_ENABLED=true' and 'WABI_TURN_URI=...', it leaves a .env the server refuses. HEAD's fresh path writes ENABLED first (:528-530). A single line cannot be half-written.",
+    "severity": "medium",
+    "evidence": "scripts/launch.sh:528-530 writes ENABLED, then URI, then SWITCH. :510-511 writes ENABLED, then SWITCH. config.rs:215-224: ENABLED=true without a URI is refused.",
+    "fix": "Add to change step 1: 'The write part writes TURN_HMAC_KEY first, then WABI_TURN_URI, then LAUNCH_CALL_RELAY_SWITCH, and WABI_TURN_ENABLED=true last. When switching off, it writes WABI_TURN_ENABLED=false first.' Add test test_every_partial_write_is_accepted_by_the_server: wrap upsert_env_file_key so it exits after its k-th call, for k=1..n, on the fresh and the paused path. After each run, if WABI_TURN_ENABLED is true in the file, assert that WABI_TURN_URI passes the check and the secret is set."
+   },
+   {
+    "task_id": "cf-launch-proxy-switch",
+    "problem": "The record of the queued task cf-launch-proxy-switch does not mention the settle order. The f3c tasks are planned for the next build part, before round 8h, so f3c-launch-relay-checks-before-it-writes will most likely be built first. The proxy task's builder reads only its own record, which places its exit-1 checks 'after .env is sourced' and lists no conflict with f3c. Put after the settle call, a proxy stop would leave the relay lines already written.",
+    "severity": "medium",
+    "evidence": "round8-build-order.json, cf-launch-proxy-switch: steps 3-4 and conflicts_with (cf-google-stun-off-by-default and the P3 follow-up only). grep -c FRONT_DOOR scripts/launch.sh gives 0 at HEAD.",
+    "fix": "Append to cf-launch-proxy-switch.conflicts_with: 'f3c-launch-relay-checks-before-it-writes (scripts/launch.sh top level). If it is built first, put this task's step 3-4 normalisation and exit-1 checks after the WABI_MODE/WABI_RUNTIME checks and before the settle_call_relay_env call, so a proxy stop leaves .env unchanged, and extend test_settle_runs_after_env_source_and_before_compose to assert that order.' Keep the record's other fields."
+   },
+   {
+    "task_id": "f3c-launch-relay-rules-in-one-file",
+    "problem": "Only the held deploy-clean task uses this task's new pieces: call_relay_verdict, CALL_RELAY_COTURN and CALL_RELAY_STATE. launch.sh gets no new behaviour from them; the outside-wording task already puts here/elsewhere/unknown in launch.sh. If the owner answers 'remove' or 'wrapper', the file is dead code, and launch.sh gains one more file it must find at :6.",
+    "severity": "medium",
+    "evidence": "The plan's tasks: the deploy-clean relay task depends on this one, and no unheld task does. scripts/lib/ holds only container-runtime.sh at HEAD.",
+    "fix": "Hold it with the two deploy-clean tasks for the same owner question: set ready to hold-for-owner and add \"question\": \"Built only if the owner picks 'repair, read-only' for deploy-clean.sh.\" If it is built later, add to change step 4: 'Before sourcing, if [[ ! -f \"$ROOT_DIR/scripts/lib/call-relay.sh\" ]]; then echo \"[launch] scripts/lib/call-relay.sh is missing. Update the whole scripts folder (for example git pull) and run again.\" >&2; exit 1; fi'. This runs before any write."
+   },
+   {
+    "task_id": "f3c-launch-relay-refusal-hides-the-address",
+    "problem": "The new test's run with coturn cannot pass when built first. Until f3c-launch-relay-checks-before-it-writes is built, HEAD writes TURN_HMAC_KEY at :494-504 before the (d) refusal. A test .env without TURN_HMAC_KEY therefore changes, and the '.env unchanged' assertion fails for a reason that has nothing to do with this task.",
+    "severity": "low",
+    "evidence": "scripts/launch.sh:493-504 runs before :563-587. The plan says this task is built first.",
+    "fix": "Add to failing_test: 'Each case's .env starts with TURN_HMAC_KEY=k1 and TURN_EXTERNAL_IP=203.0.113.7.' Also: 'The refusal also names the line number in .env (for example \"line 4\"), so an operator with two WABI_TURN_URI lines fixes the one in force.' Line numbers are not secrets."
+   },
+   {
+    "task_id": "f3c-launch-deploy-clean-updates-wabi-server",
+    "problem": "Once this task is built, the docs task's interim sentence 'it names services that docker-compose.yml does not define' becomes untrue. The sentence is replaced only by the relay task, which is built after this one or not at all, for example if the owner chooses to switch the relay on like launch.sh.",
+    "severity": "low",
+    "evidence": "Plan: the docs task's change step 4, this task's file list (no docs file), and the relay task's change step 7.",
+    "fix": "Add docs/deployment/TURN_SETUP.md to files. Add to change: '3. In TURN_SETUP.md remove \"and it names services that docker-compose.yml does not define\" from the deploy-clean.sh sentence.' Add to conflicts_with: 'f3c-launch-docs-relay-reading-and-deploy-clean (same sentence; build after it)'."
+   },
+   {
+    "task_id": "f3c-launch-docs-relay-reading-and-deploy-clean",
+    "problem": "Small wording points. (1) 'does not set up the call relay' is unclear: deploy-clean.sh:158-161 would start coturn if the script got that far. (2) The paused-switch exception at TURN_SETUP.md:88-92 changes with the checks task and is not listed. (3) The phrase the test looks for, 'Running the new launch.sh once adds TURN_HMAC_KEY', is split across a line break at TURN_SETUP.md:106-107. (4) The task's line numbers are 6 lower than HEAD, because q14b's paragraph was added at :59-64.",
+    "severity": "nit",
+    "evidence": "git diff 845ed6a..HEAD -- docs/deployment/TURN_SETUP.md shows +6 lines at :56. TURN_SETUP.md:88-92 and :106-107 at HEAD.",
+    "fix": "Step 4: write 'scripts/deploy-clean.sh does not switch the server's call relay on and never changes .env; it names services that docker-compose.yml does not define; use scripts/launch.sh.' Add step 7: 'Update the paused-switch exception: when WABI_TURN_URI is missing or refused, the next coturn run leaves the relay off and names the three lines to delete.' The tests join lines with ' '.join(text.split()) before searching."
+   }
+  ],
+  "first_attack_settled": [
+   {
+    "problem": "#1 (high) The paused-path advice did not work",
+    "settled": "yes",
+    "evidence": "Checks task, step 3, now names WABI_TURN_ENABLED, WABI_TURN_URI and LAUNCH_CALL_RELAY_SWITCH. test_following_the_paused_advice_switches_the_relay_on reruns the advice. HEAD :514-516 vs :517 confirm why ENABLED must go."
+   },
+   {
+    "problem": "#2 (high) An uncertain switch next to a certain refused URI stopped the script",
+    "settled": "partly",
+    "evidence": "Fixed for the switch (read-lines step 5, plus a test case). The same hole is still open for the secret: an 'export WABI_TURN_SECRET' line is present=maybe, so TURN_HMAC_KEY is judged instead. compose-go v2.18.0 and python-dotenv 1.2.3 give the server the export value. See the high problem."
+   },
+   {
+    "problem": "#3 (medium) Trailing comments were treated as certain without anyone checking Compose",
+    "settled": "yes",
+    "evidence": "Now every reading is listed, and a line is certain only when all readings agree. Checked against the real readers: compose-go v2.18.0 strips only ' #' (a space before #), python-dotenv 1.2.3 strips any whitespace before #. Their rules differ on a tab before '#', and the plan's reading set covers both."
+   },
+   {
+    "problem": "#4 (medium) The bash cross-check could not pass on CRLF lines",
+    "settled": "yes",
+    "evidence": "Now asserts only that bash's value is one of the readings, and leaves out export, '$', a backslash and an unquoted space. The CRLF case's own 'Call relay: on' with coturn is a separate problem (medium above)."
+   },
+   {
+    "problem": "#5 (medium) deploy-clean's auto rule ignored the secret and an outside relay",
+    "settled": "yes",
+    "evidence": "CALL_RELAY_COTURN covers a differing secret and an 'elsewhere' address, with test cases (c) and (d). The task is held for the owner's question."
+   },
+   {
+    "problem": "#6 (low) Test (c) counted `docker compose version`",
+    "settled": "yes",
+    "evidence": "The asserts now look only for config, up, stop and --profile. detect_compose_runtime calls 'docker compose version' (scripts/lib/container-runtime.sh:31)."
+   },
+   {
+    "problem": "#7 (low) A value the script made itself could stop the run",
+    "settled": "yes",
+    "evidence": "Checks task, step 2, plus test_script_made_uri_that_fails_keeps_relay_off. Building that test needs a small run_settle hook so the test can stub turn_relay_host_from_external_ip."
+   },
+   {
+    "problem": "#8 (low) Order with cf-launch-proxy-switch",
+    "settled": "partly",
+    "evidence": "The plan states the order, but the record of cf-launch-proxy-switch does not, and that is the record its builder reads. See the medium problem."
+   },
+   {
+    "problem": "#9 (low) The :546 warning in the 'elsewhere' case",
+    "settled": "yes",
+    "evidence": "Outside-wording task, step 2, removes it, and test (a) asserts 'points at' is absent. The existing test :289-296 asserts only both IPs and the unchanged file, so the merged line still passes it."
+   },
+   {
+    "problem": "#10 (low) The deploy-clean relay task was not held",
+    "settled": "yes",
+    "evidence": "Both deploy-clean tasks are now held for one question. Only the relay task depends on the service-name task, and no other task depends on either."
+   }
+  ],
+  "confirmed_review_problems_settled": [
+   {
+    "id": "r8c4-launch#1",
+    "settled_by": "f3c-launch-read-relay-lines-like-compose",
+    "enough": "partly",
+    "why": "The comment, ${VAR} and export cases now warn instead of stopping. I ran each through compose-go v2.18.0 and python-dotenv 1.2.3, and both give the server a value it accepts. Still open: an export WABI_TURN_SECRET with no TURN_HMAC_KEY stops the script (high); a trailing no-break space stops it (high, already at HEAD); and the bash `source` at :1199-1204 stops it on lines Compose accepts (high, older than the plan, not named)."
+   },
+   {
+    "id": "r8c4-launch#2",
+    "settled_by": "f3c-launch-relay-refusal-hides-the-address",
+    "enough": "partly",
+    "why": "The refusal no longer repeats the value. But no task forbids printing <uri> or <uri_host> when the URI line is uncertain, so an export or ${VAR} address that holds a login can still reach the report lines (high)."
+   },
+   {
+    "id": "r8c4-launch#4",
+    "settled_by": "f3c-launch-outside-relay-secret-wording",
+    "enough": "yes",
+    "why": "'Calls cannot use it' is now said only when the address is this machine. An address that is certainly elsewhere gets one line naming both addresses, and a host name gets the 'If ...' wording. Both have tests."
+   },
+   {
+    "id": "second-reader missed: secret-differs compared raw text",
+    "settled_by": "f3c-launch-read-relay-lines-like-compose",
+    "enough": "yes",
+    "why": "Step 7 compares readings. The case 'WABI_TURN_SECRET=k1 # same' asserts no 'differs'. compose-go and python-dotenv both give 'k1' (run)."
+   },
+   {
+    "id": "second-reader missed: REFUSED_URIS had no case where the raw text differs from what the server gets",
+    "settled_by": "f3c-launch-read-relay-lines-like-compose",
+    "enough": "yes",
+    "why": "The new test adds comment, quoted-plus-comment, ${VAR}, export and CRLF cases."
+   },
+   {
+    "id": "second-reader missed: TURN_SETUP.md and the record's F3 row overstate the script",
+    "settled_by": "f3c-launch-docs-relay-reading-and-deploy-clean",
+    "enough": "partly",
+    "why": "The docs task corrects these sentences. It must also not claim 'stops only when the server would refuse' while :1199-1204 still stops on lines Compose accepts."
+   }
+  ],
+  "per_task": [
+   {
+    "id": "f3c-launch-relay-refusal-hides-the-address",
+    "ready": "build-after-change",
+    "change": "Add to failing_test: 'Each case's .env starts with TURN_HMAC_KEY=k1 and TURN_EXTERNAL_IP=203.0.113.7, so the run with coturn leaves the file unchanged before f3c-launch-relay-checks-before-it-writes is built.' Optional: the refusal names the line number. Note for the builder: the ENABLED echo is at :487 at HEAD, not :484. Sandbox-provable. The test fails on HEAD because HEAD prints the value (:576, :487). depends_on and conflicts_with are real ids. Small.",
+    "keeps_record_fields": "not-applicable"
+   },
+   {
+    "id": "f3c-launch-read-relay-lines-like-compose",
+    "ready": "build-after-change",
+    "change": "(1) Step 2: replace 'quotes kept literally or, when the value starts with a quote, stripped up to the matching quote' with 'when the value starts with a quote, stripped up to the matching quote (an unclosed quote makes the line opaque)'. (2) Step 1: add 'RELAY_OPAQUE is also true when the value's first or last character, after dropping one CR, is not printable ASCII.' (3) Step 5: add 'When WABI_TURN_SECRET is present=maybe or its line is uncertain, the secret check is uncertain: warn and exit 0, whatever TURN_HMAC_KEY holds. After the uncertain warning, print only \"[launch] Call relay: on, as far as launch.sh can tell from .env.\" with no address, and return 0. Reports that show <uri> or <uri_host> run only when ENABLED and URI are certain and the URI passed.' (4) Failing_test: add the cases export WABI_TURN_SECRET with no TURN_HMAC_KEY and no coturn (exit 0), URI ending in U+00A0 and ENABLED=true followed by U+00A0 (exit 0, 'cannot be sure'), 'export WABI_TURN_URI=turn:u:zq-pass@relay.example.org:3478' ('zq-pass' absent), and WABI_TURN_ENABLED=\"true\" with URI turn:u@203.0.113.7 (exit 1, unchanged). Change the CRLF case: 'Call relay: on' only without coturn; with coturn, expect the CR warning given in the problems and no 'Call relay: on at'. Medium size, one sitting.",
+    "keeps_record_fields": "not-applicable"
+   },
+   {
+    "id": "f3c-launch-relay-checks-before-it-writes",
+    "ready": "build-after-change",
+    "change": "Step 1: add 'The write part writes TURN_HMAC_KEY, then WABI_TURN_URI, then LAUNCH_CALL_RELAY_SWITCH, and WABI_TURN_ENABLED=true last; WABI_TURN_ENABLED=false first when switching off.' Step 3: add 'The paused and fresh paths switch on only when the secret in force is certain and set; otherwise no relay line is written and the script prints \"[launch] Call relay: off. launch.sh cannot read the relay secret in .env for sure, so it left the relay off.\" and exits 0.' Step 4: add 'TURN_HMAC_KEY is generated only when its line is missing, or certain and blank or a placeholder; a line with export, $, a backquote or a backslash is never written over.' Failing_test: every byte-identical case holds TURN_HMAC_KEY=k1. Add test_fresh_path_with_uncertain_secret_stays_off and test_every_partial_write_is_accepted_by_the_server (described in problems). test_script_made_uri_that_fails_keeps_relay_off needs run_settle to take extra shell text after the functions. That changes the helper only, no assertion. The other tests fail on HEAD: it writes before checking and calls settle at :1381, after the upserts. Medium size.",
+    "keeps_record_fields": "not-applicable"
+   },
+   {
+    "id": "f3c-launch-outside-relay-secret-wording",
+    "ready": "build-as-written",
+    "change": "Needs nothing more once read-lines step 5 carries the 'no address on an uncertain line' rule. Sandbox-provable. The new test fails on HEAD: it prints 'Remove WABI_TURN_SECRET' and 'calls cannot use it' (:593-594), and the :546 text. test_operator_uri_with_another_ip_is_kept_with_a_warning (:289-296) asserts only both IPs and the unchanged file, so it keeps passing. Small.",
+    "keeps_record_fields": "not-applicable"
+   },
+   {
+    "id": "f3c-launch-relay-uri-cases-shared-with-server",
+    "ready": "build-as-written",
+    "change": "Nothing. Checked: TurnEndpoint::parse is pub fn (config.rs:100). mod turn_tests (config.rs:254) uses super::*, so the new test reads the file with serde_json (Cargo.toml:31) without changing parse. CARGO_MANIFEST_DIR/../../.. is the repo root. The 47 refused and 20 accepted values, written as JSON with or without ASCII escaping, give no findings from scripts/security/private_details_check.py findings() (run). The builder must re-check git status for wabi-server files the other agent is editing, and run cargo only once that agent is done.",
+    "keeps_record_fields": "not-applicable"
+   },
+   {
+    "id": "f3c-launch-relay-rules-in-one-file",
+    "ready": "hold-for-owner",
+    "change": "Held with the deploy-clean question: its verdict, CALL_RELAY_COTURN and CALL_RELAY_STATE serve only f3c-launch-deploy-clean-starts-relay-only-when-server-uses-it. Add \"question\": \"Built only if the owner picks 'repair, read-only' for deploy-clean.sh.\" If built, add the missing-file guard before `source` (text in problems). call_relay_verdict must read TURN_EXTERNAL_IP from the .env text itself, because deploy-clean.sh never sources .env.",
+    "keeps_record_fields": "not-applicable"
+   },
+   {
+    "id": "f3c-launch-deploy-clean-updates-wabi-server",
+    "ready": "hold-for-owner",
+    "change": "Hold for the deploy-clean question. The plan's reading is true: deploy-clean.sh:145 sets app_services=(backend frontend), and :156 runs up on them. docker-compose.yml's services (:37, 53, 104, 119, 130, 145, 176, 207, 232) include neither. The plan's ':152' and ':155' are the echo lines; the commands are at :153 and :156. When it is built, add the TURN_SETUP.md edit and the conflicts_with entry given in problems.",
+    "keeps_record_fields": "not-applicable"
+   },
+   {
+    "id": "f3c-launch-deploy-clean-starts-relay-only-when-server-uses-it",
+    "ready": "hold-for-owner",
+    "change": "Hold for the deploy-clean question. Nothing else depends on it. Note for the record: coturn's TURN_HMAC_KEY comes from Compose filling it in, and the shell's value wins (compose-go types/project.go:941-968; Compose spec interpolation). So the 'same secret' verdict read from .env text can be wrong when the operator has exported TURN_HMAC_KEY in their shell. Say 'unsure' when TURN_HMAC_KEY is set in the environment and differs from the .env line.",
+    "keeps_record_fields": "not-applicable"
+   },
+   {
+    "id": "f3c-launch-docs-relay-reading-and-deploy-clean",
+    "ready": "build-after-change",
+    "change": "Step 1: add 'launch.sh first reads .env with bash. A line bash cannot run (spaces around =, KEY: value, an unquoted space inside a value, or ${VAR} naming an unset variable) stops it before the relay step, and bash's error may show part of that line. Write such lines as KEY=value, quoting a value with spaces.' Step 4: replace the sentence with 'scripts/deploy-clean.sh does not switch the server's call relay on and never changes .env; it names services that docker-compose.yml does not define; use scripts/launch.sh.' Add step 7: update the paused-switch exception at TURN_SETUP.md:88-92. Tests join whitespace before searching, because 'Running the new launch.sh once adds TURN_HMAC_KEY' is split across :106-107. No sentence depends on a held task. Small.",
+    "keeps_record_fields": "not-applicable"
+   }
+  ],
+  "ran": [
+   "Built a scratch program with compose-go v2.18.0 (go module proxy): cli.NewProjectOptions with WithOsEnv and WithDotEnv, then LoadProject and WithServicesEnvironmentResolved, on a compose file that copies docker-compose.yml's wabi-server env_file (path .env, required false) and coturn's ${TURN_HMAC_KEY:-}. Ran it on 21 .env cases, each once after a bash 'set -a; source' and once in a clean shell.",
+   "python-dotenv 1.2.3 dotenv_values (installed locally) on the same 21 cases.",
+   "HEAD's launch.sh functions (upsert_env_file_key, generate_secret, turn_relay_host_from_external_ip, settle_call_relay_env, extracted as the repo test does) under set -euo pipefail after 'set -a; source .env', with and without coturn, on the same cases plus 6 more.",
+   "Results that matter. Trailing ' # relay': HEAD exit 1; both readers give the clean URI. Double and single quotes: HEAD on; both readers strip them. ${RELAY_URI} defined in .env or exported in the shell: HEAD exit 1; the server gets the address. Undefined ${RELAY_URI}: bash stops at source ('unbound variable'); the server gets ''. export lines: HEAD on with coturn and APPENDED duplicate lines; the server gets the values. 'KEY = value' and 'KEY: value': bash exit 127 at source; compose-go accepts both. CRLF: HEAD on; the server gets clean values; coturn gets TURN_HMAC_KEY='k1\\r' through the shell environment. Same key twice: last wins everywhere. Empty URI: HEAD exit 1; the server gets '' and refuses. 'turn:...#x': kept everywhere, refused. Tab before '#': compose-go keeps it, python-dotenv strips it. 'WABI_TURN_ENABLED=true # on': HEAD exit 1; both readers give 'true'. 'WABI_TURN_SECRET=k1 # same': HEAD says 'differs'; both give 'k1'.",
+   "Extra cases: trailing U+00A0 on the URI or ENABLED makes HEAD exit 1 while both readers give the clean value. export WABI_TURN_SECRET with no TURN_HMAC_KEY and no coturn: HEAD exit 1; the server gets the secret. 'WABI_TURN_SECRET=abc zqleak': bash prints 'zqleak: command not found'.",
+   "scripts/security/private_details_check.py findings() on the 47 refused and 20 accepted URIs as JSON (ASCII-escaped and not), and on the plan's new example values: no findings.",
+   "Read: compose-go main dotenv/parser.go and godotenv.go, types/project.go:918-1055 (module v2.18.0); compose-spec main spec.md env_file section; podman-compose main podman_compose.py (__version__ 1.6.0) :1494-1509 and :2855-2882; python-dotenv 1.2.3 parser.py and main.py resolve_variables (local install)."
+  ],
+  "owner_words_departures": [
+   "The 'quotes kept literally' reading softens refusals HEAD has for quoted lines (a quoted 'true' next to a refused address only warns). This goes against the plan's own rejection of 'turn every stop into a warning'. No start path that can run this compose file keeps quotes.",
+   "deploy-clean.sh as 'read-only' and 'start coturn only when .env already switches the relay on' turns F3's 'on only when the script itself starts the relay' around. It is honestly put to the owner, with the literal reading offered as an alternative.",
+   "Uncertain lines get a warning, not a stop. This rests on the standing rule that a safety feature must not stop the owner starting the server, not on F3's words. Acceptable, and said plainly in the plan."
+  ],
+  "owner_questions": [
+   {
+    "question": "There is an old extra script, scripts/deploy-clean.sh. It most likely does not work today: it asks for two parts (backend, frontend) that no longer exist, and no guide mentions it. If it did run, it would start the call relay without telling the server to use it. Should we fix it, or remove it and use scripts/launch.sh for everything?",
+    "recommended": "Fix it so it only updates the server and never edits your settings file (.env). It starts the relay only when .env already says the relay is on for this machine, and prints one line saying whether the relay is on.",
+    "alternative": "Remove it and use scripts/launch.sh only. Or fix it and let it switch the relay on itself, like launch.sh (closest to your F3 words, but a second script would then edit .env and make a secret).",
+    "truthful_and_answerable": "Truthful. Checked deploy-clean.sh:145 and :156, the docker-compose.yml service list, and git grep: no guide names it. 'Most likely' is fair because no Compose was run. A beginner can answer it. The plan's own wording is longer; the version above says the same in fewer words."
+   }
+  ],
+  "notes": "The plan's main design is sound and can be built once the changes above go in. It reads each relay line every plausible way, stops only when every reading is refused, and checks before it writes. No task decides N1 to N4: none touches setup-forWindows.ps1, the relay's deny list or private access. No task changes a WabiDB record or weakens a permission check. The only existing assertion that changes is the refusal message in test_operator_uri_the_server_refuses_stops_the_script, and that test still asserts exit 1, the unchanged file and no 'Call relay: on'.\n\nHOW THE SERVER GETS THE LINES (checked). launch.sh starts the stack only through Compose. It finds Compose at scripts/lib/container-runtime.sh:29-45: docker compose, docker-compose, podman compose (which calls one of the others) or podman-compose. It runs `-f docker-compose.yml` from the current folder at :1388-1404; launch.sh never changes folder. The server gets WABI_TURN_* and TURN_HMAC_KEY only through env_file (docker-compose.yml:66-68). Its environment list (:69-84) has no relay key. That list would win over env_file if an operator added one (Compose spec; compose-go types/project.go:941-968). coturn gets TURN_HMAC_KEY and TURN_EXTERNAL_IP by Compose filling in ${...} (docker-compose.yml:166-169), and the shell's value wins there. Because launch.sh exports every .env value after bash sourcing (:1199-1204), coturn sees bash's version of each value, and bash keeps a CR. The operator's shell value of a WABI_TURN_* key never reaches the server: env_file is not overridden by the shell, and launch.sh's source replaces the shell value anyway. The env_file form with path/required needs Compose v2.24.0 or later (spec badge); docker-compose v1 was not run. Docker Compose is compose-go (read and run at v2.18.0). podman-compose 1.6.0 uses python-dotenv (run at 1.2.3). They differ on a tab before '#' and on 'KEY: value'.\n\nCHECK BEFORE WRITE. After the plan, the settle function exits in these ways:\n- exit 1 on a certain refused ENABLED;\n- exit 1 on a certain missing or refused URI, or a certain blank secret, all decided before any write;\n- exit 0 with the relay off on the paused or fresh path;\n- exit 0 with a warning on an uncertain line;\n- exit 0 on a normal run.\nThe exit-1 paths leave .env byte-identical, as the planned tests assert. Each write uses sed -i (temp file and rename) or an append with >>, so one line cannot be half-written. A run interrupted between keys can still leave ENABLED=true without a URI unless the write order is fixed (medium problem). sed -i.bak briefly makes a .env.bak copy holding the secrets; if the run is interrupted it stays (older than the plan).\n\nNO SECRET PRINTED. launch.sh has no set -x and no trap (grep). The values printed are:\n- the ENABLED value at :487 (the plan removes it);\n- the URI at :576 (the plan removes it);\n- uri_host, an IP literal only, at :546;\n- the URI after it passed the check at :594 and :598;\n- TURN_EXTERNAL_IP at :525 and :527 (not a secret).\nTwo gaps remain: an uncertain URI reaching the reports (high), and bash's own error text at :1202 (high, older than the plan). The new message names the key and a reason. Adding the line number would let an operator with duplicate lines find the one in force.\n\nSHARED FILE. The docs install by git clone (README.md:52, :76). deploy_remote.py sends a full tarball, or with --changed-only only uncommitted files (scripts/deploy_remote.py:101-148). launch.sh already sources scripts/lib/container-runtime.sh at :6 without a guard, so it never runs alone today, and a second file in the same folder is not a new kind of stop. A guard message is still cheap. ROOT_DIR is dirname of BASH_SOURCE plus '/..' with no symlink resolving (:4). Started through a symlink elsewhere, it already fails at :6. Started from another folder, the libraries are found, but `-f docker-compose.yml` is read from the current folder (older than the plan).\n\nORDER. p3-launch-sh-app-env-without-relay-address edits the frontend heredoc and adds a call after the bootstrap block (:1190-1193), before .env is sourced, so there is no conflict. cf-launch-proxy-switch needs the note in its record (medium).\n\nNot checked: docker-compose v1 and the podman compose wrapper were not run. Real Docker, coturn, Windows and a real call were not tried. The fallback behaviour when the relay is set on but coturn is down was not checked. The planned code does not exist, so every judgement about the plan is from its text. The HEAD behaviour and the parser results were run.\n\nScratch files are in <scratch>/rcheck-8c4/: run_cases.py, run2.py, gocheck/main.go and compose.yml."
+ },
+ "wf_f5c9fc5c-438/check:f3c-windows": {
+  "verdict": "needs-changes",
+  "problems": [
+   {
+    "task_id": "f3c-windows-rerun-keeps-sign-in-and-relay-keys",
+    "problem": "New stop on an install the server starts. Step 3(a) says that when WABI_JWT_KEY is present and Test-WabiJwtKey refuses it, the script stops, and Test-WabiJwtKey refuses an empty value. The server treats an empty WABI_JWT_KEY as not set and uses JWT_SECRET instead. So a .env with 'WABI_JWT_KEY=' (for example the commented line in .env.example uncommented without a value) plus a valid JWT_SECRET starts the server, but the planned script would stop. This breaks the hard rule 'never stop an operator whose install the server would start'.",
+    "severity": "high",
+    "evidence": "core/crates/wabi-server/src/secrets.rs:27-33 (read_env trims and drops empty values) and :72 (wabi_key.or(legacy_key)). .env.example:23 at HEAD is '# WABI_JWT_KEY='. Scratch run (I ran it): HEAD Write-WabiEnvFiles on a .env holding 'WABI_JWT_KEY=' plus a 52-character JWT_SECRET exits 0 today. Under the plan the writer keeps the empty line, and then (a) stops.",
+    "fix": "In step 3, add before (a): 'A WABI_JWT_KEY or JWT_SECRET line whose value is empty after ConvertFrom-EnvValue and trimming counts as absent, as the server's read_env does (secrets.rs:27-33). Such a line is kept as written.' Change Test-WabiJwtKey's order to: remove one pair of matching quotes, then trim, then check. Add tests: (1) 'WABI_JWT_KEY=' plus a valid JWT_SECRET, with data/wabi-server/wabidb/0000.seg: exit 0, both lines byte-identical, no 'Made a new'. (2) 'JWT_SECRET=' with data/wabi-server/jwt_secret present: exit 0, no JWT_SECRET value written, no 'Made a new'."
+   },
+   {
+    "task_id": "f3c-windows-rerun-keeps-sign-in-and-relay-keys",
+    "problem": "An empty JWT_SECRET goes to case (c), which makes a new key and prints 'the server could not start with it'. That message is untrue. When data/wabi-server/jwt_secret exists, the server ignored the empty line and used the file, so people were signed in. The new JWT_SECRET then overrides the file and signs everyone out. When the file is missing but data exists, (c) quietly does what (f) refuses to do. These are two different answers to the same state.",
+    "severity": "medium",
+    "evidence": "secrets.rs:27-33 (empty means absent) and :75-91 (file, or refusal). Plan keys task, step 3(c) and (f).",
+    "fix": "This is covered by the same 'empty counts as absent' sentence as the problem above. An empty JWT_SECRET then goes to (d), (e) or (f)."
+   },
+   {
+    "task_id": "f3c-windows-rerun-keeps-sign-in-and-relay-keys",
+    "problem": "The placeholder list misses a public example key. turn-server/README.md:17 shows TURN_HMAC_KEY=YOUR_OPERATOR_GENERATED_SECRET. It does not start with REPLACE_ME, replace_with or '<', so the plan keeps it. Today a rerun replaces it. coturn accepts it (no spaces), so after the plan the bundled relay runs on a key anyone can read in the repository.",
+    "severity": "medium",
+    "evidence": "Every example value I listed: .env.example:31 REPLACE_ME_openssl_rand_base64_32 (covered). docs/deployment/TURN_SETUP.md:35 '<operator-generated shared secret>' (covered by '<'). turn-server/README.md:17 YOUR_OPERATOR_GENERATED_SECRET (NOT covered). docs/deployment/INSTALL.md has no literal key. turn-server/docker-entrypoint.sh:8-11 and :25 accept it. Scratch run (I ran it): HEAD replaces it today.",
+    "fix": "In step 2, the first bullet becomes: 'a value counts as missing when, after ConvertFrom-EnvValue, it is empty, starts with REPLACE_ME, replace_with or YOUR_ (any case), or starts with '<''. Add a test with TURN_HMAC_KEY=YOUR_OPERATOR_GENERATED_SECRET."
+   },
+   {
+    "task_id": "f3c-windows-rerun-keeps-sign-in-and-relay-keys",
+    "problem": "A kept TURN_HMAC_KEY that coturn refuses silently stops relay calls. coturn's entrypoint refuses a key with any character below code 33 or above 126, or a '#', '\\' or '\"'. Today every rerun writes a new base64 key, so coturn starts. After the plan, a hand-typed key such as a passphrase with a space is kept, coturn exits at start, and the script says nothing. This breaks 'a relay configuration line must never silently stop calls that work today'.",
+    "severity": "medium",
+    "evidence": "turn-server/docker-entrypoint.sh:23-27 (scalar check) and :43 (applied to TURN_HMAC_KEY). setup-forWindows.ps1:225 and :427 (a new key on every run today).",
+    "fix": "In step 2, add: 'or it contains a character the coturn entrypoint refuses (code below 33 or above 126, '#', '\\\\' or '\"'; turn-server/docker-entrypoint.sh:25). Then make a new key and print: Made a new TURN_HMAC_KEY: the old one had a character the bundled relay refuses.' Never print the value. Add a test with TURN_HMAC_KEY='\"two words and more than thirty two chars\"'."
+   },
+   {
+    "task_id": "f3c-windows-env-lines-read-as-compose-reads-them",
+    "problem": "The comment rule differs from Compose. The plan cuts an unquoted value at a '#' that has a space OR a tab before it. compose-go cuts only at ' #' (a space). So 'WABI_TURN_ENABLED=false<TAB># off' reaches the server as 'false\\t# off', and the server refuses to start. The planned script would read it as false and report success. Today the script stops on it.",
+    "severity": "medium",
+    "evidence": "compose-go dotenv/parser.go (main branch, fetched 2026-12-12 from raw.githubusercontent.com/compose-spec/compose-go/main/dotenv/parser.go) lines 167-169: strings.Cut(value, \" #\") then TrimRightFunc. config.rs:204-212 refuses any value other than true, false, 1 or 0 after trim. setup-forWindows.ps1:323-324 stops on it today.",
+    "fix": "Step 2 second bullet becomes: 'an unquoted value is cut at the first ' #' (a space followed by '#'), as compose-go dotenv/parser.go:167-168 does, then trimmed; a tab before '#' does not start a comment'. Add a test: 'WABI_TURN_ENABLED=false\\t# off' stops with the :324 message and .env is unchanged. Optional: also note that compose accepts 'NAME: value' (parser.go locateKeyName), which the regex does not."
+   },
+   {
+    "task_id": "f3c-windows-rerun-keeps-every-other-env-line",
+    "problem": "The writer does not keep lines 'byte for byte' as step 1(e) promises. Step 4 joins ReadAllLines output with [Environment]::NewLine. That turns an LF file into CRLF on Windows (and CRLF into LF on Linux), drops the final newline, and drops a byte-order mark. The Linux tests cannot see the Windows CRLF change. 'When nothing differs, write nothing' is undefined while the bytes always differ, so the no-copy-on-second-run assertion depends on that choice. Compose reads all these forms (parser.go trims \\r; godotenv.go:56-58 strips a BOM), so this is not a lock-out. But the plan's claim and tests are wrong.",
+    "severity": "medium",
+    "evidence": "Scratch run (I ran it) under PowerShell 7.4.6: 'A=1\\r\\nB=2\\r\\nC=3' became 'A=1\\nB=2\\nC=3'. A BOM file 'A=1\\nB=2\\n' became 'A=1\\nB=2' (BOM and final newline gone).",
+    "fix": "Replace step 4 with: 'Keep each file's own line break: use \"\\r\\n\" if the old text contains \"\\r\\n\", else \"\\n\". End the text with a line break if the old file did. A new file uses [Environment]::NewLine and ends with one. Write UTF-8 without a byte-order mark via [System.IO.File]::WriteAllText($path, $text, (New-Object System.Text.UTF8Encoding $false)). \"Nothing differs\" compares the list of lines, ignoring a byte-order mark and line-break style.' Add tests: a CRLF .env with no final newline and an LF .env each keep every unowned line byte-identical, with the same line breaks."
+   },
+   {
+    "task_id": "f3c-windows-rerun-keeps-every-other-env-line",
+    "problem": "[System.IO.File] resolves a relative path against the process's current directory, not PowerShell's location. With a relative -OutputRoot, Test-Path (Ensure-ProjectLayout) finds the project, but ReadAllLines and WriteAllText use another folder. The script then treats the install as a first run and writes a whole new .env in the wrong place. Today Get-Content and Set-Content use PowerShell paths.",
+    "severity": "medium",
+    "evidence": "Scratch run (I ran it): after Set-Location, Test-Path 'sub/.env' was True but [IO.File]::ReadAllLines('sub/.env') threw DirectoryNotFoundException ([Environment]::CurrentDirectory stayed /tmp). setup-forWindows.ps1:4 (OutputRoot is a parameter) and :220 (Join-Path).",
+    "fix": "Add to step 1: 'At the top of Write-WabiEnvFiles, set $Root = (Resolve-Path -LiteralPath $Root).ProviderPath, so every [System.IO.File] call gets a full path.' Add a test that passes a relative Root from a different working directory."
+   },
+   {
+    "task_id": "f3c-windows-rerun-keeps-every-other-env-line",
+    "problem": "Copy failure and copy names are not specified. Under ErrorActionPreference Stop, a failed copy of one file throws, but .env may already have been written by then. Two runs in the same second give the same name, and Copy-Item overwrites, so the earlier copy (maybe the only copy of an old key) is lost.",
+    "severity": "low",
+    "evidence": "Plan writer step 2 ('first copy ... then print'). setup-forWindows.ps1:15 ($ErrorActionPreference = 'Stop'). Copy-Item overwrites an existing destination file by default.",
+    "fix": "Add to step 2: 'Work out all new texts first. Run every stop check of every task, then make every copy, then write any file. Never overwrite a copy: if <file>.bak-<time> exists, add -2, -3 and so on. If a copy cannot be written, stop before writing any file and name the file. With no old file there is no copy, so a first run gets no new stop.'"
+   },
+   {
+    "task_id": "f3c-windows-behaviour-test-harness",
+    "problem": "The runner does not copy the script's top-level settings. Without Set-StrictMode -Version Latest and $ErrorActionPreference = 'Stop' (setup-forWindows.ps1:14-15), a non-terminating error such as a failed Copy-Item, or a missing property, behaves differently in tests than in a real run. Nothing guards Windows PowerShell 5.1 syntax either. The plan's tests run only PowerShell 7, and the script is meant for 5.1 (launch-forWindows.ps1:40).",
+    "severity": "medium",
+    "evidence": "I ran the parser loader with both settings, and it works with HEAD's functions. A dot-source of HEAD (I ran it) runs the top level and throws at :108 'Can't find docker-compose.yml', so the parser loader is needed. The ubuntu-latest image has PowerShell 7.6.10 (actions/runner-images main, images/ubuntu/Ubuntu2404-Readme.md, image 20261129.29.1, line 219), so these tests will run in CI and not be skipped.",
+    "fix": "Step 1(c): 'The runner first runs Set-StrictMode -Version Latest and $ErrorActionPreference = \"Stop\", as the script does at :14-15.' Step 1(a): 'If WABI_TEST_PWSH is set but is not an executable file, fail; skip only when neither is found.' New step 3 bullet: 'A syntax guard parses the script with PowerShell 7 and asserts there is no TernaryExpressionAst, no PipelineChainAst, no BinaryExpressionAst with operator Coalesce, no null-conditional member access, and no text utf8NoBOM, -AsHashtable or Join-String (all refused or missing in Windows PowerShell 5.1).'"
+   },
+   {
+    "task_id": "f3c-windows-hand-relay-uri-checked-by-server-rule",
+    "problem": "The PowerShell copy of the server's rule is pinned only to Python lists that nothing checks against Rust. The test imports LaunchShCallRelayTest, a TestCase class, into a second module, so unittest discovery runs every launch.sh test twice. The queued task that makes one shared fixture read by both the Rust parser test and the scripts (f3c-launch-relay-uri-cases-shared-with-server) is not named as a dependency.",
+    "severity": "medium",
+    "evidence": "scripts/tests/test_setup_scripts_call_relay.py:323-345 (lists under a comment that nothing enforces). f3c-launch-relay-uri-cases-shared-with-server creates scripts/tests/fixtures/turn_uris.json and a config.rs test.",
+    "fix": "Add 'f3c-launch-relay-uri-cases-shared-with-server' to depends_on. The test's first bullet becomes: 'Load accepted and refused from scripts/tests/fixtures/turn_uris.json (never import a TestCase class).' Add to step 1: 'The reason text never contains any part of the URI.'"
+   },
+   {
+    "task_id": "f3c-windows-hand-relay-uri-checked-by-server-rule",
+    "problem": "Step 3's message 'Fix it and run this script again' is untrue. After this run writes WABI_TURN_ENABLED=false with marker false, a later run with the URI fixed finds a hand URI with marker 'false'. :360 then keeps the relay off with reason 'uri-by-hand', so fixing the URI and rerunning does not turn the relay back on.",
+    "severity": "low",
+    "evidence": "Scratch run (I ran it): HEAD with SETUP_WINDOWS_CALL_RELAY_SWITCH=false, WABI_TURN_ENABLED=false and WABI_TURN_URI=turn:turn.example.com:3478 at 203.0.113.5 with the relay chosen gave RelayOn false and RelayReason uri-by-hand. setup-forWindows.ps1:360-362.",
+    "fix": "Step 3's printed line ends instead: '... is not one the server accepts (<reason>). Fix it, then set WABI_TURN_ENABLED=true in .env yourself; later runs keep a value you set.'"
+   },
+   {
+    "task_id": "cf-google-stun-off-by-default / p3-windows-setup-app-env-without-relay-address / p3-docs-build-time-values-are-public",
+    "problem": "The changed records drop question, group, source, orchestrator_note and blocked_on_owner. Some requirements of the old records are also gone. cf: 'Do not add relay on/off notices' (old step 3), 'with their messages' (old step 6), the guard that frontend/test/turn-config.fixture.test.ts keeps proving no Google server by default, and 'launch.sh printed Call relay: off' in owner_hands. p3-windows: the risk about stray blank lines and a trailing \\r. p3-docs: the risk sentence about a future 'setup scripts' + 'VITE_TURN_SERVER' sentence.",
+    "severity": "medium",
+    "evidence": "round8-build-order.json tasks[...] compared with the plan's records (python diff of keys; I ran it).",
+    "fix": "For each of the three, copy question, group, source, orchestrator_note and blocked_on_owner unchanged from round8-build-order.json. Put back the dropped lines quoted above."
+   },
+   {
+    "task_id": "cf-google-stun-off-by-default / p3-windows-setup-app-env-without-relay-address / p3-docs-build-time-values-are-public",
+    "problem": "Their new depends_on names f3c-windows-rerun-keeps-every-other-env-line and f3c-windows-rerun-keeps-sign-in-and-relay-keys. Neither is a task id in round8-build-order.json, and no f3c-windows task has a round. All three dependants are in round 8h.",
+    "severity": "medium",
+    "evidence": "round8-build-order.json: rounds 8h ids [..., cf-google-stun-off-by-default (6), p3-launch-sh (7), p3-windows (8), p3-docs (9)]. 'tasks' has no f3c-windows-* id (I checked with python).",
+    "fix": "When the f3c-windows tasks join the build order, put them in a round built before 8h, in the plan's order, with f3c-launch-relay-uri-cases-shared-with-server before f3c-windows-hand-relay-uri-checked-by-server-rule."
+   },
+   {
+    "task_id": "f3c-windows-start-command-follows-usable-relay",
+    "problem": "A hand-on switch with the relay chosen but an unusable address (for example a private -PublicIp) now prints the command without --profile turn, and nothing warns. The step 3 warning fires only when TurnEnabled is false. Today '--profile turn' is printed there.",
+    "severity": "low",
+    "evidence": "setup-forWindows.ps1:605-609 and :612-613 at HEAD. Plan step 3's condition.",
+    "fix": "Step 3's condition becomes: 'When the reason is hand-on and the printed command has no --profile turn (TurnEnabled false, or RelayAddressUsable false)'. Add that case to the test."
+   },
+   {
+    "task_id": "f3c-windows-rerun-keeps-sign-in-and-relay-keys",
+    "problem": "A public JWT placeholder is kept. launch.sh treats 'replace_with_long_random_jwt_secret' as a placeholder, but it is 35 bytes, so the server accepts it and the plan keeps it. Today a Windows rerun replaces it. A known sign-in key lets anyone forge sign-ins.",
+    "severity": "low",
+    "evidence": "scripts/launch.sh:1096. secrets.rs:44-60 (only length and the development default are refused).",
+    "fix": "Add to step 3(c): 'JWT_SECRET starting with replace_with, REPLACE_ME or YOUR_ (any case) is replaced like an invalid one, and the message says everyone signs in again.' Do NOT stop on such a WABI_JWT_KEY: the server starts with it. Print a yellow warning instead."
+   },
+   {
+    "task_id": "plan choices[1]",
+    "problem": "Choice 2 states as fact 'Nothing stored is encrypted with this key' and 'Either answer is safe for the data'. The plan's own not_checked lists bot tokens, and a new key also breaks helper API tokens, LAN route tokens and signed Lore links.",
+    "severity": "low",
+    "evidence": "Plan not_checked ('Whether bot tokens (api/bots.rs:142) or push subscriptions depend on JWT_SECRET'). Plan reading lists helper_api.rs:91, :155, lan/mod.rs:85-98 and api/lore.rs:2566.",
+    "fix": "Change 'why' to: 'I found nothing stored that is encrypted with this key (bot keys and push not checked). A new key signs everyone out and breaks helper tokens and signed Lore links until they are made again.'"
+   },
+   {
+    "task_id": "f3c-windows-rerun-keeps-every-other-env-line",
+    "problem": "frontend/.env.bak-* is not kept out of a frontend-only Docker build context. frontend/.dockerignore lists only .env and .env.local, and frontend/Dockerfile.bun does 'COPY . .'. The file holds only VITE_ values, which are public anyway, and Dockerfile.bun is referenced nowhere.",
+    "severity": "nit",
+    "evidence": "frontend/.dockerignore at HEAD. frontend/Dockerfile.bun:15. Root .dockerignore:12-13 '.env*' and '**/.env*' cover the root context. .gitignore:47-54 has no .bak pattern today; the plan adds it. scripts/check-runtime-files.py:21 rejects tracked .env.* files.",
+    "fix": "Add '.env*' to frontend/.dockerignore in the writer task's files."
+   }
+  ],
+  "first_attack_settled": [
+   {
+    "problem": "Placeholder TURN_HMAC_KEY kept (high)",
+    "settled": "partly",
+    "evidence": "The keys task now counts empty, REPLACE_ME*, replace_with* and '<...' as missing. It misses YOUR_OPERATOR_GENERATED_SECRET (turn-server/README.md:17). I ran HEAD on it: today it is replaced."
+   },
+   {
+    "problem": "Lock-outs: unchecked kept key, and task order (high)",
+    "settled": "partly",
+    "evidence": "Order fixed: the writer is built before the keys task, and the writer test keeps WABI_JWT_KEY. The server rule is ported, but an empty WABI_JWT_KEY is treated as invalid and stops the run, where secrets.rs:27-33 treats it as absent and the server starts."
+   },
+   {
+    "problem": "Contradiction about rotating the sign-in key (high)",
+    "settled": "yes",
+    "evidence": "who_may_change, choice 1 and docs step 1 now all say: replace the JWT_SECRET value by hand. Case (f) keeps the stop, matching secrets.rs:89-90. The docs test regex forbids the 'delete JWT_SECRET for a new key' wording."
+   },
+   {
+    "problem": "p3-docs Windows sentence becomes false (medium)",
+    "settled": "yes",
+    "evidence": "p3-docs is changed: step 1(c) is split per script, the record depends on the keys task, and a new assertion forbids 'setup-forWindows.ps1' with 'signs everyone out'. launch.sh --reconfigure really does make new secrets (scripts/launch.sh:1003-1004, :1039, :1050, :1190)."
+   },
+   {
+    "problem": "Google STUN silently kept on Windows (medium)",
+    "settled": "yes",
+    "evidence": "cf is changed: Windows default false, the value is kept, a yellow notice is printed, and a pwsh-gated test was added. HEAD writes true at setup-forWindows.ps1:456 and :467."
+   },
+   {
+    "problem": "Writer gaps: $defaults includes keys; no drop rule (medium)",
+    "settled": "yes",
+    "evidence": "Step 1(b) takes out JWT_SECRET, WABI_JWT_KEY and TURN_HMAC_KEY. Step 1(c) adds $drop for the script's own URI and marker lines, with a test. This matches HEAD :366-377."
+   },
+   {
+    "problem": "Private address in a new test file (low)",
+    "settled": "yes",
+    "evidence": "The harness adds an allowlist entry for 192.168.x.10. 10.0.0.05 is skipped by private_details_check.py:66-70 (ValueError). The IPv6 test values are in SAFE_V6 or have fewer than 3 colons (:80)."
+   },
+   {
+    "problem": "Review #2, #3, #8 not named (low)",
+    "settled": "yes",
+    "evidence": "The review is now available. #2 maps to the keys task, #3 to the URI task, #8 to the address task. A rest of #8 (TURN_EXTERNAL_IP written raw when refused) is only made harmless by the start-command task."
+   },
+   {
+    "problem": "Undeclared overlaps between tasks (low)",
+    "settled": "yes",
+    "evidence": "There is one order (harness, lines, writer, keys, URI, switch-owner, address, start, docs), each task's conflicts_with names its neighbours, and one launch.sh range is cited."
+   },
+   {
+    "problem": "Lost warning for an outside URI with a differing secret (low)",
+    "settled": "yes",
+    "evidence": "Switch-owner step 3 keeps a neutral yellow line that never says 'Delete'."
+   }
+  ],
+  "confirmed_review_problems_settled": [
+   {
+    "id": "r8c4-windows#1",
+    "settled_by": "f3c-windows-rerun-keeps-every-other-env-line",
+    "enough": "partly",
+    "why": "It keeps unowned lines, WABIDB_ROOT_KEY and WABI_JWT_KEY, with a dated copy and .gitignore entries. But line breaks, the final newline and a byte-order mark change, and a relative -OutputRoot reads and writes the wrong folder (both scratch runs). Copy-failure order is not specified."
+   },
+   {
+    "id": "r8c4-windows#2",
+    "settled_by": "f3c-windows-rerun-keeps-sign-in-and-relay-keys",
+    "enough": "partly",
+    "why": "It reuses valid keys and checks them by the server's rule. Needs: an empty value counts as absent (secrets.rs:27-33), YOUR_* counts as a placeholder, and a key coturn refuses is replaced (docker-entrypoint.sh:25)."
+   },
+   {
+    "id": "r8c4-windows#3",
+    "settled_by": "f3c-windows-hand-relay-uri-checked-by-server-rule",
+    "enough": "partly",
+    "why": "It ports config.rs:100-177, stops without printing the URI, and switches its own relay off so the server accepts .env. It must read the shared fixture (depend on f3c-launch-relay-uri-cases-shared-with-server), and the uri-refused message must say to set WABI_TURN_ENABLED=true by hand."
+   },
+   {
+    "id": "r8c4-windows#4",
+    "settled_by": "f3c-windows-relay-switch-owner-by-exact-text",
+    "enough": "yes",
+    "why": "Exact-text ownership, a notice when the script turns its own false to true, and the Windows exception written in the docs task."
+   },
+   {
+    "id": "r8c4-windows#5",
+    "settled_by": "f3c-windows-env-lines-read-as-compose-reads-them",
+    "enough": "partly",
+    "why": "export, spaces around '=' and leading spaces are handled. The comment rule must follow compose-go (' #' only). The yaml form 'NAME: value' is not handled."
+   },
+   {
+    "id": "r8c4-windows#6",
+    "settled_by": "f3c-windows-relay-switch-owner-by-exact-text",
+    "enough": "yes",
+    "why": "With a hand URI there is no secret-differs switch-off, there is a neutral warning, and 'Delete WABI_TURN_SECRET' is never printed."
+   },
+   {
+    "id": "r8c4-windows#7",
+    "settled_by": "f3c-windows-docs-rerun-and-relay-exceptions",
+    "enough": "yes",
+    "why": "The review's own second fix: one docs sentence for b5edc54 installs. The commit is unshipped."
+   },
+   {
+    "id": "r8c4-windows#8",
+    "settled_by": "f3c-windows-relay-address-classification-fixes",
+    "enough": "partly",
+    "why": "::/8 is refused, zero-padded and upper-case IPv6 are accepted, and the failing part is named. TURN_EXTERNAL_IP is still written raw for a refused address. coturn would stop on it (docker-entrypoint.sh:34), but the start-command task no longer prints --profile turn then."
+   },
+   {
+    "id": "r8c4-windows#9",
+    "settled_by": "f3c-windows-env-lines-read-as-compose-reads-them",
+    "enough": "partly",
+    "why": "The comment is stripped, but the plan also cuts at a tab, unlike compose-go parser.go:168."
+   },
+   {
+    "id": "r8c4-windows#10",
+    "settled_by": "f3c-windows-hand-relay-uri-checked-by-server-rule",
+    "enough": "yes",
+    "why": "Step 4 prints Format-WabiTurnEndpoint, and only URIs the rule accepts (no '@') reach it."
+   },
+   {
+    "id": "r8c4-windows#11",
+    "settled_by": "f3c-windows-behaviour-test-harness",
+    "enough": "partly",
+    "why": "It runs the real functions under pwsh (the loader works; I ran it), with a mutation self-check. The runner must set StrictMode and ErrorActionPreference, and a 5.1 syntax guard should be added."
+   },
+   {
+    "id": "missed: TURN_SETUP.md -DisableTurn with a hand-written true",
+    "settled_by": "f3c-windows-start-command-follows-usable-relay",
+    "enough": "yes",
+    "why": "Step 3 warning plus docs step 2 ('-DisableTurn turns off only the script's own switch')."
+   },
+   {
+    "id": "missed: marker not written once the switch is hand-written",
+    "settled_by": "f3c-windows-docs-rerun-and-relay-exceptions",
+    "enough": "yes",
+    "why": "Docs step 2 says every hand change is kept and how to hand the switch back. Low."
+   },
+   {
+    "id": "missed: trailing comment stops the script",
+    "settled_by": "f3c-windows-env-lines-read-as-compose-reads-them",
+    "enough": "partly",
+    "why": "The same tab-versus-space mismatch as #9."
+   },
+   {
+    "id": "missed: tests only read text",
+    "settled_by": "f3c-windows-behaviour-test-harness",
+    "enough": "yes",
+    "why": "pwsh-gated behaviour tests. CI's ubuntu-latest has PowerShell 7.6.10, so they run there."
+   }
+  ],
+  "per_task": [
+   {
+    "id": "f3c-windows-behaviour-test-harness",
+    "ready": "build-after-change",
+    "change": "Step 1(c) add: 'The runner first runs Set-StrictMode -Version Latest and $ErrorActionPreference = \"Stop\", as the script does at :14-15.' Step 1(a) add: 'If WABI_TEST_PWSH is set but is not an executable file, the tests fail; they skip only when neither WABI_TEST_PWSH nor pwsh on PATH is found.' Step 3 add a bullet: 'A syntax guard: parse the script with PowerShell 7 and assert there is no TernaryExpressionAst, PipelineChainAst, BinaryExpressionAst with operator Coalesce or null-conditional member access, and no text utf8NoBOM, -AsHashtable or Join-String.' failing_test add: 'CI's ubuntu-latest image has PowerShell 7 (runner-images Ubuntu2404-Readme.md), so these tests run there.'",
+    "keeps_record_fields": "not-applicable"
+   },
+   {
+    "id": "f3c-windows-env-lines-read-as-compose-reads-them",
+    "ready": "build-after-change",
+    "change": "Step 2 second bullet becomes: 'an unquoted value is cut at the first \" #\" (a space followed by #), as compose-go dotenv/parser.go:167-168 does, then trimmed; a tab before # does not start a comment.' failing_test add: \"'WABI_TURN_ENABLED=false\\t# off' stops with the existing message and .env is byte-identical.\"",
+    "keeps_record_fields": "not-applicable"
+   },
+   {
+    "id": "f3c-windows-rerun-keeps-every-other-env-line",
+    "ready": "build-after-change",
+    "change": "(1) Step 1 add: 'At the top of Write-WabiEnvFiles, set $Root = (Resolve-Path -LiteralPath $Root).ProviderPath.' (2) Replace step 4 with: 'Keep each file's own line break (\"\\r\\n\" if the old text contains it, else \"\\n\") and its final line break. A new file uses [Environment]::NewLine and ends with one. Write UTF-8 without a byte-order mark with [System.IO.File]::WriteAllText($path, $text, (New-Object System.Text.UTF8Encoding $false)). \"Nothing differs\" compares the list of lines, ignoring a byte-order mark and line-break style.' (3) Step 2 add: 'Work out all new texts first. Run every stop check, then make every copy, then write. Never overwrite a copy (add -2, -3 if the name exists). If a copy fails, stop before writing anything and name the file. With no old file there is no copy.' (4) Files add frontend/.dockerignore with '.env*'. (5) failing_test add: 'a CRLF .env with no final newline and an LF .env each keep every unowned line byte-identical; a relative Root given from another directory writes the right .env.'",
+    "keeps_record_fields": "not-applicable"
+   },
+   {
+    "id": "f3c-windows-rerun-keeps-sign-in-and-relay-keys",
+    "ready": "build-after-change",
+    "change": "(1) Step 3, before (a): 'A WABI_JWT_KEY or JWT_SECRET line whose value is empty after ConvertFrom-EnvValue and trimming counts as absent, as the server's read_env does (secrets.rs:27-33); the line is kept as written.' Test-WabiJwtKey: 'remove one pair of matching quotes, then trim, then refuse fewer than 32 UTF-8 bytes or the development default.' (2) Step 2 first bullet: add 'starts with YOUR_ (any case)' and 'contains a character the coturn entrypoint refuses (code below 33 or above 126, #, \\\\ or \"; turn-server/docker-entrypoint.sh:25)'. (3) Step 3(c) add: 'JWT_SECRET starting with replace_with, REPLACE_ME or YOUR_ is replaced the same way, saying everyone signs in again; such a WABI_JWT_KEY gets a yellow warning, never a stop.' (4) Step 3(e) add: 'If data/wabi-server/wabidb exists but cannot be listed, do not stop; make the key and print that if the server already has accounts, everyone signs in again.' (5) failing_test add: 'WABI_JWT_KEY= plus a valid JWT_SECRET plus 0000.seg: exit 0, lines unchanged'; 'JWT_SECRET= plus data/wabi-server/jwt_secret: exit 0, no new JWT_SECRET'; 'TURN_HMAC_KEY=YOUR_OPERATOR_GENERATED_SECRET is replaced'; 'TURN_HMAC_KEY with a space inside quotes is replaced'.",
+    "keeps_record_fields": "not-applicable"
+   },
+   {
+    "id": "f3c-windows-hand-relay-uri-checked-by-server-rule",
+    "ready": "build-after-change",
+    "change": "depends_on add 'f3c-launch-relay-uri-cases-shared-with-server'. failing_test first bullet becomes: 'Load accepted and refused from scripts/tests/fixtures/turn_uris.json (do not import a TestCase class) ...'. Step 1 add: 'The reason never contains any part of the URI.' Step 3's printed line ends: '... (<reason>). Fix it, then set WABI_TURN_ENABLED=true in .env yourself; later runs keep a value you set.'",
+    "keeps_record_fields": "not-applicable"
+   },
+   {
+    "id": "f3c-windows-relay-switch-owner-by-exact-text",
+    "ready": "build-as-written",
+    "change": "None. I read it against setup-forWindows.ps1:316-383. The FALSE-over-false case and the outside-relay case are real (#4 and #6), and the tests fail today as stated.",
+    "keeps_record_fields": "not-applicable"
+   },
+   {
+    "id": "f3c-windows-relay-address-classification-fixes",
+    "ready": "build-as-written",
+    "change": "None required. Nit: an IPv4-embedded IPv6 such as 2001:db8::192.0.2.1 has dots, so step 2 refuses it with the untrue 'the relay or the server would refuse it'. If the builder keeps that, the message for this case should say only 'write it in plain hex form'.",
+    "keeps_record_fields": "not-applicable"
+   },
+   {
+    "id": "f3c-windows-start-command-follows-usable-relay",
+    "ready": "build-after-change",
+    "change": "Step 3's condition becomes: 'When the reason is hand-on and the printed command has no --profile turn (TurnEnabled false, or RelayAddressUsable false), add the yellow line ...'. failing_test add: 'hand-written WABI_TURN_ENABLED=true with the relay chosen at 192.168.x.10: the warning line is present.'",
+    "keeps_record_fields": "not-applicable"
+   },
+   {
+    "id": "f3c-windows-docs-rerun-and-relay-exceptions",
+    "ready": "build-as-written",
+    "change": "None required, but its text must follow the changed keys task (empty means absent) and the uri-refused wording. Its stop and URI sentences are true only once the URI task is built, and it depends on it.",
+    "keeps_record_fields": "not-applicable"
+   },
+   {
+    "id": "cf-google-stun-off-by-default",
+    "ready": "build-after-change",
+    "change": "Copy question, group, source, orchestrator_note and blocked_on_owner unchanged from round8-build-order.json. Put back in change step 3: 'Do not add relay on/off notices; f3-launch-sh-relay-on-when-it-starts-coturn prints them at start.' Step 7 first bullet: 'the four effects with their messages'. In failing_test: 'The relay on/off lines are tested by scripts/tests/test_setup_scripts_call_relay.py, not here, and this test does not require the old coturn is running wording. The existing bun test frontend/test/turn-config.fixture.test.ts keeps proving that the default adds no Google server.' In owner_hands step 2: 'and that launch.sh printed Call relay: off'. Schedule f3c-windows-rerun-keeps-every-other-env-line in a round before 8h.",
+    "keeps_record_fields": "no (question, group, source, orchestrator_note and blocked_on_owner missing)"
+   },
+   {
+    "id": "p3-windows-setup-app-env-without-relay-address",
+    "ready": "build-after-change",
+    "change": "Copy question, group, source, orchestrator_note and blocked_on_owner unchanged from round8-build-order.json. Put back the risk: 'An edit could leave a stray blank line or change line endings. The text test reads line by line, ignores blank lines and strips a trailing \\r.' The f3c writer must be scheduled before 8h.",
+    "keeps_record_fields": "no (question, group, source, orchestrator_note and blocked_on_owner missing)"
+   },
+   {
+    "id": "p3-docs-build-time-values-are-public",
+    "ready": "build-after-change",
+    "change": "Copy question, group, source, orchestrator_note and blocked_on_owner unchanged from round8-build-order.json. Put back the risk: 'A future sentence that legitimately says setup scripts and VITE_TURN_SERVER together, without before, would trip the last assertion; whoever writes it updates the test on purpose.' f3c-windows-rerun-keeps-sign-in-and-relay-keys must be scheduled before 8h.",
+    "keeps_record_fields": "no (question, group, source, orchestrator_note and blocked_on_owner missing)"
+   }
+  ],
+  "ran": [
+   "Dot-sourced HEAD scripts/setup-forWindows.ps1 under PowerShell 7.4.6 in rcheck-8c4/w/dot: it runs the top-level code and throws at :108 'Can't find docker-compose.yml'. A dot-source cannot load the functions alone.",
+   "Parser loader (ParseFile plus FunctionDefinitionAst, with StrictMode Latest and ErrorActionPreference Stop) calling HEAD Write-WabiEnvFiles: works.",
+   "Mutation self-check: HEAD at 192.168.x.10 wrote WABI_TURN_ENABLED=false. The copy with '$serverRelayOn = $EnableTurn' wrote true. The plan's step 4 is valid.",
+   "HEAD with SETUP_WINDOWS_CALL_RELAY_SWITCH=false, WABI_TURN_ENABLED=false and a hand WABI_TURN_URI=turn:turn.example.com:3478 at 203.0.113.5, relay chosen: RelayOn false, reason uri-by-hand. Fixing a URI after the planned uri-refused switch-off does not bring the relay back.",
+   "HEAD with 'WABI_JWT_KEY=' (empty), a 52-character JWT_SECRET and TURN_HMAC_KEY=YOUR_OPERATOR_GENERATED_SECRET: exit 0. All three lines were replaced or dropped (today's behaviour).",
+   "[IO.File]::ReadAllLines on a relative path after Set-Location: DirectoryNotFoundException, while Test-Path saw the file. .NET's current directory stayed /tmp.",
+   "ReadAllLines then join with [Environment]::NewLine then WriteAllText (UTF8Encoding $false) on Linux: CRLF became LF. A BOM plus trailing newline file lost both.",
+   "Read compose-go main dotenv/parser.go (lines 104-108 export, 167-169 ' #' cut and TrimRight) and godotenv.go:56-58 (BOM stripped), fetched 2026-12-12 from raw.githubusercontent.com/compose-spec/compose-go/main.",
+   "Read actions/runner-images main images/ubuntu/Ubuntu2404-Readme.md (image 20261129.29.1): PowerShell 7.6.10 is installed.",
+   "python over round8-build-order.json: compared the three changed records' keys and fields, and checked every depends_on id and its round."
+  ],
+  "owner_words_departures": [
+   "Keeping JWT_SECRET, TURN_HMAC_KEY and every other line on a rerun is built as the default before the owner answers choice 1. This is the agent's choice, though it follows 'fix it' and the safe-default rule.",
+   "Case (f), stopping when data exists and no sign-in key is found, is the agent's choice (choice 2). It must not stop when the server would start: the empty-key fix is needed.",
+   "Dated .bak copies, listing changed keys, and removing the VITE_TURN_* lines through $retired are the agent's design.",
+   "A relay name on several lines counts as hand-written. A refused hand URI under the script's own switch turns the relay off rather than stopping. Both are the agent's choices.",
+   "Refusing ::/8, accepting zero-padded and upper-case IPv6, and keeping the IPv4-only exact-text rule are the agent's reading.",
+   "The docs describe the Windows switch-on-when-chosen behaviour as built and say N3 is open. That does not decide N3."
+  ],
+  "owner_questions": [
+   {
+    "question": "When you run the Windows set-up script again on a server that is already running, should it keep the sign-in key, the call-relay key and everything else you put in .env (saving a dated copy of the old file), or start .env fresh as it does today? Starting fresh signs everyone out and can delete a database key you kept only in .env.",
+    "recommended": "Keep them, with a dated copy and a list of what changed.",
+    "alternative": "Start fresh with a warning and a copy, or keep everything by default and add a -NewKeys switch.",
+    "truthful_and_answerable": "Yes. HEAD writes new keys at setup-forWindows.ps1:224-225 and rewrites the whole file at :389-504. bootstrap_guard.rs:42-44 refuses to start without the database key. A beginner can answer it."
+   },
+   {
+    "question": "If .env has lost its sign-in key, and the server already has data and no key file of its own, should the script stop and tell you how to put a key back, or make a new key so everyone has to sign in again?",
+    "recommended": "Stop and explain, as the server itself does (secrets.rs:89-90).",
+    "alternative": "Make a new key, saying first that everyone will be signed out, and name the .env.bak copy.",
+    "truthful_and_answerable": "Partly. The 'why' states 'Nothing stored is encrypted with this key' and 'Either answer is safe for the data', but bot keys and push were not checked, and a new key also breaks helper tokens and signed Lore links. Reword as in the problems list. Otherwise a beginner can answer it."
+   }
+  ],
+  "notes": "I read the code at HEAD 9f0512b. 'git status --short' lists only an untracked docs/audits/.../r8c4-repair-review-and-plans.json, so I read no working-tree file. Since 47bc989 nothing in scripts/ changed. TURN_SETUP.md changed (b256e6b; the Windows paragraph is now at :110-122) and .env.example changed (1fcedd2; the Google line is now :109). The plan's tasks match by text, so this is harmless. Every run and scratch file is under <scratch>/rcheck-8c4/.\n\nWhat I confirmed:\n- Where the data lives. The data folder is a bind mount under the project (docker-compose.yml:47 and :88, ./data/wabi-server:/data). So on a default install the Windows script can see data/wabi-server/jwt_secret and data/wabi-server/wabidb.\n- What counts as no data. The coordination-file rule matches bootstrap_guard.rs:9-18 and secrets.rs:80-92.\n- The dated copies. Root .dockerignore:12-13 keeps .env.bak-* out of every build that uses the root context. .gitignore:47 at HEAD does not ignore them, and the plan adds that. CI's check-runtime-files.py:21 would also reject a committed copy. The plan's printed line says the copies hold secrets and should be deleted.\n- No printed secrets. No task prints a key or a URI that could hold a login.\n- The example addresses in the planned tests all pass private_details_check.py once the harness adds its allowlist entry.\n- Nothing in the plan touches a WabiDB record, a permission check or an existing test.\n- No task decides N1, N2, N3 or N4. The start-command and switch tasks hold under either N3 answer. H4 is left open.\n\nNot checked:\n- Windows PowerShell 5.1 itself. In particular, whether .NET Framework's IPAddress.ToString matches .NET 8 for the forms the address task writes.\n- A real Docker Compose. My Compose claims come from reading compose-go main, not from the exact version Docker Desktop ships. When compose-go began stripping a byte-order mark is also not checked.\n- Whether any operator uses -OutputRoot.\n- What a real coturn or server does after a rerun.\n- Whether bot tokens or push depend on JWT_SECRET.\n\nThe new f3c-windows records also carry no question, group, source or orchestrator_note. The orchestrator should add them, with F3 (ninth reply) and the owner's words, when the tasks join the build order. That must be in a round before 8h."
+ },
+ "wf_f5c9fc5c-438/check:f3c-relay-deny-list": {
+  "verdict": "needs-changes",
+  "problems": [
+   {
+    "task_id": "f3c-relay-ipv6-forms-of-denied-ranges (not_planned, N2) and f3c-relay-docs-ipv6-forms-and-log-check",
+    "problem": "The plan says the relay's own public address is never refused (\"no line, old or new, matches a public address in any spelling\"), so calls where both people need the relay work. That is not how coturn checks it. When TURN_EXTERNAL_IP is one address, which is what launch.sh and the Windows script write, coturn first turns the relay's own public address into the relay's private address. Only then does it check that private address against the deny list. In the Docker install the private address is the container's own address. That is normally inside 172.16/12, which template :19 already refuses. So on this branch, a call where both people need the relay is refused today, with only a log line. This was not added by this plan: it comes from the already-built f3-coturn-refuses-private-peers (c117b1e). But it breaks the hard rule that a relay line must never silently stop calls that worked. It also makes owner question N2 untrue as recorded, because N2 says \"As built: no\". And the docs task would write a false sentence, \"public addresses stay reachable in every spelling\".",
+    "severity": "high",
+    "evidence": "coturn 4.6.2 tag (raw.githubusercontent.com/coturn/coturn/4.6.2). src/client/ns_turn_msg.c:1549: the peer address is passed through map_addr_from_public_to_private. src/client/ns_turn_ioaddr.c:557-567. src/apps/relay/mainrelay.c:3133-3145: with one external-ip, a mapping is added from it to each discovered relay address that is not loopback. mainrelay.c:640-680: relay addresses are the container's interfaces. mainrelay.c:2003-2021: only the 'public/private' pair form whitelists the private part (:2019). At HEAD dc0d1ab: scripts/launch.sh:1048 and scripts/setup-forWindows.ps1:425 write a single TURN_EXTERNAL_IP; turn-server/turnserver.conf.template:19 refuses 172.16.0.0-172.31.255.255. I RAN this with real coturn 4.6.1 (Ubuntu package) in my scratch directory. Setup: external-ip=203.0.113.50, relay-ip=192.0.2.2, and the line denied-peer-ip=192.0.2.2 standing in for template :19 covering the container address. Then 'turnutils_uclient -y' (two clients, each sending to the other's relayed address) got 'channel bind: error 403 (Forbidden IP)'. The log said 'A peer IP 192.0.2.2 denied in the range: 192.0.2.2', although the address the clients used was 203.0.113.50. The same run without that one line relayed 5 of 5 messages each way. Not checked: the container's real address on the owner's machine (Docker could also pick 192.168.x, which template :21 refuses).",
+    "fix": "1. In the plan's not_planned, replace the first bullet with: \"Refusing the relay's own public address is owner question N2. Reading coturn 4.6.2 (ns_turn_msg.c:1549, ns_turn_ioaddr.c:557-567, mainrelay.c:3133-3145) and a coturn 4.6.1 run show that with a single TURN_EXTERNAL_IP, coturn checks a send to its own public address as a send to its own private (container) address. Template :19 or :21 already refuses that. So relay-to-relay calls are refused on this branch today. This plan changes nothing about it and decides nothing about N2. The orchestrator must correct N2's 'As built' before the owner answers.\" 2. In f3c-relay-docs-ipv6-forms-and-log-check change step 1, replace the bullet \"public addresses stay reachable in every spelling\" with \"these new lines refuse no public address in any spelling\". 3. Outside this plan, the record's N2 line must be re-put to the owner truthfully: as built, a call where both people need the bundled relay is refused on a Docker install with a single TURN_EXTERNAL_IP. No task may decide N2."
+   },
+   {
+    "task_id": "f3c-relay-test-names-every-deny-line",
+    "problem": "The test reads each line more strictly than coturn does, but the task says it works 'like add_ip_list_range'. coturn's make_ioa_addr falls back to getaddrinfo, so it accepts host names and short IPv4 forms. The bite case (b) '10.0.0.0-10.255.255' is described as a line coturn would skip, but coturn accepts it as a range. Strictness is fine for a guard. The comment and the 'today' text must not claim the test matches coturn's parsing exactly.",
+    "severity": "low",
+    "evidence": "coturn 4.6.2 src/client/ns_turn_ioaddr.c:193-235: after inet_pton for AF_INET and AF_INET6, it calls getaddrinfo. I RAN coturn 4.6.1 with 'denied-peer-ip=10.0.0.0-10.255.255'. The log said 'Black listing: 10.0.0.0-10.255.255', not 'Wrong address format'. 'denied-peer-ip=10.0.0.0-not-an-ip' did log 'Wrong address format: not-an-ip'. Alpine's musl getaddrinfo is not checked.",
+    "fix": "Change step 3 to read: \"Add parse_coturn_line(value). It is stricter than add_ip_list_range: it splits on the first '-', parses each end with std::net::IpAddr, and refuses names and short IPv4 forms, which coturn would pass to getaddrinfo (ns_turn_ioaddr.c:193-235). With no '-', the end equals the start.\" In failing_test (b), replace \"(malformed)\" with \"(not a full IPv4 address; coturn 4.6.1 accepted this line through getaddrinfo, so the test must refuse it)\"."
+   },
+   {
+    "task_id": "f3c-relay-test-names-every-deny-line, f3c-relay-allowed-peer-ipv6-forms-stay-refused, f3c-relay-ipv6-forms-of-denied-ranges, f3c-relay-docs-ipv6-forms-and-log-check",
+    "problem": "The line numbers in 'today' and 'risks' were read at 47bc989. At HEAD dc0d1ab, turn_configuration_contract.rs has moved by about 65 lines (b256e6b and fa4ca3e changed the file), and TURN_SETUP.md and docker-compose.yml have moved by a line or more. A builder who goes by the numbers will land in the wrong place.",
+    "severity": "nit",
+    "evidence": "At HEAD dc0d1ab: core/crates/wabi-server/tests/turn_configuration_contract.rs:413-422 is DENIED (the plan says :348-357); :430-440 is assert_refusing (plan: :365-376); :498-510 holds the accepted cases (plan: :430-446); :515-530 is the refused list (plan: :450-465). docker-compose.yml:160 is the template mount (plan: :159), :162 is the entrypoint mount and :173 is restart: unless-stopped (plan: :174). docs/deployment/TURN_SETUP.md:145-171 is 'Where the relay may send traffic' (plan: :139-165), and :167-171 is the log paragraph (plan: :161-165).",
+    "fix": "Replace the numbers with the HEAD dc0d1ab numbers in the evidence column, and add to each task: \"Line numbers are at dc0d1ab; find the code by function or heading name.\""
+   },
+   {
+    "task_id": "f3c-relay-docs-ipv6-forms-and-log-check",
+    "problem": "The bullet 'TURN_ALLOWED_PEER_IPS takes plain IPv4 or fc00::/7 addresses only' suggests that any plain IPv4 address is accepted. Public IPv4 is refused too. The owner_hands step also asks where the 'Black listing' lines appear. My run gives a partial answer that can go into the docs.",
+    "severity": "low",
+    "evidence": "turn-server/docker-entrypoint.sh:49-52 and :62-66 at HEAD allow only 10/8, 172.16/12, 192.168/16, 100.64/10 and fc00::/7. In my coturn 4.6.1 run with no-stdout-log, all 42 'Black listing' lines were in the log file and none were on stdout or stderr.",
+    "fix": "Replace the bullet with: \"TURN_ALLOWED_PEER_IPS accepts only private addresses written as plain IPv4 (10.x, 172.16-31.x, 192.168.x, 100.64-127.x) or inside fc00::/7; an IPv6 spelling of an IPv4 address is refused.\" In owner_hands, add: \"In a coturn 4.6.1 test run with no-stdout-log, the 'Black listing' lines were only in the log file under /var/log/turnserver, not on the console; report whether the image's 4.6.2 does the same.\""
+   },
+   {
+    "task_id": "f3c-relay-ipv6-forms-of-denied-ranges",
+    "problem": "The new twin lines cannot be reopened with TURN_ALLOWED_PEER_IPS, because the renderer refuses IPv6 spellings of IPv4. Suppose an operator on an IPv6 network with NAT64 really relays calls to their own private IPv4 through a 64:ff9b::/96 address. After this change those calls stop, and the only way back is to edit the template by hand. This is very unlikely, and the operator is not locked out, but the risks do not name it.",
+    "severity": "low",
+    "evidence": "turn-server/docker-entrypoint.sh:62-66 at HEAD refuses anything outside the five private blocks. Task 3 pins that refusal.",
+    "fix": "Add to risks: \"An operator who relays to their own private IPv4 through a mapped or NAT64 address loses that path and cannot reopen it with TURN_ALLOWED_PEER_IPS; they can still edit the template. Not known to affect any install.\""
+   }
+  ],
+  "first_attack_settled": [
+   {
+    "problem": "critical: the line ::-::ffff:ffff refuses every IPv4 peer",
+    "settled": "yes",
+    "evidence": "The line is gone from the revised task. None of the 29 planned lines has an all-zero start or end (I checked each one). In my Python copy of coturn 4.6.2's rules (ns_turn_ioaddr.c:54-73, :431-467; ns_turn_server.c:260-330), 258,364 random public unicast IPv4 addresses were tested in all four spellings, plus 100,000 random public IPv6 addresses and the address just outside each edge of every refused range. None was refused. Real coturn 4.6.1 accepted all 42 lines, relayed to 192.0.2.2 (5 of 5 messages), and refused 10.0.0.1 with 403. The old line ::-::ffff:ffff, run in real coturn 4.6.1, refused 192.0.2.2 with 'denied in the range: ::-::ffff:ffff', so the first reader's problem is real in the binary too."
+   },
+   {
+    "problem": "high: the test model had no all-zero rule and no family-number ordering",
+    "settled": "yes",
+    "evidence": "Task f3c-relay-test-names-every-deny-line step 4 now states both rules and IPv6 byte-by-byte comparison (every byte <=), which matches ns_turn_ioaddr.c:431-467 of the 4.6.2 tag. Step 5 forbids any all-zero IPv6 bound, and bite (d) uses the old bad line. My model shows 198.51.100.7 inside ::-::ffff:ffff, so the test would have caught the first version."
+   },
+   {
+    "problem": "low: the planned hint for mapped TURN_ALLOWED_PEER_IPS sent the operator to a second refusal",
+    "settled": "yes",
+    "evidence": "The hint was dropped. Task f3c-relay-allowed-peer-ipv6-forms-stay-refused only pins today's refusal (docker-entrypoint.sh:62-66). I walked all six new values through the HEAD renderer rules, and each is refused today."
+   },
+   {
+    "problem": "medium: the docs claimed IPv4-only relaying as fact, the test strings were vague, and there was no call check first",
+    "settled": "partly",
+    "evidence": "The wording is now hedged ('as far as the configuration shows'). The test asserts exact strings. The call check comes before the log step. Compose has no networks, enable_ipv6 or network_mode for coturn (docker-compose.yml:145-173 at HEAD), and coturn falls back to a loopback IPv6 relay (mainrelay.c:3116-3117). Left open: the new bullet 'public addresses stay reachable in every spelling' is untrue for the relay's own public address (see problem 1), and the TURN_ALLOWED_PEER_IPS bullet is imprecise."
+   },
+   {
+    "problem": "low: options_weighed used wrong semantics; mapped and local-NAT64 blocks refused public IPv4",
+    "settled": "yes",
+    "evidence": "The options were rewritten with the right rules. The mapped and NAT64 lines are narrowed to twins of the refused ranges. The local /48 is a separate held task with a question."
+   }
+  ],
+  "per_task": [
+   {
+    "id": "f3c-relay-test-names-every-deny-line",
+    "ready": "build-after-change",
+    "change": "(1) Replace step 3 with: \"Add parse_coturn_line(value). It is stricter than add_ip_list_range: it splits on the first '-', parses each end with std::net::IpAddr, and refuses names and short IPv4 forms, which coturn would pass to getaddrinfo (ns_turn_ioaddr.c:193-235). With no '-', the end equals the start.\" (2) In failing_test (b), replace \"(malformed)\" with \"(not a full IPv4 address; coturn 4.6.1 accepted this line through getaddrinfo, so the test must refuse it)\". (3) Add to step 8: \"It does not model coturn's external-ip mapping (ns_turn_msg.c:1549), which checks a send to the relay's own public address as a send to its private address.\" (4) In 'today', change :348-357 to :413-422 and :365-376 to :430-440 (HEAD dc0d1ab). With these changes the task can be built and proved here: cargo only, no Docker. The test fails before the change because the helper does not exist and the old 8-entry list accepts all four copies. depends_on is empty; the conflicts_with ids exist (q22-turn-credentials-last-two-hours is held in round8-build-order.json). One sitting.",
+    "keeps_record_fields": "not-applicable"
+   },
+   {
+    "id": "f3c-relay-ipv6-forms-of-denied-ranges",
+    "ready": "build-after-change",
+    "change": "The 29 lines are correct as printed. Each is one CIDR block, the same family at both ends, start <= end, with no all-zero bound. Real coturn 4.6.1 accepted all of them, with no public peer refused. Changes: (1) in risks, 'docker-compose.yml:159' becomes 'docker-compose.yml:160'; (2) add to risks: \"An operator who relays to their own private IPv4 through a mapped or NAT64 address loses that path and cannot reopen it with TURN_ALLOWED_PEER_IPS; they can still edit the template. Not known to affect any install.\"; (3) replace the first not_planned bullet with the text in problem 1, because the claim that no line matches the relay's own public address is false. In this sandbox it can be built and proved only as a file plus model test. The positive assertions fail before the change. It depends on f3c-relay-test-names-every-deny-line, which is a real id in this plan.",
+    "keeps_record_fields": "not-applicable"
+   },
+   {
+    "id": "f3c-relay-allowed-peer-ipv6-forms-stay-refused",
+    "ready": "build-after-change",
+    "change": "(1) In 'today', change :450-465 to :515-530 and :430-446 to :498-510 (HEAD dc0d1ab). (2) Replace the bite sentence in failing_test with: \"To show it bites without touching the repository: copy the PYCODE block of turn-server/docker-entrypoint.sh to a scratch file, add \\\"::ffff:0:0/96\\\" to PRIVATE_PEER_NETWORKS there, and run it with TURN_ALLOWED_PEER_IPS=::ffff:10.0.0.1; it must exit 0, which the new assertion would reject.\" I walked all six values through the HEAD renderer: each fails private_network (:62-66) and exits non-zero before writing. So this is a pin, not a behaviour change. Buildable here, one sitting.",
+    "keeps_record_fields": "not-applicable"
+   },
+   {
+    "id": "f3c-relay-local-nat64-prefix-refused",
+    "ready": "hold-for-owner",
+    "change": "Hold on the plan's own local-NAT64 question. No other task depends on it: the docs task depends only on f3c-relay-ipv6-forms-of-denied-ranges and says the prefix is not refused until the owner answers. The planned line 64:ff9b:1::-64:ff9b:1:ffff:ffff:ffff:ffff:ffff is one /48 block with a start that is not zero, so it is safe by coturn's rules if the answer is yes. It does not touch N1 to N4.",
+    "keeps_record_fields": "not-applicable"
+   },
+   {
+    "id": "f3c-relay-docs-ipv6-forms-and-log-check",
+    "ready": "build-after-change",
+    "change": "(1) In step 1, replace \"public addresses stay reachable in every spelling\" with \"these new lines refuse no public address in any spelling\". (2) Replace the TURN_ALLOWED_PEER_IPS bullet with: \"TURN_ALLOWED_PEER_IPS accepts only private addresses written as plain IPv4 (10.x, 172.16-31.x, 192.168.x, 100.64-127.x) or inside fc00::/7; an IPv6 spelling of an IPv4 address is refused.\" (3) In 'today', change :139-165 to :145-171, :158-159 to :164-165 and :161-165 to :167-171. (4) In owner_hands, add: \"In a coturn 4.6.1 test run with no-stdout-log, the 'Black listing' lines were only in the log file under /var/log/turnserver, not on the console; report whether the image's 4.6.2 does the same.\" I ran private_details_check.findings() at HEAD on a sample of the planned words: nothing flagged ('::ffff:0:0/96', '::/96', '64:ff9b::/96', '64:ff9b:1::/48', and the grep command). A full literal such as 64:ff9b::a00:1 is flagged, as the plan says. The test class CallRelayDocsTest exists (scripts/tests/test_setup_scripts_call_relay.py:518). Buildable here.",
+    "keeps_record_fields": "not-applicable"
+   }
+  ],
+  "ran": [
+   "Downloaded turn-server facts: alpinelinux/aports branch 3.20-stable community/coturn/APKBUILD. It says pkgver=4.6.2, pkgrel=0, and the only sources are the upstream tarball and turnserver.initd, so there are no Alpine source patches. turn-server/Dockerfile:1 is FROM alpine:3.20 and :3-4 is apk add coturn.",
+   "Downloaded coturn tag 4.6.2 and tag 4.6.1 from raw.githubusercontent.com: src/client/ns_turn_ioaddr.c, src/server/ns_turn_server.c, src/apps/relay/userdb.c, src/apps/relay/mainrelay.c (4.6.2 only), src/client/ns_turn_msg.c and src/client/ns_turn_msg_addr.c (4.6.2 only). addr_any, addr_less_eq, ioa_addr_in_range and good_peer_addr have the same logic in both tags; the diff is formatting only.",
+   "Python copy of coturn 4.6.2's peer check (good_peer_addr order: multicast, loopback, zero, allowed list, denied list) on the 13 HEAD lines plus the 29 planned lines. Every requested peer was checked. Public peers relayed. Private IPv4 and IPv6 ULA and link-local peers refused. ::1 and :: refused by coturn's own checks. ::ffff:10.0.0.1, ::10.0.0.1 and 64:ff9b::a00:1 relayed at HEAD and refused with the plan.",
+   "The same model with 258,364 random public unicast IPv4 addresses in four spellings (plain, mapped, NAT64, compatible), 100,000 random public IPv6 addresses, and the address just outside each edge of every refused IPv4 range: 0 refused.",
+   "apt-get install -y coturn in this sandbox (Ubuntu package 4.6.1-1build4; the service was not started by apt). I rendered the HEAD template plus the 29 lines with the HEAD entrypoint's Python into my scratch directory, then ran turnserver on 127.0.0.1:23478 with relay ports 23500-23599, relay-ip 192.0.2.2 and log in scratch. Result: 42 'Black listing' lines, no 'Wrong address format'. turnutils_uclient to turnutils_peer at 192.0.2.2: 5 of 5 sent and received. To 10.0.0.1: 403 Forbidden IP, and the log said 'denied in the range: 10.0.0.0-10.255.255.255'. Stopped by process id.",
+   "The same coturn with the first version's line ::-::ffff:ffff added: the peer 192.0.2.2 was refused, 403, with the log 'A peer IP 192.0.2.2 denied in the range: ::-::ffff:ffff'. Stopped.",
+   "Relay-to-relay test: external-ip=203.0.113.50 (single), relay-ip=192.0.2.2, and denied-peer-ip=192.0.2.2 standing in for template :19. turnutils_uclient -y gave 403 Forbidden IP, with the log 'A peer IP 192.0.2.2 denied in the range: 192.0.2.2'. Without that line: 5 of 5 relayed. Stopped.",
+   "Lines coturn might not read: 'denied-peer-ip=10.0.0.0-10.255.255' was accepted as 'Black listing: 10.0.0.0-10.255.255'. 'fd00::5-fd00::1:3' was accepted. '10.0.0.0-not-an-ip' logged 'Wrong address format: not-an-ip'. Stopped; checked that no turnserver process is left.",
+   "scripts/security/private_details_check.py findings() from HEAD, run on a sample docs paragraph with the planned prefix forms and grep command: no findings. On '64:ff9b::a00:1 ::ffff:10.0.0.1': both flagged.",
+   "The HEAD renderer's rules walked by hand on the task-3 values: ::ffff:10.0.0.1, ::ffff:192.168.x.20-::ffff:192.168.x.30, ::a00:1, 64:ff9b::a00:1, 64:ff9b:1::a00:1 and :: are all refused by private_network (docker-entrypoint.sh:62-66)."
+  ],
+  "owner_words_departures": [
+   "Not caused by this plan, but against the owner's F3 words ('call relay is broken? ... fix it!'): on this branch the existing deny line for 172.16/12 (template :19) refuses calls where both people need the bundled relay. coturn checks a send to its own public address as a send to its container address. The plan's not_planned says the opposite, and the record's N2 says 'As built: no'.",
+   "Small: the new mapped and NAT64 twin lines cannot be reopened through TURN_ALLOWED_PEER_IPS, only by editing the template by hand. The owner is not locked out, but this is a little narrower than 'owner may do anything' through the normal setting."
+  ],
+  "notes": "What I confirmed, at HEAD dc0d1ab (git status was clean; I read files with git show HEAD:):\n- The image installs coturn 4.6.2 from Alpine 3.20, with no source patches (APKBUILD in aports 3.20-stable).\n- In coturn 4.6.2:\n  - A deny line is split at the first '-' (userdb.c:1184-1226).\n  - An all-zero start or end means 'no bound' (ns_turn_ioaddr.c:457-458 with addr_any :54-73).\n  - Different address families are ordered by family number, IPv4 before IPv6 (:438-439).\n  - IPv6 is compared byte by byte, and every byte must be <= (:440-446).\n  - good_peer_addr checks multicast, then loopback, then zero, then the allowed list, then the denied list (ns_turn_server.c:260-330).\n  - coturn does NOT turn an IPv4-mapped peer into IPv4 before the check. stun_addr_decode keeps family 2 as IPv6 (ns_turn_msg_addr.c:121-160). The only rewrite is the external-ip mapping (ns_turn_msg.c:1549).\n- All 29 planned lines are safe by these rules. None refuses a public address in any spelling. Real coturn 4.6.1 (same logic) accepted all 42 lines and still relayed to a public-range peer.\n- The test model in task 1 includes both key rules and would have caught the first version's line.\n- TURN_ALLOWED_PEER_IPS is unchanged. The renderer (docker-entrypoint.sh:46-84) is not touched. The allowed list is checked before the deny list, so an operator's private range works as before. An IPv4 allowance cannot match an IPv6 twin. No new way to stop coturn is added.\n- No task decides N1 to N4.\n- The local NAT64 task is rightly held, and nothing depends on it.\n\nThe plan's own owner question, put for a beginner: \"Most servers never meet this. If your server sits on an IPv6-only network that has its own translator to old-style IPv4 addresses, should the relay refuse everything that goes through that translator? Yes: nobody can use the relay to reach your private network that way, but calls to people who only have old-style addresses through that translator stop. No: those calls keep working, and that path stays open.\" Recommended: yes. Truthful.\n\nMain problem: in coturn, a send to the relay's own public address is checked as a send to the relay's own private address. On a Docker install with one TURN_EXTERNAL_IP, that private address is in a range the template already refuses. So calls where both people need the relay are refused on this branch now. This plan neither causes nor fixes it. But the plan states the opposite, the docs task would print an untrue sentence, and the record's N2 question rests on a false 'As built'. The orchestrator should correct N2 before the owner answers. No task here may decide it.\n\nIs the IPv6 gap reachable today: as far as the configuration shows, no. Compose sets no IPv6 for coturn, and coturn falls back to a loopback IPv6 relay (mainrelay.c:3116-3117). Not checked: whether the owner's Docker daemon turns IPv6 on by default, and whether a socket bound to a specific IPv6 address can send to ::ffff:a.b.c.d at all.\n\nNot checked:\n- The Alpine coturn binary itself (I ran Ubuntu's 4.6.1, not 4.6.2 on musl).\n- musl getaddrinfo's handling of short IPv4 forms.\n- The container's real address on the owner's machine.\n- Any IPv6 relay behaviour (this sandbox has no IPv6).\n- Docker, Windows and browser calls.\n\nI wrote nothing in the repository. My scratch files are in <scratch>/rcheck-8c4/f3cdeny/ (model at work/model.py, runs at work/run.py and work/run2.py, coturn source copies, coturn logs in work/logs). Installing coturn with apt changed only this sandbox. Every turnserver and turnutils_peer I started was stopped by its process id, and none is running.",
+  "owner_questions": [
+   {
+    "question": "Most servers never meet this. If your server sits on an IPv6-only network that has its own translator to old-style IPv4 addresses (the local NAT64 prefix 64:ff9b:1::/48), should the relay refuse everything that goes through that translator?",
+    "recommended": "Yes, refuse it. Nobody can then use the relay to reach your own private network that way.",
+    "alternative": "No. Calls to people who only have old-style addresses through that translator keep working, and the docs say that path is open.",
+    "truthful_and_answerable": "Truthful: no narrower line is correct (RFC 8215 lets each network choose where the IPv4 address sits in the prefix), and the planned line is safe by coturn's rules. A beginner can answer it once it is worded as above. It decides none of N1 to N4."
+   }
+  ]
+ },
+ "wf_f5c9fc5c-438/check:q13c-private-access": {
+  "verdict": "needs-changes",
+  "problems": [
+   {
+    "task_id": "q13c-docs-relay-and-backlog-words-true",
+    "severity": "medium",
+    "problem": "Four of its sentences rewrite the same TURN_SETUP.md passages that two other plans in this round rewrite again, and those plans change the scripts so the sentences stop being true. f3c-launch-relay-checks-before-it-writes keeps a paused relay off when WABI_TURN_URI is missing, refused or uncertain, so sentence 7 ('switches the relay back on at the WABI_TURN_URI already in .env, whatever TURN_EXTERNAL_IP is now') becomes untrue. f3c-launch-outside-relay-secret-wording gives the 'coturn would refuse' warning only when WABI_TURN_URI names this machine, so sentence 1's second half becomes untrue. f3c-windows-relay-switch-owner-by-exact-text counts the switch as the script's own only on exact text, so sentence 2's 'a false you ... write again counts as its own' becomes untrue for 'FALSE' or a quoted value. f3c-windows-docs-rerun-and-relay-exceptions replaces the whole 'The way back' paragraph and the Windows later-runs paragraph (sentences 2 and 3), and f3c-launch-docs-relay-reading-and-deploy-clean rewrites the :95-97 bullet (sentence 1). Sentences 4, 5, 6, 8, 9, 10, 11 and 12 hold either way.",
+    "evidence": "TURN_SETUP.md:101-103 (the :95-97 bullet at HEAD dc0d1ab), :110-122, :136-143. f3c plans read from r8c4-plans-for-check.json: f3c-launch-relay-checks-before-it-writes change 3; f3c-launch-outside-relay-secret-wording changes 5-6; f3c-windows-relay-switch-owner-by-exact-text change 1; f3c-windows-docs-rerun-and-relay-exceptions changes 1, 2, 4, 5; f3c-launch-docs-relay-reading-and-deploy-clean change 2. Scratch pwsh run of the relay block (setup-forWindows.ps1:300-383): 'WABI_TURN_ENABLED=FALSE' with mark false and the relay chosen gives byHand=False and writes true today; after the exact-text task it would be kept.",
+    "fix": "Cut the task down. Remove change items 1, 2, 3 and 7 and their test assertions (the 'switches its own paused relay back on', 'has no `WABI_TURN_ENABLED` line', 'a `WABI_TURN_ENABLED=false` you write by hand', 'The way back' paragraph, 'after any run that wrote', 'a later run that would switch the relay on' and 'whatever `TURN_EXTERNAL_IP` is now' checks). Keep items 4, 5, 6, 8, 9, 10, 11 (as corrected below) and 12 (as corrected below). Add to conflicts_with: 'f3c-windows-docs-rerun-and-relay-exceptions (same PROJECT_STATUS.md:134 sentence and F3 row; either order, the later one re-reads by text)'. Tell the orchestrator that f3c-launch-docs-relay-reading-and-deploy-clean must take over items 1 and 7 for the code it describes: with no WABI_TURN_ENABLED line and a differing secret the relay stays off and the script says why; and what the paused path does after f3c-launch-relay-checks-before-it-writes."
+   },
+   {
+    "task_id": "q13c-docs-relay-and-backlog-words-true",
+    "severity": "medium",
+    "problem": "The planned B-20 'Still waiting' sentence is still wrong, and its test makes it wrong on purpose. It lists 'R1 to R5' but R6 is open too. It leaves out T1 to T3, H1, H2, H4, H5, A1 to A6, V1 and V2, which the record lists as open. The test asserts the text contains 'R1 to R5'.",
+    "evidence": "docs/plans/2026-12-08-authorization-adjudication.md: R1 to R5 at :318 ('These five were put to the owner ... as R1 to R5'), R6 at :322 ('It is question R6'), T1 to T3 at :357-359, H1, H2, H4, H5 and A1 to A6 at :773-782, V1 and V2 at :710-711, N1 to N4 at :368-371. The tenth and eleventh replies (:657, :685) answer S1, S2, L1 and L2.",
+    "fix": "Replace item 11's planned sentence with: 'Still waiting: H1, H2, H4 and H5, A1 to A6, R1 to R6, T1 to T3, N1 to N4, V1 and V2 (listed in docs/plans/2026-12-08-authorization-adjudication.md), and the open decisions beyond the numbered questions.' The builder adds the three small follow-up questions and the 8b2 block only if the record shows no reply to them at build time. Replace the test lines with: the B-20 'Still waiting' sentence (md and parsed json) contains 'H1', 'A1 to A6', 'R1 to R6', 'T1 to T3', 'N1 to N4', 'V1' and 'V2', and lacks '8c1', '8c2', 'R1 to R5', 'S1' and 'L1'."
+   },
+   {
+    "task_id": "q13c-docs-relay-and-backlog-words-true",
+    "severity": "medium",
+    "problem": "Planned sentence 12 for the deploy skill is untrue. It says TURN_HMAC_KEY 'is needed only when the turn profile runs'. The server also needs it when WABI_TURN_ENABLED=true and no WABI_TURN_SECRET is set, and it gets it from .env through env_file.",
+    "evidence": "core/crates/wabi-server/src/config.rs:225-228 ('WABI_TURN_SECRET (or TURN_HMAC_KEY) is required when TURN is enabled'); docker-compose.yml:66-68 (wabi-server env_file .env); docker-compose.yml:169 (coturn gets ${TURN_HMAC_KEY:-}).",
+    "fix": "Item 12 becomes: '**`TURN_HMAC_KEY` is not needed for compose to parse** — compose passes `${TURN_HMAC_KEY:-}` (docker-compose.yml), so `compose up wabi-server` works without it. The coturn entrypoint refuses to start without it, and the server refuses to start with `WABI_TURN_ENABLED=true` when neither `WABI_TURN_SECRET` nor `TURN_HMAC_KEY` is set.' The test also asserts the skill contains 'WABI_TURN_ENABLED=true'."
+   },
+   {
+    "task_id": "q13c-private-access-routes-say-try-again-when-account-unreadable",
+    "severity": "medium",
+    "problem": "The task misses a fourth text that says 403 for an account that cannot be read. The audit report's row for answer 13 will be untrue once the task changes that to 500.",
+    "evidence": "docs/audits/2026-12-authorization-adjudication.md:2450: '... answer 403 \"Private access is for registered members\" first ... when the account is password-less, a registered bot, missing or cannot be read (and, since `e989145`, switched off).' This file is not in the task's files list, and its Python test does not read it.",
+    "fix": "Add 'docs/audits/2026-12-authorization-adjudication.md' to files. Add change step 5b: in the report row '13, the two routes', 'missing or cannot be read (and, since `e989145`, switched off)' becomes 'missing or (since `e989145`) switched off; an account whose row cannot be read is still refused, with a server error (500) instead (agent's choice; name this task's commit once it exists)'. Add to test (c): the report row starting '| **13, the two routes.**' contains '500'. Add to conflicts_with: 'q13c-docs-relay-and-backlog-words-true (same report file, different line; either order)'."
+   },
+   {
+    "task_id": "(plan as a whole)",
+    "severity": "medium",
+    "problem": "The plan names no round for its four new tasks. p1-docs-ban-cuts-private-access (round 8f) must come after the routes task, because its test asserts '500' in skill rule 8, but nothing puts the routes task in an earlier round. The docs task says 'build this first' before p3-docs-build-time-values-are-public and cf-google-stun-off-by-default (both round 8h) without saying where it goes.",
+    "evidence": "round8-build-order.json: p1-server-ban-and-lift-refresh-private-access is round 8e, position 18; p1-docs-ban-cuts-private-access is round 8f, position 37; p3-docs-build-time-values-are-public and cf-google-stun-off-by-default are round 8h. The plan's tasks have no round field and plain_summary names none.",
+    "fix": "Place q13c-owner-recheck-survives-listener-restart and q13c-private-access-routes-say-try-again-when-account-unreadable in round 8e, before p1-server-ban-and-lift-refresh-private-access. Place q13c-docs-relay-and-backlog-words-true (cut down) in round 8e or 8f, before round 8h. Put q13c-owner-devices-stay-on-when-owner-row-unreadable in 'held'."
+   },
+   {
+    "task_id": "p1-docs-ban-cuts-private-access",
+    "severity": "low",
+    "problem": "Its new test requires the routes task's '500' wording in skill rule 8, but the routes task is only in conflicts_with, not depends_on. Built in the other order, its test fails. The new record also drops source, orchestrator_note and blocked_on_owner from the queued record, and two old points: 'even if a later sign-out step fails' and 're-checks run one at a time' in the skill rule.",
+    "evidence": "New record: failing_test 'still contains '500' in rule 8'; depends_on lists only p1-private-access-check-leaves-banned-and-switched-off-accounts-off, p1-server-ban-and-lift-refresh-private-access and q13b-docs-private-access-members-only. Old record in round8-build-order.json has source 'wf_4c338c69-2cd/revise:p1-banned-devices', orchestrator_note (the owner's P1a words and four agent's choices) and blocked_on_owner false.",
+    "fix": "Add 'q13c-private-access-routes-say-try-again-when-account-unreadable' to depends_on. Copy unchanged from the old record: \"blocked_on_owner\": false, \"source\": \"wf_4c338c69-2cd/revise:p1-banned-devices\", and the whole orchestrator_note. In change step 3, add back: 'a ban or lift asks for a re-check as soon as the ban is saved, even if a later sign-out step fails; re-checks run one at a time'."
+   },
+   {
+    "task_id": "p1-server-ban-and-lift-refresh-private-access",
+    "severity": "low",
+    "problem": "The new record drops source, orchestrator_note and blocked_on_owner. It also drops the old rule that the call is detached, so no route or socket lock is held while the add-on reads accounts. Its ban line numbers are one off.",
+    "evidence": "Old record: change step 1 says 'It is detached, so no route or socket lock is held while the add-on reads accounts.' New record lacks it. At HEAD, ServerBan's add_user is at server_center.rs:1501 and LiftServerBan's remove_user at :1504, not :1502/:1505. The unban's remove_user is at wiring_handlers.rs:633, not :635. The ban's add_user at :543 is right.",
+    "fix": "Copy unchanged from the old record: \"blocked_on_owner\": false, \"source\": \"wf_4c338c69-2cd/revise:p1-banned-devices\", and the orchestrator_note. In change step 1 add: '- It is detached, so no route or socket lock is held while the add-on reads accounts.' In 'today', write :1501 / :1504 and :633."
+   },
+   {
+    "task_id": "q13c-owner-devices-stay-on-when-owner-row-unreadable",
+    "severity": "low",
+    "problem": "The record is not marked as held. It also lists as a risk something that can be checked: how the owner id is loaded.",
+    "evidence": "The record has 'question' but no blocked_on_owner, group or source. Owner id: state.rs:636-639 loads it from WabiDB through load_owner (:865-867), and a failed read stops AppState::new with '?'. Afterwards it changes only through claim_ownership (:877-889), set_owner_durably (:893 on), and the owner-checked write at auth_credentials.rs:178. community_roster.rs:507 and socketio/shared.rs:1691 are test code. A device key's user_id is always the registrant's own id (api/tailcat.rs:251-254), and a key another account holds gets 409 (P2).",
+    "fix": "Add \"blocked_on_owner\": true and \"group\": \"private-access\". Replace the first risk with: 'It loosens the fail-closed rule for the owner's own account only, and only during a failed read. The owner id is read from WabiDB at start (state.rs:636-639; a failed read stops the start) and changes only by a durable claim or transfer, so another account cannot make its device count as the owner's. Whoever runs the machine can edit keys.json, as today.' Add to change: 'If every key's owner is unreadable except the owner's, the listener now starts with the owner's keys.'"
+   },
+   {
+    "task_id": "q13c-docs-relay-and-backlog-words-true",
+    "severity": "low",
+    "problem": "Kept sentence 1, if it moves to the f3c-launch docs task, still has two untrue edges at HEAD. A run without coturn and an operator's WABI_TURN_ENABLED=true gives no differing-secret warning. And 'It changes neither secret line' is untrue when TURN_HMAC_KEY was missing, because the script writes one.",
+    "evidence": "Scratch run of settle_call_relay_env from HEAD, case C: WABI_TURN_ENABLED=true, WABI_TURN_SECRET=xyz, TURN_HMAC_KEY=abc, no coturn. It printed only 'Call relay: on, using WABI_TURN_URI from .env (set by you)...'. Case E: no TURN_HMAC_KEY, WABI_TURN_SECRET=xyz, coturn. It printed 'Wrote TURN_HMAC_KEY' and appended a TURN_HMAC_KEY line (launch.sh:495-498).",
+    "fix": "Whichever task writes this bullet says 'on a run that starts coturn' and 'It never changes WABI_TURN_SECRET; it adds TURN_HMAC_KEY only when that line is missing or a placeholder'."
+   },
+   {
+    "task_id": "q13c-owner-recheck-survives-listener-restart",
+    "severity": "low",
+    "problem": "The failing_test text says manager_with_check 'counts calls for member A'. At HEAD it counts nothing, so the 'strengthening' needs a new counter that the change list does not mention. The 'restart during a re-check' claim in the title is shown only through the helper, not reproduced. The plan says so.",
+    "evidence": "tests/tailcat_owner_filter_contract.rs:375-399: the check closure reads an AtomicBool and returns a verdict, with no counter.",
+    "fix": "Replace 'manager_with_check (:375) counts calls for member A' with 'add an Arc<AtomicU64> to manager_with_check (:375-399) that counts the checks of member A; run 3 (:505) asserts it rose by at least two while A was unreadable'."
+   }
+  ],
+  "first_attack_settled": [
+   {
+    "problem": "Routes task leaves 3 texts saying 403 for an unreadable account",
+    "settled": "partly",
+    "evidence": "The revision adds all three the first reader named: api/tailcat.rs:52-55, SKILL.md:43-44 and plan row 13 (now at :483, not :468). It misses a fourth: docs/audits/2026-12-authorization-adjudication.md:2450 ('missing or cannot be read'). See the problems list."
+   },
+   {
+    "problem": "Docs sentence 1 untrue on the paused path",
+    "settled": "partly",
+    "evidence": "The new wording matches launch.sh:509-513, :517-521 and :590-594. My scratch runs: paused with a differing secret prints the 'set on ... cannot use it' warning; with no switch line it prints 'off'. Two edges are still untrue (case C: a run without coturn; case E: the script adds TURN_HMAC_KEY), and the sentence collides with f3c-launch-docs."
+   },
+   {
+    "problem": "Docs sentence 3: -DisableTurn does not turn off a hand-written switch",
+    "settled": "yes",
+    "evidence": "I ran the relay block (setup-forWindows.ps1:300-383) under pwsh 7 against temporary .env files. WABI_TURN_ENABLED=true with no mark and -DisableTurn (on=0) gives byHand=True, reason hand-on, and the value is kept. Mark true plus -DisableTurn gives false. The new sentence is true at HEAD, but f3c-windows-docs replaces this paragraph."
+   },
+   {
+    "problem": "Docs sentence 2 listed only three ways the script writes false",
+    "settled": "yes",
+    "evidence": "The new wording lists every way: secret-empty, secret-differs and uri-by-hand (setup-forWindows.ps1:350-361) and 'a later run that would switch the relay on'. pwsh run: false plus mark false with the relay chosen gives true. It becomes untrue for 'FALSE' after f3c-windows-relay-switch-owner-by-exact-text."
+   },
+   {
+    "problem": "B-20 lists 8c2 as waiting",
+    "settled": "partly",
+    "evidence": "8c2 is dropped and the builder derives counts. But the planned sentence and its test pin 'R1 to R5' and leave out R6 (plan :322), T1 to T3 (:357-359), H1/H2/H4/H5 and A1 to A6 (:773-782), and V1/V2 (:710-711)."
+   },
+   {
+    "problem": "Routes task risk line contradicts the guest/bot short-circuit",
+    "settled": "yes",
+    "evidence": "The change keeps the early return for auth.is_guest or auth.is_bot before private_access_standing, as at api/tailcat.rs:82-84, and the risk line now says guests and bots keep their 403 with no read."
+   },
+   {
+    "problem": "Re-check test pins the constant, not the manager's real first wait",
+    "settled": "yes",
+    "evidence": "Test (a) builds TailcatManager::new(3001, dir) as at lib.rs:1055 and asserts owner_recheck_delay_ms == 30_000. lib.rs:189 initialises that field from OWNER_RECHECK_FIRST. The test is in the same module, so it can read the private field. It is a pure test: no sleep, no injected clock."
+   },
+   {
+    "problem": "Owner choice text said the web address keeps working",
+    "settled": "yes",
+    "evidence": "The new text says nothing that needs the account works either way while the row cannot be read. That matches auth_extractor.rs:231 (ensure_human_principal) and :246-256 (get_user error goes to a 5xx). The remaining gap is the wait after recovery (lib.rs:57-58, :939)."
+   }
+  ],
+  "per_task": [
+   {
+    "id": "q13c-owner-recheck-survives-listener-restart",
+    "ready": "build-after-change",
+    "change": "In failing_test, replace 'manager_with_check (:375) counts calls for member A' with 'add an Arc<AtomicU64> to manager_with_check (:375-399) that counts the checks of member A; run 3 (:505) asserts it rose by at least two while A was unreadable'. Put it in round 8e, before p1-server-ban-and-lift-refresh-private-access. Everything else can be built and proven here: pure unit tests in lib.rs mod lifecycle_tests (:1035), no Docker, no real binary. Walked at lib.rs:904-939 against :547-550. One write lock closes the window whichever order the two take. Two restarts give at most one task, and the delay resets to 30 s. Tests (a) to (c) fail before the change because the functions are missing (compile error). conflicts_with names a real id. Small.",
+    "keeps_record_fields": "not-applicable"
+   },
+   {
+    "id": "q13c-private-access-routes-say-try-again-when-account-unreadable",
+    "ready": "build-after-change",
+    "change": "Add 'docs/audits/2026-12-authorization-adjudication.md' to files. Add change step 5b: in the report row '| **13, the two routes.**' (:2450), 'missing or cannot be read (and, since `e989145`, switched off)' becomes 'missing or (since `e989145`) switched off; an account whose row cannot be read is still refused, with a server error (500) instead (agent's choice; name this task's commit once it exists)'. Add to test (c): that report row contains '500'. Add to conflicts_with: 'q13c-docs-relay-and-backlog-words-true (same report file, different line; either order)'. Correct the plan row reference from :468 to :483. Put it in round 8e, before p1-docs-ban-cuts-private-access. Checked: every branch still refuses. Guest and bot go to 403 before any read; NoAccount and Inactive go to 403; Unknown goes to Internal, which is a 500 with only 'Internal server error' and the detail logged (error.rs:105-108, :133-136). No check is loosened. Today the desktop card shows tail.err_status for any failure of /connect (TailcatConnectionCard.svelte:41-53) and err_register for registration (:66-68). After q13b-member-card-says-members-only, a 403 shows members_only and a 500 shows 'error'.",
+    "keeps_record_fields": "not-applicable"
+   },
+   {
+    "id": "q13c-owner-devices-stay-on-when-owner-row-unreadable",
+    "ready": "hold-for-owner",
+    "change": "Choice 1. Add \"blocked_on_owner\": true and \"group\": \"private-access\". Replace the first risk as written in the problems list (the owner id is read from WabiDB at start, state.rs:636-639, and changes only by a durable claim or transfer). Add to change: 'If every key's owner is unreadable except the owner's, the listener now starts with the owner's keys.' It can be built and proven here if the owner says (a): a pure function and a unit test.",
+    "keeps_record_fields": "not-applicable"
+   },
+   {
+    "id": "q13c-docs-relay-and-backlog-words-true",
+    "ready": "build-after-change",
+    "change": "Cut to items 4, 5, 6, 8, 9, 10, 11 and 12. Drop items 1, 2, 3 and 7 and their test lines; f3c-launch-docs-relay-reading-and-deploy-clean and f3c-windows-docs-rerun-and-relay-exceptions rewrite those paragraphs for their own code. Item 11 sentence: 'Still waiting: H1, H2, H4 and H5, A1 to A6, R1 to R6, T1 to T3, N1 to N4, V1 and V2 (listed in docs/plans/2026-12-08-authorization-adjudication.md), and the open decisions beyond the numbered questions.' Its test: contains 'H1', 'A1 to A6', 'R1 to R6', 'T1 to T3', 'N1 to N4', 'V1', 'V2'; lacks '8c1', '8c2', 'R1 to R5', 'S1', 'L1' (md and parsed json). Item 12 sentence: '**`TURN_HMAC_KEY` is not needed for compose to parse** — compose passes `${TURN_HMAC_KEY:-}` (docker-compose.yml), so `compose up wabi-server` works without it. The coturn entrypoint refuses to start without it, and the server refuses to start with `WABI_TURN_ENABLED=true` when neither `WABI_TURN_SECRET` nor `TURN_HMAC_KEY` is set.' Remove the conflicts with q14b-docs-relay-address-sign-in and r2-docs-operator-door-secret-and-no-throttle: both are built at HEAD (b256e6b, 1fcedd2), and the other agent's INSTALL.md edit is committed. Add the conflict: 'f3c-windows-docs-rerun-and-relay-exceptions (same PROJECT_STATUS.md:134 sentence and F3 row, now at plan :719; either order, the later one re-reads by text)'. Remove 'Any task from Left by build round 8c4 ... sentences 1, 2, 3 and 7 then describe their code'. Line numbers at HEAD dc0d1ab: TURN_SETUP 'Tailscale' at :160-162, the F3 row at :719, fc00::/7 at turnserver.conf.template:25. All of it can be proven here with a text test plus private_details_check (my run: no findings for '100.64-100.127', 'fd7a:115c:a1e0::/48' or '100.64-127.x').",
+    "keeps_record_fields": "not-applicable"
+   },
+   {
+    "id": "p1-server-ban-and-lift-refresh-private-access",
+    "ready": "build-after-change",
+    "change": "Copy unchanged from round8-build-order.json: \"blocked_on_owner\": false, \"source\": \"wf_4c338c69-2cd/revise:p1-banned-devices\", and the full orchestrator_note (\"The owner chose P1 (a) on 11 December 2026: \\\"P1a (ban + use their resources is on par stealing)\\\". It is a fixed rule with no switch. Four agent's choices stand until the owner corrects them: the owner's own devices are never cut off; the cut takes effect as soon as the ban is saved; lifting the ban brings the device back without registering again; channel bans, timeouts and IP bans do not cut private access.\"). In change step 1 add '- It is detached, so no route or socket lock is held while the add-on reads accounts.' In 'today', the line numbers become :1501 / :1504 (server_center.rs) and :633 (the unban's remove_user). It depends on p1-private-access-check-leaves-banned-and-switched-off-accounts-off, which is already built. Every conflicts_with id is real. It decides nothing about N4: a ban that runs out still waits.",
+    "keeps_record_fields": "no (question and group kept; source and orchestrator_note missing; blocked_on_owner missing)"
+   },
+   {
+    "id": "p1-docs-ban-cuts-private-access",
+    "ready": "build-after-change",
+    "change": "Add 'q13c-private-access-routes-say-try-again-when-account-unreadable' to depends_on, because the test asserts '500' in rule 8. Copy unchanged from round8-build-order.json: \"blocked_on_owner\": false, \"source\": \"wf_4c338c69-2cd/revise:p1-banned-devices\", and the full orchestrator_note (same text as for p1-server-ban-and-lift-refresh-private-access). In change step 3, add back: 'a ban or lift asks for a re-check as soon as the ban is saved, even if a later sign-out step fails; re-checks run one at a time'. In step 5, keep 'naming them' (record the build only once its commits exist, naming them). The other depends_on ids are real and come earlier: p1-private-access-check-... and q13b-docs-private-access-members-only are already built, p1-server-... is round 8e. The double-restart sentence matches lib.rs:862-867 (a re-check while running=false compares with !allow.keys.is_empty() and asks for another restart). N4 is not decided.",
+    "keeps_record_fields": "no (question and group kept; source and orchestrator_note missing; blocked_on_owner missing)"
+   }
+  ],
+  "ran": [
+   "git status --short: clean. HEAD is dc0d1ab. The plan cites 47bc989; git diff --stat 47bc989..HEAD touches TURN_SETUP.md, INSTALL.md, the audit report, the adjudication plan, SECURITY-MODEL.md, media.rs, operator.rs and tests, so several docs line numbers moved (F3 row :704 to :719, row 13 :468 to :483).",
+   "Copied launch.sh from HEAD into scratch and ran settle_call_relay_env with the four functions the repo test uses. Case A: paused switch, TURN_EXTERNAL_IP private, old public URI, with coturn: exit 0, WABI_TURN_ENABLED=true, 'Call relay: on at turn:203.0.113.5:3478'. Case B: paused, secret differs: the warning plus 'set on ... cannot use it'. Case C: an operator's true, secret differs, no coturn: only 'on, using WABI_TURN_URI from .env (set by you)', no warning. Case D: no switch line, secret differs: 'Call relay: off ... differs', nothing written. Case E: no TURN_HMAC_KEY, secret differs: 'Wrote TURN_HMAC_KEY', and the key was appended. Secret values were masked in the output.",
+   "Extracted setup-forWindows.ps1:201-209 (ConvertFrom-EnvValue) and :300-383 (the relay decision) into a scratch pwsh script with stub $turnSecret and $generatedTurnUri, and ran it under PowerShell 7. 'false' plus mark false, relay chosen: relayOn true, marks true. 'true' with no mark and -DisableTurn: kept, hand-on. 'false' with no mark, relay chosen: kept, hand-off. 'FALSE' plus mark false, relay chosen: counted as own and switched to true. Mark true plus -DisableTurn: false. The whole script was not run.",
+   "Copied scripts/security/private_details_check.py from HEAD and ran findings() on the planned Tailscale sentence and the INSTALL.md sentence: no findings."
+  ],
+  "owner_words_departures": [
+   "Changing an unreadable account's refusal from 403 to 500 is the agent's choice. The owner said only 'registered members only'. The caller is still refused, so the choice does not decide row 13 against the owner.",
+   "Choice 1 is put to the owner although the standing rule ('owner is the god ... never locked out ... by a safety feature') points to (a). Asking is defensible because (a) loosens a fail-closed check, and the gain is small: only the wait after recovery.",
+   "The double listener restart and the repeated log warnings are left unbuilt by the agent's judgement (lib.rs:862-867; monitor backoff at lib.rs:418-420).",
+   "pipe-stops#4 (a future delete, switch-off or bot conversion of a registered account) is covered by a doc comment and a skill rule only. I confirmed no production path does any of these today, from the record's citations, not by re-reading every caller."
+  ],
+  "notes": "I checked everything at HEAD dc0d1ab. The working tree is clean, so the other agent's INSTALL.md edit the plan mentions is now committed (1fcedd2).\n\n**What is sound**\n\n- **The re-check fix.** lib.rs:904-911 reads the stop condition under a read lock and clears the flag under a separate write lock. spawn_listener sets running and checks the flag under one write lock (:531-550). With one write lock for the check and the clear, the two steps can only happen in one order or the other. Either the old task sees running=true and keeps going, or it clears the flag first and the new listener starts a new task. Two restarts still give at most one task, and the wait resets to 30 s.\n- **Log lines while the store fails for an hour.**\n  - If the listener runs with some keys accepted: the re-check task wakes at 30, 90, 210 and 450 s, then every 300 s. That is about 14 wakes, each with one warning per unreadable owner.\n  - If no key can be accepted: the monitor retries at 1, 2, 4, 8, 16 and then 30 s (lib.rs:418-420). That is about 120 tries, each with two warning lines per unreadable owner. This is r8c4-code#2, left on purpose.\n- **The routes task loosens nothing.** Guests and bots still get 403 before any read. Every other standing except Member is still refused.\n- **The owner is known without a fresh database read.**\n  - The id is in memory (state.rs:97, read at :675). It was loaded from WabiDB at start (:636-639), and a failed load stops the start.\n  - It changes only through a durable claim or transfer.\n  - A key's user_id is always its registrant (api/tailcat.rs:254).\n  - So nobody but the owner can make a device count as the owner's, apart from whoever edits keys.json on the machine.\n  - The owner question is truthful and a beginner can answer it: while the row cannot be read, neither way in works for anything that needs the account. The only gain of (a) is that the owner's computers are back at once after recovery instead of waiting up to about 5 minutes. With (a), a listener that would otherwise refuse to start also starts with the owner's keys.\n- **N1 to N4.** No task decides N1, N2, N3 or N4. N4 is described as built, and nothing re-checks a ban that runs out.\n- **Hard rules.** No task touches a script, so none of the set-up-script hard rules is at stake. No task prints a secret.\n\n**What must change, in short**\n\n- **Docs task:** cut it to the sentences that hold after the f3c-launch and f3c-windows work. Hand items 1 and 7 to f3c-launch-docs and items 2 and 3 to f3c-windows-docs. Fix the B-20 list and the deploy-skill sentence.\n- **Routes task:** also correct the audit report row at :2450.\n- **Both changed p1 records:** put back source, orchestrator_note and blocked_on_owner. Add the routes task to p1-docs's depends_on.\n- **Owner-devices task:** mark it held.\n- **Rounds:** place the new tasks in rounds.\n\n**confirmed_review_problems_settled, explained:**\n- r8c4-words#1 is settled only partly by q13c-docs: two edges are still untrue, and the sentence collides with f3c-launch-docs.\n- r8c4-words#2: the TURN_SETUP part is settled at HEAD by items 2 and 3, but that work should move to f3c-windows-docs. PROJECT_STATUS and the F3 row are settled by items 4 and 5.\n- r8c4-words#3: settled by item 10.\n- r8c4-words#4: settled only partly by item 11, because the list is incomplete.\n- r8c4-words#5: settled by item 6.\n- r8c4-code#1 and #3: settled by the re-check task.\n- r8c4-code#2: left on purpose (the agent's judgement).\n- r8c4-code#4: the unreadable-owner part goes to the held owner-devices task. The switched-off owner at /connect is moot, because AuthUser refuses inactive accounts first (auth_extractor.rs:246-256).\n- The two items the second reader said were missed: the Windows 'way back' sentence is settled by item 3, and the owner lock-out question under 69e3add goes to the held owner-devices task.\n\n**Not checked:**\n- whether createApiRequester (frontend/src/lib/api/utils.ts:18) retries on a 500;\n- whether the 8b2 questions and the 'three small follow-up questions' are still open (the task's list of open questions leaves them out, and I found no reply to them by grep);\n- the whole Windows script under pwsh (only its relay block);\n- any cargo, bun or Python test run in the repository;\n- whether other queued tasks also edit owner_recheck_task;\n- whether a real coturn or a real Tailcat binary behaves as the docs say.",
+  "confirmed_review_problems_settled": [
+   {
+    "id": "r8c4-words#1",
+    "settled_by": "q13c-docs-relay-and-backlog-words-true",
+    "enough": "partly",
+    "why": "The new bullet is true for the paused path and for 'no switch line'. It is untrue for a run without coturn (scratch case C) and for 'changes neither secret line' when TURN_HMAC_KEY was missing (case E). f3c-launch-docs rewrites the same bullet, and f3c-launch-outside-relay-secret-wording makes it untrue again, so it should move to that docs task."
+   },
+   {
+    "id": "r8c4-words#2",
+    "settled_by": "q13c-docs-relay-and-backlog-words-true",
+    "enough": "partly",
+    "why": "Items 2, 4 and 5 are true at HEAD; the pwsh run of setup-forWindows.ps1:300-383 confirms the Windows exception. Items 2 and 3 collide with f3c-windows-docs-rerun-and-relay-exceptions and with the exact-text task, so only items 4 and 5 should stay here."
+   },
+   {
+    "id": "r8c4-words#3",
+    "settled_by": "q13c-docs-relay-and-backlog-words-true",
+    "enough": "yes",
+    "why": "Item 10 drops '14 confirmed holes' and the two fixed holes. Its counts (4 open, 3 partly fixed, 4 more later) match the report at :28 (65 rows: 58 fixed, 3 partly, 4 open; 13 later, 5 not fully fixed, one being policy-bypass#2)."
+   },
+   {
+    "id": "r8c4-words#4",
+    "settled_by": "q13c-docs-relay-and-backlog-words-true",
+    "enough": "partly",
+    "why": "8c1 and 8c2 are dropped, but the planned list and its test pin 'R1 to R5'. They leave out R6, T1 to T3, H1/H2/H4/H5, A1 to A6, V1 and V2."
+   },
+   {
+    "id": "r8c4-words#5",
+    "settled_by": "q13c-docs-relay-and-backlog-words-true",
+    "enough": "yes",
+    "why": "Item 6 names both ranges (fd7a:115c:a1e0::/48 is inside the fc00::/7 deny at turnserver.conf.template:25), the cost to guests (turn_configuration_contract.rs:109), and no unchecked direct-connection claim. private_details_check finds nothing in it."
+   },
+   {
+    "id": "r8c4-code#1",
+    "settled_by": "q13c-owner-recheck-survives-listener-restart",
+    "enough": "yes",
+    "why": "unchecked_owners_message is used at lib.rs:485 and :541, with a unit test for n=1 and n=3."
+   },
+   {
+    "id": "r8c4-code#2",
+    "settled_by": "none",
+    "enough": "partly",
+    "why": "Left by the agent's judgement, recorded in not_planned. lastError stays the admin signal. At about 120 monitor tries an hour, the logs grow while the store is down."
+   },
+   {
+    "id": "r8c4-code#3",
+    "settled_by": "q13c-owner-recheck-survives-listener-restart",
+    "enough": "yes",
+    "why": "One write lock for the stop check and the flag clear closes the window against spawn_listener (lib.rs:531-550). The test shows only the helper, not the race; the plan says so."
+   },
+   {
+    "id": "r8c4-code#4",
+    "settled_by": "q13c-owner-devices-stay-on-when-owner-row-unreadable",
+    "enough": "yes",
+    "why": "The unreadable-owner part is held for the owner (choice 1). The switched-off owner at /connect is moot, because AuthUser refuses inactive accounts first (auth_extractor.rs:231, :246-256)."
+   },
+   {
+    "id": "missed: TURN_SETUP way back (Windows false kept)",
+    "settled_by": "q13c-docs-relay-and-backlog-words-true",
+    "enough": "partly",
+    "why": "Item 3 is true at HEAD (pwsh run). f3c-windows-docs replaces the same paragraph after the exact-text task, so it belongs there."
+   },
+   {
+    "id": "missed: owner lock-out under 69e3add",
+    "settled_by": "q13c-owner-devices-stay-on-when-owner-row-unreadable",
+    "enough": "yes",
+    "why": "Held as choice 1 with a truthful question. The normal web address does not depend on private access."
+   }
+  ],
+  "owner_questions": [
+   {
+    "question": "If the server's database briefly cannot read your own account, should your own computers stay on the private connection? While it cannot read your account, nothing that needs your sign-in works, by the web address or by the private connection. The only difference is afterwards. With (a) your computers are back at once. With (b) they wait for the next automatic check, up to about 5 minutes. Nobody else gains anything: the server knows who the owner is from memory.",
+    "recommended": "(a) Yes, keep the owner's own computers on. Every other account whose record cannot be read stays off and is checked again.",
+    "alternative": "(b) No, leave them off until your account can be read again, as built now.",
+    "truthful_and_answerable": "Yes. auth_extractor.rs:231 and :246-256 show sign-in fails for everyone while the row cannot be read. The wait comes from lib.rs:57-58 and :939. The owner id comes from memory (state.rs:675), loaded at start (:636-639). One plain sentence could be added: with (a), if every other key is unreadable, the private connection still starts with your keys."
+   }
+  ]
  }
 }
