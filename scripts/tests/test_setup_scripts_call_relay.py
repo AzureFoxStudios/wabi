@@ -856,10 +856,9 @@ class WindowsSetupCallRelayTest(unittest.TestCase):
     def test_env_uses_the_names_the_server_and_coturn_read(self):
         body = self.env_here_string()
         self.assertIn('TURN_HMAC_KEY=$turnSecret', body)
-        # The switch line is built before the here-string: the script's own value,
-        # or a kept line exactly as the operator wrote it (F3).
-        self.assertIn('$relayEnabledLine', body)
-        self.assertIn('$relayEnabledLine = "WABI_TURN_ENABLED=$relayEnabledValue"', self.function_body())
+        # The switch is set as one of this run's answers when the script owns it;
+        # a hand-written line is never an answer and stays as written (F3).
+        self.assertIn("$relayAnswers['WABI_TURN_ENABLED'] = $relayEnabledValue", self.function_body())
         self.assertNotRegex(body, r'(?m)^WABI_TURN_ENABLED=\s*$')
         for name in ['TURN_SHARED_SECRET', 'TURN_CREDENTIAL_TTL_SECONDS', 'WABI_TURN_SECRET']:
             self.assertNotIn(name, body)
@@ -889,17 +888,28 @@ class WindowsSetupCallRelayTest(unittest.TestCase):
         body = self.function_body()
         read = body.find('Read-WabiEnvLines $envPath')
         self.assertGreaterEqual(read, 0, 'the existing .env is not read')
-        self.assertLess(read, body.find('Set-Content -Path $envPath'))
+        write = body.find('Save-WabiPlannedFiles')
+        self.assertGreaterEqual(write, 0, 'the files are not written')
+        self.assertLess(read, write)
+        self.assertNotIn('Set-Content', self.script_text())
         for name in ['WABI_TURN_ENABLED', 'WABI_TURN_URI', 'WABI_TURN_SECRET',
                      'SETUP_WINDOWS_CALL_RELAY_SWITCH', 'SETUP_WINDOWS_CALL_RELAY_URI']:
             self.assertRegex(body, r"'" + name + r"'", f'{name} is not read from the existing .env')
-        self.assertIn('"SETUP_WINDOWS_CALL_RELAY_SWITCH=$relayEnabledValue"', body)
+        self.assertIn("$relayAnswers['SETUP_WINDOWS_CALL_RELAY_SWITCH'] = $relayEnabledValue", body)
         # The switch counts as the script's own only while it still holds what the mark says.
         self.assertIn('$enabledText -eq $markSwitch', body)
-        here = self.env_here_string()
-        self.assertIn('$relayEnabledLine', here)
-        self.assertIn('$turnSecretLine', here)
-        self.assertIn('$relayMarkLines', here)
+        # Relay values go in as this run's answers; only the script's own URI
+        # lines can be dropped; WABI_TURN_SECRET is never written.
+        self.assertIn('-Answers $envAnswers -Defaults $envDefaults -Drop $relayDrop', body)
+        self.assertNotIn("$relayDrop += 'WABI_TURN_SECRET'", body)
+        self.assertNotIn("$relayDrop += 'WABI_TURN_ENABLED'", body)
+        self.assertNotIn('WABI_TURN_SECRET', self.env_here_string())
+
+    def test_backup_copies_are_not_committed_or_baked_into_images(self):
+        ignored = (ROOT / '.gitignore').read_text().splitlines()
+        for pattern in ('.env.bak-*', 'frontend/.env.bak-*', 'Caddyfile.bak-*'):
+            self.assertIn(pattern, ignored)
+        self.assertIn('.env*', (ROOT / 'frontend' / '.dockerignore').read_text().splitlines())
 
     def test_hand_written_values_the_server_refuses_stop_the_script(self):
         text = self.script_text()
@@ -965,7 +975,10 @@ class CallRelayDocsTest(unittest.TestCase):
         doc = ' '.join(self.doc().split())
         self.assertNotIn('The Windows script rewrites `.env` on every run.', doc)
         self.assertIn('SETUP_WINDOWS_CALL_RELAY_SWITCH', doc)
-        self.assertIn('but it keeps any `WABI_TURN_ENABLED`', doc)
+        self.assertIn('It keeps any `WABI_TURN_ENABLED`, `WABI_TURN_URI` or `WABI_TURN_SECRET` line '
+                      'you set yourself, exactly as written', doc)
+        self.assertIn('keeps every line of `.env` it does not own', doc)
+        self.assertIn('never on Windows or under Windows PowerShell 5.1', doc)
 
     def test_cgnat_paragraph_mentions_the_setup_scripts(self):
         paragraphs = re.split(r'\n\s*\n', self.doc())

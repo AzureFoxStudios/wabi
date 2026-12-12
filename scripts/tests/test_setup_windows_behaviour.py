@@ -109,6 +109,60 @@ def marked_json(stdout: str, mark: str):
     return None
 
 
+def run_in_root(tmp_path: pathlib.Path, root: pathlib.Path, public_ip: str, enable_turn: bool,
+                giphy: str = '', script: pathlib.Path | None = None, relative_root: bool = False) -> dict:
+    """Run Write-WabiEnvFiles once against root, which may already hold files.
+
+    relative_root passes Root as the path of root relative to tmp_path, set as
+    PowerShell's location, while the process runs in another directory.
+    """
+    runner = tmp_path / 'runner.ps1'
+    runner.write_text(RUNNER)
+    root_arg = root.relative_to(tmp_path).as_posix() if relative_root else str(root)
+    args = ['-ScriptPath', str(script or WINDOWS), '-Root', root_arg,
+            '-EnableTurn', 'true' if enable_turn else 'false']
+    if public_ip:
+        args += ['-PublicIp', public_ip]
+    if giphy:
+        args += ['-Giphy', giphy]
+    cwd = None
+    if relative_root:
+        cwd = tmp_path / 'elsewhere'
+        cwd.mkdir(exist_ok=True)
+        args += ['-Location', str(tmp_path)]
+    done = run_pwsh(runner, *args, cwd=cwd)
+
+    def read(name: str) -> bytes | None:
+        path = root / name
+        return path.read_bytes() if path.is_file() else None
+
+    files = sorted(
+        p.relative_to(root).as_posix() + ('/' if p.is_dir() else '')
+        for p in root.rglob('*'))
+    return {
+        'code': done.returncode,
+        'json': marked_json(done.stdout, RESULT_MARK),
+        'stdout': done.stdout,
+        'stderr': done.stderr,
+        'env': read('.env'),
+        'frontend_env': read('frontend/.env'),
+        'caddyfile': read('Caddyfile'),
+        'files': files,
+    }
+
+
+def make_root(tmp_path: pathlib.Path, env_text: str | bytes | None, extra_files: dict | None = None) -> pathlib.Path:
+    root = tmp_path / 'root'
+    (root / 'frontend').mkdir(parents=True)
+    if env_text is not None:
+        (root / '.env').write_bytes(env_text if isinstance(env_text, bytes) else env_text.encode('utf-8'))
+    for name, content in (extra_files or {}).items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content if isinstance(content, bytes) else content.encode('utf-8'))
+    return root
+
+
 def run_env_files(env_text: str | None, public_ip: str, enable_turn: bool, giphy: str = '',
                   extra_files: dict | None = None, script: pathlib.Path | None = None,
                   relative_root: bool = False) -> dict:
@@ -119,46 +173,9 @@ def run_env_files(env_text: str | None, public_ip: str, enable_turn: bool, giphy
     """
     with tempfile.TemporaryDirectory(prefix='wabi-win-setup-') as tmp:
         tmp_path = pathlib.Path(tmp)
-        root = tmp_path / 'root'
-        (root / 'frontend').mkdir(parents=True)
-        if env_text is not None:
-            (root / '.env').write_bytes(env_text.encode('utf-8'))
-        for name, content in (extra_files or {}).items():
-            path = root / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(content if isinstance(content, bytes) else content.encode('utf-8'))
-        runner = tmp_path / 'runner.ps1'
-        runner.write_text(RUNNER)
-        args = ['-ScriptPath', str(script or WINDOWS), '-Root', 'root' if relative_root else str(root),
-                '-EnableTurn', 'true' if enable_turn else 'false']
-        if public_ip:
-            args += ['-PublicIp', public_ip]
-        if giphy:
-            args += ['-Giphy', giphy]
-        cwd = None
-        if relative_root:
-            cwd = tmp_path / 'elsewhere'
-            cwd.mkdir()
-            args += ['-Location', str(tmp_path)]
-        done = run_pwsh(runner, *args, cwd=cwd)
-
-        def read(name: str) -> bytes | None:
-            path = root / name
-            return path.read_bytes() if path.is_file() else None
-
-        files = sorted(
-            p.relative_to(root).as_posix() + ('/' if p.is_dir() else '')
-            for p in root.rglob('*'))
-        return {
-            'code': done.returncode,
-            'json': marked_json(done.stdout, RESULT_MARK),
-            'stdout': done.stdout,
-            'stderr': done.stderr,
-            'env': read('.env'),
-            'frontend_env': read('frontend/.env'),
-            'caddyfile': read('Caddyfile'),
-            'files': files,
-        }
+        root = make_root(tmp_path, env_text, extra_files)
+        return run_in_root(tmp_path, root, public_ip, enable_turn, giphy=giphy, script=script,
+                           relative_root=relative_root)
 
 
 def env_lines(raw: bytes | None) -> dict[str, list[str]]:
@@ -345,6 +362,200 @@ class WindowsEnvLineFormsTest(unittest.TestCase):
     def test_relative_root_from_another_working_directory_finds_the_relay_lines(self):
         out = self.run_ok('WABI_TURN_ENABLED = false\n', relative_root=True)
         self.assert_kept_off(out, 'WABI_TURN_ENABLED = false')
+
+
+# The keys of the .env and frontend/.env here-strings as they were before this
+# script kept other lines (build round 8c7, base 794256e).
+TODAY_ENV_KEYS = [
+    'FRONTEND_URL', 'PUBLIC_URL', 'ALLOWED_ORIGINS', 'NODE_ENV', 'PORT', 'WABI_MODE', 'WABI_RUNTIME',
+    'STATE_OUTBOX_PATH', 'STATE_OUTBOX_REDACT_SENSITIVE', 'STATE_OUTBOX_MAX_BYTES',
+    'STATE_OUTBOX_TRUNCATE_MIN_BYTES', 'STATE_PLANE_SCHEMA_VERSION', 'STATE_PLANE_SCHEMA_AUTO_APPLY',
+    'STATE_REDUCER_INGRESS_ENABLED', 'STATE_REDUCER_INGRESS_REQUIRE_SIGNATURE',
+    'STATE_REDUCER_INGRESS_MAX_SKEW_MS', 'STATE_REDUCER_INGRESS_MAX_BODY_BYTES', 'WEBHOOK_MAX_BODY_BYTES',
+    'WEBHOOK_ALLOW_PRIVATE_TARGETS', 'WEBHOOK_ALLOWED_HOSTS', 'WEBHOOK_MAX_DNS_RECORDS',
+    'WEBHOOK_MAX_CONCURRENT_DELIVERIES', 'WEBHOOK_MAX_EVENT_FANOUT', 'JWT_SECRET', 'DATA_DIR',
+    'PLUGINS_DIR', 'PLUGINS_ENABLED', 'PLUGINS_ALLOW_INSTALL',
+    'WABI_VIDEO_COMPRESSION_CLIENT_METRICS_ENABLED', 'STATIC_DIR', 'TURN_EXTERNAL_IP', 'TURN_REALM',
+    'TURN_HMAC_KEY', 'MEDIA_LOCAL_ENHANCED_ENABLED', 'MEDIA_SRT_GATEWAY_ENABLED', 'MEDIA_SRT_GATEWAY_URL',
+    'MEDIA_GATEWAY_HEARTBEAT_TIMEOUT_MS', 'MEDIA_GATEWAY_KEY', 'MEDIA_SRT_SESSION_TTL_SECONDS',
+    'MEDIA_SRT_BASE_PORT', 'MEDIA_GATEWAY_ORIGIN_URL', 'MEDIA_GATEWAY_REGION',
+    'MEDIA_GATEWAY_HEARTBEAT_INTERVAL_MS', 'MEDIA_GATEWAY_SESSION_SYNC_INTERVAL_MS', 'SFU_PROVIDER',
+    'LIVEKIT_URL', 'LIVEKIT_API_KEY', 'LIVEKIT_API_SECRET', 'CLOUDFLARE_TUNNEL_TOKEN', 'TUNNEL_CONNECTOR',
+    'OPENMOJI_VERSION', 'ENABLE_TURN_PROFILE', 'VITE_TURN_SERVER', 'VITE_TURN_PORT', 'VITE_USE_TURNS',
+    'VITE_ENABLE_GOOGLE_STUN', 'VITE_SOCKET_URL', 'VITE_GIPHY_API_KEY',
+]
+TODAY_FRONTEND_ENV_KEYS = [
+    'VITE_SOCKET_URL', 'VITE_GIPHY_API_KEY', 'VITE_TURN_SERVER', 'VITE_TURN_PORT', 'VITE_USE_TURNS',
+    'VITE_ENABLE_GOOGLE_STUN', 'VITE_VIDEO_COMPRESSION_CLIENT_METRICS',
+]
+
+FAKE_ROOT_KEY = '0' * 64
+FAKE_WABI_JWT_KEY = 'test-only-wabi-jwt-key-' + 'z' * 30
+
+
+@unittest.skipUnless(HAVE_PWSH, 'pwsh not installed')
+class WindowsRerunKeepsLinesTest(unittest.TestCase):
+    """A rerun keeps every .env line the script does not own (F3).
+
+    Fake values only. What these cannot prove: how Windows PowerShell 5.1 runs
+    it, Windows file permissions on the copies, or that Compose reads CRLF
+    line ends the same way.
+    """
+    PUBLIC = '198.51.100.4'
+    UNOWNED = [
+        '# my note',
+        f'WABIDB_ROOT_KEY={FAKE_ROOT_KEY}',
+        f'WABI_JWT_KEY={FAKE_WABI_JWT_KEY}',
+        'CLOUDFLARE_TUNNEL_TOKEN=test-token',
+        'PLUGINS_ENABLED=true',
+        'FOO=bar',
+    ]
+    SECRETS = [FAKE_ROOT_KEY, FAKE_WABI_JWT_KEY, 'test-token']
+
+    def setUp(self):
+        if PWSH_ERROR:
+            self.fail(PWSH_ERROR)
+        self._tmp = tempfile.TemporaryDirectory(prefix='wabi-win-rerun-')
+        self.tmp = pathlib.Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def run_ok(self, root: pathlib.Path, public_ip: str, enable_turn: bool = True, **kwargs) -> dict:
+        out = run_in_root(self.tmp, root, public_ip, enable_turn, **kwargs)
+        self.assertEqual(out['code'], 0, f'the script failed: {out["stderr"][-2000:]}')
+        self.assertIsNotNone(out['json'], 'the runner printed no result')
+        self.assertIsNotNone(out['env'], '.env was not written')
+        return out
+
+    @staticmethod
+    def copies(root: pathlib.Path, name: str) -> list[pathlib.Path]:
+        return sorted(root.glob(name + '.bak-*'))
+
+    @staticmethod
+    def lines(raw: bytes) -> list[str]:
+        return raw.decode('utf-8-sig').splitlines()
+
+    def assert_no_secret(self, text: str, secrets: list[str]):
+        for secret in secrets:
+            if secret:
+                self.assertFalse(secret in text, 'the output holds a secret value')
+
+    def test_rerun_keeps_unowned_lines_and_saves_one_copy(self):
+        old = '\n'.join(self.UNOWNED + ['FRONTEND_URL=http://localhost:3000']) + '\n'
+        root = make_root(self.tmp, old)
+        out = self.run_ok(root, self.PUBLIC)
+        lines = self.lines(out['env'])
+        for line in self.UNOWNED:
+            self.assertEqual(lines.count(line), 1, f'{line.split("=")[0]!r} line is not kept as written')
+        kept = [l for l in lines if l in self.UNOWNED]
+        self.assertEqual(kept, self.UNOWNED, 'kept lines changed order')
+        self.assertTrue(lines[:len(self.UNOWNED)] == self.UNOWNED, 'kept lines moved')
+        self.assertEqual(env_lines(out['env'])['FRONTEND_URL'], ['http://localhost:3000'])
+        self.assertEqual(env_lines(out['env'])['TURN_EXTERNAL_IP'], [self.PUBLIC])
+        copies = self.copies(root, '.env')
+        self.assertEqual(len(copies), 1, [c.name for c in copies])
+        self.assertTrue(copies[0].read_bytes() == old.encode(), 'the copy is not the old .env')
+        self.assertRegex(copies[0].name, r'^\.env\.bak-\d{8}T\d{6}Z(-\d+)?$')
+        stdout = out['stdout']
+        self.assertIn(f'Saved a copy of the old .env as {copies[0].name} (it holds your secrets; '
+                      'delete it when you no longer need it).', stdout)
+        self.assertIn('Changed in .env:', stdout)
+        self.assertIn('TURN_EXTERNAL_IP', stdout)
+        values = env_lines(out['env'])
+        self.assert_no_secret(stdout + out['stderr'],
+                              self.SECRETS + values['JWT_SECRET'] + values['TURN_HMAC_KEY'])
+
+        # Same answers again. JWT_SECRET and TURN_HMAC_KEY are still new on
+        # every run in this commit, so the file differs and one more copy is made.
+        again = self.run_ok(root, self.PUBLIC)
+        self.assertEqual(len(self.copies(root, '.env')), 2)
+        before, after = self.lines(out['env']), self.lines(again['env'])
+        self.assertEqual(len(before), len(after), 'the rerun added or removed lines')
+        changed = {b.split('=', 1)[0] for b, a in zip(before, after) if b != a}
+        self.assertTrue(changed <= {'JWT_SECRET', 'TURN_HMAC_KEY'}, sorted(changed))
+        values = env_lines(again['env'])
+        self.assert_no_secret(again['stdout'] + again['stderr'],
+                              self.SECRETS + values['JWT_SECRET'] + values['TURN_HMAC_KEY'])
+        # The Caddyfile did not change, so it has no copy.
+        self.assertEqual(self.copies(root, 'Caddyfile'), [])
+
+    def test_sign_in_key_kept_only_in_env_survives_a_rerun(self):
+        # The server refuses to start over existing data without its key.
+        line = f'WABI_JWT_KEY={FAKE_WABI_JWT_KEY}'
+        root = make_root(self.tmp, line + '\n', {'data/wabi-server/wabidb/0000.seg': b'\x00'})
+        out = self.run_ok(root, self.PUBLIC)
+        self.assertEqual(self.lines(out['env']).count(line), 1, 'WABI_JWT_KEY is gone')
+
+    def test_relay_off_rerun_removes_the_scripts_own_relay_lines(self):
+        root = make_root(self.tmp, None)
+        first = self.run_ok(root, '203.0.113.5')
+        self.assertEqual(env_lines(first['env'])['WABI_TURN_URI'], ['turn:203.0.113.5:3478'])
+        out = self.run_ok(root, '203.0.113.5', enable_turn=False)
+        values = env_lines(out['env'])
+        self.assertFalse('WABI_TURN_URI' in values, 'WABI_TURN_URI is still there')
+        self.assertFalse('SETUP_WINDOWS_CALL_RELAY_URI' in values, 'SETUP_WINDOWS_CALL_RELAY_URI is still there')
+        self.assertEqual(values['WABI_TURN_ENABLED'], ['false'])
+
+    def test_empty_giphy_answer_keeps_the_frontend_key(self):
+        root = make_root(self.tmp, None, {'frontend/.env': 'VITE_GIPHY_API_KEY=test-giphy\n'})
+        out = self.run_ok(root, self.PUBLIC)
+        self.assertEqual(env_lines(out['frontend_env'])['VITE_GIPHY_API_KEY'], ['test-giphy'])
+        self.assertEqual(len(self.copies(root, 'frontend/.env')), 1)
+        self.assertNotIn('test-giphy', out['stdout'])
+        given = self.run_ok(root, self.PUBLIC, giphy='test-giphy-2')
+        self.assertEqual(env_lines(given['frontend_env'])['VITE_GIPHY_API_KEY'], ['test-giphy-2'])
+
+    def test_first_run_writes_every_key_of_the_old_template(self):
+        root = make_root(self.tmp, None)
+        out = self.run_ok(root, self.PUBLIC)
+        values = env_lines(out['env'])
+        self.assertEqual([k for k in TODAY_ENV_KEYS if values.get(k, []) == []], [])
+        self.assertEqual([k for k in TODAY_ENV_KEYS if len(values[k]) != 1], [])
+        front = env_lines(out['frontend_env'])
+        self.assertEqual([k for k in TODAY_FRONTEND_ENV_KEYS if len(front.get(k, [])) != 1], [])
+        # In the old order.
+        names = [l.split('=', 1)[0] for l in self.lines(out['env']) if '=' in l and not l.startswith('#')]
+        self.assertEqual([n for n in names if n in TODAY_ENV_KEYS], TODAY_ENV_KEYS)
+        self.assertTrue(out['env'].endswith(os.linesep.encode()))
+        self.assertEqual([p for p in out['files'] if '.bak-' in p], [])
+
+    def test_line_breaks_and_unowned_lines_stay_byte_for_byte(self):
+        for newline, final in (('\r\n', False), ('\n', True)):
+            with self.subTest(newline=repr(newline), final=final):
+                with tempfile.TemporaryDirectory(prefix='wabi-win-nl-') as tmp:
+                    tmp_path = pathlib.Path(tmp)
+                    text = newline.join(self.UNOWNED + ['TURN_EXTERNAL_IP=192.0.2.9']) + (newline if final else '')
+                    root = make_root(tmp_path, text.encode())
+                    out = run_in_root(tmp_path, root, self.PUBLIC, True)
+                    self.assertEqual(out['code'], 0, out['stderr'][-2000:])
+                    raw = out['env']
+                    for line in self.UNOWNED:
+                        self.assertTrue((line + newline).encode() in raw, f'{line.split("=")[0]!r} changed')
+                    self.assertTrue(raw.startswith(newline.join(self.UNOWNED).encode()))
+                    if newline == '\r\n':
+                        self.assertFalse(b'\n' in raw.replace(b'\r\n', b''), 'a bare LF was written')
+                        self.assertFalse(raw.endswith(b'\n'), 'a final line break was added')
+                    else:
+                        self.assertFalse(b'\r' in raw, 'a CR was written')
+                        self.assertTrue(raw.endswith(b'\n'))
+                    self.assertFalse(raw.startswith(b'\xef\xbb\xbf'), 'a byte-order mark was written')
+                    self.assertEqual(env_lines(raw)['TURN_EXTERNAL_IP'], [self.PUBLIC])
+
+    def test_answer_on_two_lines_is_left_alone_and_named(self):
+        text = 'TURN_REALM=one.example\nTURN_REALM=two.example\n'
+        root = make_root(self.tmp, text)
+        out = self.run_ok(root, self.PUBLIC)
+        self.assertEqual(env_lines(out['env'])['TURN_REALM'], ['one.example', 'two.example'])
+        self.assertIn('TURN_REALM is on 2 lines in .env; this script changed none of them.', out['stdout'])
+
+    def test_relative_root_from_another_directory_writes_the_right_env(self):
+        root = make_root(self.tmp, 'FOO=bar\n')
+        out = self.run_ok(root, self.PUBLIC, relative_root=True)
+        self.assertTrue('FOO=bar' in self.lines(out['env']), 'FOO=bar is gone')
+        self.assertEqual(env_lines(out['env'])['TURN_EXTERNAL_IP'], [self.PUBLIC])
+        self.assertEqual(len(self.copies(root, '.env')), 1)
+        self.assertFalse((self.tmp / 'elsewhere' / '.env').exists())
 
 
 if __name__ == '__main__':

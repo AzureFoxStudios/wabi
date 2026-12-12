@@ -234,6 +234,253 @@ function Read-WabiEnvLines {
   }
 }
 
+# The lines of a template here-string: Name and Value for a NAME=value line,
+# Name $null for any other line. Text is the line as written.
+function ConvertFrom-WabiEnvTemplate {
+  param([string]$Text)
+  foreach ($line in ($Text -split "`r?`n")) {
+    $match = [regex]::Match($line, '^([A-Za-z_][A-Za-z0-9_]*)=(.*)$')
+    if ($match.Success) {
+      [pscustomobject]@{ Name = $match.Groups[1].Value; Value = $match.Groups[2].Value; Text = $line }
+    } else {
+      [pscustomobject]@{ Name = $null; Value = $null; Text = $line }
+    }
+  }
+}
+
+# An ordinal (case-sensitive) dictionary of name -> value, as Compose and the
+# server read names. PowerShell's own hashtables ignore case.
+function New-WabiOrdinalMap {
+  param($Source)
+  $map = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([System.StringComparer]::Ordinal)
+  if ($null -ne $Source) {
+    foreach ($key in @($Source.Keys)) { $map[[string]$key] = [string]$Source[$key] }
+  }
+  return ,$map
+}
+
+# Works out the new text of one .env-style file; writes nothing.
+#  Answers:  values that follow this run. An existing line gets the new value in
+#            place (everything before its '=' stays); a missing key is appended.
+#            A key on more than one line: none of its lines changes (Repeated).
+#  Defaults: appended only when no line has that name; never changes a value.
+#  Drop:     names the relay logic leaves out this run; the line goes only when
+#            the name is on exactly one line.
+#  Retired:  names whose lines always go.
+# Every other line stays exactly as written, in place. Layout (template lines in
+# their order) gives the whole text of a missing file and the order of appended keys.
+function Get-WabiEnvKeysPlan {
+  param(
+    [string]$Path,
+    [string]$Label,
+    [object[]]$Layout,
+    $Answers,
+    $Defaults,
+    [string[]]$Drop = @(),
+    [string[]]$Retired = @()
+  )
+  $answerMap = New-WabiOrdinalMap $Answers
+  $defaultMap = New-WabiOrdinalMap $Defaults
+  $dropSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+  foreach ($name in @($Drop)) { if ($name) { [void]$dropSet.Add($name) } }
+  $retiredSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+  foreach ($name in @($Retired)) { if ($name) { [void]$retiredSet.Add($name) } }
+
+  # Keys in the order a new file has them.
+  $order = [System.Collections.Generic.List[string]]::new()
+  foreach ($entry in @($Layout)) {
+    if ($null -ne $entry.Name -and -not $order.Contains($entry.Name)) { $order.Add($entry.Name) }
+  }
+  foreach ($name in @($answerMap.Keys) + @($defaultMap.Keys)) {
+    if (-not $order.Contains($name)) { $order.Add($name) }
+  }
+
+  $newLines = [System.Collections.Generic.List[string]]::new()
+  $changes = [System.Collections.Generic.List[object]]::new()
+  $repeated = [System.Collections.Generic.List[object]]::new()
+  $exists = Test-Path -LiteralPath $Path -PathType Leaf
+
+  if (-not $exists) {
+    foreach ($entry in @($Layout)) {
+      if ($null -eq $entry.Name) { $newLines.Add($entry.Text); continue }
+      if ($answerMap.ContainsKey($entry.Name)) { $value = $answerMap[$entry.Name] }
+      elseif ($defaultMap.ContainsKey($entry.Name)) { $value = $defaultMap[$entry.Name] }
+      else { continue }
+      $newLines.Add("$($entry.Name)=$value")
+    }
+    foreach ($name in $order) {
+      if (-not (@($Layout) | Where-Object { $_.Name -ceq $name })) {
+        $value = if ($answerMap.ContainsKey($name)) { $answerMap[$name] } else { $defaultMap[$name] }
+        $newLines.Add("$name=$value")
+      }
+    }
+    return [pscustomobject]@{
+      Path = $Path; Label = $Label; Exists = $false; Differs = $true
+      Lines = $newLines.ToArray(); NewLine = [Environment]::NewLine; EndsWithNewLine = $true
+      Changes = $changes.ToArray(); Repeated = $repeated.ToArray(); Copy = $null
+    }
+  }
+
+  $oldText = [System.IO.File]::ReadAllText($Path)
+  $oldLines = [System.IO.File]::ReadAllLines($Path)
+  $entries = @(Read-WabiEnvLines $Path)
+  $count = New-Object 'System.Collections.Generic.Dictionary[string,int]' ([System.StringComparer]::Ordinal)
+  foreach ($entry in $entries) {
+    if ($null -eq $entry.Name) { continue }
+    if ($count.ContainsKey($entry.Name)) { $count[$entry.Name] += 1 } else { $count[$entry.Name] = 1 }
+  }
+  $removedNames = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+  foreach ($entry in $entries) {
+    $name = $entry.Name
+    if ($null -eq $name) { $newLines.Add($entry.Raw); continue }
+    if ($retiredSet.Contains($name) -or ($dropSet.Contains($name) -and $count[$name] -eq 1)) {
+      if ($removedNames.Add($name)) {
+        $changes.Add([pscustomobject]@{ Name = $name; Old = (ConvertFrom-EnvValue $entry.Value); New = $null })
+      }
+      continue
+    }
+    if ($answerMap.ContainsKey($name)) {
+      if ($count[$name] -gt 1) {
+        if (-not (@($repeated) | Where-Object { $_.Name -ceq $name })) {
+          $repeated.Add([pscustomobject]@{ Name = $name; Count = $count[$name] })
+        }
+        $newLines.Add($entry.Raw)
+        continue
+      }
+      $oldValue = ConvertFrom-EnvValue $entry.Value
+      $newValue = $answerMap[$name]
+      if ($oldValue -ceq $newValue) {
+        $newLines.Add($entry.Raw)
+      } else {
+        # Keep what comes before the value: leading blanks, "export ", the name and '='.
+        $prefix = $entry.Raw.Substring(0, $entry.Raw.Length - $entry.Value.Length)
+        $newLines.Add("$prefix$newValue")
+        $changes.Add([pscustomobject]@{ Name = $name; Old = $oldValue; New = $newValue })
+      }
+      continue
+    }
+    $newLines.Add($entry.Raw)
+  }
+  foreach ($name in $order) {
+    if ($count.ContainsKey($name)) { continue }
+    if ($answerMap.ContainsKey($name)) { $value = $answerMap[$name] }
+    elseif ($defaultMap.ContainsKey($name)) { $value = $defaultMap[$name] }
+    else { continue }
+    $newLines.Add("$name=$value")
+    $changes.Add([pscustomobject]@{ Name = $name; Old = $null; New = $value })
+  }
+
+  return [pscustomobject]@{
+    Path = $Path; Label = $Label; Exists = $true
+    Differs = -not (Test-WabiSameLines $oldLines $newLines.ToArray())
+    Lines = $newLines.ToArray()
+    NewLine = $(if ($oldText.Contains("`r`n")) { "`r`n" } else { "`n" })
+    EndsWithNewLine = ($oldText.Length -eq 0) -or $oldText.EndsWith("`n") -or $oldText.EndsWith("`r")
+    Changes = $changes.ToArray(); Repeated = $repeated.ToArray(); Copy = $null
+  }
+}
+
+# Works out the new text of a file that is written whole (the Caddyfile).
+function Get-WabiWholeFilePlan {
+  param([string]$Path, [string]$Label, [string]$Text)
+  $newLines = @($Text -split "`r?`n")
+  if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+    return [pscustomobject]@{
+      Path = $Path; Label = $Label; Exists = $false; Differs = $true
+      Lines = $newLines; NewLine = [Environment]::NewLine; EndsWithNewLine = $true
+      Changes = @(); Repeated = @(); Copy = $null
+    }
+  }
+  $oldText = [System.IO.File]::ReadAllText($Path)
+  return [pscustomobject]@{
+    Path = $Path; Label = $Label; Exists = $true
+    Differs = -not (Test-WabiSameLines ([System.IO.File]::ReadAllLines($Path)) $newLines)
+    Lines = $newLines
+    NewLine = $(if ($oldText.Contains("`r`n")) { "`r`n" } else { "`n" })
+    EndsWithNewLine = ($oldText.Length -eq 0) -or $oldText.EndsWith("`n") -or $oldText.EndsWith("`r")
+    Changes = @(); Repeated = @(); Copy = $null
+  }
+}
+
+# The same lines in the same order; a byte-order mark and line-break style do not count.
+function Test-WabiSameLines {
+  param([string[]]$Old, [string[]]$New)
+  $Old = @($Old); $New = @($New)
+  if ($Old.Count -ne $New.Count) { return $false }
+  for ($i = 0; $i -lt $Old.Count; $i++) {
+    if (-not [string]::Equals($Old[$i], $New[$i], [System.StringComparison]::Ordinal)) { return $false }
+  }
+  return $true
+}
+
+# Saves a copy of every file that will change, then writes every changed file.
+# Nothing is written unless every copy was saved. A copy is never overwritten.
+function Save-WabiPlannedFiles {
+  param([object[]]$Plans, [scriptblock]$BeforeWrite)
+  $stamp = [DateTime]::UtcNow.ToString("yyyyMMdd'T'HHmmss'Z'", [System.Globalization.CultureInfo]::InvariantCulture)
+  foreach ($plan in @($Plans)) {
+    if (-not ($plan.Exists -and $plan.Differs)) { continue }
+    $copy = "$($plan.Path).bak-$stamp"
+    $next = 2
+    while (Test-Path -LiteralPath $copy) {
+      $copy = "$($plan.Path).bak-$stamp-$next"
+      $next += 1
+    }
+    try {
+      [System.IO.File]::Copy($plan.Path, $copy, $false)
+    } catch {
+      throw "Could not save a copy of $($plan.Label) as $($plan.Label)$($copy.Substring($plan.Path.Length)): $($_.Exception.Message) No file was changed."
+    }
+    $plan.Copy = $copy
+  }
+  if ($null -ne $BeforeWrite) { & $BeforeWrite }
+  $utf8 = New-Object System.Text.UTF8Encoding $false
+  foreach ($plan in @($Plans)) {
+    if (-not $plan.Differs) { continue }
+    $text = (@($plan.Lines) -join $plan.NewLine)
+    if ($plan.EndsWithNewLine -and @($plan.Lines).Count -gt 0) { $text += $plan.NewLine }
+    [System.IO.File]::WriteAllText($plan.Path, $text, $utf8)
+  }
+}
+
+# What a run did to one file, for the operator. Never prints a secret: values
+# are shown only for the names in $ShowValues.
+function Write-WabiPlanReport {
+  param($Plan, [bool]$HoldsSecrets, [string[]]$ShowValues = @())
+  if (-not $Plan.Differs) {
+    Write-Ok "$($Plan.Label) (unchanged)"
+  } elseif (-not $Plan.Exists) {
+    Write-Ok "$($Plan.Label) (new)"
+  } else {
+    Write-Ok $Plan.Label
+    $copyName = "$($Plan.Label)$($Plan.Copy.Substring($Plan.Path.Length))"
+    if ($HoldsSecrets) {
+      Write-Host "  Saved a copy of the old $($Plan.Label) as $copyName (it holds your secrets; delete it when you no longer need it)."
+    } else {
+      Write-Host "  Saved a copy of the old $($Plan.Label) as $copyName."
+    }
+    if (@($Plan.Changes).Count -gt 0) {
+      Write-Host "  Changed in $($Plan.Label):"
+      foreach ($change in @($Plan.Changes)) {
+        if ($ShowValues -ccontains $change.Name) {
+          $old = if ($null -eq $change.Old) { "(not set)" } else { "'$($change.Old)'" }
+          $new = if ($null -eq $change.New) { "(removed)" } else { "'$($change.New)'" }
+          Write-Host "    $($change.Name): $old -> $new"
+        } elseif ($null -eq $change.New) {
+          Write-Host "    $($change.Name) (removed)"
+        } elseif ($null -eq $change.Old) {
+          Write-Host "    $($change.Name) (added)"
+        } else {
+          Write-Host "    $($change.Name)"
+        }
+      }
+    }
+  }
+  foreach ($repeated in @($Plan.Repeated)) {
+    Write-Warn "$($repeated.Name) is on $($repeated.Count) lines in $($Plan.Label); this script changed none of them."
+  }
+}
+
 function Write-WabiEnvFiles {
   param(
     [string]$Root,
@@ -373,12 +620,13 @@ function Write-WabiEnvFiles {
 
   $enabledByHand = $hasEnabled -and ($enabledRepeated -or -not (($markSwitch -in @('true', 'false')) -and ($enabledText -eq $markSwitch)))
   $uriByHand = $hasUri -and ($uriRepeated -or [string]::IsNullOrEmpty($markUri) -or ($uriText -ne $markUri))
-  # A kept relay line is written back exactly as it was, every line of it.
-  $keptEnabledLines = $relayRaw['WABI_TURN_ENABLED'] -join "`n"
-  $keptUriLines = $relayRaw['WABI_TURN_URI'] -join "`n"
+  # Relay values this run sets ($relayAnswers, in the order a new file has them)
+  # and the script's own relay lines it leaves out ($relayDrop). Every other
+  # relay line, and every line of a name on more than one line, stays as written.
+  $relayAnswers = [ordered]@{}
+  $relayDrop = @()
   $relayKept = @()
   if ($hasSecret) { $relayKept += 'WABI_TURN_SECRET' }
-  $relayMarks = @()
   $relayReason = ""
 
   if ($enabledByHand) {
@@ -386,11 +634,10 @@ function Write-WabiEnvFiles {
     $handLines = @('WABI_TURN_ENABLED')
     if ($uriByHand) { $handLines += 'WABI_TURN_URI' }
     $relayKept = $handLines + $relayKept
-    $relayEnabledLine = $keptEnabledLines
     $relayOn = $enabledText -in @('true', '1')
     $turnUri = if ($hasUri) { $uriText } else { "" }
-    $turnUriLine = $keptUriLines
-    if ($hasUri -and -not $uriByHand) { $relayMarks += "SETUP_WINDOWS_CALL_RELAY_URI=$markUri" }
+    # The URI mark stays while it still names the URI in .env.
+    if (-not ($hasUri -and -not $uriByHand)) { $relayDrop += 'SETUP_WINDOWS_CALL_RELAY_URI' }
     if ($relayOn -and [string]::IsNullOrWhiteSpace($uriText)) {
       throw "WABI_TURN_ENABLED is true in .env but WABI_TURN_URI is empty or missing, and the server refuses to start like that. Set WABI_TURN_URI (for example turn:<public IP>:3478) or set WABI_TURN_ENABLED=false, and run this script again."
     }
@@ -412,33 +659,27 @@ function Write-WabiEnvFiles {
       $relayReason = "uri-by-hand"
     }
     $relayEnabledValue = if ($relayOn) { "true" } else { "false" }
-    $relayEnabledLine = "WABI_TURN_ENABLED=$relayEnabledValue"
-    if (-not $switchMarkRepeated) { $relayMarks += "SETUP_WINDOWS_CALL_RELAY_SWITCH=$relayEnabledValue" }
+    $relayAnswers['WABI_TURN_ENABLED'] = $relayEnabledValue
     if ($uriByHand) {
       $relayKept = @('WABI_TURN_URI') + $relayKept
       $turnUri = $uriText
-      $turnUriLine = $keptUriLines
     } elseif ($relayOn) {
       $turnUri = $generatedTurnUri
-      $turnUriLine = "WABI_TURN_URI=$turnUri"
-      if (-not $uriMarkRepeated) { $relayMarks += "SETUP_WINDOWS_CALL_RELAY_URI=$turnUri" }
+      $relayAnswers['WABI_TURN_URI'] = $turnUri
     } else {
       # No WABI_TURN_URI line when the relay is off; the server does not read it then.
       $turnUri = ""
-      $turnUriLine = ""
+      $relayDrop += 'WABI_TURN_URI'
+    }
+    if (-not $switchMarkRepeated) { $relayAnswers['SETUP_WINDOWS_CALL_RELAY_SWITCH'] = $relayEnabledValue }
+    if ((-not $uriByHand) -and $relayOn) {
+      if (-not $uriMarkRepeated) { $relayAnswers['SETUP_WINDOWS_CALL_RELAY_URI'] = $turnUri }
+    } else {
+      $relayDrop += 'SETUP_WINDOWS_CALL_RELAY_URI'
     }
   }
-  $turnSecretLine = $relayRaw['WABI_TURN_SECRET'] -join "`n"
-  # Marks on more than one line stay as they were.
-  if ($switchMarkRepeated) { $relayMarks += $relayRaw['SETUP_WINDOWS_CALL_RELAY_SWITCH'] }
-  if ($uriMarkRepeated) { $relayMarks += $relayRaw['SETUP_WINDOWS_CALL_RELAY_URI'] }
-  $relayMarkLines = $relayMarks -join "`n"
   # The server signs with WABI_TURN_SECRET when it is set; coturn checks TURN_HMAC_KEY.
   $relaySecretDiffers = $relayOn -and $hasSecret -and ($secretText -ne $turnSecret)
-
-  New-Item -ItemType Directory -Force -Path (Join-Path $Root "data") | Out-Null
-  New-Item -ItemType Directory -Force -Path (Join-Path $Root "uploads") | Out-Null
-  New-Item -ItemType Directory -Force -Path (Join-Path $Root "plugins") | Out-Null
 
   $envContent = @"
 FRONTEND_URL=$baseUrl
@@ -479,10 +720,6 @@ STATIC_DIR=/app/frontend/build
 TURN_EXTERNAL_IP=$viteTurnServer
 TURN_REALM=$turnRealm
 TURN_HMAC_KEY=$turnSecret
-$relayEnabledLine
-$turnUriLine
-$turnSecretLine
-$relayMarkLines
 
 MEDIA_LOCAL_ENHANCED_ENABLED=true
 MEDIA_SRT_GATEWAY_ENABLED=false
@@ -553,13 +790,61 @@ gateway.$ResolvedDomain {
 "@
   }
 
-  Set-Content -Path $envPath -Value $envContent -Encoding UTF8
-  Set-Content -Path $frontendEnvPath -Value $frontendEnvContent -Encoding UTF8
-  Set-Content -Path $caddyPath -Value $caddyContent -Encoding UTF8
+  # .env: values that follow this run's answers change; every other key of the
+  # template is added only when missing; every other line stays as written.
+  $envAnswerNames = @('FRONTEND_URL', 'PUBLIC_URL', 'ALLOWED_ORIGINS', 'TURN_EXTERNAL_IP', 'TURN_REALM',
+    'ENABLE_TURN_PROFILE', 'VITE_TURN_SERVER', 'JWT_SECRET', 'TURN_HMAC_KEY')
+  # Never added as a default: a sign-in or relay key is either this run's answer or left alone.
+  $neverDefault = @('JWT_SECRET', 'WABI_JWT_KEY', 'TURN_HMAC_KEY')
+  # Names whose lines are always removed. None yet.
+  $envRetired = @()
+  $envLayout = [System.Collections.Generic.List[object]]::new()
+  foreach ($entry in @(ConvertFrom-WabiEnvTemplate $envContent)) {
+    $envLayout.Add($entry)
+    if ($entry.Name -ceq 'TURN_HMAC_KEY') {
+      foreach ($name in @($relayAnswers.Keys)) {
+        $envLayout.Add([pscustomobject]@{ Name = $name; Value = $relayAnswers[$name]; Text = "$name=$($relayAnswers[$name])" })
+      }
+    }
+  }
+  $envAnswers = [ordered]@{}
+  $envDefaults = [ordered]@{}
+  foreach ($entry in $envLayout) {
+    if ($null -eq $entry.Name) { continue }
+    if ($envAnswerNames -ccontains $entry.Name) { $envAnswers[$entry.Name] = $entry.Value }
+    elseif ($relayAnswers.Contains($entry.Name)) { $envAnswers[$entry.Name] = $relayAnswers[$entry.Name] }
+    elseif ($neverDefault -cnotcontains $entry.Name) { $envDefaults[$entry.Name] = $entry.Value }
+  }
 
-  Write-Ok ".env"
-  Write-Ok "frontend/.env"
-  Write-Ok "Caddyfile"
+  # frontend/.env: an empty Giphy answer keeps the key already there.
+  $frontendAnswerNames = @('VITE_TURN_SERVER')
+  if (-not [string]::IsNullOrEmpty($ResolvedGiphyApiKey)) { $frontendAnswerNames += 'VITE_GIPHY_API_KEY' }
+  $frontendLayout = @(ConvertFrom-WabiEnvTemplate $frontendEnvContent)
+  $frontendAnswers = [ordered]@{}
+  $frontendDefaults = [ordered]@{}
+  foreach ($entry in $frontendLayout) {
+    if ($null -eq $entry.Name) { continue }
+    if ($frontendAnswerNames -ccontains $entry.Name) { $frontendAnswers[$entry.Name] = $entry.Value }
+    else { $frontendDefaults[$entry.Name] = $entry.Value }
+  }
+
+  # Every new text first, then every copy, then the writes.
+  $envPlan = Get-WabiEnvKeysPlan -Path $envPath -Label ".env" -Layout $envLayout.ToArray() `
+    -Answers $envAnswers -Defaults $envDefaults -Drop $relayDrop -Retired $envRetired
+  $frontendPlan = Get-WabiEnvKeysPlan -Path $frontendEnvPath -Label "frontend/.env" -Layout $frontendLayout `
+    -Answers $frontendAnswers -Defaults $frontendDefaults
+  $caddyPlan = Get-WabiWholeFilePlan -Path $caddyPath -Label "Caddyfile" -Text $caddyContent
+
+  Save-WabiPlannedFiles -Plans @($envPlan, $frontendPlan, $caddyPlan) -BeforeWrite {
+    New-Item -ItemType Directory -Force -Path (Join-Path $Root "data") | Out-Null
+    New-Item -ItemType Directory -Force -Path (Join-Path $Root "uploads") | Out-Null
+    New-Item -ItemType Directory -Force -Path (Join-Path $Root "plugins") | Out-Null
+  }
+
+  $shownValues = @('FRONTEND_URL', 'PUBLIC_URL', 'ALLOWED_ORIGINS', 'TURN_EXTERNAL_IP', 'TURN_REALM', 'ENABLE_TURN_PROFILE')
+  Write-WabiPlanReport -Plan $envPlan -HoldsSecrets $true -ShowValues $shownValues
+  Write-WabiPlanReport -Plan $frontendPlan -HoldsSecrets $true
+  Write-WabiPlanReport -Plan $caddyPlan -HoldsSecrets $false
 
   return @{
     BaseUrl = $baseUrl

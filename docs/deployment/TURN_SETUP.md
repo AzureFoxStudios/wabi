@@ -149,10 +149,22 @@ new `launch.sh` once with coturn (no `--no-turn-profile`, and `CALLS` not `off`
 or `external_turn`) adds `TURN_HMAC_KEY`; after that you can delete the old
 `TURN_SHARED_SECRET` line.
 
-What `setup-forWindows.ps1` does on later runs: it writes the rest of `.env`
-afresh, including a new `TURN_HMAC_KEY`, but it keeps any `WABI_TURN_ENABLED`,
-`WABI_TURN_URI` or `WABI_TURN_SECRET` line you set yourself, exactly as written,
-and lists the kept lines at the end. It records the values it wrote itself in
+What `setup-forWindows.ps1` does on later runs: it keeps every line of `.env`
+it does not own, exactly as written and in place (comments, your own keys,
+`WABIDB_ROOT_KEY`, `WABI_JWT_KEY`). It changes only the values that follow
+this run's answers (`FRONTEND_URL`, `PUBLIC_URL`, `ALLOWED_ORIGINS`,
+`TURN_EXTERNAL_IP`, `TURN_REALM`, `ENABLE_TURN_PROFILE`, `VITE_TURN_SERVER`,
+its own relay lines, and, for now, a new `JWT_SECRET` and `TURN_HMAC_KEY` on
+every run, which signs everyone out), adds any other default key that is
+missing, and never resets one you changed. A value that follows the answers
+replaces one you edited by hand, such as a longer `ALLOWED_ORIGINS`. Before it
+changes `.env`, `frontend/.env` or `Caddyfile` it saves the old file as
+`<file>.bak-<UTC time>` and prints which keys changed; the copies hold your
+secrets, so delete them when you no longer need them. It keeps any
+`WABI_TURN_ENABLED`, `WABI_TURN_URI` or `WABI_TURN_SECRET` line you set
+yourself, exactly as written, and lists the kept lines at the end. This has been
+run under PowerShell 7 on Linux only, never on Windows or under Windows
+PowerShell 5.1. It records the values it wrote itself in
 `SETUP_WINDOWS_CALL_RELAY_SWITCH` and `SETUP_WINDOWS_CALL_RELAY_URI`, so a run
 with `-DisableTurn` or without a public address turns off only the switch the
 script turned on. Like `launch.sh`, it stops before writing anything when a kept

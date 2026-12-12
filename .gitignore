@@ -52,6 +52,10 @@ frontend/.env
 frontend/.env.local
 frontend/.env.production
 Caddyfile
+# Copies the Windows set-up script saves before it changes these files (they hold secrets)
+.env.bak-*
+frontend/.env.bak-*
+Caddyfile.bak-*
 
 # Logs & coverage
 *.log
