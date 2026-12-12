@@ -739,6 +739,31 @@ settle_call_relay_env() {
   _relay_line_number() {
     grep -nE "^$1=" "$ENV_FILE" 2>/dev/null | tail -n 1 | cut -d: -f1 || true
   }
+  # Where the relay address $1 points, compared with TURN_EXTERNAL_IP's
+  # $host: sets uri_host and uri_where (here, elsewhere or unknown). Host
+  # names are not resolved, so they stay unknown.
+  _relay_uri_where() {
+    uri_host="${1#*:}"
+    [[ "${1,,}" == turn:* || "${1,,}" == turns:* ]] || uri_host="$1"
+    uri_host="${uri_host#//}"
+    if [[ "$uri_host" == \[* ]]; then
+      uri_host="${uri_host%%]*}]"
+    else
+      uri_host="${uri_host%%:*}"
+    fi
+    uri_host="${uri_host,,}"
+    while [[ "$uri_host" == *. ]]; do uri_host="${uri_host%.}"; done
+    uri_where=unknown
+    if [[ -n "$host" && "$uri_host" == "$host" ]]; then
+      uri_where=here
+    elif [[ -n "$host" && ( "$uri_host" =~ ^[0-9.]+$ || "$uri_host" == \[* ) ]]; then
+      uri_where=elsewhere
+    fi
+  }
+  # The report for a relay address that certainly names another machine.
+  _relay_elsewhere_line() {
+    echo "[launch] Call relay: on, using WABI_TURN_URI from .env (set by you), which names $uri_host, while TURN_EXTERNAL_IP gives $host. The coturn this run started is not that relay; that relay must use the same secret as the server. If WABI_TURN_URI should name this machine, fix it."
+  }
 
   # Plans and checks the relay lines. It writes nothing: it sets
   # hmac_generate, hmac_key and the plan_* values, which _relay_commit writes.
@@ -939,13 +964,23 @@ settle_call_relay_env() {
     exit 1
   fi
 
+  uri_where=unknown
+  if [[ "$USE_TURN_PROFILE" == "true" && "$uri_certain" == "true" && "$uri_verdict" == "ok" && -n "$host" ]]; then
+    _relay_uri_where "$uri_value"
+  fi
   if [[ "$enabled_certain" != "true" || "$uri_certain" != "true" || "$secret_certain" != "true" ]]; then
     [[ "$enabled_certain" == "true" ]] || _relay_unsure WABI_TURN_ENABLED
     [[ "$uri_certain" == "true" ]] || _relay_unsure WABI_TURN_URI
     [[ "$secret_certain" == "true" ]] || _relay_unsure "$secret_key"
     if [[ ! ( "$uri_certain" == "true" && "$uri_verdict" == "refused" ) \
       && ! ( "$secret_certain" == "true" && ( "$secret_verdict" == "blank" || "$secret_verdict" == "missing" ) ) ]]; then
-      echo "[launch] Call relay: on, as far as launch.sh can tell from .env."
+      if [[ "$enabled_certain" == "true" && "$uri_where" == "elsewhere" ]]; then
+        # The URI line is certain and names another address; say so even
+        # though another line is uncertain.
+        _relay_elsewhere_line
+      else
+        echo "[launch] Call relay: on, as far as launch.sh can tell from .env."
+      fi
     fi
     if [[ "$USE_TURN_PROFILE" == "true" && "$crlf" == "true" ]]; then
       echo "$crlf_warning"
@@ -964,26 +999,10 @@ settle_call_relay_env() {
     # coturn gets bash's reading of TURN_HMAC_KEY; the server reads env_file.
     secret_match=hmac_maybe
   fi
-  # Where the URI points, compared with TURN_EXTERNAL_IP. Host names are not
-  # resolved, so they stay unknown.
-  uri_host="${uri_value#*:}"
-  [[ "${uri_value,,}" == turn:* || "${uri_value,,}" == turns:* ]] || uri_host="$uri_value"
-  uri_host="${uri_host#//}"
-  if [[ "$uri_host" == \[* ]]; then
-    uri_host="${uri_host%%]*}]"
-  else
-    uri_host="${uri_host%%:*}"
-  fi
-  uri_host="${uri_host,,}"
-  while [[ "$uri_host" == *. ]]; do uri_host="${uri_host%.}"; done
-  uri_where=unknown
-  if [[ -n "$host" && "$uri_host" == "$host" ]]; then
-    uri_where=here
-  elif [[ -n "$host" && ( "$uri_host" =~ ^[0-9.]+$ || "$uri_host" == \[* ) ]]; then
-    uri_where=elsewhere
-  fi
+  # Where the URI points, compared with TURN_EXTERNAL_IP.
+  _relay_uri_where "$uri_value"
   if [[ "$uri_where" == "elsewhere" ]]; then
-    echo "[launch] Call relay: on, using WABI_TURN_URI from .env (set by you), which names $uri_host, while TURN_EXTERNAL_IP gives $host. The coturn this run started is not that relay; that relay must use the same secret as the server. If WABI_TURN_URI should name this machine, fix it."
+    _relay_elsewhere_line
     [[ "$crlf" != "true" ]] || echo "$crlf_warning"
     return 0
   fi

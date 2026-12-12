@@ -395,6 +395,32 @@ class LaunchShCallRelayTest(unittest.TestCase):
         self.assertNotIn('not that relay', output)
         self.assertNotIn('zq-outside', output)
 
+    def test_outside_relay_is_named_even_when_the_secret_line_is_uncertain(self):
+        # The URI line is certain and names another IP; only the secret line
+        # is one launch.sh cannot read for sure. The operator is still told
+        # that the bundled coturn is not that relay.
+        base = 'TURN_HMAC_KEY=k1\nTURN_EXTERNAL_IP=203.0.113.7\nWABI_TURN_ENABLED=true\n'
+        for secret_lines in ("WABI_TURN_SECRET='zq$out'\n", 'export WABI_TURN_SECRET=zq\n'):
+            with self.subTest(secret_lines=secret_lines):
+                text = base + 'WABI_TURN_URI=turns:198.51.100.4:443\n' + secret_lines
+                env_file, code, output, _ = self.run_settle(text, profile=True)
+                self.assertEqual(code, 0, output)
+                self.assertEqual(env_file.read_text(), text)
+                self.assertEqual(output.count('not that relay'), 1, output)
+                self.assertIn('which names 198.51.100.4, while TURN_EXTERNAL_IP gives 203.0.113.7',
+                              output)
+                self.assertEqual(output.count('Call relay: on'), 1, output)
+                self.assertNotIn('zq', output)
+                self.assertNotIn('as far as launch.sh can tell', output)
+        # TURN_HMAC_KEY uncertain, no WABI_TURN_SECRET.
+        text = ("TURN_HMAC_KEY='k$1'\nTURN_EXTERNAL_IP=203.0.113.7\nWABI_TURN_ENABLED=true\n"
+                'WABI_TURN_URI=turn:198.51.100.4:3478\n')
+        env_file, code, output, _ = self.run_settle(text, profile=True)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(env_file.read_text(), text)
+        self.assertEqual(output.count('not that relay'), 1, output)
+        self.assertNotIn('k$1', '\n'.join(l for l in output.splitlines() if l.startswith('[launch]')))
+
     def test_operator_on_switch_with_differing_secret_is_not_called_shared(self):
         # The server signs with WABI_TURN_SECRET; coturn checks TURN_HMAC_KEY.
         for enabled in ('true', '1'):
