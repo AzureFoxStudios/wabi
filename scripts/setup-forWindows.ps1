@@ -196,16 +196,42 @@ function Get-ContainerRuntimeInfo {
   throw "No supported container runtime was found. Install Docker Desktop or Podman Desktop, or rerun with -ContainerRuntime Docker|Podman."
 }
 
-# The value of a .env line as compose and the server read it: surrounding
-# blanks and one pair of matching quotes removed. A missing line gives "".
+# The value of a .env line as compose and the server read it. This follows how
+# Docker Compose reads .env (compose-go dotenv/parser.go); it was not checked
+# against Compose here. Leading blanks are dropped. A value that starts with a
+# quote is the text up to the matching closing quote, and anything after that
+# quote is ignored. An unquoted value is cut at the first " #" (a space, then
+# '#'), then trimmed; a tab before '#' does not start a comment. A missing line
+# gives "".
 function ConvertFrom-EnvValue {
   param([AllowNull()][string]$Value)
   if ($null -eq $Value) { return "" }
-  $text = $Value.Trim()
-  if ($text.Length -ge 2 -and (($text.StartsWith('"') -and $text.EndsWith('"')) -or ($text.StartsWith("'") -and $text.EndsWith("'")))) {
-    $text = $text.Substring(1, $text.Length - 2)
+  $text = $Value.TrimStart()
+  if ($text.Length -ge 2 -and ($text[0] -eq [char]'"' -or $text[0] -eq [char]"'")) {
+    $close = $text.IndexOf($text[0], 1)
+    if ($close -gt 0) { return $text.Substring(1, $close - 1) }
   }
-  return $text
+  $comment = $text.IndexOf(' #')
+  if ($comment -ge 0) { $text = $text.Substring(0, $comment) }
+  return $text.Trim()
+}
+
+# Every line of a .env file as an object with Raw (the line exactly as
+# written), Name and Value (the text after the first '=', before
+# ConvertFrom-EnvValue). A line is named the way Compose names it: optional
+# leading blanks, an optional "export ", the name, optional blanks, then '='.
+# Comment lines and blank lines get no Name. ReadAllLines handles a byte-order
+# mark under Windows PowerShell 5.1 and PowerShell 7; it needs a full path.
+function Read-WabiEnvLines {
+  param([string]$Path)
+  foreach ($raw in [System.IO.File]::ReadAllLines($Path)) {
+    $match = [regex]::Match($raw, '^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$')
+    if ($match.Success) {
+      [pscustomobject]@{ Raw = $raw; Name = $match.Groups[1].Value; Value = $match.Groups[2].Value }
+    } else {
+      [pscustomobject]@{ Raw = $raw; Name = $null; Value = $null }
+    }
+  }
 }
 
 function Write-WabiEnvFiles {
@@ -217,6 +243,9 @@ function Write-WabiEnvFiles {
     [string]$ResolvedGiphyApiKey
   )
 
+  # A full path, so [System.IO.File] calls do not resolve against the process's
+  # working directory, which can differ from PowerShell's location.
+  $Root = (Resolve-Path -LiteralPath $Root).ProviderPath
   $envPath = Join-Path $Root ".env"
   $frontendEnvPath = Join-Path $Root "frontend/.env"
   $caddyPath = Join-Path $Root "Caddyfile"
@@ -298,34 +327,55 @@ function Write-WabiEnvFiles {
   # changed: it is carried over as it is. SETUP_WINDOWS_CALL_RELAY_SWITCH and
   # SETUP_WINDOWS_CALL_RELAY_URI record what this script itself wrote, so a later
   # run changes only those values. WABI_TURN_SECRET is never written by this script.
+  # A relay name on more than one line counts as written by hand: none of those
+  # lines is changed, and the checks below use the last value.
+  $relayNames = @('WABI_TURN_ENABLED', 'WABI_TURN_URI', 'WABI_TURN_SECRET',
+    'SETUP_WINDOWS_CALL_RELAY_SWITCH', 'SETUP_WINDOWS_CALL_RELAY_URI')
   $existingRelay = @{}
+  $relayRaw = @{}
+  $relayCount = @{}
+  foreach ($name in $relayNames) { $relayRaw[$name] = @(); $relayCount[$name] = 0 }
   if (Test-Path -LiteralPath $envPath) {
-    foreach ($line in @(Get-Content -LiteralPath $envPath)) {
-      if ($null -eq $line) { continue }
-      foreach ($name in @('WABI_TURN_ENABLED', 'WABI_TURN_URI', 'WABI_TURN_SECRET',
-          'SETUP_WINDOWS_CALL_RELAY_SWITCH', 'SETUP_WINDOWS_CALL_RELAY_URI')) {
-        if ($line.StartsWith("$name=")) {
-          $existingRelay[$name] = $line.Substring($name.Length + 1)
+    foreach ($entry in @(Read-WabiEnvLines $envPath)) {
+      if ($null -eq $entry.Name) { continue }
+      foreach ($name in $relayNames) {
+        # Names are case-sensitive, as Compose and the server read them.
+        if ($entry.Name -ceq $name) {
+          $existingRelay[$name] = $entry.Value
+          $relayRaw[$name] += $entry.Raw
+          $relayCount[$name] += 1
         }
       }
     }
   }
+  $relayRepeated = @()
+  foreach ($name in $relayNames) {
+    if ($relayCount[$name] -gt 1) { $relayRepeated += [pscustomobject]@{ Name = $name; Count = $relayCount[$name] } }
+  }
+  $enabledRepeated = $relayCount['WABI_TURN_ENABLED'] -gt 1
+  $uriRepeated = $relayCount['WABI_TURN_URI'] -gt 1
+  $switchMarkRepeated = $relayCount['SETUP_WINDOWS_CALL_RELAY_SWITCH'] -gt 1
+  $uriMarkRepeated = $relayCount['SETUP_WINDOWS_CALL_RELAY_URI'] -gt 1
   $hasEnabled = $existingRelay.ContainsKey('WABI_TURN_ENABLED')
   $hasUri = $existingRelay.ContainsKey('WABI_TURN_URI')
   $hasSecret = $existingRelay.ContainsKey('WABI_TURN_SECRET')
   $enabledText = (ConvertFrom-EnvValue $existingRelay['WABI_TURN_ENABLED']).ToLowerInvariant()
   $uriText = ConvertFrom-EnvValue $existingRelay['WABI_TURN_URI']
   $secretText = ConvertFrom-EnvValue $existingRelay['WABI_TURN_SECRET']
-  $markSwitch = (ConvertFrom-EnvValue $existingRelay['SETUP_WINDOWS_CALL_RELAY_SWITCH']).ToLowerInvariant()
-  $markUri = ConvertFrom-EnvValue $existingRelay['SETUP_WINDOWS_CALL_RELAY_URI']
+  # A mark on more than one line is not this script's: what it marks counts as hand-written.
+  $markSwitch = if ($switchMarkRepeated) { "" } else { (ConvertFrom-EnvValue $existingRelay['SETUP_WINDOWS_CALL_RELAY_SWITCH']).ToLowerInvariant() }
+  $markUri = if ($uriMarkRepeated) { "" } else { ConvertFrom-EnvValue $existingRelay['SETUP_WINDOWS_CALL_RELAY_URI'] }
 
   # Values the server refuses to start with stop the script before anything is written.
   if ($hasEnabled -and $enabledText -notin @('true', 'false', '1', '0')) {
     throw "WABI_TURN_ENABLED in .env is '$($existingRelay['WABI_TURN_ENABLED'])'. The server refuses to start unless it is true or false. Fix or delete that line and run this script again."
   }
 
-  $enabledByHand = $hasEnabled -and -not (($markSwitch -in @('true', 'false')) -and ($enabledText -eq $markSwitch))
-  $uriByHand = $hasUri -and ([string]::IsNullOrEmpty($markUri) -or ($uriText -ne $markUri))
+  $enabledByHand = $hasEnabled -and ($enabledRepeated -or -not (($markSwitch -in @('true', 'false')) -and ($enabledText -eq $markSwitch)))
+  $uriByHand = $hasUri -and ($uriRepeated -or [string]::IsNullOrEmpty($markUri) -or ($uriText -ne $markUri))
+  # A kept relay line is written back exactly as it was, every line of it.
+  $keptEnabledLines = $relayRaw['WABI_TURN_ENABLED'] -join "`n"
+  $keptUriLines = $relayRaw['WABI_TURN_URI'] -join "`n"
   $relayKept = @()
   if ($hasSecret) { $relayKept += 'WABI_TURN_SECRET' }
   $relayMarks = @()
@@ -336,10 +386,10 @@ function Write-WabiEnvFiles {
     $handLines = @('WABI_TURN_ENABLED')
     if ($uriByHand) { $handLines += 'WABI_TURN_URI' }
     $relayKept = $handLines + $relayKept
-    $relayEnabledValue = $existingRelay['WABI_TURN_ENABLED']
+    $relayEnabledLine = $keptEnabledLines
     $relayOn = $enabledText -in @('true', '1')
     $turnUri = if ($hasUri) { $uriText } else { "" }
-    $turnUriLine = if ($hasUri) { "WABI_TURN_URI=$($existingRelay['WABI_TURN_URI'])" } else { "" }
+    $turnUriLine = $keptUriLines
     if ($hasUri -and -not $uriByHand) { $relayMarks += "SETUP_WINDOWS_CALL_RELAY_URI=$markUri" }
     if ($relayOn -and [string]::IsNullOrWhiteSpace($uriText)) {
       throw "WABI_TURN_ENABLED is true in .env but WABI_TURN_URI is empty or missing, and the server refuses to start like that. Set WABI_TURN_URI (for example turn:<public IP>:3478) or set WABI_TURN_ENABLED=false, and run this script again."
@@ -362,22 +412,26 @@ function Write-WabiEnvFiles {
       $relayReason = "uri-by-hand"
     }
     $relayEnabledValue = if ($relayOn) { "true" } else { "false" }
-    $relayMarks += "SETUP_WINDOWS_CALL_RELAY_SWITCH=$relayEnabledValue"
+    $relayEnabledLine = "WABI_TURN_ENABLED=$relayEnabledValue"
+    if (-not $switchMarkRepeated) { $relayMarks += "SETUP_WINDOWS_CALL_RELAY_SWITCH=$relayEnabledValue" }
     if ($uriByHand) {
       $relayKept = @('WABI_TURN_URI') + $relayKept
       $turnUri = $uriText
-      $turnUriLine = "WABI_TURN_URI=$($existingRelay['WABI_TURN_URI'])"
+      $turnUriLine = $keptUriLines
     } elseif ($relayOn) {
       $turnUri = $generatedTurnUri
       $turnUriLine = "WABI_TURN_URI=$turnUri"
-      $relayMarks += "SETUP_WINDOWS_CALL_RELAY_URI=$turnUri"
+      if (-not $uriMarkRepeated) { $relayMarks += "SETUP_WINDOWS_CALL_RELAY_URI=$turnUri" }
     } else {
       # No WABI_TURN_URI line when the relay is off; the server does not read it then.
       $turnUri = ""
       $turnUriLine = ""
     }
   }
-  $turnSecretLine = if ($hasSecret) { "WABI_TURN_SECRET=$($existingRelay['WABI_TURN_SECRET'])" } else { "" }
+  $turnSecretLine = $relayRaw['WABI_TURN_SECRET'] -join "`n"
+  # Marks on more than one line stay as they were.
+  if ($switchMarkRepeated) { $relayMarks += $relayRaw['SETUP_WINDOWS_CALL_RELAY_SWITCH'] }
+  if ($uriMarkRepeated) { $relayMarks += $relayRaw['SETUP_WINDOWS_CALL_RELAY_URI'] }
   $relayMarkLines = $relayMarks -join "`n"
   # The server signs with WABI_TURN_SECRET when it is set; coturn checks TURN_HMAC_KEY.
   $relaySecretDiffers = $relayOn -and $hasSecret -and ($secretText -ne $turnSecret)
@@ -425,7 +479,7 @@ STATIC_DIR=/app/frontend/build
 TURN_EXTERNAL_IP=$viteTurnServer
 TURN_REALM=$turnRealm
 TURN_HMAC_KEY=$turnSecret
-WABI_TURN_ENABLED=$relayEnabledValue
+$relayEnabledLine
 $turnUriLine
 $turnSecretLine
 $relayMarkLines
@@ -519,6 +573,7 @@ gateway.$ResolvedDomain {
     RelayNotPlain = $relayNotPlain
     RelayPrivate = $relayPrivate
     RelayAddress = $relayHostText
+    RelayRepeated = $relayRepeated
   }
 }
 
@@ -573,6 +628,9 @@ function Get-WabiNextSteps {
   }
   if (@($Result.RelayKept).Count -gt 0) {
     $lines.Add([pscustomobject]@{ Text = "  Kept as you wrote them in .env: $(@($Result.RelayKept) -join ', ')."; Color = 'White' })
+  }
+  foreach ($repeated in @($Result.RelayRepeated)) {
+    $lines.Add([pscustomobject]@{ Text = "  $($repeated.Name) is on $($repeated.Count) lines in .env; this script changed none of them."; Color = 'Yellow' })
   }
 
   $lines.Add([pscustomobject]@{ Text = ""; Color = $null })

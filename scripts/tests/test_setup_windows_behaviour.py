@@ -49,10 +49,14 @@ RUNNER = r'''param(
   [string]$Root,
   [string]$PublicIp = "",
   [string]$EnableTurn = "true",
-  [string]$Giphy = ""
+  [string]$Giphy = "",
+  [string]$Location = ""
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+# PowerShell's location can differ from the process's working directory, which
+# is what [System.IO.File] resolves a relative path against.
+if ($Location) { Set-Location -LiteralPath $Location }
 
 $tokens = $null
 $errors = $null
@@ -92,10 +96,10 @@ Write-Output ("WABI-SYNTAX-JSON:" + ($out | ConvertTo-Json -Depth 3 -Compress))
 '''
 
 
-def run_pwsh(script: pathlib.Path, *args: str) -> subprocess.CompletedProcess:
+def run_pwsh(script: pathlib.Path, *args: str, cwd: pathlib.Path | None = None) -> subprocess.CompletedProcess:
     env = dict(os.environ, POWERSHELL_TELEMETRY_OPTOUT='1', POWERSHELL_UPDATECHECK='Off')
     return subprocess.run([PWSH, '-NoProfile', '-NonInteractive', '-File', str(script), *args],
-                          capture_output=True, text=True, timeout=120, env=env)
+                          capture_output=True, text=True, timeout=120, env=env, cwd=cwd)
 
 
 def marked_json(stdout: str, mark: str):
@@ -106,10 +110,12 @@ def marked_json(stdout: str, mark: str):
 
 
 def run_env_files(env_text: str | None, public_ip: str, enable_turn: bool, giphy: str = '',
-                  extra_files: dict | None = None, script: pathlib.Path | None = None) -> dict:
+                  extra_files: dict | None = None, script: pathlib.Path | None = None,
+                  relative_root: bool = False) -> dict:
     """Run Write-WabiEnvFiles in a fresh temporary root and return what it did.
 
-    env_text None means no .env exists beforehand.
+    env_text None means no .env exists beforehand. relative_root passes Root as
+    'root', relative to PowerShell's location, while the process runs elsewhere.
     """
     with tempfile.TemporaryDirectory(prefix='wabi-win-setup-') as tmp:
         tmp_path = pathlib.Path(tmp)
@@ -123,13 +129,18 @@ def run_env_files(env_text: str | None, public_ip: str, enable_turn: bool, giphy
             path.write_bytes(content if isinstance(content, bytes) else content.encode('utf-8'))
         runner = tmp_path / 'runner.ps1'
         runner.write_text(RUNNER)
-        args = ['-ScriptPath', str(script or WINDOWS), '-Root', str(root),
+        args = ['-ScriptPath', str(script or WINDOWS), '-Root', 'root' if relative_root else str(root),
                 '-EnableTurn', 'true' if enable_turn else 'false']
         if public_ip:
             args += ['-PublicIp', public_ip]
         if giphy:
             args += ['-Giphy', giphy]
-        done = run_pwsh(runner, *args)
+        cwd = None
+        if relative_root:
+            cwd = tmp_path / 'elsewhere'
+            cwd.mkdir()
+            args += ['-Location', str(tmp_path)]
+        done = run_pwsh(runner, *args, cwd=cwd)
 
         def read(name: str) -> bytes | None:
             path = root / name
@@ -266,6 +277,74 @@ class WindowsSetupBehaviourTest(unittest.TestCase):
         text = WINDOWS.read_text()
         for word in ('utf8NoBOM', '-AsHashtable', 'Join-String'):
             self.assertNotIn(word.lower(), text.lower(), f'{word} is not in Windows PowerShell 5.1')
+
+
+@unittest.skipUnless(HAVE_PWSH, 'pwsh not installed')
+class WindowsEnvLineFormsTest(unittest.TestCase):
+    """Relay lines written the other ways Docker Compose reads a .env line.
+
+    The script follows how Compose's dotenv parser reads these forms; that
+    Compose really reads them that way is not checked here (no Docker).
+    """
+    PUBLIC = '203.0.113.5'
+
+    def setUp(self):
+        if PWSH_ERROR:
+            self.fail(PWSH_ERROR)
+
+    def run_ok(self, env_text: str, **kwargs) -> dict:
+        out = run_env_files(env_text, self.PUBLIC, True, **kwargs)
+        self.assertEqual(out['code'], 0, f'the script failed: {out["stderr"][-2000:]}')
+        self.assertIsNotNone(out['json'], 'the runner printed no result')
+        self.assertIsNotNone(out['env'], '.env was not written')
+        return out
+
+    @staticmethod
+    def raw_lines(out: dict) -> list[str]:
+        return out['env'].decode('utf-8-sig').splitlines()
+
+    def assert_kept_off(self, out: dict, line: str, times: int = 1):
+        lines = self.raw_lines(out)
+        self.assertEqual(lines.count(line), times, f'{line!r} is not kept exactly as written')
+        self.assertNotIn('WABI_TURN_ENABLED=true', lines)
+        self.assertEqual([l for l in lines if 'WABI_TURN_ENABLED' in l and not l.startswith('#')],
+                         [line] * times, 'the script wrote its own WABI_TURN_ENABLED line')
+        result = out['json']['Result']
+        self.assertFalse(result['RelayOn'])
+        self.assertEqual(result['RelayReason'], 'hand-off')
+        self.assertIn('WABI_TURN_ENABLED', result['RelayKept'])
+
+    def test_spaced_export_and_indented_switch_lines_are_found_and_kept(self):
+        for line in ('WABI_TURN_ENABLED = false', 'export WABI_TURN_ENABLED=false',
+                     '  WABI_TURN_ENABLED=false'):
+            with self.subTest(line=line):
+                out = self.run_ok(f'{line}\n')
+                self.assert_kept_off(out, line)
+
+    def test_trailing_comment_after_a_space_is_not_part_of_the_value(self):
+        line = 'WABI_TURN_ENABLED=false # off for now'
+        out = self.run_ok(f'{line}\n')
+        self.assert_kept_off(out, line)
+
+    def test_switch_on_two_lines_counts_as_hand_written_and_both_stay(self):
+        out = self.run_ok('WABI_TURN_ENABLED=false\nWABI_TURN_ENABLED=false\n')
+        self.assert_kept_off(out, 'WABI_TURN_ENABLED=false', times=2)
+        self.assertNotIn('SETUP_WINDOWS_CALL_RELAY_SWITCH', out['env'].decode('utf-8-sig'))
+        texts = [line['Text'] for line in out['json']['NextSteps']]
+        self.assertTrue(any('WABI_TURN_ENABLED is on 2 lines in .env; this script changed none of them' in t
+                            for t in texts), texts)
+
+    def test_tab_before_hash_is_not_a_comment_and_stops_the_script(self):
+        text = 'JWT_SECRET=keep-me\nWABI_TURN_ENABLED=false\t# off\n'
+        out = run_env_files(text, self.PUBLIC, True)
+        self.assertNotEqual(out['code'], 0, 'the script did not stop')
+        self.assertIsNone(out['json'], 'the script returned a result')
+        self.assertTrue(out['env'] == text.encode('utf-8'), '.env changed although the script stopped')
+        self.assertIn('The server refuses to start unless it is true or false', out['stderr'])
+
+    def test_relative_root_from_another_working_directory_finds_the_relay_lines(self):
+        out = self.run_ok('WABI_TURN_ENABLED = false\n', relative_root=True)
+        self.assert_kept_off(out, 'WABI_TURN_ENABLED = false')
 
 
 if __name__ == '__main__':

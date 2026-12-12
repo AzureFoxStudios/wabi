@@ -856,7 +856,10 @@ class WindowsSetupCallRelayTest(unittest.TestCase):
     def test_env_uses_the_names_the_server_and_coturn_read(self):
         body = self.env_here_string()
         self.assertIn('TURN_HMAC_KEY=$turnSecret', body)
-        self.assertIn('WABI_TURN_ENABLED=', body)
+        # The switch line is built before the here-string: the script's own value,
+        # or a kept line exactly as the operator wrote it (F3).
+        self.assertIn('$relayEnabledLine', body)
+        self.assertIn('$relayEnabledLine = "WABI_TURN_ENABLED=$relayEnabledValue"', self.function_body())
         self.assertNotRegex(body, r'(?m)^WABI_TURN_ENABLED=\s*$')
         for name in ['TURN_SHARED_SECRET', 'TURN_CREDENTIAL_TTL_SECONDS', 'WABI_TURN_SECRET']:
             self.assertNotIn(name, body)
@@ -884,7 +887,7 @@ class WindowsSetupCallRelayTest(unittest.TestCase):
     def test_existing_relay_lines_are_read_before_env_is_written(self):
         # A value the operator wrote by hand is never changed (record, F3).
         body = self.function_body()
-        read = body.find('Get-Content -LiteralPath $envPath')
+        read = body.find('Read-WabiEnvLines $envPath')
         self.assertGreaterEqual(read, 0, 'the existing .env is not read')
         self.assertLess(read, body.find('Set-Content -Path $envPath'))
         for name in ['WABI_TURN_ENABLED', 'WABI_TURN_URI', 'WABI_TURN_SECRET',
@@ -894,7 +897,7 @@ class WindowsSetupCallRelayTest(unittest.TestCase):
         # The switch counts as the script's own only while it still holds what the mark says.
         self.assertIn('$enabledText -eq $markSwitch', body)
         here = self.env_here_string()
-        self.assertIn('WABI_TURN_ENABLED=$relayEnabledValue', here)
+        self.assertIn('$relayEnabledLine', here)
         self.assertIn('$turnSecretLine', here)
         self.assertIn('$relayMarkLines', here)
 
