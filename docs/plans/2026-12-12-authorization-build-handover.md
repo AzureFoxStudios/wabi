@@ -1,6 +1,6 @@
 # Authorization build: where it stands, every decision, and what is left
 
-**Date:** 12 December 2026 (about 14:30 UTC)
+**Date:** 12 December 2026. The work was paused at about 14:25 UTC.
 
 **Branch:** `claude/bold-pasteur-gfch5s`. Nothing here is merged, deployed or in a pull request.
 
@@ -16,6 +16,7 @@
 - Building the owner's answers is about a quarter done: **99 tasks built, 288 queued, 24 held.**
 - The last 4 built tasks have **not been read by an independent reviewer yet**, because the pause came in the middle of a build part.
 - Some answers from 12 December are recorded but not yet turned into tasks. They are listed under [Answered, not yet turned into tasks](#6-answered-not-yet-turned-into-tasks).
+- Every decision made so far is listed by topic in [`2026-12-12-authorization-build-decisions.md`](2026-12-12-authorization-build-decisions.md); [section 2](#2-every-decision-by-topic) has the summary.
 
 **Do not deploy this branch.** AI agents did the work and AI second readers checked it. No human security reviewer has read it, nothing has been tried in a real browser, on a phone or on a second device, and GitHub CI has never run on the branch.
 
@@ -23,7 +24,7 @@
 
 **What needs the owner.**
 
-- About 25 questions are still open. Each has a recommended answer, and the cautious side is in place until you answer. See [Questions still open](#3-questions-still-open).
+- 51 questions are still open. Most have a recommended answer, and the cautious side is in place until you answer. See [Questions still open](#3-questions-still-open).
 - The checks only you can do, on real devices, before any deploy. See [What only you can check](#8-what-only-you-can-check).
 
 ## How to read this document
@@ -39,6 +40,7 @@
 
 Companion files:
 
+- [`2026-12-12-authorization-build-decisions.md`](2026-12-12-authorization-build-decisions.md): every decision by topic, with your words, who decided and where it stands.
 - [`2026-12-12-authorization-build-task-list.md`](2026-12-12-authorization-build-task-list.md): every task by name, built, queued and held.
 - [`2026-12-08-authorization-adjudication.md`](2026-12-08-authorization-adjudication.md): the working record this document was drawn from. It is long and written as the work went; this document is the readable version.
 - [`../audits/2026-12-authorization-adjudication.md`](../audits/2026-12-authorization-adjudication.md): the audit report.
@@ -65,13 +67,219 @@ What the audit did not cover: flooding and rate limits, the frontend (a check th
 
 ## 2. Every decision, by topic
 
-**Not filled in yet.** The readers who draw every decision out of the working record had not finished when this version was written. Until this section is filled in, the decisions are in the working record, [`2026-12-08-authorization-adjudication.md`](2026-12-08-authorization-adjudication.md), under "Owner decisions": the rank rule, the admins switch, the answers to the numbered questions, and the fourth to thirteenth replies.
+There are 289 decisions, far too many for one page, so they are in their own file: [`2026-12-12-authorization-build-decisions.md`](2026-12-12-authorization-build-decisions.md). Each entry there gives the question, your words where the record has them, what was decided and by whom (you, left to the agent, or the agent's own choice that you can correct), and where it stands.
+
+Six readers drew these out of the working record. A second reader corrected the first of the six parts. The second read of the other five parts was cut off by a usage limit, so they were read once. Where this list and the working record differ, the working record is right.
+
+| Topic | Decisions | Built | Partly built | Queued | Held | Planned, not queued | Nothing to build | Other |
+|---|---|---|---|---|---|---|---|---|
+| Rank and staff powers | 16 | 10 | 1 | 0 | 0 | 0 | 2 | 3 |
+| The "admins can act on other admins" switch | 17 | 11 | 1 | 5 | 0 | 0 | 0 | 0 |
+| Guests | 20 | 6 | 2 | 10 | 0 | 0 | 1 | 1 |
+| Accounts and sign-in | 21 | 10 | 4 | 6 | 0 | 0 | 1 | 0 |
+| Moderation, safety and reports | 13 | 1 | 1 | 10 | 0 | 0 | 0 | 1 |
+| Voice and calls | 13 | 8 | 1 | 3 | 0 | 0 | 0 | 1 |
+| LiveKit (experimental) | 3 | 0 | 0 | 2 | 0 | 1 | 0 | 0 |
+| The call relay | 14 | 6 | 2 | 3 | 0 | 0 | 2 | 1 |
+| DMs and groups | 6 | 2 | 2 | 2 | 0 | 0 | 0 | 0 |
+| The owner's reach into private chats | 12 | 11 | 1 | 0 | 0 | 0 | 0 | 0 |
+| Content and files | 16 | 3 | 2 | 7 | 1 | 0 | 1 | 2 |
+| Lore and projects | 8 | 1 | 1 | 3 | 0 | 0 | 3 | 0 |
+| Bots and AIs | 40 | 1 | 0 | 20 | 0 | 17 | 0 | 2 |
+| Public pages | 4 | 3 | 0 | 1 | 0 | 0 | 0 | 0 |
+| Hosting, backups and restore | 11 | 2 | 1 | 6 | 0 | 0 | 2 | 0 |
+| Set-up scripts | 8 | 2 | 0 | 3 | 0 | 1 | 0 | 2 |
+| The emergency commands | 14 | 10 | 0 | 0 | 0 | 2 | 2 | 0 |
+| Private access and the desktop tunnel | 8 | 1 | 4 | 3 | 0 | 0 | 0 | 0 |
+| Set-up walkthrough and admin dashboard | 10 | 0 | 0 | 9 | 1 | 0 | 0 | 0 |
+| Hosting without Cloudflare | 8 | 0 | 0 | 6 | 0 | 1 | 1 | 0 |
+| How the work is run | 21 | 3 | 0 | 3 | 2 | 1 | 12 | 0 |
+| Other | 6 | 0 | 1 | 3 | 0 | 0 | 1 | 1 |
+| **All** | **289** | **91** | **24** | **105** | **4** | **23** | **28** | **14** |
+
+"Built" and "queued" here count decisions, not tasks: one decision can need several tasks, and "partly built" means some of its tasks are built and some wait. "Other" covers entries the record gives no later status for, mostly choices from the first days that were left unchanged and reported.
+
+**The decisions that shape everything else**
+
+- **The owner is the top of the ladder, and power only goes downward.** A lower rank never acts on a higher one, undoing counts as acting, and server rank gives no power inside DMs and groups. *Built.*
+- **Equals act on each other only if the owner switches it on.** "Admins can act on other admins" is off by default. With it on, admins still never edit each other's content, and a restriction the owner placed is lifted only by the owner. *Built.*
+- **Private means private.** Staff outside a private call do not see it and cannot end it. What is stored on the server is within the owner's reach; what goes directly between two people is not. *Built.*
+- **Guests are off until the owner turns them on**, cannot ring members, cannot vote on forum posts, cannot control assistant work, and are signed out when guest access closes. *Mostly built; no ringing, the gentler notice and the guest settings are queued.*
+- **A ban is a wall.** Notifications, private access and calls all stop for a banned person. *Notifications built. Private access part built. Removal from a LiveKit call is queued. The shorter life of the relay password is held for a real relay.*
+- **Where communities differ, it is a setting the owner controls.** Who may delete a channel, whether word filters apply to admins, who sees reports, who may speak in a listen-only room, look-alike names, bots downloading files, file offers. *Queued: the settings round and the screens round.*
+- **The owner is never locked out by a safety feature.** The emergency commands have their own local-only door and need only the secret kept on the server machine; a weak secret warns but still opens. *Built.*
+- **Restoring a backup signs everyone out.** *Built for ordinary restores; a live checkpoint is queued.*
+- **The call relay must work and must not reach private addresses.** *Built on the relay itself. The set-up script repairs are part built (the last four not yet reviewed) and part queued.*
+- **A timeout means isolation:** it applies in every community channel and takes the person out of community voice calls. *The first half is queued; the voice half has a first plan only.*
+- **An admin dashboard and a one-time set-up walkthrough** show every control in one place. *Queued, in the screens round.*
+- **Members' own AIs**, with the owner's one-time approval, clear labels, human spaces and AI spaces, and AIs that can talk to each other within limits. *Queued as the last four rounds. You saw the design and answered K1 to K4; the agent read that as the go-ahead, and you can still say no before any of it is built. Six design questions, A1 to A6, are open.*
+- **Running without Cloudflare** is planned, and nothing touches your live server. *Queued.*
 
 ## 3. Questions still open
 
 Nothing is built for an open question. The cautious side is in place until you answer. A reply like "N1 a, E2 b" is enough.
 
-Labels still open in the working record: N1, N3, N4, N7, E1, E2, T1, H1, H2, H4, H5, A1 to A6 and R1 to R6. Their text is in the working record until section 2 is filled in.
+- **N7.** Should the relay refuse the local NAT64 prefix, one translator address range on an IPv6-only network?
+  - You said: "N7greek, isn't v6 great for CGNAT? shouldn't we support v6?"
+  - Today: Not answered; the owner asked back. The agent answered in chat: IPv6 is supported and stays on whichever way N7 goes, and it is the usual way around carrier-grade NAT. N7 is only about one translator address range on an IPv6-only network. Nothing is built today.
+  - Recommended: none is recorded. These lines restate no recommendation. A read-only step checks what the standard hardening lists for this relay software refuse, under the owner's "same protocol as other services" rule. The result is put to the owner before any build.
+- **H4.** Should the relay and the server refuse the known placeholder secret from .env.example?
+  - Today: Not answered. Nothing is planned yet. These lines do not say what happens today when the placeholder secret is left in place.
+  - Recommended: Recommended: yes, as a small follow-up. The alternative: leave it as it is.
+- **admins switch warning text.** Does the owner approve the switch's changed warning text, and are its Spanish and Thai versions right?
+  - Today: In place today: the changed warning text is in the build. The owner approved a wording, the text changed after that (L83), and the changed text needs the owner's approval. Its Spanish and Thai text needs a native speaker (L114).
+  - Recommended: none is recorded.
+- **password re-check for admin actions.** Which admin actions should need the password again?
+  - Today: In place today, from these lines: an admin's password reset of an ordinary member needs the extra check (decision of 8 December). Which other admin actions need it is an open choice beyond the numbered questions.
+  - Recommended: none is recorded.
+- **socket rate limits.** Two real findings about rate limits on the live connection: fix them, and how?
+  - Today: In place today: not fixed. They are among the 10 real findings still open after the second readings of 10 December, and they wait for the owner.
+  - Recommended: none is recorded.
+- **webhook author ids.** A real finding about webhook author ids: fix it, and how?
+  - Today: In place today: not fixed. It is among the 10 real findings still open after the second readings of 10 December, and it waits for the owner.
+  - Recommended: none is recorded.
+- **uncertain entry points.** Six entry points the unit review could not judge: are they acceptable as they are?
+  - Today: In place today: unchanged. Of 9 entry points judged 'uncertain', 3 were later judged sufficient and 6 wait for the owner. They are listed in results/uncertain.json.
+  - Recommended: none is recorded.
+- **Merging the branch.** Should the branch be merged?
+  - Today: In place today: nothing is merged or deployed. Everything is on the branch only.
+  - Recommended: The file's order: owner answers built, real-device checks, CI, a human security review, then decide about merging. No alternative is given.
+- **R5.** Should the Docker image ship wabi-instance-snapshot, so an operator who restores by copying files can run rotate-signing-key without building the tool?
+  - Today: Open. Today the image holds only the server program, and the docs say how to build the tool (repair c89f490).
+  - Recommended: none is recorded.
+- **group leader pins.** Can a group be set so that only its leader pins?
+  - Today: Open with the owner. It is recorded with the group-leader idea. These lines do not say what is in place today.
+  - Recommended: none is recorded.
+- **guest notice wait.** How long does the gentler guest notice wait before guests are signed out?
+  - Today: Open with the owner. These lines do not say what is in place today.
+  - Recommended: Ten minutes is suggested. No alternative is given.
+- **report ban on a guest.** What does a server ban placed from a report do when its target is a guest?
+  - Today: Open with the owner. These lines do not say what is in place today.
+  - Recommended: none is recorded.
+- **bot in Announcement channel.** Should a bot the owner runs (a news feed, for example) ever be allowed to post in an Announcement channel?
+  - Today: Open. Today: never, because a bot holds no staff rank.
+  - Recommended: none is recorded.
+- **optional features (39).** Does "optional features" in answer 39 also mean experimental replication and which add-ons are compiled into the server?
+  - Today: Open. The field pilot was read as included and is closed. A server built without Lore still answers 404 on the Lore probe, so that much can still be told from outside.
+  - Recommended: none is recorded.
+- **sharing a repository name.** May a member with commit rights, who belongs to the channel holding a repository name, link that name onto a new channel with no project, so both share it?
+  - Today: Open. The other choice is that this needs Lore admin rights. Nothing was changed for it; these lines do not spell out what is in place today.
+  - Recommended: none is recorded. The file gives no recommendation. The two sides: allow it for such a member, or require Lore admin rights.
+- **bot reads payment rules.** Should a bot's key be able to read the payment rules?
+  - Today: Open. Today a bot's key is refused (401). Before build round 8b2 it got the answer a caller who is not signed in got.
+  - Recommended: none is recorded.
+- **39 (to confirm).** Does the owner confirm the agent's choice that a Lore connect token also gets the Lore status?
+  - Today: Waiting for the owner. In place today: a live connect token gets the Lore status (on, off or failing), so wabi-sync login and status keep working as before.
+  - Recommended: Confirm, as built. Alternative: decline; then the Lore status probe refuses connect tokens and wabi-sync shows a warning. Nothing else stops working.
+- **R1.** Does a wabi-sync login (a Lore connect token) count among the sign-ins that "everyone is signed out" covers after a restore?
+  - Today: Open. As built: yes. The sign-out at the first start after a restore ends connect tokens made before it. The record's sign-out rule for answer 8 keeps connect tokens apart from ordinary sign-ins, which is why it is asked.
+  - Recommended: none is recorded. No recommendation is spelled out; it was built as yes. Alternative: no, and then the docs and restore texts must list connect tokens among what comes back.
+- **R2.** On servers that take their key from .env, should the server sign everyone out by itself on its first start after a restore?
+  - Today: Open. As built: yes, through the marker file. The launch script always writes the key into .env, so this covers servers started that way.
+  - Recommended: none is recorded.
+- **R3.** May the experimental checkpoint peers keep holding encrypted live archives that contain the sign-in key, which they cannot decrypt?
+  - Today: Open. Today they keep holding them. Nothing was changed.
+  - Recommended: none is recorded.
+- **R4.** Should the legacy script scripts/state-plane-restore.mjs be removed?
+  - Today: Open. The script is still there. It copies an old data folder and .env back. Nothing was changed.
+  - Recommended: none is recorded.
+- **R6.** Does the owner accept the changed choice for 42: everyone is signed out when a live checkpoint is first activated or promoted, not when it is restored?
+  - Today: Open. In place since 3b91362: no sign-out at restore, because a restored live checkpoint is locked, cannot be started as a server by any command today, and its key is checked against the checkpoint.
+  - Recommended: Accept. The alternative (go back to a sign-out at restore) is not spelled out.
+  - Tasks that belong to it: `q42-live-checkpoint-activation-writes-new-key`
+- **T1.** When both clocks are behind and the key is in .env, should the server sign everyone out a second time by itself when its clock is corrected later?
+  - Today: Open. Queued on the recommended side: no. The restore command warns, the log says what to do, and nobody is signed out twice.
+  - Recommended: No (queued). Alternative: yes, which closes the gap without the owner doing anything but adds a background watcher, and would get its own read-only plan first.
+- **N1.** May guests and bots keep seeing in the add-on list whether private access is on, or should that be hidden from them too?
+  - Today: Open. As built: guests and bots see the on/off flag, never the address or port. The record's answer 13 covers key registration and the connect route only.
+  - Recommended: (a) Hide it from guests and bots, as answer 13 keeps private access for registered members. Alternative (b): leave it.
+- **N3.** On Windows, should the relay be switched on whenever it is chosen in the script, though the script only prints the start command and never starts the relay?
+  - Today: Open. As built: yes, and the relay guide tells the operator to switch it off if the stack is started without the relay profile. This does not meet the F3 line's "only when the script itself starts the relay".
+  - Recommended: (a) Keep it as built, because the one start command the script prints includes the relay. Alternative (b): the script leaves the relay off and prints the line that switches it on.
+- **N4.** Should a server ban that runs out, or a hand edit of the ban list, bring a device back on private access at once, or at the next listener start?
+  - Today: Open. As built: at the next listener start, the same as for a ban saved today until the ban-refresh task is built.
+  - Recommended: (a) At the next listener start, as built, because no route writes a ban that runs out today. Alternative (b): at once.
+  - Tasks that belong to it: `p1-server-ban-and-lift-refresh-private-access`
+- **E1.** When the launch script fills in an empty relay key, may it also overwrite earlier unused relay-key lines in .env, or should it keep a dated copy first?
+  - Today: Open. Not built either way.
+  - Recommended: none is recorded. The file gives no recommendation. The two sides: overwrite the unused lines, or keep a dated copy of .env first.
+- **E2.** Should the launch script's first run without a wabi.config file default to the authority mode and the Rust runtime?
+  - Today: Open. Not built. The sweep reports that the script stops today with "Invalid WABI_MODE: normal"; no second reader checked that.
+  - Recommended: none is recorded.
+- **Timeouts (question): word-filter timeouts server-wide or one channel.** Should word-filter timeouts be server-wide, or stay in the channel where the message was posted?
+  - Today: The plan makes them server-wide, capped at seven days, and the tasks build that. These lines record no answer from the owner.
+  - Recommended: Planned: server-wide. The other choice: they stay in the channel where the message was posted.
+- **Bot log (question): the server's own log file.** When the bot log is set to privacy, should the server also stop writing private chat ids to its log file?
+  - Today: Planned: hide only. The server's log file keeps every id, so nothing is lost and the ids can still be read later by whoever runs the machine.
+  - Recommended: Recommended: no (planned), hide only, so nothing is lost. The other choice: also stop writing the ids, so they cannot be read later.
+- **Announcement channels (question): forum votes.** May members vote on forum posts in an Announcement channel, as a kind of reaction?
+  - Today: Planned: no. Forum votes there are for moderators and above.
+  - Recommended: Recommended: no (planned). The other choice: yes, a vote counts as a reaction.
+- **Announcement channels (question): Lore roles and grants.** Does a Lore project role, or an Editor or Commenter grant staff gave on an item, still let a member add or change content there?
+  - Today: Planned: no. Lore writes in a repository bound to an Announcement channel are for moderators and above, whatever Lore role or item grant the member holds.
+  - Recommended: Recommended: no (planned). The other choice: yes, the Lore role or grant still counts there.
+- **Lore, held (question): buttons follow enforced rights.** Should each person's Lore buttons follow the rights the server enforces for them, through a new own-access route?
+  - Today: Today the buttons are guessed from the role name. The task is held for the owner and nothing is built.
+  - Recommended: Recommended: yes. The other choice: leave the buttons guessed from the role name.
+- **Lore (question): custom-role Lore admins.** Should a member who holds Lore admin rights through a custom role, without being a server admin, receive the full role settings?
+  - Today: Planned: no. The full settings go only to the owner, admins and Admin-role holders.
+  - Recommended: Recommended: no (planned). The other choice: yes, they receive the full settings too.
+- **Sign-out (question): every tab of the browser.** Should signing out close every tab of that browser, even tabs signed in separately?
+  - Today: Planned: no. A tab signed in separately without 'remember me' counts as another device and stays open. The server part of sign-out is built this way.
+  - Recommended: Recommended: no (planned). The other choice: yes, close every tab of that browser.
+- **Badges (question).** Should guests also not be told live when staff give or remove a badge?
+  - Today: Planned: staff-given badges are left as they are.
+  - Recommended: Recommended: leave badges as they are (planned). The other choice: also stop telling guests about badges.
+- **Assistant (question): removing the 'paid for by' mark.** Removing a bot's 'paid for by' mark reopens it to everyone. Should that need more than the owner's click, such as a password or the paying member's agreement?
+  - Today: Planned: the owner's click is enough, and it is logged.
+  - Recommended: Recommended: no (planned); it is logged. The other choice: also ask for a password or the paying member's agreement.
+- **Assistant (question): mentions of a marked bot.** Is it enough to say in the docs that the mark cannot stop mentions of a marked bot in chat channels?
+  - Today: Planned: yes. The docs say that a marked bot admitted to a chat channel can still be mentioned there by anyone.
+  - Recommended: Recommended: yes (planned). The file names no other choice.
+- **Deleting a voice room (question).** When an admin or the owner deletes a voice room and asks to keep the rooms inside it, what should happen to its breakout rooms?
+  - Today: In place on this branch: the delete is refused while a breakout is inside; delete the breakouts with the room, or move them out first. These lines record no answer from the owner.
+  - Recommended: (a) Recommended, built: refuse while a breakout is inside. (b) Breakouts are always deleted along with their voice room, and only other rooms are kept. (c) Leave it as it was: kept breakouts follow only their own copied settings.
+  - Tasks that belong to it: `pl-voice-room-delete-refuses-keeping-breakouts`
+- **Walkthrough (who can join, guests).** Should the walkthrough also ask who can join and whether guests are allowed, which any admin can change later?
+  - Today: Put to the owner; no answer is recorded in these lines. The plan builds the recommended answer: the walkthrough does not ask these.
+  - Recommended: Recommended: no. The alternative is to also ask who can join and whether guests are allowed.
+- **Walkthrough (reopened).** When reopened on a server already set up, should each choice start on what was picked before, with the default marked?
+  - Today: Put to the owner; no answer is recorded in these lines. The plan builds the recommended answer: each choice starts on what was picked before, with the default marked.
+  - Recommended: Recommended: yes. The alternative, not spelled out in the file, is no.
+- **Timeouts (moderator lift).** When "only admins handle reports" is on, may a moderator still end a member's timeout from the profile?
+  - Today: Put to the owner; no answer is recorded in these lines. The plan builds the recommended answer: a moderator may still end it.
+  - Recommended: Recommended: yes, because that setting covers report cases and this involves no report. The alternative, not spelled out, is no.
+- **H1.** A reported picture whose message staff then remove: keep it, unopenable, until the report is closed, or erase it at once?
+  - Today: Not answered. Nothing is erased today. The plan stops the files loading when staff who outrank the author remove the message. The tasks that erase files from the disk, and their wording and docs, wait for this answer.
+  - Recommended: Recommended: keep it, unopenable, until the report is closed. The alternative: erase it at once.
+  - Tasks that belong to it: `u1-stopped-message-files-erased`, `u1-held-report-files-erased-on-release`, `u1-delete-wording-says-what-is-erased`, `u1-storage-says-not-on-disk`, `u1-docs-message-delete-stops-files`, `u1-docs-upload-links`
+- **H2.** Should deleting a room also erase its stored messages?
+  - Today: Not answered. Today deleting a room only takes it off the list. Its messages stay in the server's files and in every backup.
+  - Recommended: Recommended: not now; say truthfully what delete does and plan real erasure as its own storage project. The alternative: erase the stored messages when a room is deleted.
+- **H5.** When a room is deleted, should the files uploaded in it stop opening by their link?
+  - Today: Not answered. Today a deleted room's uploaded files still open by link.
+  - Recommended: Recommended: yes. The alternative: the links keep working.
+  - Tasks that belong to it: `g3-upload-in-use-check-can-leave-out-rooms`, `g3-room-delete-stops-its-files`
+- **A1 (AI design question).** In an AI space, may an AI post without being called?
+  - Today: Not answered. The plan follows the recommended answer: in the design AIs talk by @-mention. None of it is built yet.
+  - Recommended: Recommended: no; every AI post answers an @-mention, and AIs can call each other. The alternative: an AI may post without being called.
+- **A2 (AI design question).** Who else may wake a member's AI by default?
+  - Today: Not answered. In the design the keeper and the keeper's own AIs may call it by default. The plan follows the recommended answer. None of it is built yet.
+  - Recommended: Recommended: nobody until its keeper opens it. The file names no alternative.
+- **A3 (AI design question).** How do votes count when one member has several AIs, and are old forum scores recounted once when the one-vote fix starts?
+  - Today: Not answered. In the design AI accounts are refused a forum vote until votes count once per account. That fix is not built.
+  - Recommended: Two recommendations disagree. The design: one member's AIs together count as one vote on a post. The votes plan: every AI account counts once, since the owner approves each AI. No recommendation is given on recounting old scores.
+- **A4 (AI design question).** A private group with an AI account in it turns encryption on. Is that allowed?
+  - Today: Not answered. One task waits, so nothing is built for this case.
+  - Recommended: Recommended: allowed, and the AI account then cannot read or post there. The file names no alternative.
+  - Tasks that belong to it: `ai-4b-ai-devices-left-out-of-room-keys`
+- **A5 (AI design question).** May staff of equal rank act on each other's AIs?
+  - Today: Not answered, and the file says it is not settled either way. The design lets staff act on an AI only when they outrank its keeper. The ordering step read the owner's K3 words about moderators as leaning toward letting equals act.
+  - Recommended: Recommended: only above the keeper, plus admins on each other's AIs while "Admins can act on other admins" is on. The alternative: staff of equal rank may act.
+  - Tasks that belong to it: `ai-20-peer-equal-rank-on-ais`
+- **A6 (AI design question).** Who may time out or ban the bots the owner made?
+  - Today: Not answered. Today moderators and admins time them out or ban them.
+  - Recommended: Recommended: only the owner, which is the rank rule with the owner as keeper. The alternative: moderators and admins keep doing so as today.
 
 ### What the held tasks wait for
 
@@ -79,12 +287,12 @@ Labels still open in the working record: N1, N3, N4, N7, E1, E2, T1, H1, H2, H4,
 
 | What | Tasks | Waits for |
 |---|---|---|
-| Reported pictures (W2, choice 1) | 6 | Your answer. When a reported picture's message is removed, should the server erase the picture right away, or keep it (refused and unreadable in the app) until staff close the report? |
-| Forum votes and AIs (AI design, two choices) | 4 | Your answers. Does every AI's vote count, or one AI vote per member who keeps AIs? And are old forum scores counted again? The second changes stored records, so it follows the versioned path. |
-| Files in a deleted room (G3, choice 1) | 2 | Your answer. When a room is deleted, should the files people uploaded in it stop opening by their link? Until then, files already shared by link still open, and the dialog says so. |
+| Reported pictures (question H1) | 6 | Your answer. When a reported picture's message is removed, should the server erase the picture right away, or keep it (refused and unreadable in the app) until staff close the report? |
+| Forum votes and AIs (question A3 of the AI design) | 4 | Your answers. Does every AI's vote count, or one AI vote per member who keeps AIs? And are old forum scores counted again? The second changes stored records, so it follows the versioned path. |
+| Files in a deleted room (question H5) | 2 | Your answer. When a room is deleted, should the files people uploaded in it stop opening by their link? Until then, files already shared by link still open, and the dialog says so. |
 | Lore buttons | 2 | Your answer. Should each person's Lore buttons follow the Lore rights the server enforces for them? |
-| An AI in a private group that uses the experimental encryption (AI design) | 1 | Your answer. When a private group with an AI in it turns on the experimental encryption, either the AI cannot read the group, or the group cannot use it. |
-| Acting on the AI of someone at your own rank (AI design) | 1 | Your answer. Your K3 words settle staff acting on a member's AI. They do not say whether two people of the same rank may act on each other's AI. |
+| An AI in a private group that uses the experimental encryption (question A4 of the AI design) | 1 | Your answer. When a private group with an AI in it turns on the experimental encryption, either the AI cannot read the group, or the group cannot use it. |
+| Acting on the AI of someone at your own rank (question A5 of the AI design) | 1 | Your answer. Your K3 words settle staff acting on a member's AI. They do not say whether two people of the same rank may act on each other's AI. |
 | The relay and the local NAT64 range (N7) | 1 | Your answer, after the sourced check in section 6. |
 | Walkthrough recipes for AI spaces | 1 | A re-plan, not an answer: the walkthrough it builds on changed after this task was written. |
 | The relay-to-relay switch (N2, answer b) | 1 | Nothing. You chose (a). This is answer (b) and is not built unless you ask for it. |
@@ -171,75 +379,50 @@ Recorded so they are not lost. None is being built.
 - A group leader who controls a group. Planning checks whether groups already have a creator who could hold that; otherwise it is recorded only (row 23).
 - A 'stop all calls' emergency button. Raised and doubted by the owner; recorded, not built (row 28).
 - No self-approval: GitHub does not let anyone approve their own change, and the same rule could apply here to people and bots. The agent's note on row 37, not built unless asked.
+- Naming particular roles or people as the ones who may speak in a listen-only room. Recorded as a later step; for now the choice is by rank only.
+- Making the browser-wide "push off" flag per server and per account. An older gap, left out of the notification repair on purpose and called worth its own task. Not planned.
+- A background watcher that signs everyone out a second time when a slow clock is corrected after a restore (the alternative in question T1). Not built; it would get its own read-only plan first. An earlier version of this was dropped as unsound.
+- Mixing a per-restore value into the signing key, so the sign-out after a restore needs no clock. Weighed and not taken, because it touches every place that signs or checks a token.
+- Other designs for the operator door, weighed and not taken: a Unix-socket door, admitting only connections owned by the server's own user, a single lane with a fixed response time, a limit that only delays, keeping the door shut on a weak secret.
+- An operator switch that makes the relay refuse calls it would pass to itself (answer (b) of N2). Not built; the owner chose (a). No queued task names that switch's setting.
+- A way to recover an account without email that does not depend on persuading an admin. The file says the owner is looking for a non-invasive one. Recorded, not built.
+- Guardrails so one person's AI allowance is not used up by a group. Raised by the owner on 10 December; listed among the ideas recorded and not built.
+- Private access carrying other services, such as remote control of other computers, which the owner has a use for. An earlier plan (docs/plans/2026-09-01-tailcat-private-access.md) lists service targets beyond the Wabi server as a rejected direction, so the owner would have to reverse that, and it needs a design of its own: which services, and which key may reach which machine.
+- A wider 'no bots on this server' switch. In the sixth reply's row 15 it was recorded as an idea and not built, with the agent recommending 'not now'. The owner then asked for it in the seventh reply (P4), and a read-only round plans it; see P4 in the decisions.
+- Screens to pair and remove helper machines (today both need a typed request). Not planned: the file says they were not asked for.
+- Taking everyone out of the call when the group's owner closes a private chat's media room. Not planned: it ends live calls and would need its own plan and a check on two real devices.
+- A view that gathers each member's AI output for a big project, the purpose the owner named. It is not in the AI design. It is parked as the next design question, not dropped.
+- A self-service takeover of a computer's private-access key that another account holds. The owner had said yes with a condition. It is not built, because the server cannot tell the real computer from someone who only knows the public key.
+- A proof that a computer really holds its private-access key. The agent's choice, open to correction, is to make no later design for it.
+- Bundling the 3D viewer code into Wabi instead of loading it from outside. It stays for later; no task is named.
+- A note inside the app when no call relay is set. The agent's choice, open to correction, is not to add one.
+- Refusing to start the server when an operator secret is short or is the example from the docs. Not built; the owner chose to start normally and warn loudly (T2 a).
+- Real erasure of a deleted room's stored messages, as a storage project of its own. Not planned. Asked of the owner as H2, with the recommendation "not now".
+- The relay and the server refuse the known placeholder secret from .env.example. Offered as a small follow-up under H4. The file says: not planned yet.
+- Walkthrough steps for the file-link settings, AI placement, the owner's wake switches and the two AI-space settings. They have no step yet; a follow-up plan is to add them. Not written, no tasks.
+- Deleting rooms when breakouts close. Dropped, because it would have given moderators a new way to delete rooms.
+- Switches that open other owner powers to admins, like the one for guest access. Not planned: "no other power gets a switch like this for now".
+- An extra "hold" button so the owner could resume bots without running the waiting requests. Not taken: resuming runs the queue.
+- A walkthrough tab of its own for the Reference Desk. Not taken: only a pointer.
 
 ## 8. What only you can check
 
 None of these has been done. They need real devices or a real set-up, never the live server while it serves people.
 
-- A real call between two devices, before any deploy.
-- The admin password reset screen in a real browser.
-- The admin reset in the terminal client.
-- Dragging channels that have breakout rooms, in a real browser.
-- Run workspace-browser-smoke.mjs against a release build.
-- The screens of the 'admins can act on other admins' switch.
-- A desktop release build.
-- The password prompt when making someone an admin.
-- The AI connection screen against a real server.
-- The guest's view of the project assistant.
-- The refusal a server-muted member sees when they try to share a screen.
-- Updating a blob-cache helper machine together with the server.
-- The add-on, Lore and payment buttons in a fresh page load and after more than 15 minutes idle.
-- In a private browser window, check that /api/addons and /api/payments/access are refused.
-- 'wabi-sync login' and 'wabi-sync status' against the updated server.
-- Posting in an Announcement channel as a member and as a moderator.
-- The desktop app's private access on each desktop system.
-- The login screen and the first-run setup screen on a server with guests off: the 'Allow guest access' box should start unticked.
-- Turning guests on in Settings › Admin › Who can join.
-- Admin > Storage as an admin who is outside a private chat.
-- Delete a folder with 'keep channels' that holds a voice room with breakouts, then check the sidebar before and after a reload.
-- Close guest access (and start raid mode) while a guest is signed in on a second browser.
-- Delete a DM that has a short message timer, wait, and start it again.
-- Push notifications on a real phone after a ban, a staff password reset and sign-everyone-out.
-- Sign out with two tabs of one sign-in open and a second device signed in.
-- A name change that only changes letter case.
-- Change your own password and wait more than 15 minutes, with and without 'remember me'.
-- A duplicated browser tab after 16 minutes.
-- The terminal client's logout and server switch against a real server.
-- A snapshot restore in the real desktop app: the confirm text, signing in again, and push turned on again on a phone.
-- A plain CLI restore and 'rotate-signing-key' on a real server, also under Docker Compose with JWT_SECRET in .env. Check that old sign-ins and wabi-sync logins are refused after the first start.
-- On a server with WABI_OPERATOR_SECRET set: restart, see the 'Operator break-glass ... (loopback only)' log line, run 'status' on port 3091 (inside the container with Docker), and get 403 for /api/operator/status through the public address.
-- 'docker logs wabi-coturn' after recreating coturn with the new template: does this coturn version accept the denied-peer-ip start-end lines, and does allowed-peer-ip win over them?
-- A relay allocation to a LAN address, which should be refused.
-- A call between two networks through the relay, also behind a home router that does not loop traffic back.
-- scripts/launch.sh on a test machine with and without coturn.
-- scripts/setup-forWindows.ps1 on a real Windows PC, then start the stack with the printed command.
-- Private access from the desktop app: as a member; as a guest (the status check now fails); with a key another account holds (the 409 text); and as a member banned while the listener runs.
-- A restore on real Docker and on rootless Podman following step 7 of the restore guide, then start the server and sign in.
-- On a server with a short WABI_OPERATOR_SECRET: the warning in 'docker logs' (or the terminal) and 'secretWarning' in the status reply.
-- A flood of wrong secrets against the operator door while the right secret still gets an answer.
-- The operator door's commands with WABI_HTTP_TIMEOUT_SECS set low.
-- GET /api/media/runtime with and without a sign-in on a server with the relay switched on, then a call through the relay as a member and as a guest.
-- Recreate coturn on a test machine and follow the check in TURN_SETUP.md: the entrypoint's line in docker logs on calls where both people need the relay, a 'White listing' line for the same address, and where the 'Black listing' lines appear.
-- A call between two phones on mobile data from different carriers, with one set to direct only. Read both 'docker logs' and the log files under /var/log/turnserver.
-- A relay allocation to an address on the operator's own network.
-- scripts/launch.sh on a copy of an install, with and without coturn and with a relay line that has a comment, compared with 'docker compose config'.
-- Approve the switch's changed warning text, and have a native speaker check its Spanish and Thai text.
-- A human security review of the branch (the file says a human, not who).
-- Row 12: on a real phone, confirm that notifications stop for a person after a ban, a staff password reset or a sign-out everywhere.
-- Row 44, on the real server: restart it, check the log line, run the status command on the operator door (port 3091 by default), and check that the public address answers 403 for the operator paths.
-- Row 45: test the desktop app's tunnel on real desktops.
-- Row 22: test on a real relay server that long calls keep working before the relay password's life is cut from 24 hours to about two hours.
-- Row 38: run an updated server and an updated helper machine together on real machines.
-- Admins switch: try it in a real browser and on a second device.
-- Rows 28, 27 and 29 (private calls, the owner's file removal, the bot channel list): try them in a real browser and on a second device.
-- Build round 8b1 (rows 38, 18, 20, 11, 8, 22, 6, 4): try in a real browser, on a phone and on a second device, including the password prompts (row 11) and the guest's assistant screen (row 4).
-- Build round 8b2 (rows 39, 14, 30, 35, 45, question 46): try in a real browser, on a phone, on a real desktop and on a second device.
-- Build round 8c1 (row 1 and the admin file lists): try in a real browser, on a phone and on a second device, including the login screen, the first-run screen and the admin guest switch.
-- Build round 8c2 (rows 2, 24, 12, 9, 10, sign-out): try in a real browser, on a phone, in a real terminal against a real server and on a second device.
-- Build round 8c3 (rows 42, 43, 44): try a restore in the real desktop app, under Docker and on a real server; also a real browser, a phone and a second device.
-- Build round 8c4 (private access, call relay, set-up scripts): try against a real coturn relay, with Docker, on Windows, with the real Tailcat binary, on a real desktop, in a browser and on a second device.
-- Build round 8c5 (restore guide, operator door, sixth reply's rows 14 and 16): try on a real server, in Docker, with rootless Podman, with a real relay, in a browser, on a phone and on a second device.
-- Build round 8c6 (call relay repairs, N2): try with Docker, with coturn in a container, with a real call, in a browser, on a phone and on a second device.
+- A call between two devices on two different networks, including one where both sides need the relay, and one on phones using mobile data.
+- Every new or changed screen in a real browser: the admins switch, the password prompt when making an admin, the login and first-run screens with guests off, Admin > Storage, the forum and report screens.
+- The admin password reset screen and the terminal client's admin reset and sign-out against a real server.
+- Dragging channels that have breakouts, and deleting a folder with "keep channels" that holds a voice room with breakouts.
+- Phone notifications on a real phone after a ban, a staff password reset and sign-everyone-out.
+- The emergency commands on the server machine: the status command on the door's own port, and a refusal through the public address.
+- A restore on real Docker and on rootless Podman, and a restore in the desktop app, then signing in again.
+- The call relay with a real coturn: that it starts with the new refusals, refuses a private address, and still carries a call.
+- The set-up scripts on a test machine: `launch.sh` with and without the relay, and the Windows script on a real Windows PC with Windows PowerShell 5.1.
+- The desktop app's private access and tunnel on each desktop system.
+- LiveKit removal on a real LiveKit set-up, once it is built.
+- The admins switch's Spanish and Thai text, by a native speaker.
+
+The working record names about 90 separate hands-on checks, one or more for each build part. The full list is at the end of [`2026-12-12-authorization-build-decisions.md`](2026-12-12-authorization-build-decisions.md).
 
 ## 9. How to continue
 
@@ -249,6 +432,7 @@ Everything needed is in the repository. The session that did this work kept its 
 
 - Latest commit on the branch: see `git log -1`. The working tree was clean and everything was pushed.
 - The scheduled check-in that used to restart the work is switched off.
+- The script tests (`python3 -m unittest discover -s scripts/tests`) were run once at the pause with PowerShell 7 present: 215 ran, none skipped, all passed. The server's full test suite was **not** run after the four tasks of the stopped part; its last full run was after build part 8c6 (1625 passed, 12 failed, all twelve on the sandbox-only list).
 - Build part 8c7 was stopped between tasks. It had built four of its twelve tasks (`b757558`, `4a42491`, `ef54ac3`, `bca85a6`: the Windows set-up script). Those four have their tests but no independent review. A fifth task had just started and was discarded; nothing of it is in the tree.
 
 **Order of work from here**
@@ -256,7 +440,8 @@ Everything needed is in the repository. The session that did this work kept its 
 1. **Review the four unreviewed commits** with independent reviewers and a second reader for each problem, and repair what is confirmed. Then build the other eight tasks of that part (five more for the Windows script, three for private access).
 2. **Finish the paused planning**: the items in [section 6](#6-answered-not-yet-turned-into-tasks). Each gets a plan, a second reader's attack and a revised plan before it joins the build order.
 3. **Build the rounds in order**, 8c to 8m, in parts of about ten to fourteen tasks. Each part: build one task at a time with a failing test first, independent review, a second reader per problem, repairs, one full run of the server's tests, then record the part in the build order, the working record and `docs/PROJECT_STATUS.md`.
-4. **At the very end**: an independent review of the whole branch's diff (never done so far), the final report update, GitHub CI on the branch, your real-device checks, a human security review, and only then a decision about merging.
+4. **Before the four AI rounds** (8j to 8m): put the open design questions A1 to A6 to the owner. The owner answered K1 to K4 and raised no objection to the design, which the agent read as the go-ahead; the owner can still say no before any of it is built.
+5. **At the very end**: an independent review of the whole branch's diff (never done so far), the final report update, GitHub CI on the branch, your real-device checks, a human security review, and only then a decision about merging.
 
 **How a session does it.** `docs/audits/evidence/2026-12-authz/method/README.md` explains the scripts. In short: one agent at a time may edit source or run cargo; read-only planning can run alongside; a task is built only from a plan a second reader has attacked.
 
