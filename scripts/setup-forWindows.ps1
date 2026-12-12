@@ -522,6 +522,68 @@ gateway.$ResolvedDomain {
   }
 }
 
+# The closing "Next steps" lines, one [pscustomobject]@{ Text; Color } per
+# line (Color is $null for a plain line). The top level prints them.
+function Get-WabiNextSteps {
+  param(
+    $Result,
+    [string]$ComposeDisplay
+  )
+
+  $lines = [System.Collections.Generic.List[object]]::new()
+  $lines.Add([pscustomobject]@{ Text = ""; Color = $null })
+  $lines.Add([pscustomobject]@{ Text = "  Next steps"; Color = 'Cyan' })
+  $lines.Add([pscustomobject]@{ Text = ""; Color = $null })
+  if ($Result.HasDomain) {
+    $lines.Add([pscustomobject]@{ Text = "  1. If you are using a reverse proxy, load the generated Caddyfile (or adapt it to your proxy)."; Color = 'White' })
+  } else {
+    $lines.Add([pscustomobject]@{ Text = "  1. Start the stack directly with $ComposeDisplay."; Color = 'White' })
+  }
+
+  if ($Result.TurnEnabled) {
+    $lines.Add([pscustomobject]@{ Text = "     $ComposeDisplay --profile turn up -d --build"; Color = 'Gray' })
+  } else {
+    $lines.Add([pscustomobject]@{ Text = "     $ComposeDisplay up -d --build"; Color = 'Gray' })
+  }
+
+  $lines.Add([pscustomobject]@{ Text = ""; Color = $null })
+  if ($Result.RelayReason -eq "hand-on") {
+    $lines.Add([pscustomobject]@{ Text = "  Call relay: on at $($Result.RelayUri). WABI_TURN_ENABLED in .env is on (set by you); this script left the relay lines as they were."; Color = 'White' })
+    if ($Result.RelaySecretDiffers -and $Result.TurnEnabled) {
+      $lines.Add([pscustomobject]@{ Text = "  Warning: WABI_TURN_SECRET in .env (set by you) differs from TURN_HMAC_KEY, which this script writes new on every run, so the bundled relay would refuse the server's relay passwords. Delete WABI_TURN_SECRET unless it belongs to another relay."; Color = 'Yellow' })
+    }
+  } elseif ($Result.RelayReason -eq "hand-off") {
+    $lines.Add([pscustomobject]@{ Text = "  Call relay: off. WABI_TURN_ENABLED in .env is off (set by you); this script left it as it was."; Color = 'White' })
+  } elseif ($Result.RelayReason -eq "secret-empty") {
+    $lines.Add([pscustomobject]@{ Text = "  Call relay: off. WABI_TURN_SECRET in .env (set by you) is empty, and the server treats that as no secret. Delete that line (TURN_HMAC_KEY is used instead) and run this script again."; Color = 'Yellow' })
+  } elseif ($Result.RelayReason -eq "secret-differs") {
+    $lines.Add([pscustomobject]@{ Text = "  Call relay: off. WABI_TURN_SECRET in .env (set by you) differs from TURN_HMAC_KEY, which this script writes new on every run, so the bundled relay would refuse the server's relay passwords. Delete WABI_TURN_SECRET and run this script again."; Color = 'Yellow' })
+  } elseif ($Result.RelayReason -eq "uri-by-hand") {
+    $lines.Add([pscustomobject]@{ Text = "  Call relay: off. WABI_TURN_URI in .env is set by you but WABI_TURN_ENABLED is not. If that address is right, set WABI_TURN_ENABLED=true in .env yourself; later runs of this script keep it."; Color = 'Yellow' })
+  } elseif ($Result.RelayOn) {
+    $lines.Add([pscustomobject]@{ Text = "  Call relay: on at $($Result.RelayUri). Open UDP and TCP port 3478 and UDP ports 49160-49200 to this PC. A Cloudflare tunnel does not carry these ports. If calls get slower, set WABI_TURN_ENABLED=false in .env; later runs of this script keep a value you set by hand."; Color = 'White' })
+  } elseif ($Result.TurnEnabled -and $Result.RelayNotPlain) {
+    $lines.Add([pscustomobject]@{ Text = "  Call relay: off. $($Result.RelayAddress) is not written as a plain IP address, and the relay or the server would refuse it. Run this script again with -PublicIp <your public IP>, written the usual way (for example 203.0.113.5)."; Color = 'Yellow' })
+  } elseif ($Result.TurnEnabled -and $Result.RelayPrivate) {
+    $lines.Add([pscustomobject]@{ Text = "  Call relay: off. $($Result.RelayAddress) is a private address, so only devices on this network could reach the relay. Run this script again with -PublicIp <your public IP>."; Color = 'Yellow' })
+  } elseif ($Result.TurnEnabled) {
+    $lines.Add([pscustomobject]@{ Text = "  Call relay: off. $($Result.RelayAddress) is not an address other devices can reach. Run this script again with -PublicIp <your public IP>."; Color = 'Yellow' })
+  } else {
+    $lines.Add([pscustomobject]@{ Text = "  Call relay: off. You chose not to run one. 1:1 calls between different networks fall back to this server after a few seconds; direct-only calls, direct DMs and direct file sends between different home networks may not connect."; Color = 'White' })
+  }
+  if (@($Result.RelayKept).Count -gt 0) {
+    $lines.Add([pscustomobject]@{ Text = "  Kept as you wrote them in .env: $(@($Result.RelayKept) -join ', ')."; Color = 'White' })
+  }
+
+  $lines.Add([pscustomobject]@{ Text = ""; Color = $null })
+  $lines.Add([pscustomobject]@{ Text = "  2. Open the server:"; Color = 'White' })
+  $lines.Add([pscustomobject]@{ Text = "     $($Result.BaseUrl)"; Color = 'Gray' })
+  $lines.Add([pscustomobject]@{ Text = ""; Color = $null })
+  $lines.Add([pscustomobject]@{ Text = "  3. The first account created becomes the admin."; Color = 'White' })
+  $lines.Add([pscustomobject]@{ Text = ""; Color = $null })
+  return $lines.ToArray()
+}
+
 Ensure-ProjectLayout -Root $OutputRoot
 
 Write-Host ""
@@ -593,53 +655,10 @@ $result = Write-WabiEnvFiles `
   -EnableTurn (-not $DisableTurn.IsPresent) `
   -ResolvedGiphyApiKey $(if ($null -eq $GiphyApiKey) { "" } else { $GiphyApiKey })
 
-Write-Host ""
-Write-Host "  Next steps" -ForegroundColor Cyan
-Write-Host ""
-if ($result.HasDomain) {
-  Write-Host "  1. If you are using a reverse proxy, load the generated Caddyfile (or adapt it to your proxy)." -ForegroundColor White
-} else {
-  Write-Host "  1. Start the stack directly with $($runtimeInfo.ComposeDisplay)." -ForegroundColor White
-}
-
-if ($result.TurnEnabled) {
-  Write-Host "     $($runtimeInfo.ComposeDisplay) --profile turn up -d --build" -ForegroundColor Gray
-} else {
-  Write-Host "     $($runtimeInfo.ComposeDisplay) up -d --build" -ForegroundColor Gray
-}
-
-Write-Host ""
-if ($result.RelayReason -eq "hand-on") {
-  Write-Host "  Call relay: on at $($result.RelayUri). WABI_TURN_ENABLED in .env is on (set by you); this script left the relay lines as they were." -ForegroundColor White
-  if ($result.RelaySecretDiffers -and $result.TurnEnabled) {
-    Write-Host "  Warning: WABI_TURN_SECRET in .env (set by you) differs from TURN_HMAC_KEY, which this script writes new on every run, so the bundled relay would refuse the server's relay passwords. Delete WABI_TURN_SECRET unless it belongs to another relay." -ForegroundColor Yellow
+foreach ($nextStep in @(Get-WabiNextSteps -Result $result -ComposeDisplay $runtimeInfo.ComposeDisplay)) {
+  if ($null -eq $nextStep.Color) {
+    Write-Host $nextStep.Text
+  } else {
+    Write-Host $nextStep.Text -ForegroundColor $nextStep.Color
   }
-} elseif ($result.RelayReason -eq "hand-off") {
-  Write-Host "  Call relay: off. WABI_TURN_ENABLED in .env is off (set by you); this script left it as it was." -ForegroundColor White
-} elseif ($result.RelayReason -eq "secret-empty") {
-  Write-Host "  Call relay: off. WABI_TURN_SECRET in .env (set by you) is empty, and the server treats that as no secret. Delete that line (TURN_HMAC_KEY is used instead) and run this script again." -ForegroundColor Yellow
-} elseif ($result.RelayReason -eq "secret-differs") {
-  Write-Host "  Call relay: off. WABI_TURN_SECRET in .env (set by you) differs from TURN_HMAC_KEY, which this script writes new on every run, so the bundled relay would refuse the server's relay passwords. Delete WABI_TURN_SECRET and run this script again." -ForegroundColor Yellow
-} elseif ($result.RelayReason -eq "uri-by-hand") {
-  Write-Host "  Call relay: off. WABI_TURN_URI in .env is set by you but WABI_TURN_ENABLED is not. If that address is right, set WABI_TURN_ENABLED=true in .env yourself; later runs of this script keep it." -ForegroundColor Yellow
-} elseif ($result.RelayOn) {
-  Write-Host "  Call relay: on at $($result.RelayUri). Open UDP and TCP port 3478 and UDP ports 49160-49200 to this PC. A Cloudflare tunnel does not carry these ports. If calls get slower, set WABI_TURN_ENABLED=false in .env; later runs of this script keep a value you set by hand." -ForegroundColor White
-} elseif ($result.TurnEnabled -and $result.RelayNotPlain) {
-  Write-Host "  Call relay: off. $($result.RelayAddress) is not written as a plain IP address, and the relay or the server would refuse it. Run this script again with -PublicIp <your public IP>, written the usual way (for example 203.0.113.5)." -ForegroundColor Yellow
-} elseif ($result.TurnEnabled -and $result.RelayPrivate) {
-  Write-Host "  Call relay: off. $($result.RelayAddress) is a private address, so only devices on this network could reach the relay. Run this script again with -PublicIp <your public IP>." -ForegroundColor Yellow
-} elseif ($result.TurnEnabled) {
-  Write-Host "  Call relay: off. $($result.RelayAddress) is not an address other devices can reach. Run this script again with -PublicIp <your public IP>." -ForegroundColor Yellow
-} else {
-  Write-Host "  Call relay: off. You chose not to run one. 1:1 calls between different networks fall back to this server after a few seconds; direct-only calls, direct DMs and direct file sends between different home networks may not connect." -ForegroundColor White
 }
-if (@($result.RelayKept).Count -gt 0) {
-  Write-Host "  Kept as you wrote them in .env: $(@($result.RelayKept) -join ', ')." -ForegroundColor White
-}
-
-Write-Host ""
-Write-Host "  2. Open the server:" -ForegroundColor White
-Write-Host "     $($result.BaseUrl)" -ForegroundColor Gray
-Write-Host ""
-Write-Host "  3. The first account created becomes the admin." -ForegroundColor White
-Write-Host ""

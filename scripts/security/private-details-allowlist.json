@@ -53,6 +53,11 @@
       "reason": "Unit-test fixtures: one address inside each of 192.168/16, 10/8, 100.64/10 and 172.16/12 that launch.sh must treat as private and keep the call relay off for, and a Docker-network address as the private half of a public/private TURN_EXTERNAL_IP pair. No real host."
     },
     {
+      "path": "scripts/tests/test_setup_windows_behaviour.py",
+      "values": ["192.168.1.10"],
+      "reason": "unit-test fixtures: private addresses the Windows script must keep the relay off for"
+    },
+    {
       "path": "scripts/tests/desktop-host-invites.test.mjs",
       "values": ["192.168.1.2", "10.0.1.2"],
       "reason": "Unit-test fixtures: invite addresses must be private-LAN values for the code path under test."
