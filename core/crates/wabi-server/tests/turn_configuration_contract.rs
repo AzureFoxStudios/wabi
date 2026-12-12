@@ -854,6 +854,174 @@ fn coturn_deny_check_bites() {
     }
 }
 
+/// A model of whether coturn 4.6.2 relays to `peer`, given the config file
+/// `config` and the addresses coturn relays from (`relay_addrs`). It follows
+/// these coturn 4.6.2 lines; a coturn upgrade must re-read them:
+/// - `allowed-peer-ip` / `denied-peer-ip` values, matched the way
+///   `ioa_addr_in_range` does (ns_turn_ioaddr.c:431-467), see
+///   `parse_coturn_line` and `coturn_in_range`;
+/// - `external-ip=P/Q` maps public P to private Q and puts Q on the allowed
+///   list (mainrelay.c:2003-2021);
+/// - `external-ip=X` maps X to the first relay address of X's family whose
+///   text does not start with "127.0.0.1" or "::1" (mainrelay.c:3131-3145;
+///   first match wins, ns_turn_ioaddr.c:545-579);
+/// - a peer equal to the mapped public address is checked as the private
+///   address (ns_turn_msg.c:1549);
+/// - then multicast, loopback, unspecified, allowed list, denied list, in
+///   that order (ns_turn_server.c:260-330).
+fn coturn_relays_to(config: &str, relay_addrs: &[IpAddr], mut peer: IpAddr) -> bool {
+    let lines = directives(config);
+    let mut allowed = Vec::new();
+    let mut denied = Vec::new();
+    let mut mapping: Option<(IpAddr, IpAddr)> = None;
+    for line in &lines {
+        if let Some(value) = line.strip_prefix("allowed-peer-ip=") {
+            allowed.push(parse_coturn_line(value).unwrap());
+        } else if let Some(value) = line.strip_prefix("denied-peer-ip=") {
+            denied.push(parse_coturn_line(value).unwrap());
+        } else if let Some(value) = line.strip_prefix("external-ip=") {
+            match value.split_once('/') {
+                Some((public, private)) => {
+                    let public: IpAddr = public.parse().unwrap();
+                    let private: IpAddr = private.parse().unwrap();
+                    mapping = Some((public, private));
+                    allowed.push((private, private));
+                }
+                None => {
+                    let public: IpAddr = value.parse().unwrap();
+                    mapping = relay_addrs
+                        .iter()
+                        .find(|addr| {
+                            addr.is_ipv4() == public.is_ipv4() && {
+                                let text = addr.to_string();
+                                !text.starts_with("127.0.0.1") && !text.starts_with("::1")
+                            }
+                        })
+                        .map(|private| (public, *private));
+                }
+            }
+        }
+    }
+    if let Some((public, private)) = mapping {
+        if peer == public {
+            peer = private;
+        }
+    }
+    let has = |directive: &str| lines.iter().any(|line| line == directive);
+    if has("no-multicast-peers") && peer.is_multicast() {
+        return false;
+    }
+    if !has("allow-loopback-peers") && peer.is_loopback() {
+        return false;
+    }
+    if peer.is_unspecified() {
+        return false;
+    }
+    if allowed
+        .iter()
+        .any(|(min, max)| coturn_in_range(*min, *max, peer))
+    {
+        return true;
+    }
+    if denied
+        .iter()
+        .any(|(min, max)| coturn_in_range(*min, *max, peer))
+    {
+        return false;
+    }
+    true
+}
+
+/// (i) to (iv) below match runs made with real coturn 4.6.1 on 12 December
+/// 2026 in a loopback stand-in. (i) is a fact about the bare template: it
+/// refuses the relay's own public address, because coturn checks it as the
+/// relay's private container address, which a deny line covers. That
+/// refusal of relay-to-relay calls is accidental; the task
+/// f3d-relay-entrypoint-allows-own-container-address repairs it.
+#[test]
+fn coturn_model_matches_real_relay_runs() {
+    let template = include_str!("../../../../turn-server/turnserver.conf.template");
+    let entrypoint = include_str!("../../../../turn-server/docker-entrypoint.sh");
+    let script = entrypoint
+        .split_once("<<'PYCODE'\n")
+        .unwrap()
+        .1
+        .split_once("\nPYCODE")
+        .unwrap()
+        .0;
+    let dir = tempfile::tempdir().unwrap();
+    let template_path = dir.path().join("template");
+    let output = dir.path().join("output");
+    std::fs::write(&template_path, template).unwrap();
+    let render = |external_ip: &str| {
+        std::fs::write(&output, "retained-config").unwrap();
+        let result = std::process::Command::new("python3")
+            .arg("-c")
+            .arg(script)
+            .arg(&template_path)
+            .arg(&output)
+            .env_clear()
+            .env("TURN_EXTERNAL_IP", external_ip)
+            .env("TURN_REALM", "turn.example")
+            .env("TURN_HMAC_KEY", TURN_SECRET)
+            .output()
+            .expect("python3 is required to verify the coturn image's renderer");
+        assert!(result.status.success(), "{external_ip}: {result:?}");
+        std::fs::read_to_string(&output).unwrap()
+    };
+    let ip = |text: &str| -> IpAddr { text.parse().unwrap() };
+    let relay = [ip("172.18.0.2")];
+
+    // (i) The bare rendered file.
+    let bare = render("203.0.113.50");
+    for peer in [
+        "203.0.113.50",
+        "10.0.0.1",
+        "172.17.0.1",
+        "169.254.169.254",
+        "127.0.0.1",
+    ] {
+        assert!(
+            !coturn_relays_to(&bare, &relay, ip(peer)),
+            "(i) bare template relays to {peer}"
+        );
+    }
+
+    // (ii) The rendered file plus the relay's own container address allowed.
+    let own_allowed = format!("{bare}allowed-peer-ip=172.18.0.2\n");
+    for peer in ["203.0.113.50", "198.51.100.7"] {
+        assert!(
+            coturn_relays_to(&own_allowed, &relay, ip(peer)),
+            "(ii) refuses {peer}"
+        );
+    }
+    for peer in [
+        "172.18.0.1",
+        "172.18.0.3",
+        "10.0.0.1",
+        "169.254.169.254",
+        "127.0.0.1",
+    ] {
+        assert!(
+            !coturn_relays_to(&own_allowed, &relay, ip(peer)),
+            "(ii) relays to {peer}"
+        );
+    }
+
+    // (iii) A public/private pair puts the private address on the allowed list.
+    let pair = render("203.0.113.50/172.18.0.2");
+    assert!(
+        coturn_relays_to(&pair, &relay, ip("203.0.113.50")),
+        "(iii) refuses its own public address"
+    );
+
+    // (iv) No deny lines, as before c117b1e.
+    assert!(
+        coturn_relays_to("external-ip=203.0.113.50\n", &relay, ip("203.0.113.50")),
+        "(iv) refuses its own public address"
+    );
+}
+
 const TURN_ROUTES: [(&str, &str); 3] = [
     ("POST", "/api/auth/turn-credentials"),
     ("GET", "/api/media-turn/turn-credentials"),
