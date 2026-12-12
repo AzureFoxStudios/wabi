@@ -580,6 +580,20 @@ class CallRelayDocsTest(unittest.TestCase):
         doc = ' '.join(self.doc().split())
         self.assertNotIn('It never changes a `WABI_TURN_ENABLED`', doc)
 
+    def test_peer_section_names_ipv6_forms_and_log_file(self):
+        doc = self.doc()
+        start = doc.index('## Where the relay may send traffic')
+        end = doc.index('\n## ', start + 1)
+        section = ' '.join(doc[start:end].split())
+        for words in ('::ffff:0:0/96', '64:ff9b::/96', 'routable IPv6 address',
+                      '/var/log/turnserver', 'Wrong address format',
+                      'denied in the range'):
+            self.assertIn(words, section)
+        # The call check comes before reading the logs.
+        call_check = section.index('a call between two networks still connects')
+        self.assertLess(call_check, section.index('docker logs wabi-coturn'))
+        self.assertLess(call_check, section.index('/var/log/turnserver'))
+
     def test_makes_no_availability_promises(self):
         doc = self.doc()
         self.assertNotIn('production HA', doc)

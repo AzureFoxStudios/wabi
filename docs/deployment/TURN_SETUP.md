@@ -151,6 +151,17 @@ one `denied-peer-ip` line per range). Without these lines anyone who can get a
 relay password, guests included where guests are on, could reach this
 machine's own network and the services on it through the relay.
 
+The relay also refuses the same private and internal IPv4 ranges written as
+IPv6: IPv4-mapped (inside `::ffff:0:0/96`), IPv4-compatible (inside `::/96`) and
+the NAT64 prefix `64:ff9b::/96`. These extra lines refuse no public address in
+any spelling. The local NAT64 prefix `64:ff9b:1::/48` is not refused. On the
+default Docker network the relay has no routable IPv6 address, as far as the
+configuration shows. These lines matter if you turn IPv6 on for Docker, use host
+networking or install coturn by hand. `TURN_ALLOWED_PEER_IPS` (below) accepts
+only private addresses written as plain IPv4 (10.x, 172.16-31.x, 192.168.x,
+100.64-127.x) or inside `fc00::/7`; an IPv6 spelling of an IPv4 address is
+refused.
+
 To allow chosen private addresses, set `TURN_ALLOWED_PEER_IPS` in `.env`: single
 addresses or `start-end` ranges, private only, separated by commas, for example
 `TURN_ALLOWED_PEER_IPS=<first address of your home range>-<last address>`. Any
@@ -164,11 +175,25 @@ calls to such devices, list their addresses or range here.
 For coturn installed by hand, copy the same `denied-peer-ip`, `no-tcp-relay`
 and `no-multicast-peers` lines from `turn-server/turnserver.conf.template`.
 
-These lines and the setting were added on 11 December 2026 and are checked by
-a test that renders the configuration, not by a running coturn. After
-recreating coturn, read `docker logs wabi-coturn` for configuration errors,
-and check that a relay allocation to an address on your own network is refused
-while a call between two networks still connects through the relay.
+These lines and the setting were added on 11 December 2026, and the IPv6
+spellings on 12 December 2026. They are checked by a test that renders the
+configuration, not by a running coturn. coturn 4.6.2 skips a line it cannot
+read and keeps running without it, rather than stopping. After recreating
+coturn, check in this order:
+
+1. Confirm that a call between two networks still connects through the relay.
+   On this branch a call where both people need the relay is refused for a
+   separate reason that a separate repair addresses; in that case the log's
+   `denied in the range` line names the relay's own private address, not a
+   public one, and putting the old template back does not help.
+2. Read the logs. The template writes coturn's log to files under
+   `/var/log/turnserver` and not to the console, so read both:
+   `docker logs wabi-coturn` and
+   `docker exec wabi-coturn sh -c 'grep -rhE "Black listing|White listing|Wrong address|denied in the range" /var/log/turnserver/'`.
+3. `Wrong address format` means coturn skipped a line and is running without it.
+4. `denied in the range` naming a public address means a line is wrong: put the
+   previous template back and restart coturn.
+5. Check that a relay allocation to an address on your own network is refused.
 
 ## Optional coturn deployment
 
