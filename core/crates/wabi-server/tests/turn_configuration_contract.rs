@@ -127,9 +127,10 @@ async fn runtime_and_credentials_share_actual_endpoint_and_hmac_for_registered_a
         assert_eq!(status, StatusCode::OK);
         assert_eq!(
             runtime["media"]["turn"],
-            serde_json::json!({"configured":true,"server":host,"port":port,"useTurns":tls})
+            serde_json::json!({"configured":true,"server":null,"port":null,"useTurns":tls})
         );
         assert!(!runtime.to_string().contains(TURN_SECRET));
+        assert!(!runtime.to_string().contains(host));
         for (uid, is_guest) in [(member, false), (guest, true)] {
             let now = chrono::Utc::now().timestamp() as u64;
             let bearer = token(&state, uid, is_guest, "access", false, false);
@@ -165,6 +166,70 @@ async fn runtime_and_credentials_share_actual_endpoint_and_hmac_for_registered_a
             before,
             "credentials are ephemeral, not a parallel database write"
         );
+    }
+}
+
+/// Owner answer 14: the call relay's host and port are hidden until sign-in.
+/// Callers who are not signed in, bots and bad tokens still learn whether the
+/// relay is set up and whether it uses TLS; members and guests get the address.
+#[tokio::test]
+async fn runtime_names_the_relay_address_only_to_signed_in_people() {
+    for (uri, host, port, tls) in [
+        ("turn.example:3478", "turn.example", 3478, false),
+        ("turn://192.0.2.5:4910", "192.0.2.5", 4910, false),
+        ("turns:[2001:db8::5]:443", "[2001:db8::5]", 443, true),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let state = server(dir.path(), true, Some(uri), Some(TURN_SECRET)).await;
+        let member = state
+            .wdb
+            .create_user("turn-member", None, "test-hash")
+            .await
+            .unwrap();
+        let guest = state.wdb.create_user("turn-guest", None, "").await.unwrap();
+        let bot = state
+            .wdb
+            .create_user("turn_runtime_bot", None, "dummy-bot-hash")
+            .await
+            .unwrap();
+        let (bot_opaque, _) = state.bot_registry.create(bot).await.unwrap();
+        let app = router(&state);
+
+        let hidden =
+            serde_json::json!({"configured":true,"server":null,"port":null,"useTurns":tls});
+        let shown = serde_json::json!({"configured":true,"server":host,"port":port,"useTurns":tls});
+
+        let bad_bearer = format!(
+            "Bearer {}",
+            token(&state, member, false, "access", false, true)
+        );
+        let bot_credential = format!("Bot {bot_opaque}");
+        for (who, credential) in [
+            ("anonymous", None),
+            ("bot", Some(bot_credential.as_str())),
+            ("wrong-key token", Some(bad_bearer.as_str())),
+        ] {
+            let (status, body) = match credential {
+                Some(authorization) => call(&app, "GET", "/api/media/runtime", authorization).await,
+                None => {
+                    let (status, body) = get(&app, "/api/media/runtime", None).await;
+                    (status, body.to_string())
+                }
+            };
+            assert_eq!(status, StatusCode::OK, "{uri} {who}: {body}");
+            let runtime: Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(runtime["media"]["turn"], hidden, "{uri} {who}: {body}");
+            assert!(!body.contains(host), "{uri} {who}: {body}");
+            assert!(!body.contains(TURN_SECRET));
+        }
+
+        for (who, uid, is_guest) in [("member", member, false), ("guest", guest, true)] {
+            let bearer = token(&state, uid, is_guest, "access", false, false);
+            let (status, runtime) = get(&app, "/api/media/runtime", Some(&bearer)).await;
+            assert_eq!(status, StatusCode::OK, "{uri} {who}: {runtime}");
+            assert_eq!(runtime["media"]["turn"], shown, "{uri} {who}: {runtime}");
+            assert!(!runtime.to_string().contains(TURN_SECRET));
+        }
     }
 }
 

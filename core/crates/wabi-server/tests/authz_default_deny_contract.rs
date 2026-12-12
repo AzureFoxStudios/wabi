@@ -36,7 +36,7 @@ const PUBLIC_ROUTES: &[(&str, &str, &str)] = &[
     ("GET", "/setup/status", "first-run check on every page load (routes.rs comment); anonymous in tests/first_boot_onboarding.rs:89"),
     ("POST", "/auth/register", "anonymous by design, gated by auth policy/raid mode/IP limits (api/auth.rs:194-231; tests/first_boot_onboarding.rs)"),
     ("POST", "/auth/guest", "anonymous by design, gated by auth policy/raid mode/IP limits (api/auth.rs:276-285, 625-661)"),
-    ("GET", "/media/runtime", "capability snapshot is public; helper/LiveKit URL only to signed-in non-bot callers (answer 8, choice 8; tests/media_helper_address_contract.rs); anonymous 200 asserted in tests/turn_configuration_contract.rs:126"),
+    ("GET", "/media/runtime", "capability snapshot is public; relay host/port and LiveKit URL only to signed-in non-bot callers (answers 8 and 14; tests/media_helper_address_contract.rs, tests/turn_configuration_contract.rs)"),
     ("GET", "/push/vapid-public-key", "VAPID public key; the only route not marked (auth) in the api/push.rs module doc"),
 ];
 

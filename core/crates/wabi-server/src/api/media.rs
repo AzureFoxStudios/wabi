@@ -890,10 +890,12 @@ async fn media_runtime_snapshot(
     State(state): State<Arc<AppState>>,
     OptionalAuthUser(caller): OptionalAuthUser,
 ) -> Json<ServerMediaRuntimePayload> {
-    // The capability snapshot is public, but the LiveKit URL names a helper
-    // machine (owner answer 8): only a signed-in caller who is not a bot gets
-    // it. Guests keep it, since they need it to join a voice channel
-    // (choice 8).
+    // The capability snapshot is public, but two fields name machines: the
+    // LiveKit URL names a helper machine (owner answer 8) and the call relay's
+    // host and port name the relay (owner answer 14). Only a signed-in,
+    // currently admitted caller who is not a bot gets either; everyone else
+    // still learns whether each is set up. Guests keep both, since they need
+    // them to join a voice channel (choice 8).
     let may_see_helper = match caller.as_ref() {
         Some(auth) if !auth.is_bot => auth.admit_current(&state).await.is_ok(),
         _ => false,
@@ -939,8 +941,12 @@ async fn media_runtime_snapshot(
                 configured: turn_configured,
                 server: turn_endpoint
                     .as_ref()
+                    .filter(|_| may_see_helper)
                     .map(|endpoint| endpoint.server.clone()),
-                port: turn_endpoint.as_ref().map(|endpoint| endpoint.port),
+                port: turn_endpoint
+                    .as_ref()
+                    .filter(|_| may_see_helper)
+                    .map(|endpoint| endpoint.port),
                 use_turns: turn_endpoint
                     .as_ref()
                     .is_some_and(|endpoint| endpoint.use_turns),
