@@ -295,6 +295,78 @@ class LaunchShCallRelayTest(unittest.TestCase):
         self.assertIn('198.51.100.4', output)
         self.assertIn('203.0.113.7', output)
 
+    def test_operator_on_switch_with_differing_secret_is_not_called_shared(self):
+        # The server signs with WABI_TURN_SECRET; coturn checks TURN_HMAC_KEY.
+        for enabled in ('true', '1'):
+            with self.subTest(enabled=enabled):
+                text = ('TURN_HMAC_KEY=k1\nTURN_EXTERNAL_IP=203.0.113.7\n'
+                        f'WABI_TURN_ENABLED={enabled}\nWABI_TURN_URI=turn:203.0.113.7:3478\n'
+                        'WABI_TURN_SECRET=zq-operator-secret\n')
+                env_file, code, output, _ = self.run_settle(text, profile=True)
+                self.assertEqual(code, 0, output)
+                self.assertEqual(env_file.read_text(), text)
+                self.assertIn('WABI_TURN_SECRET in .env differs from TURN_HMAC_KEY', output)
+                self.assertNotIn('share TURN_HMAC_KEY', output)
+                launch_lines = '\n'.join(l for l in output.splitlines() if l.startswith('[launch]'))
+                self.assertNotIn('zq-operator-secret', launch_lines)
+                self.assertNotIn('k1', launch_lines)
+
+    def test_operator_on_switch_with_equal_secret_is_called_shared(self):
+        text = ('TURN_HMAC_KEY=k1\nTURN_EXTERNAL_IP=203.0.113.7\nWABI_TURN_ENABLED=true\n'
+                'WABI_TURN_URI=turn:203.0.113.7:3478\nWABI_TURN_SECRET=k1\n')
+        env_file, code, output, _ = self.run_settle(text, profile=True)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(env_file.read_text(), text)
+        self.assertNotIn('differs', output)
+        self.assertIn('Call relay: on at turn:203.0.113.7:3478. coturn and the server share TURN_HMAC_KEY', output)
+
+    # Each value checked against TurnEndpoint::parse in config.rs.
+    REFUSED_URIS = [
+        'http://x/y', 'turn:-bad-:3478', 'turn:203.0.113.7:0', '"turn:a b:3478"',
+        'turn:user@host:3478', 'turn:host/path', 'turn:host?x=1', 'turn:host#x', 'turn:',
+        'turns://', 'turn:host:', 'turn:host:3x', 'turn:host:65536', 'turn:host:99999999999',
+        'turn:host:1:2', 'turn:a..b:3478', 'turn:.', 'turn:a_b:3478', 'turn:' + 'a' * 64,
+        'turn:' + '.'.join(['a' * 50] * 5), 'turn:300.1.1.1:3478', 'turn:1.2.3:3478',
+        'turn:01.2.3.4', 'turn:0.0.0.0:3478', 'turn:224.0.0.1:3478', 'turn:239.1.2.3',
+        'turn:255.255.255.255:3478', 'turn:[::1', 'turn:[]:3478', 'turn:[::]:3478',
+        'turn:[zz]:3478', 'turn:[2001:db8::1]x', 'turn:[2001:db8::1]:', 'turn:[ff02::1]:3478',
+        'turn:[fe80::1%eth0]', 'turn:[2001:db8:0:0:0:0:0:1:9]', 'turn:[1::2::3]',
+        'turn:[12345::1]', 'turn:[2001:db8:0:0:0:0:1]', 'turn:[2001:db8:0:0:0:0:0:1::]',
+        'turn:[::1.2.3]', 'turn:[::256.1.1.1]', 'turn:1.2.3.4.5', 'turn:h\u00e9.example', 'turn:[2001:db8::192.0.2.1::]',
+        'turn:[2001:db8::01.2.3.4]', 'turn:[2001:db8::1.2.3.4:1]',
+    ]
+    ACCEPTED_URIS = [
+        'turn:turn.example.com:3478', 'turns:turn.example.com', 'TURN://Host.Example.',
+        'turn.example.com:3478', 'turn:[2001:db8::1]:3478', 'turn:[2001:db8::1]',
+        'turn:203.0.113.7', 'turn:198.51.100.4:65535', 'turn:host:03478', 'turn:[::1]',
+        'turn:[::ffff:192.0.2.1]:3478', 'turn:[2001:db8:0:0:0:0:0:1]', 'turn:[2001:db8:0:0:0:0::1]',
+        'turn:[1::]', 'turn:[FE80::1]', 'turn:[2001:db8:0:0:0:0:192.0.2.1]', 'turn:123abc', 'turn:a-b.c',
+        'turn:' + 'a' * 63, 'turn:192.0.2.1',
+    ]
+
+    def test_operator_uri_the_server_refuses_stops_the_script(self):
+        for uri in self.REFUSED_URIS:
+            for profile in (True, False):
+                with self.subTest(uri=uri, profile=profile):
+                    text = ('TURN_HMAC_KEY=k1\nTURN_EXTERNAL_IP=203.0.113.7\n'
+                            f'WABI_TURN_ENABLED=true\nWABI_TURN_URI={uri}\n')
+                    env_file, code, output, _ = self.run_settle(text, profile=profile)
+                    self.assertEqual(code, 1, output)
+                    self.assertIn('WABI_TURN_URI in .env is', output)
+                    self.assertNotIn('Call relay: on', output)
+                    self.assertEqual(env_file.read_text(), text)
+
+    def test_operator_uri_the_server_accepts_passes(self):
+        for uri in self.ACCEPTED_URIS:
+            for profile in (True, False):
+                with self.subTest(uri=uri, profile=profile):
+                    text = ('TURN_HMAC_KEY=k1\nTURN_EXTERNAL_IP=203.0.113.7\n'
+                            f'WABI_TURN_ENABLED=true\nWABI_TURN_URI={uri}\n')
+                    env_file, code, output, _ = self.run_settle(text, profile=profile)
+                    self.assertEqual(code, 0, output)
+                    self.assertEqual(env_file.read_text(), text)
+                    self.assertIn('Call relay: on', output)
+
     # 13
     def test_no_relay_without_coturn_changes_nothing(self):
         text = 'TURN_HMAC_KEY=k1\nTURN_EXTERNAL_IP=203.0.113.7\n'

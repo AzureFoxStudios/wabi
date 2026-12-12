@@ -357,6 +357,110 @@ settle_call_relay_env() {
     upsert_env_file_key "$ENV_FILE" "$1" "$2"
     export "$1=$2"
   }
+  # The shape checks of TurnEndpoint::parse in config.rs, which the server
+  # runs at start when the relay is on.
+  _relay_ipv4_ok() {
+    local LC_ALL=C part
+    [[ "$1" =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || return 1
+    for part in ${1//./ }; do
+      if [[ ${#part} -gt 1 && "$part" == 0* ]] || (( 10#$part > 255 )); then
+        return 1
+      fi
+    done
+    return 0
+  }
+  # Prints how many 16-bit groups a ':'-separated list without '::' holds.
+  _relay_ipv6_groups() {
+    local LC_ALL=C list="$1" count=0 part rest
+    if [[ -z "$list" ]]; then
+      echo 0
+      return 0
+    fi
+    [[ "$list" != :* && "$list" != *: && "$list" != *::* ]] || return 1
+    rest="$list"
+    while [[ -n "$rest" ]]; do
+      part="${rest%%:*}"
+      if [[ "$rest" == *:* ]]; then rest="${rest#*:}"; else rest=""; fi
+      if [[ "$part" == *.* ]]; then
+        [[ -z "$rest" ]] && _relay_ipv4_ok "$part" || return 1
+        count=$((count + 2))
+      else
+        [[ "$part" =~ ^[0-9A-Fa-f]{1,4}$ ]] || return 1
+        count=$((count + 1))
+      fi
+    done
+    echo "$count"
+  }
+  _relay_ipv6_ok() {
+    local LC_ALL=C address="$1" head tail head_count tail_count part first nonzero=false
+    [[ "$address" =~ ^[0-9A-Fa-f:.]+$ ]] || return 1
+    if [[ "$address" == *::* ]]; then
+      head="${address%%::*}"
+      tail="${address#*::}"
+      [[ "$tail" != *::* && "$head" != *.* ]] || return 1
+      head_count="$(_relay_ipv6_groups "$head")" || return 1
+      tail_count="$(_relay_ipv6_groups "$tail")" || return 1
+      (( head_count + tail_count <= 7 )) || return 1
+    else
+      head_count="$(_relay_ipv6_groups "$address")" || return 1
+      (( head_count == 8 )) || return 1
+    fi
+    # Refuse the unspecified address (all zero) and multicast (ff00::/8).
+    for part in ${address//[:.]/ }; do
+      if [[ "$part" =~ [1-9A-Fa-f] ]]; then nonzero=true; fi
+    done
+    [[ "$nonzero" == "true" ]] || return 1
+    first="${address%%:*}"
+    if [[ -n "$first" ]] && (( 16#$first >= 0xff00 )); then
+      return 1
+    fi
+    return 0
+  }
+  _relay_uri_ok() {
+    local LC_ALL=C rest="$1" host port=""
+    if [[ "${rest,,}" == turns:* ]]; then
+      rest="${rest:6}"
+    elif [[ "${rest,,}" == turn:* ]]; then
+      rest="${rest:5}"
+    fi
+    rest="${rest#//}"
+    [[ -n "$rest" && ! "$rest" =~ [[:space:]/?#@\\] ]] || return 1
+    if [[ "$rest" == \[* ]]; then
+      [[ "$rest" == *\]* ]] || return 1
+      host="${rest#\[}"
+      host="${host%%\]*}"
+      rest="${rest#*\]}"
+      _relay_ipv6_ok "$host" || return 1
+      if [[ -n "$rest" ]]; then
+        [[ "$rest" == :* ]] || return 1
+        port="${rest#:}"
+        [[ -n "$port" ]] || return 1
+      fi
+    else
+      host="${rest%%:*}"
+      if [[ "$rest" == *:* ]]; then
+        port="${rest#*:}"
+        [[ -n "$port" ]] || return 1
+      fi
+      while [[ "$host" == *. ]]; do host="${host%.}"; done
+      [[ -n "$host" && ${#host} -le 253 ]] || return 1
+      [[ "$host" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$ ]] || return 1
+      if [[ "$host" =~ ^[0-9.]+$ ]]; then
+        _relay_ipv4_ok "$host" || return 1
+        local first_octet="${host%%.*}"
+        if [[ "$host" == "0.0.0.0" || "$host" == "255.255.255.255" ]] \
+          || (( 10#$first_octet >= 224 && 10#$first_octet <= 239 )); then
+          return 1
+        fi
+      fi
+    fi
+    if [[ -n "$port" ]]; then
+      [[ "$port" =~ ^[0-9]+$ ]] || return 1
+      while [[ "$port" == 0* ]]; do port="${port#0}"; done
+      [[ -n "$port" && ${#port} -le 5 ]] && (( port <= 65535 )) || return 1
+    fi
+    return 0
+  }
 
   if [[ ! -f "$ENV_FILE" ]]; then
     return 0
@@ -450,7 +554,7 @@ settle_call_relay_env() {
       enabled="false"
       echo "[launch] Call relay: off. This run did not start coturn, so the relay setting this script switched on earlier is now off. coturn from an earlier run may still be running; stop it with: ${COMPOSE_DISPLAY:-docker compose} -f ${COMPOSE_FILE:-docker-compose.yml} --profile turn stop coturn."
     elif [[ "$enabled" == "true" || "$enabled" == "1" ]]; then
-      echo "[launch] Call relay: on, using WABI_TURN_URI from .env (set by you). This run did not start or update coturn; that relay must use the same secret as the server."
+      : # Reported after step (d), once the server would accept the lines.
     else
       echo "[launch] Call relay: off. This run did not start a relay. 1:1 calls between different networks fall back to this server after a few seconds; direct-only calls, direct DMs and direct file sends between different home networks may not connect. See docs/deployment/TURN_SETUP.md."
     fi
@@ -468,6 +572,10 @@ settle_call_relay_env() {
       echo "[launch] WABI_TURN_ENABLED is true in .env but WABI_TURN_URI is empty or missing, and the server refuses to start like that. Set WABI_TURN_URI (for example turn:<public IP>:3478) or set WABI_TURN_ENABLED=false, and run again." >&2
       exit 1
     fi
+    if ! _relay_uri_ok "$uri_value"; then
+      echo "[launch] WABI_TURN_URI in .env is '$uri_value'. The server refuses to start unless it is host[:port] or turn[s]:host[:port] (bracketed IPv6, no path, credentials or query). Fix that line or set WABI_TURN_ENABLED=false, and run again." >&2
+      exit 1
+    fi
     if [[ -z "$effective_secret" ]]; then
       if _relay_has_line WABI_TURN_SECRET; then
         echo "[launch] WABI_TURN_ENABLED is true in .env but WABI_TURN_SECRET is empty, and the server refuses to start like that. Delete the WABI_TURN_SECRET line (TURN_HMAC_KEY is used instead) or set WABI_TURN_ENABLED=false, and run again." >&2
@@ -479,7 +587,14 @@ settle_call_relay_env() {
     relay_on=true
   fi
 
-  if [[ "$relay_on" == "true" && "$USE_TURN_PROFILE" == "true" ]]; then
+  if [[ "$relay_on" == "true" && "$USE_TURN_PROFILE" == "true" ]] \
+    && _relay_has_line WABI_TURN_SECRET && [[ "$effective_secret" != "$hmac_key" ]]; then
+    # The server signs with WABI_TURN_SECRET; coturn checks TURN_HMAC_KEY.
+    echo "[launch] Warning: WABI_TURN_SECRET in .env differs from TURN_HMAC_KEY, so coturn would refuse the server's relay passwords. Remove WABI_TURN_SECRET or make the two equal, and run again."
+    echo "[launch] Call relay: set on at $uri_value, but calls cannot use it until those two secrets match."
+  elif [[ "$relay_on" == "true" && "$USE_TURN_PROFILE" != "true" ]]; then
+    echo "[launch] Call relay: on, using WABI_TURN_URI from .env (set by you). This run did not start or update coturn; that relay must use the same secret as the server."
+  elif [[ "$relay_on" == "true" && "$USE_TURN_PROFILE" == "true" ]]; then
     echo "[launch] Call relay: on at $uri_value. coturn and the server share TURN_HMAC_KEY. People outside your network need UDP and TCP port 3478 and UDP ports 49160-49200 open to this machine. A Cloudflare tunnel does not carry these ports. If calls get slower, set WABI_TURN_ENABLED=false in .env and run again."
   fi
   return 0
