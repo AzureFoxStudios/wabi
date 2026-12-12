@@ -376,6 +376,41 @@ mod turn_tests {
             );
         }
     }
+
+    /// scripts/launch.sh copies this parser's address rule into shell; its test
+    /// (scripts/tests/test_setup_scripts_call_relay.py) reads the same fixture.
+    /// This proves both agree only on the listed values, not on every input.
+    #[test]
+    fn turn_uri_fixture_matches_the_parser() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../scripts/tests/fixtures/turn_uris.json");
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
+        let fixture: serde_json::Value = serde_json::from_str(&text)
+            .unwrap_or_else(|error| panic!("{} is not JSON: {error}", path.display()));
+        let list = |name: &str| -> Vec<String> {
+            let values = fixture[name]
+                .as_array()
+                .unwrap_or_else(|| panic!("{} has no \"{name}\" list", path.display()));
+            assert!(!values.is_empty(), "\"{name}\" list is empty");
+            values
+                .iter()
+                .map(|value| value.as_str().expect("fixture entries are strings").to_owned())
+                .collect()
+        };
+        for uri in list("accepted") {
+            assert!(
+                TurnEndpoint::parse(&uri).is_ok(),
+                "fixture lists {uri:?} as accepted but the parser refuses it"
+            );
+        }
+        for uri in list("refused") {
+            assert!(
+                TurnEndpoint::parse(&uri).is_err(),
+                "fixture lists {uri:?} as refused but the parser accepts it"
+            );
+        }
+    }
 }
 
 /// Configuration for the optional Lore addon (version-controlled binary storage).

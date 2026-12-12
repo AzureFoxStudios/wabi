@@ -10,6 +10,7 @@ that coturn accepts the server's relay passwords, that the ports are reachable
 from outside, or that a real call between two networks connects.
 """
 
+import json
 import os
 import pathlib
 import re
@@ -22,6 +23,7 @@ LAUNCH = ROOT / 'scripts' / 'launch.sh'
 CONFIG_RS = ROOT / 'core' / 'crates' / 'wabi-server' / 'src' / 'config.rs'
 COMPOSE = ROOT / 'docker-compose.yml'
 TEMPLATE = ROOT / 'turn-server' / 'turnserver.conf.template'
+TURN_URIS = json.loads((ROOT / 'scripts' / 'tests' / 'fixtures' / 'turn_uris.json').read_text())
 
 FUNCTIONS = ['upsert_env_file_key', 'generate_secret',
              'turn_relay_host_from_external_ip', 'settle_call_relay_env']
@@ -374,29 +376,10 @@ class LaunchShCallRelayTest(unittest.TestCase):
         self.assertNotIn('differs', output)
         self.assertIn('Call relay: on at turn:203.0.113.7:3478. coturn and the server share TURN_HMAC_KEY', output)
 
-    # Each value checked against TurnEndpoint::parse in config.rs.
-    REFUSED_URIS = [
-        'http://x/y', 'turn:-bad-:3478', 'turn:203.0.113.7:0', '"turn:a b:3478"',
-        'turn:user@host:3478', 'turn:host/path', 'turn:host?x=1', 'turn:host#x', 'turn:',
-        'turns://', 'turn:host:', 'turn:host:3x', 'turn:host:65536', 'turn:host:99999999999',
-        'turn:host:1:2', 'turn:a..b:3478', 'turn:.', 'turn:a_b:3478', 'turn:' + 'a' * 64,
-        'turn:' + '.'.join(['a' * 50] * 5), 'turn:300.1.1.1:3478', 'turn:1.2.3:3478',
-        'turn:01.2.3.4', 'turn:0.0.0.0:3478', 'turn:224.0.0.1:3478', 'turn:239.1.2.3',
-        'turn:255.255.255.255:3478', 'turn:[::1', 'turn:[]:3478', 'turn:[::]:3478',
-        'turn:[zz]:3478', 'turn:[2001:db8::1]x', 'turn:[2001:db8::1]:', 'turn:[ff02::1]:3478',
-        'turn:[fe80::1%eth0]', 'turn:[2001:db8:0:0:0:0:0:1:9]', 'turn:[1::2::3]',
-        'turn:[12345::1]', 'turn:[2001:db8:0:0:0:0:1]', 'turn:[2001:db8:0:0:0:0:0:1::]',
-        'turn:[::1.2.3]', 'turn:[::256.1.1.1]', 'turn:1.2.3.4.5', 'turn:h\u00e9.example', 'turn:[2001:db8::192.0.2.1::]',
-        'turn:[2001:db8::01.2.3.4]', 'turn:[2001:db8::1.2.3.4:1]',
-    ]
-    ACCEPTED_URIS = [
-        'turn:turn.example.com:3478', 'turns:turn.example.com', 'TURN://Host.Example.',
-        'turn.example.com:3478', 'turn:[2001:db8::1]:3478', 'turn:[2001:db8::1]',
-        'turn:203.0.113.7', 'turn:198.51.100.4:65535', 'turn:host:03478', 'turn:[::1]',
-        'turn:[::ffff:192.0.2.1]:3478', 'turn:[2001:db8:0:0:0:0:0:1]', 'turn:[2001:db8:0:0:0:0::1]',
-        'turn:[1::]', 'turn:[FE80::1]', 'turn:[2001:db8:0:0:0:0:192.0.2.1]', 'turn:123abc', 'turn:a-b.c',
-        'turn:' + 'a' * 63, 'turn:192.0.2.1',
-    ]
+    # The same file feeds config.rs turn_tests::turn_uri_fixture_matches_the_parser,
+    # so a value listed here that TurnEndpoint::parse disagrees with fails cargo test.
+    REFUSED_URIS = TURN_URIS['refused']
+    ACCEPTED_URIS = TURN_URIS['accepted']
 
     def test_operator_uri_the_server_refuses_stops_the_script(self):
         for uri in self.REFUSED_URIS:
