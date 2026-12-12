@@ -1022,6 +1022,272 @@ fn coturn_model_matches_real_relay_runs() {
     );
 }
 
+/// Docker's second bridge network seen from inside the relay's container:
+/// 172.18.0.0/16, the relay at 172.18.0.2. Word for word as /proc/net/fib_trie
+/// prints it (the block appears under Main: and again under Local:).
+const FIB_TRIE_BLOCK: &str = "  +-- 0.0.0.0/0 3 0 5
+     |-- 0.0.0.0
+        /0 universe UNICAST
+     +-- 127.0.0.0/8 2 0 2
+        +-- 127.0.0.0/31 1 0 0
+           |-- 127.0.0.0
+              /8 host LOCAL
+           |-- 127.0.0.1
+              /32 host LOCAL
+        |-- 127.255.255.255
+           /32 link BROADCAST
+     +-- 172.18.0.0/16 2 0 2
+        +-- 172.18.0.0/30 2 0 2
+           |-- 172.18.0.0
+              /16 link UNICAST
+           |-- 172.18.0.2
+              /32 host LOCAL
+        |-- 172.18.0.255
+           /32 link BROADCAST
+";
+const NET_TCP_HEADER: &str = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n";
+const NET_UDP_HEADER: &str = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode ref pointer drops\n";
+/// Docker's DNS listening on 127.0.0.11.
+const NET_TCP_DOCKER_DNS: &str = "   0: 0B00007F:A1B2 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 1 1 0 100 0 0 10 0\n";
+const NET_UDP_DOCKER_DNS: &str = "  0: 0B00007F:C3D4 00000000:0000 07 00000000:00000000 00:00000000 00000000     0        0 1 2 0 0\n";
+
+/// The bundled relay allows its own container address, and nothing else that
+/// the template refuses, only when /proc shows it alone in its network. Any
+/// doubt leaves relay-to-relay calls refused with a log line and still starts
+/// coturn. What this cannot prove: that /proc in the real Alpine container
+/// looks like these fixtures, or that a browser call connects.
+#[test]
+fn relay_to_relay_calls_work_on_the_docker_install() {
+    let template = include_str!("../../../../turn-server/turnserver.conf.template");
+    let entrypoint = include_str!("../../../../turn-server/docker-entrypoint.sh");
+    assert!(
+        entrypoint.contains("/etc/coturn/turnserver.conf /proc <<'PYCODE'"),
+        "the entrypoint passes /proc to the renderer"
+    );
+    let script = entrypoint
+        .split_once("<<'PYCODE'\n")
+        .unwrap()
+        .1
+        .split_once("\nPYCODE")
+        .unwrap()
+        .0;
+    let dir = tempfile::tempdir().unwrap();
+    let template_path = dir.path().join("template");
+    let output = dir.path().join("output");
+    std::fs::write(&template_path, template).unwrap();
+    let ip = |text: &str| -> IpAddr { text.parse().unwrap() };
+    let relay = [ip("172.18.0.2")];
+    let trie = format!("Main:\n{FIB_TRIE_BLOCK}Local:\n{FIB_TRIE_BLOCK}");
+
+    struct Rendered {
+        ok: bool,
+        stdout: String,
+        stderr: String,
+        config: String,
+    }
+    let render = |external_ip: &str,
+                  allowed: Option<&str>,
+                  proc_files: Option<&[(&str, String)]>,
+                  proc_path: Option<&Path>| {
+        std::fs::write(&output, "retained-config").unwrap();
+        let mut command = std::process::Command::new("python3");
+        command
+            .arg("-c")
+            .arg(script)
+            .arg(&template_path)
+            .arg(&output)
+            .env_clear()
+            .env("TURN_EXTERNAL_IP", external_ip)
+            .env("TURN_REALM", "turn.example")
+            .env("TURN_HMAC_KEY", TURN_SECRET);
+        if let Some(allowed) = allowed {
+            command.env("TURN_ALLOWED_PEER_IPS", allowed);
+        }
+        let proc_dir = tempfile::tempdir().unwrap();
+        if let Some(files) = proc_files {
+            std::fs::create_dir(proc_dir.path().join("net")).unwrap();
+            for (name, body) in files {
+                std::fs::write(proc_dir.path().join("net").join(name), body).unwrap();
+            }
+            command.arg(proc_dir.path());
+        } else if let Some(path) = proc_path {
+            command.arg(path);
+        }
+        let result = command
+            .output()
+            .expect("python3 is required to verify the coturn image's renderer");
+        Rendered {
+            ok: result.status.success(),
+            stdout: String::from_utf8_lossy(&result.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&result.stderr).into_owned(),
+            config: std::fs::read_to_string(&output).unwrap(),
+        }
+    };
+    let allowed_lines = |config: &str| -> Vec<String> {
+        config
+            .lines()
+            .filter(|line| line.starts_with("allowed-peer-ip="))
+            .map(str::to_owned)
+            .collect()
+    };
+    let denied_lines = |config: &str| -> Vec<String> {
+        config
+            .lines()
+            .filter(|line| line.starts_with("denied-peer-ip="))
+            .map(str::to_owned)
+            .collect()
+    };
+    let container = |trie: &str, tcp: &str, udp: &str| -> Vec<(&'static str, String)> {
+        vec![
+            ("fib_trie", trie.to_owned()),
+            ("tcp", format!("{NET_TCP_HEADER}{NET_TCP_DOCKER_DNS}{tcp}")),
+            ("udp", format!("{NET_UDP_HEADER}{NET_UDP_DOCKER_DNS}{udp}")),
+        ]
+    };
+
+    // Accepted: alone in Docker's bridge network.
+    let accepted = render("203.0.113.50", None, Some(&container(&trie, "", "")), None);
+    assert!(accepted.ok, "{}", accepted.stderr);
+    assert!(accepted.stdout.is_empty());
+    assert_eq!(
+        allowed_lines(&accepted.config),
+        vec!["allowed-peer-ip=172.18.0.2".to_owned()]
+    );
+    assert!(
+        accepted.stderr.contains("are allowed") && accepted.stderr.contains("its own address"),
+        "{}",
+        accepted.stderr
+    );
+    assert!(coturn_relays_to(
+        &accepted.config,
+        &relay,
+        ip("203.0.113.50")
+    ));
+    for peer in [
+        "172.18.0.1",
+        "172.18.0.3",
+        "172.17.0.1",
+        "10.0.0.1",
+        "169.254.169.254",
+        "127.0.0.1",
+    ] {
+        assert!(
+            !coturn_relays_to(&accepted.config, &relay, ip(peer)),
+            "accepted case relays to {peer}"
+        );
+    }
+
+    // Strict: any doubt leaves relay-to-relay refused, and coturn still starts.
+    let second_local = format!("{trie}     |-- 172.17.0.1\n        /32 host LOCAL\n");
+    let tcp_all = "   1: 00000000:0016 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 2 1 0 100 0 0 10 0\n";
+    let udp_all = "  1: 00000000:0044 00000000:0000 07 00000000:00000000 00:00000000 00000000     0        0 3 2 0 0\n";
+    let udp6_all = format!("{NET_UDP_HEADER}  0: 00000000000000000000000000000000:1234 00000000000000000000000000000000:0000 07 00000000:00000000 00:00000000 00000000     0        0 4 2 0 0\n");
+    let mut with_udp6 = container(&trie, "", "");
+    with_udp6.push(("udp6", udp6_all));
+    let no_trie: Vec<(&str, String)> = container(&trie, "", "")
+        .into_iter()
+        .filter(|(name, _)| *name != "fib_trie")
+        .collect();
+    let garbage = container("Main:\n  this is not a trie\n\u{0}\u{1}|-- not.an.address\n  /32 host LOCAL\n", "", "");
+    let strict: Vec<(&str, &str, Vec<(&str, String)>)> = vec![
+        ("second local address", "203.0.113.50", container(&second_local, "", "")),
+        ("tcp listener on all addresses", "203.0.113.50", container(&trie, tcp_all, "")),
+        ("udp on all addresses", "203.0.113.50", container(&trie, "", udp_all)),
+        ("udp6 on all addresses", "203.0.113.50", with_udp6),
+        ("no fib_trie", "203.0.113.50", no_trie),
+        ("garbage fib_trie", "203.0.113.50", garbage),
+        ("IPv6 public address", "2001:db8::5", container(&trie, "", "")),
+    ];
+    for (case, external_ip, files) in &strict {
+        let result = render(external_ip, None, Some(files), None);
+        assert!(result.ok, "{case}: coturn must still start: {}", result.stderr);
+        assert!(result.stdout.is_empty(), "{case}");
+        assert!(
+            allowed_lines(&result.config).is_empty(),
+            "{case}: {:?}",
+            allowed_lines(&result.config)
+        );
+        assert!(
+            result.stderr.contains("will be refused"),
+            "{case}: {}",
+            result.stderr
+        );
+        // Its own public address (for the IPv6 case a relay whose container
+        // also holds the private IPv6 address fd00::2) stays refused.
+        assert!(
+            !coturn_relays_to(
+                &result.config,
+                &[ip("172.18.0.2"), ip("fd00::2")],
+                ip(external_ip)
+            ),
+            "{case}: relays to its own public address"
+        );
+    }
+
+    // A connection on the own address that is not listening is still alone.
+    // 172.18.0.2:50000 connected to 172.18.0.5:443, state 01.
+    let established = "   1: 020012AC:C350 050012AC:01BB 01 00000000:00000000 00:00000000 00000000     0        0 5 1 0 100 0 0 10 0\n";
+    let result = render(
+        "203.0.113.50",
+        None,
+        Some(&container(&trie, established, "")),
+        None,
+    );
+    assert!(result.ok, "{}", result.stderr);
+    assert_eq!(
+        allowed_lines(&result.config),
+        vec!["allowed-peer-ip=172.18.0.2".to_owned()]
+    );
+
+    // The operator's own list is kept, and the own address is not repeated.
+    let result = render(
+        "203.0.113.50",
+        Some("10.1.0.5"),
+        Some(&container(&trie, "", "")),
+        None,
+    );
+    assert!(result.ok, "{}", result.stderr);
+    assert_eq!(
+        allowed_lines(&result.config),
+        vec![
+            "allowed-peer-ip=10.1.0.5".to_owned(),
+            "allowed-peer-ip=172.18.0.2".to_owned()
+        ]
+    );
+    let result = render(
+        "203.0.113.50",
+        Some("172.18.0.2"),
+        Some(&container(&trie, "", "")),
+        None,
+    );
+    assert!(result.ok, "{}", result.stderr);
+    assert_eq!(
+        allowed_lines(&result.config),
+        vec!["allowed-peer-ip=172.18.0.2".to_owned()]
+    );
+
+    // A public/private pair: coturn allows the private part itself.
+    let result = render(
+        "203.0.113.50/172.18.0.2",
+        None,
+        Some(&container(&trie, "", "")),
+        None,
+    );
+    assert!(result.ok, "{}", result.stderr);
+    assert!(result.stdout.is_empty() && result.stderr.is_empty(), "{}", result.stderr);
+    assert!(allowed_lines(&result.config).is_empty());
+    assert!(coturn_relays_to(&result.config, &relay, ip("203.0.113.50")));
+
+    // The build machine's real /proc: whatever it decides, coturn starts and
+    // the deny list is unchanged.
+    let two_args = render("203.0.113.50", None, None, None);
+    assert!(two_args.ok, "{}", two_args.stderr);
+    let real = render("203.0.113.50", None, None, Some(Path::new("/proc")));
+    assert!(real.ok, "{}", real.stderr);
+    assert!(real.stdout.is_empty());
+    assert_eq!(denied_lines(&real.config), denied_lines(&two_args.config));
+}
+
 const TURN_ROUTES: [(&str, &str); 3] = [
     ("POST", "/api/auth/turn-credentials"),
     ("GET", "/api/media-turn/turn-credentials"),
