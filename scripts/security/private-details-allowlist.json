@@ -69,8 +69,8 @@
     },
     {
       "path": "docs/audits/evidence/2026-12-authz/results/fix-results.json",
-      "values": ["169.254.169.254", "10.0.0.1", "10.0.0.5"],
-      "reason": "The same kept addresses as findings.json, quoted by the fix and repair reports that discuss those findings. No real host. collect.py rewrites every other private address in this file to 192.0.2.0/24."
+      "values": ["169.254.169.254", "10.0.0.1", "10.0.0.5", "64:ff9b::c633:6407", "64:ff9b::a9fe:a9fe", "64:ff9b::1", "64:ff9b::a00:1"],
+      "reason": "The same kept addresses as findings.json, quoted by the fix and repair reports that discuss those findings. No real host. collect.py rewrites every other private address in this file to 192.0.2.0/24. The reports of build round 8c6 also quote four test peers written in the NAT64 well-known prefix 64:ff9b::/96: a documentation address, the cloud metadata address, the kept example peer 10.0.0.1 and the first address after the prefix. They are generic test values for the relay's deny list, not hosts."
     },
     {
       "path": "docs/audits/evidence/2026-12-authz/results/round7-plan.json",
@@ -94,8 +94,8 @@
     },
     {
       "path": "docs/audits/evidence/2026-12-authz/results/round8-reviews.json",
-      "values": ["10.0.0.1", "64:ff9b::ffff:ffff"],
-      "reason": "Quoted by the reviewers of build round 8c4 who list address forms the call relay's deny list does not cover: 10.0.0.1 is the kept example peer inside 10/8 (here written as an IPv4-mapped IPv6 address), and 64:ff9b::ffff:ffff is the last address of the well-known NAT64 prefix 64:ff9b::/96, a range boundary. No real host. collect.py rewrites every other private address in this file to 192.0.2.0/24."
+      "values": ["10.0.0.1", "64:ff9b::ffff:ffff", "64:ff9b::808:808", "64:ff9b::a00:1"],
+      "reason": "Quoted by the reviewers of build round 8c4 who list address forms the call relay's deny list does not cover: 10.0.0.1 is the kept example peer inside 10/8 (here written as an IPv4-mapped IPv6 address), and 64:ff9b::ffff:ffff is the last address of the well-known NAT64 prefix 64:ff9b::/96, a range boundary. No real host. collect.py rewrites every other private address in this file to 192.0.2.0/24. The reviewers of build round 8c6 also quote two generic test peers in that prefix: a well-known public resolver address as an example of a public address that must stay reachable, and the kept example peer 10.0.0.1."
     },
     {
       "path": "docs/audits/evidence/2026-12-authz/results/r8c4-repair-review-and-plans.json",
