@@ -1116,9 +1116,22 @@ pub fn build_operator_router(state: Arc<AppState>) -> Router {
         // Checkpoint control must remain outside operation admission: it drains
         // that gate, and status must remain reachable while it owns the pause.
         .merge(crate::checkpoint_jobs::routes())
+        .fallback(operator_door_fallback)
         .layer(axum::middleware::from_fn(json_body_budget_middleware))
         .layer(RequestBodyLimitLayer::new(max_body_bytes))
         .layer(TraceLayer::new_for_http())
         .layer(DefaultBodyLimit::max(max_body_bytes))
         .with_state(state)
+}
+
+/// Any path the operator door does not serve.
+async fn operator_door_fallback() -> axum::response::Response {
+    use axum::response::IntoResponse;
+    (
+        axum::http::StatusCode::NOT_FOUND,
+        axum::Json(serde_json::json!({
+            "error": "This port serves only the operator commands under /api/operator."
+        })),
+    )
+        .into_response()
 }

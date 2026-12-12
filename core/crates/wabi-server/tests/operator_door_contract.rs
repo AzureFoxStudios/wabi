@@ -140,6 +140,81 @@ async fn operator_door_serves_break_glass_and_checkpoints() {
     }
 }
 
+const WRONG_SECRET_TEXT: &str = "Wrong or missing operator secret. Send the value of WABI_OPERATOR_SECRET from this server's settings in the x-operator-secret header.";
+const FORWARDED_TEXT: &str =
+    "Operator commands must come straight from a program on this machine, not through a proxy, tunnel or forwarder.";
+const BAD_BODY_TEXT: &str = "reset-owner needs a JSON body such as {\"userId\": 2}";
+const FALLBACK_TEXT: &str = "This port serves only the operator commands under /api/operator.";
+
+/// Every refusal on the door says in plain words what was wrong, and
+/// reset-owner checks who is asking before it reads the request body.
+#[tokio::test]
+async fn operator_door_refusals_say_what_happened() {
+    let root = tempfile::tempdir().unwrap();
+    let state = Arc::new(AppState::new(config(root.path())).await.unwrap());
+    let owner = state
+        .wdb
+        .create_user("door_refusal_owner", None, "generated-fixture-hash")
+        .await
+        .unwrap();
+    state
+        .claim_ownership(owner as i64, "door_refusal_owner")
+        .await
+        .unwrap();
+    let door = build_operator_router(state.clone());
+
+    for path in ["/api/operator/status", "/api/operator/checkpoints/"] {
+        for secret in [Some("wrong"), None] {
+            let (status, body) = call(&door, "GET", path, secret, false, "").await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{path} secret given: {}", secret.is_some());
+            assert_eq!(body["error"], WRONG_SECRET_TEXT, "{path} secret given: {}", secret.is_some());
+        }
+        let (status, body) = call(&door, "GET", path, Some(SECRET), true, "").await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path} forwarded");
+        assert_eq!(body["error"], FORWARDED_TEXT, "{path} forwarded");
+    }
+
+    // A caller without the secret learns nothing about the body: the secret
+    // is checked first.
+    for secret in [Some("wrong"), None] {
+        let (status, body) = call(
+            &door,
+            "POST",
+            "/api/operator/reset-owner",
+            secret,
+            false,
+            "not json",
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "reset-owner, bad body, secret given: {}", secret.is_some());
+        assert_eq!(body["error"], WRONG_SECRET_TEXT);
+    }
+    let (status, body) = call(
+        &door,
+        "POST",
+        "/api/operator/reset-owner",
+        Some(SECRET),
+        true,
+        "not json",
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "reset-owner forwarded with a bad body");
+    assert_eq!(body["error"], FORWARDED_TEXT);
+
+    for bad in ["not json", "{}", r#"{"userId":"two"}"#] {
+        let (status, body) = call(&door, "POST", "/api/operator/reset-owner", Some(SECRET), false, bad).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "reset-owner with the secret and body {bad}");
+        assert_eq!(body["error"], BAD_BODY_TEXT, "reset-owner with the secret and body {bad}");
+    }
+    assert_eq!(*state.owner_user_id.read().await, Some(owner as i64));
+
+    for path in ["/api/channels", "/", "/api/operator/no-such-command"] {
+        let (status, body) = call(&door, "GET", path, Some(SECRET), false, "").await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path} on the operator door");
+        assert_eq!(body["error"], FALLBACK_TEXT, "{path} on the operator door");
+    }
+}
+
 fn token(state: &AppState, uid: u64) -> String {
     let now = chrono::Utc::now().timestamp();
     jsonwebtoken::encode(

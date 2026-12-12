@@ -12,7 +12,7 @@
 use std::net::SocketAddr;
 
 use axum::{
-    extract::{ConnectInfo, State},
+    extract::{rejection::JsonRejection, ConnectInfo, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -150,13 +150,13 @@ pub(crate) fn operator_auth(
     if !is_loopback(connect_info) || is_forwarded(headers) {
         return Err(json_error(
             StatusCode::FORBIDDEN,
-            "Operator endpoints are only available from loopback",
+            "Operator commands must come straight from a program on this machine, not through a proxy, tunnel or forwarder.",
         ));
     }
     if !operator_secret_ok(headers) {
         return Err(json_error(
             StatusCode::FORBIDDEN,
-            "Operator secret required (set WABI_OPERATOR_SECRET)",
+            "Wrong or missing operator secret. Send the value of WABI_OPERATOR_SECRET from this server's settings in the x-operator-secret header.",
         ));
     }
     Ok(())
@@ -190,11 +190,19 @@ async fn reset_owner(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     connect_info: ConnectInfo<SocketAddr>,
-    Json(input): Json<ResetOwnerInput>,
+    body: Result<Json<ResetOwnerInput>, JsonRejection>,
 ) -> Response {
+    // Who is asking is checked before the body is read, so a caller without
+    // the secret learns nothing about what the command expects.
     if let Err(resp) = operator_auth(&headers, connect_info) {
         return resp;
     }
+    let Ok(Json(input)) = body else {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "reset-owner needs a JSON body such as {\"userId\": 2}",
+        );
+    };
     // Revoke the old owner's sessions so a compromised owner can't immediately
     // re-assert control.
     let old_owner = *state.owner_user_id.read().await;

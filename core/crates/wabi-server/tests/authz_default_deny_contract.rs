@@ -60,7 +60,6 @@ const NON_ACCOUNT_OR_BODY_FIRST: &[Listed] = &[
     ("POST", "/jobs/{job_id}/result", 422, Some((r#"{"nodeId":"n","nodeSecret":"wrong","success":true}"#, 403)), "node id/secret in the body (api/jobs.rs:3-8)"),
     ("POST", "/media/rooms/{room_id}/active", 422, Some((r#"{"nodeId":"n","sfuEndpoint":"https://sfu.invalid"}"#, 403)), "node secret header + body node id (api/media.rs)"),
     ("POST", "/standby/snapshots", 422, Some((r#"{"manifest":{"snapshotId":"s","authorityNodeId":"a","createdAt":"2026-01-01T00:00:00Z","schemaVersion":1,"snapshotKind":"live_state","retentionAppliedAt":"2026-01-01T00:00:00Z","includedTables":[],"excludedTables":[],"payloadSha256":"00","encryption":{"version":1,"algorithm":"x","recipientNodeId":"n"}},"encryptedPayloadB64":""}"#, 401)), "standby node id/secret headers; body parsed first (api/standby.rs:100-105)"),
-    ("POST", "/operator/reset-owner", 422, Some((r#"{"userId":1}"#, 403)), "loopback + WABI_OPERATOR_SECRET, no account (api/operator.rs:1-10); body parsed first"),
     ("PUT", "/upload/resumable/chunk", 400, None, "per-upload token in the query, parsed before the token check (api/upload.rs upload_chunk)"),
     ("GET", "/steam/link/callback", 400, None, "Steam OpenID return URL, authenticated by a one-time connection ticket; answers the same 400 whether Steam is on or off (answer 39; tests/game_profile_contract.rs steam_callback_answers_an_anonymous_caller_the_same_whether_steam_is_on_or_off)"),
     // Account/admin guards that run after `Json(...)` has parsed the body.
