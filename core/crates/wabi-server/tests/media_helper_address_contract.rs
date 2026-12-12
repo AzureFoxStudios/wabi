@@ -301,7 +301,8 @@ async fn media_room_routes_refuse_bots_and_keep_members_and_guests() {
 /// its helper's address, for a text, Forum or Announcement channel exactly as
 /// for a voice channel: only while that guest can open the channel. A guest
 /// gets none for a channel they are not in, a channel whose role gate they
-/// fail, a group they are not in, or a channel they were removed from.
+/// fail, a channel they are banned from while still a member, a group they
+/// are not in, or a channel they were removed from.
 #[tokio::test]
 async fn guest_media_rooms_follow_channel_access_for_every_channel_kind() {
     let dir = tempfile::tempdir().unwrap();
@@ -334,6 +335,7 @@ async fn guest_media_rooms_follow_channel_access_for_every_channel_kind() {
         ("announce-in", ChannelKind::Announcement, true),
         ("text-out", ChannelKind::Text, false),
         ("text-gated", ChannelKind::Text, true),
+        ("text-banned", ChannelKind::Text, true),
     ] {
         let channel = state
             .wdb
@@ -353,7 +355,7 @@ async fn guest_media_rooms_follow_channel_access_for_every_channel_kind() {
         }
         channels.push(channel);
     }
-    let [text_in, forum_in, announce_in, text_out, text_gated] = &channels[..] else {
+    let [text_in, forum_in, announce_in, text_out, text_gated, text_banned] = &channels[..] else {
         unreachable!()
     };
     let (status, body) = call(
@@ -432,6 +434,31 @@ async fn guest_media_rooms_follow_channel_access_for_every_channel_kind() {
     let gated_room = format!("/media/rooms/{}", rooms[text_gated.as_str()]);
     let (status, text) = call(&app, "GET", &gated_room, Some(&member_credential), None).await;
     assert_eq!(status, StatusCode::OK, "the gate keeps members: {text}");
+
+    // (3b) A channel the guest is banned from but still a member of: refused
+    // on every route, with no helper address. text_in is the twin without a
+    // ban and answers 200 above.
+    state
+        .get_blacklist()
+        .await
+        .unwrap()
+        .restrict_channel(text_banned, guest as i64, "safety ban", None)
+        .await
+        .unwrap();
+    assert!(
+        wabi_server::channel_access::is_member(&state, guest as i64, text_banned)
+            .await
+            .unwrap(),
+        "the ban leaves the guest a member"
+    );
+    for (method, path, body) in routes(text_banned) {
+        let (status, text) = call(&app, method, &path, Some(&guest_credential), body).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "banned guest {method} {path}: {text}");
+        no_leak("banned guest", method, &path, &text);
+    }
+    let banned_room = format!("/media/rooms/{}", rooms[text_banned.as_str()]);
+    let (status, text) = call(&app, "GET", &banned_room, Some(&member_credential), None).await;
+    assert_eq!(status, StatusCode::OK, "the ban keeps the member: {text}");
 
     // (4) A group the guest is not in: its room reads like an unknown id; the
     // channel-addressed routes refuse.
