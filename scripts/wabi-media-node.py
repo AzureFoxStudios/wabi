@@ -21,6 +21,7 @@ import hmac
 import json
 import os
 from pathlib import Path
+import queue
 import secrets
 import signal
 import threading
@@ -38,6 +39,15 @@ DEFAULT_TIMEOUT_SECONDS = 20.0
 DEFAULT_MEDIA_TOKEN_TTL_SECONDS = 600
 MAX_MEDIA_TOKEN_TTL_SECONDS = 3600
 MAX_PERMISSION_RESPONSE_BYTES = 1024 * 1024
+LIVEKIT_TIMEOUT_SECONDS = 10.0
+MAX_REMOVAL_ROOMS = 64
+MAX_REMOVAL_TAGS = 8
+MAX_REMOVAL_IDENTITIES = 256
+SIGN_IN_TAG_HEX = 16
+RECENT_JOIN_WINDOW_SECONDS = 120
+WATCH_SECONDS = 3600
+WATCH_PERIOD_SECONDS = 30
+WATCH_MAX_PER_ROOM = 1024
 
 
 class NoCredentialRedirects(HTTPRedirectHandler):
@@ -341,43 +351,170 @@ class MediaProfile:
             "canPublishSources": [source.upper() for source in sources]
             if grants["canPublish"] else [],
         }
-        endpoint = urlsplit(self.sfu_endpoint)
-        if endpoint.username or endpoint.password or endpoint.query or endpoint.fragment or not endpoint.hostname:
-            raise ControllerError("permission endpoint must be a configured clean URL")
-        scheme = {"wss": "https", "ws": "http", "https": "https", "http": "http"}.get(endpoint.scheme)
-        if scheme is None:
-            raise ControllerError("permission endpoint has unsupported scheme")
-        url = urlunsplit((scheme, endpoint.netloc, endpoint.path.rstrip("/") +
-            "/twirp/livekit.RoomService/UpdateParticipant", "", ""))
-        now = int(time.time())
-        token = sign_hs256_jwt({
-            "iss": self.livekit_api_key, "nbf": now - 5, "iat": now,
-            "exp": now + 60, "video": {"roomAdmin": True, "room": room},
-        }, self.livekit_api_secret)
-        request = Request(url, data=json.dumps({"room": room, "identity": identity,
-            "permission": permission}, separators=(",", ":")).encode(),
-            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-            method="POST")
-        # The job cannot choose an endpoint. Never replay room-admin credentials
-        # to redirects or an ambient proxy, and bound the provider response.
-        opener = build_opener(ProxyHandler({}), NoCredentialRedirects())
-        try:
-            with opener.open(request, timeout=DEFAULT_TIMEOUT_SECONDS) as response:
-                raw = response.read(MAX_PERMISSION_RESPONSE_BYTES + 1)
-        except HTTPError as exc:
-            exc.close()
-            raise ControllerError("LiveKit permission update failed") from exc
-        except (URLError, OSError) as exc:
-            raise ControllerError("LiveKit permission update failed") from exc
-        if len(raw) > MAX_PERMISSION_RESPONSE_BYTES:
-            raise ControllerError("LiveKit permission response too large")
-        try:
-            result = json.loads(raw)
-        except (ValueError, UnicodeDecodeError) as exc:
-            raise ControllerError("invalid LiveKit permission response") from exc
+        result = self.livekit_room_service("UpdateParticipant",
+            {"room": room, "identity": identity, "permission": permission}, room)
         if not isinstance(result, dict) or result.get("identity") != identity:
             raise ControllerError("LiveKit permission response identity mismatch")
         return {"updated": True, "identity": identity, "roomName": room}
+
+    def livekit_room_service(self, method: str, body: dict[str, Any],
+                             room: str | None) -> dict[str, Any] | None:
+        """Call one LiveKit RoomService method with a 60-second admin token.
+
+        `room` names the one room a roomAdmin token is signed for. None asks for
+        roomList (ListRooms), which can see every room on the server. A Twirp
+        not_found (HTTP 404) comes back as None so the caller can report it
+        instead of failing the job; every other error raises ControllerError.
+
+        The job cannot choose an endpoint. Never replay these credentials to
+        redirects or an ambient proxy, and bound the provider response. The
+        answer shapes are LiveKit's own and were written from memory; the caller
+        must treat anything unexpected as "remove nobody".
+        """
+        self.ensure_token_signing_ready()
+        if self.provider != "livekit":
+            raise ControllerError("LiveKit room service requires a LiveKit node")
+        endpoint = urlsplit(self.sfu_endpoint)
+        if endpoint.username or endpoint.password or endpoint.query or endpoint.fragment or not endpoint.hostname:
+            raise ControllerError("LiveKit endpoint must be a configured clean URL")
+        scheme = {"wss": "https", "ws": "http", "https": "https", "http": "http"}.get(endpoint.scheme)
+        if scheme is None:
+            raise ControllerError("LiveKit endpoint has unsupported scheme")
+        url = urlunsplit((scheme, endpoint.netloc, endpoint.path.rstrip("/") +
+            f"/twirp/livekit.RoomService/{method}", "", ""))
+        now = int(time.time())
+        grant = {"roomAdmin": True, "room": room} if room is not None else {"roomList": True}
+        token = sign_hs256_jwt({
+            "iss": self.livekit_api_key, "nbf": now - 5, "iat": now,
+            "exp": now + 60, "video": grant,
+        }, self.livekit_api_secret)
+        request = Request(url, data=json.dumps(body, separators=(",", ":")).encode(),
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            method="POST")
+        opener = build_opener(ProxyHandler({}), NoCredentialRedirects())
+        try:
+            with opener.open(request, timeout=LIVEKIT_TIMEOUT_SECONDS) as response:
+                raw = response.read(MAX_PERMISSION_RESPONSE_BYTES + 1)
+        except HTTPError as exc:
+            exc.close()
+            if exc.code == 404:
+                return None
+            raise ControllerError(f"LiveKit {method} failed") from exc
+        except (URLError, OSError) as exc:
+            raise ControllerError(f"LiveKit {method} failed") from exc
+        if len(raw) > MAX_PERMISSION_RESPONSE_BYTES:
+            raise ControllerError(f"LiveKit {method} response too large")
+        if not raw.strip():
+            # An empty 200 is a successful empty message (RemoveParticipant).
+            return {}
+        try:
+            result = json.loads(raw)
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise ControllerError(f"invalid LiveKit {method} response") from exc
+        if not isinstance(result, dict):
+            raise ControllerError(f"invalid LiveKit {method} response")
+        return result
+
+
+def _refuse_shape(condition: bool, message: str) -> None:
+    if condition:
+        raise ControllerError(message)
+
+
+def _hex_tag(value: Any) -> str:
+    if not isinstance(value, str) or len(value) != SIGN_IN_TAG_HEX:
+        raise ControllerError("signInTags must be 16 hex characters each")
+    if any(character not in "0123456789abcdefABCDEF" for character in value):
+        raise ControllerError("signInTags must be 16 hex characters each")
+    return value.lower()
+
+
+def _account_prefix(value: Any) -> str:
+    """A whole account, never a prefix of one: 'user:42:' matches user:42:… only.
+
+    The trailing colon is what keeps 'user:4:' away from 'user:42:…'.
+    """
+    text = value if isinstance(value, str) else ""
+    digits = text.removeprefix("user:").removesuffix(":")
+    if not text.startswith("user:") or not text.endswith(":") or not digits.isdigit() \
+            or not digits or len(digits) > 20:
+        raise ControllerError("accountPrefixes must look like 'user:<number>:'")
+    return text
+
+
+def validate_removal_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    """Read a remove_participants job, refusing anything unexpected first.
+
+    Every field is checked before a single request is made, because a job that
+    is half understood could remove the wrong people. Unknown extra fields are
+    refused too: the server that sends this is the only writer, so an unknown
+    field means the two sides disagree about what will be removed.
+    """
+    known = {"operation", "assignedNodeId", "cutoffAt", "rooms", "signInTags",
+             "accountPrefixes", "everyone", "identities", "keepSignInTags"}
+    unexpected = set(payload) - known
+    _refuse_shape(bool(unexpected), "remove_participants job has unknown fields")
+
+    cutoff = payload.get("cutoffAt")
+    _refuse_shape(not isinstance(cutoff, int) or isinstance(cutoff, bool)
+                  or cutoff <= 0, "remove_participants job needs a unix cutoffAt")
+
+    rooms = payload.get("rooms")
+    _refuse_shape(not isinstance(rooms, list) or not rooms, "remove_participants job needs rooms")
+    _refuse_shape(len(rooms) > MAX_REMOVAL_ROOMS, "remove_participants job names too many rooms")
+    clean_rooms = []
+    for room in rooms:
+        _refuse_shape(not isinstance(room, dict), "each room must be an object")
+        clean_rooms.append(room)
+
+    def tag_list(name: str) -> list[str]:
+        values = payload.get(name, [])
+        _refuse_shape(not isinstance(values, list) or len(values) > MAX_REMOVAL_TAGS,
+                      f"{name} must be a list of at most {MAX_REMOVAL_TAGS}")
+        return [_hex_tag(value) for value in values]
+
+    sign_in_tags = tag_list("signInTags")
+    keep_sign_in_tags = tag_list("keepSignInTags")
+
+    prefixes = payload.get("accountPrefixes", [])
+    _refuse_shape(not isinstance(prefixes, list) or len(prefixes) > MAX_REMOVAL_TAGS,
+                  f"accountPrefixes must be a list of at most {MAX_REMOVAL_TAGS}")
+    prefixes = [_account_prefix(value) for value in prefixes]
+
+    everyone = payload.get("everyone", False)
+    _refuse_shape(type(everyone) is not bool, "everyone must be true or false")
+
+    identities = payload.get("identities", [])
+    _refuse_shape(not isinstance(identities, list) or len(identities) > MAX_REMOVAL_IDENTITIES,
+                  f"identities must be a list of at most {MAX_REMOVAL_IDENTITIES}")
+    for identity in identities:
+        _refuse_shape(not isinstance(identity, str) or not identity.startswith("user:")
+                      or len(identity) > 256, "identities must start 'user:' and be at most 256 characters")
+
+    return {"cutoffAt": cutoff, "rooms": clean_rooms, "signInTags": set(sign_in_tags),
+            "accountPrefixes": tuple(prefixes), "everyone": everyone,
+            "identities": set(identities), "keepSignInTags": set(keep_sign_in_tags)}
+
+
+def _sign_in_tag(identity: str) -> str:
+    """The sign-in tag inside a LiveKit identity, lowercased, or "".
+
+    Identities carry ':signin:<16 hex>:' between the account and the device (the
+    server writes them). Only that exact segment counts: a device id that merely
+    happens to be 16 hex characters must not match rule (ii) and take someone
+    out of a call.
+    """
+    marker = ":signin:"
+    start = identity.find(marker)
+    if start < 0:
+        return ""
+    tag = identity[start + len(marker):start + len(marker) + SIGN_IN_TAG_HEX]
+    after = identity[start + len(marker) + SIGN_IN_TAG_HEX:start + len(marker) + SIGN_IN_TAG_HEX + 1]
+    if len(tag) != SIGN_IN_TAG_HEX or after != ":":
+        return ""
+    if any(character not in "0123456789abcdefABCDEF" for character in tag):
+        return ""
+    return tag.lower()
 
 
 def normalize_tenant_namespace(value: str) -> str:
@@ -457,6 +594,13 @@ class AuthoritySession:
         self._bound_tenant: str | None = None
         self.profile = profile
         self.stop = stop
+        # s1-node-removes-livekit-participants. Removals run on their own
+        # worker so a slow LiveKit call never holds up a join token, and the
+        # watch remembers who was removed so someone holding a token LiveKit
+        # itself handed out is removed again as they come back.
+        self._removal_jobs: "queue.Queue[tuple[str, dict[str, Any]]]" = queue.Queue(32)
+        self._watch: dict[str, dict[str, float]] = {}
+        self._watch_lock = threading.Lock()
         self.url = normalize_base_url(str(pairing["authorityUrl"]))
         self.node_id = str(pairing["nodeId"])
         self.node_secret = str(pairing["nodeSecret"])
@@ -603,6 +747,186 @@ class AuthoritySession:
         self._require_own_room(payload, payload.get("externalRoomName"))
         return self.profile.update_livekit_permissions(payload)
 
+    def queue_removal(self, job_id: str, payload: dict[str, Any]) -> None:
+        """Hand a removal job to its own worker; a full queue fails the job.
+
+        Failing it (rather than waiting) is what the server retries on. A join
+        token behind a removal pass must not wait, so nothing here blocks.
+        """
+        try:
+            self._removal_jobs.put_nowait((job_id, payload))
+        except queue.Full:
+            log(f"{self.label}: removal queue full; asking the Authority to retry")
+            self.report_job(job_id, False, error_message="removal queue is full; retry later")
+            return
+        if not getattr(self, "_removal_worker", None):
+            self._removal_worker = threading.Thread(
+                target=self.removal_worker, name=f"removal-{self.node_id}", daemon=True)
+            self._removal_worker.start()
+            if not getattr(self, "_watch_thread", None):
+                self._watch_thread = threading.Thread(
+                    target=self._watch_forever, name=f"watch-{self.node_id}", daemon=True)
+                self._watch_thread.start()
+
+    def removal_worker(self) -> None:
+        while not self.stop.is_set():
+            try:
+                job_id, payload = self._removal_jobs.get(timeout=1.0)
+            except queue.Empty:
+                continue
+            try:
+                result = self.remove_livekit_participants(payload)
+            except Exception as exc:  # one bad job must not stop the worker
+                self._report_removal(job_id, False, error_message=str(exc)[:500])
+                log(f"{self.label}: removal job failed: {type(exc).__name__}")
+            else:
+                self._report_removal(job_id, True, result)
+                log(f"{self.label}: removal pass checked {result['roomsChecked']} rooms, "
+                    f"removed {result['removed']}, {result['notPresent']} already gone")
+
+    def _report_removal(self, job_id: str, success: bool,
+                        result: dict[str, Any] | None = None, error_message: str | None = None) -> None:
+        try:
+            self.report_job(job_id, success, result_payload=result, error_message=error_message)
+        except Exception as exc:  # a lost report is the Authority's retry, not a crash
+            log(f"{self.label}: could not report removal job: {type(exc).__name__}")
+
+    def remove_livekit_participants(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """One removal pass: list live rooms, choose people, remove them.
+
+        Called from the worker with the raw job payload. Everything is validated
+        before any request, so a job that is only half understood removes
+        nobody. The answer shapes are LiveKit's and were written from memory:
+        anything unexpected is skipped and logged as a count, never guessed at.
+        """
+        self._validate_target(payload)
+        job = validate_removal_payload(payload)
+        for room in job["rooms"]:
+            self._require_own_room(room, room.get("externalRoomName"))
+        room_names = [room["externalRoomName"] for room in job["rooms"]]
+
+        live = self._live_rooms()
+        wanted = [name for name in room_names if live is None or name in live]
+        cutoff, now = job["cutoffAt"], int(time.time())
+        removed = not_present = checked = skipped_without_join_time = 0
+        for name in wanted:
+            checked += 1
+            choice = self._choose_removals(name, job, cutoff, now)
+            skipped_without_join_time += choice.pop("skipped")
+            for identity in choice["remove"]:
+                outcome = self._remove_one(name, identity)
+                if outcome is None:
+                    not_present += 1
+                else:
+                    removed += 1
+                    self._watch_identity(name, identity, now)
+        if skipped_without_join_time:
+            log(f"{self.label}: removal pass skipped {skipped_without_join_time} participants "
+                "with no join time (older than the recent-join window)")
+        return {"removed": removed, "notPresent": not_present, "roomsChecked": checked}
+
+    def _live_rooms(self) -> set[str] | None:
+        """LiveKit's live rooms, or None when it will not say (use every room)."""
+        try:
+            answer = self.profile.livekit_room_service("ListRooms", {}, None)
+        except ControllerError as exc:
+            log(f"{self.label}: could not list rooms; checking every named room ({exc})")
+            return None
+        rooms = (answer or {}).get("rooms")
+        if not isinstance(rooms, list):
+            log(f"{self.label}: unexpected ListRooms answer; checking every named room")
+            return None
+        return {room.get("name") for room in rooms if isinstance(room, dict)
+                and isinstance(room.get("name"), str)}
+
+    def _choose_removals(self, room: str, job: dict[str, Any], cutoff: int, now: int) -> dict[str, Any]:
+        """Who to remove from one room, by the three rules of this task.
+
+        (i) exact identities; (ii) anybody whose sign-in tag is named, whenever
+        they joined; (iii) whole accounts and 'everyone', only for people who
+        joined at or before the cut-off. A participant with no join time cannot
+        be placed on that side of the cut-off, so (iii) skips them once the job
+        is older than the recent-join window. Kept tags are never removed.
+        """
+        answer = self.profile.livekit_room_service("ListParticipants", {"room": room}, room)
+        participants = (answer or {}).get("participants")
+        if not isinstance(participants, list):
+            log(f"{self.label}: unexpected ListParticipants answer; removing nobody from one room")
+            return {"remove": [], "skipped": 0}
+        chosen, skipped = [], 0
+        for person in participants:
+            identity = person.get("identity") if isinstance(person, dict) else None
+            if not isinstance(identity, str) or not identity:
+                continue
+            tag = _sign_in_tag(identity)
+            if tag in job["keepSignInTags"]:
+                continue
+            if identity in job["identities"] or tag in job["signInTags"]:
+                chosen.append(identity)
+                continue
+            whole_account = job["everyone"] and identity.startswith("user:")
+            if not (whole_account or identity.startswith(job["accountPrefixes"])):
+                continue
+            joined = person.get("joinedAt")
+            if isinstance(joined, int) and not isinstance(joined, bool):
+                if joined <= cutoff:
+                    chosen.append(identity)
+            elif now - cutoff <= RECENT_JOIN_WINDOW_SECONDS:
+                chosen.append(identity)
+            else:
+                skipped += 1
+        return {"remove": chosen, "skipped": skipped}
+
+    def _remove_one(self, room: str, identity: str) -> dict[str, Any] | None:
+        """Remove one participant; None means they were already gone."""
+        return self.profile.livekit_room_service(
+            "RemoveParticipant", {"room": room, "identity": identity}, room)
+
+    def _watch_identity(self, room: str, identity: str, now: int) -> None:
+        """Remember one removal until the longest token this node signs expires."""
+        with self._watch_lock:
+            watched = self._watch.setdefault(room, {})
+            watched[identity] = now + WATCH_SECONDS
+            while len(watched) > WATCH_MAX_PER_ROOM:
+                del watched[min(watched, key=watched.__getitem__)]
+
+    def watch_pass(self) -> None:
+        """Remove watched identities that are back, and drop expired watching.
+
+        Runs at most every WATCH_PERIOD_SECONDS. Failures are logged and never
+        stop the worker: a missed pass only means someone is removed later.
+        """
+        now = int(time.time())
+        with self._watch_lock:
+            for watched in self._watch.values():
+                for identity, until in list(watched.items()):
+                    if until <= now:
+                        del watched[identity]
+            self._watch = {room: watched for room, watched in self._watch.items() if watched}
+            snapshot = {room: dict(watched) for room, watched in self._watch.items()}
+        for room, watched in snapshot.items():
+            try:
+                answer = self.profile.livekit_room_service("ListParticipants", {"room": room}, room)
+            except ControllerError as exc:
+                log(f"{self.label}: watch could not list a room ({type(exc).__name__})")
+                continue
+            participants = (answer or {}).get("participants")
+            if not isinstance(participants, list):
+                continue
+            present = {person.get("identity") for person in participants if isinstance(person, dict)}
+            for identity in [one for one in watched if one in present]:
+                try:
+                    self._remove_one(room, identity)
+                except ControllerError:
+                    log(f"{self.label}: watch could not remove a participant; will retry")
+
+    def _watch_forever(self) -> None:
+        while not self.stop.wait(WATCH_PERIOD_SECONDS):
+            try:
+                self.watch_pass()
+            except Exception as exc:  # never let the watch stop the worker
+                log(f"{self.label}: watch pass failed: {type(exc).__name__}")
+
     def run(self) -> None:
         log(f"{self.label}: session started as node {self.node_id}")
         next_heartbeat = 0.0
@@ -619,7 +943,8 @@ class AuthoritySession:
 
                 job = self.claim_job()
                 if job:
-                    self.handle_job(job)
+                    self.dispatch_job(job)
+                    continue
             except HttpStatusError as exc:
                 if exc.status in {401, 403}:
                     log(f"{self.label}: pairing rejected/revoked; stopping this Authority session")
@@ -631,6 +956,24 @@ class AuthoritySession:
                 log(f"{self.label}: unexpected error: {type(exc).__name__}: {exc}")
 
             self.stop.wait(self.profile.poll_seconds)
+
+    def dispatch_job(self, job: dict[str, Any]) -> None:
+        """Send a removal job to its worker; run anything else on this thread.
+
+        join tokens and grants stay on the main loop so they are never queued
+        behind a slow LiveKit call, and run() goes straight back to claiming.
+        """
+        payload = job.get("payload")
+        if isinstance(payload, dict) and payload.get("operation") == "remove_participants":
+            job_id = job.get("jobId")
+            if not isinstance(job_id, str) or not job_id:
+                raise ControllerError("claimed job missing jobId")
+            if job.get("kind") != "media_relay":
+                self.report_job(job_id, False, error_message="unsupported job for media node")
+                return
+            self.queue_removal(job_id, payload)
+            return
+        self.handle_job(job)
 
     def handle_job(self, job: dict[str, Any]) -> None:
         job_id = job.get("jobId")
@@ -650,6 +993,8 @@ class AuthoritySession:
                 result = self.mint_token(payload)
             elif operation == "update_participant_permissions":
                 result = self.update_participant_permissions(payload)
+            elif operation == "remove_participants":
+                result = self.remove_livekit_participants(payload)
             else:
                 raise ControllerError(f"unsupported media operation: {operation}")
         except Exception as exc:
@@ -664,6 +1009,10 @@ class AuthoritySession:
                 )
             elif operation == "mint_token":
                 log(f"{self.label}: minted scoped token for {result['identity']}")
+            elif operation == "remove_participants":
+                # Counts only: never log who was removed.
+                log(f"{self.label}: removal pass checked {result['roomsChecked']} rooms, "
+                    f"removed {result['removed']}, {result['notPresent']} already gone")
             else:
                 log(f"{self.label}: updated participant permissions")
 
