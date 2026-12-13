@@ -2719,6 +2719,16 @@ Commits `7fd1833` to `7fd1833` on the branch, then the records commit. A new ses
 - **Docker, a real coturn, a real `.env` read by Compose.** Nothing here was run against them. Everything is bash against stand-in commands and a temporary directory.
 - The record for `f3c-launch-relay-rules-in-one-file` says a host-name `WABI_TURN_URI` with the same secret counts as `use`, because the operator's own name for this machine is the common case. `launch.sh`'s own warning says it cannot tell, and says so when such an address is in use. The library follows the record; the two wordings disagree and that is written down rather than hidden.
 
+### Build round 8d, part 1 (13 December)
+
+One task of round 8d, on the branch only. This round is about LiveKit removal (S1) and the staff rules that queue it. **Nobody has run any of it against a real LiveKit server.** The task has not had the independent review this audit's other rounds had; its builder read it and nobody else.
+
+| What changed | Commit | Test that holds it |
+|---|---|---|
+| **A shared Media Node could act in another community's rooms.** A node may be paired by several Wabi servers, but `mint_token` and `update_participant_permissions` accepted any `externalRoomName`; the only check was that the job named this node. So one Wabi server's people could be handed a join token for, or have their grants changed in, another community's room. The node now rebuilds the name the server builds (`wabi-<tenant>-<roomId>`, `media/mod.rs:318-349`) from the job's own `tenantNamespace` and `roomId` and refuses anything else, including in `activate_room` when the name is given. The first community a pairing serves is saved in `pairings.json`; a later, different one is refused with a message telling the node operator what to clear. Refusals name the Authority, never the room, which may identify someone. | `d99e3e1` | `test_wabi_media_node.py::test_room_admin_refuses_other_community_rooms` (both routes), `::test_a_pairing_stays_bound_to_the_first_community`, `::test_tenant_namespace_matches_the_server_rule` (the literals of the server's own test, plus 11 inputs compared against the Rust rule). The existing `permission_payload` fixture gained `tenantNamespace` and `roomId` so its name is the server's own form; no assertion was removed or weakened |
+
+The rest of round 8d is not built. The next task, `s1-node-removes-livekit-participants`, is large: a separate worker so join tokens are never delayed, a removal pass over each live room, and a one-hour watch that removes people again if they come back. Its own record says the LiveKit answer shapes it relies on were written from memory.
+
 ## What is still open, and what this audit does not show
 
 This section lists what is left. Everything in this report is on a branch. It is not merged and not deployed. "Fixed on the branch" means a commit and a test exist on that branch, nothing more.
