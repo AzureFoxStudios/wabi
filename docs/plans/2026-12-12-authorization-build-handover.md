@@ -13,8 +13,8 @@
 **Where it stands.**
 
 - The audit, its fixes and its report are finished.
-- Building the owner's answers is about a quarter done: **99 tasks built, 288 queued, 24 held.**
-- The last 4 built tasks have **not been read by an independent reviewer yet**, because the pause came in the middle of a build part.
+- Building the owner's answers is about a quarter done: **104 tasks built, 283 queued, 24 held.**
+- The last 9 built tasks, across build parts 8c7 and 8c8, have **not been read by an independent reviewer yet**: the pause came in the middle of 8c7, and the session that continued it had no second reader either. The 8c8 session also had no Rust toolchain, so it built only scripts and documents and ran no server test. See [What is built](#4-what-is-built) for the commits to review.
 - Some answers from 12 December are recorded but not yet turned into tasks. They are listed under [Answered, not yet turned into tasks](#6-answered-not-yet-turned-into-tasks).
 - Every decision made so far is listed by topic in [`2026-12-12-authorization-build-decisions.md`](2026-12-12-authorization-build-decisions.md); [section 2](#2-every-decision-by-topic) has the summary.
 
@@ -316,16 +316,19 @@ Each build part ended with one full run of the server's tests in the sandbox. "1
 | 8c5 | 10 | The restore guide's steps work in a fresh checkout. The emergency door's limits and warnings. The relay's address is hidden until sign-in (14). A guest joins a media room only in a channel they can open (16). | 1617 / 13 (one timeout under load that passed alone, fixed in the next part) |
 | 8c6 | 14 | The relay's refusals also cover the IPv6 spellings of the same addresses. Calls where both people need the relay are allowed when the relay is alone in its network (N2 a). Repairs to `launch.sh`. | 1625 / 12 |
 | 8c7 | 4 | The Windows set-up script: its tests run under PowerShell 7, it reads `.env` the way Compose does, and a rerun keeps every other line, the sign-in key and the relay key. **Not yet reviewed; no full run.** | not run |
+| 8c8 | 5 | The `scripts/deploy-clean.sh` repair of F3: it recreates `wabi-server`, reads the `.env` beside the first compose file through a shared verdict, and by default starts coturn only when the server will use it (N5 a). The `lore:file-changed` record corrected. The relay's rules moved into `scripts/lib/call-relay.sh`, shared by both scripts, with a read-only `call_relay_verdict`. Twelve relay-document sentences corrected across eight files. | `scripts/tests` only: 251 OK, 56 skipped (the Windows tests). The server suite was not run: no Rust toolchain in this sandbox (see below). **Not yet reviewed.** |
 
 None of it has been tried in a real browser, on a phone, on a real desktop, in Docker, against a real relay or LiveKit server, on Windows, or on a second device.
 
+**The 8c7 and 8c8 parts have not been reviewed, and 8c8 ran no server test.** Two sessions built them one after another, directly before the pause and after it, and neither had a second AI reader. That is the one rule of section 11 they break, and it is written here rather than hidden: whoever continues should have a reviewer read the nine commits `b757558`, `4a42491`, `ef54ac3`, `bca85a6`, `8dc1186`, `282c074`, `a648ccc`, `ba5da94` and `c8e8fe7` before the work counts as done. The 8c8 session also had no Rust toolchain, so the server suite it would normally have run did not run at all; every task it built was a script or a document, checked by `scripts/tests`.
+
 ## 5. What is left to build
 
-288 queued tasks in eleven rounds, built in this order. The order puts refusals first and screens last, so stopping after any round leaves the branch consistent.
+283 queued tasks in eleven rounds, built in this order. The order puts refusals first and screens last, so stopping after any round leaves the branch consistent.
 
 | Round | Tasks | Need a browser look | Change stored records | What is in it |
 |---|---|---|---|---|
-| 8c: Accounts, guests and hosting behaviour | 19 | 0 | 0 | The rest of the Windows set-up script repairs, private access when the owner's account cannot be read, `scripts/deploy-clean.sh` (N5), guests never wake bots, one AI reply per trigger, and the single-token sign-out tool (S2). |
+| 8c: Accounts, guests and hosting behaviour | 14 | 0 | 0 | The rest of the Windows set-up script repairs (4), private access when the owner's account cannot be read (2), the Windows rerun docs, guests never wake bots, one AI reply per trigger, and the single-token sign-out tool (S2). Built since this table was written: the `deploy-clean.sh` tasks (N5) and the relay's rules in one file, in part 8c8. |
 | 8d: Staff, voice and private-chat behaviour | 54 | 2 | 0 | A live restore also signs everyone out. Staff rules (kick, channel ban, timeouts everywhere). Voice: mutes follow people into breakouts, LiveKit removal (S1, L1). Private chats: pins, the file offer ladder, bots in DMs. Public pages. |
 | 8e: Settings on the server | 65 | 6 | 0 | Every decision that became a setting, on the server side: guest notice and sign-out, who may delete a channel, word filters and admins, who sees reports, listen-only rooms, bots (pause all, downloads), call ringing, Lore rights. |
 | 8f: Controls on the screens | 84 | 58 | 0 | The controls for those settings, the admin dashboard, the set-up walkthrough, and the wording people see. Most need a look in a real browser. |

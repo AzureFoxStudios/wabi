@@ -139,9 +139,17 @@ What `launch.sh` does on later runs (an ordinary run; the last item covers
   `TURN_HMAC_KEY`, and generates a new `JWT_SECRET`, which signs everyone out.
   Copy `.env` first.
 
-`scripts/deploy-clean.sh` does not switch the server's call relay on and never
-changes `.env`; it names services that `docker-compose.yml` does not define;
-use `scripts/launch.sh`.
+`scripts/deploy-clean.sh` does not change `.env`. It rebuilds and recreates the
+`wabi-server` service, and by default it starts or updates coturn only when
+`.env` switches the server's call relay on for this machine's coturn: the relay
+is on, the server signs with the same secret coturn reads, and the relay address
+is not another machine's. When that is not so, it says so at start, names the
+reason, and prints the command that stops a coturn left over from an earlier run
+(`docker compose --profile turn stop coturn`). When it cannot be sure — a relay
+line Compose may read more than one way, or a `TURN_HMAC_KEY` set in the shell
+it runs in that differs from the `.env` line — it keeps the older behaviour and
+starts coturn, saying why. `--turn-profile` starts coturn regardless, with a
+warning when the relay will not use it; `--no-turn-profile` never starts it.
 
 Earlier scripts wrote `TURN_SHARED_SECRET`, which was never read by anything,
 so on those installs neither coturn nor the server's relay worked. Running the
@@ -234,9 +242,12 @@ addresses or `start-end` ranges, private only, separated by commas, for example
 other value stops coturn with a plain message. Recreate coturn after changing it
 (`docker compose --profile turn up -d --force-recreate coturn`). Allowing the
 whole 172.16-172.31 private block reopens Docker's internal network, so list
-only the addresses you need. Devices on a Tailscale or Headscale network use
-addresses from the CGNAT block, which the relay now refuses; if your relay must carry
-calls to such devices, list their addresses or range here.
+only the addresses you need. Devices on a Tailscale or Headscale network use addresses from the 100.64-100.127
+block and, for IPv6, from `fd7a:115c:a1e0::/48`; the relay refuses both. Only if
+your relay must carry traffic to tailnet addresses, list just those devices here.
+Whatever you list can be reached through the relay by everyone who gets a relay
+password, guests included where guests are on, and listing the whole
+100.64-100.127 block opens every tailnet device the relay machine can reach.
 
 For coturn installed by hand, copy the same `denied-peer-ip`, `no-tcp-relay`
 and `no-multicast-peers` lines from `turn-server/turnserver.conf.template`.
