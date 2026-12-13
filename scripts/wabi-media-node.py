@@ -380,6 +380,28 @@ class MediaProfile:
         return {"updated": True, "identity": identity, "roomName": room}
 
 
+def normalize_tenant_namespace(value: str) -> str:
+    """Keep backend-visible tenant identifiers opaque and safe for room names.
+
+    Ported from core/crates/wabi-server/src/media/mod.rs:318-337. ASCII letters
+    and digits become lowercase, a dash or underscore is kept, anything else
+    becomes a dash, the result is cut to 48 characters and stripped of dashes at
+    both ends, and an empty result becomes "tenant".
+    """
+    mapped = "".join(
+        char.lower() if char.isascii() and char.isalnum()
+        else char if char in "-_"
+        else "-"
+        for char in value.strip()
+    )[:48]
+    return mapped.strip("-") or "tenant"
+
+
+def expected_room_name(tenant_namespace: str, room_id: str) -> str:
+    """The only room name this node may act on for that community (mod.rs:341-349)."""
+    return f"wabi-{normalize_tenant_namespace(tenant_namespace)}-{room_id}"
+
+
 class PairingStore:
     def __init__(self, path: Path):
         self.path = path
@@ -425,9 +447,14 @@ class AuthoritySession:
         pairing: dict[str, Any],
         profile: MediaProfile,
         stop: threading.Event,
+        store: "PairingStore | None" = None,
     ):
         self.config = authority_config
         self.pairing = pairing
+        # Where a first-use community binding is saved. None in tests, which
+        # binds in memory only and never writes a file.
+        self.store = store
+        self._bound_tenant: str | None = None
         self.profile = profile
         self.stop = stop
         self.url = normalize_base_url(str(pairing["authorityUrl"]))
@@ -498,6 +525,44 @@ class AuthoritySession:
         if assigned is not None and assigned != self.node_id:
             raise ControllerError("media_relay job is targeted at a different node")
 
+    def _require_own_room(self, payload: dict[str, Any], room: str) -> None:
+        """Refuse a room that does not belong to the community that paired this node.
+
+        A node may be shared by several Wabi servers. The server builds room
+        names as wabi-<tenant>-<roomId>, so a job naming another community's
+        tenant is one this node must not sign for or act in. The first community
+        seen is saved in the pairing, and a later, different one is refused: the
+        node operator clears tenantNamespace in pairings.json to move it.
+        Refusals name the Authority, never the room, which may identify someone.
+        """
+        tenant = payload.get("tenantNamespace")
+        room_id = payload.get("roomId")
+        if not isinstance(tenant, str) or not tenant:
+            raise ControllerError("media_relay job missing tenantNamespace")
+        if not isinstance(room_id, str) or not room_id:
+            raise ControllerError("media_relay job missing roomId")
+        if room != expected_room_name(tenant, room_id):
+            raise ControllerError(f"{self.label}: room does not belong to this Authority")
+        self._bind_tenant(tenant)
+
+    def _bind_tenant(self, tenant: str) -> None:
+        """Save the community on first use; refuse a different one afterwards."""
+        saved = self.pairing.get("tenantNamespace")
+        if saved is None and self._bound_tenant is None:
+            self.pairing["tenantNamespace"] = tenant
+            self._bound_tenant = tenant
+            if self.store is not None:
+                self.store.put(self.url, dict(self.pairing))
+            return
+        if saved is not None and saved != tenant:
+            raise ControllerError(
+                f"{self.label}: this pairing is bound to another community; the node operator clears "
+                "tenantNamespace in pairings.json if the Wabi server was reset")
+        if saved is None and self._bound_tenant is not None and self._bound_tenant != tenant:
+            raise ControllerError(
+                f"{self.label}: this pairing is bound to another community; the node operator clears "
+                "tenantNamespace in pairings.json if the Wabi server was reset")
+
     def activate_room(self, payload: dict[str, Any]) -> dict[str, Any]:
         self._validate_target(payload)
         room_id = payload.get("roomId")
@@ -507,6 +572,8 @@ class AuthoritySession:
         external_room = payload.get("externalRoomName")
         if not isinstance(external_room, str) or not external_room:
             external_room = room_id  # legacy transition only
+        else:
+            self._require_own_room(payload, external_room)
 
         http_json(
             "POST",
@@ -528,10 +595,12 @@ class AuthoritySession:
 
     def mint_token(self, payload: dict[str, Any]) -> dict[str, Any]:
         self._validate_target(payload)
+        self._require_own_room(payload, payload.get("externalRoomName"))
         return self.profile.mint_livekit_token(payload)
 
     def update_participant_permissions(self, payload: dict[str, Any]) -> dict[str, Any]:
         self._validate_target(payload)
+        self._require_own_room(payload, payload.get("externalRoomName"))
         return self.profile.update_livekit_permissions(payload)
 
     def run(self) -> None:
@@ -727,7 +796,7 @@ def main() -> int:
 
     threads: list[threading.Thread] = []
     for authority, pairing in pairings:
-        session = AuthoritySession(authority, pairing, profile, stop)
+        session = AuthoritySession(authority, pairing, profile, stop, store)
         thread = threading.Thread(
             target=session.run,
             name=f"wabi-media-{session.node_id}",

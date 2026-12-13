@@ -9,6 +9,8 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import pathlib
+import subprocess
 import tempfile
 import time
 import threading
@@ -253,7 +255,7 @@ class MediaNodeControllerTests(unittest.TestCase):
             with self.assertRaises(media_node.ControllerError):
                 profile.ensure_token_signing_ready()
 
-    def permission_session(self, endpoint):
+    def permission_session(self, endpoint, store=None):
         config = self.profile_config()
         config["sfuEndpoint"] = endpoint
         with mock.patch.dict(os.environ, {
@@ -263,11 +265,90 @@ class MediaNodeControllerTests(unittest.TestCase):
         session = media_node.AuthoritySession({}, {
             "authorityUrl": "https://authority.example.test", "nodeId": "node-a",
             "nodeSecret": "node-secret", "authorityNodeId": "authority-a"
-        }, profile, threading.Event())
+        }, profile, threading.Event(), store)
         return session
 
+    def test_room_admin_refuses_other_community_rooms(self):
+        """A shared node serves only the rooms of the community that paired it.
+
+        f3c... s1-node-room-admin-stays-in-own-community. Room names are built
+        as wabi-<tenant>-<roomId> by the server (media/mod.rs:318-349), so a job
+        naming another community's tenant is one this node must not act on.
+        """
+        with permission_server() as (endpoint, received):
+            session = self.permission_session(endpoint)
+
+            # (a) minting a token for another community's room fails.
+            mint = {"operation": "mint_token", "assignedNodeId": "node-a",
+                    "tenantNamespace": "tenant-a", "roomId": "room-1",
+                    "externalRoomName": "wabi-tenant-b-room-1",
+                    "identity": "user:42", "ttlSeconds": 900,
+                    "grants": {"canPublish": True, "canSubscribe": True,
+                               "canPublishData": True, "canPublishSources": ["camera"]}}
+            with self.assertRaises(media_node.ControllerError):
+                session.mint_token(mint)
+
+            # (b) changing grants in another community's room touches nothing.
+            payload = self.permission_payload()
+            payload.update({"tenantNamespace": "tenant-a", "roomId": "room-local"})
+            payload["externalRoomName"] = "wabi-tenant-b-room-local"
+            with self.assertRaises(media_node.ControllerError):
+                session.update_participant_permissions(payload)
+        self.assertEqual(received, [], "the stand-in received a request for another community's room")
+
+    def test_a_pairing_stays_bound_to_the_first_community(self):
+        """(c) The saved community wins over a later, different one."""
+        with permission_server() as (endpoint, received):
+            directory = tempfile.mkdtemp()
+            self.addCleanup(lambda: subprocess.run(["rm", "-rf", directory]))
+            store = media_node.PairingStore(pathlib.Path(directory) / "pairings.json")
+            session = self.permission_session(endpoint, store=store)
+
+            good = {"operation": "mint_token", "assignedNodeId": "node-a",
+                    "tenantNamespace": "tenant-a", "roomId": "room-1",
+                    "externalRoomName": "wabi-tenant-a-room-1",
+                    "identity": "user:42", "ttlSeconds": 900,
+                    "grants": {"canPublish": True, "canSubscribe": True,
+                               "canPublishData": True, "canPublishSources": ["camera"]}}
+            session.mint_token(good)
+            saved = store.get(session.url)
+            self.assertEqual(saved["tenantNamespace"], "tenant-a")
+
+            other = dict(good, tenantNamespace="tenant-b",
+                         externalRoomName="wabi-tenant-b-room-1")
+            with self.assertRaises(media_node.ControllerError):
+                session.mint_token(other)
+            # The file still says the first community, and no second one was saved.
+            self.assertEqual(store.get(session.url)["tenantNamespace"], "tenant-a")
+            self.assertEqual(len(received), 0, "no request should reach the stand-in")
+
+    def test_tenant_namespace_matches_the_server_rule(self):
+        """(d) The literals of media/mod.rs tenant_room_names_strip_unsafe_punctuation."""
+        # The server's own test (media/mod.rs:432) asserts exactly this name.
+        self.assertEqual(media_node.expected_room_name("tenant @ 01", "room-123"),
+                         "wabi-tenant---01-room-123")
+        name = media_node.expected_room_name("tenant @ 01", "room-123")
+        self.assertNotIn("@", name)
+        self.assertNotIn("/", name)
+        for value, expected in (
+            ("  Tenant-A  ", "tenant-a"),
+            ("", "tenant"),
+            ("---", "tenant"),
+            ("a" * 60, "a" * 48),
+            ("a b", "a-b"),
+            ("a/b", "a-b"),
+            ("日本語", "tenant"),
+            ("Ünïcode", "n-code"),  # the leading dash is stripped, as the Rust does
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(media_node.normalize_tenant_namespace(value), expected)
+
     def permission_payload(self):
+        # tenantNamespace and roomId are what the node checks the room name
+        # against (s1-node-room-admin-stays-in-own-community); the name below is
+        # the server's own form for them.
         return {"operation": "update_participant_permissions", "assignedNodeId": "node-a",
+            "tenantNamespace": "tenant-a",
             "roomId": "room-local", "externalRoomName": "wabi-tenant-a-room-local",
             "identity": "user:42", "grants": {"canPublish": False,
                 "canSubscribe": False, "canPublishData": False,
