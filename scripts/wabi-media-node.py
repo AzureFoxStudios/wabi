@@ -48,6 +48,7 @@ RECENT_JOIN_WINDOW_SECONDS = 120
 WATCH_SECONDS = 3600
 WATCH_PERIOD_SECONDS = 30
 WATCH_MAX_PER_ROOM = 1024
+REMOVAL_OPERATIONS = frozenset({"remove_participants", "remove_room_participants"})
 
 
 class NoCredentialRedirects(HTTPRedirectHandler):
@@ -496,6 +497,49 @@ def validate_removal_payload(payload: dict[str, Any]) -> dict[str, Any]:
             "identities": set(identities), "keepSignInTags": set(keep_sign_in_tags)}
 
 
+def validate_room_removal_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    """Read a remove_room_participants job (a kick or a channel ban), refusing
+    anything unexpected before a single request.
+
+    L1 (a): a voice kick or a channel ban also takes the person out of that one
+    LiveKit room. Unlike the s1 job this names one whole account, because that
+    is what a kick or a ban is about, and a 'release' lifts the watch again.
+    """
+    known = {"operation", "assignedNodeId", "mode", "cutoffAtMs", "rooms",
+             "accountPrefix", "identities"}
+    _refuse_shape(bool(set(payload) - known), "remove_room_participants job has unknown fields")
+
+    mode = payload.get("mode")
+    _refuse_shape(mode not in {"kick", "ban", "release"},
+                  "remove_room_participants mode must be kick, ban or release")
+
+    cutoff = payload.get("cutoffAtMs")
+    _refuse_shape(not isinstance(cutoff, int) or isinstance(cutoff, bool) or cutoff <= 0,
+                  "remove_room_participants job needs a unix cutoffAtMs")
+
+    prefix = _account_prefix(payload.get("accountPrefix"))
+
+    rooms = payload.get("rooms")
+    _refuse_shape(not isinstance(rooms, list) or not rooms or len(rooms) > MAX_REMOVAL_ROOMS,
+                  "remove_room_participants job needs 1 to 64 rooms")
+    for room in rooms:
+        _refuse_shape(not isinstance(room, dict), "each room must be an object")
+
+    identities = payload.get("identities", [])
+    _refuse_shape(not isinstance(identities, list) or len(identities) > MAX_REMOVAL_IDENTITIES,
+                  f"identities must be a list of at most {MAX_REMOVAL_IDENTITIES}")
+    for identity in identities:
+        # A device of another account is never named here: a kick or ban is
+        # about one whole account and must not reach past it.
+        _refuse_shape(not isinstance(identity, str) or not identity.startswith(prefix)
+                      or len(identity) > 256,
+                      "identities must start with the account prefix and be at most 256 characters")
+    if mode == "release":
+        _refuse_shape(bool(identities), "a release names no identities")
+    return {"mode": mode, "cutoffAtMs": cutoff, "rooms": rooms,
+            "accountPrefix": prefix, "identities": list(identities)}
+
+
 def _sign_in_tag(identity: str) -> str:
     """The sign-in tag inside a LiveKit identity, lowercased, or "".
 
@@ -601,6 +645,18 @@ class AuthoritySession:
         self._removal_jobs: "queue.Queue[tuple[str, dict[str, Any]]]" = queue.Queue(32)
         self._watch: dict[str, dict[str, float]] = {}
         self._watch_lock = threading.Lock()
+        # l1-node-removes-from-one-room. A kick and a channel ban each remember
+        # what they removed, a release lifts one account's bans until Wabi lets
+        # it back in, and a join token Wabi admitted after a cut-off is what
+        # stops a late kick. One lock: the main loop and the worker both use it.
+        self._kick_watch: dict[str, dict[str, tuple[int, float]]] = {}
+        self._ban_watch: dict[str, dict[str, tuple[str, float]]] = {}
+        # Each mark keeps the cut-off it carries and when this node recorded it:
+        # a mark expires an hour after it was recorded, never an hour after a
+        # timestamp the job chose, or a stale cut-off would erase a release.
+        self._release_marks: dict[tuple[str, str], tuple[int, int]] = {}
+        self._mint_marks: dict[tuple[str, str], tuple[int, int]] = {}
+        self._room_lock = threading.Lock()
         self.url = normalize_base_url(str(pairing["authorityUrl"]))
         self.node_id = str(pairing["nodeId"])
         self.node_secret = str(pairing["nodeSecret"])
@@ -740,12 +796,151 @@ class AuthoritySession:
     def mint_token(self, payload: dict[str, Any]) -> dict[str, Any]:
         self._validate_target(payload)
         self._require_own_room(payload, payload.get("externalRoomName"))
-        return self.profile.mint_livekit_token(payload)
+        result = self.profile.mint_livekit_token(payload)
+        # A join token Wabi signed after a kick's cut-off means Wabi let this
+        # device back in; the result itself never changes.
+        self.note_admitted(payload)
+        return result
 
     def update_participant_permissions(self, payload: dict[str, Any]) -> dict[str, Any]:
         self._validate_target(payload)
         self._require_own_room(payload, payload.get("externalRoomName"))
         return self.profile.update_livekit_permissions(payload)
+
+    def remove_room_participants(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """A kick or a channel ban takes one account out of the named rooms
+        only, or a release lifts that account's bans without asking LiveKit.
+
+        Runs on the same worker and queue as the s1 removal, so a slow LiveKit
+        call never holds up a join token. Counts only are returned and logged.
+        """
+        self._validate_target(payload)
+        job = validate_room_removal_payload(payload)
+        for room in job["rooms"]:
+            self._require_own_room(room, room.get("externalRoomName"))
+        names = [room["externalRoomName"] for room in job["rooms"]]
+        mode, cutoff, prefix = job["mode"], job["cutoffAtMs"], job["accountPrefix"]
+
+        if mode == "release":
+            # Make no LiveKit request: a release only forgets, it never removes.
+            released = self._release_rooms(names, prefix, cutoff)
+            log(f"{self.label}: released the ban watch for one account in {released} rooms")
+            return {"removed": 0, "notPresent": 0, "roomsChecked": 0,
+                    "skippedReleased": 0, "skippedAdmitted": 0}
+
+        live = self._live_rooms()
+        wanted = [name for name in names if live is None or name in live]
+        now, seconds = int(time.time()), cutoff // 1000
+        removed = not_present = checked = skipped_released = skipped_admitted = 0
+        for name in wanted:
+            if mode == "ban" and self._released(name, prefix, cutoff):
+                skipped_released += 1
+                continue
+            checked += 1
+            answer = self.profile.livekit_room_service("ListParticipants", {"room": name}, name)
+            participants = (answer or {}).get("participants")
+            if not isinstance(participants, list):
+                log(f"{self.label}: unexpected ListParticipants answer; removing nobody from one room")
+                continue
+            for person in participants:
+                identity = person.get("identity") if isinstance(person, dict) else None
+                if not isinstance(identity, str) or not identity:
+                    continue
+                explicit = identity in job["identities"]
+                if not explicit:
+                    if not (identity == prefix[:-1] or identity.startswith(prefix)):
+                        continue
+                    joined = person.get("joinedAt")
+                    if isinstance(joined, int) and not isinstance(joined, bool):
+                        if joined > seconds:
+                            continue
+                    elif now - seconds > RECENT_JOIN_WINDOW_SECONDS:
+                        continue
+                # Wabi handed this device a token after the cut-off, so a kick
+                # for that moment is late and they are meant to be here. A ban
+                # ignores this: a ban outlasts a token.
+                if mode == "kick" and self._admitted_after(name, identity, cutoff):
+                    skipped_admitted += 1
+                    continue
+                if self._remove_one(name, identity) is None:
+                    not_present += 1
+                else:
+                    removed += 1
+                self._remember_room_removal(mode, name, identity, prefix, cutoff, now)
+        return {"removed": removed, "notPresent": not_present, "roomsChecked": checked,
+                "skippedReleased": skipped_released, "skippedAdmitted": skipped_admitted}
+
+    def _released(self, room: str, prefix: str, cutoff: int) -> bool:
+        """Whether a release at or after this cut-off lifted the account's bans."""
+        with self._room_lock:
+            mark = self._release_marks.get((room, prefix))
+        return mark is not None and mark[0] > cutoff
+
+    def _admitted_after(self, room: str, identity: str, cutoff: int) -> bool:
+        """Whether Wabi handed this exact device a token after the cut-off."""
+        with self._room_lock:
+            admitted = self._mint_marks.get((room, identity))
+        return admitted is not None and admitted[0] > cutoff
+
+    def _release_rooms(self, names: list[str], prefix: str, cutoff: int) -> int:
+        """Forget this account's bans in these rooms, and mark the release."""
+        now = int(time.time())
+        with self._room_lock:
+            for name in names:
+                ban = self._ban_watch.get(name)
+                if ban:
+                    for identity in [one for one in ban if one.startswith(prefix)]:
+                        del ban[identity]
+                    if not ban:
+                        self._ban_watch.pop(name, None)
+                self._release_marks[(name, prefix)] = (cutoff, now)
+            self._drop_expired_marks(now)
+        return len(names)
+
+    def _remember_room_removal(self, mode: str, room: str, identity: str, prefix: str,
+                               cutoff: int, now: int) -> None:
+        """Remember a kick or a ban for one hour, the longest token signed here."""
+        until = now + WATCH_SECONDS
+        with self._room_lock:
+            if mode == "kick":
+                watched = self._kick_watch.setdefault(room, {})
+                watched[identity] = (cutoff, until)
+            else:
+                watched = self._ban_watch.setdefault(room, {})
+                watched[identity] = (prefix, until)
+            while len(watched) > WATCH_MAX_PER_ROOM:
+                del watched[min(watched, key=lambda one: watched[one][1])]
+            self._drop_expired_marks(now)
+
+    def _drop_expired_marks(self, now: int) -> None:
+        for marks in (self._release_marks, self._mint_marks):
+            for key in [key for key, (_value, recorded) in marks.items()
+                        if recorded + WATCH_SECONDS <= now]:
+                del marks[key]
+
+    def note_admitted(self, payload: dict[str, Any]) -> None:
+        """Record that Wabi admitted one device, after a token was signed.
+
+        This is what stops a late kick removing someone Wabi has since let back
+        in; it clears a kick watch only when Wabi's admission is newer than the
+        kick's cut-off. It never touches a ban watch: a ban outlasts a token.
+        """
+        room = payload.get("externalRoomName")
+        identity = payload.get("identity")
+        admitted = payload.get("admittedAtMs")
+        if not isinstance(room, str) or not room or not isinstance(identity, str) or not identity:
+            return
+        if not isinstance(admitted, int) or isinstance(admitted, bool):
+            return
+        now = int(time.time())
+        with self._room_lock:
+            self._mint_marks[(room, identity)] = (admitted, now)
+            watched = self._kick_watch.get(room)
+            if watched and identity in watched and admitted > watched[identity][0]:
+                del watched[identity]
+                if not watched:
+                    self._kick_watch.pop(room, None)
+            self._drop_expired_marks(now)
 
     def queue_removal(self, job_id: str, payload: dict[str, Any]) -> None:
         """Hand a removal job to its own worker; a full queue fails the job.
@@ -775,7 +970,9 @@ class AuthoritySession:
             except queue.Empty:
                 continue
             try:
-                result = self.remove_livekit_participants(payload)
+                result = (self.remove_room_participants(payload)
+                          if payload.get("operation") == "remove_room_participants"
+                          else self.remove_livekit_participants(payload))
             except Exception as exc:  # one bad job must not stop the worker
                 self._report_removal(job_id, False, error_message=str(exc)[:500])
                 log(f"{self.label}: removal job failed: {type(exc).__name__}")
@@ -904,6 +1101,24 @@ class AuthoritySession:
                         del watched[identity]
             self._watch = {room: watched for room, watched in self._watch.items() if watched}
             snapshot = {room: dict(watched) for room, watched in self._watch.items()}
+        # A kick and a ban watch the same way, in the same pass.
+        with self._room_lock:
+            for watched in self._kick_watch.values():
+                for identity, (_cutoff, until) in list(watched.items()):
+                    if until <= now:
+                        del watched[identity]
+            self._kick_watch = {room: w for room, w in self._kick_watch.items() if w}
+            for watched in self._ban_watch.values():
+                for identity, (_prefix, until) in list(watched.items()):
+                    if until <= now:
+                        del watched[identity]
+            self._ban_watch = {room: w for room, w in self._ban_watch.items() if w}
+            for room, watched in self._kick_watch.items():
+                for identity in watched:
+                    snapshot.setdefault(room, {})[identity] = watched[identity][1]
+            for room, watched in self._ban_watch.items():
+                for identity in watched:
+                    snapshot.setdefault(room, {})[identity] = watched[identity][1]
         for room, watched in snapshot.items():
             try:
                 answer = self.profile.livekit_room_service("ListParticipants", {"room": room}, room)
@@ -915,10 +1130,24 @@ class AuthoritySession:
                 continue
             present = {person.get("identity") for person in participants if isinstance(person, dict)}
             for identity in [one for one in watched if one in present]:
-                try:
-                    self._remove_one(room, identity)
-                except ControllerError:
-                    log(f"{self.label}: watch could not remove a participant; will retry")
+                if self._still_watched(room, identity):
+                    try:
+                        self._remove_one(room, identity)
+                    except ControllerError:
+                        log(f"{self.label}: watch could not remove a participant; will retry")
+
+    def _still_watched(self, room: str, identity: str) -> bool:
+        """Whether any watch still holds this identity.
+
+        Wabi admitting the device clears the kick watch, so a pass that began
+        before the token was signed must not remove them afterwards.
+        """
+        with self._watch_lock:
+            if identity in self._watch.get(room, {}):
+                return True
+        with self._room_lock:
+            return identity in self._kick_watch.get(room, {}) or \
+                identity in self._ban_watch.get(room, {})
 
     def _watch_forever(self) -> None:
         while not self.stop.wait(WATCH_PERIOD_SECONDS):
@@ -964,7 +1193,7 @@ class AuthoritySession:
         behind a slow LiveKit call, and run() goes straight back to claiming.
         """
         payload = job.get("payload")
-        if isinstance(payload, dict) and payload.get("operation") == "remove_participants":
+        if isinstance(payload, dict) and payload.get("operation") in REMOVAL_OPERATIONS:
             job_id = job.get("jobId")
             if not isinstance(job_id, str) or not job_id:
                 raise ControllerError("claimed job missing jobId")
@@ -995,6 +1224,8 @@ class AuthoritySession:
                 result = self.update_participant_permissions(payload)
             elif operation == "remove_participants":
                 result = self.remove_livekit_participants(payload)
+            elif operation == "remove_room_participants":
+                result = self.remove_room_participants(payload)
             else:
                 raise ControllerError(f"unsupported media operation: {operation}")
         except Exception as exc:
