@@ -861,7 +861,12 @@ so a slow LiveKit call cannot hold up a join token, and run() no longer waits af
 removes someone again if they come back on a token LiveKit itself handed out. Two mistakes were found while writing
 it and fixed: "everyone" matched identities that are not `user:` accounts, and any 16-hex segment counted as a
 sign-in tag instead of only `:signin:<tag>:`. Nobody has run any of it against a real LiveKit server; the answer
-shapes were written from memory, and anything unexpected removes nobody. The rest of round 8d is not built.
+shapes were written from memory, and anything unexpected removes nobody.
+`s1-node-removes-livekit-participants` gave the node a removal worker; `l1-node-removes-from-one-room` (`812d2b3`)
+uses it for the owner's L1 (a) answer: a voice kick or a channel ban takes one whole account out of the named rooms
+only. A kick spares a device Wabi admitted after its cut-off, a ban does not, a release makes no LiveKit call and
+lifts that account's bans in those rooms, and each watch lasts an hour so a returning device is removed again. A
+stale cut-off had been erasing a release, found by test (f) and fixed. The rest of round 8d is not built.
 
 ## Rules for this work
 
