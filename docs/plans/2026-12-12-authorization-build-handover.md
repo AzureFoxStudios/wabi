@@ -13,7 +13,7 @@
 **Where it stands.**
 
 - The audit, its fixes and its report are finished.
-- Building the owner's answers is about a quarter done: **105 tasks built, 282 queued, 24 held.**
+- Building the owner's answers is about a quarter done: **106 tasks built, 281 queued, 24 held.**
 - The last 9 built tasks, across build parts 8c7 and 8c8, have **not been read by an independent reviewer yet**: the pause came in the middle of 8c7, and the session that continued it had no second reader either. The 8c8 session also had no Rust toolchain, so it built only scripts and documents and ran no server test. See [What is built](#4-what-is-built) for the commits to review.
 - Some answers from 12 December are recorded but not yet turned into tasks. They are listed under [Answered, not yet turned into tasks](#6-answered-not-yet-turned-into-tasks).
 - Every decision made so far is listed by topic in [`2026-12-12-authorization-build-decisions.md`](2026-12-12-authorization-build-decisions.md); [section 2](#2-every-decision-by-topic) has the summary.
@@ -95,7 +95,7 @@ Six readers drew these out of the working record. A second reader corrected the 
 | Hosting without Cloudflare | 8 | 0 | 0 | 6 | 0 | 1 | 1 | 0 |
 | How the work is run | 21 | 3 | 0 | 3 | 2 | 1 | 12 | 0 |
 | Other | 6 | 0 | 1 | 3 | 0 | 0 | 1 | 1 |
-| **All** | **289** | **91** | **24** | **105** | **4** | **23** | **28** | **14** |
+| **All** | **289** | **90** | **24** | **106** | **4** | **23** | **28** | **14** |
 
 "Built" and "queued" here count decisions, not tasks: one decision can need several tasks, and "partly built" means some of its tasks are built and some wait. "Other" covers entries the record gives no later status for, mostly choices from the first days that were left unchanged and reported.
 
@@ -318,6 +318,7 @@ Each build part ended with one full run of the server's tests in the sandbox. "1
 | 8c7 | 4 | The Windows set-up script: its tests run under PowerShell 7, it reads `.env` the way Compose does, and a rerun keeps every other line, the sign-in key and the relay key. **Not yet reviewed; no full run.** | not run |
 | 8c8 | 5 | The `scripts/deploy-clean.sh` repair of F3: it recreates `wabi-server`, reads the `.env` beside the first compose file through a shared verdict, and by default starts coturn only when the server will use it (N5 a). The `lore:file-changed` record corrected. The relay's rules moved into `scripts/lib/call-relay.sh`, shared by both scripts, with a read-only `call_relay_verdict`. Twelve relay-document sentences corrected across eight files. | `scripts/tests` only: 251 OK, 56 skipped (the Windows tests). The server suite was not run: no Rust toolchain in this sandbox (see below). **Not yet reviewed.** |
 | 8d-part 1 | 1 | A shared Media Node acts only in the rooms of the community that paired it, so one Wabi server's people cannot be signed into another's room (`d99e3e1`). | `scripts/tests` only: 254 OK, 56 skipped. **Not yet reviewed.** |
+| 8d-part 2 | 1 | A Media Node takes people out of a LiveKit room on its own worker, so a slow call never delays a join token, and removes them again for an hour if they come back (`4d6fb16`). | `scripts/tests` only: 267 OK, 56 skipped. **Not yet reviewed. No real LiveKit server: the answer shapes are from memory.** |
 
 None of it has been tried in a real browser, on a phone, on a real desktop, in Docker, against a real relay or LiveKit server, on Windows, or on a second device.
 
@@ -325,7 +326,7 @@ None of it has been tried in a real browser, on a phone, on a real desktop, in D
 
 ## 5. What is left to build
 
-282 queued tasks in eleven rounds, built in this order. The order puts refusals first and screens last, so stopping after any round leaves the branch consistent.
+281 queued tasks in eleven rounds, built in this order. The order puts refusals first and screens last, so stopping after any round leaves the branch consistent.
 
 | Round | Tasks | Need a browser look | Change stored records | What is in it |
 |---|---|---|---|---|
