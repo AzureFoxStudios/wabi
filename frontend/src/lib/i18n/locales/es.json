@@ -6644,7 +6644,7 @@
     "copied": "Copiado",
     "manual": "Copia el texto de abajo manualmente.",
     "paste": "Pega en la configuración MCP local de tu app. Si hay campos separados, usa command y args.",
-    "terminal": "Ejecuta en Bash en ese equipo.",
+    "terminal": "Ejecuta en Bash. Deja la ruta en blanco para Downloads. Tras sincronizar, elimina la descarga original.",
     "aria": "Conecta tu IA",
     "toggle": "Conectar IA",
     "toggle_sub": "Chat existente · herramientas del proyecto",

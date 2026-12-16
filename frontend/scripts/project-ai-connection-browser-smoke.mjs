@@ -64,6 +64,7 @@ try{
  assert(!await page.locator('body').innerText().then(text=>text.includes('fixture-private-bot-token')));
  await page.getByRole('button',{name:'Check Project access'}).click();await page.getByRole('status').filter({hasText:'read access checked'}).waitFor();
  assert.equal(requests.filter(r=>r.method==='GET').length,2);
+ assert.match(await page.locator('pre').innerText(),/^wabi-project-helper sync codex "\$HOME\/Downloads\/wabi-[a-f0-9]{12}\.json" [a-f0-9]{64}$/);
  await page.getByLabel('Full path to the downloaded file').fill("/tmp/owner's files/wabi.json");
  assert.ok((await page.locator('pre').innerText()).includes("owner'\\''s files"));
  await page.screenshot({path:out+'connection-desktop.png',fullPage:true});
@@ -83,7 +84,7 @@ try{
  await page.getByRole('button',{name:'Copy setup'}).click();
  const copied=await page.evaluate(()=>window.__setup);
  assert.ok(!copied.includes(generic.botToken));
- assert.deepEqual(JSON.parse(copied).mcpServers['wabi-project'].args,['mcp','--connection','/tmp/my assistant/wabi.json']);
+ assert.deepEqual(Object.values(JSON.parse(copied).mcpServers)[0].args,['mcp','--connection','/tmp/my assistant/wabi.json']);
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  await page.evaluate(()=>window.__resetAuth());await create.waitFor();assert.equal(await page.getByRole('button',{name:'Download connection file'}).count(),0);
  assert.deepEqual(errors,[]);

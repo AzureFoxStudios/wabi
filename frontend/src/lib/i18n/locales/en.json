@@ -6644,7 +6644,7 @@
     "copied": "Copied",
     "manual": "Copy the text below manually.",
     "paste": "Paste into your app’s local MCP settings. If it asks for separate fields, use command and args.",
-    "terminal": "Run in a Bash terminal on that computer.",
+    "terminal": "Run in Bash. Leave the path blank for Downloads. After sync, delete the original download.",
     "aria": "Connect your AI",
     "toggle": "Connect AI",
     "toggle_sub": "Existing chat · Project tools",

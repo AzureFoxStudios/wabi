@@ -19,16 +19,21 @@
  let setupProject = '', setupToken: string | null = null;
  let client = $state('generic'), path = $state(''), copyStatus = $state('');
  let validPath = $derived(/^(?:\/|[A-Za-z]:[\\/])/.test(path) && !/[\x00-\x1f]/.test(path));
- let setup = $derived(client === 'codex'
-   ? "codex mcp add wabi-project -- wabi-project-helper mcp --connection '" + path.replaceAll("'", "'\\''") + "'"
-   : JSON.stringify({ mcpServers: { "wabi-project": { command: "wabi-project-helper", args: ["mcp", "--connection", path] } } }, null, 2));
+ let digest = $state('');
+ let syncClient = $derived(client === 'codex' || client === 'hermes');
+ let filename = $derived('wabi-' + digest.slice(0,12) + '.json');
+ let fileArg = $derived(validPath ? "'" + path.replaceAll("'", "'\\''") + "'" : '"$HOME/Downloads/' + filename + '"');
+ let canCopy = $derived(syncClient ? !!digest && (!path || validPath) : validPath);
+ let setup = $derived(syncClient
+   ? 'wabi-project-helper sync ' + client + ' ' + fileArg + ' ' + digest
+   : JSON.stringify({ mcpServers: { ["wabi-" + digest.slice(0,12)]: { command: "wabi-project-helper", args: ["mcp", "--connection", path] } } }, null, 2));
  async function copySetup(){
-   if(!validPath || !currentConnection()) return;
+   if(!canCopy || !currentConnection()) return;
    const snapshot=setup;
    try { await navigator.clipboard.writeText(snapshot); if(snapshot===setup)copyStatus=$_('pai.copied'); }
    catch { copyStatus=$_('pai.manual'); }
  }
- function retire() { epoch++; copyStatus=''; path=''; connection = null; setupToken = null; consent = false; password = ''; checked = false; busy = false; error = ''; }
+ function retire() { epoch++; digest=''; copyStatus=''; path=''; connection = null; setupToken = null; consent = false; password = ''; checked = false; busy = false; error = ''; }
  $effect(() => { if (channelId !== setupProject) { setupProject = channelId; retire(); } });
  onMount(() => onAuthSessionCleared(retire));
  function currentConnection() {
@@ -59,10 +64,14 @@
    if (ticket === epoch && origin === getServerUrl() && project === channelId) error = cause instanceof Error ? cause.message : $_('pai.err_setup');
   } finally { if (ticket === epoch) busy = false; }
  }
- function download() {
+ async function download() {
   const captured = currentConnection(); if (!captured) return;
-  const url = URL.createObjectURL(new Blob([JSON.stringify(client === "codex" ? captured : {...captured, runtime:undefined}, null, 2)], { type: 'application/json' }));
-  const link = document.createElement('a'); link.href = url; link.download = 'wabi-project-connection.json'; link.click();
+  const bytes = new TextEncoder().encode(JSON.stringify(client === "codex" ? captured : {...captured, runtime:undefined}, null, 2));
+  const hash = await crypto.subtle.digest("SHA-256",bytes);
+  if (captured !== connection || !currentConnection()) return;
+  digest = Array.from(new Uint8Array(hash), b=>b.toString(16).padStart(2,'0')).join('');
+  const url = URL.createObjectURL(new Blob([bytes], { type: 'application/json' }));
+  const link = document.createElement('a'); link.href = url; link.download = filename; link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
  }
  async function testAccess() {
@@ -97,7 +106,7 @@
  {#if expanded}
  <div class="connection-body">
   <p>{$_('pai.intro')}</p>
-  <dl class="connection-facts"><div><dt>{$_('pai.ai_app')}</dt><dd><select aria-label={$_('pai.ai_app')} bind:value={client} disabled={busy || !!connection} onchange={() => copyStatus=''}><option value="generic">{$_('pai.other')}</option><option value="codex">Codex</option></select></dd></div><div><dt>{$_('pai.conn_type')}</dt><dd>{$_('pai.conn_type_val')}</dd></div><div><dt>{$_('pai.billing')}</dt><dd>{$_('pai.billing_val')}</dd></div></dl>
+  <dl class="connection-facts"><div><dt>{$_('pai.ai_app')}</dt><dd><select aria-label={$_('pai.ai_app')} bind:value={client} disabled={busy || !!connection} onchange={() => copyStatus=''}><option value="generic">{$_('pai.other')}</option><option value="codex">Codex</option><option value="hermes">Hermes</option></select></dd></div><div><dt>{$_('pai.conn_type')}</dt><dd>{$_('pai.conn_type_val')}</dd></div><div><dt>{$_('pai.billing')}</dt><dd>{$_('pai.billing_val')}</dd></div></dl>
   <p class="connection-note">{$_('pai.native_note')}</p>
   {#if error}<p role="alert">{error}</p>{/if}
   {#if connection}
@@ -106,10 +115,10 @@
    <ol>
     <li><button type="button" onclick={download}>{$_('pai.download')}</button> {$_('pai.keep_private')}</li>
     <li>{$_('pai.install')}
-      <label>{$_('pai.path')}<input bind:value={path} oninput={()=>copyStatus=''} placeholder="/home/me/Downloads/wabi-project-connection.json" /></label>
-      {#if validPath}
+      <label>{$_('pai.path')}<input bind:value={path} oninput={()=>copyStatus=''} placeholder={digest ? "$HOME/Downloads/"+filename : ""} /></label>
+      {#if canCopy && digest}
         <button type="button" onclick={copySetup}>{$_('pai.copy')}</button> <span aria-live="polite">{copyStatus}</span>
-        <p>{client==='codex'?$_('pai.terminal'):$_('pai.paste')}</p><pre>{setup}</pre>
+        <p>{syncClient?$_('pai.terminal'):$_('pai.paste')}</p><pre>{setup}</pre>
       {/if}
     </li>
     <li>{$_('pai.restart_ask')} <blockquote>{$_('pai.sample_prompt')}</blockquote></li>
