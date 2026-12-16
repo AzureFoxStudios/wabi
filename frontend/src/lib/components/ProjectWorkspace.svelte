@@ -2,7 +2,9 @@
 	import { _ } from '$lib/i18n';
 	import { channels, currentChannel } from '$lib/socket';
 	import { switchChannel } from '$lib/channelStore';
-	import ProjectAssistant from './ProjectAssistant.svelte';
+	import ProjectAIConnection from './ProjectAIConnection.svelte';
+    import { currentUser } from '$lib/presenceIdentity';
+    import ProjectAssistant from './ProjectAssistant.svelte';
 	import SharedProjectBoard from './business/SharedProjectBoard.svelte';
 	import ProjectSchedule from './business/ProjectSchedule.svelte';
 	import WikiChannel from './WikiChannel.svelte';
@@ -22,7 +24,7 @@
 
 	type ProjectChannel = { id: string; name: string; type?: string | null };
 	let remembered: string | null = $state(null);
-	let tab: 'plan' | 'schedule' | 'wiki' | 'files' | 'assistant' | 'connections' = $state('plan');
+	let tab: 'plan' | 'schedule' | 'wiki' | 'files' | 'assistant' | 'connect-ai' | 'connections' = $state('plan');
     let connectionsEnabled=$state(false);
     onMount(()=>{
         let disposed=false;
@@ -45,7 +47,7 @@
 		switchChannel(id);
 		if (projects.find(channel => channel.id === id)?.type !== 'lore' && tab === 'files') tab = 'plan';
 	}
-	function openView(view: 'plan' | 'schedule' | 'wiki' | 'files' | 'assistant' | 'connections'): void {
+	function openView(view: 'plan' | 'schedule' | 'wiki' | 'files' | 'assistant' | 'connect-ai' | 'connections'): void {
 		tab = view;
 		onDiscussionChange(false);
 	}
@@ -59,6 +61,9 @@
 				<button type="button" class:active={!discussionActive && tab === 'schedule'} aria-current={!discussionActive && tab === 'schedule' ? 'page' : undefined} onclick={() => openView('schedule')}><span aria-hidden="true">≡</span> {$_('project_schedule.heading')}</button>
 				<button type="button" class:active={!discussionActive && tab === 'wiki'} aria-current={!discussionActive && tab === 'wiki' ? 'page' : undefined} onclick={() => openView('wiki')}><span aria-hidden="true">▤</span> {$_('places.wiki')}</button>
 				<button type="button" class:active={!discussionActive && tab === 'assistant'} aria-current={!discussionActive && tab === 'assistant' ? 'page' : undefined} onclick={() => openView('assistant')}><span aria-hidden="true">✧</span> {$_('pw.assistant')}</button>
+                {#if $currentUser?.highestRole === 'owner'}
+                    <button type="button" class:active={!discussionActive && tab === 'connect-ai'} aria-current={!discussionActive && tab === 'connect-ai' ? 'page' : undefined} onclick={() => openView('connect-ai')}>{$_('pai.toggle')}</button>
+                {/if}
                 {#if connectionsEnabled}<button type="button" class:active={!discussionActive && tab==='connections'} aria-current={!discussionActive && tab==='connections'?'page':undefined} onclick={()=>openView('connections')}><span aria-hidden="true">◈</span> {$_('user.popout.connections')}</button>{/if}
 				{#if selected.type === 'lore'}<button type="button" class:active={!discussionActive && tab === 'files'} aria-current={!discussionActive && tab === 'files' ? 'page' : undefined} onclick={() => openView('files')}><span aria-hidden="true">◇</span> {$_('places.files')}</button>{/if}
 				{#if discussionAvailable}<button type="button" class:active={discussionActive} aria-current={discussionActive ? 'page' : undefined} onclick={() => onDiscussionChange(true)}><span aria-hidden="true">◌</span> {$_('pw.discussion')}</button>{/if}
@@ -77,7 +82,8 @@
 					{#if selected.type === 'lore'}<ProjectCommitStrip channelId={selected.id} onOpen={() => openView('files')} />{/if}
 					<SharedProjectBoard channelId={selected.id} />
 				{:else if tab === 'schedule'}<ProjectSchedule channelId={selected.id} />
-				{:else if tab === 'assistant'}<ProjectAssistant channelId={selected.id} />
+				{:else if tab === 'connect-ai' && $currentUser?.highestRole === 'owner'}<ProjectAIConnection channelId={selected.id} startOpen />
+                {:else if tab === 'assistant'}<ProjectAssistant channelId={selected.id} />
                 {:else if tab === 'connections' && connectionsEnabled}<ProjectConnections channelId={selected.id} />
 				{:else if tab === 'wiki'}<WikiChannel channelId={selected.id} draftSurface="project" />
 				{:else if selected.type === 'lore'}<LoreWorkspace />

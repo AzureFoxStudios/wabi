@@ -1,5 +1,6 @@
 // Actual component in a real headful browser; HTTP and account boundaries are
 // fixtures. This proves candidate rendering, not a deployed owner setup.
+import {validateConfig} from '../../scripts/wabi-project-mcp.mjs';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { readFile, mkdir, mkdtemp, rm } from 'node:fs/promises';
@@ -37,14 +38,15 @@ const server=await createServer({root,configFile:false,resolve:{alias:{$lib:root
 let browser;
 const requests=[];
 try{
- await server.listen();await mkdir(out,{recursive:true});browser=await chromium.launch({headless:false,...(process.env.WABI_BROWSER_EXECUTABLE?{executablePath:process.env.WABI_BROWSER_EXECUTABLE}:{})});
- const page=await browser.newPage({viewport:{width:1100,height:950},acceptDownloads:true});const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ await server.listen();await mkdir(out,{recursive:true});browser=await chromium.launch({headless:process.env.WABI_HEADLESS==='1',...(process.env.WABI_BROWSER_EXECUTABLE?{executablePath:process.env.WABI_BROWSER_EXECUTABLE}:{})});
+ const page=await browser.newPage({viewport:{width:1100,height:950},acceptDownloads:true});page.setDefaultTimeout(6500);const errors=[];page.on('pageerror',e=>errors.push(e.message));
  // Only the server's /api/ paths: source modules such as src/lib/api/stepup.ts also contain /api/.
  await page.route(url=>url.pathname.startsWith('/api/'),async route=>{const req=route.request(),path=new URL(req.url()).pathname;requests.push({path,method:req.method(),body:req.method()==='POST'?req.postDataJSON():null,stepup:req.headers()['x-stepup-token']??null});
   await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(path.endsWith('/create')?{botUserId:3190,botToken:'fixture-private-bot-token'}:path==='/api/auth/stepup'?{stepupToken:'fixture-stepup'}:{})});
  });
  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/__project_ai_connect`);
- await page.getByRole('button',{name:/Connect Codex/}).click();
+ await page.getByRole('button',{name:/Connect AI/}).click();
+ await page.getByRole('combobox').selectOption('codex');
  await page.getByLabel('Connection name').fill('Ronin design chat');
  await page.getByText('Computer and workspace (optional)',{exact:true}).click();
  await page.getByLabel('Computer',{exact:true}).fill('dotRonin');await page.getByLabel('Local workspace',{exact:true}).fill('/home/operator/wabi');
@@ -62,13 +64,28 @@ try{
  assert(!await page.locator('body').innerText().then(text=>text.includes('fixture-private-bot-token')));
  await page.getByRole('button',{name:'Check Project access'}).click();await page.getByRole('status').filter({hasText:'read access checked'}).waitFor();
  assert.equal(requests.filter(r=>r.method==='GET').length,2);
+ await page.getByLabel('Full path to the downloaded file').fill("/tmp/owner's files/wabi.json");
+ assert.ok((await page.locator('pre').innerText()).includes("owner'\\''s files"));
  await page.screenshot({path:out+'connection-desktop.png',fullPage:true});
  await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  await page.screenshot({path:out+'connection-mobile.png',fullPage:true});
  await page.getByRole('button',{name:'Revoke this connection'}).click();await create.waitFor();assert.equal(requests.at(-1).path,'/api/bot/disable');assert.equal(requests.at(-1).stepup,null);
  assert.equal(await page.getByLabel(/Your password/).inputValue(),'');
+ await page.getByRole('combobox').selectOption('generic');
  await page.getByRole('checkbox').check();await page.getByLabel(/Your password/).fill('fixture-owner-password');await create.click();await page.getByRole('status').waitFor();
+ const download2=page.waitForEvent('download');
+ await page.getByRole('button',{name:'Download connection file'}).click();
+ await (await download2).saveAs(file);
+ const generic=JSON.parse(await readFile(file,'utf8'));
+ assert.equal(validateConfig(generic).runtime,null);assert.equal(generic.runtime,undefined);assert.equal(generic.botToken,connection.botToken);
+ await page.getByLabel('Full path to the downloaded file').fill('/tmp/my assistant/wabi.json');
+ await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>window.__setup=text}}));
+ await page.getByRole('button',{name:'Copy setup'}).click();
+ const copied=await page.evaluate(()=>window.__setup);
+ assert.ok(!copied.includes(generic.botToken));
+ assert.deepEqual(JSON.parse(copied).mcpServers['wabi-project'].args,['mcp','--connection','/tmp/my assistant/wabi.json']);
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  await page.evaluate(()=>window.__resetAuth());await create.waitFor();assert.equal(await page.getByRole('button',{name:'Download connection file'}).count(),0);
  assert.deepEqual(errors,[]);
- console.log(JSON.stringify({passed:true,checks:['explicit harness and existing-chat mode','consent and scoped grant','downloaded runtime labels and private credential','read access distinguished from online chat','revoke','account-change clears connection','desktop/mobile rendering without horizontal overflow'],limits:['fixture HTTP/account boundaries','not deployed','no command forwarding or worker launch']}));
+ console.log(JSON.stringify({passed:true,checks:['generic MCP config without secret','quoted Codex path','explicit harness and existing-chat mode','consent and scoped grant','downloaded runtime labels and private credential','read access distinguished from online chat','revoke','account-change clears connection','desktop/mobile rendering without horizontal overflow'],limits:['fixture HTTP/account boundaries','not deployed','no command forwarding or worker launch']}));
 }finally{await browser?.close();await server.close();await rm(scratch,{recursive:true,force:true});}
