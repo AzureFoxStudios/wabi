@@ -14,6 +14,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -24,20 +25,37 @@ CONFIG_RS = ROOT / 'core' / 'crates' / 'wabi-server' / 'src' / 'config.rs'
 COMPOSE = ROOT / 'docker-compose.yml'
 TEMPLATE = ROOT / 'turn-server' / 'turnserver.conf.template'
 TURN_URIS = json.loads((ROOT / 'scripts' / 'tests' / 'fixtures' / 'turn_uris.json').read_text())
+CALL_RELAY_LIB = ROOT / 'scripts' / 'lib' / 'call-relay.sh'
 
 FUNCTIONS = ['upsert_env_file_key', 'generate_secret',
              'turn_relay_host_from_external_ip', 'settle_call_relay_env']
+
+# The library defines turn_relay_host_from_external_ip; launch.sh defines the
+# rest. Object names beginning with call_relay or _call_relay come from the
+# library (see test_relay_rules_live_in_one_file).
+LIBRARY_OBJECTS = ('turn_relay_host_from_external_ip',)
 
 
 def launch_text() -> str:
     return LAUNCH.read_text()
 
 
+def library_text() -> str:
+    return CALL_RELAY_LIB.read_text()
+
+
+def object_text(name: str) -> str:
+    """A top-level function, from the library or, failing that, from launch.sh."""
+    for source, label in ((library_text(), 'scripts/lib/call-relay.sh'),
+                          (launch_text(), 'scripts/launch.sh')):
+        match = re.search(r'^' + re.escape(name) + r'\(\) \{\n.*?^\}$', source, re.M | re.S)
+        if match is not None:
+            return match.group(0)
+    raise AssertionError(f'{name} is not defined in scripts/lib/call-relay.sh or scripts/launch.sh')
+
+
 def function_text(name: str) -> str:
-    match = re.search(r'^' + re.escape(name) + r'\(\) \{\n.*?^\}$', launch_text(), re.M | re.S)
-    if match is None:
-        raise AssertionError(f'{name} is not defined in scripts/launch.sh')
-    return match.group(0)
+    return object_text(name)
 
 
 def top_level_lines(text: str):
@@ -73,6 +91,7 @@ class LaunchShCallRelayTest(unittest.TestCase):
         functions = '\n'.join(function_text(name) for name in FUNCTIONS)
         script = '\n'.join([
             'set -euo pipefail',
+            f'source {str(CALL_RELAY_LIB)!r}',
             functions,
             extra,
             f'ENV_FILE={str(env_file)!r}',
@@ -618,6 +637,11 @@ class LaunchShCallRelayTest(unittest.TestCase):
             raise AssertionError(f'{name} is not defined in settle_call_relay_env')
         return match.group(0)
 
+    @staticmethod
+    def relay_rules_text(name: str) -> str:
+        """A relay rule object from scripts/lib/call-relay.sh."""
+        return object_text(name)
+
     def test_bash_value_is_one_of_the_readings(self):
         # bash `source` is only a partial check of how Compose reads a line:
         # it agrees with Compose on plain lines and differs on others.
@@ -645,9 +669,9 @@ class LaunchShCallRelayTest(unittest.TestCase):
                 env_file.write_bytes((line + '\n').encode())
                 script = '\n'.join([
                     'set -euo pipefail',
-                    self.nested_function_text('_relay_read'),
+                    self.relay_rules_text('call_relay_read'),
                     f'ENV_FILE={str(env_file)!r}',
-                    f'_relay_read {key}',
+                    f'call_relay_read "$ENV_FILE" {key}',
                     'printf "%s" "$RELAY_READINGS"',
                 ])
                 readings = subprocess.run(['bash', '-c', script], capture_output=True, check=True).stdout
@@ -738,9 +762,9 @@ class LaunchShCallRelayTest(unittest.TestCase):
         self.assertIn('cannot read the relay secret in .env for sure', output)
 
     def uri_passes_the_check(self, uri: str) -> bool:
-        functions = '\n'.join(self.nested_function_text(name) for name in
-                              ('_relay_ipv4_ok', '_relay_ipv6_groups', '_relay_ipv6_ok', '_relay_uri_ok'))
-        result = subprocess.run(['bash', '-c', functions + '\n_relay_uri_ok "$1"', 'check', uri],
+        functions = '\n'.join(self.relay_rules_text(name) for name in
+                              ('_call_relay_ipv4_ok', '_call_relay_ipv6_groups', '_call_relay_ipv6_ok', 'call_relay_uri_ok'))
+        result = subprocess.run(['bash', '-c', functions + '\ncall_relay_uri_ok "$1"', 'check', uri],
                                 capture_output=True, text=True)
         return result.returncode == 0
 
@@ -817,8 +841,12 @@ class LaunchShCallRelayTest(unittest.TestCase):
         self.assertNotIn('will not connect', launch_text())
 
     def test_launch_sh_parses(self):
-        result = subprocess.run(['bash', '-n', str(LAUNCH)], capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
+        # launch.sh sources the library at its top, so a broken library breaks
+        # launch.sh before any of its own code runs. Parse both.
+        for script in (LAUNCH, CALL_RELAY_LIB):
+            with self.subTest(script=script.name):
+                result = subprocess.run(['bash', '-n', str(script)], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
 
     # Name guards
     def test_names_match_server_and_coturn(self):
@@ -830,6 +858,173 @@ class LaunchShCallRelayTest(unittest.TestCase):
 
 
 WINDOWS = ROOT / 'scripts' / 'setup-forWindows.ps1'
+
+
+class CallRelayLibraryTest(unittest.TestCase):
+    """The relay rules live in scripts/lib/call-relay.sh (f3c-launch-relay-rules-in-one-file).
+
+    launch.sh and deploy-clean.sh read them from there, so the two scripts
+    cannot disagree about what a relay line means.
+    """
+
+    def verdict(self, env_text: str, turn_hmac_in_shell: str | None = None):
+        """Run call_relay_verdict against a temporary .env; return its answers."""
+        directory = tempfile.mkdtemp()
+        self.addCleanup(lambda: subprocess.run(['rm', '-rf', directory]))
+        env_file = pathlib.Path(directory) / '.env'
+        env_file.write_bytes(env_text.encode())
+        before = env_file.read_bytes()
+        before_mtime = env_file.stat().st_mtime_ns
+        script = '\n'.join([
+            'set -euo pipefail',
+            f'source {str(CALL_RELAY_LIB)!r}',
+            f'ENV_FILE={str(env_file)!r}',
+            'call_relay_verdict "$ENV_FILE"',
+            'printf "STATE=%s\\n" "$CALL_RELAY_STATE"',
+            'printf "REASON=%s\\n" "$CALL_RELAY_REASON"',
+            'printf "WHERE=%s\\n" "$CALL_RELAY_WHERE"',
+            'printf "COTURN=%s\\n" "$CALL_RELAY_COTURN"',
+        ])
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith(('WABI_TURN_', 'TURN_', 'LAUNCH_CALL_RELAY'))}
+        if turn_hmac_in_shell is not None:
+            env['TURN_HMAC_KEY'] = turn_hmac_in_shell
+        result = subprocess.run(['bash', '-c', script], capture_output=True, text=True, env=env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        answers = dict(re.findall(r'^(STATE|REASON|WHERE|COTURN)=(.*)$', result.stdout, re.M))
+        self.assertEqual(env_file.read_bytes(), before, 'the verdict wrote to .env')
+        self.assertEqual(env_file.stat().st_mtime_ns, before_mtime, 'the verdict touched .env')
+        return answers
+
+    def test_relay_rules_live_in_one_file(self):
+        library = library_text()
+        for name in ('call_relay_read', 'call_relay_uri_ok', 'call_relay_where',
+                     'call_relay_verdict', 'turn_relay_host_from_external_ip'):
+            self.assertRegex(library, r'(?m)^' + name + r'\(\) \{', name)
+        for name in ('call_relay_uri_ok', '_call_relay_ipv6_ok', '_call_relay_read', '_relay_where'):
+            self.assertNotRegex(launch_text(), r'(?m)^\s*' + name + r'\(\) \{',
+                                f'{name} is still defined in scripts/launch.sh')
+        # launch.sh sources the library after container-runtime.sh, and stops
+        # with plain words when it is missing, before anything writes.
+        self.assertIn('source "$ROOT_DIR/scripts/lib/call-relay.sh"', launch_text())
+        self.assertIn('scripts/lib/call-relay.sh is missing', launch_text())
+        launcher = subprocess.run(['bash', '-n', str(CALL_RELAY_LIB)], capture_output=True, text=True)
+        self.assertEqual(launcher.returncode, 0, launcher.stderr)
+        # The record says the library writes nothing; the one step that writes
+        # .env stays in launch.sh, with the step that starts coturn.
+        for writer in ('upsert_env_file_key', 'call_relay_commit', 'call_relay_write'):
+            self.assertNotIn(writer, library, f'{writer} writes .env, and the library must not')
+        self.assertNotRegex(library, r'>\s*"\$|>>\s*"\$|tee\s', 'the library writes a file')
+
+    def test_launch_stops_before_writing_when_the_library_is_missing(self):
+        """A copied-out launch.sh without the library says so and changes nothing."""
+        root = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: subprocess.run(['rm', '-rf', str(root)]))
+        (root / 'scripts' / 'lib').mkdir(parents=True)
+        shutil.copy(ROOT / 'scripts' / 'lib' / 'container-runtime.sh',
+                    root / 'scripts' / 'lib' / 'container-runtime.sh')
+        shutil.copy(ROOT / 'scripts' / 'launch.sh', root / 'scripts' / 'launch.sh')
+        env_text = 'TURN_HMAC_KEY=k1\nTURN_EXTERNAL_IP=203.0.113.7\n'
+        (root / '.env').write_text(env_text)
+        before = (root / '.env').read_bytes()
+
+        result = subprocess.run(['bash', str(root / 'scripts' / 'launch.sh')],
+                                capture_output=True, text=True, cwd=str(root),
+                                stdin=subprocess.DEVNULL, timeout=60)
+
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('scripts/lib/call-relay.sh is missing', result.stderr)
+        self.assertIn('git pull', result.stderr)
+        self.assertEqual((root / '.env').read_bytes(), before, '.env changed')
+
+    def test_verdict_writes_nothing_and_says_whether_coturn_serves_it(self):
+        cases = {
+            'on with the same secret and the URI here': (
+                'WABI_TURN_ENABLED=true\nWABI_TURN_URI=turn:203.0.113.7:3478\n'
+                'TURN_HMAC_KEY=k1\nTURN_EXTERNAL_IP=203.0.113.7\n',
+                {'STATE': 'on', 'COTURN': 'use', 'WHERE': 'here'}),
+            'on with WABI_TURN_SECRET differing': (
+                'WABI_TURN_ENABLED=true\nWABI_TURN_URI=turn:203.0.113.7:3478\n'
+                'TURN_HMAC_KEY=k1\nWABI_TURN_SECRET=zq-other\nTURN_EXTERNAL_IP=203.0.113.7\n',
+                {'STATE': 'on', 'COTURN': 'skip'}),
+            'on with the URI naming another address': (
+                'WABI_TURN_ENABLED=true\nWABI_TURN_URI=turns:198.51.100.4:443\n'
+                'TURN_HMAC_KEY=k1\nTURN_EXTERNAL_IP=203.0.113.7\n',
+                {'STATE': 'on', 'COTURN': 'skip', 'WHERE': 'elsewhere'}),
+            # A host name is the operator's own name for this machine in the
+            # common case the guide sets up, so it counts as here (the record
+            # for f3c-launch-relay-rules-in-one-file says use).
+            'on with a host-name URI and the same secret': (
+                'WABI_TURN_ENABLED=true\nWABI_TURN_URI=turn:relay.example.com:3478\n'
+                'TURN_HMAC_KEY=k1\nTURN_EXTERNAL_IP=203.0.113.7\n',
+                {'STATE': 'on', 'COTURN': 'use', 'WHERE': 'unknown'}),
+            'a switch with a trailing comment cannot be read for sure': (
+                'WABI_TURN_ENABLED=true # on\nWABI_TURN_URI=turn:203.0.113.7:3478\n'
+                'TURN_HMAC_KEY=k1\nTURN_EXTERNAL_IP=203.0.113.7\n',
+                {'STATE': 'uncertain', 'COTURN': 'unsure'}),
+            'no switch line': (
+                'TURN_HMAC_KEY=k1\nTURN_EXTERNAL_IP=203.0.113.7\n',
+                {'STATE': 'off', 'COTURN': 'skip'}),
+            'a switch certainly refused': (
+                'WABI_TURN_ENABLED=maybe\nTURN_HMAC_KEY=k1\nTURN_EXTERNAL_IP=203.0.113.7\n',
+                {'STATE': 'refused', 'COTURN': 'skip'}),
+            'a URI certainly refused': (
+                'WABI_TURN_ENABLED=true\nWABI_TURN_URI=turn:u@203.0.113.7\n'
+                'TURN_HMAC_KEY=k1\nTURN_EXTERNAL_IP=203.0.113.7\n',
+                {'STATE': 'refused', 'COTURN': 'skip'}),
+            'an empty secret': (
+                'WABI_TURN_ENABLED=true\nWABI_TURN_URI=turn:203.0.113.7:3478\n'
+                'TURN_HMAC_KEY=\nTURN_EXTERNAL_IP=203.0.113.7\n',
+                {'STATE': 'refused', 'COTURN': 'skip'}),
+        }
+        for name, (text, expected) in cases.items():
+            with self.subTest(case=name):
+                answers = self.verdict(text)
+                for key, value in expected.items():
+                    self.assertEqual(answers[key], value, (name, answers))
+
+    def test_verdict_never_repeats_a_relay_value(self):
+        answers = self.verdict(
+            'WABI_TURN_ENABLED=true\nWABI_TURN_URI=turn:u:zq-pass@203.0.113.7:3478\n'
+            'TURN_HMAC_KEY=zq-shared-secret\nTURN_EXTERNAL_IP=203.0.113.7\n')
+        self.assertEqual(answers['STATE'], 'refused', answers)
+        for secret in ('zq-pass', 'zq-shared-secret'):
+            self.assertNotIn(secret, answers['REASON'])
+
+    def test_a_run_that_switches_the_relay_on_leaves_the_dot_env_bytes_and_mtime_alone(self):
+        """launch.sh writes .env; the library's verdict never does."""
+        directory = tempfile.mkdtemp()
+        self.addCleanup(lambda: subprocess.run(['rm', '-rf', directory]))
+        env_file = pathlib.Path(directory) / '.env'
+        text = ('TURN_HMAC_KEY=k1\nTURN_EXTERNAL_IP=203.0.113.7\n'
+                'WABI_TURN_ENABLED=true\nWABI_TURN_URI=turn:203.0.113.7:3478\n')
+        env_file.write_bytes(text.encode())
+        before_time = 1_700_000_000
+        os.utime(env_file, (before_time, before_time))
+        script = '\n'.join([
+            'set -euo pipefail',
+            f'source {str(CALL_RELAY_LIB)!r}',
+            f'call_relay_verdict {str(env_file)!r}',
+            'printf "STATE=%s COTURN=%s\\n" "$CALL_RELAY_STATE" "$CALL_RELAY_COTURN"',
+        ])
+        result = subprocess.run(['bash', '-c', script], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('STATE=on COTURN=use', result.stdout)
+        self.assertEqual(env_file.read_bytes(), text.encode())
+        self.assertEqual(env_file.stat().st_mtime, before_time, 'the verdict touched .env')
+
+    def test_a_missing_env_file_is_off_and_says_so(self):
+        script = '\n'.join([
+            'set -euo pipefail',
+            f'source {str(CALL_RELAY_LIB)!r}',
+            'call_relay_verdict /nonexistent/.env',
+            'printf "STATE=%s\\n" "$CALL_RELAY_STATE"',
+            'printf "COTURN=%s\\n" "$CALL_RELAY_COTURN"',
+        ])
+        result = subprocess.run(['bash', '-c', script], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('STATE=off', result.stdout)
+        self.assertIn('COTURN=skip', result.stdout)
 
 
 class WindowsSetupCallRelayTest(unittest.TestCase):
@@ -1122,11 +1317,19 @@ class CallRelayDocsTest(unittest.TestCase):
             self.assertIn('keeps no copy', rows[0], path)
             self.assertNotIn('It never deletes a line.', rows[0], path)
 
-    def test_docs_say_deploy_clean_does_not_set_up_the_relay(self):
+    def test_docs_say_what_deploy_clean_does_with_the_relay(self):
+        # The interim sentence said the script never starts coturn. Since
+        # f3c-launch-deploy-clean-starts-relay-only-when-server-uses-it it does
+        # start it, when the verdict says the server will use this coturn, and
+        # the doc says so and that --turn-profile forces it.
         doc = ' '.join(self.doc().split())
-        self.assertIn("`scripts/deploy-clean.sh` does not switch the server's call relay on "
-                      'and never changes `.env`', doc)
-        self.assertIn('use `scripts/launch.sh`', doc)
+        self.assertIn('`scripts/deploy-clean.sh` does not change `.env`', doc)
+        self.assertIn('rebuilds and recreates the `wabi-server` service', doc)
+        self.assertIn('only when', doc)
+        self.assertIn('`--turn-profile` starts coturn regardless', doc)
+        self.assertNotIn('does not switch the server\'s call relay on', doc)
+        # It named services the compose file does not define; that is repaired.
+        self.assertNotIn('names services that `docker-compose.yml` does not define', doc)
 
     def test_audit_report_does_not_claim_launch_never_prints_a_secret(self):
         rows = [line for line in AUDIT_REPORT.read_text().splitlines()
