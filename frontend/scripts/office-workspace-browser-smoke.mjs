@@ -34,6 +34,13 @@ try {
         export const getServerUrl=()=>location.origin;export const activeServerUrl=writable(location.origin);
         export const getAuthToken=()=>account.token;export const getStoredDbUserId=()=>account.id;
         export const getGuestSessionId=()=>null;export const onAuthSessionCleared=()=>()=>{};
+        // The add-on loader renews a stale token through $lib/api/authRefresh before it reads an
+        // add-on record, and that module links against the names below. The acceptance account
+        // holds one unexpired token and no refresh token, so the renewal ends without a request
+        // and nothing replaces or clears the token.
+        export const normalizeServerUrl=value=>{const text=String(value||'').trim();if(!text)return null;try{const url=new URL(/^https?:[/][/]/i.test(text)?text:'https://'+text);if(url.protocol!=='http:'&&url.protocol!=='https:')return null;return url.origin+(url.pathname==='/'?'':url.pathname.replace(/[/]+$/,''));}catch{return null;}};
+        export const authSessionGeneration=()=>0;export const getPersistedRefreshToken=()=>null;export const getRememberedWebAuthPair=()=>null;
+        export const setAuthToken=()=>{};export const clearAuthToken=()=>{};export const persistRememberedAuthAfterRefresh=()=>{};
         export const serverMembers=writable(accounts.map(a=>({dbUserId:a.id,username:a.name})));
         export const currentUser=writable({dbUserId:account.id,username:account.name});
         export const currentChannel=writable('');export const channels=writable([]);export const switchChannel=id=>currentChannel.set(id);`);
