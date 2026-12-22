@@ -377,7 +377,21 @@ class MediaProfile:
             "source": "relay",
         }
 
-    def update_livekit_permissions(self, payload: dict[str, Any]) -> dict[str, Any]:
+    def update_livekit_permissions(self, payload: dict[str, Any],
+                                   signs_bare_names: bool = False) -> dict[str, Any]:
+        """Change what one participant may do in a room.
+
+        For each mute the Wabi server sends one job per device and one for the bare
+        account name, 'user:42' (its api/media_permissions.rs). Today's server signs
+        join tokens for devices only, so nobody can be in the room under the bare
+        name and that job is done. Taken for a failure it is tried three times, and
+        a join token behind it then waits longer than the server does.
+
+        Every other absent participant is a failure, so that the job is tried again:
+        a device can still join with a token from before the mute. That holds for the
+        bare name too when this Wabi server has signed one (signs_bare_names), as
+        older servers do.
+        """
         self.ensure_token_signing_ready()
         if self.provider != "livekit":
             raise ControllerError("participant permissions require a LiveKit node")
@@ -408,6 +422,11 @@ class MediaProfile:
         }
         result = self.livekit_room_service("UpdateParticipant",
             {"room": room, "identity": identity, "permission": permission}, room)
+        if result is None:
+            if _is_bare_account(identity) and not signs_bare_names:
+                return {"updated": False, "notPresent": True, "identity": identity, "roomName": room}
+            raise ControllerError("the participant is not in the LiveKit room; "
+                                  "they may still join with an earlier token")
         if not isinstance(result, dict) or result.get("identity") != identity:
             raise ControllerError("LiveKit permission response identity mismatch")
         return {"updated": True, "identity": identity, "roomName": room}
@@ -492,6 +511,12 @@ def _says_not_found(answer: Any) -> bool:
     except (OSError, HTTPException, ValueError):
         return False
     return isinstance(body, dict) and body.get("code") == "not_found"
+
+
+def _is_bare_account(identity: str) -> bool:
+    """Whether this is an account without a device, such as 'user:42'."""
+    number = identity.removeprefix("user:")
+    return identity.startswith("user:") and number.isascii() and number.isdigit()
 
 
 def _refuse_shape(condition: bool, message: str) -> None:
@@ -932,6 +957,8 @@ class AuthoritySession:
         # The main loop and the removal worker can both bring the first job.
         self._bind_lock = threading.Lock()
         self._binding_unsaved = False
+        # Whether this Wabi server had a join token signed for a bare 'user:42'.
+        self._signs_bare_names = False
         self.profile = profile
         self.stop = stop
         # s1-node-removes-livekit-participants. Removals run on their own
@@ -1134,6 +1161,7 @@ class AuthoritySession:
         self._validate_target(payload)
         self._require_own_room(payload, payload.get("externalRoomName"))
         result = self.profile.mint_livekit_token(payload)
+        self._signs_bare_names |= _is_bare_account(payload["identity"])
         # A join token Wabi signed after a kick's cut-off means Wabi let this
         # device back in; the result itself never changes.
         self.note_admitted(payload)
@@ -1142,7 +1170,7 @@ class AuthoritySession:
     def update_participant_permissions(self, payload: dict[str, Any]) -> dict[str, Any]:
         self._validate_target(payload)
         self._require_own_room(payload, payload.get("externalRoomName"))
-        return self.profile.update_livekit_permissions(payload)
+        return self.profile.update_livekit_permissions(payload, self._signs_bare_names)
 
     def remove_room_participants(self, payload: dict[str, Any]) -> dict[str, Any]:
         """A kick or a channel ban takes one account out of the named rooms and
@@ -1777,8 +1805,10 @@ class AuthoritySession:
                 # Counts only: never log who was removed.
                 log(f"{self.label}: removal pass checked {result['roomsChecked']} rooms, "
                     f"removed {result['removed']}, {result['notPresent']} already gone")
-            else:
+            elif result["updated"]:
                 log(f"{self.label}: updated participant permissions")
+            else:
+                log(f"{self.label}: nobody is in the room under the bare account name; nothing to update")
 
 
 def pair_authority(

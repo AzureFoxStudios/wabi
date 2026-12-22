@@ -540,6 +540,48 @@ class MediaNodeControllerTests(unittest.TestCase):
                 with self.assertRaises(media_node.ControllerError):
                     self.permission_session(endpoint).update_participant_permissions(self.permission_payload())
 
+    # LiveKit's answer for somebody who is not in the room.
+    ABSENT = {"UpdateParticipant": (404, b'{"code":"not_found","msg":"participant does not exist"}')}
+
+    def test_a_grant_change_for_the_bare_account_name_is_done_when_nobody_has_it(self):
+        """The server sends one such job with every mute and signs join tokens for
+        devices only. As a failure it holds up everybody's join tokens."""
+        with permission_server(answers=self.ABSENT) as (endpoint, received):
+            session = self.permission_session(endpoint)
+            with mock.patch.object(session, "report_job") as report, \
+                    mock.patch.object(media_node, "log") as log:
+                session.handle_job({"jobId": "job-1", "kind": "media_relay", "payload": self.permission_payload()})
+        report.assert_called_once_with("job-1", True, result_payload={
+            "updated": False, "notPresent": True, "identity": "user:42",
+            "roomName": "wabi-tenant-a-room-local"})
+        self.assertEqual(len(received), 1)
+        self.assertNotIn("updated participant permissions", log.call_args.args[0])
+
+    def test_a_grant_change_for_an_absent_device_is_tried_again(self):
+        """The device can still join with a token from before the mute."""
+        with permission_server(answers=self.ABSENT) as (endpoint, _received):
+            session = self.permission_session(endpoint)
+            for identity in ("user:42:device:a", "user:42:", "user:42x", "user:", "guest:42", "user:\u0664\u0662"):
+                with self.subTest(identity=identity), self.assertRaisesRegex(
+                        media_node.ControllerError, "not in the LiveKit room") as refused:
+                    session.update_participant_permissions(dict(self.permission_payload(), identity=identity))
+                self.assertNotIn("42", str(refused.exception))
+        # Any other 404 says nothing about the participant.
+        with permission_server(answers={"UpdateParticipant": (404, b'{"code":"bad_route"}')}) as (endpoint, _received):
+            with self.assertRaisesRegex(media_node.ControllerError, "HTTP 404"):
+                self.permission_session(endpoint).update_participant_permissions(self.permission_payload())
+
+    def test_a_server_that_signs_bare_account_names_keeps_the_retry(self):
+        """Older Wabi servers did, so somebody can still join as 'user:42'."""
+        with permission_server(answers=self.ABSENT) as (endpoint, _received):
+            session = self.permission_session(endpoint)
+            token = dict(self.permission_payload(), operation="mint_token")
+            session.mint_token(dict(token, identity="user:7:device:a"))
+            self.assertFalse(session.update_participant_permissions(self.permission_payload())["updated"])
+            session.mint_token(dict(token, identity="user:7"))
+            with self.assertRaisesRegex(media_node.ControllerError, "not in the LiveKit room"):
+                session.update_participant_permissions(self.permission_payload())
+
     def test_permission_rpc_maps_allowed_sources_to_protocol_enum(self):
         with permission_server() as (endpoint, received):
             payload = self.permission_payload()
