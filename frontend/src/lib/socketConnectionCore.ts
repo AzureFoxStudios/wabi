@@ -1471,8 +1471,15 @@ export class SocketManager {
 			}).catch((error) => console.warn('[Socket] Failed to apply voice restrictions:', error));
 		});
 
-		on('voice-self-kicked', (payload: { channelId?: string; userId?: string }) => {
+		on('voice-self-kicked', (payload: { channelId?: string; userId?: string; reason?: string; until?: string | null }) => {
 			if (!payload?.channelId) return;
+			if (payload.reason === 'timeout') {
+				// One event per room; the first one already leaves them all.
+				if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(VOICE_REMOVED_EVENT, { detail: { channelId: payload.channelId, timeoutUntil: payload.until ?? null } }));
+				void import('./calling').then(({ leaveVoiceRoomsForTimeout }) => currentConnection() ? leaveVoiceRoomsForTimeout(sock) : undefined)
+					.catch((error) => console.warn('[Socket] Failed to leave voice after a timeout:', error));
+				return;
+			}
 			// The shell tells the person; this module raises no toasts.
 			const channelId = roomLeftByModerator(payload);
 			if (channelId && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(VOICE_REMOVED_EVENT, { detail: { channelId } }));

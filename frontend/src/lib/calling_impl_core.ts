@@ -1,9 +1,10 @@
 import { get } from 'svelte/store';
 import { releasePeerMicrophones, replacePeerMicrophone } from './peerMicrophone';
 import { requestVoiceAdmission, requestGroupCallAnswer, requestGroupCallStart, requestGroupCallReadmission } from './voiceAdmission';
-import { _ } from './i18n';
+import { _, currentLocale } from './i18n';
 import { getVoiceAdmission, setMutedByRoom, updateVoiceRestrictions, voiceAdmissionBlocksMicrophone } from './voiceAdmissionState';
 import { voiceRestrictionText } from './voiceRestrictionText';
+import { VoiceTimeoutError, voiceTimeoutText } from './voiceTimeout';
 import { registerCallSocketOwner } from './callSocketLifecycle';
 import { directCallName } from './callSessionTypes';
 import { OutgoingRingDeadline, noAnswerNotice } from './callRinging';
@@ -1609,8 +1610,9 @@ function readmitVoiceSession(socket: Socket, id: string, previous: VoiceRecovery
 			return get(localStream);
 		} catch (error) {
 			if (wanted()) {
-				const deafened = deafenedByStaffReason(id);
-				if (deafened) showToast(deafened, 'info');
+				if (error instanceof VoiceTimeoutError) error = toldAboutTimeout(error);
+				const told = error instanceof VoiceTimeoutError ? error.message : deafenedByStaffReason(id);
+				if (told) showToast(told, 'info');
 				await handleForcedVoiceLeave(socket, id);
 				pushVoiceChannelNotice(`Voice connection failed: ${error instanceof Error ? error.message : 'admission unavailable'}`);
 			}
@@ -1801,8 +1803,10 @@ async function joinVoiceChannelAttempt(socket: Socket, channelId: string, signal
 		// dialog. Its late catch must not erase a subsequent visit to this ID.
 		if (pendingVoiceJoins.get(channelId)?.controller.signal !== signal) throw error;
 		const cancelled = signal.aborted;
+		if (error instanceof VoiceTimeoutError) error = toldAboutTimeout(error);
 		const deafened = deafenedByStaffReason(channelId);
 		if (deafened) error = new Error(deafened);
+		const told = error instanceof VoiceTimeoutError ? error.message : deafened;
 		const selfDbId = callAccountId();
 		if (selfDbId) _removeVoiceChannelMember(channelId, `user-${selfDbId}`);
 		// A failed setup still owns peers and possibly screen/capture work.
@@ -1811,7 +1815,7 @@ async function joinVoiceChannelAttempt(socket: Socket, channelId: string, signal
 			notifyServer: socket.id === socketId,
 			notice: `Voice connection failed: ${error instanceof Error ? error.message : 'setup unavailable'}`
 		});
-		if (!cancelled && deafened) showToast(deafened, 'info');
+		if (!cancelled && told) showToast(told, 'info');
 		else if (!cancelled) handleMediaError(error as DOMException, 'starting');
 		throw error;
 	}
@@ -2002,6 +2006,23 @@ export async function handleForcedVoiceLeave(socket: Socket, channelId: string):
 	if (groupCallRun?.channelId === channelId && groupCallRun.socket === socket) { revokeGroupCall(channelId); return; }
 	if (voiceSocketOwners.get(channelId) !== socket && pendingVoiceJoins.get(channelId)?.socket !== socket) return;
 	await leaveVoiceChannel(socket, channelId, { notifyServer: false, notice: 'You were removed from the voice channel' });
+}
+
+/** The refusal in the person's own language and time. */
+function toldAboutTimeout(error: VoiceTimeoutError): VoiceTimeoutError {
+	return new VoiceTimeoutError(voiceTimeoutText('refused', error.until, get(_), get(currentLocale)), error.until);
+}
+
+/**
+ * A timeout ends every community voice room on this device, also one being joined or one the
+ * person is just being moved to. A direct or group call goes on.
+ */
+export async function leaveVoiceRoomsForTimeout(socket: Socket): Promise<void> {
+	const rooms = new Set([...voiceSocketOwners.keys(), ...pendingVoiceJoins.keys(), ...voiceRecoveries.keys(), ...get(listeningVoiceChannels)]);
+	if (activeVoiceChannelId) rooms.add(activeVoiceChannelId);
+	for (const room of rooms) {
+		if (groupCallRun?.channelId !== room) await leaveVoiceChannel(socket, room, { notifyServer: false });
+	}
 }
 
 export async function startCall(
