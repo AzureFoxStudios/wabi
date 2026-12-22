@@ -31,6 +31,8 @@ export type AdminPolicyKey =
 	| 'staff_peer_actions'
 	| 'ai_space_marking'
 	| 'bot_activity_log'
+	| 'bot_wake'
+	| 'ai_conversation_limits'
 	| 'guest_profile_images'
 	| 'guest_default_media';
 
@@ -165,7 +167,7 @@ export async function getAdminPolicy<T>(token: string, key: AdminPolicyKey): Pro
 		});
 		if (!res.ok) {
 			const error = (await safeJsonParse(res)) as Record<string, any>;
-			throw new Error(error.error || `Failed to load policy: ${key}`);
+			throw Object.assign(new Error(error.error || `Failed to load policy: ${key}`), { status: res.status });
 		}
 		return await res.json();
 	} finally {

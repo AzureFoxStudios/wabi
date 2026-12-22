@@ -1,10 +1,11 @@
 //! Message routes
 //!
-//! GET /api/messages/{channel_id}  — WDB history (session cache merge skipped for v1)
+//! GET /api/messages/{channel_id}  — WDB history (session cache merge skipped for v1):
+//!                                  the latest hundred, or with `?after=` the ones after a message
 //! POST /api/messages              — synchronous WDB write (WDB is in-process, no async fire needed)
 
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
@@ -63,6 +64,8 @@ struct MessageResponse {
     id: String,
     channel_id: String,
     user_id: String,
+    /// An AI account wrote it.
+    author_is_bot: bool,
     username: String,
     content: String,
     message_type: String,
@@ -84,7 +87,7 @@ struct MessageResponse {
     emoji_url: Option<String>,
 }
 
-fn message_to_response(m: wabidb::domain::Message, username: String) -> MessageResponse {
+fn message_to_response(m: wabidb::domain::Message, username: String, author_is_bot: bool) -> MessageResponse {
     let encrypted = crate::api::e2ee::is_ciphertext(&m.content);
     let files = crate::message_content::file_views(&m);
     let message_type = crate::message_content::message_type(&m).to_string();
@@ -92,6 +95,7 @@ fn message_to_response(m: wabidb::domain::Message, username: String) -> MessageR
         id: m.message_id,
         channel_id: m.channel_id,
         user_id: m.author_user_id.to_string(),
+        author_is_bot,
         username: if username.is_empty() { m.author_device_id } else { username },
         content: m.content,
         message_type,
@@ -107,18 +111,50 @@ fn message_to_response(m: wabidb::domain::Message, username: String) -> MessageR
     }
 }
 
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct HistoryQuery {
+    /// Only what was written after this message, oldest first.
+    pub(super) after: Option<String>,
+    /// 1 to 100; without it 100.
+    pub(super) limit: Option<u64>,
+}
+
+/// The answer for every message that cannot be read on from: unknown, of another
+/// room, or hidden from this caller. One removed from this room still marks a
+/// place in it, so that a reader does not lose its own.
+const NO_SUCH_MESSAGE: &str = "There is no such message in this room to read on from";
+
 pub(super) async fn get_messages(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
     Path(channel_id): Path<String>,
+    Query(query): Query<HistoryQuery>,
 ) -> Result<Json<MessageListResponse>> {
+    let limit = query.limit.unwrap_or(100);
+    if !(1..=100).contains(&limit) {
+        return Err(AppError::BadRequest("limit must be from 1 to 100".into()));
+    }
     let _membership = state.membership_gate.read().await;
-    let _authorization = auth.admit_current(&state).await?;
+    let authorization = auth.admit_current(&state).await?;
     let channel = crate::channel_access::require_access(&state, auth.user_id, &channel_id).await?;
-    let limit: u64 = 100;
-    let mut wdb_messages = state.wdb.list_messages_typed(&channel_id, limit).await?;
     // An AI account does not see chat from before the room last opened to it.
     let cutoff = crate::ai_spaces::history_cutoff(&state, &auth, &channel).await;
+    let (mut wdb_messages, more) = match query.after.as_deref() {
+        None => (state.wdb.list_messages_typed(&channel_id, limit).await?, None),
+        Some(after) => {
+            let no_such = || AppError::NotFound(NO_SUCH_MESSAGE.into());
+            let known = state.wdb.get_message_typed(after).await?;
+            if !known.is_some_and(|known| known.channel_id == channel_id && !crate::ai_spaces::is_hidden(cutoff, known.created_at_micros)) {
+                return Err(no_such());
+            }
+            let cursor = wabidb::projections::messages::MessagePageCursor::After(after);
+            let page = state.wdb.list_messages_page(&channel_id, cursor, limit as usize).await.map_err(|error| match error {
+                wabidb::error::WabiError::Validation { .. } => no_such(),
+                error => AppError::Wdb(error),
+            })?;
+            (page.0, Some(page.1))
+        }
+    };
     wdb_messages.retain(|message| !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros));
     let mut name_by_id: std::collections::HashMap<u64, String> = std::collections::HashMap::new();
     let distinct_ids: Vec<u64> = {
@@ -131,17 +167,13 @@ pub(super) async fn get_messages(
             name_by_id.insert(id, u.username);
         }
     }
-    let messages: Vec<MessageResponse> = wdb_messages
-        .into_iter()
-        .map(|m| {
-            let username = name_by_id
-                .get(&m.author_user_id)
-                .cloned()
-                .unwrap_or_default();
-            message_to_response(m, username)
-        })
-        .collect();
-    let has_more = messages.len() as u64 >= limit;
+    let mut messages = Vec::with_capacity(wdb_messages.len());
+    for m in wdb_messages {
+        let username = name_by_id.get(&m.author_user_id).cloned().unwrap_or_default();
+        let author_is_bot = authorization.is_bot_user(&state, m.author_user_id).await;
+        messages.push(message_to_response(m, username, author_is_bot));
+    }
+    let has_more = more.unwrap_or(messages.len() as u64 >= limit);
     Ok(Json(MessageListResponse { messages, has_more }))
 }
 
@@ -299,6 +331,7 @@ async fn send_message(
             id: message_id,
             channel_id: req.channel_id,
             user_id: sender_id.to_string(),
+            author_is_bot: false,
             username: sender_username,
             content: req.content,
             message_type,

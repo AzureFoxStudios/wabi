@@ -138,6 +138,9 @@ pub struct AppState {
     pub(crate) bot_requests: crate::auth_extractor::BotRequests,
     /// Where bots may post without a trigger, and the bot audit log.
     pub bot_policy: crate::bot_policy::BotPolicy,
+    /// What bots lately said in chat: one answer per message, and the limits
+    /// for AIs that answer each other.
+    pub bot_conversations: crate::bot_conversation::BotConversations,
     /// AI apps the owner connected to a Project, and who allowed them.
     pub ai_connections: crate::ai_connections::AiConnections,
     /// Ownership registry for files under `/uploads/` (ops metadata, not authz)
@@ -815,6 +818,7 @@ impl AppState {
             bots_paused_last: std::sync::atomic::AtomicU8::new(BOTS_UNKNOWN),
             bot_requests: Default::default(),
             bot_policy,
+            bot_conversations: Default::default(),
             ai_connections,
             upload_registry,
             media_registry,
@@ -1201,6 +1205,33 @@ impl AppState {
                 false
             }
         }
+    }
+
+    /// The owner's switch "AIs may answer each other" (`bot_wake`) and the four
+    /// limits for it (`ai_conversation_limits`), read from
+    /// `admin_policies.json` on every call. On, with the default limits, when
+    /// nothing was saved. What cannot be read is off, and 1 for each limit.
+    pub async fn ai_talk_policy(&self) -> (bool, crate::bot_conversation::Limits) {
+        use crate::bot_conversation::Limits;
+        let path = PathBuf::from(&self.config.data_dir).join("admin_policies.json");
+        let policies = match tokio::fs::read(&path).await {
+            Ok(bytes) => serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&bytes).map_err(|error| error.to_string()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return (true, Limits::DEFAULT),
+            Err(error) => Err(error.to_string()),
+        };
+        let policies = match policies {
+            Ok(policies) => policies,
+            Err(error) => {
+                tracing::warn!(%error, "AIs may not answer each other: admin_policies.json cannot be read");
+                return (false, Limits::STRICT);
+            }
+        };
+        let on = policies.get("bot_wake").map_or(Some(true), |stored| stored.get("ownerBotsWakeEachOther")?.as_bool());
+        let limits = policies.get("ai_conversation_limits").map_or(Some(Limits::DEFAULT), Limits::read);
+        if on.is_none() || limits.is_none() {
+            tracing::warn!("bot_wake or ai_conversation_limits is malformed; the strict side holds");
+        }
+        (on.unwrap_or(false), limits.unwrap_or(Limits::STRICT))
     }
 
     /// The owner's `bots_paused` switch ("Pause all bots"), read from

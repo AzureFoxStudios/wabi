@@ -864,6 +864,13 @@
    "gate": null
   },
   {
+   "method": "GET",
+   "path": "/bot/may-answer",
+   "handler": "handle_may_answer",
+   "source": "core/crates/wabi-server/src/api/bots.rs",
+   "gate": null
+  },
+  {
    "method": "POST",
    "path": "/bot/project-access",
    "handler": "handle_project_access",

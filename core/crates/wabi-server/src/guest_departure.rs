@@ -298,7 +298,7 @@ pub async fn admit_new_guest(app: &AppState, user_id: i64) -> crate::error::Resu
 
 /// Is this account one the guest reaper treats as a guest? Same rule as
 /// `reap_disconnected_guests_at`: no password hash. Bots are never guests.
-fn is_guest_row(user: &wabidb::domain::User) -> bool {
+pub(crate) fn is_guest_row(user: &wabidb::domain::User) -> bool {
     user.password_hash.is_empty() && !user.is_bot
 }
 
