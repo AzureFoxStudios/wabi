@@ -3,7 +3,6 @@
 import { writable } from 'svelte/store';
 // isInCall: AudioSettingsTab reads it since 0deef6bf (wave 1c) to decide whether to mirror connection details.
 export { audioProcessingRuntimeStatus, callTransportState, isInCall, spatialAudioDiagnostics, spatialAudioRuntimeStatus } from '../src/lib/callingStateStores';
-export const _ = writable((key: string) => key);
 export const DESKTOP_HELPER_PROFILE_KEY = 'smoke-helper';
 export const desktopHelperState = writable({ message: 'Off' });
 export const syncDesktopHelperService = async () => {};
