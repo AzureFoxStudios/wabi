@@ -3325,7 +3325,8 @@
     "leave_group_confirm": "Leave group",
     "leave_group_failed": "Could not leave the group. You are still a member.",
     "delete_title": "Delete this conversation?",
-    "delete_body": "It is deleted for both of you, with its shared notes. This cannot be undone.",
+    "delete_body": "It is removed for you, on all your devices, and what was in it does not come back. The other person keeps it until they delete it too. If they write again, it stays out of your list until you message them.",
+    "delete_body_bot": "It is deleted for good, with everything in it: a bot keeps no copy. This cannot be undone.",
     "delete_confirm": "Delete conversation",
     "delete_with": "Delete conversation with {name}",
     "leave_title": "Leave {name}",
@@ -9173,5 +9174,25 @@
     "load_failed": "The list could not be loaded.",
     "number": "account {id}",
     "inactive": "closed"
+  },
+  "file_offers": {
+    "title": "Direct file offers",
+    "label": "Who may offer you a file directly",
+    "hint": "A direct file goes from their device to yours. Friends means people whose friend request was accepted. This server keeps your choice with your account, so it holds on every device. Files between your own devices always work.",
+    "anybody": "Anybody",
+    "friends": "Friends",
+    "nobody": "Nobody",
+    "load_error": "Your choice could not be loaded, so it cannot be changed right now.",
+    "save_error": "The change was not saved. Your earlier choice still holds.",
+    "retry": "Try again"
+  },
+  "bot_workspace": {
+    "label": "Let bots change things in this chat",
+    "hint": "Off: bots here can read and answer, but not change notes, whiteboards, albums, forum posts or wiki pages. Every try is noted in the server owner's bot log.",
+    "short": "Bots may edit here",
+    "short_on": "Bots may edit",
+    "short_off": "Bots only read",
+    "load_error": "This setting could not be loaded. Bots are treated as switched off.",
+    "save_error": "The change was not saved."
   }
 }

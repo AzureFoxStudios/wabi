@@ -261,6 +261,14 @@ async function startOutgoingTransfer(
 	return transferId;
 }
 
+/** The server did not pass an offer on. Its words are the same whoever the person is. */
+export function handleP2PRefused(refusal: { transferId: string; error: string }): void {
+	const current = get(activeTransfers).find((transfer) => transfer.id === refusal.transferId);
+	if (!current || current.direction !== 'send' || isTerminalStatus(current.status)) return;
+	updateTransferStatus(refusal.transferId, 'failed', refusal.error);
+	cleanup(refusal.transferId);
+}
+
 async function sendFileChunks(
 	transferId: string,
 	dc: RTCDataChannel,

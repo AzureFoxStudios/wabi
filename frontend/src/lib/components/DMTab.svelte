@@ -26,6 +26,7 @@
 	import { pinnedDmIdsStore, prunePinnedDms, togglePinnedDm } from '$lib/pinDms';
 	import { getUserIdentityKey } from '$lib/localNicknames';
 	import { buildDmDirectoryUsers, getDmDirectoryKey } from '$lib/dmUserDirectory';
+	import { hasBotMember } from '$lib/dm/botSwitch';
 	import { buildDmPlaceholderChannel, findExistingDmChannel, getDmStableUserId, resolveDmOtherUser } from '$lib/dmConversations';
 	import { mediaUrl } from '$lib/mediaUrl';
 	import { inkFor } from '$lib/theme/identity';
@@ -315,7 +316,7 @@
 		}
 		const remove = await confirmAction({
 			title: $_('dm.delete_title'),
-			body: $_('dm.delete_body'),
+			body: $_(hasBotMember(channel.members ?? [], [...$serverMembers, ...$users]) ? 'dm.delete_body_bot' : 'dm.delete_body'),
 			confirm: $_('dm.delete_confirm'),
 			danger: true
 		});

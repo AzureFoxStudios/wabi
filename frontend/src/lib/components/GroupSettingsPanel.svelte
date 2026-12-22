@@ -7,6 +7,11 @@
 	import type { Channel, User } from '$lib/socket';
 	import { overlayStyle } from '$lib/overlayStyle';
 	import { mediaUrl } from '$lib/mediaUrl';
+	import { toStore } from 'svelte/store';
+	import { hasBotMember } from '$lib/dm/botSwitch';
+	import { createBotSwitch } from '$lib/dm/botWorkspaceToggle';
+	import { isGuestAccount } from '$lib/guestAccount';
+	import BotWorkspaceSwitch from './BotWorkspaceSwitch.svelte';
 
 	let { channel }: { channel: Channel } = $props();
 	let showAddMember = $state(false);
@@ -43,6 +48,10 @@
 		onlineUsers: $users, serverMembers: $serverMembers, currentUser: $currentUser, searchQuery: addSearchQuery
 	}).filter(user => /^user-[1-9][0-9]*$/.test(getDmDirectoryKey(user)) &&
 		!channel.members?.includes(getDmDirectoryKey(user))));
+
+	// Only a group with a bot in it has something to switch, and a guest may not.
+	let withBot = $derived(!isGuestAccount($currentUser) && hasBotMember(channel.members ?? [], [...$serverMembers, ...$users]));
+	const botSwitch = createBotSwitch(toStore(() => ({ id: channel.id, asked: withBot })));
 
 	async function perform(work: () => Promise<void>, after?: () => void) {
 		if (busy) return;
@@ -159,6 +168,10 @@
 			{/each}
 		</div>
 	</div>
+
+	{#if withBot}
+		<div class="settings-section"><BotWorkspaceSwitch setting={botSwitch} /></div>
+	{/if}
 
 	<div class="settings-section leave-section">
 		<button class="leave-btn" disabled={busy} onclick={handleLeave}>

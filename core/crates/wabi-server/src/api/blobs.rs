@@ -347,6 +347,7 @@ async fn list_blobs(
             is_owner,
             meta.channel_id.as_deref(),
             meta.uploaded_by.as_deref() == Some(caller.as_str()),
+            meta.uploaded_at.timestamp_micros(),
             &mut hidden_cache,
         )
         .await

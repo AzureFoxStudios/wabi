@@ -509,6 +509,14 @@ pub async fn notify_user(state: &AppState, user_id: i64, kind: PushKind, from: &
         debug!("push: skipped user={user_id} kind={kind:?} reason=not_a_registered_account");
         return;
     }
+    // A DM the account deleted wakes nobody. Asked here, when it is sent: the
+    // delete may have come after the message.
+    if matches!(kind, PushKind::DirectMessage)
+        && !matches!(state.conversation_hidden.is_deleted(channel_id, user_id), Ok(false))
+    {
+        debug!("push: skipped user={user_id} kind={kind:?} reason=conversation_deleted");
+        return;
+    }
     let preferences = state.push_store.preferences_for(user_id).await;
     if !kind.allowed(&preferences) {
         debug!("push: skipped user={user_id} kind={kind:?} channel={channel_id} reason=preferences_off");

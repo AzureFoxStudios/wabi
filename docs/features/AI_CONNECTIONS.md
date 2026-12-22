@@ -119,7 +119,7 @@ it. The member needs no @-mention.
   encryption is pending there the AI is told that it cannot use it.
 - After six messages in an hour without an answer the AI is refused until the member
   writes or the hour has passed. Messages that were deleted meanwhile count too.
-- Deleting the chat stops it. The AI cannot make it again; messaging the AI does.
+- Deleting the chat stops it. The AI cannot make it again; messaging the AI does. On the branch `claude/bold-pasteur-gfch5s` the delete also erases what was in the chat, so neither you nor the AI gets it back.
 - Wabi does not wake an AI. It sees an answer when it is running and looks.
 - Everything that stops the AI stops this too: pause, ban, sign out everywhere, a new bot
   key, removing the connection.

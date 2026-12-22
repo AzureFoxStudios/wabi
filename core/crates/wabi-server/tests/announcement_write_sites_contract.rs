@@ -31,12 +31,13 @@ use Class::*;
 /// Calls that include the Announcement step.
 const STAFF_CHECKED: &[&str] = &[
     "require_contribution(",
+    "require_contribution_write(",
     "ensure_channel_contributor(",
     "require_edit_participation(",
     "require_game_participation(",
 ];
 /// Calls that do not.
-const OPEN: &[&str] = &["require_participation(", "ensure_channel_participant("];
+const OPEN: &[&str] = &["require_participation(", "conversation_bots::require_write(", "ensure_channel_participant("];
 
 /// (file relative to src, enclosing fn, class, reason). One row per call.
 const TABLE: &[(&str, &str, Class, &str)] = &[
@@ -48,6 +49,9 @@ const TABLE: &[(&str, &str, Class, &str)] = &[
     ("api/albums.rs", "delete_item", Removal, "the uploader or higher staff deletes an album item"),
     ("api/bots.rs", "authorize_bot_post", CheckedAfter, "require_announcement_poster follows in the same fn"),
     ("api/channels.rs", "set_channel_retention", PrivateChatOnly, "called only for a DM or group; community rooms need an admin"),
+    ("api/conversation_bots.rs", "change", PrivateChatOnly, "refuses anything but a DM or group right after"),
+    ("api/conversation_bots.rs", "require_contribution_write", ContributionHelper, "its callers are listed here"),
+    ("api/conversation_bots.rs", "require_write", Helper, "its callers are listed here"),
     ("api/conversation_notes.rs", "require_conversation_write", PrivateChatOnly, "refuses anything but a DM or group right after"),
     ("api/forum.rs", "delete_post", Removal, "the author or higher staff deletes a post"),
     ("api/forum.rs", "mark_solution", Contribution, "adds or changes something others in the room see"),
@@ -94,8 +98,11 @@ const TABLE: &[(&str, &str, Class, &str)] = &[
     ("api/upload.rs", "complete_upload", Contribution, "adds or changes something others in the room see"),
     ("api/upload.rs", "init_upload", Contribution, "adds or changes something others in the room see"),
     ("api/whiteboard.rs", "put_board_document", Contribution, "adds or changes something others in the room see"),
+    ("api/whiteboard.rs", "put_board_document", Contribution, "adds or changes something others in the room see"),
     ("api/whiteboard.rs", "upload_whiteboard_font", Contribution, "adds or changes something others in the room see"),
     ("api/whiteboard.rs", "upload_whiteboard_font", Contribution, "adds or changes something others in the room see"),
+    ("api/whiteboard.rs", "upload_whiteboard_font", Contribution, "adds or changes something others in the room see"),
+    ("api/whiteboard.rs", "upload_whiteboard_image", Contribution, "adds or changes something others in the room see"),
     ("api/whiteboard.rs", "upload_whiteboard_image", Contribution, "adds or changes something others in the room see"),
     ("api/whiteboard.rs", "upload_whiteboard_image", Contribution, "adds or changes something others in the room see"),
     ("api/wiki.rs", "create_page", Contribution, "adds or changes something others in the room see"),
@@ -123,6 +130,8 @@ const TABLE: &[(&str, &str, Class, &str)] = &[
     ("socketio/group_members_messages.rs", "on_edit_message", CheckedAfter, "require_announcement_poster follows in the same fn"),
     ("socketio/whiteboard_ops.rs", "on_whiteboard_cursor", Contribution, "adds or changes something others in the room see"),
     ("socketio/whiteboard_ops.rs", "on_whiteboard_patch", Contribution, "adds or changes something others in the room see"),
+    ("socketio/whiteboard_ops.rs", "on_whiteboard_patch", Contribution, "adds or changes something others in the room see"),
+    ("socketio/whiteboard_ops.rs", "on_whiteboard_snapshot", Contribution, "adds or changes something others in the room see"),
     ("socketio/whiteboard_ops.rs", "on_whiteboard_snapshot", Contribution, "adds or changes something others in the room see"),
 ];
 

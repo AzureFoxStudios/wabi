@@ -24,11 +24,32 @@ pub fn routes(state: Arc<AppState>) -> axum::Router<Arc<AppState>> {
         .with_state(state)
 }
 
+/// The status of an incident whose DM was erased. There is no delete for one;
+/// it is emptied and counts as gone.
+pub(crate) const ERASED: &str = "erased";
+
+pub(crate) fn erased(incident: &wabidb::domain::Incident) -> bool {
+    incident.status == ERASED && incident.title.is_empty() && incident.description.is_empty()
+}
+
+/// The incident, unless it is from before this person deleted the DM.
+async fn incident_for(state: &AppState, user_id: i64, channel_id: &str, incident_id: &str) -> Result<Option<wabidb::domain::Incident>, AppError> {
+    let Some(incident) = state.wdb.get_incident(channel_id, incident_id).await? else { return Ok(None) };
+    if erased(&incident) {
+        return Ok(None);
+    }
+    let hidden = crate::channel_access::made_before_delete(state, user_id, channel_id, incident.created_at_micros).await?;
+    Ok((!hidden).then_some(incident))
+}
+
 async fn list_incidents(
     State(state): State<Arc<AppState>>,
+    axum::Extension(auth): axum::Extension<AuthUser>,
     Path(channel_id): Path<String>,
 ) -> Result<Json<Value>, AppError> {
-    let incidents = state.wdb.list_incidents(&channel_id).await?;
+    let cutoff = crate::channel_access::dm_cutoff_of(&state, auth.user_id, &channel_id).await?;
+    let mut incidents = state.wdb.list_incidents(&channel_id).await?;
+    incidents.retain(|incident| !erased(incident) && !crate::ai_spaces::is_hidden(cutoff, incident.created_at_micros));
     Ok(Json(json!({ "incidents": incidents })))
 }
 
@@ -50,7 +71,7 @@ async fn create_incident(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            let channel = crate::channel_access::require_contribution(&state, auth.user_id, auth.is_bot, &channel_id).await?;
+            let channel = crate::api::conversation_bots::require_contribution_write(&state, auth.user_id, auth.is_bot, &channel_id, "incident_create").await?;
             let _encryption_policy =
                 crate::api::e2ee::admit_readable_text(&state, &channel, auth.user_id, "Incidents").await?;
             let incident_id = state
@@ -77,11 +98,10 @@ async fn create_incident(
 
 async fn get_incident(
     State(state): State<Arc<AppState>>,
+    axum::Extension(auth): axum::Extension<AuthUser>,
     Path((channel_id, incident_id)): Path<(String, String)>,
 ) -> Result<Json<Value>, AppError> {
-    let incident = state
-        .wdb
-        .get_incident(&channel_id, &incident_id)
+    let incident = incident_for(&state, auth.user_id, &channel_id, &incident_id)
         .await?
         .ok_or_else(|| AppError::NotFound("incident not found".into()))?;
     Ok(Json(json!(incident)))
@@ -107,12 +127,10 @@ async fn update_incident(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            let channel = crate::channel_access::require_contribution(&state, auth.user_id, auth.is_bot, &channel_id).await?;
+            let channel = crate::api::conversation_bots::require_contribution_write(&state, auth.user_id, auth.is_bot, &channel_id, "incident_edit").await?;
             let _encryption_policy =
                 crate::api::e2ee::admit_readable_text(&state, &channel, auth.user_id, "Incidents").await?;
-            let existing = state
-                .wdb
-                .get_incident(&channel_id, &incident_id)
+            let existing = incident_for(&state, auth.user_id, &channel_id, &incident_id)
                 .await?
                 .ok_or_else(|| AppError::NotFound("incident not found".into()))?;
             // The assignee may move an incident along, but only the reporter
@@ -167,10 +185,8 @@ async fn resolve_incident(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            crate::channel_access::require_contribution(&state, auth.user_id, auth.is_bot, &channel_id).await?;
-            let existing = state
-                .wdb
-                .get_incident(&channel_id, &incident_id)
+            crate::api::conversation_bots::require_contribution_write(&state, auth.user_id, auth.is_bot, &channel_id, "incident_resolve").await?;
+            let existing = incident_for(&state, auth.user_id, &channel_id, &incident_id)
                 .await?
                 .ok_or_else(|| AppError::NotFound("incident not found".into()))?;
             if existing.assigned_user_id != Some(auth.user_id as u64) {

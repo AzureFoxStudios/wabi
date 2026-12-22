@@ -712,6 +712,8 @@ pub async fn run_with_modules(
                             }
                         };
                         last_full_sweep = Some(std::time::Instant::now());
+                        // Chats everyone deleted whose erase was cut short.
+                        crate::conversation_erase::finish_pending(&state).await;
                         let listed = channels
                             .into_iter()
                             .map(|channel| channel.channel_id)

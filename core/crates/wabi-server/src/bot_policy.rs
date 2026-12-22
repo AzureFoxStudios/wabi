@@ -52,6 +52,7 @@ pub struct AuditEvent {
     /// `post`, `post_refused`, `channel_granted`, `channel_revoked`,
     /// `unprompted_allowed`, `unprompted_removed`, `token_rotated`, `disabled`,
     /// `ai_space_closed`, `ai_space_opened`,
+    /// `workspace_write`, `workspace_write_refused` (a DM's or group's switch),
     /// `ai_allowed` (a member let an AI app use this bot's connection).
     pub event: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]

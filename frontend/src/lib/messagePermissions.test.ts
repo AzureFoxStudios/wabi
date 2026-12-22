@@ -61,12 +61,16 @@ describe('guests cannot react', () => {
 describe('who may pin a message (group_members_messages.rs, on_toggle_pin)', () => {
 	const base = { actorRole: 'admin', ownMessage: false, authorRole: 'member', privateConversation: false, peerSwitch: 'off' as const };
 
-	test('only the owner and admins pin, anywhere', () => {
+	test('in a community channel only the owner and admins pin', () => {
 		for (const actorRole of ['member', 'mod', 'guest']) {
-			for (const privateConversation of [false, true]) {
-				expect(canPinMessage({ ...base, actorRole, privateConversation })).toBe(false);
-				expect(canPinMessage({ ...base, actorRole, privateConversation, ownMessage: true })).toBe(false);
-			}
+			expect(canPinMessage({ ...base, actorRole })).toBe(false);
+			expect(canPinMessage({ ...base, actorRole, ownMessage: true })).toBe(false);
+		}
+	});
+
+	test('in a DM or group everyone pins anyone’s message', () => {
+		for (const actorRole of ['member', 'mod', 'admin', 'owner']) {
+			for (const authorRole of ['owner', 'admin', 'member', undefined]) expect(canPinMessage({ ...base, actorRole, authorRole, privateConversation: true })).toBe(true);
 		}
 	});
 
@@ -85,11 +89,6 @@ describe('who may pin a message (group_members_messages.rs, on_toggle_pin)', () 
 		expect(canPinMessage({ ...base, authorRole: 'admin', peerSwitch: 'on' })).toBe(true);
 		expect(canPinMessage({ ...base, authorRole: 'owner', peerSwitch: 'on' })).toBe(false);
 		expect(canPinMessage({ ...base, actorRole: 'mod', authorRole: 'mod', peerSwitch: 'on' })).toBe(false);
-	});
-
-	test('in a DM or group the rank rule does not apply', () => {
-		expect(canPinMessage({ ...base, authorRole: 'owner', privateConversation: true })).toBe(true);
-		expect(canPinMessage({ ...base, authorRole: 'admin', privateConversation: true })).toBe(true);
 	});
 
 	test('what the client cannot know is offered', () => {

@@ -1512,6 +1512,58 @@ async fn a_deleted_private_chat_is_not_opened_again_by_the_ai() {
     assert!(w.state.wdb.get_channel(&chat).await.unwrap().is_none());
 }
 
+/// Owner's answer 24, in the chat of a person with their own AI: deleting it
+/// takes the old messages from the AI too, at once and for good.
+#[tokio::test]
+async fn what_was_in_a_deleted_private_chat_never_reaches_the_ai_again() {
+    let r = rooms().await;
+    let w = &r.w;
+    let chat = private_chat(w.member, r.bot);
+    let member = token(&w.state, w.member, false, false);
+    let sent = r.tool("message_my_person", json!({"text": "canary from the AI"})).await;
+    w.json(Method::POST, "/api/messages", &member, json!({"channel_id": chat, "content": "canary from the person"})).await;
+    let people = [w.member, r.bot];
+    // The delete is saved for both in one write. Before the erase is done it is
+    // gone for the AI already.
+    w.state.conversation_hidden.delete_for(&chat, &people, chrono::Utc::now().timestamp_micros() + 1, &Default::default()).unwrap();
+    for erased in [false, true] {
+        if erased {
+            wabi_server::conversation_erase::finish_pending(&w.state).await;
+            assert!(w.state.wdb.get_channel(&chat).await.unwrap().is_none());
+            assert!(w.state.wdb.get_message_typed(sent["messageId"].as_str().unwrap()).await.unwrap().unwrap().is_deleted);
+        }
+        assert_eq!(r.tool("read_my_private_chat", json!({})).await["items"], json!([]), "erased: {erased}");
+        assert!(r.refused("message_my_person", &json!({"text": "Hello again"})).await.contains("deleted their private chat"), "erased: {erased}");
+    }
+    // The person opens it again and writes: the AI reads that, and only that.
+    let names = people.map(|id| format!("user-{id}"));
+    w.state.wdb.create_dm_channel(&chat, "DM", Some(&names), w.member as i64).await.unwrap();
+    w.json(Method::POST, "/api/messages", &member, json!({"channel_id": chat, "content": "a new start"})).await;
+    let read = r.tool("read_my_private_chat", json!({})).await;
+    assert!(read.to_string().contains("a new start") && !read.to_string().contains("canary"), "{read}");
+}
+
+/// Owner's answer 26: the switch for bots gives a person's own AI nothing.
+#[tokio::test]
+async fn the_bot_switch_gives_ones_own_ai_no_new_reach() {
+    let r = rooms().await;
+    let w = &r.w;
+    let chat = private_chat(w.member, r.bot);
+    r.tool("message_my_person", json!({"text": "Hello"})).await;
+    let member = token(&w.state, w.member, false, false);
+    let tools = || async { w.rpc(&r.id, &r.access, "tools/list", json!({})).await.1 };
+    let before = tools().await;
+    let path = format!("/api/conversation-bot-workspace/{chat}");
+    let (status, _) = w.json(Method::PUT, &path, &member, json!({"allowed": true})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(tools().await, before, "the switch changed what the AI is offered");
+    // Its sign-in opens no route of the chat, switched on or not.
+    let notes = format!("/api/conversation-notes/{chat}");
+    let note = json!({"content": r#"{"title":"t","text":"t"}"#});
+    let (status, answer) = w.json(Method::POST, &notes, &r.access, note).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{answer}");
+}
+
 #[tokio::test]
 async fn whatever_stops_an_ai_stops_its_private_chat() {
     let calls = [("message_my_person", json!({"text": "Hello"})), ("read_my_private_chat", json!({}))];

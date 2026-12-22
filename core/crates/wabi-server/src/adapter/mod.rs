@@ -60,6 +60,23 @@ pub struct WdbAdapter {
     /// whole; without this one of two at the same moment would undo the other.
     message_rewrite: tokio::sync::Mutex<()>,
     payment_write: tokio::sync::Mutex<()>,
+    /// Per room, the earliest date something new may get (`now_in`).
+    clock_floor: std::sync::OnceLock<ClockFloor>,
+}
+
+type ClockFloor = Box<dyn Fn(&str) -> i64 + Send + Sync>;
+
+impl WdbAdapter {
+    /// Set once, when the server starts (`ConversationHidden::first_free_micros`).
+    pub fn set_clock_floor(&self, floor: ClockFloor) {
+        let _ = self.clock_floor.set(floor);
+    }
+
+    /// The date for something new in this room: the clock, and later than that
+    /// only in a DM that was deleted while the clock was ahead.
+    pub fn now_in(&self, channel_id: &str) -> i64 {
+        now_micros().max(self.clock_floor.get().map_or(0, |floor| floor(channel_id)))
+    }
 }
 
 fn changes_roster(event_type: &str) -> bool {
@@ -179,6 +196,7 @@ impl WdbAdapter {
             wiki_write: tokio::sync::Mutex::new(()),
             message_rewrite: tokio::sync::Mutex::new(()),
             payment_write: tokio::sync::Mutex::new(()),
+            clock_floor: std::sync::OnceLock::new(),
         })
     }
 
@@ -2292,7 +2310,7 @@ impl WabiStore for WdbAdapter {
                 reason: "unknown album scope".into(),
             });
         }
-        let now = now_micros();
+        let now = self.now_in(scope_id);
         let record = AlbumRecord {
             album_id: String::new(),
             scope_type: scope_type.to_string(),
@@ -2474,7 +2492,7 @@ impl WabiStore for WdbAdapter {
         order_index: i64,
     ) -> Result<String> {
         use wabidb::projections::wiki::{encode_record, WikiPageRecord};
-        let now = now_micros();
+        let now = self.now_in(channel_id);
         let slug = if slug.is_empty() {
             slugify_title(title)
         } else {
@@ -2717,7 +2735,7 @@ impl WabiStore for WdbAdapter {
         category: Option<&str>,
     ) -> Result<String> {
         use wabidb::projections::forum::{encode_record, ForumPostRecord};
-        let now = now_micros();
+        let now = self.now_in(channel_id);
         let record = ForumPostRecord {
             post_id: String::new(),
             thread_id: String::new(),
@@ -2760,7 +2778,7 @@ impl WabiStore for WdbAdapter {
         tags: Option<&[String]>,
     ) -> Result<String> {
         use wabidb::projections::forum::{encode_record, ForumPostRecord};
-        let now = now_micros();
+        let now = self.now_in(channel_id);
         let record = ForumPostRecord {
             post_id: String::new(),
             thread_id: thread_id.to_string(),
@@ -3012,7 +3030,7 @@ impl WabiStore for WdbAdapter {
         reporter_user_id: u64,
     ) -> Result<String> {
         use wabidb::projections::incidents::{encode_record, IncidentRecord};
-        let now = now_micros();
+        let now = self.now_in(channel_id);
         let record = IncidentRecord {
             incident_id: String::new(),
             channel_id: channel_id.to_string(),
@@ -3797,7 +3815,7 @@ impl WabiStore for WdbAdapter {
         author_user_id: u64,
     ) -> Result<String> {
         use wabidb::projections::gallery::{encode_record, GalleryWorkRecord};
-        let now = now_micros();
+        let now = self.now_in(channel_id);
         let record = GalleryWorkRecord {
             work_id: String::new(),
             channel_id: channel_id.to_string(),
@@ -3938,7 +3956,7 @@ impl WabiStore for WdbAdapter {
         author_user_id: u64,
     ) -> Result<String> {
         use wabidb::projections::gallery::{encode_feedback_record, GalleryFeedbackRecord};
-        let now = now_micros();
+        let now = self.now_in(channel_id);
         let record = GalleryFeedbackRecord {
             feedback_id: String::new(),
             work_id: work_id.to_string(),

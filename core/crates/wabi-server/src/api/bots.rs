@@ -706,10 +706,10 @@ async fn store_bot_post(
             return Err(error);
         }
     };
-    let created_at_micros = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_micros() as i64)
-        .unwrap_or(0);
+    // Held until the people in the room have been told, as a person's message
+    // does: a DM deleted at this moment is deleted after they were, not between.
+    let publication = crate::channel_access::publication_gate(&state, &req.channel_id).lock().await;
+    let created_at_micros = state.wdb.now_in(&req.channel_id);
 
     let channel_force_spoiler = state
         .wdb
@@ -732,16 +732,13 @@ async fn store_bot_post(
     drop(retention_guard);
     drop(credential);
     drop(membership);
-    state
-        .bot_policy
-        .record(by_member(
-            AuditEvent::new(sender_id, "post")
-                .channel(&req.channel_id)
-                .message(&message_id)
-                .reply_to(req.reply_to.as_deref()),
-        ))
-        .await;
 
+    let posted = by_member(
+        AuditEvent::new(sender_id, "post")
+            .channel(&req.channel_id)
+            .message(&message_id)
+            .reply_to(req.reply_to.as_deref()),
+    );
     let message_view = json!({
         "id": message_id.clone(),
         "user": sender_username,
@@ -761,6 +758,8 @@ async fn store_bot_post(
         if let Some(io) = state.socket_io() {
             let _ = io.to(format!("user-{}", member.id)).emit("message", &json!({ "channelId": &req.channel_id, "message": message_view })).await;
         }
+        drop(publication);
+        state.bot_policy.record(posted).await;
         super::push::spawn_notify(state.clone(), member.id, super::push::PushKind::DirectMessage, sender_username.clone(), req.channel_id.clone());
         return Ok(Json(BotSendMessageResponse {
             message_id,
@@ -777,12 +776,10 @@ async fn store_bot_post(
         "message": message_view,
     });
     if let Some(io) = state.socket_io() {
-        let ch = req.channel_id.clone();
-        let payload = msg_payload.clone();
-        tokio::spawn(async move {
-            let _ = io.to(ch).emit("message", &payload).await;
-        });
+        let _ = io.to(req.channel_id.clone()).emit("message", &msg_payload).await;
     }
+    drop(publication);
+    state.bot_policy.record(posted).await;
 
     // H1b: fire webhook delivery for this message.
     crate::bot_delivery::deliver_unless_human_space(

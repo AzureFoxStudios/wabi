@@ -144,6 +144,20 @@ The follow-up Shared notes feature writes `conversation_notes.json` beside the W
 
 The sidecar holds readable note text for server-readable rooms and signed ciphertext envelopes for experimental encrypted rooms. Treat it and its backups as sensitive. A missing sidecar means no saved shared notes; an unreadable or damaged sidecar is preserved and note operations fail closed rather than silently replacing it. If recovery is needed, keep the damaged file for diagnosis and restore `conversation_notes.json` from a matching stopped backup with the corresponding WabiDB and `e2ee_state.json` state. Recipients still need their client-owned keys to decrypt encrypted notes. Removing a note or room from the live server does not erase earlier backups.
 
+## Choices about private chats
+
+On the branch `claude/bold-pasteur-gfch5s` only. Three small files in the data directory hold what people chose about their DMs and groups. None of them holds message text, but `conversation_hidden.json` shows who had a DM with whom, so treat it and its backups as private. Keep all three with the matching database.
+
+| File | What it holds | Missing | Cannot be read |
+|---|---|---|---|
+| `conversation_hidden.json` | who deleted which DM, and since when its history is hidden from them | nobody deleted anything | every DM is closed for everyone and leaves the lists; groups and channels work |
+| `conversation_bot_workspace.json` | the DMs and groups that let bots change notes, whiteboards, albums, forum posts and wiki pages | off in every chat | off in every chat; people are not affected |
+| `file_offer_policy.json` | who may offer each person a file directly | accepted friends only | no direct file offer passes; other uploads work |
+
+A damaged file does not stop the start, and Wabi never writes over it. Stop the server, keep the damaged file for diagnosis, put back the copy from the matching backup, and start again: the files are read only when the server starts. Removing `conversation_hidden.json` opens the DMs again, but **people then see the DMs they had deleted, with everything in them that was not erased yet**. The same happens when an older copy, or only the database, is restored. A DM that both people deleted is erased from the live server only, not from earlier backups.
+
+**Going back to an older version.** An older server ignores the three files and leaves them in place. While it runs: a deleted DM shows in the list again, with its history, for the person who deleted it; one person's delete removes the DM for both, as it used to; bots may change things in private chats without the switch; everybody may send direct file offers to everybody. An erase that was not finished stays unfinished. After you upgrade again the saved choices hold as before. Not rehearsed with an older binary.
+
 ## Field pilot sessions
 
 The optional local field pilot is disabled by default. Set `WABI_FIELD_PILOT=1` when starting the Authority for a supervised adult/test-account trial; `GET /api/field/capability` then returns `{"enabled":true}` to a signed-in caller. Since December 2026 (owner's answer 39; in `main` since 22 December 2026), every `/api/field` path answers 401 to a caller with no credential whether the pilot is on or off, so a stranger cannot tell whether it is on; a signed-in caller (guests and bots included) gets 404 when it is off. Only a server owner/admin can create a session. Invited registered participants must explicitly consent before seeing the shared session or reporting. No field session routes work when the flag is absent. The pilot writes `field_sessions_v1.json` in the Authority data directory. It contains the active session roster, consent state, and each participant's latest manual check-in and map position in **server-readable plaintext**. The Authority operator and anyone with the data directory or a stopped backup can read the file. The optional map image path points to a public `/uploads/` asset; use only a generic, non-sensitive background image.

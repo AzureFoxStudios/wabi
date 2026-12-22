@@ -65,6 +65,23 @@ pub struct UploadState {
 }
 
 impl UploadState {
+    /// Forget the unfinished uploads of an erased DM, with their bytes.
+    pub async fn drop_channel(&self, channel_id: &str) -> std::io::Result<()> {
+        let mut sessions = self.sessions.write().await;
+        let ids: Vec<String> = sessions.values().filter(|session| session.channel_id == channel_id)
+            .map(|session| session.upload_id.clone()).collect();
+        for id in ids {
+            if let Some(session) = sessions.get(&id) {
+                match tokio::fs::remove_file(&session.temp_path).await {
+                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+                    _ => {}
+                }
+            }
+            sessions.remove(&id);
+        }
+        Ok(())
+    }
+
     pub fn new() -> Self {
         Self::default()
     }

@@ -93,6 +93,9 @@ async fn authorized_album(state: &AppState, auth: &AuthUser, album_id: &str) -> 
         AppError::NotFound(_) => AppError::NotFound("Album not found".into()),
         error => error,
     })?;
+    if crate::channel_access::made_before_delete(state, auth.user_id, &album.scope_id, album.created_at_micros).await? {
+        return Err(AppError::NotFound("Album not found".into()));
+    }
     Ok(album)
 }
 
@@ -172,7 +175,9 @@ async fn list_albums(
         .wdb
         .list_albums(&query.scope_type, &query.scope_id)
         .await?;
+    let cutoff = crate::channel_access::dm_cutoff_of(&state, auth.user_id, &query.scope_id).await?;
     let mut albums: Vec<wabidb::domain::Album> = albums;
+    albums.retain(|album| !crate::ai_spaces::is_hidden(cutoff, album.created_at_micros));
     albums.sort_by(|a, b| b.updated_at_micros.cmp(&a.updated_at_micros));
     albums.truncate(query.limit.min(MAX_ALBUM_LIST_LIMIT) as usize);
     let mut result: Vec<Value> = Vec::new();
@@ -196,7 +201,7 @@ async fn create_album(
     admission
         .run(&operation_state, async move {
             require_scope(&state, &auth, &payload.scope_type, &payload.scope_id).await?;
-            let channel = crate::channel_access::require_contribution(&state, auth.user_id, auth.is_bot, &payload.scope_id).await?;
+            let channel = crate::api::conversation_bots::require_contribution_write(&state, auth.user_id, auth.is_bot, &payload.scope_id, "album_create").await?;
             let _encryption_policy =
                 crate::api::e2ee::admit_album_write(&state, &channel, auth.user_id).await?;
             let album_id = state
@@ -244,8 +249,7 @@ async fn delete_album(
     admission
         .run(&operation_state, async move {
             let album = authorized_album(&state, &auth, &album_id).await?;
-            crate::channel_access::require_participation(&state, auth.user_id, &album.scope_id)
-                .await?;
+            crate::api::conversation_bots::require_write(&state, auth.user_id, &album.scope_id, "album_delete").await?;
             crate::api::gallery::require_author_or_moderator(
                 &state,
                 &auth,
@@ -303,7 +307,7 @@ async fn add_item(
     admission
         .run(&operation_state, async move {
             let album = authorized_album(&state, &auth, &album_id).await?;
-            let channel = crate::channel_access::require_contribution(&state, auth.user_id, auth.is_bot, &album.scope_id).await?;
+            let channel = crate::api::conversation_bots::require_contribution_write(&state, auth.user_id, auth.is_bot, &album.scope_id, "album_item_add").await?;
             let _encryption_policy =
                 crate::api::e2ee::admit_album_write(&state, &channel, auth.user_id).await?;
             let item_id = state
@@ -342,8 +346,7 @@ async fn delete_item(
     admission
         .run(&operation_state, async move {
             let album = authorized_album(&state, &auth, &album_id).await?;
-            crate::channel_access::require_participation(&state, auth.user_id, &album.scope_id)
-                .await?;
+            crate::api::conversation_bots::require_write(&state, auth.user_id, &album.scope_id, "album_item_delete").await?;
             let item = state
                 .wdb
                 .list_items(&album_id)
@@ -388,6 +391,7 @@ async fn reorder_items(
     Path(album_id): Path<String>,
     Json(_payload): Json<ReorderItemsPayload>,
 ) -> Result<(StatusCode, Json<Value>)> {
+    // When this is built it is a write: ask `conversation_bots::require_write`.
     authorized_album(&state, &auth, &album_id).await?;
     // v1: reorder_items is not yet implemented through WabiDB.
     // The projection handles sort_order; a future card can add a
@@ -401,6 +405,7 @@ async fn set_featured(
     Path(album_id): Path<String>,
     Json(_payload): Json<SetFeaturedPayload>,
 ) -> Result<(StatusCode, Json<Value>)> {
+    // When this is built it is a write: ask `conversation_bots::require_write`.
     authorized_album(&state, &auth, &album_id).await?;
     // v1: set_featured is not yet persisted in the albums projection.
     // A future card can add is_featured to AlbumRecord.

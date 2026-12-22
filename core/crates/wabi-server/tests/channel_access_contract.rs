@@ -2981,11 +2981,14 @@ async fn conversation_events_reach_only_participants_and_legacy_changes_do_not_l
     assert!(state.wdb.get_channel(&dm).await.unwrap().is_some());
     creator.emit("delete-dm", json!({"channelId":dm})).await;
     creator.event("dm-deleted").await;
-    assert_eq!(participant.event("dm-deleted").await["channelId"], dm);
-    stranger.emit("join", json!("owner")).await;
-    stranger.event("init").await;
-    assert!(stranger.events.iter().all(|e| e[0] != "dm-deleted"));
-    assert!(state.wdb.get_channel(&dm).await.unwrap().is_none());
+    // Owner's answer 24: it is deleted for this person only. Nobody else is
+    // told, and the other person keeps it.
+    for other in [&mut stranger, &mut participant] {
+        other.emit("join", json!("someone")).await;
+        other.event("init").await;
+        assert!(other.events.iter().all(|e| e[0] != "dm-deleted"));
+    }
+    assert!(state.wdb.get_channel(&dm).await.unwrap().is_some());
 }
 
 #[path = "fixtures/group_revocation.rs"]
@@ -4512,7 +4515,13 @@ async fn timed_out_dm_participant_cannot_delete_the_dm() {
     peer.emit("delete-dm", json!({"channelId": dm})).await;
     let (name, event) = first_of(&mut peer, &["dm-error", "dm-deleted"]).await;
     assert_eq!(name, "dm-deleted", "{event}");
-    assert!(state.wdb.get_channel(&dm).await.unwrap().is_none());
+    // Owner's answer 24: a delete is for the person's own list, so the DM is
+    // gone for the peer and stays for the other person.
+    let reach = |uid: u64| {
+        let (state, dm) = (state.clone(), dm.clone());
+        async move { wabi_server::channel_access::require_access(&state, uid as i64, &dm).await.is_ok() }
+    };
+    assert!(!reach(invited).await && reach(member).await);
 }
 
 /// Owner's answer 24: messages whose retention ran out never come back when a

@@ -3325,7 +3325,8 @@
     "leave_group_confirm": "Salir del grupo",
     "leave_group_failed": "No se pudo salir del grupo. Sigues siendo miembro.",
     "delete_title": "¿Eliminar esta conversación?",
-    "delete_body": "Se elimina para ambos, junto con sus notas compartidas. Esta acción no se puede deshacer.",
+    "delete_body": "Se quita para ti, en todos tus dispositivos, y lo que contenía no vuelve. La otra persona la conserva hasta que también la elimine. Si vuelve a escribir, seguirá fuera de tu lista hasta que tú le escribas.",
+    "delete_body_bot": "Se elimina definitivamente, con todo su contenido: un bot no guarda copia. Esta acción no se puede deshacer.",
     "delete_confirm": "Eliminar conversación",
     "delete_with": "Eliminar conversación con {name}",
     "leave_title": "Salir de {name}",
@@ -9173,5 +9174,25 @@
     "load_failed": "No se pudo cargar la lista.",
     "number": "cuenta {id}",
     "inactive": "cerrada"
+  },
+  "file_offers": {
+    "title": "Ofertas directas de archivos",
+    "label": "Quién puede ofrecerte un archivo directamente",
+    "hint": "Un archivo directo va de su dispositivo al tuyo. Amistades son las personas cuya solicitud de amistad fue aceptada. Este servidor guarda tu elección con tu cuenta, así que vale en todos tus dispositivos. Los archivos entre tus propios dispositivos siempre funcionan.",
+    "anybody": "Cualquiera",
+    "friends": "Amistades",
+    "nobody": "Nadie",
+    "load_error": "No se pudo cargar tu elección, así que ahora no se puede cambiar.",
+    "save_error": "El cambio no se guardó. Sigue valiendo tu elección anterior.",
+    "retry": "Reintentar"
+  },
+  "bot_workspace": {
+    "label": "Permitir que los bots cambien cosas en este chat",
+    "hint": "Desactivado: los bots de aquí pueden leer y responder, pero no cambiar notas, pizarras, álbumes, publicaciones del foro ni páginas de la wiki. Cada intento queda anotado en el registro de bots del propietario del servidor.",
+    "short": "Los bots pueden editar aquí",
+    "short_on": "Los bots pueden editar",
+    "short_off": "Los bots solo leen",
+    "load_error": "No se pudo cargar este ajuste. Los bots se tratan como desactivados.",
+    "save_error": "El cambio no se guardó."
   }
 }

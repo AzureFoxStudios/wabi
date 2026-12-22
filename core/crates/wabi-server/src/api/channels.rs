@@ -217,8 +217,8 @@ async fn get_channel_retention_epochs(
     auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>> {
-    crate::channel_access::require_access(&state, auth.user_id, &id).await?;
-    let epochs = match crate::api::retention_policy::epochs(&state.config.data_dir, &id)? {
+    let channel = crate::channel_access::require_access(&state, auth.user_id, &id).await?;
+    let mut epochs = match crate::api::retention_policy::epochs(&state.config.data_dir, &id)? {
         Some(epochs) => epochs,
         None => {
             let label = match state.wdb.get_channel_retention(&id).await? {
@@ -229,6 +229,13 @@ async fn get_channel_retention_epochs(
             vec![crate::api::retention_policy::RetentionEpoch { from_micros: 0, label }]
         }
     };
+    if let Some(cutoff) = crate::channel_access::dm_history_cutoff(&state, auth.user_id, &channel)? {
+        // For somebody who deleted this DM once, the choice that held then is
+        // the first one: when it was changed before is not told.
+        let held = epochs.iter().rposition(|epoch| epoch.from_micros <= cutoff).unwrap_or(0);
+        epochs.drain(..held);
+        epochs[0].from_micros = 0;
+    }
     let epochs = epochs.into_iter().map(|epoch| serde_json::json!({
         "fromMicros": epoch.from_micros,
         "label": epoch.label,
@@ -275,7 +282,9 @@ async fn set_channel_retention(
             // metadata: tell only its members, never every socket.
             match state.wdb.list_channel_members(&id).await {
                 Ok(members) => {
+                    // A person who deleted the DM hears nothing about it.
                     let rooms: Vec<_> = members.into_iter()
+                        .filter(|member| matches!(crate::channel_access::dm_deleted_by(&state, member.user_id as i64, &channel), Ok(false)))
                         .map(|member| format!("user-{}", member.user_id)).collect();
                     if !rooms.is_empty() {
                         let _ = io.to(rooms).emit("channel-updated", &payload).await;
@@ -661,7 +670,7 @@ async fn join_channel(
         return Err(AppError::Forbidden("Banned from this channel".into()));
     }
     if crate::channel_access::is_conversation(channel.channel_kind) {
-        return if already_member { Ok(Json(serde_json::json!({ "joined": true, "channelId": id }))) }
+        return if already_member && !crate::channel_access::dm_deleted_by(&state, user_id, &channel)? { Ok(Json(serde_json::json!({ "joined": true, "channelId": id }))) }
             else { Err(AppError::Forbidden("Conversation membership required".into())) };
     }
     // Bots never join by themselves: the owner grants each channel through
@@ -702,7 +711,7 @@ async fn list_channel_reactions(
     Path(channel_id): Path<String>,
 ) -> Result<Json<Vec<serde_json::Value>>> {
     let channel = crate::channel_access::require_access(&state, auth.user_id, &channel_id).await?;
-    let cutoff = crate::ai_spaces::history_cutoff(&state, &auth, &channel).await;
+    let cutoff = crate::channel_access::history_cutoff(&state, &auth, &channel).await?;
     let mut messages = state.wdb.list_messages_typed(&channel_id, 100).await?;
     messages.retain(|message| !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros));
     let mut all_reactions = Vec::new();

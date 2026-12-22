@@ -209,17 +209,11 @@ fn resolve_upload_path(uploads_dir: &str, file_id: &str) -> PathBuf {
     })
 }
 
-/// Check channel access for a user + optional guest session.
-async fn can_access_channel(
-    state: &AppState,
-    user_id: Option<i64>,
-    _guest_session_id: Option<&str>,
-    channel_id: &str,
-) -> bool {
-    if let Some(uid) = user_id {
-        return crate::channel_access::require_access(state, uid, channel_id).await.is_ok();
-    }
-    false
+/// Access to the board's room, and to a board that this person did not leave
+/// behind when they deleted the DM.
+async fn can_open_board(state: &AppState, user_id: i64, board_id: &str, channel_id: &str) -> bool {
+    crate::channel_access::require_access(state, user_id, channel_id).await.is_ok()
+        && !crate::api::whiteboard_policy::closed_by_delete(state, user_id, board_id)
 }
 
 // ---------------------------------------------------------------------------
@@ -316,7 +310,7 @@ async fn upload_whiteboard_image(
         board_id.clone()
     };
 
-    if !can_access_channel(&state, Some(user_id), None, &channel_id).await {
+    if !can_open_board(&state, user_id, &board_id, &channel_id).await {
         return Ok(json_error_response(StatusCode::FORBIDDEN, "Access denied"));
     }
     crate::channel_access::require_contribution(&state, user_id, auth.is_bot, &channel_id).await?;
@@ -373,11 +367,12 @@ async fn upload_whiteboard_image(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            let _board = crate::api::whiteboard_policy::write_gate(&state, &board_id).lock().await;
             let channel = crate::channel_access::require_contribution(&state, user_id, auth.is_bot, &channel_id).await?;
-            // Board gate, then the encryption-policy lock (no path takes them in the other order).
+            // The encryption-policy lock, then the board gate, as a message send does.
             let _encryption_policy =
                 crate::api::e2ee::admit_readable_text(&state, &channel, user_id, "Whiteboards").await?;
+            let _board = crate::api::whiteboard_policy::write_gate(&state, &board_id).lock().await;
+            crate::channel_access::require_contribution(&state, user_id, auth.is_bot, &channel_id).await?;
             crate::api::whiteboard_policy::require_write(&state, user_id, &board_id, None).await?;
 
             // Create uploads dir if needed
@@ -469,7 +464,7 @@ async fn upload_whiteboard_font(
         board_id.clone()
     };
 
-    if !can_access_channel(&state, Some(user_id), None, &channel_id).await {
+    if !can_open_board(&state, user_id, &board_id, &channel_id).await {
         return Ok(json_error_response(StatusCode::FORBIDDEN, "Access denied"));
     }
     crate::channel_access::require_contribution(&state, user_id, auth.is_bot, &channel_id).await?;
@@ -536,11 +531,12 @@ async fn upload_whiteboard_font(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            let _board = crate::api::whiteboard_policy::write_gate(&state, &board_id).lock().await;
             let channel = crate::channel_access::require_contribution(&state, user_id, auth.is_bot, &channel_id).await?;
-            // Board gate, then the encryption-policy lock (no path takes them in the other order).
+            // The encryption-policy lock, then the board gate, as a message send does.
             let _encryption_policy =
                 crate::api::e2ee::admit_readable_text(&state, &channel, user_id, "Whiteboards").await?;
+            let _board = crate::api::whiteboard_policy::write_gate(&state, &board_id).lock().await;
+            crate::channel_access::require_contribution(&state, user_id, auth.is_bot, &channel_id).await?;
             crate::api::whiteboard_policy::require_write(&state, user_id, &board_id, None).await?;
 
             let uploads_dir = &state.config.uploads_dir;
@@ -633,7 +629,7 @@ async fn list_whiteboard_fonts(
         board_id.clone()
     };
 
-    if !can_access_channel(&state, Some(user_id), None, &channel_id).await {
+    if !can_open_board(&state, user_id, &board_id, &channel_id).await {
         return Ok(json_error_response(StatusCode::FORBIDDEN, "Access denied"));
     }
 
@@ -752,7 +748,7 @@ async fn serve_whiteboard_file(
         board_id.clone()
     };
 
-    if !can_access_channel(&state, Some(user_id), None, &channel_id).await {
+    if !can_open_board(&state, user_id, &board_id, &channel_id).await {
         return Ok(Response::builder()
             .status(StatusCode::FORBIDDEN)
             .body(Body::from("Access denied"))
@@ -826,7 +822,7 @@ async fn get_board_document(
         board_id.clone()
     };
 
-    if !can_access_channel(&state, Some(user_id), None, &channel_id).await {
+    if !can_open_board(&state, user_id, &board_id, &channel_id).await {
         return Ok(json_error_response(StatusCode::FORBIDDEN, "Access denied"));
     }
 
@@ -899,13 +895,14 @@ async fn put_board_document(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            let _board = crate::api::whiteboard_policy::write_gate(&state, &board_id).lock().await;
-            if !can_access_channel(&state, Some(user_id), None, &channel_id).await {
+            if !can_open_board(&state, user_id, &board_id, &channel_id).await {
                 return Ok(json_error_response(StatusCode::FORBIDDEN, "Access denied"));
             }
             let channel = crate::channel_access::require_contribution(&state, user_id, auth.is_bot, &channel_id).await?;
             let _encryption_policy =
                 crate::api::e2ee::admit_readable_text(&state, &channel, user_id, "Whiteboards").await?;
+            let _board = crate::api::whiteboard_policy::write_gate(&state, &board_id).lock().await;
+            crate::channel_access::require_contribution(&state, user_id, auth.is_bot, &channel_id).await?;
             crate::api::whiteboard_policy::require_write(&state, user_id, &board_id, Some(&parsed)).await?;
 
             // Version check: in-memory map first (shared with socket snapshot),

@@ -33,19 +33,14 @@ async fn can_moderate(
         })
 }
 
-/// The moment before which this room's posts are hidden from the caller, who
-/// is then an AI account (`crate::ai_spaces`).
+/// The moment before which this room's posts are hidden from the caller
+/// (`channel_access::history_cutoff`).
 async fn hidden_before(state: &AppState, auth: &AuthUser, channel_id: &str) -> Result<Option<i64>, AppError> {
-    if !auth.is_bot {
-        return Ok(None);
-    }
-    let channel = state.wdb.get_channel(channel_id).await?
-        .ok_or_else(|| AppError::NotFound("Channel not found".into()))?;
-    Ok(crate::ai_spaces::history_cutoff(state, auth, &channel).await)
+    crate::channel_access::history_cutoff_of(state, auth, channel_id).await
 }
 
-/// A post the caller may act on. One hidden from an AI account answers like a
-/// missing one, unless it wrote it.
+/// A post the caller may act on. One hidden from them answers like a missing
+/// one, unless an AI account wrote it itself.
 async fn live_post(
     state: &AppState,
     auth: &AuthUser,
@@ -59,7 +54,7 @@ async fn live_post(
         .get_forum_post(channel_id, thread_id, post_id)
         .await?
         .filter(|post| !post.is_deleted)
-        .filter(|post| post.author_user_id == auth.user_id as u64
+        .filter(|post| (auth.is_bot && post.author_user_id == auth.user_id as u64)
             || !crate::ai_spaces::is_hidden(cutoff, post.created_at_micros))
         .ok_or_else(|| AppError::NotFound("forum post not found".into()))
 }
@@ -127,6 +122,7 @@ pub(super) async fn create_thread(
     admission
         .run(&operation_state, async move {
             let channel = crate::channel_access::require_admitted_chat_participation(&state, &auth, &channel_id).await?;
+            crate::api::conversation_bots::admit_write(&state, auth.user_id, &channel, "forum_thread").await?;
             let _encryption_policy =
                 crate::api::e2ee::admit_readable_text(&state, &channel, auth.user_id, "Forum threads and posts").await?;
             let post_id = state
@@ -184,6 +180,7 @@ pub(super) async fn create_post(
     admission
         .run(&operation_state, async move {
             let channel = crate::channel_access::require_admitted_chat_participation(&state, &auth, &channel_id).await?;
+            crate::api::conversation_bots::admit_write(&state, auth.user_id, &channel, "forum_post").await?;
             let _encryption_policy =
                 crate::api::e2ee::admit_readable_text(&state, &channel, auth.user_id, "Forum threads and posts").await?;
             let _thread = thread_locks()
@@ -239,6 +236,7 @@ async fn update_post(
     admission
         .run(&operation_state, async move {
             let channel = crate::channel_access::require_admitted_chat_participation(&state, &auth, &channel_id).await?;
+            crate::api::conversation_bots::admit_write(&state, auth.user_id, &channel, "forum_edit").await?;
             let _encryption_policy =
                 crate::api::e2ee::admit_readable_text(&state, &channel, auth.user_id, "Forum threads and posts").await?;
             let _thread = thread_locks()
@@ -294,7 +292,7 @@ async fn delete_post(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            crate::channel_access::require_participation(&state, auth.user_id, &channel_id).await?;
+            crate::api::conversation_bots::require_write(&state, auth.user_id, &channel_id, "forum_delete").await?;
             let _thread = thread_locks()
                 .lock(&format!("{channel_id}:{thread_id}"))
                 .await;
@@ -342,7 +340,7 @@ async fn vote_post(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            crate::channel_access::require_contribution(&state, auth.user_id, auth.is_bot, &channel_id).await?;
+            crate::api::conversation_bots::require_contribution_write(&state, auth.user_id, auth.is_bot, &channel_id, "forum_vote").await?;
             let _thread = thread_locks()
                 .lock(&format!("{channel_id}:{thread_id}"))
                 .await;
@@ -381,7 +379,7 @@ async fn mark_solution(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            crate::channel_access::require_contribution(&state, auth.user_id, auth.is_bot, &channel_id).await?;
+            crate::api::conversation_bots::require_contribution_write(&state, auth.user_id, auth.is_bot, &channel_id, "forum_solution").await?;
             let _thread = thread_locks()
                 .lock(&format!("{channel_id}:{thread_id}"))
                 .await;

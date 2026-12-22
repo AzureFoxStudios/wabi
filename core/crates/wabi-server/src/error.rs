@@ -38,6 +38,10 @@ pub enum AppError {
     #[error("Conflict: {0}")]
     Conflict(String),
 
+    /// A check the answer depends on cannot be read right now. The text is sent.
+    #[error("Unavailable: {0}")]
+    ServiceUnavailable(String),
+
     #[error("Internal error: {0}")]
     Internal(String),
 
@@ -140,6 +144,7 @@ impl IntoResponse for AppError {
             Self::Forbidden(_) => "Forbidden",
             Self::NotFound(_) => "NotFound",
             Self::Conflict(_) => "Conflict",
+            Self::ServiceUnavailable(_) => "ServiceUnavailable",
             Self::Jwt(_) => "Jwt",
             Self::Wdb(wabidb::error::WabiError::Validation { command, .. })
                 if matches!(
@@ -161,6 +166,7 @@ impl IntoResponse for AppError {
             AppError::TooManyRequests(msg) => (StatusCode::TOO_MANY_REQUESTS, msg.clone()),
             AppError::NotFound(msg) => (StatusCode::NOT_FOUND, msg.clone()),
             AppError::Conflict(msg) => (StatusCode::CONFLICT, msg.clone()),
+            AppError::ServiceUnavailable(msg) => (StatusCode::SERVICE_UNAVAILABLE, msg.clone()),
             AppError::Jwt(msg) => (StatusCode::UNAUTHORIZED, msg.to_string()),
             AppError::Wdb(wabidb::error::WabiError::Validation { command, .. })
                 if command == "user_identity" =>

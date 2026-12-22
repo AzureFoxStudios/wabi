@@ -137,8 +137,9 @@ pub(super) async fn get_messages(
     let _membership = state.membership_gate.read().await;
     let authorization = auth.admit_current(&state).await?;
     let channel = crate::channel_access::require_access(&state, auth.user_id, &channel_id).await?;
-    // An AI account does not see chat from before the room last opened to it.
-    let cutoff = crate::ai_spaces::history_cutoff(&state, &auth, &channel).await;
+    // An AI account does not see chat from before the room last opened to it,
+    // nor a person what was in a DM before they deleted it.
+    let cutoff = crate::channel_access::history_cutoff(&state, &auth, &channel).await?;
     let (mut wdb_messages, more) = match query.after.as_deref() {
         None => (state.wdb.list_messages_typed(&channel_id, limit).await?, None),
         Some(after) => {
@@ -167,11 +168,18 @@ pub(super) async fn get_messages(
             name_by_id.insert(id, u.username);
         }
     }
+    let hidden_quotes = crate::message_content::hidden_quotes(
+        &state, crate::channel_access::dm_history_cutoff(&state, auth.user_id, &channel)?, &channel_id, wdb_messages.iter().filter_map(|m| m.extras.reply_to.as_deref()),
+    ).await?;
     let mut messages = Vec::with_capacity(wdb_messages.len());
     for m in wdb_messages {
         let username = name_by_id.get(&m.author_user_id).cloned().unwrap_or_default();
         let author_is_bot = authorization.is_bot_user(&state, m.author_user_id).await;
-        messages.push(message_to_response(m, username, author_is_bot));
+        let mut view = message_to_response(m, username, author_is_bot);
+        if view.reply_to.as_deref().is_some_and(|id| hidden_quotes.contains(id)) {
+            view.reply_to = None;
+        }
+        messages.push(view);
     }
     let has_more = more.unwrap_or(messages.len() as u64 >= limit);
     Ok(Json(MessageListResponse { messages, has_more }))
@@ -285,8 +293,7 @@ async fn send_message(
         let message_type = if e2ee { "text".to_string() } else { req.message_type.unwrap_or_else(|| "text".into()) };
         // A retention epoch must not be inserted between selecting Live/durable
         // mode and assigning the durable message its database timestamp.
-        let created_at_micros = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH).map(|d| d.as_micros() as i64).unwrap_or(0);
+        let created_at_micros = state.wdb.now_in(&req.channel_id);
         let is_live = state.channel_auto_delete_label.read().await.get(&req.channel_id).map(|s| s == "live").unwrap_or(false);
         let channel_force_spoiler = state.wdb.get_channel(&req.channel_id).await.ok().flatten().map(|c| c.force_spoiler).unwrap_or(false);
         let is_spoiler = if e2ee { false } else { req.is_spoiler || channel_force_spoiler };

@@ -24,7 +24,7 @@ import { getWabiDB } from '$lib/wabidb';
 import { groupMembership, captureGroupAccess } from './groupAccess';
 import { membershipRevision } from './groupMembership';
 import { cancelGroupOperations } from './groupOperations';
-import { updateGroupPanels } from './groupClientState';
+import { removeConversationView, updateGroupPanels } from './groupClientState';
 import { applyRemoteRecordingPresence } from './callRecordingPresence';
 import { applyServerRoleUpdate, parseServerRoleUpdate } from './serverRoleUpdates';
 import { isCurrentUserProfile } from './profileIdentity';
@@ -729,6 +729,14 @@ export class SocketManager {
 			for (const channel of nextChannels) if (channel.type === 'group') updateGroupPanels(channel);
 			channels.set(nextChannels);
 			_updatePinnedChannels();
+			// A DM deleted on another device while this one was away: it is not in the
+			// list any more, so nothing of it may stay on the screen either.
+			if (Array.isArray(payload?.channels)) {
+				const open = [get(selectedDmChannelId), get(centerDmChannelId), ...Object.keys(get(channelMessages))];
+				for (const id of new Set(open)) {
+					if (id?.startsWith('dm-') && !nextChannels.some((channel) => channel.id === id)) dropDm(id);
+				}
+			}
 			// WO-5: channel sessions register with the raw channel id as a
 			// placeholder name (channels load async). Now that the list is
 			// hydrated, resolve real names on any live call sessions so
@@ -967,35 +975,15 @@ export class SocketManager {
 			console.warn('[socket] dm-error', payload?.channelId, payload?.error);
 		});
 
+		/** Drop a DM this account deleted: from the lists, from memory and from the screen. */
+		const dropDm = (channelId: string) => {
+			const wasOpen = get(currentChannel) === channelId;
+			removeConversationView(channelId);
+			const next = get(currentChannel);
+			if (wasOpen && next) joinChannel(next);
+		};
 		on('dm-deleted', (payload: { channelId?: string }) => {
-			const channelId = payload?.channelId;
-			if (!channelId) return;
-			channels.update((list) => list.filter((channel) => channel.id !== channelId));
-			channelMessages.update((state) => {
-				if (!(channelId in state)) return state;
-				const next = { ...state };
-				delete next[channelId];
-				return next;
-			});
-			if (get(selectedDmChannelId) === channelId) {
-				selectedDmChannelId.set(null);
-				dmOtherUser.set(null);
-				selectedGroupChannel.set(null);
-			}
-			if (get(centerDmChannelId) === channelId) {
-				centerDmChannelId.set(null);
-				centerDmOtherUser.set(null);
-				centerGroupChannel.set(null);
-			}
-			_updatePinnedChannels();
-			if (get(currentChannel) === channelId) {
-				const remaining = get(channels);
-				const fallback = remaining.find((channel) => channel.type !== 'dm' && channel.type !== 'group') || remaining[0];
-				if (fallback?.id) {
-					currentChannel.set(fallback.id);
-					joinChannel(fallback.id);
-				}
-			}
+			if (payload?.channelId) dropDm(payload.channelId);
 		});
 
 		on('channel-messages', (payload: { channelId?: string; messages?: Message[] }) => {
@@ -1795,6 +1783,13 @@ export class SocketManager {
 					fileSize: payload.fileSize || 0
 				})
 			).catch((error) => console.warn('[Socket] Failed to handle P2P offer:', error));
+		});
+
+		on('p2p-error', (payload: { transferId?: string; error?: string }) => {
+			if (!payload?.transferId) return;
+			void import('./p2pFileTransfer').then(({ handleP2PRefused }) =>
+				handleP2PRefused({ transferId: payload.transferId!, error: payload.error || 'The file offer was not sent.' })
+			).catch((error) => console.warn('[Socket] Failed to handle P2P refusal:', error));
 		});
 
 		on('p2p-answer', (payload: { transferId?: string; senderId?: string; answer?: RTCSessionDescriptionInit }) => {
