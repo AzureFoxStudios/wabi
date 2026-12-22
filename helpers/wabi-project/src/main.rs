@@ -75,12 +75,20 @@ async fn dispatch(args: &[String]) -> Result<()> {
  "package"=>package(args),"agent"=>agent(args).await,_=>Err("Unknown helper command.".into())}
 }
 fn signals(cancel: CancellationToken) {
+    // Both handlers are in place when this returns. Installed by the task itself, they could come
+    // after an early stop signal, which then ended the process without its clean-up.
+    #[cfg(unix)]
+    let (mut int, mut term) = {
+        use tokio::signal::unix::{SignalKind, signal};
+        (
+            signal(SignalKind::interrupt()).unwrap(),
+            signal(SignalKind::terminate()).unwrap(),
+        )
+    };
     tokio::spawn(async move {
         #[cfg(unix)]
         {
-            let mut term =
-                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).unwrap();
-            tokio::select! {_=tokio::signal::ctrl_c()=>{},_=term.recv()=>{}}
+            tokio::select! {_=int.recv()=>{},_=term.recv()=>{}}
         }
         #[cfg(not(unix))]
         {
@@ -268,9 +276,11 @@ async fn gateway_main(args: &[String]) -> Result<()> {
     )?;
     let cancel = CancellationToken::new();
     signals(cancel.clone());
-    if !get("--control-socket").is_empty() {
-        start_control(g.clone(), get("--control-socket"), cancel.clone()).await?
-    }
+    let control = if get("--control-socket").is_empty() {
+        None
+    } else {
+        Some(start_control(g.clone(), get("--control-socket"), cancel.clone()).await?)
+    };
     if io::stdin().is_terminal() && io::stderr().is_terminal() {
         let g = g.clone();
         let cancel = cancel.clone();
@@ -300,6 +310,10 @@ async fn gateway_main(args: &[String]) -> Result<()> {
         .await
         .map_err(|_| "Gateway stopped")?;
     g.control("revoke");
+    // The control task removes the socket. Leaving before it has done so would make the next start fail.
+    if let Some(control) = control {
+        let _ = control.await;
+    }
     Ok(())
 }
 #[cfg(unix)]
@@ -307,7 +321,7 @@ async fn start_control(
     g: Arc<gateway::Gateway>,
     path: &str,
     cancel: CancellationToken,
-) -> Result<()> {
+) -> Result<tokio::task::JoinHandle<()>> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let path = PathBuf::from(path);
     if !path.is_absolute() {
@@ -326,7 +340,7 @@ async fn start_control(
         .map_err(|_| "Cannot inspect socket")?
         .ino();
     let semaphore = Arc::new(tokio::sync::Semaphore::new(4));
-    tokio::spawn(async move {
+    Ok(tokio::spawn(async move {
         loop {
             tokio::select! {_=cancel.cancelled()=>break,r=listener.accept()=>{let Ok((socket,_))=r else{break};let Ok(permit)=semaphore.clone().try_acquire_owned()else{continue};let g=g.clone();tokio::spawn(async move{let _permit=permit;let mut reader=BufReader::new(socket);let mut bytes=vec![];if let Ok(Ok(n))=tokio::time::timeout(std::time::Duration::from_secs(2),read_frame(&mut reader,&mut bytes,64)).await{if n<=64&&bytes.ends_with(b"\n"){let value=g.control(String::from_utf8_lossy(&bytes).trim());let _=reader.get_mut().write_all(format!("{value}\n").as_bytes()).await;}}});}}
         }
@@ -334,11 +348,14 @@ async fn start_control(
         if fs::symlink_metadata(&path).is_ok_and(|m| m.ino() == inode) {
             let _ = fs::remove_file(path);
         }
-    });
-    Ok(())
+    }))
 }
 #[cfg(not(unix))]
-async fn start_control(_: Arc<gateway::Gateway>, _: &str, _: CancellationToken) -> Result<()> {
+async fn start_control(
+    _: Arc<gateway::Gateway>,
+    _: &str,
+    _: CancellationToken,
+) -> Result<tokio::task::JoinHandle<()>> {
     Err("Control sockets require Unix.".into())
 }
 #[cfg(unix)]

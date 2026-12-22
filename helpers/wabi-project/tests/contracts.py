@@ -363,4 +363,25 @@ class LoopbackTests(unittest.TestCase):
   # Only under an http public URL can an address be an exact --callback and match an entry: it is then a loopback return.
   f=self.fixture(loopback=[self.LOOP]);c,t=f.link();self.assertEqual(f.rpc(t['access_token'])[0],200);s=f.start(c);self.assertEqual(s[0],200)
   self.assertEqual(self.policy(s),POLICY%' http://127.0.0.1:8999');self.assertIn(NOTICE%f.callback,s[2].decode());self.assertEqual(self.policy(f.request('/health')),POLICY%' http://127.0.0.1:8999')
+class StopTests(unittest.TestCase):
+ def test_59_a_stop_always_removes_the_control_socket(self):
+  # A socket left behind makes the next start fail. Both ways it could happen were races, so many gateways are
+  # stopped at once: when they are ready, and as early as the moment their socket appears.
+  for early in [False]*8+[True]*4:
+   with tempfile.TemporaryDirectory() as d:
+    p=pathlib.Path(d)/'connection.json';p.write_text(json.dumps({'version':1,'serverUrl':'https://wabi.example','channelId':'project_one','botToken':BOT}));p.chmod(0o600)
+    probes=[socket.socket() for _ in range(40)];[s.bind(('127.0.0.1',0)) for s in probes];ports=[s.getsockname()[1] for s in probes];[s.close() for s in probes]
+    running={pathlib.Path(d)/f'{n}.sock':subprocess.Popen([BIN,'gateway','--connection',p,'--public-url','https://plugin.example','--name','T','--callback','https://chatgpt.com/cb','--port',str(n),'--control-socket',f'{d}/{n}.sock'],stdin=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True) for n in ports}
+    try:
+     if not early:
+      for g in running.values():self.assertIn('listening on',g.stderr.readline())
+     waiting=dict(running);limit=time.monotonic()+20
+     while waiting:
+      self.assertLess(time.monotonic(),limit,'a control socket never appeared')
+      for path in [path for path in waiting if path.exists()]:waiting.pop(path).terminate()
+     self.assertEqual({g.wait(timeout=20) for g in running.values()},{0});self.assertEqual([path for path in running if path.exists()],[])
+    finally:
+     for g in running.values():
+      if g.poll() is None:g.kill();g.wait()
+      g.stderr.close()
 if __name__=='__main__':unittest.main(verbosity=2)
