@@ -204,9 +204,9 @@ PowerShell 7 on Linux only, never on Windows or under Windows PowerShell 5.1.
   one, and says so, only when the key is missing, a public example value or
   placeholder, or one the server or the bundled relay refuses. A new `JWT_SECRET`
   means everyone signs in again, and none is written when `WABI_JWT_KEY` is set
-  or the server has its own key in `data/wabi-server/jwt_secret`. While you have
-  the relay on with a switch or address you set yourself, it only warns about a
-  `TURN_HMAC_KEY` that the bundled relay refuses or that looks like a
+  or the server has its own key in `data/wabi-server/jwt_secret`. When you set
+  `WABI_TURN_URI` yourself, or switched the relay on yourself, it only warns
+  about a `TURN_HMAC_KEY` that the bundled relay refuses or that looks like a
   placeholder, because a relay on another machine may use it. It stops before
   writing anything when `WABI_JWT_KEY`, or a `JWT_SECRET` on more than one line,
   is one the server refuses, or when the server has data and no sign-in key in

@@ -1168,10 +1168,11 @@ function Write-WabiEnvFiles {
   $enabledByHand = $hasEnabled -and ($enabledLines.Count -gt 1 -or $markSwitch.Length -eq 0 -or -not ($enabledText -eq $markSwitch))
   $uriByHand = (-not $uriLines.Sure) -or ($hasUri -and ($uriLines.Count -gt 1 -or [string]::IsNullOrEmpty($markUri) -or
     -not [string]::Equals($uriText, $markUri, [System.StringComparison]::OrdinalIgnoreCase)))
-  $uriHandText = $uriByHand -and -not [string]::IsNullOrWhiteSpace($uriText)
-  # True when .env has the relay on, or perhaps on, and the operator set its
-  # switch or its address: the relay may then run elsewhere, with this key.
-  $relayMayBeOwn = (-not $enabledLines.Sure) -or (($enabledText -in @('true', '1')) -and ($enabledByHand -or $uriByHand))
+  $uriHandText = $uriByHand -and ((-not $uriLines.Sure) -or -not [string]::IsNullOrWhiteSpace($uriText))
+  # True when the operator set the relay's address, also while the relay is off,
+  # or when .env has the relay on, or perhaps on, and the operator set its switch:
+  # the relay may then run elsewhere, with this key.
+  $relayMayBeOwn = $uriHandText -or (-not $enabledLines.Sure) -or (($enabledText -in @('true', '1')) -and ($enabledByHand -or $uriByHand))
 
   # A usable sign-in key and relay key are kept. $jwtSecret is a new JWT_SECRET
   # or "" when this run writes none; $turnSecret is the TURN_HMAC_KEY in force.

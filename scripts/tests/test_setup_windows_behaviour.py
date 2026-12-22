@@ -2222,7 +2222,9 @@ class WindowsEnvReadingTest(unittest.TestCase):
         cases = {'empty, by hand': ('', by_hand), 'example, by hand': ('REPLACE_ME_openssl_rand_base64_32', by_hand),
                  'refused, own relay': ('q7#word', self.OWN_RELAY),
                  'refused, no switch': ('q7#word', ''),
-                 'refused, off by hand': ('q7#word', by_hand.replace('=true', '=false'))}
+                 'refused, off by hand': ('q7#word', 'WABI_TURN_ENABLED=false\n'),
+                 'empty, address by hand': ('', by_hand.replace('=true', '=false')),
+                 'example, address by hand': ('REPLACE_ME_openssl_rand_base64_32', by_hand.replace('=true', '=false'))}
         outs = self.run_all({name: {'env': self.one_key(*case)} for name, case in cases.items()})
         for name, out in outs.items():
             with self.subTest(case=name):
@@ -2232,7 +2234,27 @@ class WindowsEnvReadingTest(unittest.TestCase):
                 self.assertRegex(out['env'].splitlines()[1], rb'^TURN_HMAC_KEY=[A-Za-z0-9+/=]{40,}$')
                 self.assertEqual(len(out['copies']), 1)
                 self.assert_not_shown(out, 'q7', 'REPLACE_ME')
-                self.assertEqual(out['result']['RelayOn'], name != 'refused, off by hand')
+                self.assertEqual(out['result']['RelayOn'], 'off by hand' not in name and 'address by hand' not in name)
+
+    def test_the_key_of_a_relay_elsewhere_is_kept_while_the_relay_is_off(self):
+        # The operator's address says whose key it is, not the switch.
+        own_switch = self.OWN_RELAY.replace(f'WABI_TURN_URI={self.URI}', f'WABI_TURN_URI={self.OUTSIDE}')
+        address = f'WABI_TURN_URI={self.OUTSIDE}\n'
+        rests = {'own switch, declined twice': (own_switch, False, 2), 'own switch, chosen after it': (
+                     own_switch.replace('=true', '=false'), True, 1),
+                 'off by hand': (f'WABI_TURN_ENABLED=false\n{address}', True, 1), 'no switch': (address, True, 1),
+                 'address not plain': ('WABI_TURN_ENABLED=false\nWABI_TURN_URI=${RELAY_URI}\n', False, 1)}
+        outs = self.run_all({f'{key}, {name}': {'env': self.one_key(key, rest), 'enable_turn': turn, 'runs': runs}
+                             for key in ('q7#word-for-our-own-relay-2024', '<q7-for-our-own-relay-2024')
+                             for name, (rest, turn, runs) in rests.items()})
+        for name, out in outs.items():
+            with self.subTest(case=name):
+                self.ok(out)
+                self.assertTrue(out['env'].splitlines()[1] == out['old'].splitlines()[1], 'the key changed')
+                self.assertNotIn('Made a new TURN_HMAC_KEY', out['text'])
+                self.assertIn('This script left it as it is, because you set the relay in .env yourself.', out['text'])
+                self.assertFalse(out['result']['RelayOn'])
+                self.assert_not_shown(out, 'q7')
 
     def test_a_new_relay_key_is_named_beside_a_relay_set_by_hand(self):
         by_hand = f'WABI_TURN_ENABLED=true\nWABI_TURN_URI={self.OUTSIDE}\n'
