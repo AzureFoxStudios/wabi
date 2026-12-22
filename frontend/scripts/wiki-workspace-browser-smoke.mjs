@@ -6,7 +6,7 @@ import { createWriteStream } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import net from 'node:net';
-import { createServer } from 'vite';
+import { createServer } from './browser-check-setup.mjs';
 import { chromium } from 'playwright';
 import { waitForAppShell } from './smoke-shell.mjs';
 
@@ -45,7 +45,7 @@ try {
 	const origin = `http://127.0.0.1:${vite.httpServer.address().port}`;
 	browser = await chromium.launch({ headless: false, executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH });
 	page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-	page.setDefaultTimeout(15000);
+	page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(90_000);
 	const errors = [];
 	page.on('pageerror', error => errors.push(error.message));
 	await page.addInitScript(({ backend, account }) => {
@@ -68,9 +68,17 @@ try {
     const channel = await created.json();
     await page.reload({ waitUntil: 'networkidle' });
     await page.getByText('wiki_journey', { exact: true }).first().click();
-    await page.getByRole('button', { name: '+ New Page', exact: true }).click();
-    await page.getByPlaceholder('Page title...').fill('Pilot guide');
-    await page.getByPlaceholder('Write wiki content in markdown...').fill('Original guide body');
+    const pageTitle = wiki => wiki.getByRole('textbox', { name: 'Page title', exact: true });
+    const pageText = wiki => wiki.getByRole('textbox', { name: 'Page text', exact: true });
+    const textOf = async wiki => (await pageText(wiki).innerText()).trim();
+    const answerDiscard = async (title, confirm) => {
+        const question = page.getByRole('alertdialog', { name: title }).or(page.getByRole('dialog', { name: title }));
+        await question.getByRole('button', { name: confirm, exact: true }).click();
+        await question.waitFor({ state: 'hidden' });
+    };
+    await page.getByRole('button', { name: 'New page', exact: true }).click();
+    await pageTitle(page).fill('Pilot guide');
+    await pageText(page).fill('Original guide body');
     await page.screenshot({ path: `${scratch}/wiki-create-desktop.png` });
     let creates = 0;
     let releaseCreate;
@@ -81,42 +89,56 @@ try {
         await createGate;
         await route.continue();
     });
-    await page.getByRole('button', { name: 'Create', exact: true }).dblclick();
+    await page.getByRole('button', { name: 'Create page', exact: true }).dblclick();
     await page.getByRole('button', { name: 'Creating…', exact: true }).waitFor();
     assert.equal(await page.getByRole('button', { name: 'Creating…', exact: true }).isDisabled(), true);
     releaseCreate();
 
-    await page.getByRole('button', { name: 'Edit', exact: true }).click();
-    await page.locator('.wiki-edit-body').fill('Unsaved draft must survive refresh');
-    await page.getByRole('button', { name: 'Refresh pages', exact: true }).click();
+    await page.getByRole('button', { name: 'Edit page', exact: true }).click();
+    await pageText(page).fill('Unsaved draft must survive refresh');
+    // Coming back to the channel loads its pages again under the open draft.
+    const reopenWiki = async () => {
+        await page.getByText('general', { exact: true }).first().click();
+        await pageText(page).waitFor({ state: 'hidden' });
+        const loaded = page.waitForResponse(response => response.url().endsWith(`/wiki/${channel.id}/pages`));
+        await page.getByText('wiki_journey', { exact: true }).first().click();
+        assert.equal((await loaded).status(), 200);
+    };
+    await reopenWiki();
     await page.getByRole('button', { name: 'Save', exact: true }).waitFor();
-    assert.equal(await page.locator('.wiki-edit-body').inputValue(), 'Unsaved draft must survive refresh');
+    assert.equal(await textOf(page), 'Unsaved draft must survive refresh');
     await page.screenshot({ path: `${scratch}/wiki-draft-refresh.png` });
     await page.evaluate(async () => {
         const { layoutStore } = await import('/src/lib/layoutStore.ts');
         layoutStore.openRightPanel('wiki');
     });
     const panelWiki = page.locator('.right-panel-embedded .wiki-channel');
-    await panelWiki.getByText('Pilot guide', { exact: true }).first().click();
-    await panelWiki.getByRole('button', { name: 'Edit', exact: true }).click();
-    await panelWiki.locator('.wiki-edit-body').fill('Independent panel draft');
+    // The narrow panel folds the page tree behind Pages; it opened on the page last read here.
+    const panelTree = () => panelWiki.getByRole('button', { name: 'Pages', exact: true }).click();
+    await panelWiki.locator('.wiki-article-title').filter({ hasText: 'Pilot guide' }).waitFor();
+    const reloaded = page.waitForResponse(response => response.url().endsWith(`/wiki/${channel.id}/pages`));
+    await panelWiki.getByRole('button', { name: 'Page actions', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Reload pages', exact: true }).click();
+    assert.equal((await reloaded).status(), 200);
+    await panelWiki.getByRole('button', { name: 'Edit page', exact: true }).click();
+    await pageText(panelWiki).fill('Independent panel draft');
     const centerWiki = page.locator('.main-content .wiki-channel');
-    assert.equal(await centerWiki.locator('.wiki-edit-body').inputValue(), 'Unsaved draft must survive refresh');
-    await panelWiki.getByRole('button', { name: 'Refresh pages', exact: true }).click();
-    await panelWiki.getByRole('button', { name: 'Save', exact: true }).waitFor();
-    assert.equal(await panelWiki.locator('.wiki-edit-body').inputValue(), 'Independent panel draft');
-    assert.equal(await centerWiki.locator('.wiki-edit-body').inputValue(), 'Unsaved draft must survive refresh');
+    assert.equal(await textOf(centerWiki), 'Unsaved draft must survive refresh');
+    assert.equal(await textOf(panelWiki), 'Independent panel draft');
+    assert.equal(await textOf(centerWiki), 'Unsaved draft must survive refresh');
     assert.equal(await panelWiki.evaluate(node => node.scrollWidth <= node.clientWidth + 1), true, 'panel Wiki has no horizontal overflow');
-    const newPage = await panelWiki.getByRole('button', { name: '+ New Page', exact: true }).boundingBox();
+    await panelTree();
+    const newPage = await panelWiki.getByRole('button', { name: 'New page', exact: true }).boundingBox();
     const panelBounds = await panelWiki.boundingBox();
-    assert.ok(newPage.x + newPage.width <= panelBounds.x + panelBounds.width + 1, 'New Page fits inside panel');
+    assert.ok(newPage.x + newPage.width <= panelBounds.x + panelBounds.width + 1, 'New page fits inside panel');
+    await panelTree();
     await page.screenshot({ path: `${scratch}/wiki-two-editors.png` });
     await page.evaluate(async () => { const { layoutStore } = await import('/src/lib/layoutStore.ts'); layoutStore.closeRightPanel(); });
     await panelWiki.waitFor({ state: 'hidden' });
     await page.evaluate(async () => { const { layoutStore } = await import('/src/lib/layoutStore.ts'); layoutStore.openRightPanel('wiki'); });
-    await panelWiki.locator('.wiki-edit-body').waitFor();
-    assert.equal(await panelWiki.locator('.wiki-edit-body').inputValue(), 'Independent panel draft', 'panel draft restores after closing');
-    assert.equal(await centerWiki.locator('.wiki-edit-body').inputValue(), 'Unsaved draft must survive refresh');
+    await pageText(panelWiki).waitFor();
+    assert.equal(await textOf(panelWiki), 'Independent panel draft', 'panel draft restores after closing');
+    assert.equal(await textOf(centerWiki), 'Unsaved draft must survive refresh');
     let releasePanelSave, panelSaveStarted;
     const panelSaveGate = new Promise(resolve => { releasePanelSave = resolve; });
     const panelSaveReady = new Promise(resolve => { panelSaveStarted = resolve; });
@@ -127,28 +149,32 @@ try {
     });
     await panelWiki.getByRole('button', { name: 'Save', exact: true }).click();
     await panelSaveReady;
-    await panelWiki.locator('.wiki-edit-body').fill('Typing after the submitted snapshot');
+    // The text waits for the save; the title can still be typed and must outlive the answer.
+    assert.equal(await pageText(panelWiki).getAttribute('contenteditable'), 'false', 'the text is read-only while its save is out');
+    await pageTitle(panelWiki).fill('Typing after the submitted snapshot');
     await page.evaluate(async () => { const { layoutStore } = await import('/src/lib/layoutStore.ts'); layoutStore.closeRightPanel(); });
     await panelWiki.waitFor({ state: 'hidden' });
     await page.evaluate(async () => { const { layoutStore } = await import('/src/lib/layoutStore.ts'); layoutStore.openRightPanel('wiki'); });
-    await panelWiki.locator('.wiki-edit-body').waitFor();
-    assert.equal(await panelWiki.getByRole('button', { name: 'Save', exact: true }).isDisabled(), true);
+    await pageText(panelWiki).waitFor();
+    assert.equal(await panelWiki.getByRole('button', { name: 'Saving…', exact: true }).isDisabled(), true);
     releasePanelSave();
-    await page.waitForFunction(() => !document.querySelector('.right-panel-embedded .wiki-edit-save-btn')?.disabled);
-    assert.equal(await panelWiki.locator('.wiki-edit-body').inputValue(), 'Typing after the submitted snapshot', 'late acknowledgement preserves later typing');
+    await panelWiki.getByRole('button', { name: 'Save', exact: true }).waitFor();
+    assert.equal(await panelWiki.getByRole('button', { name: 'Save', exact: true }).isEnabled(), true);
+    assert.equal(await pageTitle(panelWiki).inputValue(), 'Typing after the submitted snapshot', 'late acknowledgement preserves later typing');
     assert.equal(panelSaveRequests, 1);
     await page.unroute('**/api/wiki/*/pages/*');
-    page.once('dialog', dialog => dialog.accept());
     await panelWiki.getByRole('button', { name: 'Cancel', exact: true }).click();
-    await panelWiki.getByRole('button', { name: '+ New Page', exact: true }).click();
-    await panelWiki.locator('.wiki-edit-title').fill('Recovered new page');
-    await panelWiki.locator('.wiki-edit-body').fill('New page draft in the panel');
+    await answerDiscard('Discard your changes to this page?', 'Discard changes');
+    await panelTree();
+    await panelWiki.getByRole('button', { name: 'New page', exact: true }).click();
+    await pageTitle(panelWiki).fill('Recovered new page');
+    await pageText(panelWiki).fill('New page draft in the panel');
     await page.evaluate(async () => { const { layoutStore } = await import('/src/lib/layoutStore.ts'); layoutStore.closeRightPanel(); });
     await panelWiki.waitFor({ state: 'hidden' });
     await page.evaluate(async () => { const { layoutStore } = await import('/src/lib/layoutStore.ts'); layoutStore.openRightPanel('wiki'); });
-    await panelWiki.locator('.wiki-edit-body').waitFor();
-    assert.equal(await panelWiki.locator('.wiki-edit-title').inputValue(), 'Recovered new page');
-    assert.equal(await panelWiki.locator('.wiki-edit-body').inputValue(), 'New page draft in the panel');
+    await pageText(panelWiki).waitFor();
+    assert.equal(await pageTitle(panelWiki).inputValue(), 'Recovered new page');
+    assert.equal(await textOf(panelWiki), 'New page draft in the panel');
     let releasePanelCreate, panelCreateStarted;
     const panelCreateGate = new Promise(resolve => { releasePanelCreate = resolve; });
     const panelCreateReady = new Promise(resolve => { panelCreateStarted = resolve; });
@@ -157,7 +183,7 @@ try {
         if (route.request().method() !== 'POST') return route.continue();
         panelCreates += 1; panelCreateStarted(); await panelCreateGate; await route.continue();
     });
-    await panelWiki.getByRole('button', { name: 'Create', exact: true }).click();
+    await panelWiki.getByRole('button', { name: 'Create page', exact: true }).click();
     await panelCreateReady;
     await page.evaluate(async () => { const { layoutStore } = await import('/src/lib/layoutStore.ts'); layoutStore.closeRightPanel(); });
     await panelWiki.waitFor({ state: 'hidden' });
@@ -165,14 +191,14 @@ try {
     await panelWiki.getByRole('button', { name: 'Creating…', exact: true }).waitFor();
     assert.equal(await panelWiki.getByRole('button', { name: 'Creating…', exact: true }).isDisabled(), true);
     releasePanelCreate();
-    await panelWiki.locator('.wiki-content-header-title').filter({ hasText: 'Recovered new page' }).waitFor();
-    await panelWiki.locator('.wiki-content-body').filter({ hasText: 'New page draft in the panel' }).waitFor();
+    await panelWiki.locator('.wiki-article-title').filter({ hasText: 'Recovered new page' }).waitFor();
+    await panelWiki.locator('.wiki-prose').filter({ hasText: 'New page draft in the panel' }).waitFor();
     assert.equal(panelCreates, 1);
     await page.unroute('**/api/wiki/*/pages');
 
     await page.evaluate(async () => { const { layoutStore } = await import('/src/lib/layoutStore.ts'); layoutStore.closeRightPanel(); });
     await panelWiki.waitFor({ state: 'hidden' });
-    assert.equal(await page.locator('.wiki-edit-body').inputValue(), 'Unsaved draft must survive refresh');
+    assert.equal(await textOf(page), 'Unsaved draft must survive refresh');
 
     await page.route('**/api/wiki/*/pages/*', async route => {
         if (route.request().method() === 'PUT') return route.fulfill({ status: 503, body: 'fixture failure' });
@@ -180,13 +206,23 @@ try {
     });
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await page.getByText('Save failed — your draft is still here', { exact: true }).waitFor();
-    assert.equal(await page.locator('.wiki-edit-body').inputValue(), 'Unsaved draft must survive refresh');
+    assert.equal(await textOf(page), 'Unsaved draft must survive refresh');
     await page.unroute('**/api/wiki/*/pages/*');
+    // The panel saved this page in the meantime: the server refuses to overwrite it, and the draft stays.
+    const refused = page.waitForResponse(response => response.request().method() === 'PUT');
     await page.getByRole('button', { name: 'Save', exact: true }).click();
-    await page.locator('.wiki-content-body').filter({ hasText: 'Unsaved draft must survive refresh' }).waitFor();
+    assert.equal((await refused).status(), 409);
+    await page.getByText('Save failed — your draft is still here', { exact: true }).waitFor();
+    assert.equal(await textOf(page), 'Unsaved draft must survive refresh');
+    // Read against the current pages, the same draft can be saved.
+    await reopenWiki();
+    assert.equal(await textOf(page), 'Unsaved draft must survive refresh');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.locator('.wiki-prose').filter({ hasText: 'Unsaved draft must survive refresh' }).waitFor();
     assert.equal(creates, 1, 'one create request despite double click');
     const revisionResponse = page.waitForResponse(response => response.url().endsWith('/revisions') && response.request().method() === 'GET');
-    await page.getByRole('button', { name: 'History', exact: true }).click();
+    await page.getByRole('button', { name: 'Page actions', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Revision history', exact: true }).click();
     const revisions = await (await revisionResponse).json();
     assert.ok(revisions.revisions.length > 0, 'saved page has revisions');
     await page.locator('.wiki-drawer-item').first().waitFor();
@@ -196,7 +232,7 @@ try {
     await page.reload({ waitUntil: 'networkidle' });
     await page.getByText('wiki_journey', { exact: true }).first().click();
     await page.getByText('Pilot guide', { exact: true }).first().click();
-    await page.locator('.wiki-content-body').filter({ hasText: 'Unsaved draft must survive refresh' }).waitFor();
+    await page.locator('.wiki-prose').filter({ hasText: 'Unsaved draft must survive refresh' }).waitFor();
 
     const secondResponse = await fetch(`${backend}/api/channels`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${account.accessToken}` },
