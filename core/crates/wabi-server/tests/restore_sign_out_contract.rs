@@ -345,6 +345,61 @@ async fn a_restore_time_ahead_of_the_clock_still_signs_out_later_sign_ins() {
     }
 }
 
+/// The same backup restored twice, the first time on a machine whose clock ran
+/// ahead. What people did in between is not in the backup, so nothing in the
+/// second copy names that first sign-out time; the sign-ins it gave must end all
+/// the same. So must one made after a password change the backup does not know.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_from_an_earlier_restore_ends_with_the_next_one() {
+    let root = tempfile::tempdir().unwrap();
+    let (data, before) = original(root.path()).await;
+    let marker = |ahead: i64| format!("sign everyone out at the next start\nnot-before-unix-seconds: {}\n",
+        chrono::Utc::now().timestamp() + ahead);
+    let copy = |name: &str, from: &Path| {
+        let target = root.path().join(name);
+        std::fs::create_dir_all(&target).unwrap();
+        cp_a(from, &target);
+        target.join("data")
+    };
+    let assert_ended = |server: Server, stale: Tokens| async move {
+        let (status, body) = server.call(Method::GET, "/user/me", Some(&stale.access), None).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+        let (status, body) = server
+            .call(Method::POST, "/auth/refresh", None, Some(json!({ "refreshToken": stale.refresh })))
+            .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+        assert_sign_in_works(&server).await;
+        server.stop();
+    };
+    let first = copy("first", &data);
+    std::fs::write(first.join(RESTORE_SIGN_OUT_MARKER), marker(86_400)).unwrap();
+    let server = Server::start(&first).await;
+    let stale = assert_sign_in_works(&server).await;
+    server.stop();
+    let second = copy("second", &data);
+    std::fs::write(second.join(RESTORE_SIGN_OUT_MARKER), marker(0)).unwrap();
+    assert_ended(Server::start(&second).await, stale).await;
+    drop(before);
+
+    // A backup of the first copy, then a password change and a sign-in in it.
+    let third = copy("third", &first);
+    let server = Server::start(&first).await;
+    let session = assert_sign_in_works(&server).await;
+    let (status, body) = server
+        .call(Method::POST, "/auth/change-password", Some(&session.access),
+            Some(json!({ "currentPassword": OWNER.1, "newPassword": "Another-Passphrase-2026" })))
+        .await;
+    assert!(status.is_success(), "{status} {body}");
+    let (status, auth) = server
+        .call(Method::POST, "/auth/login", None,
+            Some(json!({ "username": OWNER.0, "password": "Another-Passphrase-2026" })))
+        .await;
+    assert!(status.is_success(), "{status} {auth}");
+    server.stop();
+    std::fs::write(third.join(RESTORE_SIGN_OUT_MARKER), marker(0)).unwrap();
+    assert_ended(Server::start(&third).await, tokens(&auth)).await;
+}
+
 /// Markers that say no usable time: the one line earlier builds write, an empty
 /// file, and one from a machine whose clock was an hour behind.
 #[tokio::test(flavor = "multi_thread")]

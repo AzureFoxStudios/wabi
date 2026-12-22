@@ -18,6 +18,25 @@ pub const STEPUP_HEADER: &str = "x-stepup-token";
 /// Lifetime of a step-up token, in seconds.
 pub const STEPUP_TTL_SECONDS: i64 = 600;
 
+/// Lifetimes of session tokens, in seconds. `JwtClaims::lifetime` works out from
+/// them when a token was made: change one and tokens already handed out may be
+/// refused once, if a sign-out time lies ahead of the clock.
+pub(crate) const ACCESS_TTL_SECONDS: i64 = 15 * 60;
+pub(crate) const REFRESH_TTL_SECONDS: i64 = 30 * 24 * 3600;
+pub(crate) const GUEST_REFRESH_TTL_SECONDS: i64 = 24 * 3600;
+
+impl JwtClaims {
+    /// How long a token of this kind lives from the moment it is made.
+    pub(crate) fn lifetime(&self) -> i64 {
+        match (self.stepup, self.token_type.as_str(), self.is_guest) {
+            (true, ..) => STEPUP_TTL_SECONDS,
+            (_, "refresh", true) => GUEST_REFRESH_TTL_SECONDS,
+            (_, "refresh", false) => REFRESH_TTL_SECONDS,
+            _ => ACCESS_TTL_SECONDS,
+        }
+    }
+}
+
 /// When a step-up token was really made. Its `iat` is raised to a sign-out
 /// cutoff that lies ahead of the clock (after a restore), its `exp` never is.
 /// Never later than `iat`, so "made in the last two minutes" is never looser
@@ -212,7 +231,9 @@ impl CurrentAuthorizationGuard {
         if claims.exp.saturating_add(60) < chrono::Utc::now().timestamp() {
             return Err(AppError::Unauthorized("Step-up proof expired".into()));
         }
-        if guard.is_revoked(&claims.jti, expected_user_id, claims.iat) {
+        if guard.is_revoked(&claims.jti, expected_user_id, claims.iat)
+            || guard.from_before_a_restore(expected_user_id, claims.iat, claims.exp, claims.lifetime())
+        {
             return Err(AppError::Unauthorized(
                 "step-up token has been revoked; re-authenticate".into(),
             ));
@@ -359,7 +380,7 @@ pub async fn authenticate_access_token(
         ));
     }
     let uid = claims.sub.parse::<i64>().unwrap_or(0);
-    if uid <= 0 || claims.iat < 0 || state.is_token_revoked(&claims.jti, uid, claims.iat).await {
+    if uid <= 0 || claims.iat < 0 || state.is_session_token_refused(&claims, uid).await {
         return Err(AppError::Unauthorized(
             "Invalid or revoked account token".into(),
         ));
@@ -550,7 +571,7 @@ pub async fn verify_stepup_token(
     let claims = decode_token(token, &state.config.jwt_secret).await?;
     validate_stepup_claims(&claims, expected_user_id)?;
     let sub = expected_user_id;
-    if state.is_token_revoked(&claims.jti, sub, claims.iat).await {
+    if state.is_session_token_refused(&claims, sub).await {
         return Err(AppError::Unauthorized(
             "step-up token has been revoked; re-authenticate".into(),
         ));

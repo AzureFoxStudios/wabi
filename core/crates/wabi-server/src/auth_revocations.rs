@@ -81,6 +81,30 @@ fn global_floor_at(store: &RevocationStore, now: u64, not_before: Option<u64>) -
     }
 }
 
+/// How far a restore's sign-out goes past a sign-out in the data that already
+/// lies ahead of the clock. Each later sign-out of the old server went one second
+/// past it, unseen by the backup, and sign-ins got that time: this passes them.
+const UNSEEN_SIGN_OUTS_SECONDS: u64 = 86_400;
+
+fn restore_floor(store: &RevocationStore, now: u64, not_before: Option<u64>) -> Operation {
+    let accounts = store.user_iat_revoked.values().copied().max().unwrap_or(0);
+    let stored = store.epoch.max(accounts);
+    let unseen = (stored > now).then(|| stored.saturating_add(UNSEEN_SIGN_OUTS_SECONDS));
+    global_floor_at(store, now, not_before.max(unseen))
+}
+
+/// The latest plausible time a Lore connect token in the data was made. It can
+/// lie ahead of every clock, and a new sign-in key does not end such a token.
+fn newest_connect_token(engine: &WabiDbEngine) -> Option<u64> {
+    let mut newest = None;
+    engine.projection_state().for_each("lore_tokens", |_, bytes| {
+        if let Ok(token) = wabidb::projections::lore::decode_token_record(bytes) {
+            newest = newest.max(crate::instance_archive::plausible_secs(token.created_at_micros));
+        }
+    });
+    newest
+}
+
 /// What the restore sign-out went by, in unix seconds.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct RestoreSignOutReport {
@@ -178,9 +202,10 @@ async fn apply_restore_sign_out_at(
         tracing::warn!("[auth] the restore time in {} could not be read ({error}); signing out up to the data's newest change and this clock only", marker.display());
         None
     });
-    let operation = global_floor_at(store, now, marker_time.max(newest_commit));
+    let not_before = marker_time.max(newest_commit).max(newest_connect_token(engine));
+    let operation = restore_floor(store, now, not_before);
     let Operation::GlobalFloor { epoch: floor } = operation else {
-        unreachable!("global_floor_at makes a global floor")
+        unreachable!("restore_floor makes a global floor")
     };
     commit(engine, false, vec![operation.clone()])
         .await
@@ -367,6 +392,20 @@ mod tests {
         assert_eq!(epoch(global_floor_at(&store, u64::MAX, None)), u64::MAX);
     }
 
+    #[test]
+    fn a_token_raised_to_a_sign_out_the_data_does_not_know_is_from_before_the_restore() {
+        let mut store = RevocationStore { epoch: 1_000, ..Default::default() };
+        let refused = |store: &RevocationStore, iat, made| store.from_before_a_restore(7, iat, made + 900, 900);
+        // An ordinary token, and one raised to the sign-out the store knows.
+        assert!(!refused(&store, 1_001, 1_001));
+        assert!(!refused(&store, 1_000, 500));
+        // Raised past it, by whatever clock.
+        assert!(refused(&store, 1_001, 500));
+        assert!(refused(&store, 90_000, 2_000));
+        store.user_iat_revoked.insert(7, 1_001);
+        assert!(!refused(&store, 1_001, 500));
+    }
+
     fn report(marker_time: Option<u64>, newest_commit: Option<u64>) -> RestoreSignOutReport {
         RestoreSignOutReport { floor: 1_800_000_401, now: 1_800_000_000, marker_time, newest_commit }
     }
@@ -428,6 +467,8 @@ mod tests {
         assert_eq!(apply_restore_sign_out_at(&data, &engine, &mut store, now, Some(newest)).await.unwrap(), None);
         std::fs::write(&marker, "restored\n").unwrap();
         let again = apply_restore_sign_out_at(&data, &engine, &mut store, now, None).await.unwrap().unwrap();
-        assert_eq!(again.floor, newest + 2);
+        // The sign-out in the data lies ahead of this clock, so sign-outs the
+        // backup may not know are passed too.
+        assert_eq!(again.floor, newest + 1 + UNSEEN_SIGN_OUTS_SECONDS + 1);
     }
 }

@@ -26,8 +26,16 @@ behind, sign-ins made later than the clock's reading survive.
 
 **After.** That moment is the latest of: the server's clock, the time the restore wrote in
 the file, the newest change among the last 1000 in the restored data, and every earlier
-sign-out. Two of these can only be too early when both clocks are behind; then a new key in
-`.env` is the way out, and the texts say so.
+sign-out. When both clocks are behind it is still too early; then a new key in `.env` is the
+way out, and the texts say so.
+
+**A clock that ran ahead** (found by the reviewer). A sign-out time ahead of the clock is
+handed to later sign-ins as their time. If the same backup is then restored again, nothing in
+it names that first sign-out, and those sign-ins looked newer than the second one. So a token
+whose time was raised (its expiry tells when it was really made) is accepted only if this
+database knows a sign-out that late. This asks no clock and changes nothing for other tokens.
+A restore also goes a day past a sign-out in the data that lies ahead of the clock, and past
+the newest Lore connect token.
 
 - The file has its old line plus `not-before-unix-seconds: <number>`. Without that line (an
   empty file, or one from an earlier build) the other times count. A number outside
@@ -64,7 +72,7 @@ showing a refused address.
 - **IPv6**: `::/8` is not usable; zero-padded and capital forms are.
 - **The start command** has `--profile turn` when the relay was chosen and the address is
   usable. It also stays when the relay is on and stays on: when nobody gave an address this
-  time, or when the address in `.env` is the one given. Leaving it out there would keep
+  time, or when the address in `.env` is the one given or a name. Leaving it out there would keep
   coturn from starting on an install that works today. The record did not see this case.
 - Question N3 (the relay is switched on although this script starts no coturn) stays open.
 
@@ -74,8 +82,8 @@ showing a refused address.
   `VITE_USE_TURNS`. The app gets the address from the server after sign-in.
 - `launch.sh` only warns about an existing line. The Windows script removes the lines, keeps
   a dated copy and names them.
-- Exception: when `frontend/.env` also has a `VITE_TURN_USERNAME` or `VITE_TURN_PASSWORD`
-  (no script ever wrote those), somebody set up a relay in the app on purpose. The Windows
+- Exception: when `frontend/.env` also has a `VITE_TURN_USERNAME` or `VITE_TURN_PASSWORD`, or
+  a name in `VITE_TURN_SERVER` (no script ever wrote those), somebody set up a relay in the app on purpose. The Windows
   script then leaves the lines and says what that means.
 - The owner was unsure about P3. Taking the address out is the cautious choice; the owner
   can correct it.

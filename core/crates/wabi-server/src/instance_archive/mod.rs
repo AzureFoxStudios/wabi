@@ -1184,9 +1184,15 @@ pub fn newest_recent_commit_secs(
     commits
         .into_iter()
         .take(RECENT_COMMITS)
-        .filter_map(|(_, micros)| u64::try_from(micros / 1_000_000).ok())
-        .filter(|time| PLAUSIBLE_TIMES.contains(time))
+        .filter_map(|(_, micros)| plausible_secs(micros))
         .max()
+}
+
+/// A stored time in unix seconds, unless a plainly wrong clock wrote it.
+pub(crate) fn plausible_secs(micros: i64) -> Option<u64> {
+    u64::try_from(micros / 1_000_000)
+        .ok()
+        .filter(|time| PLAUSIBLE_TIMES.contains(time))
 }
 
 /// `newest_recent_commit_secs` of a data directory. Reads only; it takes no lock
