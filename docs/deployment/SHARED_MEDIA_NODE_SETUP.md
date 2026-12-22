@@ -138,8 +138,10 @@ not copied into the controller's persisted state.
 
 ## 4a. Community binding
 
-Status: built on branch `claude/bold-pasteur-gfch5s`, not merged, not deployed,
-and not tried on a real shared node or against a real LiveKit server.
+Status: experimental. The first version of this check is in `main` since 22 December 2026. The repairs of 22
+December are on the branch `claude/bold-pasteur-gfch5s` only: the rule for the form of a
+`roomId`, the refusal of a community that another pairing holds, and
+`--clear-community`. Not tried on a real shared node or against a real LiveKit server.
 
 Every `mint_token` and `update_participant_permissions` job, and every
 `activate_room` job that names a room, must carry `tenantNamespace` (the Wabi
@@ -265,8 +267,8 @@ with the same community. It keeps serving both until you clear one.
 
 ## 4b. Pair a Wabi server again
 
-Status: built on the same branch as section 4a, and not tried against a real Wabi
-server, Docker or Podman.
+Status: on the branch `claude/bold-pasteur-gfch5s` only since 22 December 2026, not in
+`main` yet, and not tried against a real Wabi server, Docker or Podman.
 
 The controller uses a saved pairing for as long as it has one. A new
 `pairingToken` in the config is then not used, and the node log says so at start.
@@ -328,9 +330,9 @@ in the server's code, not tried.
 
 ## 4c. Who has to leave a LiveKit call
 
-Status: experimental, built on the branches `claude/bold-pasteur-gfch5s` (this
-program) and `claude/livekit-removal` (the Wabi server), not merged and not
-deployed. It was not tried against a real LiveKit server: the tests run the real
+Status: experimental, on the branch `claude/bold-pasteur-gfch5s` only since 22
+December 2026: not in `main`, not on a live server. LiveKit itself stays off in a normal
+build. It was not tried against a real LiveKit server: the tests run the real
 Wabi server and this program against a small stand-in that answers LiveKit's
 requests.
 
@@ -488,9 +490,9 @@ The Authority's LiveKit token endpoint currently verifies:
 - current per-channel server mute/deafen state;
 - no current channel timeout: a timeout removes the publish grant, also for a
   member already in the call (rechecked after the mint job and on permission
-  refresh; fixed on branch `claude/bold-pasteur-gfch5s`, not merged);
+  refresh; fixed in December 2026);
 - the token name is always the caller's account name; a `displayName` in the
-  request is ignored (same branch).
+  request is ignored (same change).
 
 Server mute removes publish permission from the token; server deafen removes
 subscribe permission. Listen-only admission already removes publish
@@ -498,7 +500,7 @@ permission. Muted-on-entry, stage speaking policy and stronger binding to the
 exact admitted voice session/device remain to be completed before this is
 called the final voice permission model.
 
-On the same branch (not merged, not deployed), the Media Node's address is no
+Since the same change (in `main` since 22 December 2026), the Media Node's address is no
 longer given to every caller. `GET /api/media/runtime` still tells anyone
 whether LiveKit is configured, but it fills `media.livekit.url` only for a
 signed-in caller that is not a bot. An anonymous `curl` therefore shows

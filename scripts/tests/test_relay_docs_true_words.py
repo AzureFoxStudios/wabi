@@ -89,6 +89,15 @@ class MergedPartTest(unittest.TestCase):
         self.assertIn('`cbada74`', text)
         self.assertIn('`f07d419`', text)
 
+    def test_no_guide_calls_the_whole_branch_unmerged(self):
+        guides = [ROOT / 'docs' / name for name in ('NETWORKING.md', 'SECURITY-MODEL.md', 'PROJECT_STATUS.md')]
+        for folder in ('addons', 'architecture', 'deployment', 'features'):
+            guides += sorted((ROOT / 'docs' / folder).glob('*.md'))
+        old = re.compile(r'claude/bold-pasteur-gfch5s`[^.;]{0,60}\b(not|unmerged)[^.;]{0,12}(merged|deployed|released)')
+        for path in guides:
+            with self.subTest(document=path.name):
+                self.assertIsNone(old.search(flat(path)))
+
 
 class PlanTest(unittest.TestCase):
     def test_the_f3_row_names_the_exception_in_each_script(self):

@@ -206,7 +206,7 @@ every content route still decides for itself.
 This bounds what a prompt-injected agent can reach to the channels the owner
 chose; read vs. post scopes within a granted channel are not implemented yet.
 
-On branch `claude/bold-pasteur-gfch5s` (December 2026, not merged) a bot key
+Since December 2026 (in `main` since 22 December 2026) a bot key
 is also refused, with 403, on routes that would tell it about the server's
 call infrastructure: the three TURN credential routes, the helper list and
 LAN route token (`/api/lan/discover`, `/api/lan/route`), and the media room
@@ -222,10 +222,10 @@ refused the two `/api/lan` routes too. `/api/lan/route` for a media room
 names only a helper paired with the media relay power, and answers 204 when
 none is online. A bot key still counts as an account
 credential for `GET /api/blobs/{hash}` and its `/meta` route, which since the
-same branch need an account credential or a paired blob-cache helper's node
+same change need an account credential or a paired blob-cache helper's node
 credential (`x-wabi-node-id`, `x-wabi-node-secret`) and have no per-room
 check for people. The owner decides whether bots keep these two routes with the
-setting `bot_blob_downloads`: on while nothing is saved, off when the settings
+setting `bot_blob_downloads` (since 22 December 2026, on the branch only): on while nothing is saved, off when the settings
 file or the saved value cannot be read, and turning it on needs the owner's
 password again. It covers these two routes only: not uploads, and not
 `/uploads` links, which open for anyone who has the link.
@@ -245,8 +245,9 @@ Bots cannot open Socket.IO sessions (handshakes accept only account JWTs, and
 bot accounts cannot log in). Other workspace writes (wiki, cards, forum) are
 bounded by channel grants only.
 
-**Human spaces.** A community room can
-be marked a human space. An AI account there (any bot key: the owner's own bots
+**Human spaces** (built on 22 December 2026, on the branch
+`claude/bold-pasteur-gfch5s` only: not in `main`, not on a live server).
+A community room can be marked a human space. An AI account there (any bot key: the owner's own bots
 and the Project assistant's bot included) cannot read, write, vote, answer a
 call, or run or continue Project assistant steps; it cannot be let into the
 room, does not see it in its room list, and cannot download a file by
@@ -299,8 +300,8 @@ Contracts: `tests/project_wiki_bot_contract.rs`; unit tests in `src/bot_policy.r
   (`socketio/wiring_handlers.rs:62`, `:72`, `:118`).
 
 **Rank between staff.** A staff power on another account works only when the
-actor strictly outranks it (`AppState::outranks`); nobody acts on the owner. On
-this branch the owner can turn on "Admins can act on other admins"
+actor strictly outranks it (`AppState::outranks`); nobody acts on the owner.
+The owner can turn on "Admins can act on other admins"
 (`staff_peer_actions`, off by default); while it is on, an admin also reaches a
 different admin, never the owner, only at these sites: demotion to Moderator or
 Member, community voice moderation (mute, deafen, kick, move, breakouts, and
@@ -328,15 +329,14 @@ Revocation kinds:
   user (cannot target the owner; another administrator only by the owner).
 - **all tokens (epoch bump)** — `revoke_all_tokens()` raises an epoch; any token
   issued before it is rejected.
-- **one sign-in** (branch `claude/bold-pasteur-gfch5s`, build round 8c2; not
-  merged or deployed) — since `45f1d69` the access and refresh tokens of one
+- **one sign-in** (build round 8c2, in `main` since 22 December 2026) — since `45f1d69` the access and refresh tokens of one
   login, registration or guest join carry one sign-in id in their `jti`
   (`<sign-in>.<token>`), kept across refreshes and across the device's own
   password change. `end_sign_in` writes one `signin:<id>` entry in the existing
   token list (no new stored record); every token of that sign-in is then refused.
   Older tokens with a plain `jti` have no sign-in id and are handled as before.
 
-Refresh tokens (same branch): a refresh token that was already used and comes
+Refresh tokens (same change): a refresh token that was already used and comes
 back ends only the sign-in it belongs to ("token reuse detected; this sign-in was
 ended"); one from before sign-in ids still signs the account out everywhere
 ("token reuse detected; all sessions revoked"). A refresh token refused only
@@ -346,7 +346,7 @@ with a new token pair that continues the caller's sign-in; every other session i
 still cut off. When guest access closes, every guest account gets the account
 cut-off and a guest refresh answers 401.
 
-Push (same branch): a Web Push record in `web_push.json` remembers the session
+Push (same change): a Web Push record in `web_push.json` remembers the session
 that registered it. Nothing is sent while the account is banned, switched off or
 missing, and a record whose session was cut off (account sign-out, staff reset,
 ban, sign-everyone-out, a password change elsewhere, or the end of its sign-in) is
@@ -360,8 +360,10 @@ HTTP endpoints:
   `/ws` call-state connections (closed at their next once-a-second check) and its
   push devices. A plain-`jti` token revokes only itself, as before. A valid bot key gets
   403. It does not end Lore connect tokens, bot keys or a media connection on the
-  experimental LiveKit relay. On the branch the web and desktop app do not call
-  it yet; the terminal client does.
+  experimental LiveKit relay by itself; the experimental LiveKit removal
+  (`docs/deployment/SHARED_MEDIA_NODE_SETUP.md`, section 4c), on the branch only
+  since 22 December 2026, asks for that. The web and desktop app do not call
+  this route yet; the terminal client does.
 - `POST /api/admin/revoke/user`  `{ "userId": <id> }` (admin + step-up; only the owner may target another administrator)
 - `POST /api/admin/revoke/token` `{ "jti": "<id>" }` (owner only: a `jti`
   names no account, so no rank comparison is possible)
@@ -780,8 +782,8 @@ A defensive security review of wabi-server/socket.io/addons/Tauri was conducted
 - Bounded limiter map with eviction at 10k keys.
 - Guest creation rate-limited per IP (5/hour). The count is taken before the
   admission check, so refused attempts count too.
-- Guest admission (owner's answer to question 1; branch
-  `claude/bold-pasteur-gfch5s`, not merged). `POST /api/auth/guest` admits a
+- Guest admission (owner's answer to question 1;
+  in `main` since 22 December 2026). `POST /api/auth/guest` admits a
   guest only when the saved `auth_policy` in `admin_policies.json` has
   `allowGuest` exactly `true` and its mode is neither `invite` nor `closed`;
   raid mode and a desktop-hosted server refuse as before. No saved policy, a

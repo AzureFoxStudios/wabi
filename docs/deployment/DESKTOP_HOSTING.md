@@ -1,7 +1,7 @@
 # Desktop hosting implementation and validation
 
-Status: current working-tree candidate, 2026-09-19. Not a published installer,
-merged PR or deployment. The unmerged [Desktop Host Mode PR #233](https://github.com/AzureFoxStudios/wabi/pull/233)
+Status: written for a working tree of 2026-09-19; the code is in `main` now. Not a
+published installer. The unmerged [Desktop Host Mode PR #233](https://github.com/AzureFoxStudios/wabi/pull/233)
 was inspected as reference; selected implementation was integrated and revised
 against this checkout. The user-facing flow is in [Self-host guide](SELF-HOST-GUIDE.md).
 

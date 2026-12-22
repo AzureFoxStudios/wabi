@@ -89,6 +89,9 @@ every historical policy loader.
 
 ## Human spaces and AI spaces
 
+Built on 22 December 2026, on the branch `claude/bold-pasteur-gfch5s` only: not in `main` and not on a
+live server. Not tried with a real AI connection.
+
 `<data_dir>/ai_spaces.json` says which community rooms AI accounts may open. An
 AI account is an account in the bot registry, the owner's own bots and the
 Project assistant's bot included. It never decides anything about a person.

@@ -1,4 +1,4 @@
-# Project Assistant and bounded worker — worktree candidate
+# Project Assistant and bounded worker
 
 This is the second and third slice of the shared Project workspace. It includes optional registered-computer recovery for bounded card/wiki work. It is not yet a Tim release or a general coding-agent sandbox; native chat and repository recovery remain unimplemented.
 
@@ -8,7 +8,7 @@ Open a Project and choose **Assistant**. Choose an admitted bot and either **Rep
 
 Work mode lets a model choose relevant cards and wiki pages through bounded tools. Humans can inspect recorded arguments/results and pause, cancel, resume a safe checkpoint, or take over. The selected bot, configured provider hostname/model, attempt, and last checkpoint remain visible. A queued request says it is waiting for the assigned worker, rather than pretending it is connected.
 
-On branch `claude/bold-pasteur-gfch5s` (not merged, not deployed), requesting and controlling Assistant work is for registered members. A guest who is a member of the Project still sees the list of runs with their prompts, replies, checkpoints and steps, but the server answers `403` when a guest tries to start, pause, cancel, take over or resume a run, and the screen shows guests one line instead of the request form and the run controls. Nobody has looked at that screen change in a real browser.
+Since December 2026 (in `main` since 22 December 2026), requesting and controlling Assistant work is for registered members. A guest who is a member of the Project still sees the list of runs with their prompts, replies, checkpoints and steps, but the server answers `403` when a guest tries to start, pause, cancel, take over or resume a run, and the screen shows guests one line instead of the request form and the run controls. Nobody has looked at that screen change in a real browser.
 
 This implementation uses a Project conversation surface. It does not install an ordinary-channel mention listener or enroll a bot into encrypted DMs. Those integrations must retain the existing device/encryption and each-sender consent rules; no room is downgraded for AI convenience.
 
@@ -80,5 +80,7 @@ frontend/Authority build, Node or Docker. Live worker migration is a separate
 operator action.
 
 ## Human spaces
+
+Built on 22 December 2026, on the branch `claude/bold-pasteur-gfch5s` only: not in `main` yet.
 
 A Project that is marked a human space refuses the assistant: a new request for a bot is refused with the reason, and a run that was waiting or already going is refused at its next claim or step. People still see the Project, its cards, its wiki and the run. When the Project is an AI space again, a waiting request can be picked up. A run that had already started usually needs a person to press resume. Rules and limits: [security model](../SECURITY-MODEL.md).

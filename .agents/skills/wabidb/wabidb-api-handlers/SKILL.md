@@ -240,8 +240,8 @@ and step-up tokens are not account access credentials. Payments handlers share
 this account boundary. Revoke-user, revoke-all, transfer-ownership, recovery-code
 and password-reset operations require step-up; revoke-token is owner-only without
 step-up. The web admin reset dialog and the terminal client ask for the acting
-admin's own password and send `X-Stepup-Token` (December 2026 branch, not merged).
-On the same branch, the owner's bot routes need the owner's own step-up, at most
+admin's own password and send `X-Stepup-Token` (since December 2026).
+Since the same change, the owner's bot routes need the owner's own step-up, at most
 120 seconds old and not revoked (`owner_bot_operation_stepped_up` in
 `auth_credentials.rs`): `/api/bot/create`, `/api/bot/rotate`, and
 `/api/bot/channel-access` or `/api/bot/project-access` with `allow: true`.

@@ -155,7 +155,7 @@ keep P2P where their chain allows it; neither has moderator-enforced
 mute/deafen/listen-only. Screen-share signalling (`webrtc-*`) in voice channels
 is still relayed for webviews without WebCodecs; see the open item below. A
 server-muted member cannot start sending in a voice room (owner decision Q20,
-2026-12-10; on branch `claude/bold-pasteur-gfch5s`, not merged): the relay
+2026-12-10; in `main` since 22 December 2026): the relay
 drops every source from her, LiveKit grants her no source, and
 `start-screen-share` (`screen-share-error`) and `webrtc-offer` are refused for
 her in a voice room (contract test
@@ -168,7 +168,7 @@ attaches no sink to a `screen-share-outbound` connection, so nobody hears or
 sees them. A review judged this not a problem; send-only transceivers on the
 sharer's side would stop it and are not built.
 
-`community_voice_never_relays_p2p_call_signaling` failed on that branch
+`community_voice_never_relays_p2p_call_signaling` failed for a while
 after Q20 (full run at `8787575`), because its server-muted sender used a
 `webrtc-offer` as the marker that earlier emits were handled. Since `5735d8c`
 (test only) her marker is a `webrtc-answer` to another member's share, which

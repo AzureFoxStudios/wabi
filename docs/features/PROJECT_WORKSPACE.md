@@ -1,8 +1,8 @@
-# Shared Project workspace — current worktree candidate
+# Shared Project workspace
 
 The Project view groups a shared Board, Wiki, Assistant and Discussion for a Planning channel. Discussion is the channel's ordinary message stream and composer, reached from the same top-level Project navigation; the broken bottom Project/Chat toggle has been removed. Existing Lore channels also open the Project view and retain their optional versioned Files tab. The separate **My Planner** remains private to the current device/account; opening a Project never uploads its tasks, calendar, or diary.
 
-**Maturity:** implemented and exercised locally and on a disposable Iyoku Authority, including bounded external-agent tool calls; not deployed to Tim or accepted as a production release. See [PROJECT_STATUS](../PROJECT_STATUS.md) for the release boundary and the [acceptance plan](../plans/2026-09-27-ai-workspace-first-slice.md) for outstanding tests.
+**Maturity:** implemented and exercised locally and on a disposable Iyoku Authority, including bounded external-agent tool calls. In `main` and part of the version that is live since 22 December 2026; not accepted as a production release. See [PROJECT_STATUS](../PROJECT_STATUS.md) for the release boundary and the [acceptance plan](../plans/2026-09-27-ai-workspace-first-slice.md) for outstanding tests.
 
 ## Shared cards
 

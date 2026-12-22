@@ -76,7 +76,7 @@ every admin reset attempt 404'd. Implemented 2026-08-06 in `api/admin.rs`:
 - `clear_login_lockout`: honest no-op returning success (no lockout store exists).
 
 The `reset_user_password` description above is historical (2026-08-06). Now
-(December 2026 branch, not merged): `reset_user_password` needs
+(since December 2026): `reset_user_password` needs
 `Authorization: Bearer` plus the caller's own `X-Stepup-Token` from
 `POST /api/auth/stepup` (`admin_auth_stepup_user`). It refuses the owner as a
 target, and refuses another admin unless the caller is the owner (or strictly

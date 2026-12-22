@@ -70,13 +70,13 @@ key. It is **not yet an automatic first-time invitation path**: a new guest
 cannot open today's LAN invitation from anywhere just because Tailcat is
 installed. Browser-only remote invitations need a reachable HTTPS endpoint.
 
-On the `claude/bold-pasteur-gfch5s` branch (not merged, not released), guest
+Since December 2026 (in `main` since 22 December 2026), guest
 accounts (joining without a password) are off until the owner or an admin turns
 them on in Settings › Admin › Who can join, and a server that never saved this
 setting stops admitting new guests after the update; a guest then gets 403
 "Guest access is disabled on this server". A server whose saved setting already
 says guests are allowed keeps admitting them (older setup screens ticked that
-box by default), so check the switch after updating. On the same branch, closing
+box by default), so check the switch after updating. Since the same change, closing
 guest access also signs out guests already inside, so a server that never saved
 the setting signs out every guest at its first start after the update.
 
