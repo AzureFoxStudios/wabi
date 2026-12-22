@@ -338,7 +338,7 @@ export function createImportHandlers(
 				state.elements.filter((element) => element.layerId === targetLayer.layerId).reduce((max, element) => Math.max(max, element.zIndex), 0),
 				targetLayer.layerId
 			);
-			boardStore.addElement(imageEl);
+			boardStore.placeImport(imageEl);
 			preloadImage(uploaded.fileUrl);
 		} catch (error) {
 			const message = error instanceof Error ? error.message : 'Failed to import image';

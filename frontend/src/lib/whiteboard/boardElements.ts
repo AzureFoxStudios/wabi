@@ -34,14 +34,16 @@ function applyElementMutations(
 export function addElement(
 	state: BoardState,
 	el: BoardElement,
-	patchListener: PatchListener | null
+	patchListener: PatchListener | null,
+	/** What a layer was just made for (a pasted picture): it goes there although the layer is locked. */
+	ownLayer = false
 ): BoardState {
 	const selectedLayer = state.layers.find(layer => layer.id === (el.layerId || state.activeLayerId));
-	if (!layerAllowsNewContent(selectedLayer)) return state;
+	if (!ownLayer && !layerAllowsNewContent(selectedLayer)) return state;
 	let committed: BoardElement | null = null;
 	const next = { ...state };
 	next.undoStack = pushUndo(state.elements, state.layers, state.activeLayerId, state.undoStack);
-	const targetLayerId = resolveWritableWhiteboardLayerId(next.layers, el.layerId || next.activeLayerId);
+	const targetLayerId = ownLayer && selectedLayer ? selectedLayer.id : resolveWritableWhiteboardLayerId(next.layers, el.layerId || next.activeLayerId);
 	committed = { ...el, layerId: targetLayerId } as BoardElement;
 	next.elements = [...next.elements, committed];
 	next.isDirty = true;

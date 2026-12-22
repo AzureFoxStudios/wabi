@@ -39,6 +39,11 @@ describe('the board repeats the version the server gave it', () => {
 		stop();
 		expect(draws).toBeGreaterThan(before);
 		expect(version()).toBe(7);
-		expect(readFileSync(new URL('./mathRender.ts', import.meta.url), 'utf8')).toContain('img.onload = () => boardStore.repaint()');
+		// The picture counts in the layer's cache key too, or the layer keeps the plain text it drew first.
+		const math = readFileSync(new URL('./mathRender.ts', import.meta.url), 'utf8');
+		expect(math).toContain('img.onload = pictureLoaded;');
+		expect(readFileSync(new URL('./boardRenderer.ts', import.meta.url), 'utf8')).toMatch(/contentKey = `[^|]*getPictureEpoch\(\)/);
+		// Parsed into the live page, its inline styles are dropped on the desktop.
+		expect(math).not.toContain('host.innerHTML');
 	});
 });
