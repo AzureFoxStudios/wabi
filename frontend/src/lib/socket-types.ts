@@ -131,6 +131,8 @@ export interface User {
   isBot?: boolean;
   isRegistered?: boolean;
   badges?: UserBadge[];
+  /** Known by name only (guestMemberVisibility.ts): names old posts, is on no list of people. */
+  nameOnly?: boolean;
 }
 
 export interface UserBadge { id: string; icon: string; label: string; }
