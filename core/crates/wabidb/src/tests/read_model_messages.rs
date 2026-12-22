@@ -1973,3 +1973,35 @@ async fn the_log_head_is_recorded_only_by_a_start_that_succeeds() {
     close(engine, dir.path()).await;
     assert_eq!(crate::engine::manifest_field(dir.path(), "log_head_commit"), Some(1));
 }
+
+/// Version-2 messages come back from the log alone: a reply, a GIF, and a pin
+/// that was put on, kept through an edit, and is still there.
+#[tokio::test]
+async fn pins_replies_and_gifs_are_rebuilt_from_the_log() {
+    use crate::projections::messages::MessageExtras;
+    let dir = tempfile::tempdir().unwrap();
+    let engine = open(dir.path()).await;
+    let mut pinned = message("ch_a", "question", 7, 100);
+    send(&engine, "message_created", &pinned).await;
+    let mut reply = message("ch_a", "answer", 8, 200);
+    reply.extras = MessageExtras {
+        reply_to: Some("question".into()),
+        gif_url: Some("https://media.example.com/a.gif".into()),
+        ..Default::default()
+    };
+    send(&engine, "message_created", &reply).await;
+    pinned.extras.is_pinned = true;
+    send(&engine, "message_edited", &pinned).await;
+    pinned.encrypted_body_ref = "edited".into();
+    send(&engine, "message_edited", &pinned).await;
+    close(engine, dir.path()).await;
+    let kept = file_contents(dir.path());
+
+    std::fs::remove_file(read_model_file(dir.path())).unwrap();
+    let engine = open(dir.path()).await;
+    let read = |id| MessagesProjection::get_message(&engine.projection_state(), "ch_a", id).unwrap().unwrap();
+    assert_eq!(read("question"), pinned);
+    assert_eq!(read("answer"), reply);
+    close(engine, dir.path()).await;
+    assert_eq!(file_contents(dir.path()), kept, "the rebuilt file holds the same rows");
+}

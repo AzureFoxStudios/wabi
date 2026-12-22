@@ -184,6 +184,7 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
                 if m.get("id").and_then(|v| v.as_str()) == Some(message_id.as_str()) {
                     m["text"] = json!(new_text);
                     m["isEdited"] = json!(true);
+                    if let Some(message) = m.as_object_mut() { message.remove("entities"); }
                     if e2ee { m["encrypted"] = json!(true); }
                     found_in_session = true;
                     break;

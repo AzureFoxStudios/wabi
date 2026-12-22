@@ -36,7 +36,11 @@ pub fn attachments(command: &Value) -> Result<Vec<FileAttachmentRecord>, &'stati
     if !files.is_empty() {
         return Ok(files);
     }
-    Ok(attachment(command).into_iter().collect())
+    let named = |key: &str| command.get(key).and_then(Value::as_str).is_some_and(|url| !url.is_empty());
+    match attachment(command) {
+        None if named("fileUrl") || named("file_url") => Err(INVALID),
+        file => Ok(file.into_iter().collect()),
+    }
 }
 
 /// The reply, GIF, emoji and marked references of a send, bounded because they
@@ -72,7 +76,13 @@ pub fn extras(command: &Value) -> Result<MessageExtras, &'static str> {
     Ok(extras)
 }
 
+/// The files to show beside a message. None for an encrypted one: its stored
+/// references are placeholders, and an app that took `encrypted.bin` for the
+/// attachment would save scrambled bytes. The real list is in the envelope.
 pub fn file_views(message: &Message) -> Vec<Value> {
+    if crate::api::e2ee::is_ciphertext(&message.content) {
+        return Vec::new();
+    }
     message.files.iter().map(|file| json!({
         "fileUrl": file.file_url, "fileName": file.file_name, "fileSize": file.file_size,
     })).collect()
@@ -140,6 +150,7 @@ mod tests {
         for files in [json!([{"fileName": "a.png"}]), json!([{"fileUrl": "/uploads/a.png"}]), json!("a.png"), json!([7])] {
             assert!(attachments(&json!({"files": files})).is_err(), "{files}");
         }
+        assert!(attachments(&json!({"type": "file", "fileUrl": "/uploads/a.png"})).is_err(), "one file without a name");
     }
 
     #[test]

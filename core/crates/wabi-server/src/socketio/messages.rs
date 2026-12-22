@@ -313,15 +313,14 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
         );
     }
 
-    let persisted_files = files.iter().map(|f| json!({
-        "fileUrl": f.file_url, "fileName": f.file_name, "fileSize": f.file_size,
-    })).collect::<Vec<_>>();
     let message_view = if e2ee {
         json!({
             "id": message_id.clone(), "user": username, "userId": stable_id.clone(), "senderStableId": stable_id,
             "color": color, "text": text, "timestamp": timestamp, "bornAt": timestamp, "type": "text",
             "clientMessageId": client_message_id.clone(), "encrypted": true, "isSpoiler": false,
-            "files": persisted_files,
+            // The stored upload references stay on the server: the reader's
+            // file list is inside the envelope.
+            "files": [],
         })
     } else {
         json!({

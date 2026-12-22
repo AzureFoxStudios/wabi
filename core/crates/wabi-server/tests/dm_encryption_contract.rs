@@ -1937,6 +1937,13 @@ async fn encrypted_messages_carry_only_server_issued_upload_references() {
     assert_eq!(messages[0].files[0].file_name, "encrypted.bin");
     let seen = sio.drain().await;
     assert!(!seen.contains(&m), "beside-envelope text relayed: {seen}");
+    // Readers never get the placeholders: an app would offer them for download.
+    assert!(!seen.contains("encrypted.bin"), "placeholder relayed: {seen}");
+    state.session_messages.write().await.clear();
+    sio.emit("load-history", json!({"channelId":room.ch,"limit":10,"requestId":"stored"})).await;
+    let history = sio.event("history-loaded").await;
+    assert_eq!(history["messages"][0]["encrypted"], true);
+    assert_eq!(history["messages"][0]["files"], json!([]), "{history}");
 }
 
 #[tokio::test]
