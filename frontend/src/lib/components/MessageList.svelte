@@ -2183,10 +2183,10 @@
 
 <div class="ml-stream" class:messages-pane={standaloneStream} use:attachStreamList>
 {#if canUseDeletionMode && deletionModeEnabled}
-	<div class="moderation-delete-toolbar active" role="region" aria-label={$_('msgl.deletion_active')}>
-		<span class="moderation-delete-dot" aria-hidden="true"></span>
+	<div class="moderation-delete-toolbar" role="region" aria-label={$_('msgl.deletion_active')}>
+		<span class="w-dot w-dot--danger" aria-hidden="true"></span>
 		<span class="moderation-delete-hint">{$_('msgl.deletion_hint')}</span>
-		<button type="button" class="moderation-delete-exit" on:click={toggleDeletionMode}>{$_('msgl.exit_deletion')}</button>
+		<button type="button" class="w-btn w-btn--sm" on:click={toggleDeletionMode}>{$_('msgl.exit_deletion')}</button>
 	</div>
 {/if}
 
@@ -2468,56 +2468,20 @@
 	.moderation-delete-toolbar {
 		display: flex;
 		align-items: center;
-		gap: var(--space-2, 8px);
-		margin: var(--space-2, 8px) var(--space-4, 16px);
-		padding: var(--space-2, 8px) var(--space-3, 12px);
-		border: 1px solid color-mix(in srgb, var(--color-danger, #ef4444) 42%, transparent);
-		border-radius: var(--radius-lg, 12px);
-		background: color-mix(in srgb, var(--color-danger, #ef4444) 10%, var(--bg-secondary, #171a2d));
-		color: var(--text-primary, #fff);
-		font-size: var(--font-size-sm, 13px);
+		gap: 10px;
 		width: fit-content;
+		margin: 8px var(--w-gutter);
+		padding: 6px 6px 6px 12px;
+		border: var(--w-bw) solid color-mix(in srgb, var(--w-danger) 45%, transparent);
+		border-radius: var(--radius-md);
+		background: color-mix(in srgb, var(--w-danger) 7%, var(--w-bg));
+		color: var(--w-text);
+		font: var(--w-t-small);
 	}
-
-	.moderation-delete-dot {
-		width: 8px;
-		height: 8px;
-		border-radius: 50%;
-		background: var(--color-danger, #ef4444);
-		flex-shrink: 0;
-		animation: moderation-delete-pulse 1.4s ease-in-out infinite;
-	}
-
-	@keyframes moderation-delete-pulse {
-		0%, 100% { opacity: 1; }
-		50% { opacity: 0.35; }
-	}
-
-	.moderation-delete-exit {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		min-height: 26px;
-		padding: 0 var(--space-3, 12px);
-		border: 1px solid color-mix(in srgb, var(--border, #2f3450) 86%, transparent);
-		border-radius: var(--radius-md, 8px);
-		background: var(--surface-button, rgba(255, 255, 255, 0.06));
-		color: var(--text-primary, #fff);
-		font-size: var(--font-size-xs, 12px);
-		font-weight: 700;
-		cursor: pointer;
-		flex-shrink: 0;
-	}
-
-	.moderation-delete-exit:hover {
-		border-color: color-mix(in srgb, var(--color-danger, #ef4444) 52%, transparent);
-		background: color-mix(in srgb, var(--color-danger, #ef4444) 18%, transparent);
-	}
-
 	.moderation-delete-hint {
 		min-width: 0;
-		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 </style>

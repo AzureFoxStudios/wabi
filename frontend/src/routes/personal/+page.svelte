@@ -16,19 +16,19 @@
 <svelte:head><title>{$_('personal_page.title')}</title><meta name="robots" content="noindex" /></svelte:head>
 <main class="personal-shell">
 	<header class="personal-header">
-		<div><p class="eyebrow">{$_('personal_page.eyebrow')}</p><h1>{$_('personal_page.heading')}</h1><p>{$_('personal_page.intro')}</p></div>
-		<button onclick={leave}>{$_('personal_page.communities')}</button>
+		<div><p class="w-kicker">{$_('personal_page.eyebrow')}</p><h1>{$_('personal_page.heading')}</h1><p>{$_('personal_page.intro')}</p></div>
+		<button type="button" class="w-btn" onclick={leave}>{$_('personal_page.communities')}</button>
 	</header>
 	<p class="personal-policy">{desktop ? $_('personal_page.stored_app') : $_('personal_page.stored_browser')} {$_('personal_page.sharing_off')}</p>
 	<section class="personal-content"><PlannerWorkspace /></section>
 </main>
 <style>
-	.personal-shell { height: calc(100dvh - var(--desktop-titlebar-height, 0px)); min-height: 0; display: flex; flex-direction: column; background: var(--surface-base); color: var(--text-primary); }
-	.personal-header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1.25rem 1.5rem 0.75rem; border-bottom: 1px solid var(--border-default); }
-	.eyebrow { color: var(--accent-primary); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.08em; }
-	h1 { font-size: 1.35rem; margin: 0.2rem 0; } p { margin: 0.2rem 0; } .personal-header div > p:last-child { color: var(--text-secondary); font-size: 0.85rem; }
-	button { min-height: 40px; padding: 0.5rem 0.9rem; border: 1px solid var(--border-default); border-radius: var(--radius-md); background: var(--surface-raised); color: var(--text-primary); }
-	.personal-policy { color: var(--text-secondary); padding: 0.5rem 1.5rem; font-size: 0.75rem; }
+	.personal-shell { display: flex; flex-direction: column; height: calc(100dvh - var(--desktop-titlebar-height, 0px)); min-height: 0; background: var(--w-bg); color: var(--w-text); }
+	.personal-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px var(--w-gutter); border-bottom: var(--w-bw) solid var(--w-line); }
+	h1, p { margin: 0; }
+	h1 { font: var(--w-t-title); }
+	.personal-header p:last-child, .personal-policy { color: var(--w-mute); font: var(--w-t-small); }
+	.personal-policy { padding: 8px var(--w-gutter); border-bottom: var(--w-bw) solid var(--w-line); }
 	.personal-content { flex: 1; min-height: 0; }
-	@media (max-width: 600px) { .personal-header { align-items: flex-start; padding: 1rem; } .personal-policy { padding: 0.5rem 1rem; } }
+	@media (max-width: 600px) { .personal-header { align-items: flex-start; } }
 </style>

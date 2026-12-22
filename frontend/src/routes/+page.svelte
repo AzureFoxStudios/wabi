@@ -10,6 +10,7 @@
 	import { initSocket, disconnect, dmPanelSignal, retryDecryptLoadedDmMessages, currentUser, joinChannel } from '$lib/socket';
 	import { requestNotificationPermission } from '$lib/notifications';
 	import Login from '$lib/components/Login.svelte';
+	import Notice from '$lib/components/ui/Notice.svelte';
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
 	import { showToast } from '$lib/toast';
 	import { layoutStore } from '$lib/layoutStore';
@@ -578,13 +579,16 @@
 {#if !isBootstrapping}
 	<!-- Performance auto-detect toast -->
 	{#if perfToastVisible}
-		<div class="perf-toast" role="status" aria-live="polite">
-			<span class="perf-toast-icon">⚡</span>
-			<span class="perf-toast-msg">
-				<strong>{$_('app_page.perf_title')}</strong> — {$_('app_page.perf_desc')}
-				{$_('app_page.perf_adjust')} <button class="perf-toast-link" on:click={() => { perfToastDismissed = true; window.dispatchEvent(new CustomEvent('wabi:open-settings', { detail: { tab: 'accessibility' } })); }}>{$_('app_page.perf_settings_path')}</button>.
-			</span>
-			<button class="perf-toast-close" on:click={() => { perfToastVisible = false; perfToastDismissed = true; }} aria-label={$_('common.dismiss')}>×</button>
+		<div class="perf-toast">
+			<Notice
+				tone="info"
+				title={$_('app_page.perf_title')}
+				text={$_('app_page.perf_desc')}
+				retryLabel={$_('app_page.perf_settings_path')}
+				onretry={() => { perfToastDismissed = true; window.dispatchEvent(new CustomEvent('wabi:open-settings', { detail: { tab: 'accessibility' } })); }}
+				dismissLabel={$_('common.dismiss')}
+				ondismiss={() => { perfToastVisible = false; perfToastDismissed = true; }}
+			/>
 		</div>
 	{/if}
 	{#if !loggedIn || !LayoutRouterCmp}
@@ -632,53 +636,13 @@
 <style>
 	.perf-toast {
 		position: fixed;
-		bottom: 1rem;
+		bottom: 16px;
 		left: 50%;
-		transform: translateX(-50%);
-		z-index: var(--z-toast, 1500);
-		display: flex;
-		align-items: center;
-		gap: 0.625rem;
-		padding: 0.75rem 1rem;
-		background: var(--bg-elevated, #1e1e2e);
-		border: 1px solid var(--border-subtle, #3a3a4a);
-		border-radius: 0.5rem;
-		box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
-		max-width: min(90vw, 28rem);
-		font-size: 0.8125rem;
-		line-height: 1.4;
-		color: var(--text-heading, #e0e0e0);
-	}
-	.perf-toast-icon {
-		flex-shrink: 0;
-		font-size: 1rem;
-	}
-	.perf-toast-msg {
-		flex: 1;
-	}
-	.perf-toast-msg strong {
-		color: var(--text-heading, #e0e0e0);
-	}
-	.perf-toast-link {
-		background: none;
-		border: none;
-		padding: 0;
-		color: var(--accent, #7c6af5);
-		cursor: pointer;
-		font-size: inherit;
-		text-decoration: underline;
-	}
-	.perf-toast-close {
-		flex-shrink: 0;
-		background: none;
-		border: none;
-		padding: 0 0 0 0.25rem;
-		color: var(--text-secondary, #a0a0a0);
-		cursor: pointer;
-		font-size: 1.125rem;
-		line-height: 1;
-	}
-	.perf-toast-close:hover {
-		color: var(--text-heading, #e0e0e0);
+		z-index: var(--z-toast);
+		width: min(440px, calc(100vw - 32px));
+		border-radius: var(--radius-md);
+		background: var(--w-bg2);
+		box-shadow: var(--w-shadow);
+		translate: -50% 0;
 	}
 </style>

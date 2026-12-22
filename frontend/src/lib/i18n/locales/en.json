@@ -7832,7 +7832,6 @@
     "join_and": " and ",
     "perf_title": "Performance mode enabled",
     "perf_desc": "We detected a weak GPU and auto-enabled CSS animations and disabled new windows.",
-    "perf_adjust": "You can adjust these in",
     "perf_settings_path": "Settings → Accessibility",
     "temp_password_title": "Temporary Password",
     "temp_password_message": "An owner or admin reset this account with a temporary password. Open Account Security now and choose a new password.",

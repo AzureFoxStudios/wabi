@@ -7832,7 +7832,6 @@
     "join_and": " y ",
     "perf_title": "Modo de rendimiento activado",
     "perf_desc": "Detectamos una GPU débil y activamos automáticamente las animaciones CSS y desactivamos las ventanas nuevas.",
-    "perf_adjust": "Puedes ajustar esto en",
     "perf_settings_path": "Ajustes → Accesibilidad",
     "temp_password_title": "Contraseña temporal",
     "temp_password_message": "Un propietario o administrador restableció esta cuenta con una contraseña temporal. Abre la seguridad de la cuenta ahora y elige una nueva contraseña.",
