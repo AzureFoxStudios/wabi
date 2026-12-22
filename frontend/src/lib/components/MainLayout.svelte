@@ -600,7 +600,11 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 			const tab = (event as CustomEvent<{ tab?: string }>).detail?.tab;
 			if (tab === 'profile' || tab === 'audio' || tab === 'addons' || tab === 'admin') requestedSettingsTab = tab;
 		};
-		const openDesktopServers = () => {
+		// preventDefault() tells the titlebar this list is being shown here. Server Center replaces the
+		// whole shell (the overlay below is not rendered then), so it is left to the titlebar's own list.
+		const openDesktopServers = (event: Event) => {
+			if ($centerPanelView === 'admin') return;
+			event.preventDefault();
 			openServerSwitcher();
 			requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.server-switcher-overlay .switcher-close')?.focus());
 		};

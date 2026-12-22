@@ -99,6 +99,7 @@ export {
 	switchToSavedServer,
 	switchToSavedServerChannel,
 	openUnsavedServer,
+	openSavedServer,
 	getUseNeutralBranding,
 	setUseNeutralBranding
 } from './savedServerActions';

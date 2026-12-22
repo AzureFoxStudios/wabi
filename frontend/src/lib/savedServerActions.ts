@@ -278,8 +278,26 @@ export function switchToSavedServer(url: string): void {
 		const remember = getConfiguredServerRememberPreference();
 		setConfiguredServerUrl(normalizedUrl, remember);
 		recordSuccessfulServerConnection({ url: normalizedUrl });
-		window.location.reload();
+		enterCommunityApp();
 	})();
+}
+
+/** Pages that are not the community app: a reload there would land back on the same page. */
+const OUTSIDE_APP = /^\/(?:host|join|personal)(?:\/|$)/;
+
+/** Load the community app for the configured server, from wherever the choice was made. */
+function enterCommunityApp(): void {
+	if (OUTSIDE_APP.test(window.location.pathname)) window.location.assign('/');
+	else window.location.reload();
+}
+
+/**
+ * Choose a server from a list of saved ones. The server you are already in needs no switch, but
+ * from a page outside the app (/host, /join) choosing it still has to take you there.
+ */
+export function openSavedServer(server: { url: string; isActive: boolean }): void {
+	if (!server.isActive) switchToSavedServer(server.url);
+	else if (browser && OUTSIDE_APP.test(window.location.pathname)) enterCommunityApp();
 }
 
 export function switchToSavedServerChannel(url: string, channelId: string): void {
