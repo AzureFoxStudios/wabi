@@ -668,6 +668,14 @@ function Save-WabiPlannedFiles {
   throw "Could not ${doing}: $failure $after"
 }
 
+# A value of .env as a message shows it. A line that ran into the next one may
+# hold a key, so a value with a blank or a '=' in it is not shown.
+function Get-WabiShownText {
+  param([string]$Value, [string]$Instead)
+  if ($Value -match '[\s=]') { return $Instead }
+  return $Value
+}
+
 # What a run did to one file, for the operator. Never prints a secret: values
 # are shown only for the names in $ShowValues.
 function Write-WabiPlanReport {
@@ -691,8 +699,8 @@ function Write-WabiPlanReport {
       Write-Host "  Changed in $($Plan.Label):"
       foreach ($change in @($Plan.Changes)) {
         if ($ShowValues -ccontains $change.Name) {
-          $old = if ($null -eq $change.Old) { "(not set)" } else { "'$($change.Old)'" }
-          $new = if ($null -eq $change.New) { "(removed)" } else { "'$($change.New)'" }
+          $old = if ($null -eq $change.Old) { "(not set)" } else { Get-WabiShownText "'$($change.Old)'" "(not shown)" }
+          $new = if ($null -eq $change.New) { "(removed)" } else { Get-WabiShownText "'$($change.New)'" "(not shown)" }
           Write-Host "    $($change.Name): $old -> $new"
         } elseif ($null -eq $change.New) {
           Write-Host "    $($change.Name) (removed)"
@@ -1574,7 +1582,7 @@ VITE_VIDEO_COMPRESSION_CLIENT_METRICS=false
     Write-Warn "This script cannot tell which port WABI_PORT_OUT in .env gives the server, so it used 3001. Write the port itself there (for example WABI_PORT_OUT=8081) and run this script again."
   }
   if ($ipKept -and -not (Test-WabiSameText $ResolvedPublicIp '127.0.0.1')) {
-    $stays = if ($ipUnknown) { "stays as it is" } else { "stays $ResolvedPublicIp" }
+    $stays = if ($ipUnknown) { "stays as it is" } else { "stays $(Get-WabiShownText $ResolvedPublicIp 'as it is')" }
     Write-Host "  No public address was given or found, so TURN_EXTERNAL_IP in .env $stays. To change it, run this script again with -PublicIp <your public IP>."
   }
   # What happened to the sign-in key and the relay key. Never a value.
@@ -1584,8 +1592,9 @@ VITE_VIDEO_COMPRESSION_CLIENT_METRICS=false
     elseif ($note.Kind -ne 'first') { Write-Host "  $($note.Text)" }
   }
 
+  $siteUnread = "the address in FRONTEND_URL in .env"
   return @{
-    BaseUrl = $(if ($siteKept) { if ($site.Url) { $site.Url } else { "the address in FRONTEND_URL in .env" } } else { $baseUrl })
+    BaseUrl = $(if (-not $siteKept) { $baseUrl } elseif ($site.Url) { Get-WabiShownText $site.Url $siteUnread } else { $siteUnread })
     TurnEnabled = $EnableTurn
     HasDomain = $hasDomain
     RelayOn = $relayOn
@@ -1596,7 +1605,7 @@ VITE_VIDEO_COMPRESSION_CLIENT_METRICS=false
     RelayUriByHand = $uriHandText
     RelayNotPlain = $relayNotPlain
     RelayPrivate = $relayPrivate
-    RelayAddress = $relayHostText
+    RelayAddress = (Get-WabiShownText $relayHostText "TURN_EXTERNAL_IP in .env")
     RelayRepeated = $relayRepeated
     RelayKeyFault = $keyPlan.TurnKeyFault
     # A new key beside a relay the operator set: another machine may need it too.

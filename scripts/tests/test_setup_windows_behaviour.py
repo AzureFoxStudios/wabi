@@ -1451,6 +1451,25 @@ class WindowsEnvReadingTest(unittest.TestCase):
                 self.assertIn(f'Call relay: on at {uri if uri in shown else "the address in WABI_TURN_URI"}. WABI_TURN_',
                               out['text'])
 
+    def test_other_settings_that_ran_together_are_not_shown(self):
+        lost = 'WABI_TURN_SECRET=q7-relay-secret'
+        outs = self.run_all({
+            'address, answered': {'env': f'{self.KEYS}TURN_EXTERNAL_IP={self.PUBLIC} {lost}\n'},
+            'address, not answered': {'env': f'{self.KEYS}TURN_EXTERNAL_IP={self.PUBLIC}{lost}\n', 'public_ip': ''},
+            'site, answered': {'env': f'{self.KEYS}FRONTEND_URL=https://old.example {lost}\n', 'domain': 'new.example'},
+            'site, not answered': {'env': f'{self.KEYS}FRONTEND_URL=https://old.example{lost}\n', 'no_domain_answer': True},
+        })
+        for name, out in outs.items():
+            with self.subTest(case=name):
+                self.assert_not_shown(out, 'q7')
+                self.ok(out)
+        self.assertIn(f"TURN_EXTERNAL_IP: (not shown) -> '{self.PUBLIC}'", outs['address, answered']['text'])
+        self.assertIn('TURN_EXTERNAL_IP in .env stays as it is.', outs['address, not answered']['text'])
+        self.assertIn('Call relay: off. TURN_EXTERNAL_IP in .env is not an address other devices can reach.',
+                      outs['address, not answered']['text'])
+        self.assertIn("FRONTEND_URL: (not shown) -> 'https://new.example'", outs['site, answered']['text'])
+        self.assertIn('     the address in FRONTEND_URL in .env', outs['site, not answered']['text'])
+
     # Lines written without '='
 
     def test_a_line_without_equals_is_kept_and_nothing_is_added_over_it(self):
