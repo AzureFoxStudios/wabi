@@ -55,6 +55,11 @@ pub struct ComposedIndexCache {
     pub body: Vec<u8>,
 }
 
+const BOTS_UNKNOWN: u8 = 0;
+const BOTS_RUNNING: u8 = 1;
+const BOTS_PAUSED_BY_OWNER: u8 = 2;
+const BOTS_PAUSED_UNREADABLE: u8 = 3;
+
 /// Shared application state
 pub struct AppState {
     /// Domain modules this server was started with (`crate::domain_modules`);
@@ -126,6 +131,10 @@ pub struct AppState {
     pub blob_registry: BlobRegistry,
     /// Bot account registry (opaque-token lifecycle: create/rotate/disable)
     pub bot_registry: BotRegistry,
+    /// What `bots_paused` last answered, so a damaged settings file is logged
+    /// once and not once per bot request: one of the `BOTS_*` values. In
+    /// memory only; nothing decides anything from it.
+    bots_paused_last: std::sync::atomic::AtomicU8,
     /// Where bots may post without a trigger, and the bot audit log.
     pub bot_policy: crate::bot_policy::BotPolicy,
     /// Ownership registry for files under `/uploads/` (ops metadata, not authz)
@@ -789,6 +798,7 @@ impl AppState {
             job_queue,
             blob_registry,
             bot_registry,
+            bots_paused_last: std::sync::atomic::AtomicU8::new(BOTS_UNKNOWN),
             bot_policy,
             upload_registry,
             media_registry,
@@ -1149,6 +1159,41 @@ impl AppState {
     /// fingerprint").
     pub async fn bot_blob_downloads_allowed(&self) -> bool {
         self.owner_switch_on_when_unset("bot_blob_downloads", "botsMayDownload").await
+    }
+
+    /// The owner's `bots_paused` switch ("Pause all bots"), read from
+    /// `admin_policies.json` on every call. False when the file or the key is
+    /// missing; true when the file cannot be read, is not a JSON object, or
+    /// holds anything but `{"paused": true|false, ...}` there. It may refuse
+    /// bots only: never call it to decide anything about a person.
+    ///
+    /// Safe to call while a bot credential guard or the owner guard is held; it
+    /// reads only the file, takes no lock and keeps no cache.
+    pub async fn bots_paused(&self) -> bool {
+        let path = PathBuf::from(&self.config.data_dir).join("admin_policies.json");
+        let (outcome, problem) = match tokio::fs::read(&path).await {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (BOTS_RUNNING, String::new()),
+            Err(error) => (BOTS_PAUSED_UNREADABLE, error.to_string()),
+            Ok(bytes) => match serde_json::from_slice::<serde_json::Value>(&bytes) {
+                Ok(serde_json::Value::Object(policies)) => match policies.get("bots_paused") {
+                    None => (BOTS_RUNNING, String::new()),
+                    Some(stored) => match stored.get("paused").and_then(serde_json::Value::as_bool) {
+                        Some(false) => (BOTS_RUNNING, String::new()),
+                        Some(true) => (BOTS_PAUSED_BY_OWNER, String::new()),
+                        None => (BOTS_PAUSED_UNREADABLE, "the stored value is malformed".into()),
+                    },
+                },
+                Ok(_) => (BOTS_PAUSED_UNREADABLE, "the file is not a JSON object".into()),
+                Err(error) => (BOTS_PAUSED_UNREADABLE, error.to_string()),
+            },
+        };
+        let before = self.bots_paused_last.swap(outcome, std::sync::atomic::Ordering::Relaxed);
+        if outcome == BOTS_PAUSED_UNREADABLE && before != BOTS_PAUSED_UNREADABLE {
+            tracing::warn!(problem, "bots_paused: admin_policies.json cannot be read, so every bot is refused until it is repaired");
+        } else if outcome != BOTS_PAUSED_UNREADABLE && before == BOTS_PAUSED_UNREADABLE {
+            tracing::info!("bots_paused: admin_policies.json can be read again");
+        }
+        outcome != BOTS_RUNNING
     }
 
     /// An owner setting in `admin_policies.json` that is on until the owner

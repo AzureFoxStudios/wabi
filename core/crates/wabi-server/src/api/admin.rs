@@ -765,6 +765,7 @@ fn policy_default(key: &str) -> Value {
         "staff_peer_actions" => json!({ "adminsOnAdmins": false }),
         "ai_space_marking" => json!({ "adminsMayMark": true }),
         "bot_blob_downloads" => json!({ "botsMayDownload": true }),
+        "bots_paused" => json!({ "paused": false }),
         _ => json!({}),
     }
 }
@@ -839,6 +840,7 @@ fn is_valid_policy_key(key: &str) -> bool {
             | "staff_peer_actions"
             | "ai_space_marking"
             | "bot_blob_downloads"
+            | "bots_paused"
     )
 }
 
@@ -862,6 +864,13 @@ struct AiSpaceMarkingInput {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct BotBlobDownloadsInput {
     bots_may_download: bool,
+}
+
+/// The only body the owner may send for `bots_paused`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BotsPausedInput {
+    paused: bool,
 }
 
 /// Turning a sensitive owner setting on needs a password step-up the owner
@@ -1322,7 +1331,7 @@ async fn save_policy(
     }
     // The owner check for the switch runs before the body is read, so a
     // non-owner gets the same refusal whatever the body is.
-    let owner_only = matches!(key.as_str(), "staff_peer_actions" | "ai_space_marking" | "bot_blob_downloads");
+    let owner_only = matches!(key.as_str(), "staff_peer_actions" | "ai_space_marking" | "bot_blob_downloads" | "bots_paused");
     if owner_only && !state.is_owner(actor).await {
         return json_error(
             StatusCode::FORBIDDEN,
@@ -1429,6 +1438,38 @@ async fn save_policy(
         tracing::info!(actor, bots_may_download = requested, "bot_blob_downloads setting saved");
         if let Some(io) = state.socket_io() {
             let _ = io.broadcast().emit("bot-blob-downloads-updated", &json!({})).await;
+        }
+        return Json(json!({ "key": key, "config": value })).into_response();
+    }
+    if key == "bots_paused" {
+        let requested = match serde_json::from_value::<BotsPausedInput>(input.config.clone()) {
+            Ok(input) => input.paused,
+            Err(_) => return json_error(StatusCode::BAD_REQUEST, r#"Send {"paused": true|false}"#),
+        };
+        let mut guard: tokio::sync::RwLockWriteGuard<'_, PolicyStore> = store.write().await;
+        // The same reading as `AppState::bots_paused`: nothing saved means
+        // running, a malformed value means paused.
+        let current = match guard.get(&key) {
+            Ok(None) => false,
+            Ok(Some(value)) => value.get("paused").and_then(Value::as_bool).unwrap_or(true),
+            Err(error) => return policy_unavailable(&error),
+        };
+        // Pausing never needs a password; resuming always does.
+        if !requested && current && require_fresh_stepup(&headers, &state, actor).await.is_err() {
+            return json_error(StatusCode::UNAUTHORIZED, "Confirm your password again to resume bots");
+        }
+        let value = json!({
+            "paused": requested,
+            "changedBy": actor,
+            "changedAt": chrono::Utc::now().to_rfc3339(),
+        });
+        if let Err(error) = guard.set(key.clone(), value.clone()) {
+            return policy_unavailable(&error);
+        }
+        drop(guard);
+        tracing::info!(actor, paused = requested, "bots_paused switch saved");
+        if let Some(io) = state.socket_io() {
+            let _ = io.broadcast().emit("bots-paused-updated", &json!({})).await;
         }
         return Json(json!({ "key": key, "config": value })).into_response();
     }
