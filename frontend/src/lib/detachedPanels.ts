@@ -9,6 +9,7 @@ import { channelIdOfPanel, channelPanelManifest } from './channelDockPanelIds';
 import { liftPanel } from './layoutStoreRightPanel';
 import { getServerUrl } from './serverUrl';
 import type { Channel } from './socket-types';
+import { windowsEnabled } from './motion/animationQuality';
 import { toast } from './toast';
 import { focusPanelWindow, openWindow } from './windowing/panelWindows';
 import { getWorkspacePanelManifest, type WorkspacePanelManifest } from './workspacePanels';
@@ -16,8 +17,12 @@ import { getWorkspacePanelManifest, type WorkspacePanelManifest } from './worksp
 /** Panels that work without the page around them. Calls and media stay with the page that runs them. */
 const STANDALONE: ReadonlySet<string> = new Set(['users', 'dms', 'notes', 'planner-tasks', 'wiki', 'forum', 'map', 'channel-chat']);
 
-export function canOpenInWindow(panel: Pick<WorkspacePanelManifest, 'component' | 'source'>): boolean {
-	return panel.source === 'core' && STANDALONE.has(panel.component);
+type PanelKind = Pick<WorkspacePanelManifest, 'component' | 'source'>;
+const standsAlone = (panel: PanelKind): boolean => panel.source === 'core' && STANDALONE.has(panel.component);
+
+/** Settings › Layout & panels "Keep panels inline" (on by itself on weak devices) rules windows out. */
+export function canOpenInWindow(panel: PanelKind): boolean {
+	return standsAlone(panel) && get(windowsEnabled);
 }
 
 async function open(panel: WorkspacePanelManifest): Promise<boolean> {
@@ -53,5 +58,5 @@ export function readDetachedPanel(url: URL): { panel: WorkspacePanelManifest; se
 	const panelId = url.searchParams.get('panel') || '';
 	const channelId = channelIdOfPanel(panelId);
 	const panel = channelId ? channelPanelManifest({ id: channelId, name: url.searchParams.get('name') || channelId }) : getWorkspacePanelManifest(panelId);
-	return panel && canOpenInWindow(panel) ? { panel, server: url.searchParams.get('server') || '' } : null;
+	return panel && standsAlone(panel) ? { panel, server: url.searchParams.get('server') || '' } : null;
 }

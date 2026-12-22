@@ -11,20 +11,6 @@
 	import Segmented from '../ui/Segmented.svelte';
 	import Select from '../ui/Select.svelte';
 	import Switch from '../ui/Switch.svelte';
-	import { layoutStore } from '$lib/layoutStore';
-	import { railPeekKey, type RailPeekKey } from '$lib/railPrefs';
-	import { persistRailLayout } from '$lib/railLayout';
-	import {
-		MAX_DOCK_STACK_LIMIT,
-		dockStackLimit,
-		homeLayout,
-		type HomeLayoutMode,
-		railDensity,
-		railSide,
-		type RailDensity,
-		type RailSide
-	} from '$lib/layoutStoreStates';
-	import { animationQuality } from '$lib/motion/animationQuality';
 	import { profileAppearance, profileOsReducedMotion, setProfileAppearance, type ProfileAppearance } from '$lib/profileAppearance';
 	import { themeStore } from '$lib/theme/themeStore';
 	import { THEMES, getThemeById } from '$lib/theme/themes';
@@ -37,52 +23,21 @@
 		themePreviewAttributes,
 		themePreviewStyle
 	} from '$lib/theme/themePicker';
-	import { getOpeningSurface, setOpeningSurface, type OpeningSurface } from '$lib/openingSurface';
 	import {
 		getStoredAccessibilitySettings,
 		updateAccessibilitySettings,
-		type ChatAvatarMode,
-		type DeletionCountdownMode,
 		type MessageDensity
 	} from '$lib/accessibility';
-	import { getTauriPlatform } from '$lib/tauri-platform';
-	import { isTauriRuntime } from '$lib/mediaRuntime';
-	import { confirmAction } from '$lib/confirm';
-	import type { VideoCompressionPresetId } from '$lib/video/videoCompressor';
-	import {
-		getDefaultVideoCompressionPreset,
-		getVideoCompressionPresetOptions,
-		getVideoCompressionRuntimeProfile,
-		isVideoCompressionEnabled,
-		setDefaultVideoCompressionPreset,
-		setVideoCompressionEnabled,
-		type VideoCompressionPresetOption,
-		type VideoCompressionRuntime
-	} from '$lib/video/videoCompressionSettings';
-	import { APPEARANCE_TEXT_SIZES, appearanceLayoutScopeHint, dockLimitOptions, textSizeOptions, textSizeValue } from './settingsFrame';
-
-	/** Signed in to an account (Settings knows): some choices here are saved to it. */
-	export let signedIn = false;
+	import { APPEARANCE_TEXT_SIZES, textSizeOptions, textSizeValue } from './settingsFrame';
 
 	const themeGroups = themePickerGroups(THEMES);
 	const themeCount = Object.keys(THEMES).length;
 	const languages = getAvailableLocales().map((locale) => ({ value: locale.code, label: locale.label }));
-	const dockLimits = dockLimitOptions(MAX_DOCK_STACK_LIMIT);
 
-	let nativeApp = false;
 	let ownMessagesOnRight = false;
 	let reducedMotion = false;
 	let interfaceScale = 1;
-	let openingSurface: OpeningSurface = 'last-channel';
-	let chatAvatarMode: ChatAvatarMode = 'all';
 	let messageDensity: MessageDensity = 'cozy';
-	let deletionCountdownMode: DeletionCountdownMode = 'static';
-	let clickableSendEnabled = true;
-	let videoCompressionEnabled = true;
-	let videoCompressionRuntime: VideoCompressionRuntime = 'desktop';
-	let videoCompressionRuntimeLabel = 'Desktop';
-	let videoCompressionPresetOptions: VideoCompressionPresetOption[] = getVideoCompressionPresetOptions('desktop');
-	let defaultVideoCompressionPreset: VideoCompressionPresetId = 'balanced_720p';
 	let showAllThemes = false;
 	let showThemeTuning = false;
 	let themeSaveError = '';
@@ -112,24 +67,15 @@
 	$: themeTabStop = selectedThemeId && visibleThemeIds.includes(selectedThemeId) ? selectedThemeId : visibleThemeIds[0];
 	$: textSizes = textSizeOptions(interfaceScale, APPEARANCE_TEXT_SIZES);
 	$: textSize = textSizeValue(interfaceScale, textSizes);
-	$: selectedPreset = videoCompressionPresetOptions.find((option) => option.id === defaultVideoCompressionPreset) ?? null;
 	$: profileDecorations = $profileAppearance.showCosmetics;
 	$: languageLabel = translatedOr($t, 'settings.language', $t('settings.language'));
-	$: layoutScopeHint = appearanceLayoutScopeHint(signedIn, nativeApp);
 
 	onMount(() => {
-		nativeApp = isTauriRuntime();
 		const stored = getStoredAccessibilitySettings();
 		ownMessagesOnRight = stored.ownMessagesOnRight;
 		reducedMotion = stored.reducedMotion;
 		interfaceScale = stored.interfaceScale;
-		chatAvatarMode = stored.chatAvatarMode;
 		messageDensity = stored.messageDensity;
-		deletionCountdownMode = stored.deletionCountdownMode;
-		clickableSendEnabled = stored.clickableSendEnabled;
-		openingSurface = getOpeningSurface();
-		videoCompressionEnabled = isVideoCompressionEnabled();
-		applyVideoCompressionRuntimePreferences();
 		if (customThemeActive) showThemeTuning = true;
 	});
 
@@ -249,120 +195,6 @@
 		void setAppLocale(code);
 	}
 
-	// ---------------------------------------------------------------- chat
-	function updateChatAvatarMode(mode: ChatAvatarMode) {
-		chatAvatarMode = updateAccessibilitySettings({ chatAvatarMode: mode }).chatAvatarMode;
-	}
-
-	function setClickableSend(value: boolean) {
-		clickableSendEnabled = updateAccessibilitySettings({ clickableSendEnabled: value }).clickableSendEnabled;
-	}
-
-	function updateDeletionCountdownMode(mode: DeletionCountdownMode) {
-		deletionCountdownMode = updateAccessibilitySettings({ deletionCountdownMode: mode }).deletionCountdownMode;
-	}
-
-	// ---------------------------------------------------------------- layout
-	function updateOpeningSurface(surface: OpeningSurface) {
-		openingSurface = surface;
-		setOpeningSurface(surface);
-	}
-
-	/**
-	 * The server rail's density and side live in the account's layout container (railLayout.ts).
-	 * These rows are their only writer, so they save through it: without this a change here never
-	 * reached the account and the account's older copy came back on the next load.
-	 */
-	function setRailDensity(value: RailDensity) {
-		railDensity.set(value);
-		persistRailLayout();
-	}
-
-	function setRailSide(value: RailSide) {
-		railSide.set(value);
-		persistRailLayout();
-	}
-
-	function loadWorkspaceByName(name: string) {
-		layoutStore.loadWorkspace(name);
-	}
-
-	function saveWorkspaceAsPrompt() {
-		const suggested = `${$layoutStore.activeWorkspace}-copy`;
-		const name = window.prompt($t('appset.prompt_save_layout'), suggested);
-		if (!name) return;
-		layoutStore.saveWorkspace(name);
-	}
-
-	function renameWorkspacePrompt() {
-		const current = $layoutStore.activeWorkspace;
-		const nextName = window.prompt($t('appset.prompt_rename_layout'), current);
-		if (!nextName) return;
-		layoutStore.renameWorkspace(current, nextName);
-	}
-
-	async function resetActiveWorkspace() {
-		const confirmed = await confirmAction({
-			title: $t('appset.reset_title'),
-			body: $t('appset.reset_body', { values: { name: $layoutStore.activeWorkspace } }),
-			confirm: $t('appset.reset_confirm'),
-			danger: true
-		});
-		if (confirmed) layoutStore.resetWorkspace($layoutStore.activeWorkspace);
-	}
-
-	async function exportWorkspaceJson() {
-		const json = layoutStore.exportLayoutJson();
-		if (navigator.clipboard?.writeText) {
-			await navigator.clipboard.writeText(json);
-			void confirmAction({ title: $t('appset.layout_copied'), body: $t('appset.layout_copied_body'), confirm: $t('login.wizard.step_done'), cancel: null });
-			return;
-		}
-		window.prompt($t('appset.prompt_copy_json'), json);
-	}
-
-	function importWorkspaceJsonPrompt() {
-		const pasted = window.prompt($t('appset.prompt_paste_json'));
-		if (!pasted) return;
-		if (!layoutStore.importLayoutJson(pasted)) {
-			void confirmAction({
-				title: $t('appset.import_fail_title'),
-				body: $t('appset.import_fail_body'),
-				confirm: $t('appset.got_it'),
-				cancel: null
-			});
-		}
-	}
-
-	// ---------------------------------------------------------------- media
-	function resolveVideoCompressionRuntimeScope(): VideoCompressionRuntime {
-		if (!isTauriRuntime()) return 'desktop';
-		const runtime = getTauriPlatform();
-		return runtime === 'android' || runtime === 'ios' || runtime === 'desktop' ? runtime : 'desktop';
-	}
-
-	function applyVideoCompressionRuntimePreferences(): void {
-		videoCompressionRuntime = resolveVideoCompressionRuntimeScope();
-		const profile = getVideoCompressionRuntimeProfile(videoCompressionRuntime);
-		videoCompressionRuntimeLabel = profile.label;
-		videoCompressionPresetOptions = getVideoCompressionPresetOptions(videoCompressionRuntime);
-		const storedPreset = getDefaultVideoCompressionPreset(videoCompressionRuntime);
-		const presetAllowed = videoCompressionPresetOptions.some((option) => option.id === storedPreset);
-		const resolvedPreset = presetAllowed ? storedPreset : profile.recommendedPreset;
-		defaultVideoCompressionPreset = resolvedPreset;
-		if (resolvedPreset !== storedPreset) setDefaultVideoCompressionPreset(resolvedPreset, videoCompressionRuntime);
-	}
-
-	function setVideoCompression(value: boolean) {
-		videoCompressionEnabled = value;
-		setVideoCompressionEnabled(value);
-	}
-
-	function updateVideoCompressionPreset(value: string) {
-		defaultVideoCompressionPreset = value as VideoCompressionPresetId;
-		setDefaultVideoCompressionPreset(defaultVideoCompressionPreset, videoCompressionRuntime);
-	}
-
 	// ---------------------------------------------------------------- profile decorations
 	const decorationRows: Array<{ key: Exclude<keyof ProfileAppearance, 'showCosmetics'>; label: string; hint: string }> = [
 		{ key: 'names', label: 'appset.dec_names', hint: 'appset.dec_names_hint' },
@@ -370,21 +202,6 @@
 		{ key: 'decorations', label: 'appset.dec_banners', hint: 'appset.dec_banners_hint' },
 		{ key: 'animate', label: 'appset.dec_anim', hint: 'appset.dec_anim_hint' }
 	];
-
-	// ---------------------------------------------------------------- performance
-	/** "Auto-tuned for a low-power device" — the article lives with each phrase. */
-	function deviceTierPhrase(tier: string | undefined): string {
-		switch (tier) {
-			case 'weak':
-				return 'appset.tier_weak';
-			case 'mid':
-				return 'appset.tier_mid';
-			case 'capable':
-				return 'appset.tier_capable';
-			default:
-				return 'appset.tier_this';
-		}
-	}
 </script>
 
 <!-- Theme -->
@@ -543,215 +360,6 @@
 <!-- Chat background: one picker -->
 <ChatBackdropSettings />
 
-<!-- Chat -->
-<section class="settings-block" aria-labelledby="appearance-chat-title">
-	<h3 class="settings-block__title" id="appearance-chat-title">{$t('shell.mobile.chat')}</h3>
-	<div class="w-srows">
-		<div class="w-srow">
-			<div class="w-srow__text">
-				<p class="w-srow__label" id="appearance-avatars">{$t('appset.avatars')}</p>
-				<p class="w-srow__hint">{$t('appset.avatars_hint')}</p>
-			</div>
-			<div class="w-srow__control">
-				<Segmented
-					labelledby="appearance-avatars"
-					options={[{ value: 'off', label: $t('wb.pattern_none') }, { value: 'user', label: $t('appset.avatars_others') }, { value: 'all', label: $t('panels.everyone') }]}
-					value={chatAvatarMode}
-					onchange={(value) => updateChatAvatarMode(value as ChatAvatarMode)}
-				/>
-			</div>
-		</div>
-		<div class="w-srow">
-			<div class="w-srow__text">
-				<p class="w-srow__label" id="appearance-send-button">{$t('appset.send_button')}</p>
-				<p class="w-srow__hint">{$t('appset.send_button_hint')}</p>
-			</div>
-			<div class="w-srow__control">
-				<Switch labelledby="appearance-send-button" checked={clickableSendEnabled} onchange={setClickableSend} />
-			</div>
-		</div>
-		<div class="w-srow">
-			<div class="w-srow__text">
-				<p class="w-srow__label" id="appearance-deletion-timer">{$t('appset.deletion_timer')}</p>
-				<p class="w-srow__hint">{$t('appset.deletion_timer_hint')}</p>
-			</div>
-			<div class="w-srow__control">
-				<Segmented
-					labelledby="appearance-deletion-timer"
-					options={[{ value: 'off', label: $t('audio_settings.off') }, { value: 'static', label: $t('appset.deletion_expiry') }, { value: 'live', label: $t('appset.deletion_countdown') }]}
-					value={deletionCountdownMode}
-					onchange={(value) => updateDeletionCountdownMode(value as DeletionCountdownMode)}
-				/>
-			</div>
-		</div>
-	</div>
-</section>
-
-<!-- Layout -->
-<section class="settings-block" aria-labelledby="appearance-layout-title">
-	<h3 class="settings-block__title" id="appearance-layout-title">{$t('appset.h_layout')}</h3>
-	{#if layoutScopeHint}<p class="settings-block__hint" id="appearance-layout-scope">{layoutScopeHint}</p>{/if}
-	<div class="w-srows">
-		<div class="w-srow">
-			<div class="w-srow__text">
-				<p class="w-srow__label" id="appearance-open-to">{$t('appset.open_to')}</p>
-				<p class="w-srow__hint">{$t('appset.open_to_hint')}</p>
-			</div>
-			<div class="w-srow__control">
-				<Segmented
-					labelledby="appearance-open-to"
-					options={[{ value: 'last-channel', label: $t('appset.open_last') }, { value: 'server', label: $t('places.server_home') }, { value: 'messages', label: $t('shell.mobile.messages') }]}
-					value={openingSurface}
-					onchange={(value) => updateOpeningSurface(value as OpeningSurface)}
-				/>
-			</div>
-		</div>
-		<div class="w-srow">
-			<div class="w-srow__text">
-				<p class="w-srow__label" id="appearance-visible-nav">{$t('appset.visible_nav')}</p>
-				<p class="w-srow__hint">{$t('appset.visible_nav_hint')}</p>
-			</div>
-			<div class="w-srow__control">
-				<Segmented
-					labelledby="appearance-visible-nav"
-					options={[{ value: 'server-browser', label: $t('appset.nav_both') }, { value: 'dm-focused', label: $t('appset.nav_channels') }, { value: 'dm-pure', label: $t('appset.nav_none') }]}
-					value={$homeLayout}
-					onchange={(value) => homeLayout.set(value as HomeLayoutMode)}
-				/>
-			</div>
-		</div>
-		<div class="w-srow">
-			<div class="w-srow__text">
-				<p class="w-srow__label" id="appearance-nav-dock">{$t('appset.nav_side')}</p>
-				<p class="w-srow__hint">{$t('appset.nav_side_hint')}</p>
-			</div>
-			<div class="w-srow__control">
-				<Segmented
-					labelledby="appearance-nav-dock"
-					options={[{ value: 'left', label: $t('panels.left') }, { value: 'right', label: $t('panels.right') }]}
-					value={$layoutStore.navDock}
-					onchange={(value) => layoutStore.setNavDock(value as 'left' | 'right')}
-				/>
-			</div>
-		</div>
-		<div class="w-srow">
-			<div class="w-srow__text">
-				<p class="w-srow__label" id="appearance-rail-density">{$t('appset.rail_density')}</p>
-				<p class="w-srow__hint">{$t('appset.rail_density_hint')}</p>
-			</div>
-			<div class="w-srow__control">
-				<Segmented
-					labelledby="appearance-rail-density"
-					options={[{ value: 'full', label: $t('appset.rail_full') }, { value: 'icons-only', label: $t('appset.rail_icons') }, { value: 'hidden', label: $t('appset.rail_hidden') }]}
-					value={$railDensity}
-					onchange={(value) => setRailDensity(value as RailDensity)}
-				/>
-			</div>
-		</div>
-		<div class="w-srow">
-			<div class="w-srow__text">
-				<p class="w-srow__label" id="appearance-rail-side">{$t('appset.rail_side')}</p>
-				<p class="w-srow__hint">{$t('appset.rail_side_hint')}</p>
-			</div>
-			<div class="w-srow__control">
-				<Segmented
-					labelledby="appearance-rail-side"
-					options={[{ value: 'left', label: $t('panels.left') }, { value: 'right', label: $t('panels.right') }]}
-					value={$railSide}
-					onchange={(value) => setRailSide(value as RailSide)}
-				/>
-			</div>
-		</div>
-		<div class="w-srow">
-			<div class="w-srow__text">
-				<p class="w-srow__label" id="appearance-dock-limit">{$t('appset.dock_limit')}</p>
-				<p class="w-srow__hint">{$t('appset.dock_limit_hint')}</p>
-			</div>
-			<div class="w-srow__control">
-				<Select
-					ariaLabel={$t('appset.dock_limit')}
-					align="end"
-					options={dockLimits}
-					value={String($dockStackLimit)}
-					onchange={(value) => layoutStore.setDockStackLimit(Number(value))}
-				/>
-			</div>
-		</div>
-		<div class="w-srow">
-			<div class="w-srow__text">
-				<p class="w-srow__label" id="appearance-peek-key">{$t('appset.peek')}</p>
-				<p class="w-srow__hint">{$t('appset.peek_hint')}</p>
-			</div>
-			<div class="w-srow__control">
-				<Segmented
-					labelledby="appearance-peek-key"
-					options={[{ value: 'shift', label: $t('appset.key_shift') }, { value: 'alt', label: $t('appset.key_alt') }, { value: 'ctrl', label: $t('appset.key_ctrl') }, { value: 'none', label: $t('appset.peek_hover') }]}
-					value={$railPeekKey}
-					onchange={(value) => railPeekKey.set(value as RailPeekKey)}
-				/>
-			</div>
-		</div>
-		{#if nativeApp}
-			<div class="w-srow">
-				<div class="w-srow__text">
-					<p class="w-srow__label" id="appearance-layout-preset">{$t('appset.layout_preset')}</p>
-					<p class="w-srow__hint">{$t('appset.layout_preset_hint')}</p>
-				</div>
-				<div class="w-srow__control">
-					<Select
-						ariaLabel={$t('appset.layout_preset')}
-						align="end"
-						options={$layoutStore.workspaces.map((name) => ({ value: name, label: name }))}
-						value={$layoutStore.activeWorkspace}
-						onchange={loadWorkspaceByName}
-					/>
-				</div>
-			</div>
-			<div class="settings-actions">
-				<button type="button" class="w-btn w-btn--sm" on:click={saveWorkspaceAsPrompt}>{$t('appset.save_as')}</button>
-				<button type="button" class="w-btn w-btn--sm" on:click={renameWorkspacePrompt}>{$t('appset.rename')}</button>
-				<button type="button" class="w-btn w-btn--sm" on:click={exportWorkspaceJson}>{$t('appset.copy_json')}</button>
-				<button type="button" class="w-btn w-btn--sm" on:click={importWorkspaceJsonPrompt}>{$t('appset.paste_json')}</button>
-				<button type="button" class="w-btn w-btn--sm w-btn--danger" on:click={resetActiveWorkspace}>{$t('appset.reset_layout')}</button>
-			</div>
-		{/if}
-	</div>
-</section>
-
-<!-- Media -->
-<section class="settings-block" aria-labelledby="appearance-media-title">
-	<h3 class="settings-block__title" id="appearance-media-title">{$t('places.media')}</h3>
-	<div class="w-srows">
-		<div class="w-srow">
-			<div class="w-srow__text">
-				<p class="w-srow__label" id="appearance-video-compression">{$t('appset.video_comp')}</p>
-				<p class="w-srow__hint">{$t('appset.video_hint', { values: { runtime: videoCompressionRuntimeLabel } })}</p>
-			</div>
-			<div class="w-srow__control">
-				<Switch labelledby="appearance-video-compression" checked={videoCompressionEnabled} onchange={setVideoCompression} />
-			</div>
-		</div>
-		<div class="w-srow">
-			<div class="w-srow__text">
-				<p class="w-srow__label" id="appearance-video-preset">{$t('appset.default_quality')}</p>
-				<p class="w-srow__hint">
-					{#if !videoCompressionEnabled}{$t('appset.video_turn_on')}{:else}{selectedPreset?.description ?? $t('appset.quality_default')}{/if}
-				</p>
-			</div>
-			<div class="w-srow__control">
-				<Select
-					ariaLabel={$t('appset.default_quality')}
-					align="end"
-					disabled={!videoCompressionEnabled}
-					options={videoCompressionPresetOptions.map((option) => ({ value: option.id, label: option.label }))}
-					value={defaultVideoCompressionPreset}
-					onchange={updateVideoCompressionPreset}
-				/>
-			</div>
-		</div>
-	</div>
-</section>
-
 <!-- Profile decorations (how other people's profiles look here) -->
 <section class="settings-block" aria-labelledby="appearance-decorations-title">
 	<h3 class="settings-block__title" id="appearance-decorations-title">{$t('appset.h_decorations')}</h3>
@@ -789,48 +397,3 @@
 
 <!-- Pointer effects are device preferences, independent of theme tuning. -->
 <div class="settings-embed settings-embed--section"><PointerEffectsTab /></div>
-
-<!-- Performance -->
-<section class="settings-block" aria-labelledby="appearance-performance-title">
-	<h3 class="settings-block__title" id="appearance-performance-title">{$t('appset.h_performance')}</h3>
-	{#if !$animationQuality.userOverride}
-		<p class="settings-block__hint">
-			{$t('appset.perf_tuned', { values: { tier: $t(deviceTierPhrase($animationQuality.tier)), anim: $animationQuality.cssOnly ? $t('appset.anim_simple') : $t('appset.anim_full'), windows: $animationQuality.disableWindows ? $t('appset.win_inline') : $t('appset.win_popout') } })}
-			
-		</p>
-	{/if}
-	<div class="w-srows">
-		<div class="w-srow">
-			<div class="w-srow__text">
-				<p class="w-srow__label" id="appearance-css-animations">
-					{$t('appset.simple_anim')}
-					{#if $animationQuality.cssOnly && !$animationQuality.userOverride}<span class="w-tag settings-auto-tag">{$t('appset.auto')}</span>{/if}
-				</p>
-				<p class="w-srow__hint">{$t('appset.simple_anim_hint')}</p>
-			</div>
-			<div class="w-srow__control">
-				<Switch
-					labelledby="appearance-css-animations"
-					checked={$animationQuality.cssOnly}
-					onchange={(value) => animationQuality.setCssOnly(value)}
-				/>
-			</div>
-		</div>
-		<div class="w-srow">
-			<div class="w-srow__text">
-				<p class="w-srow__label" id="appearance-disable-windows">
-					{$t('appset.keep_inline')}
-					{#if $animationQuality.disableWindows && !$animationQuality.userOverride}<span class="w-tag settings-auto-tag">{$t('appset.auto')}</span>{/if}
-				</p>
-				<p class="w-srow__hint">{$t('appset.keep_inline_hint')}</p>
-			</div>
-			<div class="w-srow__control">
-				<Switch
-					labelledby="appearance-disable-windows"
-					checked={$animationQuality.disableWindows}
-					onchange={(value) => animationQuality.setDisableWindows(value)}
-				/>
-			</div>
-		</div>
-	</div>
-</section>

@@ -14,19 +14,20 @@
 
 	interface Props {
 		canManageAdmin: boolean;
+		desktopApp?: boolean;
 		/** The phone list puts the field under the nav title and drops the "/" keycap. */
 		variant?: 'desk' | 'phone';
 		onpick: (result: SettingsSearchResult) => void;
 	}
 
-	let { canManageAdmin, variant = 'desk', onpick }: Props = $props();
+	let { canManageAdmin, desktopApp = false, variant = 'desk', onpick }: Props = $props();
 
 	let query = $state('');
 	let open = $state(false);
 	let active = $state(0);
 	let input: HTMLInputElement | null = $state(null);
 
-	const results = $derived(searchSettings(query, canManageAdmin));
+	const results = $derived(searchSettings(query, canManageAdmin, undefined, desktopApp));
 	const showResults = $derived(open && query.trim().length > 0);
 	const activeIndex = $derived(active < results.length ? active : 0);
 	const placeholder = $derived(translated('settings.search', 'Search settings'));

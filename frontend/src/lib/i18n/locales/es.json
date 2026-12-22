@@ -34,7 +34,36 @@
       "about": "Acerca de",
       "logout": "Cerrar sesión",
       "privacy": "Privacidad y seguridad",
-      "keyboard": "Teclado"
+      "keyboard": "Teclado",
+      "chat": "Chat y archivos",
+      "layout": "Diseño y paneles",
+      "desktop": "App de escritorio"
+    },
+    "chat": {
+      "messages": "Mensajes",
+      "uploads": "Archivos enviados"
+    },
+    "layout": {
+      "navigation": "Navegación",
+      "panels": "Paneles laterales",
+      "panels_hint": "Arrastra un panel por su encabezado, o fuera de la barra, para que flote sobre la página. Suéltalo en la barra para guardarlo.",
+      "presets": "Diseños guardados"
+    },
+    "desktop": {
+      "window": "Ventana",
+      "updates": "Actualizaciones",
+      "version": "Versión {version}",
+      "quit_hint": "Al cerrar la ventana se cierra Wabi. Si alojas una comunidad aquí, también se detiene.",
+      "keep_hint": "Al cerrar la ventana Wabi sigue abierto, así que las llamadas y notificaciones te llegan igual.",
+      "zoom": "Zoom de la interfaz",
+      "zoom_hint": "Agranda o reduce todo en esta ventana.",
+      "zoom_in": "Acercar",
+      "zoom_out": "Alejar",
+      "zoom_reset": "Volver al 100 %",
+      "check": "Buscar ahora",
+      "dev_hint": "Versiones nuevas en cuanto se compilan. Pueden fallar.",
+      "logs_hint": "Útil cuando informas de un problema.",
+      "open": "Abrir"
     },
     "sections": {
       "display_name": "Nombre visible",
@@ -2979,7 +3008,6 @@
   },
   "appset": {
     "theme_hint": "Todos los temas mantienen el mismo diseño; solo cambian el color, las esquinas y la tipografía.",
-    "h_performance": "Rendimiento",
     "text_size_hint": "Escala cada palabra de Wabi, incluido el chat.",
     "density_hint": "Cómodo muestra avatares y más espacio; compacto cabe más en pantalla.",
     "reduce_motion_hint": "Los paneles y menús aparecen sin deslizarse.",
@@ -2995,7 +3023,6 @@
     "deletion_timer_hint": "En los mensajes que caducan: cuándo desaparecen o una cuenta regresiva en vivo.",
     "deletion_expiry": "Hora de caducidad",
     "deletion_countdown": "Cuenta regresiva",
-    "h_layout": "Diseño",
     "open_to": "Abrir en",
     "open_to_hint": "Dónde empieza Wabi en este dispositivo, para esta cuenta y servidor.",
     "open_last": "Último canal",
@@ -3047,15 +3074,6 @@
     "dec_anim_hint": "Arte de perfil en movimiento y nombres brillantes.",
     "dec_turn_on": "Activa las decoraciones de perfil para cambiar esto.",
     "dec_reduce_keep": "Reducir animaciones mantiene el arte inmóvil.",
-    "perf_tuned": "Ajustado para {tier}: {anim}, {windows}. Cambia cualquiera de los interruptores para elegir tú mismo.",
-    "tier_weak": "un dispositivo de bajo consumo",
-    "tier_mid": "un dispositivo de gama media",
-    "tier_capable": "un dispositivo de máximo rendimiento",
-    "tier_this": "este dispositivo",
-    "anim_simple": "animaciones simples",
-    "anim_full": "animaciones de resorte completas",
-    "win_inline": "los paneles se quedan en línea",
-    "win_popout": "se permiten ventanas emergentes",
     "simple_anim": "Animaciones simples",
     "simple_anim_hint": "Usa transiciones simples en lugar de animaciones de resorte. Más ligero en dispositivos antiguos.",
     "keep_inline": "Mantener paneles en línea",
@@ -6558,8 +6576,11 @@
     "keep_text": "usa mensajes directos o de grupo con acceso según la membresía."
   },
   "gse": {
-    "desc": "Elige tu rotación, favoritos y preferencias de invitación. Steam es opcional; nada se publica automáticamente.",
-    "open_board": "Abrir mi tablero de juegos"
+    "board": "Tu tablero",
+    "board_hint": "Rotación, favoritos y preferencias de invitación.",
+    "open_board": "Abrir tablero",
+    "steam_hint": "Opcional. No se publica nada automáticamente.",
+    "open_steam": "Abrir Steam"
   },
   "infra": {
     "title": "Infraestructura",
@@ -7877,7 +7898,7 @@
     "perf_title": "Modo de rendimiento activado",
     "perf_desc": "Detectamos una GPU débil y activamos automáticamente las animaciones CSS y desactivamos las ventanas nuevas.",
     "perf_adjust": "Puedes ajustar esto en",
-    "perf_settings_path": "Ajustes → Apariencia",
+    "perf_settings_path": "Ajustes → Accesibilidad",
     "temp_password_title": "Contraseña temporal",
     "temp_password_message": "Un propietario o administrador restableció esta cuenta con una contraseña temporal. Abre la seguridad de la cuenta ahora y elige una nueva contraseña.",
     "change_password": "Cambiar contraseña",
@@ -8074,7 +8095,6 @@
     "empty": "Todavía no hay proyectos."
   },
   "titlebar": {
-    "your_space": "TU ESPACIO",
     "window_label": "Ventana de Wabi",
     "menu_label": "Menú de Wabi",
     "window_controls": "Controles de la ventana",
@@ -8088,7 +8108,6 @@
     "close_background_label": "Cerrar la ventana y dejar Wabi en segundo plano",
     "close_quit_title": "Cerrar y salir de Wabi",
     "close_background_title": "Cerrar en segundo plano · Salir está en el menú de Wabi",
-    "menu_tagline": "Siéntete como en casa.",
     "current": "Actual",
     "all_servers": "Todos los servidores · Unirse o crear",
     "pin_rail": "Fijar barra de servidores",

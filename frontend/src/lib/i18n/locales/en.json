@@ -34,7 +34,36 @@
       "about": "About",
       "logout": "Sign out",
       "privacy": "Privacy & security",
-      "keyboard": "Keyboard"
+      "keyboard": "Keyboard",
+      "chat": "Chat & uploads",
+      "layout": "Layout & panels",
+      "desktop": "Desktop app"
+    },
+    "chat": {
+      "messages": "Messages",
+      "uploads": "Uploads"
+    },
+    "layout": {
+      "navigation": "Navigation",
+      "panels": "Side panels",
+      "panels_hint": "Drag a panel by its header, or off the rail, to float it over the page. Drop it back on the rail to put it away.",
+      "presets": "Layout presets"
+    },
+    "desktop": {
+      "window": "Window",
+      "updates": "Updates",
+      "version": "Version {version}",
+      "quit_hint": "Closing the window quits Wabi. If you host a community here, it stops too.",
+      "keep_hint": "Closing the window keeps Wabi running, so calls and notifications still reach you.",
+      "zoom": "Interface zoom",
+      "zoom_hint": "Makes everything in this window larger or smaller.",
+      "zoom_in": "Zoom in",
+      "zoom_out": "Zoom out",
+      "zoom_reset": "Back to 100%",
+      "check": "Check now",
+      "dev_hint": "New versions as soon as they are built. They can break.",
+      "logs_hint": "Useful when you report a problem.",
+      "open": "Open"
     },
     "sections": {
       "display_name": "Display name",
@@ -2979,7 +3008,6 @@
   },
   "appset": {
     "theme_hint": "Every theme keeps the same layout; only color, corners and type change.",
-    "h_performance": "Performance",
     "text_size_hint": "Scales every word in Wabi, chat included.",
     "density_hint": "Cozy shows avatars and room to breathe; compact fits more on screen.",
     "reduce_motion_hint": "Panels and menus appear without sliding.",
@@ -2995,7 +3023,6 @@
     "deletion_timer_hint": "On messages that expire: when they go, or a live countdown.",
     "deletion_expiry": "Expiry time",
     "deletion_countdown": "Countdown",
-    "h_layout": "Layout",
     "open_to": "Open to",
     "open_to_hint": "Where Wabi starts on this device, for this account and server.",
     "open_last": "Last channel",
@@ -3047,15 +3074,6 @@
     "dec_anim_hint": "Moving profile art and shimmering names.",
     "dec_turn_on": "Turn on profile decorations to change this.",
     "dec_reduce_keep": "Reduce motion keeps artwork still.",
-    "perf_tuned": "Tuned for {tier}: {anim}, {windows}. Change either switch to choose yourself.",
-    "tier_weak": "a low-power device",
-    "tier_mid": "a mid-range device",
-    "tier_capable": "a full-power device",
-    "tier_this": "this device",
-    "anim_simple": "simple animations",
-    "anim_full": "full spring animations",
-    "win_inline": "panels stay inline",
-    "win_popout": "pop-out windows allowed",
     "simple_anim": "Simple animations",
     "simple_anim_hint": "Uses plain transitions instead of spring animations. Lighter on older devices.",
     "keep_inline": "Keep panels inline",
@@ -6558,8 +6576,11 @@
     "keep_text": "use direct or group messages with membership-based access."
   },
   "gse": {
-    "desc": "Choose your rotation, favorites and invitation preferences. Steam is optional; nothing is published automatically.",
-    "open_board": "Open my game board"
+    "board": "Your board",
+    "board_hint": "Rotation, favorites and invitation preferences.",
+    "open_board": "Open board",
+    "steam_hint": "Optional. Nothing is published automatically.",
+    "open_steam": "Open Steam"
   },
   "infra": {
     "title": "Infrastructure",
@@ -7877,7 +7898,7 @@
     "perf_title": "Performance mode enabled",
     "perf_desc": "We detected a weak GPU and auto-enabled CSS animations and disabled new windows.",
     "perf_adjust": "You can adjust these in",
-    "perf_settings_path": "Settings → Appearance",
+    "perf_settings_path": "Settings → Accessibility",
     "temp_password_title": "Temporary Password",
     "temp_password_message": "An owner or admin reset this account with a temporary password. Open Account Security now and choose a new password.",
     "change_password": "Change Password",
@@ -8074,7 +8095,6 @@
     "empty": "No projects yet."
   },
   "titlebar": {
-    "your_space": "YOUR SPACE",
     "window_label": "Wabi window",
     "menu_label": "Wabi menu",
     "window_controls": "Window controls",
@@ -8088,7 +8108,6 @@
     "close_background_label": "Close window to background",
     "close_quit_title": "Close and quit Wabi",
     "close_background_title": "Close to background · Quit is in the Wabi menu",
-    "menu_tagline": "Make yourself at home.",
     "current": "Current",
     "all_servers": "All servers · Join or create",
     "pin_rail": "Pin server rail",

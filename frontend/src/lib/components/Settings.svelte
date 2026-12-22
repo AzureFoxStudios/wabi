@@ -33,6 +33,10 @@
 	import AddonSettingsTab from './settings/AddonSettingsTab.svelte';
 	import AdminSettingsTab from './settings/AdminSettingsTab.svelte';
 	import AppearanceSettingsTab from './settings/AppearanceSettingsTab.svelte';
+	import ChatSettingsTab from './settings/ChatSettingsTab.svelte';
+	import DesktopSettingsTab from './settings/DesktopSettingsTab.svelte';
+	import LayoutSettingsTab from './settings/LayoutSettingsTab.svelte';
+	import { isDesktopTauri } from '$lib/tauri-platform';
 	import AudioSettingsTab from './settings/AudioSettingsTab.svelte';
 	import EmojiSettingsTab from './settings/EmojiSettingsTab.svelte';
 	import NotificationsSettingsTab from './settings/NotificationsSettingsTab.svelte';
@@ -116,7 +120,8 @@
 	$: canManageAdmin = $currentUser?.highestRole === 'owner' || $currentUser?.highestRole === 'admin';
 	$: communityName = $currentSavedServer?.effectiveName || serverHostLabel();
 	$: navSections = navSectionsFor(communityName, canManageAdmin);
-	$: tabOrder = settingsTabOrder(canManageAdmin);
+	const desktopApp = isDesktopTauri();
+	$: tabOrder = settingsTabOrder(canManageAdmin, desktopApp);
 	$: activePage = SETTINGS_PAGES[activeSettingsTab];
 	// Signed in, the theme and an uploaded background image are saved to the account.
 	$: signedIn = Boolean($currentUser) && Boolean(getAuthToken());
@@ -152,7 +157,7 @@
 	}
 
 	function navSectionsFor(name: string, admin: boolean): NavSection[] {
-		return [...settingsNavGroups(name, admin), { id: 'foot', label: '', pages: [FOOT_PAGE] }];
+		return [...settingsNavGroups(name, admin, desktopApp), { id: 'foot', label: '', pages: [FOOT_PAGE] }];
 	}
 
 	function serverHostLabel(): string {
@@ -409,7 +414,7 @@
 				{/if}
 			</div>
 			{#if $isMobile}
-				<SettingsSearch bind:this={search} variant="phone" {canManageAdmin} onpick={openSearchResult} />
+				<SettingsSearch bind:this={search} variant="phone" {canManageAdmin} {desktopApp} onpick={openSearchResult} />
 			{/if}
 			<div class="settings-nav__list" role="tablist" aria-orientation="vertical" aria-labelledby="settings-nav-title">
 				{#each navSections as section (section.id)}
@@ -462,7 +467,7 @@
 					{#if scopeNote}<p class="settings-head__note" id="settings-scope-note">{scopeNote}</p>{/if}
 				</div>
 				{#if !$isMobile}
-					<SettingsSearch bind:this={search} {canManageAdmin} onpick={openSearchResult} />
+					<SettingsSearch bind:this={search} {canManageAdmin} {desktopApp} onpick={openSearchResult} />
 				{/if}
 				<button type="button" class="w-ibtn settings-close" on:click={closeModal} aria-label={translatedOr($t, 'common.close', 'Close')}>
 					<Icon name="x" size={18} />
@@ -563,7 +568,13 @@
 				{:else if activeSettingsTab === 'keyboard'}
 					<KeyboardSettingsTab />
 				{:else if activeSettingsTab === 'appearance'}
-					<AppearanceSettingsTab {signedIn} />
+					<AppearanceSettingsTab />
+				{:else if activeSettingsTab === 'chat'}
+					<ChatSettingsTab />
+				{:else if activeSettingsTab === 'layout'}
+					<LayoutSettingsTab {signedIn} />
+				{:else if activeSettingsTab === 'desktop'}
+					<DesktopSettingsTab />
 				{:else if activeSettingsTab === 'addons'}
 					<AddonSettingsTab />
 				{:else if activeSettingsTab === 'emojis'}

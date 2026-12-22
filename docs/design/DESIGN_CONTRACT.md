@@ -582,8 +582,9 @@ Office tools are an **integration candidate, not a deployed feature**. Every ent
 ### 8.9 Settings and dialogs ([settings-wabi-ink.png](reference/settings-wabi-ink.png))
 - **Frame:** dialog 1040 × min(808, 100dvh − 64). Nav 236 `--w-bg2` with serif "Settings" (64px row) and groups:
   - **ACCOUNT:** Profile, Privacy & security, Notifications.
-  - **THIS DEVICE:** Appearance, Accessibility, Audio & video, Games, Add-ons.
-  - **<COMMUNITY NAME>:** Emojis, Storage, Admin (admins only).
+  - **THIS DEVICE:** Appearance, Chat & uploads, Layout & panels, Accessibility, Keyboard, Audio & video, Desktop app (installed desktop app only), Add-ons, Games, Storage.
+  - **<COMMUNITY NAME>:** Emojis, Admin (admins only; its note is "Changes here apply to everyone in <community>").
+  - One home per setting. Text size and Reduce motion are the exception: people look for them under both Appearance and Accessibility.
   - **Foot** (hairline top): About, Sign out (quiet nav item, not danger; it opens a confirm).
   - Items per §7.11; `role=tablist` `aria-orientation=vertical` (each panel `role=tabpanel`).
 - **Content header (64):** serif title + scope note ("Saved on this device · not shared" for THIS DEVICE pages; "Visible to members of Common Ground" for community pages), a 220px "Search settings" field with `kbd` "/", the close icon button.

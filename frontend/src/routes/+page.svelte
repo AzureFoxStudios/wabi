@@ -582,7 +582,7 @@
 			<span class="perf-toast-icon">⚡</span>
 			<span class="perf-toast-msg">
 				<strong>{$_('app_page.perf_title')}</strong> — {$_('app_page.perf_desc')}
-				{$_('app_page.perf_adjust')} <button class="perf-toast-link" on:click={() => { perfToastDismissed = true; window.dispatchEvent(new CustomEvent('wabi:open-settings', { detail: 'appearance' })); }}>{$_('app_page.perf_settings_path')}</button>.
+				{$_('app_page.perf_adjust')} <button class="perf-toast-link" on:click={() => { perfToastDismissed = true; window.dispatchEvent(new CustomEvent('wabi:open-settings', { detail: 'accessibility' })); }}>{$_('app_page.perf_settings_path')}</button>.
 			</span>
 			<button class="perf-toast-close" on:click={() => { perfToastVisible = false; perfToastDismissed = true; }} aria-label={$_('common.dismiss')}>×</button>
 		</div>

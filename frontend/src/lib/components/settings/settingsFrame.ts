@@ -9,9 +9,12 @@ export type SettingsTab =
 	| 'privacy'
 	| 'notifications'
 	| 'appearance'
+	| 'chat'
+	| 'layout'
 	| 'accessibility'
 	| 'keyboard'
 	| 'audio'
+	| 'desktop'
 	| 'games'
 	| 'addons'
 	| 'emojis'
@@ -21,13 +24,16 @@ export type SettingsTab =
 
 /** Values other surfaces may ask Settings to open (MainLayout, wabi:open-settings, the phone's
  *  You page, which opens Appearance and Privacy & security directly). */
-export type SettingsRequest = 'profile' | 'server' | 'notifications' | 'audio' | 'addons' | 'admin' | 'appearance' | 'privacy' | 'keyboard';
+export type SettingsRequest = 'profile' | 'server' | 'notifications' | 'audio' | 'addons' | 'admin' | 'appearance' | 'chat' | 'layout' | 'accessibility' | 'desktop' | 'privacy' | 'keyboard';
 
 export type SettingsIcon =
 	| 'user'
 	| 'shield'
 	| 'bell'
 	| 'palette'
+	| 'chat'
+	| 'sidebarRight'
+	| 'monitor'
 	| 'accessibility'
 	| 'keyboard'
 	| 'headphones'
@@ -46,6 +52,8 @@ export interface SettingsPage {
 	label: string;
 	icon: SettingsIcon;
 	adminOnly?: boolean;
+	/** Only the installed desktop app has these choices. */
+	desktopOnly?: boolean;
 }
 
 export interface SettingsNavGroup {
@@ -60,9 +68,12 @@ const PAGES: Record<SettingsTab, SettingsPage> = {
 	privacy: { id: 'privacy', labelKey: 'settings.tabs.privacy', label: 'Privacy & security', icon: 'shield' },
 	notifications: { id: 'notifications', labelKey: 'settings.tabs.notifications', label: 'Notifications', icon: 'bell' },
 	appearance: { id: 'appearance', labelKey: 'settings.tabs.appearance', label: 'Appearance', icon: 'palette' },
+	chat: { id: 'chat', labelKey: 'settings.tabs.chat', label: 'Chat & uploads', icon: 'chat' },
+	layout: { id: 'layout', labelKey: 'settings.tabs.layout', label: 'Layout & panels', icon: 'sidebarRight' },
 	accessibility: { id: 'accessibility', labelKey: 'settings.tabs.accessibility', label: 'Accessibility', icon: 'accessibility' },
 	keyboard: { id: 'keyboard', labelKey: 'settings.tabs.keyboard', label: 'Keyboard', icon: 'keyboard' },
 	audio: { id: 'audio', labelKey: 'settings.tabs.audio', label: 'Audio & video', icon: 'headphones' },
+	desktop: { id: 'desktop', labelKey: 'settings.tabs.desktop', label: 'Desktop app', icon: 'monitor', desktopOnly: true },
 	games: { id: 'games', labelKey: 'settings.tabs.games', label: 'Games', icon: 'gamepad' },
 	addons: { id: 'addons', labelKey: 'settings.tabs.addons', label: 'Add-ons', icon: 'puzzle' },
 	emojis: { id: 'emojis', labelKey: 'settings.tabs.emojis', label: 'Emojis', icon: 'smile' },
@@ -76,22 +87,27 @@ export const SETTINGS_PAGES: Readonly<Record<SettingsTab, SettingsPage>> = PAGES
 /** About lives in the nav foot with Sign out, below the groups. */
 export const FOOT_PAGE = PAGES.about;
 
-export function settingsNavGroups(communityName: string, canManageAdmin: boolean): SettingsNavGroup[] {
-	const allowed = (page: SettingsPage) => !page.adminOnly || canManageAdmin;
+/**
+ * How it looks and behaves here comes first (the look, chat, the layout, then the ways to see, press
+ * and hear it), then the app itself and what is added to it. What this device keeps of the chat
+ * history is this device's, not the community's.
+ */
+export function settingsNavGroups(communityName: string, canManageAdmin: boolean, desktopApp = false): SettingsNavGroup[] {
+	const allowed = (page: SettingsPage) => (!page.adminOnly || canManageAdmin) && (!page.desktopOnly || desktopApp);
 	return [
 		{ id: 'account', label: 'Account', pages: [PAGES.profile, PAGES.privacy, PAGES.notifications] },
-		{ id: 'device', label: 'This device', pages: [PAGES.appearance, PAGES.accessibility, PAGES.keyboard, PAGES.audio, PAGES.games, PAGES.addons] },
+		{ id: 'device', label: 'This device', pages: [PAGES.appearance, PAGES.chat, PAGES.layout, PAGES.accessibility, PAGES.keyboard, PAGES.audio, PAGES.desktop, PAGES.addons, PAGES.games, PAGES.storage].filter(allowed) },
 		{
 			id: 'community',
 			label: communityName.trim() || 'This community',
-			pages: [PAGES.emojis, PAGES.storage, PAGES.admin].filter(allowed)
+			pages: [PAGES.emojis, PAGES.admin].filter(allowed)
 		}
 	];
 }
 
 /** Every page a person can open, in nav order (foot last). */
-export function settingsTabOrder(canManageAdmin: boolean): SettingsTab[] {
-	return [...settingsNavGroups('', canManageAdmin).flatMap((group) => group.pages.map((page) => page.id)), FOOT_PAGE.id];
+export function settingsTabOrder(canManageAdmin: boolean, desktopApp = false): SettingsTab[] {
+	return [...settingsNavGroups('', canManageAdmin, desktopApp).flatMap((group) => group.pages.map((page) => page.id)), FOOT_PAGE.id];
 }
 
 /**
@@ -109,22 +125,21 @@ export const DEVICE_SCOPE_NOTE = 'Saved on this device · not shared';
 /**
  * Appearance for a signed-in account names what the header can say truthfully for the whole
  * page: the theme (and its tuning) and an uploaded chat background image are saved to the account
- * (saveThemePreferences, persistBackgroundImageSetting). It makes no claim about "the rest": some
- * Layout rows follow the account too, and the Layout section says which
- * (appearanceLayoutScopeHint). Short enough to sit beside the page title at the 1040 dialog.
+ * (saveThemePreferences, persistBackgroundImageSetting). It makes no claim about "the rest".
+ * Short enough to sit beside the page title at the 1040 dialog.
  */
 export const APPEARANCE_ACCOUNT_SCOPE_NOTE = 'Theme and background image follow your account';
 
 /**
- * The Layout section's one-line locality hint, signed in: the rows of a THIS DEVICE page that
+ * The Layout page's one-line locality hint, signed in: the rows of a THIS DEVICE page that
  * follow the account instead. Navigation side and the desktop app's layout presets live in the
  * workspace layout that queuePersist also PUTs to /api/user/layout (the newer copy wins when
  * another device loads), and the server rail's density and side sit in the same account container
  * (railLayout.ts). Open to, Visible navigation, Panels pinned side by side and Peek a side panel
  * stay in this browser, as the page's nav group says. Signed out nothing leaves the device, which
- * the page header already says, so there is no line.
+ * the page header says instead (settingsScopeNote), so there is no line.
  */
-export function appearanceLayoutScopeHint(signedIn: boolean, layoutPresets: boolean): string {
+export function layoutScopeHint(signedIn: boolean, layoutPresets: boolean): string {
 	if (!signedIn) return '';
 	return layoutPresets
 		? 'Navigation side, the server rail and layout presets follow your account.'
@@ -141,16 +156,22 @@ export function settingsScopeNote(tab: SettingsTab, communityName: string, signe
 	switch (tab) {
 		case 'appearance':
 			return signedIn ? APPEARANCE_ACCOUNT_SCOPE_NOTE : DEVICE_SCOPE_NOTE;
+		case 'layout':
+			// Signed in, some of its rows follow the account and the page says which (layoutScopeHint).
+			return signedIn ? '' : DEVICE_SCOPE_NOTE;
+		case 'chat':
 		case 'accessibility':
 		case 'audio':
+		case 'desktop':
 		case 'addons':
 			return DEVICE_SCOPE_NOTE;
 		case 'profile':
 			// The page also holds the password and payment references, which members never see,
 			// so the note names what they do see.
 			return `Your profile is visible to members of ${communityName.trim() || 'this community'}`;
-		case 'emojis':
 		case 'admin':
+			return `Changes here apply to everyone in ${communityName.trim() || 'this community'}`;
+		case 'emojis':
 			return `Visible to members of ${communityName.trim() || 'this community'}`;
 		default:
 			return '';
@@ -240,22 +261,23 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
 	{ tab: 'appearance', label: 'Reduce motion', keywords: ['animation', 'motion', 'movement'] },
 	{ tab: 'appearance', label: 'Language', keywords: ['locale', 'translation', 'english', 'español', 'ไทย'] },
 	{ tab: 'appearance', label: 'Chat background', keywords: ['backdrop', 'wallpaper', 'background image', 'scene'] },
-	{ tab: 'appearance', label: 'Avatars in chat', keywords: ['profile pictures', 'avatars'] },
-	{ tab: 'appearance', label: 'Send button', keywords: ['composer'] },
-	{ tab: 'appearance', label: 'Deletion timer', keywords: ['expiry', 'countdown', 'retention'] },
-	{ tab: 'appearance', label: 'Open to', keywords: ['start page', 'opening', 'home'] },
-	{ tab: 'appearance', label: 'Panels pinned side by side', keywords: ['dock', 'right panel', 'pins'] },
-	{ tab: 'appearance', label: 'Peek a side panel', keywords: ['peek', 'hover', 'rail', 'stub'] },
-	{ tab: 'appearance', label: 'Server rail', keywords: ['servers', 'rail density', 'rail side'] },
-	{ tab: 'appearance', label: 'Video compression', keywords: ['upload', 'video quality'] },
+	{ tab: 'chat', label: 'Avatars in chat', keywords: ['profile pictures', 'avatars'] },
+	{ tab: 'chat', label: 'Send button', keywords: ['composer'] },
+	{ tab: 'chat', label: 'Deletion timer', keywords: ['expiry', 'countdown', 'retention'] },
+	{ tab: 'layout', label: 'Open to', keywords: ['start page', 'opening', 'home'] },
+	{ tab: 'layout', label: 'Panels pinned side by side', keywords: ['dock', 'right panel', 'pins'] },
+	{ tab: 'layout', label: 'Peek a side panel', keywords: ['peek', 'hover', 'rail', 'stub'] },
+	{ tab: 'layout', label: 'Keep panels inline', keywords: ['window', 'pop-out', 'detach', 'floating', 'new window'] },
+	{ tab: 'layout', label: 'Server rail', keywords: ['servers', 'rail density', 'rail side'] },
+	{ tab: 'chat', label: 'Video compression', keywords: ['upload', 'video quality'] },
 	{ tab: 'appearance', label: 'Profile decorations', keywords: ['cosmetics', 'nameplates', 'styled names', 'banners'] },
 	{ tab: 'appearance', label: 'Customize theme', keywords: ['custom theme', 'fonts', 'effects', 'colors'] },
 	{ tab: 'appearance', label: 'Pointer effects', keywords: ['cursor', 'mouse', 'trail', 'feelers'] },
-	{ tab: 'appearance', label: 'Performance', keywords: ['animations', 'pop-out', 'windows', 'spring'] },
 	{ tab: 'accessibility', label: 'Text size', keywords: ['interface scale', 'zoom', 'larger'] },
 	{ tab: 'accessibility', label: 'Color assist', keywords: ['colour assist', 'saturation', 'contrast', 'filters'] },
 	{ tab: 'accessibility', label: 'Reduce motion', keywords: ['animation', 'vestibular'] },
 	{ tab: 'accessibility', label: 'Motion polish', keywords: ['transitions', 'animation preset', 'speed'] },
+	{ tab: 'accessibility', label: 'Simple animations', keywords: ['performance', 'spring', 'slow', 'older device'] },
 	{ tab: 'accessibility', label: 'Name colors', keywords: ['role colors', 'role colours', 'usernames'] },
 	{ tab: 'keyboard', label: 'Keyboard shortcuts', keywords: ['hotkeys', 'keybindings', 'key bindings', 'shortcuts', 'keys', 'keyboard', 'ctrl', 'command'] },
 	{ tab: 'audio', label: 'Microphone', keywords: ['input', 'mic', 'push to talk', 'voice activity'] },
@@ -265,11 +287,16 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
 	{ tab: 'audio', label: 'Place voices around you', keywords: ['spatial audio', 'headphones', '3d sound'] },
 	{ tab: 'audio', label: 'Screen share resolution', keywords: ['screen share', 'bitrate', 'media quality'] },
 	{ tab: 'audio', label: 'Show connection details during calls', keywords: ['connection', 'ping', 'diagnostics', 'troubleshooting'] },
+	{ tab: 'desktop', label: 'Quit when window is closed', keywords: ['close', 'tray', 'background', 'exit'] },
+	{ tab: 'desktop', label: 'Interface zoom', keywords: ['scale', 'bigger', 'smaller'] },
+	{ tab: 'desktop', label: 'Check for updates', keywords: ['update', 'version', 'upgrade'] },
+	{ tab: 'desktop', label: 'Get development builds', keywords: ['beta', 'dev channel', 'nightly'] },
+	{ tab: 'desktop', label: 'Open logs folder', keywords: ['logs', 'diagnostics', 'bug report'] },
 	{ tab: 'games', label: 'Games', keywords: ['steam', 'game board'] },
 	{ tab: 'addons', label: 'Add-ons', keywords: ['plugins', 'sheets', 'present', 'extensions'] },
+	{ tab: 'storage', label: 'Chat history', keywords: ['storage', 'offline', 'archive', 'export'] },
 	// Community
 	{ tab: 'emojis', label: 'Custom emojis', keywords: ['emoji', 'stickers', 'upload emoji'] },
-	{ tab: 'storage', label: 'Chat history', keywords: ['storage', 'offline', 'archive', 'export'] },
 	{ tab: 'admin', label: 'Admin', keywords: ['administration', 'dashboard', 'roles', 'moderation', 'branding'] },
 	{ tab: 'about', label: 'About', keywords: ['version', 'build', 'licence', 'license'] }
 ];
@@ -287,10 +314,10 @@ function normalize(text: string): string {
  * Results for a query, best first: a label that starts with it, then a label word that starts
  * with it, then a keyword or page name that contains it. Admin-only pages are left out for others.
  */
-export function searchSettings(query: string, canManageAdmin: boolean, limit = 8): SettingsSearchResult[] {
+export function searchSettings(query: string, canManageAdmin: boolean, limit = 8, desktopApp = false): SettingsSearchResult[] {
 	const needle = normalize(query);
 	if (!needle) return [];
-	const allowed = new Set(settingsTabOrder(canManageAdmin));
+	const allowed = new Set(settingsTabOrder(canManageAdmin, desktopApp));
 	const scored: Array<{ result: SettingsSearchResult; score: number; order: number }> = [];
 	SETTINGS_SEARCH_INDEX.forEach((entry, order) => {
 		if (!allowed.has(entry.tab)) return;

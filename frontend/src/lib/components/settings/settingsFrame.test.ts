@@ -6,7 +6,7 @@ import {
 	APPEARANCE_ACCOUNT_SCOPE_NOTE,
 	APPEARANCE_TEXT_SIZES,
 	DEVICE_SCOPE_NOTE,
-	appearanceLayoutScopeHint,
+	layoutScopeHint,
 	ROW_FOCUS_SELECTORS,
 	centeredScrollTop,
 	dockLimitOptions,
@@ -33,16 +33,25 @@ describe('settings nav', () => {
 		expect(groups.map((group) => group.label)).toEqual(['Account', 'This device', 'Common Ground']);
 		expect(groups.map((group) => group.pages.map((page) => page.id))).toEqual([
 			['profile', 'privacy', 'notifications'],
-			['appearance', 'accessibility', 'keyboard', 'audio', 'games', 'addons'],
-			['emojis', 'storage', 'admin']
+			['appearance', 'chat', 'layout', 'accessibility', 'keyboard', 'audio', 'addons', 'games', 'storage'],
+			['emojis', 'admin']
 		]);
 		expect(FOOT_PAGE.id).toBe('about');
 	});
 
 	test('Admin is only listed for people who can manage the community', () => {
-		expect(settingsNavGroups('Common Ground', false)[2].pages.map((page) => page.id)).toEqual(['emojis', 'storage']);
+		expect(settingsNavGroups('Common Ground', false)[2].pages.map((page) => page.id)).toEqual(['emojis']);
 		expect(settingsTabOrder(false)).not.toContain('admin');
 		expect(settingsTabOrder(true)).toContain('admin');
+	});
+
+	test('Desktop app is only listed, and only found, in the desktop app', () => {
+		expect(settingsTabOrder(true)).not.toContain('desktop');
+		expect(settingsNavGroups('Common Ground', false, true)[1].pages.map((page) => page.id)).toEqual([
+			'appearance', 'chat', 'layout', 'accessibility', 'keyboard', 'audio', 'desktop', 'addons', 'games', 'storage'
+		]);
+		expect(searchSettings('update', true).map((result) => result.tab)).not.toContain('desktop');
+		expect(searchSettings('update', false, 8, true)[0]).toMatchObject({ tab: 'desktop', label: 'Check for updates' });
 	});
 
 	test('an unnamed community still gets a kicker', () => {
@@ -51,7 +60,7 @@ describe('settings nav', () => {
 
 	test('tab order is the nav order with About last (arrow keys follow it)', () => {
 		expect(settingsTabOrder(true)).toEqual([
-			'profile', 'privacy', 'notifications', 'appearance', 'accessibility', 'keyboard', 'audio', 'games', 'addons', 'emojis', 'storage', 'admin', 'about'
+			'profile', 'privacy', 'notifications', 'appearance', 'chat', 'layout', 'accessibility', 'keyboard', 'audio', 'addons', 'games', 'storage', 'emojis', 'admin', 'about'
 		]);
 	});
 
@@ -69,7 +78,7 @@ describe('settings requests', () => {
 	});
 
 	test('known pages open as asked; unknown requests do nothing', () => {
-		for (const request of ['profile', 'notifications', 'audio', 'addons'] as const) expect(resolveSettingsRequest(request)).toBe(request);
+		for (const request of ['profile', 'notifications', 'audio', 'addons', 'chat', 'layout', 'accessibility', 'desktop'] as const) expect(resolveSettingsRequest(request)).toBe(request);
 		expect(resolveSettingsRequest('nope')).toBeNull();
 		expect(resolveSettingsRequest(null)).toBeNull();
 	});
@@ -77,16 +86,16 @@ describe('settings requests', () => {
 
 describe('scope notes', () => {
 	test('device pages say they stay on this device; community pages say who sees them', () => {
-		for (const tab of ['appearance', 'accessibility', 'audio', 'addons'] as const) {
+		for (const tab of ['appearance', 'chat', 'layout', 'accessibility', 'audio', 'desktop', 'addons'] as const) {
 			expect(settingsScopeNote(tab, 'Common Ground')).toBe(DEVICE_SCOPE_NOTE);
 		}
-		for (const tab of ['accessibility', 'audio', 'addons'] as const) {
+		for (const tab of ['chat', 'accessibility', 'audio', 'desktop', 'addons'] as const) {
 			expect(settingsScopeNote(tab, 'Common Ground', true)).toBe(DEVICE_SCOPE_NOTE);
 		}
 		expect(DEVICE_SCOPE_NOTE).toBe('Saved on this device · not shared');
-		for (const tab of ['emojis', 'admin'] as const) {
-			expect(settingsScopeNote(tab, 'Common Ground')).toBe('Visible to members of Common Ground');
-		}
+		expect(settingsScopeNote('emojis', 'Common Ground')).toBe('Visible to members of Common Ground');
+		// Members never see the Admin page; what is true of it is that its choices are everyone's.
+		expect(settingsScopeNote('admin', 'Common Ground')).toBe('Changes here apply to everyone in Common Ground');
 	});
 
 	test('Profile names what members see (its password and payment rows are not shown to them)', () => {
@@ -111,23 +120,27 @@ describe('scope notes', () => {
 	});
 });
 
-describe('Layout locality line on Appearance', () => {
+describe('Layout & panels locality line', () => {
 	test('signed in, it names the rows saved to the account (the others are this device, as the nav group says)', () => {
-		expect(appearanceLayoutScopeHint(true, false)).toBe('Navigation side and the server rail follow your account.');
+		expect(layoutScopeHint(true, false)).toBe('Navigation side and the server rail follow your account.');
 	});
 
 	test('the desktop app adds its layout presets, which are part of the same saved layout', () => {
-		expect(appearanceLayoutScopeHint(true, true)).toBe('Navigation side, the server rail and layout presets follow your account.');
+		expect(layoutScopeHint(true, true)).toBe('Navigation side, the server rail and layout presets follow your account.');
 	});
 
 	test('it is a one-line section hint (§8.9: one-line hints; .settings-block__hint is 68ch)', () => {
-		for (const presets of [false, true]) expect(appearanceLayoutScopeHint(true, presets).length).toBeLessThanOrEqual(72);
+		for (const presets of [false, true]) expect(layoutScopeHint(true, presets).length).toBeLessThanOrEqual(72);
 	});
 
 	test('signed out there is no line: nothing leaves the device and the header already says so', () => {
-		expect(appearanceLayoutScopeHint(false, false)).toBe('');
-		expect(appearanceLayoutScopeHint(false, true)).toBe('');
-		expect(settingsScopeNote('appearance', 'Common Ground', false)).toBe(DEVICE_SCOPE_NOTE);
+		expect(layoutScopeHint(false, false)).toBe('');
+		expect(layoutScopeHint(false, true)).toBe('');
+		expect(settingsScopeNote('layout', 'Common Ground', false)).toBe(DEVICE_SCOPE_NOTE);
+	});
+
+	test('signed in, the header makes no claim: the line says which rows leave the device', () => {
+		expect(settingsScopeNote('layout', 'Common Ground', true)).toBe('');
 	});
 });
 
