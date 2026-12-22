@@ -767,9 +767,14 @@ function Get-WabiKeyPlan {
   # The relay key coturn and the server share.
   $turnSecret = $relayLines.Value
   $relayProblem = Get-WabiRelayKeyProblem $relayLines.Value
-  if ($relayLines.OtherForm) {
-    # There, but not read: it is not an empty key.
-    $notes.Add([pscustomobject]@{ Kind = 'warn'; Text = "This script cannot be sure how Compose reads the TURN_HMAC_KEY line in .env: $($relayLines.Why). So it left that line as it is and made no new key. Write it as TURN_HMAC_KEY=value." })
+  if (-not $relayLines.Sure) {
+    # As for the sign-in key: never judge or replace a key on a reading that may
+    # be wrong. Compose can read such a line as empty, so Write-WabiEnvFiles does
+    # not switch the relay on beside it either.
+    $notes.Add([pscustomobject]@{ Kind = 'warn'; Text = "This script cannot be sure how Compose reads the TURN_HMAC_KEY line in .env: $($relayLines.Why). So it left that line as it is and made no new key. Write the key itself there, as TURN_HMAC_KEY=value; put a key that has a `$ of its own in single quotes." })
+    if ($relayLines.Count -gt 1) {
+      $notes.Add([pscustomobject]@{ Kind = 'warn'; Text = "TURN_HMAC_KEY is on $($relayLines.Count) lines in .env; this script changed none of them." })
+    }
   } elseif ($relayLines.Count -gt 1) {
     $hint = ""
     if ($relayProblem -eq 'empty') { $hint = " The last one is empty, so the relay has no key; keep one line and run this script again." }
@@ -777,9 +782,6 @@ function Get-WabiKeyPlan {
     elseif ($relayProblem -eq 'placeholder') { $hint = " The last one is a placeholder; replace it by hand." }
     elseif ($relayProblem -eq 'refused') { $hint = " The last one has a character the bundled relay refuses; replace it by hand." }
     $notes.Add([pscustomobject]@{ Kind = 'warn'; Text = "TURN_HMAC_KEY is on $($relayLines.Count) lines in .env; this script changed none of them.$hint" })
-  } elseif ($relayProblem.Length -gt 0 -and -not $relayLines.Plain) {
-    # As for the sign-in key: never replace a key on a reading that may be wrong.
-    $notes.Add([pscustomobject]@{ Kind = 'warn'; Text = "This script cannot be sure how Compose reads the TURN_HMAC_KEY line in .env: it has a `$, a backslash inside quotes or a quote that is not closed. So it left that line as it is. If the bundled relay does not start, write the key without those characters." })
   } elseif ($relayProblem.Length -gt 0) {
     $turnSecret = New-SecretBase64
     $answers['TURN_HMAC_KEY'] = $turnSecret
@@ -946,8 +948,9 @@ function Write-WabiEnvFiles {
   foreach ($lines in @($enabledLines, $uriLines, $externalIpLines)) {
     if ($lines.OtherForm) { $relayUnsure += $lines }
   }
-  if (-not $secretLines.Sure) { $relayUnsure += $secretLines }
-  if ($keyPlan.TurnKeyLines.OtherForm) { $relayUnsure += $keyPlan.TurnKeyLines }
+  foreach ($lines in @($secretLines, $keyPlan.TurnKeyLines)) {
+    if (-not $lines.Sure) { $relayUnsure += $lines }
+  }
 
   # Values the server refuses to start with stop the script before anything is written.
   if ($hasEnabled -and (-not $enabledLines.OtherForm) -and $enabledText -cnotmatch '^(?:true|false|1|0)\z') {
@@ -1037,7 +1040,7 @@ function Write-WabiEnvFiles {
     }
   }
   # The server signs with WABI_TURN_SECRET when it is set; coturn checks TURN_HMAC_KEY.
-  $relaySecretDiffers = $relayOn -and $hasSecret -and $secretLines.Sure -and (-not $keyPlan.TurnKeyLines.OtherForm) -and -not (Test-WabiSameText $secretText $turnSecret)
+  $relaySecretDiffers = $relayOn -and $hasSecret -and $secretLines.Sure -and $keyPlan.TurnKeyLines.Sure -and -not (Test-WabiSameText $secretText $turnSecret)
 
   $envContent = @"
 FRONTEND_URL=$baseUrl
@@ -1289,7 +1292,7 @@ function Get-WabiNextSteps {
   }
   if ($Result.RelayReason -eq "unsure" -or $Result.RelayReason -eq "hand-on") {
     foreach ($unsure in @($Result.RelayUnsure)) {
-      $lines.Add([pscustomobject]@{ Text = "  This script cannot be sure how Compose reads the $($unsure.Name) line in .env: $($unsure.Why). If the server does not start or calls do not use the relay, write the value itself there, as $($unsure.Name)=value, and run this script again. Put a value that has a `$ of its own in single quotes."; Color = 'Yellow' })
+      $lines.Add([pscustomobject]@{ Text = "  This script is not certain what Compose makes of the $($unsure.Name) line in .env: $($unsure.Why). If the server does not start or calls do not use the relay, write the value itself there, as $($unsure.Name)=value, and run this script again. Put a value that has a `$ of its own in single quotes."; Color = 'Yellow' })
     }
     if ($Result.RelayOldUri) {
       $lines.Add([pscustomobject]@{ Text = "  WABI_TURN_URI in .env still has the address an earlier run wrote ($($Result.RelayOldUri)). If other devices reach this PC at another address now, change it there by hand."; Color = 'Yellow' })

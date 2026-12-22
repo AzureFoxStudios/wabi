@@ -192,13 +192,14 @@ with `-DisableTurn` or without a public address turns off only the switch the
 script turned on. Like `launch.sh`, it stops before writing anything when a kept
 relay line would stop the server, and it leaves the relay off when a
 `WABI_TURN_SECRET` you set differs from `TURN_HMAC_KEY`. When it cannot be sure
-how Compose reads your `WABI_TURN_SECRET`, or when a relay line or
-`TURN_EXTERNAL_IP` is written without `=`, it changes no relay line: a relay
-that is on stays on, one that is off stays off, and it names the line so that
-you can rewrite it (`-DisableTurn` still switches off the relay the script
-switched on). It also keeps the relay off when `-PublicIp` is not written as a
-plain IP address (for example `8.8.8`, a single number, or an IPv6 address with
-a `%` zone). Unlike
+how Compose reads your `TURN_HMAC_KEY` or `WABI_TURN_SECRET`, or when a relay
+line or `TURN_EXTERNAL_IP` is written without `=`, it changes no relay line: a
+relay that is on stays on, one that is off stays off, and it names the line so
+that you can rewrite it (`-DisableTurn` still switches off the relay the script
+switched on). Put a key that has a `$` of its own in single quotes; otherwise
+Compose replaces the `$` and what follows, usually with nothing. It also keeps
+the relay off when `-PublicIp` is not written as a plain IP address (for example
+`8.8.8`, a single number, or an IPv6 address with a `%` zone). Unlike
 `launch.sh`, it does not check the shape of a `WABI_TURN_URI` you wrote by hand;
 a malformed one kept with the relay on stops the server.
 

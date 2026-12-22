@@ -1146,6 +1146,8 @@ class WindowsRerunKeysTest(unittest.TestCase):
 
 
 ZERO_WIDTH_SPACE = '\u200b'
+# How the next steps begin when they name a relay line the script cannot read for sure.
+NOT_CERTAIN = 'This script is not certain what Compose makes of the'
 # A line, in any form Compose reads, that the call relay depends on.
 RELAY_LINE = re.compile(r'\s*(?:export\s+)?(?:WABI_TURN_\w+|TURN_HMAC_KEY|SETUP_WINDOWS_CALL_RELAY_\w+)\s*(?:[:=]|$)')
 
@@ -1233,7 +1235,7 @@ class WindowsEnvReadingTest(unittest.TestCase):
         self.assertEqual(out['result']['RelayOn'], relay_on)
         self.assertEqual(out['result']['RelayReason'], 'unsure')
         self.assertIn('Call relay: this script changed no relay line in .env.', out['text'])
-        self.assertIn(f'This script cannot be sure how Compose reads the {name} line in .env', out['text'])
+        self.assertIn(f'{NOT_CERTAIN} {name} line in .env', out['text'])
 
     # Regional settings and characters nobody sees
 
@@ -1359,7 +1361,7 @@ class WindowsEnvReadingTest(unittest.TestCase):
         for name, switch in (('relay stays on', 'true'), ('relay goes off', 'false'), ('relay key', 'true')):
             with self.subTest(case=name):
                 self.assertEqual(env_lines(self.ok(outs[name])['env'])['WABI_TURN_ENABLED'], [switch])
-                self.assertNotIn('cannot be sure', outs[name]['text'])
+                self.assertNotIn(NOT_CERTAIN, outs[name]['text'])
 
     def test_a_relay_switch_without_equals_is_never_overridden(self):
         cases = {}
@@ -1386,7 +1388,7 @@ class WindowsEnvReadingTest(unittest.TestCase):
         self.assert_no_relay_line_changed(out)
         self.assertEqual(out['result']['RelayReason'], 'hand-on')
         self.assertIn('  Call relay: on. WABI_TURN_ENABLED in .env is on (set by you)', out['text'])
-        self.assertIn('cannot be sure how Compose reads the WABI_TURN_URI line in .env', out['text'])
+        self.assertIn(f'{NOT_CERTAIN} WABI_TURN_URI line in .env', out['text'])
         for out in outs.values():
             self.assert_not_shown(out, '192.0.2.77')
 
@@ -1430,7 +1432,7 @@ class WindowsEnvReadingTest(unittest.TestCase):
                 self.assert_no_relay_line_changed(out)
                 self.assertEqual(out['result']['RelayReason'], 'hand-on')
                 self.assertFalse(out['result']['RelaySecretDiffers'])
-                self.assertIn('cannot be sure how Compose reads the WABI_TURN_SECRET line in .env', out['text'])
+                self.assertIn(f'{NOT_CERTAIN} WABI_TURN_SECRET line in .env', out['text'])
 
     def test_saying_no_to_the_relay_still_switches_the_scripts_own_relay_off(self):
         # The operator's own answer; what the secret holds does not matter then.
@@ -1474,6 +1476,53 @@ class WindowsEnvReadingTest(unittest.TestCase):
                    'SETUP_WINDOWS_CALL_RELAY_SWITCH=true\n')
             with self.subTest(address=address):
                 self.assert_stopped(self.run_all({'one': {'env': env}})['one'], 'WABI_TURN_URI is empty or missing')
+
+    # A $ in TURN_HMAC_KEY: Compose replaces $NAME, usually with nothing
+    UNSURE_KEYS = ('TURN_HMAC_KEY=$uperSecretRelayPassword2024', 'TURN_HMAC_KEY="$uperSecretRelayPassword2024"',
+                   'TURN_HMAC_KEY=${RELAY_KEY}', 'TURN_HMAC_KEY=q7\nTURN_HMAC_KEY=$uperSecretRelayPassword2024')
+
+    def key_env(self, line: str, rest: str = '') -> str:
+        return f'JWT_SECRET={FAKE_JWT_SECRET}\nRELAY_KEY={FAKE_RELAY_KEY}\n{line}\n{rest}'
+
+    def assert_key_named_once(self, out: dict, line: str):
+        named = [said for said in out['said'] if 'cannot be sure how Compose reads the TURN_HMAC_KEY line in .env' in said]
+        self.assertEqual(len(named), 1)
+        self.assertNotIn('Made a new TURN_HMAC_KEY', out['text'])
+        self.assertEqual('TURN_HMAC_KEY is on 2 lines in .env' in out['text'], '\n' in line)
+        self.assert_not_shown(out, 'uperSecret', '{RELAY_KEY}', 'q7', FAKE_RELAY_KEY)
+
+    def test_the_relay_is_not_switched_on_beside_a_key_that_is_not_plain(self):
+        # Compose reads the first two as empty: with the relay on the server
+        # would refuse to start, and it starts today.
+        outs = self.run_all({line: {'env': self.key_env(line)} for line in self.UNSURE_KEYS})
+        for line, out in outs.items():
+            with self.subTest(line=line):
+                self.assert_left_to_the_server(out, 'TURN_HMAC_KEY', relay_on=False)
+                self.assert_key_named_once(out, line)
+        # In single quotes the $ is an ordinary character.
+        out = self.ok(self.run_all({'one': {'env': self.key_env("TURN_HMAC_KEY='$uperSecretRelayPassword2024'")}})['one'])
+        self.assert_kept(out)
+        self.assertEqual(env_lines(out['env'])['WABI_TURN_ENABLED'], ['true'])
+        self.assertNotIn(NOT_CERTAIN, out['text'])
+        self.assertNotIn('cannot be sure', out['text'])
+
+    def test_a_working_relay_stays_on_beside_a_key_that_is_not_plain(self):
+        # TURN_HMAC_KEY=${RELAY_KEY} works: coturn and the server get one key.
+        cases = {}
+        for line in self.UNSURE_KEYS:
+            cases[f'own relay, {line}'] = {'env': self.key_env(line, self.OWN_RELAY)}
+            cases[f'set by hand, {line}'] = {
+                'env': self.key_env(line, f'WABI_TURN_ENABLED=true\nWABI_TURN_URI={self.URI}\n')}
+        for name, out in self.run_all(cases).items():
+            with self.subTest(case=name):
+                if name.startswith('own'):
+                    self.assert_left_to_the_server(out, 'TURN_HMAC_KEY', relay_on=True)
+                else:
+                    self.ok(out)
+                    self.assert_kept(out)
+                    self.assert_no_relay_line_changed(out)
+                    self.assertEqual(out['result']['RelayReason'], 'hand-on')
+                self.assert_key_named_once(out, name.split(', ', 1)[1])
 
 
 if __name__ == '__main__':
