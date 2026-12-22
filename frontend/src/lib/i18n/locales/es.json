@@ -9049,5 +9049,8 @@
     "today": "Hoy",
     "due": "vence el {date}",
     "done": "hecha"
+  },
+  "desktop": {
+    "host_link": "Mis comunidades y ajustes de alojamiento"
   }
 }

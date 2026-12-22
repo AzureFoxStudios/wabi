@@ -9049,5 +9049,8 @@
     "today": "Today",
     "due": "due {date}",
     "done": "done"
+  },
+  "desktop": {
+    "host_link": "My communities & hosting settings"
   }
 }

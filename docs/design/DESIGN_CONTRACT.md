@@ -280,7 +280,7 @@ Identity colors are user data (any hex). They are never used raw.
 | Grid | Sheets | Easel | Present |
 | Headphones | Listening | Mic-off | Muted |
 
-- **Ensō:** `frontend/static/wabi-logo-small.webp` as a CSS mask filled with `--w-sig` (26px sidebar, 22px phone, 48px empty states in `--w-deco`). Never redrawn, outlined or filled with `--w-text`.
+- **Ensō:** `frontend/static/wabi-mark.webp` (up to 28px) or `wabi-mark-lg.webp` (44px and up) as a CSS mask: a larger picture turns ragged when the desktop web engine shrinks it. It is filled with `--w-sig` (26px sidebar, 22px phone, 48px empty states in `--w-deco`). Never redrawn, outlined or filled with `--w-text`.
 
 ---
 
