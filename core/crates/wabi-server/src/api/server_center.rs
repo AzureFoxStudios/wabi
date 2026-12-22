@@ -1509,6 +1509,11 @@ async fn apply_report_action(
     };
     if result.is_ok() && matches!(action.kind, CaseActionKind::ServerBan) {
         if let Err(error) = state.revoke_user(target_user_id).await {
+            // The ban itself is saved, and the account is cut off below.
+            state.livekit_removals().signed_out(
+                crate::api::livekit_removal::RemovalScope::Account { user_id: target_user_id, keep_tags: vec![] },
+                chrono::Utc::now().timestamp(),
+            );
             result = Err(error.into());
         }
         if let Some(io) = state.socket_io() {

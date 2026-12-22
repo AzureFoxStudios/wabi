@@ -172,9 +172,10 @@ so in its log and tries again with the next job. If it restarts before a save
 works, the first job decides again.
 
 The controller can also list the SFU's rooms and remove participants when a job
-asks (`remove_participants`, `remove_room_participants`). This is experimental.
-No Wabi server sends these jobs yet, so nothing is removed from a LiveKit room
-today.
+asks (`remove_participants`, `remove_room_participants`). This is experimental
+and was not tried against a real LiveKit server. A Wabi server sends the first of
+them when a ban or a sign-out ends somebody's sign-in. It does not send the second
+yet, so a voice kick or a channel ban removes nobody from a LiveKit room.
 
 ### Clear a saved community
 

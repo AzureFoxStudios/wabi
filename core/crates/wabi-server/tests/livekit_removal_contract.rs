@@ -323,3 +323,338 @@ fn livekit_identity_names_account_sign_in_and_device() {
     assert_eq!(livekit_sign_in_tag(None), "none");
     assert!(!livekit_device_identity(42, Some(sign_in), "a").starts_with(&livekit_account_prefix(4)));
 }
+
+struct Fixture {
+    _dir: tempfile::TempDir,
+    state: Arc<AppState>,
+    app: Router,
+    owner: u64,
+    member: u64,
+    node_id: String,
+    /// Three voice channels with an open room on the LiveKit node.
+    channels: Vec<String>,
+}
+
+impl Fixture {
+    async fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let state = server(dir.path()).await;
+        let (owner, first) = owner_voice_channel(&state).await;
+        let member = account(&state, "member").await;
+        let app = create_api_router(state.clone())
+            .with_state(state.clone())
+            .layer(wabi_server::socketio::create_socket_layer(state.clone()));
+        let node_id = advertised_livekit_node(&state, &app).await;
+        let mut this =
+            Self { _dir: dir, state, app, owner, member, node_id, channels: vec![first] };
+        for name in ["second", "third"] {
+            let channel = this.voice_channel(name, None).await;
+            this.channels.push(channel);
+        }
+        for channel in this.channels.clone() {
+            this.open_room(&channel).await;
+        }
+        this
+    }
+
+    async fn voice_channel(&self, name: &str, parent: Option<&str>) -> String {
+        let wdb = &self.state.wdb;
+        let channel = wdb.create_channel(name, ChannelKind::Voice, self.owner, false).await.unwrap();
+        for user in [self.owner, self.member] {
+            wdb.add_channel_member(&channel, user, MemberRole::Member).await.unwrap();
+        }
+        if let Some(parent) = parent {
+            wdb.update_channel(&channel, &json!({"parent_id": parent}), self.owner).await.unwrap();
+        }
+        channel
+    }
+
+    async fn open_room(&self, channel: &str) -> wabi_server::media::MediaRoom {
+        let rooms = &self.state.media_registry;
+        let room = rooms.create_room(channel.into(), 10).await.unwrap();
+        rooms.assign_room(&room.room_id, &self.node_id, None).await.unwrap();
+        rooms.mark_active(&room.room_id, &self.node_id, "wss://media.example".into()).await.unwrap()
+    }
+
+    async fn room_ids(&self) -> std::collections::BTreeSet<String> {
+        self.state.media_registry.list_rooms().await.into_iter().map(|room| room.room_id).collect()
+    }
+
+    /// The payloads of every removal queued so far, once no more are coming.
+    async fn removals(&self) -> Vec<Value> {
+        let mut seen = 0;
+        let mut quiet = 0;
+        // Sign-outs are collected for 0.2 seconds; half a second of silence is the end.
+        for _ in 0..40 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let now = self.queued().await.len();
+            quiet = if now == seen { quiet + 1 } else { 0 };
+            seen = now;
+            if quiet >= 10 {
+                break;
+            }
+        }
+        self.queued().await
+    }
+
+    async fn queued(&self) -> Vec<Value> {
+        let jobs = self.state.job_queue.list_jobs(None).await;
+        jobs.into_iter()
+            .filter(|job| job.payload["operation"].as_str().is_some_and(|name| name.starts_with("remove_")))
+            .map(|job| {
+                assert_eq!(job.kind, wabi_server::jobs::JobKind::MediaRelay);
+                assert_eq!(job.max_retries, 2);
+                job.payload
+            })
+            .collect()
+    }
+
+    /// The one job that was queued.
+    async fn only_removal(&self) -> Value {
+        let mut jobs = self.removals().await;
+        assert_eq!(jobs.len(), 1, "{jobs:#?}");
+        jobs.remove(0)
+    }
+}
+
+async fn account(state: &AppState, name: &str) -> u64 {
+    let hash = bcrypt::hash("old-password", 4).unwrap();
+    state.wdb.create_user(name, None, &hash).await.unwrap()
+}
+
+fn named_rooms(job: &Value) -> std::collections::BTreeSet<String> {
+    job["rooms"].as_array().unwrap().iter().map(|room| room["roomId"].as_str().unwrap().into()).collect()
+}
+
+#[tokio::test]
+async fn signing_an_account_out_asks_the_node_to_remove_it_from_every_room() {
+    let f = Fixture::new().await;
+    let started = std::time::Instant::now();
+    let before = chrono::Utc::now().timestamp();
+    f.state.revoke_user(f.member as i64).await.unwrap();
+    assert!(started.elapsed() < Duration::from_secs(1), "a sign-out waited for the Media Node");
+    let job = f.only_removal().await;
+    assert_eq!(named_rooms(&job), f.room_ids().await);
+    for room in job["rooms"].as_array().unwrap() {
+        let stored = f.state.media_registry.get_room(room["roomId"].as_str().unwrap()).await.unwrap();
+        assert_eq!(
+            *room,
+            json!({"roomId": stored.room_id, "tenantNamespace": stored.tenant_namespace,
+                "externalRoomName": stored.external_room_name})
+        );
+    }
+    let cutoff = job["cutoffAt"].as_i64().unwrap();
+    assert!((before..=before + 2).contains(&cutoff), "{cutoff} against {before}");
+    // Exactly these fields: the node refuses a job with one it does not know.
+    let mut rest = job.clone();
+    for checked in ["rooms", "cutoffAt"] {
+        rest.as_object_mut().unwrap().remove(checked);
+    }
+    assert_eq!(
+        rest,
+        json!({
+            "operation": "remove_participants", "assignedNodeId": f.node_id, "signInTags": [],
+            "accountPrefixes": [format!("user:{}:", f.member)], "everyone": false,
+            "identities": [format!("user:{}", f.member)], "keepSignInTags": [],
+        })
+    );
+}
+
+#[tokio::test]
+async fn ending_one_sign_in_names_that_sign_in_only() {
+    let f = Fixture::new().await;
+    let sign_in = new_sign_in();
+    let (status, body) = request(
+        &f.app, "POST", "/auth/logout", Some(&token(&f.state, f.member, &sign_in)), json!({}),
+    ).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let job = f.only_removal().await;
+    assert_eq!(job["signInTags"], json!([livekit_sign_in_tag(Some(&sign_in))]));
+    assert_eq!(job["accountPrefixes"], json!([]));
+    assert_eq!(job["identities"], json!([]));
+    assert_eq!(job["everyone"], false);
+}
+
+#[tokio::test]
+async fn trading_a_refresh_token_removes_nobody_and_using_it_twice_ends_its_sign_in() {
+    let f = Fixture::new().await;
+    f.state.revoke_token_with_exp(uuid::Uuid::new_v4().to_string(), i64::MAX / 2).await.unwrap();
+    let (status, login) = request(
+        &f.app, "POST", "/auth/login", None, json!({"username": "member", "password": "old-password"}),
+    ).await;
+    assert_eq!(status, StatusCode::OK, "{login}");
+    let refresh = json!({"refreshToken": login["refreshToken"]});
+    let (status, body) = request(&f.app, "POST", "/auth/refresh", None, refresh.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(f.removals().await.is_empty(), "an ordinary refresh took somebody out of a call");
+    let (status, _) = request(&f.app, "POST", "/auth/refresh", None, refresh).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let job = f.only_removal().await;
+    assert_eq!(job["signInTags"].as_array().unwrap().len(), 1, "{job}");
+    assert_eq!(job["accountPrefixes"], json!([]));
+}
+
+#[tokio::test]
+async fn signing_everybody_out_names_everybody() {
+    let f = Fixture::new().await;
+    f.state.revoke_all_tokens().await.unwrap();
+    let job = f.only_removal().await;
+    assert_eq!(job["everyone"], true);
+    assert_eq!(job["accountPrefixes"], json!([]));
+}
+
+#[tokio::test]
+async fn an_owner_who_recovers_the_server_names_everybody() {
+    let f = Fixture::new().await;
+    let codes = f.state.generate_recovery_codes(f.owner as i64, 1).await.unwrap();
+    assert!(f.state.recover_owner_with_code(&codes[0], f.owner as i64).await.unwrap());
+    assert_eq!(f.only_removal().await["everyone"], true);
+}
+
+#[tokio::test]
+async fn a_changed_password_keeps_the_sign_in_that_changed_it() {
+    let f = Fixture::new().await;
+    let (status, login) = request(
+        &f.app, "POST", "/auth/login", None, json!({"username": "member", "password": "old-password"}),
+    ).await;
+    assert_eq!(status, StatusCode::OK, "{login}");
+    let access = login["accessToken"].as_str().unwrap();
+    let (status, body) = request(
+        &f.app, "POST", "/auth/change-password", Some(access),
+        json!({"currentPassword": "old-password", "newPassword": "new-password"}),
+    ).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let job = f.only_removal().await;
+    let key = jsonwebtoken::DecodingKey::from_secret(f.state.config.jwt_secret.as_bytes());
+    let claims = jsonwebtoken::decode::<JwtClaims>(access, &key, &Default::default()).unwrap().claims;
+    let own = claims.jti.split_once('.').unwrap().0;
+    assert_eq!(job["keepSignInTags"], json!([livekit_sign_in_tag(Some(own))]));
+    assert_eq!(job["accountPrefixes"], json!([format!("user:{}:", f.member)]));
+    // The bare name may be the kept device's own, from before the update.
+    assert_eq!(job["identities"], json!([]));
+}
+
+#[tokio::test]
+async fn a_server_ban_queues_one_job_from_the_member_list_and_from_a_report() {
+    let f = Fixture::new().await;
+    let staff = token(&f.state, f.owner, &new_sign_in());
+    let mut client = SocketClient::connect(&f.app, &staff).await;
+    client.emit("admin-ban-user", json!({"targetUserId": f.member})).await;
+    client.event("admin-ban-success").await;
+    assert_eq!(f.only_removal().await["accountPrefixes"], json!([format!("user:{}:", f.member)]));
+
+    let other = account(&f.state, "other").await;
+    f.state.wdb.add_channel_member(&f.channels[0], other, MemberRole::Member).await.unwrap();
+    let action = report_action(&f, &f.channels[0], other).await;
+    let (status, body) =
+        request(&f.app, "POST", &action, Some(&staff), json!({"kind": "server_ban", "reason": "spam"})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let jobs = f.removals().await;
+    assert_eq!(jobs.len(), 2, "{jobs:#?}");
+    assert_eq!(jobs[1]["accountPrefixes"], json!([format!("user:{other}:")]));
+}
+
+/// The ban is saved, but ending the sign-ins is not. The person is cut off all
+/// the same, so they have to leave the call too.
+#[tokio::test]
+async fn a_ban_whose_sign_out_could_not_be_saved_still_queues_the_removal() {
+    let f = Fixture::new().await;
+    let staff = token(&f.state, f.owner, &new_sign_in());
+    let mut client = SocketClient::connect(&f.app, &staff).await;
+    let other = account(&f.state, "other").await;
+    f.state.wdb.add_channel_member(&f.channels[0], other, MemberRole::Member).await.unwrap();
+    let action = report_action(&f, &f.channels[0], other).await;
+    for user in [f.member, other] {
+        // Store the last cut-off there is, so that storing the next one is refused.
+        f.state.revocations.write().await.user_iat_revoked.insert(user as i64, u64::MAX);
+        f.state.revoke_user(user as i64).await.unwrap();
+        assert!(f.state.revoke_user(user as i64).await.is_err());
+    }
+    let before = f.removals().await.len();
+    client.emit("admin-ban-user", json!({"targetUserId": f.member})).await;
+    client.event("admin-ban-error").await;
+    let jobs = f.removals().await;
+    assert_eq!(jobs.len(), before + 1, "{jobs:#?}");
+    assert_eq!(jobs[before]["accountPrefixes"], json!([format!("user:{}:", f.member)]));
+    let (status, _) =
+        request(&f.app, "POST", &action, Some(&staff), json!({"kind": "server_ban", "reason": "spam"})).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    let jobs = f.removals().await;
+    assert_eq!(jobs.len(), before + 2, "{jobs:#?}");
+    assert_eq!(jobs[before + 1]["accountPrefixes"], json!([format!("user:{other}:")]));
+}
+
+/// The action address of a report about a message `user` wrote in `channel`.
+async fn report_action(f: &Fixture, channel: &str, user: u64) -> String {
+    let message = f.state.wdb.send_message(channel, user, "reported", false, &[]).await.unwrap();
+    let (status, report) = request(
+        &f.app, "POST", "/server-center/reports", Some(&token(&f.state, f.owner, &new_sign_in())),
+        json!({"channelId": channel, "messageId": message, "reason": "spam"}),
+    ).await;
+    assert_eq!(status, StatusCode::OK, "{report}");
+    format!("/server-center/reports/{}/action", report["report"]["id"].as_str().unwrap())
+}
+
+#[tokio::test]
+async fn closing_guest_access_puts_many_guests_in_few_jobs() {
+    let f = Fixture::new().await;
+    let guest_access = |mode: &str| {
+        let policy = json!({"auth_policy": {"mode": mode, "allowGuest": true, "allowRegister": true}});
+        std::fs::write(Path::new(&f.state.config.data_dir).join("admin_policies.json"), policy.to_string()).unwrap();
+        wabi_server::guest_departure::enforce_guest_admission(&f.state)
+    };
+    guest_access("open").await;
+    let mut guests = std::collections::BTreeSet::new();
+    for number in 0..20 {
+        let id = f.state.wdb.create_user(&format!("guest-{number}"), None, "").await.unwrap();
+        guests.insert(format!("user:{id}:"));
+    }
+    guest_access("closed").await;
+    let jobs = f.removals().await;
+    let named: Vec<String> = jobs
+        .iter()
+        .flat_map(|job| job["accountPrefixes"].as_array().unwrap())
+        .map(|prefix| prefix.as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(named.len(), 20, "each guest once");
+    assert_eq!(named.into_iter().collect::<std::collections::BTreeSet<_>>(), guests);
+    assert!(jobs.len() <= 10, "{} jobs for 20 guests", jobs.len());
+}
+
+#[tokio::test]
+async fn rooms_no_livekit_node_serves_are_left_out() {
+    let f = Fixture::new().await;
+    let kept = f.state.media_registry.find_by_channel(&f.channels[0]).await.unwrap();
+    let closed = f.state.media_registry.find_by_channel(&f.channels[1]).await.unwrap();
+    f.state.media_registry.close_room(&closed.room_id).await.unwrap();
+    let elsewhere = f.state.media_registry.find_by_channel(&f.channels[2]).await.unwrap();
+    f.state.media_registry.assign_room(&elsewhere.room_id, "not-a-livekit-node", None).await.unwrap();
+    let waiting = f.voice_channel("waiting", None).await;
+    f.state.media_registry.create_room(waiting, 10).await.unwrap();
+    f.state.revoke_user(f.member as i64).await.unwrap();
+    assert_eq!(named_rooms(&f.only_removal().await), [kept.room_id].into());
+}
+
+#[tokio::test]
+async fn without_a_livekit_room_nothing_is_queued() {
+    let f = Fixture::new().await;
+    for room in f.state.media_registry.list_rooms().await {
+        f.state.media_registry.close_room(&room.room_id).await.unwrap();
+    }
+    f.state.revoke_user(f.member as i64).await.unwrap();
+    assert!(f.removals().await.is_empty());
+}
+
+#[tokio::test]
+async fn more_rooms_than_one_job_may_name_are_spread_over_jobs() {
+    let f = Fixture::new().await;
+    for number in 0..62 {
+        f.open_room(&format!("ch_extra_{number}")).await;
+    }
+    f.state.revoke_user(f.member as i64).await.unwrap();
+    let jobs = f.removals().await;
+    let sizes: Vec<_> = jobs.iter().map(|job| job["rooms"].as_array().unwrap().len()).collect();
+    assert_eq!(sizes, [64, 1]);
+    let named: std::collections::BTreeSet<_> = jobs.iter().flat_map(named_rooms).collect();
+    assert_eq!(named, f.room_ids().await);
+}

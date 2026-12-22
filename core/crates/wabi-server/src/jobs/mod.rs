@@ -122,6 +122,19 @@ pub enum JobQueueError {
     Persistence(String),
 }
 
+/// The media jobs that take people out of a LiveKit call.
+pub const REMOVE_PARTICIPANTS: &str = "remove_participants";
+
+/// The Media Node keeps up to 1024 removals waiting (MAX_QUEUED_REMOVALS there) and
+/// refuses more, and three refusals set a job aside. So it is handed no more than
+/// this many at once; the rest wait here.
+const MAX_REMOVALS_AT_NODE: usize = 256;
+/// A removal still running after this long was lost with a node that was killed.
+/// It must not count against the limit for good.
+const REMOVAL_LOST_AFTER_MINUTES: i64 = 10;
+/// Finished removals are of no use to anybody, and every write saves the whole file.
+const FINISHED_REMOVALS_KEPT_MINUTES: i64 = 60;
+
 impl JobQueue {
     #[cfg(test)]
     pub fn new_in_memory() -> Self {
@@ -161,24 +174,28 @@ impl JobQueue {
     }
 
     pub async fn submit(&self, req: SubmitJobRequest) -> Job {
-        let job = Job {
-            job_id: new_id("job"),
-            kind: req.kind,
-            payload: req.payload,
-            status: JobStatus::Pending,
-            assigned_node_id: None,
-            created_at: Utc::now(),
-            claimed_at: None,
-            completed_at: None,
-            result_payload: None,
-            error_message: None,
-            retry_count: 0,
-            max_retries: req.max_retries,
-        };
+        let job = new_job(req);
         let mut data = self.inner.write().await;
         data.jobs.push(job.clone());
         self.persist_locked(&data).await.ok();
         job
+    }
+
+    /// Queue LiveKit removals with one write to disk. They are in the queue even
+    /// when that write fails; the error says that a restart would lose them.
+    pub async fn submit_removals(&self, payloads: Vec<serde_json::Value>) -> Result<(), JobQueueError> {
+        let mut data = self.inner.write().await;
+        let now = Utc::now();
+        data.jobs.retain(|job| {
+            !is_removal(job)
+                || matches!(job.status, JobStatus::Pending | JobStatus::Running)
+                || now - job.completed_at.unwrap_or(job.created_at)
+                    < chrono::Duration::minutes(FINISHED_REMOVALS_KEPT_MINUTES)
+        });
+        data.jobs.extend(payloads.into_iter().map(|payload| {
+            new_job(SubmitJobRequest { kind: JobKind::MediaRelay, payload, max_retries: 2 })
+        }));
+        self.persist_locked(&data).await
     }
 
     pub async fn claim_next(
@@ -201,6 +218,18 @@ impl JobQueue {
         // Somebody waits for a join token, so that job goes first; `min_by_key`
         // keeps the oldest-first order among equals.
         let now = Utc::now();
+        let removals_at_node = data
+            .jobs
+            .iter()
+            .filter(|j| {
+                j.status == JobStatus::Running
+                    && j.assigned_node_id.as_deref() == Some(node.node_id.as_str())
+                    && is_removal(j)
+                    && j.claimed_at.is_some_and(|at| {
+                        now - at < chrono::Duration::minutes(REMOVAL_LOST_AFTER_MINUTES)
+                    })
+            })
+            .count();
         let idx = data
             .jobs
             .iter()
@@ -209,6 +238,7 @@ impl JobQueue {
                 j.status == JobStatus::Pending
                     && job_targets_node(j, &node.node_id)
                     && job_kind_matches_capabilities(&j.kind, &node.capabilities)
+                    && (removals_at_node < MAX_REMOVALS_AT_NODE || !is_removal(j))
             })
             .min_by_key(|(_, j)| !somebody_waits_for(j, now))
             .map(|(idx, _)| idx);
@@ -432,6 +462,28 @@ fn map_node_auth_error(error: NodeRegistryError) -> JobQueueError {
         NodeRegistryError::NodeRevoked => JobQueueError::NodeRevoked,
         _ => JobQueueError::InvalidNodeSecret,
     }
+}
+
+fn new_job(req: SubmitJobRequest) -> Job {
+    Job {
+        job_id: new_id("job"),
+        kind: req.kind,
+        payload: req.payload,
+        status: JobStatus::Pending,
+        assigned_node_id: None,
+        created_at: Utc::now(),
+        claimed_at: None,
+        completed_at: None,
+        result_payload: None,
+        error_message: None,
+        retry_count: 0,
+        max_retries: req.max_retries,
+    }
+}
+
+/// Whether this job takes people out of a LiveKit call.
+fn is_removal(job: &Job) -> bool {
+    media_operation(job) == REMOVE_PARTICIPANTS
 }
 
 /// The `operation` a media job carries, or "" for any other job.
@@ -708,6 +760,71 @@ mod tests {
         assert_eq!(claim(&q, &reg, &node).await.unwrap_err(), JobQueueError::NoMatchingJob);
         let own = q.submit(media_job(&node.node.node_id, "update_participant_permissions", serde_json::json!({}))).await;
         assert_eq!(claim(&q, &reg, &node).await.unwrap().job_id, own.job_id);
+    }
+
+    /// The node refuses what does not fit in its own queue, and a job refused
+    /// three times is set aside: somebody would stay in the call.
+    #[tokio::test]
+    async fn a_node_is_never_handed_more_removals_than_it_can_hold() {
+        let q = test_queue();
+        let reg = test_registry("ignored");
+        let node = pair_node(&reg, "media", vec![NodeCapability::MediaRelay]).await;
+        let target = serde_json::json!({"operation": REMOVE_PARTICIPANTS, "assignedNodeId": node.node.node_id});
+        q.submit_removals(vec![target; MAX_REMOVALS_AT_NODE + 1]).await.unwrap();
+        let first = claim(&q, &reg, &node).await.unwrap();
+        for _ in 1..MAX_REMOVALS_AT_NODE {
+            claim(&q, &reg, &node).await.unwrap();
+        }
+        assert_eq!(claim(&q, &reg, &node).await.unwrap_err(), JobQueueError::NoMatchingJob);
+        // Other work still goes out, and a finished removal makes room.
+        let token = q.submit(media_job(&node.node.node_id, "mint_token", serde_json::json!({}))).await;
+        assert_eq!(claim(&q, &reg, &node).await.unwrap().job_id, token.job_id);
+        q.report_result(&reg, &first.job_id, result_from(&node, true)).await.unwrap();
+        claim(&q, &reg, &node).await.unwrap();
+        // Removals lost with a killed node stop counting.
+        q.submit_removals(vec![serde_json::json!({"operation": REMOVE_PARTICIPANTS})]).await.unwrap();
+        assert!(claim(&q, &reg, &node).await.is_err());
+        for job in q.inner.write().await.jobs.iter_mut().filter(|job| job.status == JobStatus::Running) {
+            job.claimed_at = Some(Utc::now() - chrono::Duration::minutes(11));
+        }
+        claim(&q, &reg, &node).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn only_removals_finished_an_hour_ago_are_forgotten() {
+        let q = test_queue();
+        let removal = || serde_json::json!({"operation": REMOVE_PARTICIPANTS});
+        q.submit_removals(vec![removal(); 5]).await.unwrap();
+        q.submit(media_job("n", "mint_token", serde_json::json!({}))).await;
+        {
+            let mut data = q.inner.write().await;
+            for job in &mut data.jobs {
+                job.created_at = Utc::now() - chrono::Duration::hours(2);
+            }
+            use JobStatus::*;
+            for (job, status) in data.jobs.iter_mut().zip([Completed, DeadLettered, Cancelled, Pending, Running, Completed]) {
+                job.status = status;
+            }
+        }
+        q.submit_removals(vec![removal()]).await.unwrap();
+        let left: Vec<_> = q.list_jobs(None).await.into_iter().map(|job| (media_operation(&job).to_string(), job.status)).collect();
+        let op = REMOVE_PARTICIPANTS.to_string();
+        assert_eq!(left, [
+            (op.clone(), JobStatus::Pending),
+            (op.clone(), JobStatus::Running),
+            ("mint_token".into(), JobStatus::Completed),
+            (op, JobStatus::Pending),
+        ]);
+    }
+
+    fn result_from(node: &crate::nodes::JoinNodeResponse, success: bool) -> JobResultRequest {
+        JobResultRequest {
+            node_id: node.node.node_id.clone(),
+            node_secret: node.node_secret.clone(),
+            success,
+            result_payload: None,
+            error_message: (!success).then(|| "unsupported media operation: remove_participants".into()),
+        }
     }
 
     #[tokio::test]

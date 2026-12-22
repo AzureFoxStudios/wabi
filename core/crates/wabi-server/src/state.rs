@@ -1186,6 +1186,7 @@ impl AppState {
         let wdb = Arc::clone(&self.wdb);
         let io = self.socket_io();
         let secret = self.config.jwt_secret.clone();
+        let removals = self.livekit_removals();
         self.instance_operations.spawn(async move {
             let mut guard = revocations.clone().write_owned().await;
             let Some(operation) = build(&guard) else { return Ok(()); };
@@ -1199,6 +1200,7 @@ impl AppState {
                 jti: jti.clone(), expires_at: *exp, cutoff,
             }));
             crate::auth_revocations::commit(wdb.engine(), false, operations).await?;
+            removals.credentials_changed(&operation);
             crate::auth_credentials::publish_operation(&mut guard, operation);
             for (jti, exp) in expired {
                 if guard.jtis.get(&jti) == Some(&exp) { guard.jtis.remove(&jti); }
@@ -1332,7 +1334,7 @@ impl AppState {
     /// in one ordered event. A failed write publishes none of those changes.
     pub async fn recover_owner_with_code(&self, code: &str, user_id: i64) -> wabidb::error::Result<bool> {
         crate::recovery_codes::recover(Arc::clone(&self.recovery_codes), Arc::clone(&self.revocations),
-            Arc::clone(&self.owner_user_id), Arc::clone(&self.wdb), crate::recovery_codes::hash_code(code), user_id, self.instance_operations.clone(), self.socket_io(), self.config.jwt_secret.clone()).await
+            Arc::clone(&self.owner_user_id), Arc::clone(&self.wdb), crate::recovery_codes::hash_code(code), user_id, self.livekit_removals(), self.instance_operations.clone(), self.socket_io(), self.config.jwt_secret.clone()).await
     }
 }
 

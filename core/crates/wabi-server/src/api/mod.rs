@@ -25,6 +25,7 @@ pub mod lan;
 pub mod lore;
 #[cfg(feature = "wabi-lore")]
 mod lore_auth;
+pub mod livekit_removal;
 pub mod media;
 pub mod media_permissions;
 pub(crate) mod voice_policy;

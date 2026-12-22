@@ -250,6 +250,7 @@ pub(crate) async fn recover(
     wdb: Arc<WdbAdapter>,
     digest: String,
     user_id: i64,
+    removals: crate::api::livekit_removal::LivekitRemovals,
     operations: InstanceOperations,
     io: Option<socketioxide::SocketIo>,
     secret: String,
@@ -289,6 +290,7 @@ pub(crate) async fn recover(
             )
             .await?;
             codes.remove(&digest);
+            removals.credentials_changed(&wabidb::projections::auth_revocations::Operation::GlobalFloor { epoch });
             revocations.epoch = epoch;
             *owner = Some(user_id);
             drop(owner);
