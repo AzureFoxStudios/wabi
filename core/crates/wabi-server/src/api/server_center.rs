@@ -1246,7 +1246,9 @@ async fn commit_member_roles(
     }
     drop(_message_commit);
     drop(_membership);
-    if let Some(io) = state.socket_io() { let _ = io.broadcast().emit("channel-access-policy-updated", &json!({ "roleChangedUserId": user_id })).await; }
+    if let Some(io) = state.socket_io() {
+        crate::socketio::emit_about_account(state, &io, user_id, "channel-access-policy-updated", &json!({ "roleChangedUserId": user_id })).await;
+    }
     Ok(next)
 }
 

@@ -25,6 +25,7 @@ pub mod config;
 pub mod community_roster;
 pub mod error;
 pub mod guest_departure;
+pub(crate) mod guest_visibility;
 pub mod helper_api;
 pub mod instance_sidecars;
 pub mod instance_operations;

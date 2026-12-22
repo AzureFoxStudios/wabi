@@ -101,6 +101,9 @@ async fn list_threads(
     let cutoff = hidden_before(&state, &auth, &channel_id).await?;
     let mut threads = state.wdb.list_forum_threads(&channel_id).await?;
     threads.retain(|thread| !crate::ai_spaces::is_hidden(cutoff, thread.created_at_micros));
+    if auth.is_guest {
+        crate::socketio::name_authors_for_guest(&state, auth.user_id, threads.iter().map(|thread| thread.author_user_id as i64)).await;
+    }
     Ok(Json(json!({ "threads": threads })))
 }
 
@@ -157,6 +160,9 @@ async fn list_posts(
     let cutoff = hidden_before(&state, &auth, &channel_id).await?;
     let mut posts = state.wdb.list_forum_posts(&channel_id, &thread_id).await?;
     posts.retain(|post| !crate::ai_spaces::is_hidden(cutoff, post.created_at_micros));
+    if auth.is_guest {
+        crate::socketio::name_authors_for_guest(&state, auth.user_id, posts.iter().map(|post| post.author_user_id as i64)).await;
+    }
     Ok(Json(json!({ "posts": posts })))
 }
 

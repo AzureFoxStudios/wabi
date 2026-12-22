@@ -60,6 +60,9 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
             if socket.extensions.get::<SioIdentity>().is_some() {
                 socket.join(socket.id.to_string());
             }
+            if socket.extensions.get::<GuestViewer>().is_some() {
+                socket.join(GUEST_SOCKETS);
+            }
 
             // Owned callbacks retain membership and one current credential
             // proof through mutation/publication. Reentrant identity checks

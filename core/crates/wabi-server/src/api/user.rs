@@ -597,13 +597,16 @@ async fn update_settings(
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
-/// Get a public-safe user profile by ID.
+/// Get a public-safe user profile by ID. To a guest, somebody it shares no
+/// joined room with is answered like an account that does not exist.
 async fn get_user_profile(
-    _auth: AuthUser,
+    auth: AuthUser,
     State(state): State<Arc<AppState>>,
     Path(id): Path<i64>,
 ) -> Result<Json<PublicUserProfileResponse>> {
-    if let Some(user) = state.wdb.get_user(id as u64).await? {
+    let hidden = crate::guest_visibility::is_guest_viewer(&state, auth.user_id, auth.is_guest).await
+        && !crate::guest_visibility::guest_sees(&state, auth.user_id, id).await?;
+    if let Some(user) = state.wdb.get_user(id as u64).await?.filter(|_| !hidden) {
         let (username, _handle, created_at_ms) = wdb_user_to_response(&user);
         let is_bot = state.is_bot_user(id as u64).await;
         let avatar_url = if user.password_hash.is_empty() {

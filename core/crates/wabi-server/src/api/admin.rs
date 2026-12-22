@@ -1041,15 +1041,19 @@ pub struct RegisteredUserRow {
 
 /// GET /api/users — list registered users for assignee pickers.
 ///
-/// Any authenticated client (member or guest) may list the user directory;
-/// it only exposes the same fields already broadcast over the presence socket
-/// (username, avatar, color). Returns a JSON array (never the SPA HTML
+/// Any authenticated client may list the user directory; it only exposes the
+/// same fields already broadcast over the presence socket (username, avatar,
+/// color). A guest gets only itself and the people in rooms it has joined. Returns a JSON array (never the SPA HTML
 /// fallthrough) so the frontend's `response.json()` does not throw.
 pub async fn list_users(
-    _auth: AuthUser,
+    auth: AuthUser,
     State(state): State<Arc<AppState>>,
 ) -> crate::error::Result<Json<Vec<RegisteredUserRow>>> {
-    let users = state.wdb.list_users().await?;
+    let mut users = state.wdb.list_users().await?;
+    if crate::guest_visibility::is_guest_viewer(&state, auth.user_id, auth.is_guest).await {
+        let visible = crate::guest_visibility::guest_visible_user_ids(&state, auth.user_id).await?;
+        users.retain(|user| visible.contains(&(user.user_id as i64)));
+    }
     let guest_media = state.guest_media_policy().await;
     Ok(Json(
         users

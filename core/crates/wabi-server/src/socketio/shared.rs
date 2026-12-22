@@ -80,6 +80,7 @@ pub async fn evict_channel_user(io: &SocketIo, state: &AppState, channel_id: &st
             }
         }
     }
+    announce_hidden_after_loss(state, evicted.into_iter().collect(), Some(user_id));
 }
 
 /// Remove an account's sockets from one channel's realtime rooms.
@@ -133,6 +134,9 @@ async fn evict_channel_user_rooms(io: &SocketIo, state: &AppState, channel_id: &
 /// Remove only viewers who fail the newly saved role gate. Members whose role
 /// still permits access keep their voice session and media room intact.
 pub async fn evict_channel_disallowed(io: &SocketIo, state: &AppState, channel_id: &str) {
+    // Members who are not connected lose the room too, so this does not wait
+    // for the devices below. It runs on its own.
+    announce_hidden_after_loss(state, vec![channel_id.to_string()], None);
     let media_room = format!("wabidb-call-channel:{channel_id}");
     let game_room = format!("game:{channel_id}");
     let mut denied: HashSet<String> = HashSet::new();
@@ -221,7 +225,8 @@ async fn voice_roster_visible(
 
 /// Send a voice roster event to each device whose account can see the roster
 /// of at least one of `channel_ids`. Fails closed when channel restrictions
-/// cannot be read.
+/// cannot be read. Who is in a voice room is a list of people, so a guest gets
+/// it only for a room it has joined; there it sees everybody in the call.
 pub async fn emit_voice_roster(
     io: &SocketIo,
     state: &AppState,
@@ -230,7 +235,7 @@ pub async fn emit_voice_roster(
     event: &'static str,
     payload: &Value,
 ) {
-    emit_to_channel_viewers(io, state, channel_ids, skip_socket, event, payload).await;
+    emit_to_viewers(io, state, channel_ids, skip_socket, event, payload, true).await;
 }
 
 /// Emit `event` to the given rooms, and to nobody when the list is empty.
@@ -262,6 +267,18 @@ pub async fn emit_to_channel_viewers(
     event: &'static str,
     payload: &Value,
 ) {
+    emit_to_viewers(io, state, channel_ids, skip_socket, event, payload, false).await;
+}
+
+async fn emit_to_viewers(
+    io: &SocketIo,
+    state: &AppState,
+    channel_ids: &[&str],
+    skip_socket: Option<&str>,
+    event: &'static str,
+    payload: &Value,
+    guests_must_have_joined: bool,
+) {
     let Some(blacklist) = state.get_blacklist().await else { return; };
     let mut audience: HashMap<i64, bool> = HashMap::new();
     for device in io.sockets() {
@@ -272,7 +289,12 @@ pub async fn emit_to_channel_viewers(
             Some(visible) => *visible,
             None => {
                 let mut visible = false;
+                let must_have_joined = guests_must_have_joined && device.extensions.get::<GuestViewer>().is_some();
                 for channel_id in channel_ids {
+                    if must_have_joined
+                        && !matches!(crate::channel_access::is_member(state, user_id, channel_id).await, Ok(true)) {
+                        continue;
+                    }
                     if voice_roster_visible(state, &blacklist, user_id, channel_id).await {
                         visible = true;
                         break;
@@ -364,6 +386,9 @@ async fn authorize_socket_identity(
     let blacklist = state.app.get_blacklist().await.ok_or("ban enforcement unavailable")?;
     if blacklist.is_user_banned(identity.user_id).await.is_some() {
         return Err("account banned from this server");
+    }
+    if crate::guest_visibility::is_guest_viewer(&state.app, identity.user_id, identity.is_guest).await {
+        socket.extensions.insert(GuestViewer);
     }
     socket.extensions.insert(identity);
     socket.extensions.insert(AuthToken(token));

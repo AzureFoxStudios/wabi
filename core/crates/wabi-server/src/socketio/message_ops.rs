@@ -37,7 +37,7 @@ async fn on_sync_newer(socket: SocketRef, data: Value, state: SioState) {
         let session = state.app.session_messages.read().await;
         session.get(&channel_id).cloned().unwrap_or_default()
     };
-    attach_reactions(&state, &mut msgs).await;
+    attach_reactions(&state, &socket, &mut msgs).await;
     let _ = socket.emit("sync-newer-result", &json!({
         "channelId": channel_id,
         "messages": msgs,
