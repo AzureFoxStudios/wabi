@@ -83,13 +83,24 @@ async fn dispatch(args: &[String]) -> Result<()> {
         return Err("Commands: mcp, gateway, worker, agent, package, health, control".into());
     };
     match cmd.as_str(){
- "mcp"=>{let raw=if args.is_empty(){env_connection()}else if args.len()==2&&args[0]=="--connection"{let b=fs::read(&args[1]).map_err(|_|"Cannot open Wabi Project connection.")?;if b.len()>8192{return Err("Cannot open Wabi Project connection.".into())}serde_json::from_slice(&b).map_err(|_|"Cannot open Wabi Project connection.")?}else{return Err("Use mcp --connection FILE or the three WABI Project environment variables.".into())};stdio(Connector::new(raw)?).await},
+ "mcp"=>{let (whole_server,args)=mcp_flag(args);let raw=if args.is_empty(){let mut raw=env_connection();if whole_server&&raw["channelId"]==""{raw.as_object_mut().unwrap().remove("channelId");}raw}else if args.len()==2&&args[0]=="--connection"{let b=fs::read(&args[1]).map_err(|_|"Cannot open Wabi Project connection.")?;if b.len()>8192{return Err("Cannot open Wabi Project connection.".into())}serde_json::from_slice(&b).map_err(|_|"Cannot open Wabi Project connection.")?}else{return Err("Use mcp --connection FILE or the three WABI Project environment variables.".into())};stdio(Connector::build(raw,whole_server)?).await},
  "worker"=>{if args.iter().any(|s|s!="--once"){return Err("Use worker [--once]".into())}let cancel=CancellationToken::new();signals(cancel.clone());worker::Worker::env()?.run(args.iter().any(|s|s=="--once"),&cancel).await.map(|_|()).map_err(|_|"Project worker stopped. Check configuration and the durable run checkpoint.".into())},
  // Only the two fixed loopback hints are ever shown, on a line of their own before the generic sentence; no other reason and no typed text is.
  "gateway"=>gateway_main(args).await.map_err(|e|format!("{}Cannot start Wabi Project plugin. Use a protected --connection FILE, --public-url ORIGIN, --name LABEL and at least one exact --callback URL.",[gateway::LOOPBACK_OPTION_HINT,gateway::LOOPBACK_IN_CALLBACK_HINT].into_iter().find(|hint|*hint==e).map(|hint|format!("{hint}\n")).unwrap_or_default())),
  "control"=>control_client(args).await,
  "health"=>health(args).await,
  "package"=>package(args),"agent"=>agent(args).await,_=>Err("Unknown helper command.".into())}
+}
+/// Takes one `--whole-server` off the front or the end of an `mcp` line. In the middle it is the
+/// name of the connection file, as any other text there.
+fn mcp_flag(args: &[String]) -> (bool, &[String]) {
+    match args {
+        [flag, rest @ ..] if flag == "--whole-server" => (true, rest),
+        [option, file, flag] if option == "--connection" && flag == "--whole-server" => {
+            (true, &args[..2])
+        }
+        _ => (false, args),
+    }
 }
 fn signals(cancel: CancellationToken) {
     // The handlers are in place when this returns. Installed by the task itself, they could come
@@ -180,7 +191,7 @@ async fn stdio(c: Connector) -> Result<()> {
                     .filter(|s| supported.contains(s))
                     .unwrap_or(supported[0]);
                 Some(Ok(
-                    json!({"protocolVersion":protocol,"capabilities":{"tools":{}},"serverInfo":{"name":"wabi-project","version":"1.0.0"},"instructions":INSTRUCTIONS}),
+                    json!({"protocolVersion":protocol,"capabilities":{"tools":{}},"serverInfo":{"name":"wabi-project","version":"1.0.0"},"instructions":c.instructions()}),
                 ))
             }
         } else if !initialized {
@@ -188,7 +199,7 @@ async fn stdio(c: Connector) -> Result<()> {
         } else if method == "ping" {
             Some(Ok(json!({})))
         } else if method == "tools/list" {
-            Some(Ok(json!({"tools":tools()})))
+            Some(Ok(json!({"tools":c.tools()})))
         } else {
             None
         };
@@ -242,10 +253,19 @@ async fn gateway_main(args: &[String]) -> Result<()> {
     let mut opts = std::collections::HashMap::new();
     let mut callbacks = vec![];
     let mut loopback = vec![];
-    if args.len() % 2 != 0 {
-        return Err("Invalid options".into());
-    }
-    for pair in args.chunks(2) {
+    let mut whole_server = false;
+    let mut rest = args;
+    while !rest.is_empty() {
+        // The one flag without a value. As the value of another option the same text is only that value.
+        if rest[0] == "--whole-server" && !whole_server {
+            whole_server = true;
+            rest = &rest[1..];
+            continue;
+        }
+        let Some((pair, after)) = rest.split_at_checked(2) else {
+            return Err("Invalid options".into());
+        };
+        rest = after;
         if pair[0] == "--callback" {
             callbacks.push(pair[1].clone())
         } else if pair[0] == "--loopback-callback" {
@@ -292,7 +312,12 @@ async fn gateway_main(args: &[String]) -> Result<()> {
         }
         Some(protected(get("--registered-clients"), 65536)?)
     };
-    let g = gateway::Gateway::new(
+    let start = if whole_server {
+        gateway::Gateway::whole_server
+    } else {
+        gateway::Gateway::new
+    };
+    let g = start(
         protected(get("--connection"), 8192)?,
         get("--public-url"),
         get("--name"),
@@ -331,6 +356,11 @@ async fn gateway_main(args: &[String]) -> Result<()> {
         "Wabi Project plugin listening on {listen}:{port}. Connect {}",
         g.resource
     );
+    if whole_server {
+        eprintln!(
+            "Whole-server mode is on: this connection covers every room this bot has been let into."
+        );
+    }
     for entry in &g.loopback {
         eprintln!("Native loopback sign-in is on: any port at {entry}");
     }

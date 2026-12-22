@@ -8,6 +8,7 @@
 //! - GET  /api/bot/channel-access?botUserId= — owner-only, lists a bot's channels
 //! - POST /api/bot/unprompted — owner-only, allows untriggered posts in one channel
 //! - GET  /api/bot/audit?botUserId= — owner-only, the bot's audit log
+//! - GET  /api/bot/rooms — bot keys only, the community rooms this key opens now
 //!
 //! Create, rotate and a grant (`allow: true`) also need the owner's password
 //! step-up from the last two minutes in `X-Stepup-Token` (question 11).
@@ -52,6 +53,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         )
         .route("/unprompted", axum::routing::post(handle_unprompted))
         .route("/audit", axum::routing::get(handle_audit))
+        .route("/rooms", axum::routing::get(handle_list_own_rooms))
         .route("/send-message", axum::routing::post(handle_send_message))
         .with_state(state)
 }
@@ -282,6 +284,42 @@ async fn handle_list_channel_access(
         "botUserId": query.bot_user_id,
         "channels": channels,
         "privateChatCount": conversations.len(),
+    })))
+}
+
+/// The community rooms the calling bot can open right now, so an AI connector
+/// can offer a choice without guessing ids. Each room passes the same decision
+/// as the content routes (`channel_access::require_access`: channel ban, role
+/// gate, membership). DMs and groups are left out without a count or a hint.
+async fn handle_list_own_rooms(
+    State(state): State<Arc<AppState>>,
+    auth: AuthUser,
+) -> Result<Json<serde_json::Value>> {
+    if !auth.is_bot {
+        return Err(AppError::Forbidden("Only bot accounts can use /api/bot/rooms".into()));
+    }
+    let _membership = state.membership_gate.read().await;
+    let mut rooms = Vec::new();
+    for channel in state.wdb.list_channels(Some(auth.user_id as u64)).await? {
+        if crate::channel_access::is_conversation(channel.channel_kind) {
+            continue;
+        }
+        match crate::channel_access::require_access(&state, auth.user_id, &channel.channel_id).await {
+            Ok(room) => rooms.push(json!({
+                "id": room.channel_id,
+                "name": room.name,
+                "kind": super::channels::channel_kind_to_type(room.channel_kind, room.asset_storage),
+            })),
+            Err(AppError::Forbidden(_) | AppError::NotFound(_)) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    // Last, so a key the owner replaced meanwhile gets no list, and a rotation
+    // waits for none of the room decisions above.
+    let _current = auth.admit_current(&state).await?;
+    Ok(Json(json!({
+        "bot": { "id": auth.user_id, "username": auth.username },
+        "rooms": rooms,
     })))
 }
 
@@ -665,8 +703,9 @@ async fn authorize_bot_post<'a>(
 /// same channel, that @-mentions the bot, unless the owner allowed
 /// unprompted posts for this bot in this channel. Text the bot read in one
 /// channel therefore cannot make it post anywhere a person did not call it.
-/// A DM or group never takes the exception, even one stored before the
-/// route refused it there.
+/// With the exception a post needs no call, but a message it names must still
+/// be one of this channel. A DM or group never takes the exception, even one
+/// stored before the route refused it there.
 async fn require_trigger(
     state: &AppState,
     credential: &crate::auth_extractor::CurrentAuthorizationGuard,
@@ -676,11 +715,13 @@ async fn require_trigger(
     reply_to: Option<&str>,
     hidden_before: Option<i64>,
 ) -> Result<()> {
-    if !crate::channel_access::is_conversation(kind) && state.bot_policy.allows_unprompted(bot_user_id, channel_id).await {
-        return Ok(());
-    }
+    let unprompted = !crate::channel_access::is_conversation(kind)
+        && state.bot_policy.allows_unprompted(bot_user_id, channel_id).await;
     let refuse = |reason: &str| Err(AppError::Forbidden(reason.into()));
     let Some(reply_to) = reply_to.filter(|id| !id.is_empty()) else {
+        if unprompted {
+            return Ok(());
+        }
         return refuse("Bot posts must reply (replyTo) to a recent message that @-mentions the bot");
     };
     // Missing and other-channel triggers get the same answer, so a bot cannot
@@ -695,6 +736,9 @@ async fn require_trigger(
     else {
         return refuse("The trigger message is not in this channel");
     };
+    if unprompted {
+        return Ok(());
+    }
     if trigger.author_user_id == bot_user_id || credential.is_bot_user(state, trigger.author_user_id).await {
         return refuse("Only a person's message can trigger a bot post");
     }

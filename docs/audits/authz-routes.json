@@ -808,6 +808,13 @@
    "gate": null
   },
   {
+   "method": "GET",
+   "path": "/bot/rooms",
+   "handler": "handle_list_own_rooms",
+   "source": "core/crates/wabi-server/src/api/bots.rs",
+   "gate": null
+  },
+  {
    "method": "POST",
    "path": "/bot/rotate",
    "handler": "handle_rotate",
