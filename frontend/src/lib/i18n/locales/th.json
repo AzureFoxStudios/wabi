@@ -281,6 +281,7 @@
       }
     },
     "compose": {
+      "commands": "คำสั่ง",
       "editing": "กำลังแก้ไขข้อความ",
       "escape_to_cancel": "กด Escape เพื่อยกเลิก",
       "replying_to": "กำลังตอบกลับ {user}:",

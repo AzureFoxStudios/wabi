@@ -281,6 +281,7 @@
       }
     },
     "compose": {
+      "commands": "Commands",
       "editing": "Editing message",
       "escape_to_cancel": "Press Escape to cancel",
       "replying_to": "Replying to {user}:",
