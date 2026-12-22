@@ -394,6 +394,19 @@ impl TailcatManager {
                 }
                 break;
             }
+            // No listener runs here, so a restart asked for up to now is answered
+            // by what follows: whoever asks has saved the change first, and
+            // everything is read again below. Left standing, the request would
+            // stop the new listener at once and start it a second time. This has
+            // to come before `wanted` is read: a switch-off that arrives in
+            // between must keep its request, or the listener would stay on.
+            if child.is_none() {
+                tokio::select! {
+                    biased;
+                    _ = self.rebounce.notified() => {}
+                    _ = std::future::ready(()) => {}
+                }
+            }
             let wanted = self.inner.read().await.wanted;
             if !wanted {
                 if let Some(mut c) = child.take() {
@@ -1076,6 +1089,83 @@ mod lifecycle_tests {
             }
         );
         assert_eq!(manager.key_owner_access(-1).await, "member");
+    }
+
+    /// Switching private access on starts the listener once, not twice, and a
+    /// later change of the device keys still restarts it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn switching_on_starts_the_listener_once() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("listener.sh");
+        std::fs::write(&program, "#!/bin/sh\nexec sleep 60\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut manager = TailcatManager::new(3001, dir.path());
+        Arc::get_mut(&mut manager).unwrap().binary_path = program;
+        manager.inner.write().await.binary_version_checked = true;
+        let settings = PersistedSettings { pipe_port: Some(0), ..manager.store.load_settings() };
+        manager.store.save_settings(&settings).unwrap();
+        manager
+            .store
+            .save_keys(&[key("1", 7, &format!("nodekey:{}", "a".repeat(64)), true)])
+            .unwrap();
+
+        manager.set_enabled(true, 7).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(manager.status().await.running);
+        assert_eq!(manager.inner.read().await.listener_generation, 1, "the listener started twice");
+
+        manager.register_key(7, "b".repeat(64), None).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let inner = manager.inner.read().await;
+        assert_eq!(inner.listener_generation, 2, "a new device must reach the listener");
+        assert!(inner.running_allow.as_deref().is_some_and(|keys| keys.contains(&"b".repeat(64))));
+        drop(inner);
+        manager.shutdown().await;
+    }
+
+    /// However close a switch-off follows a switch-on, the listener ends up off.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_quick_switch_off_always_stops_the_listener() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("listener.sh");
+        std::fs::write(&program, "#!/bin/sh\nexec sleep 60\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut manager = TailcatManager::new(3001, dir.path());
+        Arc::get_mut(&mut manager).unwrap().binary_path = program;
+        manager.inner.write().await.binary_version_checked = true;
+        let settings = PersistedSettings { pipe_port: Some(0), ..manager.store.load_settings() };
+        manager.store.save_settings(&settings).unwrap();
+        manager
+            .store
+            .save_keys(&[key("1", 7, &format!("nodekey:{}", "a".repeat(64)), true)])
+            .unwrap();
+        manager.ensure_tasks().await;
+        for round in 0..300u64 {
+            // What `set_enabled` does, without its wait for the status.
+            manager.inner.write().await.wanted = true;
+            manager.rebounce.notify_one();
+            for _ in 0..(round * 37 % 2000) {
+                std::hint::spin_loop();
+            }
+            manager.inner.write().await.wanted = false;
+            manager.rebounce.notify_one();
+            let mut off = false;
+            for _ in 0..200 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+                off = !manager.inner.read().await.running;
+                if off {
+                    break;
+                }
+            }
+            assert!(off, "round {round}: the listener stayed on after the switch-off");
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!manager.inner.read().await.running, "the listener came back on");
+        manager.shutdown().await;
     }
 
     #[tokio::test]
