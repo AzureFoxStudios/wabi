@@ -215,6 +215,12 @@ impl BotRegistry {
             .contains(&bot_user_id)
     }
 
+    /// Whether the owner has this bot's key switched on. Waits on the registry
+    /// lock: never call it under a held `BotCredentialGuard`.
+    pub(crate) async fn is_enabled(&self, bot_user_id: u64) -> bool {
+        self.inner.read().await.bots.get(&bot_user_id).is_some_and(|record| record.enabled)
+    }
+
     /// Resolve an opaque `Bot <token>` credential to its bot user_id.
     /// Returns None for unknown, rotated-out, or disabled tokens. Waits on the
     /// registry lock: never call it under a held `BotCredentialGuard`.
@@ -255,9 +261,9 @@ impl BotRegistry {
         Arc::strong_count(&self.inner)
     }
 
-    /// Test probe: true while a held bot credential (a reader) or a writer
-    /// holds the registry. Read-only; changes no admission.
-    #[doc(hidden)]
+    /// True while a held bot credential (a reader) or a writer holds the
+    /// registry. Never waits and changes no admission. A pause looks at it to
+    /// see whether an admitted bot write is still running.
     pub fn credential_write_blocked(&self) -> bool {
         self.inner.try_write().is_err()
     }

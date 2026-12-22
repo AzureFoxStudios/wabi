@@ -164,9 +164,17 @@ impl ProjectRunProjection {
             .transpose()
     }
     pub fn list(state: &ProjectionState, channel: &str) -> Result<Vec<ProjectRun>> {
+        Self::scan(state, &prefix(channel))
+    }
+    /// Every stored run of every Project, oldest first. Deleting a channel
+    /// leaves its runs stored, so the caller checks that the Project exists.
+    pub fn list_all(state: &ProjectionState) -> Result<Vec<ProjectRun>> {
+        Self::scan(state, &[])
+    }
+    fn scan(state: &ProjectionState, prefix: &[u8]) -> Result<Vec<ProjectRun>> {
         let mut values = vec![];
         let mut error = None;
-        state.prefix_scan(INDEX, &prefix(channel), |_, bytes| match decode(bytes) {
+        state.prefix_scan(INDEX, prefix, |_, bytes| match decode(bytes) {
             Ok(v) => values.push(v),
             Err(e) => error = Some(e),
         });

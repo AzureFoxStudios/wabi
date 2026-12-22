@@ -34,13 +34,24 @@ function activeAttempt(current, claimed, authorityNow=Date.now()*1000) {
   !current.pending && Number.isSafeInteger(current.leaseUntilMicros) &&
   current.leaseUntilMicros > authorityNow;
 }
+// Word for word what the server answers a good bot key with while bots are paused.
+export const BOTS_PAUSED_MESSAGE = 'Bots are paused on this server: its owner turned the pause on, or the server cannot read its settings file. Nothing was deleted; this key works again once bots are resumed.';
+const BOTS_PAUSED = 'Bots are paused on this Wabi server: its owner turned the pause on, or the server cannot read its settings. Nothing was deleted; this connection works again once bots are resumed.';
+async function saysPaused(response) {
+ if (response.status!==403 || !response.body) return false;
+ const reader=response.body.getReader(), chunks=[];
+ try { for(let total=0;;) {const {value,done}=await reader.read();if(done)break;if((total+=value.length)>4096)return false;chunks.push(value);}
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'))?.error===BOTS_PAUSED_MESSAGE;
+ } catch {return false;} finally {await reader.cancel().catch(()=>{});}
+}
 async function jsonResponse(response) {
+ if (await saysPaused(response)) throw Object.assign(new Error(BOTS_PAUSED),{botsPaused:true});
  if (!response.ok) throw new Error(`Request failed (${response.status})`);
  const reader = response.body.getReader(); let total=0; const chunks=[];
  while (true) { const {value,done}=await reader.read(); if (done) break; total+=value.length; if(total>2_000_000) {await reader.cancel(); throw new Error('Response exceeded limit');} chunks.push(value); }
  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
-export async function runWorker(config, { once=false, signal, fetcher=fetch, onProgress=()=>{} }={}) {
+export async function runWorker(config, { once=false, signal, fetcher=fetch, onProgress=()=>{}, pausedDelayMs=30_000 }={}) {
  const wabi=origin(config.wabi,'WABI_PROJECT_URL'), provider=origin(config.provider,'WABI_AI_PROVIDER_URL');
  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(config.channel) || !config.botToken || !config.apiKey || !config.model) throw new Error('Project, bot token, provider key and an explicit model are required');
  const maxTokens=Number(config.maxTokens??8192);
@@ -59,19 +70,29 @@ export async function runWorker(config, { once=false, signal, fetcher=fetch, onP
   return value;
  };
  const action=async(run,tool,args,operationId=randomUUID())=>request(`/runs/${encodeURIComponent(run.runId)}/step`,{expectedRevision:run.revision,attempt:run.attempt,operationId,tool,arguments:args,...(config.workerId?{workerId:config.workerId}:{})});
+ // Between runs a pause of all bots is waited out; the waiting requests are picked up after it.
+ const throughPause=async work=>{
+  for(let told=false;;) {
+   try {return await work();}
+   catch(error) {
+    if(!error?.botsPaused || once) throw error;
+    if(!told) {onProgress({status:'bots_paused'});told=true;}
+    await delay(pausedDelayMs,signal);
+   }
+  }
+ };
  let lastHeartbeat=0;
- if(config.workerId) {
+ if(config.workerId) await throughPause(async()=>{
   await request('/workers',{workerId:config.workerId,name:config.workerName,harness:'api_worker',provider:new URL(provider).hostname,model:config.model});
   lastHeartbeat=Date.now();
- }
+ });
  const heartbeat=async()=>{
   if(config.workerId && Date.now()-lastHeartbeat>=30_000) {
    await request(`/workers/${encodeURIComponent(config.workerId)}/heartbeat`,{});lastHeartbeat=Date.now();
   }
  };
  do {
-  await heartbeat();
-  const {runs}=await request('/runs');
+  const {runs}=await throughPause(async()=>{await heartbeat();return request('/runs');});
   const next=runs.find(r=>r.status==='queued' && (!r.targetWorkerId || r.targetWorkerId===config.workerId) ||
    config.workerId && r.status==='running' && r.leaseUntilMicros<=authorityNow() && !r.pending &&
    r.recoveryPolicy?.automatic && r.recoveryPolicy.backupWorkerIds.includes(config.workerId) && r.workerId!==config.workerId && r.recoveryCount<r.recoveryPolicy.maxRecoveries);

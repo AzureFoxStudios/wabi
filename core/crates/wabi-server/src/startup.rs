@@ -519,6 +519,9 @@ pub async fn run_with_modules(
     if state.admin_peer_actions_granted().await {
         info!("staff_peer_actions: admins can act on other admins (owner switch is ON)");
     }
+    if state.bots_paused().await {
+        info!("bots_paused: every bot is refused (the owner's switch is ON, or admin_policies.json cannot be read)");
+    }
     // Create staging only after the missing-registry recovery guard inspects
     // uploads; an empty fresh instance must not look like lost upload history.
     std::fs::create_dir_all(format!("{}/.tmp", config.uploads_dir))?;

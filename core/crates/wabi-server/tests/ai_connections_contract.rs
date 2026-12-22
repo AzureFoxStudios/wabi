@@ -374,6 +374,61 @@ async fn a_member_who_may_not_write_cannot_write_through_their_ai() {
     }
 }
 
+/// One valid call of every tool, for a refusal to be the only reason it fails.
+fn every_tool(card: &Value, page: &Value) -> Vec<(&'static str, Value)> {
+    vec![
+        ("project_brief", json!({})),
+        ("list_cards", json!({})),
+        ("read_card", json!({"taskId": card["taskId"]})),
+        ("claim_card", json!({"taskId": card["taskId"], "expectedRevision": card["revision"]})),
+        ("update_card", json!({"taskId": card["taskId"], "expectedRevision": card["revision"], "title": "Mine now"})),
+        ("create_card", json!({"operationId": uuid::Uuid::new_v4().to_string(), "title": "Plant peas"})),
+        ("list_wiki", json!({})),
+        ("read_wiki", json!({"pageId": page["pageId"]})),
+        ("update_wiki", json!({"pageId": page["pageId"], "expectedUpdatedAtMicros": page["updatedAtMicros"], "title": "Mine now"})),
+        ("create_wiki", json!({"title": "Peas", "body": "Sow in April"})),
+    ]
+}
+
+/// An AI invite signs in with its own token, not with a bot key, so the owner's
+/// pause has to reach it at every tool.
+#[tokio::test]
+async fn pausing_all_bots_stops_a_connected_ai_until_they_are_resumed() {
+    let w = world().await;
+    let id = w.connection().await;
+    let (_, tokens) = w.sign_in(&id).await;
+    let access = tokens["access_token"].as_str().unwrap();
+    let card = w.tool(&id, access, "create_card", json!({"operationId": uuid::Uuid::new_v4().to_string(), "title": "Plant beans"})).await;
+    let page = w.tool(&id, access, "create_wiki", json!({"title": "Secret beans", "body": "Sow in May"})).await;
+    let listed = w.rpc(&id, access, "tools/list", json!({})).await.1;
+    let calls = every_tool(&card, &page);
+    for tool in listed["result"]["tools"].as_array().unwrap() {
+        assert!(calls.iter().any(|(name, _)| tool["name"] == *name), "a tool this test does not call: {}", tool["name"]);
+    }
+
+    let bearer = format!("Bearer {}", token(&w.state, w.owner, false, false));
+    let proof = token(&w.state, w.owner, false, true);
+    let headers = [("authorization", bearer.as_str()), ("x-stepup-token", proof.as_str())];
+    let policy = "/api/admin/policies/bots_paused";
+    let (status, _, paused) = w.send(Method::POST, policy, &headers[..1], "application/json", json!({"paused": true}).to_string()).await;
+    assert_eq!(status, StatusCode::OK, "{paused}");
+    for (name, args) in &calls {
+        let (status, reply) = w.rpc(&id, access, "tools/call", json!({"name": name, "arguments": args})).await;
+        assert_eq!((status, &reply["result"]["isError"]), (StatusCode::OK, &json!(true)), "{name}: {reply}");
+        let text = reply.to_string();
+        assert!(text.contains("Bots are paused"), "{name}: {reply}");
+        for hidden in ["Garden club", "Plant beans", "Secret beans", "Sow in May"] {
+            assert!(!text.contains(hidden), "{name}: {reply}");
+        }
+    }
+
+    // Resumed, the same sign-in goes on and nothing was changed meanwhile.
+    let (status, _, resumed) = w.send(Method::POST, policy, &headers, "application/json", json!({"paused": false}).to_string()).await;
+    assert_eq!(status, StatusCode::OK, "{resumed}");
+    let now = w.tool(&id, access, "read_card", json!({"taskId": card["taskId"]})).await;
+    assert_eq!((&now["title"], &now["revision"]), (&json!("Plant beans"), &card["revision"]));
+}
+
 #[tokio::test]
 async fn a_human_space_keeps_a_connected_ai_out_and_takes_no_new_one() {
     let w = world().await;
@@ -387,18 +442,7 @@ async fn a_human_space_keeps_a_connected_ai_out_and_takes_no_new_one() {
     let (status, marked) = w.json(Method::PUT, &mark, &owner, json!({"mode": "human"})).await;
     assert_eq!((status, &marked["effective"]), (StatusCode::OK, &json!("human")), "{marked}");
 
-    let calls = [
-        ("project_brief", json!({})),
-        ("list_cards", json!({})),
-        ("read_card", json!({"taskId": card["taskId"]})),
-        ("claim_card", json!({"taskId": card["taskId"], "expectedRevision": card["revision"]})),
-        ("update_card", json!({"taskId": card["taskId"], "expectedRevision": card["revision"], "title": "Mine now"})),
-        ("create_card", json!({"operationId": uuid::Uuid::new_v4().to_string(), "title": "Plant peas"})),
-        ("list_wiki", json!({})),
-        ("read_wiki", json!({"pageId": page["pageId"]})),
-        ("update_wiki", json!({"pageId": page["pageId"], "expectedUpdatedAtMicros": page["updatedAtMicros"], "title": "Mine now"})),
-        ("create_wiki", json!({"title": "Peas", "body": "Sow in April"})),
-    ];
+    let calls = every_tool(&card, &page);
     for (name, args) in &calls {
         let (status, reply) = w.rpc(&id, access, "tools/call", json!({"name": name, "arguments": args})).await;
         assert_eq!(status, StatusCode::OK, "{name}: {reply}");

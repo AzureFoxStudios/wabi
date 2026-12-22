@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { origin, parseAction, runWorker } from '../wabi-project-worker.mjs';
+import { origin, parseAction, runWorker, BOTS_PAUSED_MESSAGE } from '../wabi-project-worker.mjs';
 const config={wabi:'http://127.0.0.1:1',channel:'project_a',botToken:'private-bot-token',provider:'http://127.0.0.1:2',apiKey:'private-provider-key',model:'free-test'};
 const response=value=>new Response(JSON.stringify(value),{headers:{'Content-Type':'application/json'}});
 test('origins and actions fail closed',()=>{
@@ -152,4 +152,37 @@ test('registered worker stops before a model call when the addon is disabled',as
   providerCalls++;throw new Error('Must not call provider');
  };
  await assert.rejects(runWorker(settings,{once:true,fetcher}),/addon is disabled/);assert.equal(providerCalls,0);
+});
+const paused=()=>new Response(JSON.stringify({error:BOTS_PAUSED_MESSAGE,type:'Forbidden'}),{status:403,headers:{'Content-Type':'application/json'}});
+const enrolled={...config,workerId:'6f9619ff-8b86-4d01-b42d-00cf4fc964ff',workerName:'Computer'};
+test('a paused server is waited out, and a request queued meanwhile is done after the resume',async()=>{
+ const stop=AbortSignal.timeout(5000), controller=new AbortController(), said=[];
+ let run={runId:'run_a',revision:1,attempt:0,status:'queued',mode:'chat',prompt:'Hello',steps:[],leaseUntilMicros:Date.now()*1000+120_000_000},registrations=0,lists=0,providers=0;
+ const fetcher=async(url,options)=>{
+  if(url.startsWith(config.provider)){providers++;return response({choices:[{message:{content:'{"tool":"complete","arguments":{"reply":"Hi"}}'}}]});}
+  if(url.endsWith('/workers'))return ++registrations===1?paused():response({});
+  if(url.endsWith('/runs'))return ++lists<=2?paused():response({runs:[run]});
+  if(url.endsWith('/claim')){run={...run,status:'running',revision:2,attempt:1,workerId:enrolled.workerId};return response(run);}
+  run={...run,status:'completed',revision:3};setTimeout(()=>controller.abort(),20);return response(run);
+ };
+ await assert.rejects(runWorker(enrolled,{fetcher,pausedDelayMs:1,signal:AbortSignal.any([stop,controller.signal]),onProgress:e=>said.push(e.status)}),/Worker stopped/);
+ assert.equal(run.status,'completed');assert.equal(registrations,2);assert.equal(providers,1);
+ assert.equal(said.filter(status=>status==='bots_paused').length,2,'once for each time it had to wait');
+});
+test('a pause in the middle of a run does not end the worker',async()=>{
+ const stop=AbortSignal.timeout(5000), controller=new AbortController();let lists=0,providers=0;const claims=[];
+ const run=(runId,status)=>({runId,revision:1,attempt:1,status,mode:'chat',prompt:'Hello',steps:[],leaseUntilMicros:Date.now()*1000+120_000_000});
+ const fetcher=async url=>{
+  if(url.startsWith(config.provider)){providers++;return response({});}
+  if(url.endsWith('/runs')){lists++;return lists===1?response({runs:[run('first','queued')]}):lists<=3?paused():response({runs:[run('first','running'),run('second','queued')]});}
+  const id=url.split('/').at(-2);claims.push(id);
+  if(id==='first')return response(run('first','running'));
+  controller.abort();return new Response('{}',{status:409});
+ };
+ await assert.rejects(runWorker(config,{fetcher,pausedDelayMs:1,signal:AbortSignal.any([stop,controller.signal])}),/Worker stopped/);
+ assert.deepEqual(claims,['first','second']);assert.equal(providers,0);assert.equal(stop.aborted,false);
+});
+test('a single run stops at a pause and says so; other refusals still stop the worker',async()=>{
+ await assert.rejects(runWorker(config,{once:true,fetcher:async()=>paused()}),/Bots are paused on this Wabi server/);
+ await assert.rejects(runWorker(config,{fetcher:async()=>new Response('{}',{status:403})}),{message:'Request failed (403)'});
 });

@@ -801,6 +801,10 @@ Use these labels consistently:
 
 When a feature crosses one of these boundaries, update this file, the root `README.md`, and the relevant architecture/deployment document in the same change.
 
+## Pause all bots — on the audit branch only, not live
+
+One switch for the server's owner that refuses every bot until it is turned off again (Admin › Channels). It is on branch `claude/bold-pasteur-gfch5s` only: not in `main`, not live, not tried with a real AI app. What it stops and what it does not is in the [security model](SECURITY-MODEL.md).
+
 ## Direct payments — in `main`, provider settlement not integrated
 
 The 2026-10-03 local payment candidate preserves direct user-bank/wallet transfers

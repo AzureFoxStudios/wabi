@@ -349,8 +349,14 @@ async fn upload_chunk(
     if session.upload_token != upload_token {
         return Err(anyhow::anyhow!("Invalid upload token").into());
     }
+    // The upload token alone gets this far, so the pause is asked here: a
+    // paused bot cannot go on with an upload it opened earlier. Asked again
+    // under the gate, which another chunk may hold for a while.
+    let paused_bot = || state.refuse_paused_bot_account(session.uploader_id.unwrap_or(0));
+    paused_bot().await?;
 
     let _gate = session.write_gate.lock().await;
+    paused_bot().await?;
     let uploaded_so_far = state
         .upload_state
         .sessions
@@ -443,6 +449,7 @@ async fn complete_upload(
         s
     };
     let _gate = session.write_gate.lock().await;
+    auth.refuse_paused_bot(&state).await?;
     let session = {
         let sessions = state.upload_state.sessions.read().await;
         sessions
@@ -770,6 +777,8 @@ pub async fn upload_background_image(
     let final_name = format!("{}{}", Uuid::new_v4(), ext);
     let final_path = uploads_dir.join(&final_name);
 
+    // The body may have taken longer than the pause.
+    auth.refuse_paused_bot(&state).await?;
     state
         .upload_registry
         .publish_bytes(
@@ -893,6 +902,8 @@ pub async fn upload_profile_media(
     let final_name = format!("{}{}", Uuid::new_v4(), ext);
     let final_path = uploads_dir.join(&final_name);
 
+    // The body may have taken longer than the pause.
+    auth.refuse_paused_bot(&state).await?;
     state
         .upload_registry
         .publish_bytes(
@@ -975,6 +986,8 @@ pub async fn upload_profile_picture(
     let final_name = format!("{}{}", Uuid::new_v4(), ext);
     let final_path = uploads_dir.join(&final_name);
 
+    // The body may have taken longer than the pause.
+    auth.refuse_paused_bot(&state).await?;
     state
         .upload_registry
         .publish_bytes(

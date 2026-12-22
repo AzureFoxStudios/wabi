@@ -377,3 +377,17 @@ test('whole server: the command line takes the option before or after the connec
  for (const [args, vars] of [[['--connection', file]], [[], env], [['--whole-server', 'yes', '--connection', file]], [['--connection', '--whole-server']], [['--whole-server', '--whole-server'], env]]) assert.deepEqual(run(args, vars), [1, cannot], String(args));
  await writeFile(file, JSON.stringify(config)); const [, hello, list] = run(['--connection', file]); assert.equal(hello.instructions, instructions); assert.deepEqual(list.tools, tools);
 });
+test('while bots are paused both connections say so instead of blaming the key', async () => {
+ const { botsPaused } = await import('../wabi-project-mcp.mjs'), { BOTS_PAUSED_MESSAGE } = await import('../wabi-project-worker.mjs');
+ const read = path => readFile(new URL(path, import.meta.url), 'utf8');
+ // One text in the server, the Rust helper and both Node programs.
+ for (const file of ['../../core/crates/wabi-server/src/auth_extractor.rs', '../../helpers/wabi-project/src/connector.rs', '../wabi-project-mcp.mjs', '../wabi-project-worker.mjs']) assert((await read(file)).includes(BOTS_PAUSED_MESSAGE), file);
+ for (const file of ['../../helpers/wabi-project/src/connector.rs', '../wabi-project-worker.mjs']) assert((await read(file)).includes(botsPaused), file);
+ let sent = 0;
+ const answer = error => async () => { sent++; return new Response(JSON.stringify({ error }), { status: 403 }); };
+ const file = { version: 1, serverUrl: 'http://127.0.0.1:1', channelId: 'room', botToken: 'fake-bot-key' };
+ const project = createConnector(file, answer(BOTS_PAUSED_MESSAGE)), whole = createConnector(file, answer(BOTS_PAUSED_MESSAGE), { wholeServer: true });
+ for (const [call, name, args] of [[project, 'project_brief', {}], [project, 'create_wiki', { title: 'Page', body: 'Text' }], [whole, 'list_rooms', {}], [whole, 'read_chat', {}]]) await assert.rejects(call(name, args), { message: botsPaused });
+ assert.equal(sent, 5, 'nothing is tried again');
+ for (const other of ['Bots are paused', 'x'.repeat(5000)]) await assert.rejects(createConnector(file, answer(other))('list_cards'), { message: 'Access refused. Check this bot’s token and Project grant.' });
+});

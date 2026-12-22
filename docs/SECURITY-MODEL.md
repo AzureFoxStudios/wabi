@@ -281,6 +281,50 @@ A human space keeps AI accounts out and nothing more. It does not stop:
 Contracts: `tests/ai_space_mark_contract.rs`, `tests/ai_space_closes_room_contract.rs`,
 `tests/ai_space_history_contract.rs`, `tests/ai_space_lore_contract.rs`.
 
+**Pausing all bots (on branch `claude/bold-pasteur-gfch5s`, not in `main`).** The server's
+owner, and nobody else, can pause every bot at once (setting `bots_paused`,
+Admin › Channels). Pausing needs no password. Resuming needs the owner's password
+again, confirmed in the last two minutes. Admins can see the state. Nothing is
+deleted, and after the resume every bot has what it had: account, key, rooms.
+
+What a pause stops:
+
+- Every request with a valid bot key, on every route, reading or writing: 403
+  with one fixed sentence (`BOTS_PAUSED_MESSAGE`). An unknown, disabled or banned
+  key still gets `invalid bot token`. The check sits in the one place where a bot
+  key becomes an account (`bot_auth_user` in `auth_extractor.rs`) and is made
+  again when a bot's write is admitted, so a request that signed in just before
+  the pause is refused at its write.
+- Every tool of an AI invite (`/mcp/…`). Its app signs in with its own token, not a
+  bot key, but its tools act as the invite's bot and are admitted the same way. The
+  app is told that bots are paused. A member can still press Allow meanwhile.
+- More bytes for an upload a bot opened earlier, and signed Lore download links a
+  bot made. Both work without the key, so they are checked by whose they are.
+- Webhooks: no new message is sent to an outside program. Messages written during
+  the pause are not sent on later. (No route in the product creates a webhook
+  today.)
+
+The owner's answer comes when every bot request that got in before the pause has
+ended, or after ten seconds; `inFlightSettled: false` then says that something may
+still be finishing. The pause itself holds from the moment it is saved, survives a
+restart, and makes no person wait.
+
+What a pause does not stop:
+
+- A bot's own program. It keeps running wherever it runs, and can spend its own AI
+  allowance there. What it has already read, it has.
+- A download a bot had already begun, and a webhook already on its way.
+- `/uploads` links and anything else that is open without signing in: a bot's
+  program can open those like anyone.
+- Members' Project requests. They are not refused; they wait.
+- People, whatever the state of the settings file. Bots never had Socket.IO
+  sessions, call relay credentials or private access (Tailcat): their own rules
+  keep them out of those, with or without a pause.
+
+With nothing saved, bots run. When `admin_policies.json` cannot be read, or the
+saved value is malformed, bots are paused, and the sentence they get names both
+causes. The owner then cannot resume until the file is repaired.
+
 **AI connections.** A Project member can sign an AI app in to a connection the owner
 made (`/mcp/<id>`). It acts as that connection's bot and only while that member keeps
 access to the Project. Rules and the phishing case: `docs/features/AI_CONNECTIONS.md`.
@@ -652,6 +696,8 @@ and `has_role` O(1) and live, instead of a hardcoded constant.
 | POST | `/api/admin/users/reset-password` | admin + **step-up** | not self, owner or bot; only the owner can reset another admin; recorded in `staff-password-resets-v1.json` before the password changes (503 and no change if it cannot be recorded) |
 | GET | `/api/admin/users/password-resets` | owner | staff password resets, newest first: who, whom, when, and whether the member is still being told |
 | GET/POST | `/api/admin/policies/staff_peer_actions` | admin read; owner write; **step-up** (minted within 120 s) only to turn on | `{adminsOnAdmins}` stored with `changedBy`/`changedAt` in `admin_policies.json`; the rank checks treat any read error as off |
+| GET/POST | `/api/admin/policies/bots_paused` | admin read; owner write; **step-up** (minted within 120 s) only to resume | `{paused}` stored with `changedBy`/`changedAt` in `admin_policies.json`; an unreadable file or value means paused; the answer to a pause adds `inFlightSettled` |
+| GET | `/api/admin/bots-paused/waiting` | owner only | totals of waiting Project assistant requests; never a prompt, person, bot or Project |
 | POST | `/api/bot/create`, `/api/bot/rotate` | owner + **step-up** (minted within 120 s) | returns the bot's key |
 | POST | `/api/bot/channel-access`, `/api/bot/project-access` | owner; **step-up** (minted within 120 s) only with `allow: true` | DMs and groups refused |
 | POST | `/api/bot/disable`, `/api/bot/unprompted` | owner | no step-up |

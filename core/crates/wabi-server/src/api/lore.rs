@@ -2686,6 +2686,9 @@ async fn download_file(
         {
             return Err(AppError::Forbidden("signed URL signer is banned".into()));
         }
+        // The link needs no sign-in, so the pause is asked here too: a link a
+        // bot made earlier stops with the bot.
+        state.refuse_paused_bot_account(uid).await?;
         uid
     } else {
         auth.0
