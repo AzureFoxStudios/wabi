@@ -2,7 +2,8 @@ import pathlib
 import re
 import unittest
 
-CI = pathlib.Path(__file__).resolve().parents[2] / '.github' / 'workflows' / 'ci.yml'
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+CI = ROOT / '.github' / 'workflows' / 'ci.yml'
 
 CONNECTOR = CI.with_name('project-plugin-checks.yml')
 
@@ -65,9 +66,11 @@ class CiWorkflowJobsTest(unittest.TestCase):
     def test_existing_jobs_still_present(self):
         self.assertTrue({'container-install', 'test', 'supply-chain'} <= set(job_blocks()))
 
-    def test_connector_workflow_runs_both_node_test_files_and_starts_when_they_change(self):
+    def test_connector_workflow_runs_every_node_test_file_and_starts_when_they_change(self):
         triggers, _, jobs = CONNECTOR.read_text().partition('\njobs:\n')
-        for test in ('scripts/tests/wabi-project-plugin.test.mjs', 'scripts/tests/wabi-project-mcp.test.mjs'):
+        tests = sorted(p.relative_to(ROOT).as_posix() for p in ROOT.glob('scripts/tests/wabi-project-*.test.mjs'))
+        self.assertGreaterEqual(len(tests), 3)
+        for test in tests:
             self.assertRegex(jobs, r'run: node --test .*' + re.escape(test))
             self.assertEqual(triggers.count(f"- '{test}'"), 2, f'{test} must start the pull request and the push run')
 
