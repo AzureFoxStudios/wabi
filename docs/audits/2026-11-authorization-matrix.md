@@ -24,7 +24,7 @@ Lore credentials) established `channel_access::require_access` as the
 shared REST/Socket.IO channel policy. October's new surface is the
 `game:*` family; see the audit report for its per-event adjudication.
 
-## HTTP routes (376 declarations; 331 under `api/`)
+## HTTP routes (377 declarations; 332 under `api/`)
 
 Rows marked `other` come from `app_router.rs` (operational endpoints),
 the helper/inbox/replica binaries and `socket.rs`, plus test-fixture
@@ -346,7 +346,8 @@ scan, not a claim that a fixture router is production-exposed.
 | `core/crates/wabi-server/src/api/user.rs:407` | API | `/user` | `/theme` | GET/POST | `get_theme, save_theme` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/user.rs:408` | API | `/user` | `/theme/reset` | POST | `reset_theme` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/user.rs:409` | API | `/user` | `/profile-media` | GET/POST | `get_profile_media, save_profile_media` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/voice_policy.rs:298` | API | `/voice-policy` | `/{channel_id}` | PUT | `put_policy_route` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
+| `core/crates/wabi-server/src/api/voice_policy.rs:412` | API | `/voice-policy` | `/{channel_id}` | PUT | `put_policy_route` | AuthUser bearer, channel policy, channel_access module, owner, membership gate, gate |
+| `core/crates/wabi-server/src/api/voice_policy.rs:416` | API | `/voice-policy` | `/{channel_id}/restrictions/{user_id}` | ? | `(inline closure)` | inline closure — REVIEW (usually a test/router fixture) |
 | `core/crates/wabi-server/src/api/whiteboard.rs:64` | API | `/whiteboard` | `/boards/{board_id}/images` | POST | `upload_whiteboard_image` | AuthUser bearer, channel policy, channel_access module, gate |
 | `core/crates/wabi-server/src/api/whiteboard.rs:65` | API | `/whiteboard` | `/boards/{board_id}/fonts` | GET/POST | `list_whiteboard_fonts, upload_whiteboard_font` | AuthUser bearer, channel policy, membership gate, gate |
 | `core/crates/wabi-server/src/api/whiteboard.rs:69` | API | `/whiteboard` | `/boards/{board_id}/files/{file_id}` | GET | `serve_whiteboard_file` | AuthUser bearer, channel policy, membership gate, gate |

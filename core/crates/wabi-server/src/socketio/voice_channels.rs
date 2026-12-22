@@ -8,6 +8,28 @@ async fn voice_timed_out(state: &SioState, channel_id: &str, user_id: i64) -> Op
     Some(blacklist.is_channel_timed_out(channel_id, user_id).await.is_some())
 }
 
+/// What a person chose for themselves on this device: what the app says with its
+/// request, else what the server still holds for this device in this room (a
+/// move put it there). An app that joins again after a move, or after a dropped
+/// connection, is therefore never unmuted on the way.
+fn own_voice_state(channel_id: &str, socket_id: &str, data: &Value) -> crate::api::voice_self_state::SelfVoiceState {
+    let kept = crate::api::voice_self_state::get(channel_id, socket_id).own();
+    crate::api::voice_self_state::SelfVoiceState {
+        muted: data.get("muted").and_then(Value::as_bool).unwrap_or(kept.muted),
+        deafened: data.get("deafened").and_then(Value::as_bool).unwrap_or(kept.deafened),
+        ..kept
+    }
+}
+
+/// The parts of `voice-channel-admitted` that say why somebody cannot speak or hear.
+async fn add_voice_reasons(state: &SioState, channel_id: &str, user_id: i64, reply: &mut Value) {
+    if reply["serverMuted"] != true && reply["serverDeafened"] != true { return; }
+    if let Ok((muted_in, deafened_in)) = crate::api::voice_policy::restriction_places(&state.app, user_id, channel_id, user_id).await {
+        reply["mutedIn"] = muted_in;
+        reply["deafenedIn"] = deafened_in;
+    }
+}
+
 #[allow(dead_code)]
 async fn on_voice_channel_join(socket: SocketRef, data: Value, state: SioState, io: SocketIo) {
     let channel_id = match data.get("channelId").and_then(|v| v.as_str()) {
@@ -31,7 +53,7 @@ async fn on_voice_channel_join(socket: SocketRef, data: Value, state: SioState, 
     };
     // The timeout holds this presence as a listener only while it lasts; it is
     // not recorded as the channel's listen-only policy.
-    let policy_listen_only = matches!(policy.entry_mode, crate::api::voice_policy::VoiceEntryMode::ListenOnly);
+    let policy_listen_only = crate::api::voice_policy::listens_by_policy(&state.app, &policy, user_id_num, identity.is_guest).await;
     let forced_listen_only = timed_out || policy_listen_only;
     let muted_on_entry = matches!(policy.entry_mode, crate::api::voice_policy::VoiceEntryMode::Muted);
 
@@ -75,13 +97,14 @@ async fn on_voice_channel_join(socket: SocketRef, data: Value, state: SioState, 
         None
     };
 
+    let own = own_voice_state(&channel_id, &socket_id, &data).entering(muted_on_entry);
     let participant = VoiceParticipant {
         socket_id: socket_id.clone(),
         stable_id: stable_id.clone(),
         username: username.clone(),
         color: color.clone(),
-        is_muted: server_muted || muted_on_entry,
-        is_deafened: server_deafened,
+        is_muted: server_muted || own.muted,
+        is_deafened: server_deafened || own.deafened,
         transmit_mode: if forced_listen_only { "listening" } else { "primary" }.to_string(),
         is_listening_only: forced_listen_only,
         timeout_listener: timed_out && !policy_listen_only,
@@ -132,23 +155,24 @@ async fn on_voice_channel_join(socket: SocketRef, data: Value, state: SioState, 
         server_muted,
         server_deafened,
     });
-    crate::api::voice_self_state::set(
-        &channel_id,
-        &socket_id,
-        crate::api::voice_self_state::SelfVoiceState {
-            muted: muted_on_entry,
-            deafened: false,
-        },
-    );
+    crate::api::voice_self_state::set(&channel_id, &socket_id, own);
 
-    let _ = socket.emit("voice-channel-admitted", &json!({
+    let mut reply = json!({
         "channelId": channel_id,
         "requestId": data.get("requestId"),
         "listeningOnly": participant.is_listening_only,
         "mutedOnEntry": muted_on_entry,
         "serverMuted": server_muted,
         "serverDeafened": server_deafened,
-    }));
+    });
+    if policy_listen_only {
+        reply["listenOnlyReason"] = json!("room");
+        reply["listenOnlySpeakers"] = json!(crate::api::voice_policy::effective_speakers(&policy));
+    } else if timed_out {
+        reply["listenOnlyReason"] = json!("timeout");
+    }
+    add_voice_reasons(&state, &channel_id, user_id_num, &mut reply).await;
+    let _ = socket.emit("voice-channel-admitted", &reply);
     let _ = socket.emit(
         "voice-channel-state",
         &json!({
@@ -194,7 +218,7 @@ async fn on_voice_channel_subscribe(socket: SocketRef, data: Value, state: SioSt
         let _ = socket.emit("voice-channel-error", &json!({ "channelId": channel_id, "requestId": data.get("requestId"), "error": "Channel restrictions could not be checked" }));
         return;
     }
-    let forced_listen_only = matches!(policy.entry_mode, crate::api::voice_policy::VoiceEntryMode::ListenOnly);
+    let forced_listen_only = crate::api::voice_policy::listens_by_policy(&state.app, &policy, user_id_num, identity.is_guest).await;
 
     let stable_id = if user_id_num > 0 {
         format!("user-{}", user_id_num)
@@ -232,6 +256,7 @@ async fn on_voice_channel_subscribe(socket: SocketRef, data: Value, state: SioSt
         false
     };
 
+    let own = own_voice_state(&channel_id, &socket_id, &data);
     let mut actual_listening_only = true;
     let current_members: Vec<Value> = {
         let mut voice = state.voice_channels.write().await;
@@ -269,8 +294,8 @@ async fn on_voice_channel_subscribe(socket: SocketRef, data: Value, state: SioSt
                 stable_id: stable_id.clone(),
                 username: username.clone(),
                 color: color.clone(),
-                is_muted: server_muted,
-                is_deafened: server_deafened,
+                is_muted: server_muted || own.muted,
+                is_deafened: server_deafened || own.deafened,
                 transmit_mode: "listening".to_string(),
                 is_listening_only: true,
                 timeout_listener: false,
@@ -295,20 +320,18 @@ async fn on_voice_channel_subscribe(socket: SocketRef, data: Value, state: SioSt
         });
     }
     if actual_listening_only {
-        crate::api::voice_self_state::set(
-            &channel_id,
-            &socket_id,
-            crate::api::voice_self_state::SelfVoiceState::default(),
-        );
+        crate::api::voice_self_state::set(&channel_id, &socket_id, own);
     }
 
-    let _ = socket.emit("voice-channel-admitted", &json!({
+    let mut reply = json!({
         "channelId": channel_id,
         "requestId": data.get("requestId"),
         "listeningOnly": actual_listening_only,
         "serverMuted": server_muted,
         "serverDeafened": server_deafened,
-    }));
+    });
+    add_voice_reasons(&state, &channel_id, user_id_num, &mut reply).await;
+    let _ = socket.emit("voice-channel-admitted", &reply);
     emit_voice_roster(&io, &state.app, &[channel_id.as_str()], None, "voice-channel-state", &json!({
         "channelId": channel_id,
         "members": current_members,

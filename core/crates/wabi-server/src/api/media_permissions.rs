@@ -50,13 +50,30 @@ pub fn livekit_device_identity(user_id: i64, sign_in: Option<&str>, socket_id: &
     format!("{}device:{:016x}", livekit_sign_in_prefix(user_id, sign_in), hasher.finish())
 }
 
+/// Queue a permission refresh in this room and in the voice rooms under it, where
+/// a staff mute or deafen of this room also holds.
+pub async fn refresh_participant_permissions(
+    state: &Arc<AppState>,
+    channel_id: &str,
+    user_id: i64,
+) -> Result<(), String> {
+    // The room itself first: a problem below must not keep it from its update.
+    let mut outcome = refresh_room_permissions(state, channel_id, user_id).await;
+    let below = state.wdb.voice_descendants(channel_id).await
+        .map_err(|error| format!("Rooms under this one could not be read: {error}"))?;
+    for room in below {
+        outcome = outcome.and(refresh_room_permissions(state, &room, user_id).await);
+    }
+    outcome
+}
+
 /// Queue a permission refresh for the current broker's account identity.
 ///
 /// Missing/closed/unassigned or non-LiveKit rooms are a successful no-op.
 /// The caller serializes the durable moderation change and this queue write
 /// with voice admission; this helper must not reacquire that membership gate.
 /// A queued UpdateParticipant job is best effort, not a revocation receipt.
-pub async fn refresh_participant_permissions(
+pub(crate) async fn refresh_room_permissions(
     state: &Arc<AppState>,
     channel_id: &str,
     user_id: i64,

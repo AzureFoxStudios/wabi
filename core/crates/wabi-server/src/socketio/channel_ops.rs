@@ -248,6 +248,12 @@ async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io
         );
         return;
     }
+    for id in &relinked {
+        if let Some(error) = unlink_refusal(&state, caller_id, id).await {
+            let _ = socket.emit("reorder-channels-error", &json!({"error": error}));
+            return;
+        }
+    }
     // Held from the loop check through the last write: an opposing move from
     // another socket must check against this batch's tree, not the one before.
     let tree = state.app.channel_tree_lock.lock().await;
@@ -313,6 +319,9 @@ async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io
             crate::socketio::evict_channel_disallowed(&io, &state.app, id).await;
         }
         crate::api::server_center::evict_inherited_voice_policy(&io, &state.app, None).await;
+        for id in &relinked {
+            refresh_voice_after_relink(&state, &io, id).await;
+        }
     }
     drop(membership);
     crate::ai_spaces::after_moves(&state.app, ai_spaces, caller_id).await;

@@ -3538,7 +3538,8 @@ async fn self_move_cannot_bypass_destination_listen_only_policy() {
     let mut listener = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
     let session = format!("channel:{stage}");
     listener.emit("voice-channel-join", json!({"channelId": stage})).await;
-    assert_eq!(listener.event("voice-channel-admitted").await["listeningOnly"], true);
+    // The room is listen-only from now on, so the owner and admins speak there.
+    assert_eq!(listener.event("voice-channel-admitted").await["listeningOnly"], false);
     listener.emit("join-wabidb-call", json!({"channelId": stage, "sessionId": session, "requestId": "l"})).await;
     listener.event("wabidb-call-joined").await;
 
@@ -6240,4 +6241,692 @@ async fn breakout_rooms_do_not_take_ai_accounts_along() {
         let people: Vec<u64> = state.wdb.list_channel_members(room["id"].as_str().unwrap()).await.unwrap().iter().map(|m| m.user_id).collect();
         assert!(people.contains(&member) && !people.contains(&bot), "{people:?}");
     }
+}
+
+// ---------------------------------------------------------------------------
+// Voice rooms follow the owner's rules about who may speak
+// (docs/plans/2026-12-22-voice-room-rules.md; questions 19, 20 and 21).
+// ---------------------------------------------------------------------------
+
+/// A voice room with two breakout rooms under it; everybody in `members` is in all three.
+async fn room_with_breakouts(state: &Arc<AppState>, owner_client: &mut SocketClient, owner: u64, members: &[u64]) -> (String, String, String) {
+    let parent = unique_relay_channel(state, "main voice room", owner).await;
+    for uid in members.iter().chain([&owner]) {
+        state.wdb.add_channel_member(&parent, *uid, MemberRole::Member).await.unwrap();
+    }
+    owner_client.emit("create-breakout-rooms", json!({"parentChannelId": parent, "roomCount": 2})).await;
+    let created = owner_client.event("breakout-rooms-created").await;
+    let child = |index: usize| created["rooms"][index]["id"].as_str().unwrap().to_string();
+    (parent, child(0), child(1))
+}
+
+async fn enter_voice(client: &mut SocketClient, room: &str) -> Value {
+    client.emit("voice-channel-join", json!({"channelId": room})).await;
+    let admitted = client.event("voice-channel-admitted").await;
+    assert_eq!(admitted["channelId"], room, "{admitted}");
+    admitted
+}
+
+async fn enter_relay(client: &mut SocketClient, room: &str) {
+    client.emit("join-wabidb-call", json!({"channelId": room, "sessionId": format!("channel:{room}"), "requestId": "relay"})).await;
+    client.event("wabidb-call-joined").await;
+}
+
+async fn speak(client: &mut SocketClient, room: &str, words: &str) {
+    client.emit("wabidb-media", json!({"sessionId": format!("channel:{room}"), "kind": "audio", "seq": 2, "data": words})).await;
+    client.barrier().await;
+}
+
+async fn heard(client: &mut SocketClient, words: &str) -> bool {
+    client.barrier().await;
+    client.events.iter().any(|event| event[0] == "wabidb-media" && event[1]["data"] == words)
+}
+
+async fn saw(client: &mut SocketClient, name: &str) -> bool {
+    client.barrier().await;
+    client.events.iter().any(|event| event[0] == name)
+}
+
+/// The latest list of people `client` was sent for `room`, reduced to `uid`.
+async fn listed(client: &mut SocketClient, room: &str, uid: u64) -> Value {
+    client.barrier().await;
+    let entries = roster_entries(&client.events, room, uid);
+    assert_eq!(entries.len(), 1, "{room}: {:?}", client.events);
+    entries[0].clone()
+}
+
+async fn voice_policy_answer(state: &Arc<AppState>, app: &Router, uid: u64, room: &str, settings: Value) -> (StatusCode, Value) {
+    call(app, Method::PUT, &format!("/voice-policy/{room}"), &jwt(state, &claims(uid, false)), json!({"voiceSettings": settings})).await
+}
+
+async fn stored_speakers(state: &Arc<AppState>, app: &Router, uid: u64, room: &str) -> Value {
+    let (status, body) = call(app, Method::GET, &format!("/voice-policy/{room}"), &jwt(state, &claims(uid, false)), Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body["voiceSettings"]["listenOnlySpeakers"].clone()
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn staff_voice_mute_and_deafen_in_a_main_room_hold_in_its_breakout_rooms() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let retained = state.wdb.create_user("retained", None, "registered-test-hash").await.unwrap();
+    let app = app(&state);
+    let mut owner_c = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let mut member_c = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let mut retained_c = SocketClient::connect(&app, &jwt(&state, &claims(retained, false))).await;
+    let (parent, child, other) = room_with_breakouts(&state, &mut owner_c, owner, &[member, retained]).await;
+
+    state.wdb.mute_user(&parent, owner, member, i64::MAX).await.unwrap();
+    assert!(state.wdb.is_user_muted(&child, member).await.unwrap(), "the main room's mute did not reach the breakout");
+    assert!(!state.wdb.is_user_muted(&child, retained).await.unwrap());
+    for client in [&mut owner_c, &mut retained_c] {
+        assert_eq!(enter_voice(client, &child).await["serverMuted"], false);
+        enter_relay(client, &child).await;
+    }
+    let admitted = enter_voice(&mut member_c, &child).await;
+    assert_eq!(admitted["serverMuted"], true, "{admitted}");
+    // The person is told where the mute was put.
+    assert_eq!(admitted["mutedIn"], json!([{"channelId": parent, "name": "main voice room"}]), "{admitted}");
+    enter_relay(&mut member_c, &child).await;
+    speak(&mut member_c, &child, "muted above").await;
+    assert!(!heard(&mut owner_c, "muted above").await, "a muted person was heard in a breakout room");
+    speak(&mut retained_c, &child, "not muted").await;
+    assert!(heard(&mut owner_c, "not muted").await);
+
+    // The breakout's chat follows too.
+    for (client, accepted) in [(&mut member_c, false), (&mut retained_c, true)] {
+        client.emit("join-channel", json!(child)).await;
+        client.event("channel-messages").await;
+        client.emit("message", json!({"channelId": child, "text": "hello", "clientMessageId": "c1"})).await;
+        let (name, answer) = reply_of(client, &["message-accepted", "message-error"]).await;
+        assert_eq!(name == "message-accepted", accepted, "{name} {answer}");
+        if !accepted { assert_eq!(answer["error"], "You are muted in this channel.", "{answer}"); }
+    }
+
+    owner_c.emit("voice-unmute", json!({"channelId": parent, "targetUserId": member})).await;
+    owner_c.event("voice-user-unmuted").await;
+    speak(&mut member_c, &child, "lifted above").await;
+    assert!(heard(&mut owner_c, "lifted above").await);
+
+    // Deafened above: a running device hears nothing, a new one is not let in.
+    state.wdb.deafen_user(&parent, owner, member).await.unwrap();
+    speak(&mut owner_c, &child, "for the others").await;
+    assert!(heard(&mut retained_c, "for the others").await);
+    assert!(!heard(&mut member_c, "for the others").await, "a deafened person heard a breakout room");
+    let mut second_device = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let admitted = enter_voice(&mut second_device, &child).await;
+    assert_eq!(admitted["serverDeafened"], true, "{admitted}");
+    second_device.emit("join-wabidb-call", json!({"channelId": child, "sessionId": format!("channel:{child}"), "requestId": "deaf"})).await;
+    second_device.event("wabidb-call-denied").await;
+    state.wdb.undeafen_user(&parent, owner, member).await.unwrap();
+
+    // A mute put only on a breakout holds there: not above it, not beside it.
+    state.wdb.mute_user(&child, owner, member, i64::MAX).await.unwrap();
+    assert!(state.wdb.is_user_muted(&child, member).await.unwrap());
+    assert!(!state.wdb.is_user_muted(&parent, member).await.unwrap());
+    assert!(!state.wdb.is_user_muted(&other, member).await.unwrap());
+    // One that ran out above does not hold below.
+    state.wdb.mute_user(&parent, owner, retained, 1_000).await.unwrap();
+    assert!(!state.wdb.is_user_muted(&child, retained).await.unwrap());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_main_room_mute_still_holds_in_a_breakout_after_the_server_restarts() {
+    fn copy(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let target = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() { copy(&entry.path(), &target); } else { std::fs::copy(entry.path(), target).unwrap(); }
+        }
+    }
+    // The router keeps the first server alive, so the "restarted" one opens a
+    // copy of what is on disk.
+    let dir = tempfile::tempdir().unwrap();
+    let first = server(dir.path()).await;
+    let (member, owner, _) = accounts(&first).await;
+    let first_app = app(&first);
+    let mut owner_c = SocketClient::connect(&first_app, &jwt(&first, &claims(owner, false))).await;
+    let (parent, child, _) = room_with_breakouts(&first, &mut owner_c, owner, &[member]).await;
+    first.wdb.mute_user(&parent, owner, member, i64::MAX).await.unwrap();
+    let after = tempfile::tempdir().unwrap();
+    copy(dir.path(), after.path());
+    let state = server(after.path()).await;
+    *state.owner_user_id.write().await = Some(owner as i64);
+    let app = app(&state);
+    let mut member_c = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    assert_eq!(enter_voice(&mut member_c, &child).await["serverMuted"], true);
+    let mut owner_c = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    owner_c.emit("voice-unmute", json!({"channelId": parent, "targetUserId": member})).await;
+    owner_c.event("voice-user-unmuted").await;
+    assert_eq!(listed(&mut member_c, &child, member).await["isMuted"], false);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn muting_in_a_main_room_refreshes_livekit_grants_and_roster_in_its_breakout_rooms() {
+    async fn jobs_for(state: &AppState, room: &str) -> Vec<Value> {
+        state.job_queue.list_jobs(None).await.into_iter()
+            .filter(|job| job.payload["operation"] == "update_participant_permissions" && job.payload["channelId"] == room)
+            .map(|job| job.payload).collect()
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let app = app(&state);
+    let mut owner_c = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let mut member_c = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let (parent, child, _) = room_with_breakouts(&state, &mut owner_c, owner, &[member]).await;
+    let unrelated = unique_relay_channel(&state, "unrelated", owner).await;
+    state.wdb.add_channel_member(&unrelated, member, MemberRole::Member).await.unwrap();
+    isolated_livekit_room(&state, &app, &child).await;
+    enter_voice(&mut member_c, &child).await;
+
+    owner_c.emit("voice-mute", json!({"channelId": unrelated, "targetUserId": member})).await;
+    owner_c.event("voice-user-muted").await;
+    assert!(jobs_for(&state, &child).await.is_empty(), "a mute in an unrelated room touched the breakout");
+
+    owner_c.emit("voice-mute", json!({"channelId": parent, "targetUserId": member})).await;
+    owner_c.event("voice-user-muted").await;
+    let jobs = jobs_for(&state, &child).await;
+    assert_eq!(jobs.len(), 2, "the device and the account: {jobs:?}");
+    for job in &jobs {
+        assert_eq!(job["grants"]["canPublish"], false, "{job}");
+        assert_eq!(job["grants"]["canPublishSources"], json!([]), "{job}");
+    }
+    assert_eq!(listed(&mut owner_c, &child, member).await["isMuted"], true);
+    let told = member_c.event("voice-self-restrictions").await;
+    assert_eq!((told["channelId"].clone(), told["serverMuted"].clone()), (json!(child), json!(true)), "{told}");
+    assert_eq!(told["mutedIn"][0]["channelId"], parent.as_str(), "{told}");
+    assert!(!saw(&mut owner_c, "voice-self-restrictions").await, "somebody else was told about the restriction");
+
+    owner_c.emit("voice-unmute", json!({"channelId": parent, "targetUserId": member})).await;
+    owner_c.event("voice-user-unmuted").await;
+    let jobs = jobs_for(&state, &child).await;
+    assert_eq!(jobs.len(), 4, "{jobs:?}");
+    assert_eq!(jobs.iter().filter(|job| job["grants"]["canPublish"] == true).count(), 2, "{jobs:?}");
+    assert_eq!(listed(&mut owner_c, &child, member).await["isMuted"], false);
+
+    owner_c.emit("voice-deafen", json!({"channelId": parent, "targetUserId": member})).await;
+    owner_c.event("voice-user-deafened").await;
+    assert_eq!(jobs_for(&state, &child).await.iter().filter(|job| job["grants"]["canSubscribe"] == false).count(), 2);
+    assert_eq!(listed(&mut owner_c, &child, member).await["isDeafened"], true);
+
+    // A mute put on the breakout stays there.
+    isolated_livekit_room(&state, &app, &parent).await;
+    owner_c.emit("voice-mute", json!({"channelId": child, "targetUserId": member})).await;
+    owner_c.event("voice-user-muted").await;
+    assert!(jobs_for(&state, &parent).await.is_empty());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn lifting_a_main_room_mute_from_inside_a_breakout_is_refused_and_says_where() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let admin_a = staff_account(&state, "admin a", "Admin", owner).await;
+    let admin_b = staff_account(&state, "admin b", "Admin", owner).await;
+    let app = app(&state);
+    let mut owner_c = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let mut a = SocketClient::connect(&app, &jwt(&state, &claims(admin_a, false))).await;
+    let mut b = SocketClient::connect(&app, &jwt(&state, &claims(admin_b, false))).await;
+    let (parent, child, _) = room_with_breakouts(&state, &mut owner_c, owner, &[member, admin_a, admin_b]).await;
+
+    for (place, placed, lift, lifted, refused, text) in [
+        ("voice-mute", "voice-user-muted", "voice-unmute", "voice-user-unmuted", "voice-unmute-error", "This mute was placed in the main voice room; lift it there"),
+        ("voice-deafen", "voice-user-deafened", "voice-undeafen", "voice-user-undeafened", "voice-undeafen-error", "This deafen was placed in the main voice room; lift it there"),
+    ] {
+        for target in [member, admin_b] {
+            owner_c.emit(place, json!({"channelId": parent, "targetUserId": target})).await;
+            owner_c.event(placed).await;
+        }
+        // An old row in the breakout itself changes nothing.
+        if place == "voice-mute" { state.wdb.mute_user(&child, owner, member, 1_000).await.unwrap(); }
+        for (client, target) in [(&mut owner_c, member), (&mut a, member), (&mut b, admin_b)] {
+            client.barrier().await;
+            client.events.clear();
+            client.emit(lift, json!({"channelId": child, "targetUserId": target})).await;
+            assert_eq!(client.event(refused).await["error"], text);
+            assert!(!saw(client, lifted).await, "a lift that lifted nothing was announced");
+        }
+        let held = if place == "voice-mute" { state.wdb.is_user_muted(&child, member).await } else { state.wdb.is_user_deafened(&child, member).await };
+        assert!(held.unwrap());
+        for target in [member, admin_b] {
+            owner_c.emit(lift, json!({"channelId": parent, "targetUserId": target})).await;
+            owner_c.event(lifted).await;
+        }
+        let held = if place == "voice-mute" { state.wdb.is_user_muted(&child, member).await } else { state.wdb.is_user_deafened(&child, member).await };
+        assert!(!held.unwrap());
+    }
+
+    // Admins who may act on each other get the same words, not "no recorded placer".
+    std::fs::write(dir.path().join("admin_policies.json"),
+        r#"{"auth_policy":{"mode":"open","allowGuest":true},"staff_peer_actions":{"adminsOnAdmins":true}}"#).unwrap();
+    a.emit("voice-mute", json!({"channelId": parent, "targetUserId": admin_b})).await;
+    a.event("voice-user-muted").await;
+    a.events.clear();
+    a.emit("voice-unmute", json!({"channelId": child, "targetUserId": admin_b})).await;
+    assert_eq!(a.event("voice-unmute-error").await["error"], "This mute was placed in the main voice room; lift it there");
+    a.emit("voice-unmute", json!({"channelId": parent, "targetUserId": admin_b})).await;
+    a.event("voice-user-unmuted").await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn unlinking_a_breakout_cannot_shed_a_main_room_mute() {
+    const REFUSAL: &str = "A mute or deafen in the voice room above still applies; lift it before unlinking this room, or ask the server owner";
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_, owner, _) = accounts(&state).await;
+    let admin = staff_account(&state, "muted admin", "Admin", owner).await;
+    let app = app(&state);
+    let mut owner_c = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let mut admin_c = SocketClient::connect(&app, &jwt(&state, &claims(admin, false))).await;
+    let (parent, child, second) = room_with_breakouts(&state, &mut owner_c, owner, &[admin]).await;
+    let elsewhere = unique_relay_channel(&state, "elsewhere", owner).await;
+    state.wdb.add_channel_member(&elsewhere, admin, MemberRole::Member).await.unwrap();
+    let above = |id: &str| { let (state, id) = (state.clone(), id.to_string()); async move { state.wdb.get_channel(&id).await.unwrap().unwrap().parent_id } };
+
+    for deafen in [false, true] {
+        if deafen { state.wdb.deafen_user(&parent, owner, admin).await.unwrap(); }
+        else { state.wdb.mute_user(&parent, owner, admin, i64::MAX).await.unwrap(); }
+        for new_parent in [Value::Null, json!(elsewhere)] {
+            admin_c.emit("reorder-channels", json!({"channels": [{"id": child, "position": 0, "parentId": new_parent}]})).await;
+            let (name, answer) = reply_of(&mut admin_c, &["reorder-channels-error", "channels-reordered"]).await;
+            assert_eq!((name.as_str(), answer["error"].as_str()), ("reorder-channels-error", Some(REFUSAL)), "{answer}");
+            admin_c.emit("update-channel-settings", json!({"channelId": child, "settings": {"parentId": new_parent, "name": "renamed"}})).await;
+            assert_eq!(admin_c.event("channel-settings-error").await["error"], REFUSAL);
+        }
+        let stored = state.wdb.get_channel(&child).await.unwrap().unwrap();
+        assert_eq!(stored.parent_id.as_deref(), Some(parent.as_str()));
+        assert_ne!(stored.name, "renamed", "a refused request changed the room");
+        // Only reordering, with the same parent, is not an unlink.
+        admin_c.emit("reorder-channels", json!({"channels": [{"id": child, "position": 1, "parentId": parent}]})).await;
+        // The sender hears its own reorder twice.
+        for _ in 0..2 { reordered(&mut admin_c, &child, json!(parent)).await; }
+        if deafen { state.wdb.undeafen_user(&parent, owner, admin).await.unwrap(); }
+        else { state.wdb.unmute_user(&parent, owner, admin).await.unwrap(); }
+    }
+
+    // A mute that ran out stops nobody.
+    state.wdb.mute_user(&parent, owner, admin, 1_000).await.unwrap();
+    admin_c.emit("reorder-channels", json!({"channels": [{"id": child, "position": 0, "parentId": null}]})).await;
+    reordered(&mut admin_c, &child, Value::Null).await;
+    assert_eq!(above(&child).await, None);
+    // The owner may always unlink.
+    state.wdb.mute_user(&parent, owner, admin, i64::MAX).await.unwrap();
+    owner_c.emit("reorder-channels", json!({"channels": [{"id": second, "position": 0, "parentId": null}]})).await;
+    reordered(&mut owner_c, &second, Value::Null).await;
+    assert_eq!(above(&second).await, None);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn linking_a_room_under_a_muted_one_starts_the_mute_there_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let app = app(&state);
+    let main = unique_relay_channel(&state, "main", owner).await;
+    let side = unique_relay_channel(&state, "side", owner).await;
+    for room in [&main, &side] {
+        for uid in [member, owner] { state.wdb.add_channel_member(room, uid, MemberRole::Member).await.unwrap(); }
+    }
+    isolated_livekit_room(&state, &app, &side).await;
+    state.wdb.mute_user(&main, owner, member, i64::MAX).await.unwrap();
+    let mut owner_c = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let mut member_c = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    assert_eq!(enter_voice(&mut member_c, &side).await["serverMuted"], false);
+    for (parent, muted) in [(json!(main), true), (Value::Null, false)] {
+        owner_c.emit("reorder-channels", json!({"channels": [{"id": side, "position": 0, "parentId": parent}]})).await;
+        owner_c.event("channels-reordered").await;
+        assert_eq!(listed(&mut owner_c, &side, member).await["isMuted"], muted);
+        let job = state.job_queue.list_jobs(None).await.into_iter()
+            .filter(|job| job.payload["channelId"] == side.as_str()).max_by_key(|job| job.created_at).expect("a permission job");
+        assert_eq!(job.payload["grants"]["canPublish"], !muted, "{}", job.payload);
+        assert_eq!(member_c.event("voice-self-restrictions").await["serverMuted"], muted);
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn own_mute_and_deafen_survive_a_self_move_into_a_breakout() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let plain = state.wdb.create_user("plain", None, "registered-test-hash").await.unwrap();
+    let app = app(&state);
+    let mut owner_c = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let mut member_c = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let mut plain_c = SocketClient::connect(&app, &jwt(&state, &claims(plain, false))).await;
+    let (parent, child, _) = room_with_breakouts(&state, &mut owner_c, owner, &[member, plain]).await;
+    enter_voice(&mut owner_c, &child).await;
+    enter_relay(&mut owner_c, &child).await;
+    for (client, uid) in [(&mut member_c, member), (&mut plain_c, plain)] {
+        enter_voice(client, &parent).await;
+        if uid == member { client.emit("voice-self-state", json!({"muted": true, "deafened": true})).await; }
+        client.barrier().await;
+        client.emit("move-user-to-voice-channel", json!({"targetUserId": format!("user-{uid}"), "toChannelId": child})).await;
+        client.event("breakout-user-moved").await;
+    }
+    let assert_quiet = |entry: Value| { assert_eq!((entry["isMuted"].clone(), entry["isDeafened"].clone()), (json!(true), json!(true)), "{entry}"); };
+    assert_quiet(listed(&mut owner_c, &child, member).await);
+    for client in [&mut member_c, &mut plain_c] { enter_relay(client, &child).await; }
+    speak(&mut member_c, &child, "own mute").await;
+    assert!(!heard(&mut owner_c, "own mute").await, "a person's own mute was lost by moving");
+    speak(&mut owner_c, &child, "own deafen").await;
+    assert!(!heard(&mut member_c, "own deafen").await, "a person's own deafen was lost by moving");
+    assert!(heard(&mut plain_c, "own deafen").await);
+    speak(&mut plain_c, &child, "never muted").await;
+    assert!(heard(&mut owner_c, "never muted").await);
+
+    // The app joins again after a move. An app that does not say what it has
+    // keeps what the server has; one that says it is believed.
+    enter_voice(&mut member_c, &child).await;
+    assert_quiet(listed(&mut owner_c, &child, member).await);
+    member_c.emit("voice-channel-join", json!({"channelId": child, "muted": false, "deafened": false})).await;
+    member_c.event("voice-channel-admitted").await;
+    speak(&mut member_c, &child, "own unmute").await;
+    assert!(heard(&mut owner_c, "own unmute").await);
+
+    // Moved by staff, and sent back when the breakout rooms close.
+    member_c.emit("voice-self-state", json!({"muted": true, "deafened": true})).await;
+    member_c.barrier().await;
+    owner_c.emit("move-user-to-voice-channel", json!({"targetUserId": format!("user-{member}"), "toChannelId": parent})).await;
+    owner_c.event("breakout-user-moved").await;
+    assert_quiet(listed(&mut owner_c, &parent, member).await);
+    owner_c.emit("move-user-to-voice-channel", json!({"targetUserId": format!("user-{member}"), "toChannelId": child})).await;
+    owner_c.event("breakout-user-moved").await;
+    owner_c.emit("close-breakout-rooms", json!({"parentChannelId": parent})).await;
+    owner_c.event("breakout-rooms-closed").await;
+    assert_quiet(listed(&mut owner_c, &parent, member).await);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_mute_that_only_the_room_caused_does_not_move_along() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let app = app(&state);
+    let mut owner_c = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let mut member_c = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let (parent, child, second) = room_with_breakouts(&state, &mut owner_c, owner, &[member]).await;
+    put_voice_policy(&state, &app, owner, &parent, json!({"entryMode": "muted"})).await;
+    assert_eq!(enter_voice(&mut member_c, &parent).await["mutedOnEntry"], true);
+    member_c.emit("move-user-to-voice-channel", json!({"targetUserId": format!("user-{member}"), "toChannelId": child})).await;
+    member_c.event("breakout-user-moved").await;
+    assert_eq!(listed(&mut owner_c, &child, member).await["isMuted"], false);
+    // Muting oneself in such a room is a choice, and does move along.
+    enter_voice(&mut member_c, &parent).await;
+    member_c.emit("voice-self-state", json!({"muted": true})).await;
+    member_c.emit("move-user-to-voice-channel", json!({"targetUserId": format!("user-{member}"), "toChannelId": second})).await;
+    member_c.event("breakout-user-moved").await;
+    assert_eq!(listed(&mut owner_c, &second, member).await["isMuted"], true);
+}
+
+/// A pin: it passed before the change too, and must keep passing.
+#[tokio::test(flavor = "current_thread")]
+async fn breakout_rooms_do_not_take_on_the_main_room_entry_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let listener = state.wdb.create_user("listener", None, "registered-test-hash").await.unwrap();
+    let app = app(&state);
+    let mut owner_c = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let mut member_c = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let mut listener_c = SocketClient::connect(&app, &jwt(&state, &claims(listener, false))).await;
+    for mode in ["listen_only", "muted"] {
+        let (parent, child, _) = room_with_breakouts(&state, &mut owner_c, owner, &[member, listener]).await;
+        put_voice_policy(&state, &app, owner, &parent, json!({"entryMode": mode})).await;
+        for client in [&mut member_c, &mut listener_c] {
+            let admitted = enter_voice(client, &child).await;
+            assert_eq!((admitted["listeningOnly"].clone(), admitted["mutedOnEntry"].clone()), (json!(false), json!(false)), "{mode}: {admitted}");
+            enter_relay(client, &child).await;
+        }
+        speak(&mut member_c, &child, mode).await;
+        assert!(heard(&mut listener_c, mode).await);
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn server_mute_tells_viewers_a_running_peer_share_has_stopped() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_, owner, _) = accounts(&state).await;
+    let app = app(&state);
+    let (room, mallory, mut bob, mut carol, mut mallory_c) = voice_trio(&state, &app, owner, "running share", "Member").await;
+    let stable = format!("user-{mallory}");
+    mallory_c.emit("start-screen-share", json!({"channelId": room, "requestId": "before-mute"})).await;
+    assert_eq!(carol.event("screen-share-started").await["senderId"], stable.as_str());
+    // Somebody who may not mute stops nothing.
+    carol.emit("voice-mute", json!({"channelId": room, "targetUserId": mallory})).await;
+    assert_eq!(carol.event("voice-mute-error").await["error"], "Only admins can mute users");
+    assert!(!saw(&mut bob, "screen-share-stopped").await);
+    // In a breakout room under it the viewers are told as well.
+    bob.emit("create-breakout-rooms", json!({"parentChannelId": room, "roomCount": 2})).await;
+    let child = bob.event("breakout-rooms-created").await["rooms"][0]["id"].as_str().unwrap().to_string();
+    for client in [&mut carol, &mut mallory_c] { enter_voice(client, &child).await; }
+    bob.emit("voice-mute", json!({"channelId": room, "targetUserId": mallory})).await;
+    bob.event("voice-user-muted").await;
+    let mut rooms = Vec::new();
+    for _ in 0..2 {
+        let stopped = carol.event("screen-share-stopped").await;
+        assert_eq!(stopped["senderId"], stable.as_str(), "{stopped}");
+        rooms.push(stopped["channelId"].as_str().unwrap().to_string());
+    }
+    rooms.sort();
+    let mut expected = vec![room.clone(), child.clone()];
+    expected.sort();
+    assert_eq!(rooms, expected);
+    assert_eq!(bob.event("screen-share-stopped").await["channelId"], room.as_str());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_listener_or_timed_out_person_cannot_start_a_peer_screen_share() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_, owner, _) = accounts(&state).await;
+    let app = app(&state);
+    let (room, mallory, mut bob, mut carol, mut mallory_c) = voice_trio(&state, &app, owner, "stage share", "Member").await;
+    put_voice_policy(&state, &app, owner, &room, json!({"entryMode": "listen_only"})).await;
+    assert_eq!(enter_voice(&mut mallory_c, &room).await["listeningOnly"], true);
+    let offer = |sdp: &str, to: &SocketClient| json!({"channelId": room, "targetId": to.socket_id, "offer": {"type": "offer", "sdp": sdp}});
+    mallory_c.emit("start-screen-share", json!({"channelId": room, "requestId": "listener"})).await;
+    assert_eq!(mallory_c.event("screen-share-error").await["error"], "You can only listen in this voice room, so you cannot share your screen here");
+    mallory_c.emit("webrtc-offer", offer("listener", &carol)).await;
+    // The owner still speaks there, and shares.
+    enter_voice(&mut bob, &room).await;
+    bob.emit("start-screen-share", json!({"channelId": room, "requestId": "owner"})).await;
+    bob.event("screen-share-targets").await;
+
+    put_voice_policy(&state, &app, owner, &room, json!({"entryMode": "open"})).await;
+    assert_eq!(enter_voice(&mut mallory_c, &room).await["listeningOnly"], false);
+    time_out_in_channel(&state, &room, mallory).await;
+    mallory_c.emit("start-screen-share", json!({"channelId": room, "requestId": "timeout"})).await;
+    assert_eq!(mallory_c.event("screen-share-error").await["error"], "You are timed out in this voice room, so you cannot share your screen here");
+    mallory_c.emit("webrtc-offer", offer("timeout", &carol)).await;
+    mallory_c.barrier().await;
+    assert!(!saw(&mut carol, "webrtc-offer").await, "{:?}", carol.events);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn listen_only_room_speakers_follow_the_room_setting() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, guest) = accounts(&state).await;
+    let admin = staff_account(&state, "stage admin", "Admin", owner).await;
+    let moderator = staff_account(&state, "stage moderator", "Moderator", owner).await;
+    let app = app(&state);
+    let stage = unique_relay_channel(&state, "stage", owner).await;
+    let open = unique_relay_channel(&state, "open", owner).await;
+    let legacy = unique_relay_channel(&state, "older stage", owner).await;
+    for room in [&stage, &open, &legacy] {
+        for uid in [owner, admin, moderator, member, guest] { state.wdb.add_channel_member(room, uid, MemberRole::Member).await.unwrap(); }
+    }
+    // The file as the version before this setting wrote it.
+    std::fs::write(dir.path().join("voice_policies.json"),
+        json!({"channels": {legacy.as_str(): {"forceSolo": false, "entryMode": "listen_only"}}}).to_string()).unwrap();
+    let everybody = [(owner, false), (admin, false), (moderator, false), (member, false), (guest, true)];
+    // Who listens, each on a fresh device: owner, admin, moderator, member, guest.
+    let listens = |room: String| { let (state, app) = (state.clone(), app.clone()); async move {
+        let mut out = Vec::new();
+        for (uid, is_guest) in everybody {
+            let mut device = SocketClient::connect(&app, &jwt(&state, &claims(uid, is_guest))).await;
+            out.push(enter_voice(&mut device, &room).await["listeningOnly"].as_bool().unwrap());
+            device.emit("voice-channel-leave", json!({"channelId": room})).await;
+            device.barrier().await;
+        }
+        out
+    }};
+    const OWNER_ONLY: [bool; 5] = [false, true, true, true, true];
+    const ADMINS: [bool; 5] = [false, false, true, true, true];
+    const MODERATORS: [bool; 5] = [false, false, false, true, true];
+
+    // (a) An admin makes the room listen-only: the owner and admins speak.
+    let (status, body) = voice_policy_answer(&state, &app, admin, &stage, json!({"entryMode": "listen_only"})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(stored_speakers(&state, &app, member, &stage).await, "admins");
+    assert_eq!(listens(stage.clone()).await, ADMINS);
+    let mut owner_c = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let mut member_c = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let mut moderator_c = SocketClient::connect(&app, &jwt(&state, &claims(moderator, false))).await;
+    for client in [&mut owner_c, &mut member_c, &mut moderator_c] {
+        let admitted = enter_voice(client, &stage).await;
+        if admitted["listeningOnly"] == true {
+            assert_eq!((admitted["listenOnlyReason"].clone(), admitted["listenOnlySpeakers"].clone()), (json!("room"), json!("admins")), "{admitted}");
+        }
+        enter_relay(client, &stage).await;
+    }
+    speak(&mut owner_c, &stage, "from the stage").await;
+    assert!(heard(&mut member_c, "from the stage").await);
+    for client in [&mut member_c, &mut moderator_c] { speak(client, &stage, "from the audience").await; }
+    assert!(!heard(&mut owner_c, "from the audience").await);
+
+    // (b) Moderators as well.
+    assert_eq!(voice_policy_answer(&state, &app, admin, &stage, json!({"listenOnlySpeakers": "moderators"})).await.0, StatusCode::OK);
+    assert_eq!(listens(stage.clone()).await, MODERATORS);
+
+    // (c) Only the owner picks "owner only", and only the owner undoes it.
+    let refused = |settings: Value, room: String| { let (state, app) = (state.clone(), app.clone()); async move {
+        let before = call(&app, Method::GET, &format!("/voice-policy/{room}"), &jwt(&state, &claims(owner, false)), Value::Null).await;
+        let (status, body) = voice_policy_answer(&state, &app, admin, &room, settings).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        let after = call(&app, Method::GET, &format!("/voice-policy/{room}"), &jwt(&state, &claims(owner, false)), Value::Null).await;
+        assert_eq!(before, after);
+    }};
+    refused(json!({"listenOnlySpeakers": "owner"}), stage.clone()).await;
+    assert_eq!(voice_policy_answer(&state, &app, owner, &stage, json!({"listenOnlySpeakers": "owner"})).await.0, StatusCode::OK);
+    assert_eq!(listens(stage.clone()).await, OWNER_ONLY);
+    for settings in [json!({"listenOnlySpeakers": "admins"}), json!({"entryMode": "open"}), json!({"entryMode": "muted"}), json!({"entryMode": "open", "listenOnlySpeakers": "moderators"})] {
+        refused(settings, stage.clone()).await;
+    }
+    // Anything else in the room stays the admin's to change.
+    assert_eq!(voice_policy_answer(&state, &app, admin, &stage, json!({"userLimit": 40, "entryMode": "listen_only", "listenOnlySpeakers": "owner"})).await.0, StatusCode::OK);
+    assert_eq!(voice_policy_answer(&state, &app, owner, &stage, json!({"entryMode": "open"})).await.0, StatusCode::OK);
+    // The owner's choice waits in the open room; an admin cannot switch it on.
+    refused(json!({"entryMode": "listen_only"}), stage.clone()).await;
+    assert_eq!(voice_policy_answer(&state, &app, owner, &stage, json!({"entryMode": "listen_only"})).await.0, StatusCode::OK);
+    assert_eq!(listens(stage.clone()).await, OWNER_ONLY);
+
+    // (d) An unknown word changes nothing.
+    let (status, body) = voice_policy_answer(&state, &app, owner, &stage, json!({"listenOnlySpeakers": "everyone"})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(stored_speakers(&state, &app, owner, &stage).await, "owner");
+
+    // (e) A room that was listen-only before this setting stays as strict.
+    assert_eq!(listens(legacy.clone()).await, OWNER_ONLY);
+    assert_eq!(voice_policy_answer(&state, &app, admin, &legacy, json!({"entryMode": "listen_only"})).await.0, StatusCode::OK);
+    assert_eq!(listens(legacy.clone()).await, OWNER_ONLY);
+    refused(json!({"entryMode": "open"}), legacy.clone()).await;
+    refused(json!({"listenOnlySpeakers": "admins"}), legacy.clone()).await;
+
+    // (f) Moving in follows the same rule, and (g) a timeout wins over it.
+    assert_eq!(voice_policy_answer(&state, &app, owner, &stage, json!({"listenOnlySpeakers": "admins"})).await.0, StatusCode::OK);
+    let mut admin_c = SocketClient::connect(&app, &jwt(&state, &claims(admin, false))).await;
+    enter_voice(&mut admin_c, &open).await;
+    admin_c.emit("move-user-to-voice-channel", json!({"targetUserId": format!("user-{admin}"), "toChannelId": stage})).await;
+    admin_c.event("breakout-user-moved").await;
+    assert_eq!(listed(&mut admin_c, &stage, admin).await["isListeningOnly"], false);
+    admin_c.emit("voice-channel-leave", json!({"channelId": stage})).await;
+    time_out_in_channel(&state, &stage, admin).await;
+    let admitted = enter_voice(&mut admin_c, &stage).await;
+    assert_eq!((admitted["listeningOnly"].clone(), admitted["listenOnlyReason"].clone()), (json!(true), json!("timeout")), "{admitted}");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_move_by_staff_or_a_closed_breakout_does_not_open_a_listen_only_room() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let moderator = staff_account(&state, "helper", "Moderator", owner).await;
+    let app = app(&state);
+    let mut owner_c = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let mut member_c = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let mut moderator_c = SocketClient::connect(&app, &jwt(&state, &claims(moderator, false))).await;
+    let (stage, child, _) = room_with_breakouts(&state, &mut owner_c, owner, &[member, moderator]).await;
+    put_voice_policy(&state, &app, owner, &stage, json!({"entryMode": "listen_only"})).await;
+    enter_voice(&mut owner_c, &stage).await;
+    enter_relay(&mut owner_c, &stage).await;
+
+    enter_voice(&mut member_c, &child).await;
+    moderator_c.emit("move-user-to-voice-channel", json!({"targetUserId": format!("user-{member}"), "toChannelId": stage})).await;
+    moderator_c.event("breakout-user-moved").await;
+    // An altered app that never joins the room itself.
+    enter_relay(&mut member_c, &stage).await;
+    speak(&mut member_c, &stage, "moved onto the stage").await;
+    assert!(!heard(&mut owner_c, "moved onto the stage").await, "a staff move let a listener speak");
+    assert_eq!(listed(&mut owner_c, &stage, member).await["isListeningOnly"], true);
+
+    member_c.emit("voice-channel-leave", json!({"channelId": stage})).await;
+    enter_voice(&mut member_c, &child).await;
+    owner_c.emit("close-breakout-rooms", json!({"parentChannelId": stage})).await;
+    owner_c.event("breakout-rooms-closed").await;
+    enter_relay(&mut member_c, &stage).await;
+    speak(&mut member_c, &stage, "sent back to the stage").await;
+    assert!(!heard(&mut owner_c, "sent back to the stage").await, "closing a breakout let a listener speak");
+    assert_eq!(listed(&mut owner_c, &stage, member).await["isListeningOnly"], true);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn an_unreadable_speaker_file_refuses_joins_and_moves() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("voice_listen_only_speakers.json"), r#"{"channels":{"elsewhere":"everyone"}}"#).unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let app = app(&state);
+    let room = unique_relay_channel(&state, "room", owner).await;
+    for uid in [member, owner] { state.wdb.add_channel_member(&room, uid, MemberRole::Member).await.unwrap(); }
+    for uid in [member, owner] {
+        let mut client = SocketClient::connect(&app, &jwt(&state, &claims(uid, false))).await;
+        client.emit("voice-channel-join", json!({"channelId": room})).await;
+        assert_eq!(client.event("voice-channel-error").await["error"], "Channel voice policy unavailable");
+    }
+    let (status, body) = voice_policy_answer(&state, &app, owner, &room, json!({"entryMode": "open"})).await;
+    assert!(status.is_client_error() || status.is_server_error(), "{status} {body}");
+    assert_eq!(std::fs::read_to_string(dir.path().join("voice_listen_only_speakers.json")).unwrap(), r#"{"channels":{"elsewhere":"everyone"}}"#);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn staff_see_where_a_mute_was_put_and_nobody_learns_of_a_room_they_cannot_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let admin = staff_account(&state, "looking admin", "Admin", owner).await;
+    let outsider = staff_account(&state, "outside moderator", "Moderator", owner).await;
+    let app = app(&state);
+    let mut owner_c = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let (parent, child, _) = room_with_breakouts(&state, &mut owner_c, owner, &[member, admin]).await;
+    state.wdb.mute_user(&parent, owner, member, i64::MAX).await.unwrap();
+    state.wdb.deafen_user(&child, owner, member).await.unwrap();
+    let ask = |uid: u64, room: String| { let (state, app) = (state.clone(), app.clone()); async move {
+        call(&app, Method::GET, &format!("/voice-policy/{room}/restrictions/{member}"), &jwt(&state, &claims(uid, false)), Value::Null).await
+    }};
+    let (status, body) = ask(admin, child.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["mutedIn"], json!([{"channelId": parent, "name": "main voice room"}]), "{body}");
+    assert_eq!(body["deafenedIn"][0]["channelId"], child.as_str(), "{body}");
+    let (_, body) = ask(admin, parent.clone()).await;
+    assert_eq!((body["mutedIn"].as_array().unwrap().len(), body["deafenedIn"].as_array().unwrap().len()), (1, 0), "{body}");
+    // Not for members, not even about themselves, and not without access to the room.
+    assert!(ask(member, child.clone()).await.0.is_client_error());
+    let (status, body) = ask(outsider, child.clone()).await;
+    assert!(status.is_client_error(), "{status} {body}");
+    assert!(!body.to_string().contains("main voice room"), "{body}");
 }

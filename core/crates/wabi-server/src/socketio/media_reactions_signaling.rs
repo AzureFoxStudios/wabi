@@ -159,12 +159,16 @@ async fn on_wabidb_media(socket: SocketRef, data: Value, state: SioState, io: So
         Some(id) => Some(crate::channel_access::publication_gate(&state.app, id).lock().await),
         None => None,
     };
+    // This room and the voice rooms above it, read once for the whole packet: a
+    // staff mute or deafen up there holds here as well.
+    let mut lineage = Vec::new();
     if let Some(channel_id) = session_id.strip_prefix("channel:") {
         if !can_access_channel(&state, identity.user_id, channel_id).await { return; }
+        lineage = match state.app.wdb.voice_lineage(channel_id).await { Ok(rooms) => rooms, Err(_) => return };
         // A roster slot is not permission to keep publishing after a mute.
         // Corrupt restriction reads refuse relay and replay-cache publication.
-        if !matches!(state.app.wdb.is_user_muted(channel_id, identity.user_id as u64).await, Ok(false))
-            || state.app.wdb.is_user_deafened(channel_id, identity.user_id as u64).await.is_err() { return; }
+        if !matches!(state.app.wdb.is_user_muted_in_lineage(&lineage, identity.user_id as u64), Ok(false))
+            || state.app.wdb.is_user_deafened_in_lineage(&lineage, identity.user_id as u64).is_err() { return; }
         // A channel timeout stops speaking, including for a member admitted before it.
         if !matches!(voice_timed_out(&state, channel_id, identity.user_id).await, Some(false)) { return; }
     }
@@ -239,8 +243,8 @@ async fn on_wabidb_media(socket: SocketRef, data: Value, state: SioState, io: So
             let Some(target) = receiver.extensions.get::<SioIdentity>() else { continue; };
             if target.user_id <= 0
                 || !can_access_channel(&state, target.user_id, channel_id).await
-                || !matches!(state.app.wdb.is_user_deafened(channel_id, target.user_id as u64).await, Ok(false))
-                || state.app.wdb.is_user_muted(channel_id, target.user_id as u64).await.is_err()
+                || !matches!(state.app.wdb.is_user_deafened_in_lineage(&lineage, target.user_id as u64), Ok(false))
+                || state.app.wdb.is_user_muted_in_lineage(&lineage, target.user_id as u64).is_err()
                 || authorize_wabidb_session_join(&format!("user-{}", target.user_id),
                     &receiver.id.to_string(), &session_id, Some(channel_id), &voice, &groups).is_err() {
                 continue;
@@ -556,9 +560,9 @@ async fn on_start_screen_share(socket: SocketRef, data: Value, state: SioState, 
         return;
     };
     // Q20: a server-muted member sends nothing in a voice room, including a
-    // browser-to-browser share. Stopping an earlier share stays allowed.
-    if voice_share_refused_by_server_mute(&state, identity.user_id, &data).await {
-        let _ = socket.emit("screen-share-error", &json!({"requestId": data["requestId"], "channelId": data["channelId"], "error": "You are muted in this voice room, so you cannot share your screen here"}));
+    // browser-to-browser share; nor does somebody who only listens there. Stopping an earlier share stays allowed.
+    if let Some(error) = voice_share_refusal(&state, identity.user_id, &socket.id.to_string(), &data).await {
+        let _ = socket.emit("screen-share-error", &json!({"requestId": data["requestId"], "channelId": data["channelId"], "error": error}));
         return;
     }
 
@@ -612,18 +616,28 @@ async fn on_stop_screen_share(socket: SocketRef, data: Value, state: SioState, i
         .await;
 }
 
-/// True when `data` names a Voice room in which `user_id` is server-muted, or
-/// whose mute state cannot be read. Channel-less (direct-call) signaling is
-/// not channel moderation; a failed channel lookup is already refused by
-/// signaling consent.
-async fn voice_share_refused_by_server_mute(state: &SioState, user_id: i64, data: &Value) -> bool {
-    let Some(channel_id) = data.get("channelId").and_then(Value::as_str).filter(|id| !id.is_empty()) else { return false; };
+/// Why this device may not send a browser-to-browser share into the Voice room
+/// `data` names, if it may not: the same people the relay and LiveKit give
+/// nothing to send (muted by staff, timed out, only listening here), or a rule
+/// that cannot be read. Channel-less (direct-call) signaling is not channel
+/// moderation; a failed channel lookup is already refused by signaling consent.
+async fn voice_share_refusal(state: &SioState, user_id: i64, socket_id: &str, data: &Value) -> Option<&'static str> {
+    let channel_id = data.get("channelId").and_then(Value::as_str).filter(|id| !id.is_empty())?;
     match state.app.wdb.get_channel(channel_id).await {
-        Ok(Some(channel)) if channel.channel_kind == wabidb::domain::ChannelKind::Voice => {
-            !matches!(state.app.wdb.is_user_muted(channel_id, user_id as u64).await, Ok(false))
-        }
-        _ => false,
+        Ok(Some(channel)) if channel.channel_kind == wabidb::domain::ChannelKind::Voice => {}
+        _ => return None,
     }
+    if !matches!(state.app.wdb.is_user_muted(channel_id, user_id as u64).await, Ok(false)) {
+        return Some("You are muted in this voice room, so you cannot share your screen here");
+    }
+    if !matches!(voice_timed_out(state, channel_id, user_id).await, Some(false)) {
+        return Some("You are timed out in this voice room, so you cannot share your screen here");
+    }
+    let listens = crate::api::voice_policy::admission_for(&state.app.config.data_dir, channel_id, user_id, socket_id)
+        .is_none_or(|admission| admission.policy_listening_only)
+        || state.voice_channels.read().await.get(channel_id)
+            .is_none_or(|members| !members.iter().any(|p| p.socket_id == socket_id && !p.is_listening_only));
+    listens.then_some("You can only listen in this voice room, so you cannot share your screen here")
 }
 
 async fn scoped_screen_share_audience(socket: &SocketRef, state: &SioState, data: &Value) -> Option<(String, Vec<(String, String)>)> {
@@ -902,12 +916,9 @@ async fn on_webrtc_offer(socket: SocketRef, data: Value, state: SioState, io: So
         warn!("[sio] webrtc-offer from unauthenticated socket {}: dropped", socket.id);
         return;
     };
-    // Q20: a server-muted member may not open a peer share in a voice room.
-    if voice_share_refused_by_server_mute(&state, identity.user_id, &data).await {
-        warn!(
-            "[sio] webrtc-offer refused: socket {} ({}) is server-muted in the voice room",
-            socket.id, sender_id
-        );
+    // Q20: whoever may not send in a voice room may not open a peer share there.
+    if let Some(reason) = voice_share_refusal(&state, identity.user_id, &socket.id.to_string(), &data).await {
+        warn!("[sio] webrtc-offer refused: socket {} ({}): {}", socket.id, sender_id, reason);
         return;
     }
 
