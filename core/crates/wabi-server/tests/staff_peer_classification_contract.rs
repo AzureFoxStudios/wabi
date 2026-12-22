@@ -115,6 +115,10 @@ const TABLE: &[(&str, &str, &str, Class)] = &[
     ("api/workspace_present.rs", "control", ".outranks(", Peer("CommunityContent")),
     ("api/workspace_present.rs", "control", ".outranks_or_peer(", Peer("CommunityContent")),
     ("api/workspace_present.rs", "control", ".outranks_or_peer(", Peer("CommunityContent")),
+    // A test, not a staff power: it asks for a bot's rank, and for its refusal,
+    // while a key rotation waits.
+    ("auth_extractor.rs", "bot_status_reads_never_wait_behind_a_rotation_queued_on_a_held_bot_credential", ".staff_rank(", Strict),
+    ("auth_extractor.rs", "bot_status_reads_never_wait_behind_a_rotation_queued_on_a_held_bot_credential", "require_author_or_moderator(", Strict),
     // Moved out of require_announcement_poster (564a1ad), unchanged: a rank >= 1
     // threshold, no peer switch; a held bot credential ranks 0 without this call.
     ("channel_access.rs", "announcement_poster", ".staff_rank(", Strict),
