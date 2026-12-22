@@ -51,7 +51,6 @@ const LEDGER: Record<string, Partial<Record<Rule, number>>> = {
 	'styles/components/chat-core.css': { hex: 3, rgb: 2, legacy: 26 },
 	'styles/components/chat-mobile.css': { rgb: 2, legacy: 14, named: 2, frost: 2 },
 	'styles/components/controls.css': { legacy: 5 },
-	'styles/components/desktop-hosting.css': { legacy: 17, named: 1 },
 	'styles/components/gallery-channel.css': { rgb: 41, legacy: 2, named: 11 },
 	'styles/components/gallery-feedback.css': { legacy: 1, named: 2 },
 	'styles/components/main-layout-part1.css': { hex: 3, rgb: 4, legacy: 10, named: 1 },

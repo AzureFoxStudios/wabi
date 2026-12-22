@@ -6007,7 +6007,7 @@
     "outside_title": "Friends outside your network",
     "outside_1": "A local IP link only works where that address is reachable. Remote browser access needs an HTTPS connection set up in hosting settings.",
     "outside_2": "Tailcat can provide private access through the Wabi app, but first-time guest enrollment is not yet connected to this invitation flow. It is currently configured separately for existing members.",
-    "hosting_settings_title": "Hosting settings · Access &amp; invitations",
+    "hosting_settings_title": "Hosting settings · Access & invitations",
     "internet_not_config": "Internet access is not configured automatically.",
     "settings_need_start": "Start your community and finish creating its owner before enabling sharing or invitations.",
     "lan_warning": "LAN uses unencrypted HTTP. Enable it only on a trusted private network. It does not open your router or prove that another device can reach you.",
