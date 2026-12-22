@@ -43,6 +43,8 @@
 	}
 	onMount(() => {
 		void initializeTheme(false);
+		// Another page could show this one inside itself and trick someone into pressing Allow.
+		if (window.top !== window) { step = 'stopped'; error = $_('connect_ai.framed'); return; }
 		server = location.origin;
 		request = Object.fromEntries(new URLSearchParams(location.search));
 		void start();

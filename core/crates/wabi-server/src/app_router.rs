@@ -903,7 +903,8 @@ async fn serve_static(
                 .into_response();
             // The Allow page grants access with one press: no other site may
             // put it in a frame, and its address must not travel onward.
-            if path == "connect-ai" || path.starts_with("connect-ai/") {
+            // The app decodes its address, so `/%63onnect-ai` is the same page.
+            if path.starts_with("connect-ai") || path.contains('%') {
                 let headers = response.headers_mut();
                 headers.insert(axum::http::header::X_FRAME_OPTIONS, "DENY".parse().unwrap());
                 headers.insert(axum::http::header::CONTENT_SECURITY_POLICY, "frame-ancestors 'none'".parse().unwrap());

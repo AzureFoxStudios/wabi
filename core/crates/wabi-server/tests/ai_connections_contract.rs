@@ -397,10 +397,30 @@ async fn signing_out_everywhere_while_allow_is_still_arriving_stops_it() {
 }
 
 #[tokio::test]
+async fn one_member_cannot_block_everybody_elses_sign_ins() {
+    let w = world().await;
+    let id = w.connection().await;
+    let client = w.client(&id, BACK).await;
+    let mut codes = vec![];
+    for _ in 0..300 {
+        let answer = w.state.ai_connections.approve(wabi_server::ai_connections::Approval {
+            connection_id: id.clone(), user_id: w.member as i64, client: "Codex".into(), redirect_uri: BACK.into(),
+            challenge: String::new(), approved_at: chrono::Utc::now().timestamp(),
+        });
+        codes.push(answer.unwrap());
+    }
+    assert_eq!(codes.iter().filter(|code| w.state.ai_connections.take(code).is_some()).count(), 8);
+    assert_eq!(w.allow(&id, w.owner, w.ask(&id, &client)).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
 async fn no_other_site_can_frame_the_allow_page() {
     let w = world().await;
-    let (_, headers, _) = w.send(Method::GET, "/connect-ai/abc", &[], "text/plain", String::new()).await;
-    assert_eq!(headers["x-frame-options"], "DENY");
-    assert_eq!(headers["content-security-policy"], "frame-ancestors 'none'");
+    // The app decodes the address, so every spelling of it is the same page.
+    for path in ["/connect-ai/abc", "/%63onnect-ai/abc", "/connect%2Dai/abc"] {
+        let (_, headers, _) = w.send(Method::GET, path, &[], "text/plain", String::new()).await;
+        assert_eq!(headers["x-frame-options"], "DENY", "{path}");
+        assert_eq!(headers["content-security-policy"], "frame-ancestors 'none'", "{path}");
+    }
     assert!(w.send(Method::GET, "/channels/abc", &[], "text/plain", String::new()).await.1.get("x-frame-options").is_none());
 }

@@ -8799,6 +8799,7 @@
     "returns_to": "Returns to",
     "back": "Going back to your AI app…",
     "stopped": "This can’t continue",
-    "failed": "Something went wrong. Start again in your AI app."
+    "failed": "Something went wrong. Start again in your AI app.",
+    "framed": "Open this page in its own tab."
   }
 }

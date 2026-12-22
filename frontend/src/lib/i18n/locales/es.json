@@ -8799,6 +8799,7 @@
     "returns_to": "Vuelve a",
     "back": "Volviendo a tu aplicación de IA…",
     "stopped": "No se puede continuar",
-    "failed": "Algo salió mal. Empieza de nuevo en tu aplicación de IA."
+    "failed": "Algo salió mal. Empieza de nuevo en tu aplicación de IA.",
+    "framed": "Abre esta página en su propia pestaña."
   }
 }
