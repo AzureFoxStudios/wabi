@@ -523,6 +523,12 @@ class WholeServerTests(unittest.TestCase):
    self.assertEqual(m.call(name,{**args,'roomId':'project_two'}),'Unsupported argument: roomId')
   for name,args,_ in [('list_rooms',{},[]),*ROOM_TOOLS]:self.assertEqual(m.call(name,args),'Unknown Project tool.')
   self.assertEqual(used(mock),[])
+ def test_93_an_unknown_argument_is_refused_whatever_its_name_and_is_not_sent_on(self):
+  for flags,tools in [((),CARD_TOOLS),(WHOLE,CARD_TOOLS+ROOM_TOOLS)]:
+   m,mock=self.connector(flags=flags)
+   for name,args,_ in tools:
+    for extra in ['constructor','__proto__','toString']:self.assertEqual(m.call(name,{extra:'x',**args}),'Unsupported argument: '+extra,name)
+   self.assertEqual(used(mock),[])
  def face(self,f):
   """Everything a client is told, without the random parts."""
   seen=[]

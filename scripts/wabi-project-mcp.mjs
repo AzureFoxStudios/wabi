@@ -97,8 +97,8 @@ function validateArguments(definition, args) {
   if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Tool arguments must be an object.');
   for (const name of definition.inputSchema.required) if (!(name in args)) throw new Error(`Missing argument: ${name}`);
   for (const [name, value] of Object.entries(args)) {
+    if (!Object.hasOwn(definition.inputSchema.properties, name)) throw new Error(`Unsupported argument: ${name}`);
     const schema = definition.inputSchema.properties[name];
-    if (!schema) throw new Error(`Unsupported argument: ${name}`);
     if (schema.type === 'integer') {
       if (!Number.isSafeInteger(value) || value < schema.minimum || schema.maximum !== undefined && value > schema.maximum) throw new Error(`Invalid argument: ${name}`);
     } else if (typeof value !== 'string' || schema.minLength && value.length < schema.minLength || value.length > schema.maxLength || schema.pattern && !new RegExp(schema.pattern).test(value) || schema.enum && !schema.enum.includes(value)) throw new Error(`Invalid argument: ${name}`);

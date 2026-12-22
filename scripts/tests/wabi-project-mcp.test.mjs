@@ -177,6 +177,14 @@ test('pin: without the option the tools and instructions keep every byte', async
  assert.equal(sha(instructions), '80aab38f751ce2fd2fc80b952d93a3a939aa62ccc391fa2ef5b96aa6a560672a');
  assert.deepEqual(tools, JSON.parse(await asset('tools.json'))); assert.equal(instructions, await asset('instructions.txt'));
 });
+test('an argument named like something every JavaScript object has is unknown too, and is not sent on', async () => {
+ for (const [options, offered] of [[{}, cardTools], [{ wholeServer: true }, [...cardTools, ...roomTools]]]) {
+  const { call, used } = wabi({ options });
+  for (const [name, args] of offered) for (const extra of ['constructor', '__proto__', 'toString'])
+   await assert.rejects(call(name, JSON.parse(JSON.stringify(args).replace(/^{(?=(})?)/, (_, empty) => `{"${extra}":"x"${empty ? '' : ','}`))), { message: `Unsupported argument: ${extra}` }, name);
+  assert.deepEqual(used(), []);
+ }
+});
 test('pin: without the option there is one Project, no room argument and no room request', async () => {
  const { call, used } = wabi({ options: {} });
  for (const [name, args, paths] of cardTools) { await call(name, args); assert.deepEqual(used().sort(), paths.map(path => path.replace('ROOM', 'project_one')).sort(), name); }
