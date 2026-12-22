@@ -257,6 +257,15 @@ test('whole server: an older server gets one clear sentence, an unclear answer i
  assert.deepEqual([...new Set(old.used())], ['GET /bot/rooms']);
  for (const body of [{}, { rooms: null }, { rooms: { project_one: true } }, [], null]) await assert.rejects(wabi({ answer: () => response(body) }).call('list_cards'), { message: 'Invalid Wabi response.' }, JSON.stringify(body));
 });
+test('whole server: a server that limits requests is given a pause for the room list only', async () => {
+ const busy = 'Wabi limits how many requests it takes (429); nothing was done. Wait a few seconds, then try again.';
+ let left = 2; const { call, used } = wabi({ answer: (_, path) => path === '/bot/rooms' && left-- > 0 ? response({}, 429) : undefined });
+ assert.equal((await call('list_cards')).roomId, 'project_one'); assert.deepEqual(used(), ['GET /bot/rooms', 'GET /bot/rooms', 'GET /bot/rooms', 'GET /projects/project_one/tasks']);
+ const never = wabi({ answer: () => response({}, 429) }); await assert.rejects(never.call('list_rooms'), { message: busy }); assert.equal(never.used().length, 3);
+ const later = wabi({ answer: (_, path) => path === '/bot/rooms' ? undefined : response({}, 429) });
+ for (const [name, args] of [['create_card', cardTools[3][1]], ['read_chat', {}]]) { await assert.rejects(later.call(name, args), { message: busy }); assert.equal(later.used().length, 2, name); }
+ await assert.rejects(wabi({ options: {}, answer: () => response({}, 429) }).call('list_cards'), { message: 'Wabi request failed (429).' });
+});
 test('whole server: a room without cards says so', async () => {
  const { call } = wabi({ answer: (_, path) => path.endsWith('/tasks') ? response({ error: 'Tasks require a Planning or Project channel' }, 400) : undefined });
  for (const [name, args] of cardTools.filter(([name]) => ['project_brief', 'list_cards', 'create_card'].includes(name))) await assert.rejects(call(name, { ...args, roomId: 'room_chat' }), { message: 'Wabi refused this card request (400). Cards live only in rooms of kind planning or lore; list_rooms gives each room’s kind.' }, name);

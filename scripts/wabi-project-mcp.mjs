@@ -3,6 +3,7 @@
 // shell, private Planner or Lore access. Credentials never enter tool results.
 // With --whole-server one connection covers every room the server owner let the bot into.
 import { readFile } from 'node:fs/promises';
+import { setTimeout as pause } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
 const id = { type: 'string', minLength: 1, maxLength: 128, pattern: '^[a-zA-Z0-9_-]+$' };
@@ -66,7 +67,8 @@ const projectWords = {
 const roomWords = {
   uncertain: 'Write outcome is uncertain. Read the affected card, page, thread or chat before retrying; no automatic retry was made.',
   refused: 'Access refused. Check this bot’s token, and that the server owner still lets it into this room.',
-  large: 'Response too large. This room holds more than this connector reads at once.'
+  large: 'Response too large. This room holds more than this connector reads at once.',
+  busy: 'Wabi limits how many requests it takes (429); nothing was done. Wait a few seconds, then try again.'
 };
 
 export function validateConfig(raw, { wholeServer = false } = {}) {
@@ -125,7 +127,7 @@ export function createConnector(raw, fetcher = fetch, { wholeServer = false } = 
         signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000) });
     } catch { throw new Error(method === 'GET' ? 'Wabi is unavailable; no data was read.' : words.uncertain); }
     // Do not return arbitrary error bodies, which could reflect credentials.
-    if (!response.ok) throw new Error(meanings[response.status] ?? (response.status === 409 ? 'Conflict: reload the current revision before editing.' : response.status === 401 || response.status === 403 ? words.refused : `Wabi request failed (${response.status}).`));
+    if (!response.ok) throw new Error(meanings[response.status] ?? (response.status === 409 ? 'Conflict: reload the current revision before editing.' : response.status === 401 || response.status === 403 ? words.refused : response.status === 429 && words.busy ? words.busy : `Wabi request failed (${response.status}).`));
     const reader = response.body.getReader(); let bytes = 0, chunks = [];
     try {
       for (;;) { const { done, value } = await reader.read(); if (done) break; bytes += value.length;
@@ -134,9 +136,15 @@ export function createConnector(raw, fetcher = fetch, { wholeServer = false } = 
     try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw new Error('Invalid Wabi response. For a write, check its outcome before retrying.'); }
   }
   // Asked before every call, so a room the owner closed is refused at the next one. Private chats
-  // are never in this list, so their ids are refused here even where the bot is a member.
-  async function openRooms(signal) {
-    const found = await request('GET', '/bot/rooms', undefined, signal, { 404: serverTooOld });
+  // are never in this list, so their ids are refused here even where the bot is a member. Every call
+  // meets the server's request limit here first, so this one read, and nothing else, is tried again.
+  async function openRooms(signal, tries = 3) {
+    let found;
+    try { found = await request('GET', '/bot/rooms', undefined, signal, { 404: serverTooOld }); }
+    catch (error) {
+      if (error.message !== words.busy || tries === 1) throw error;
+      await pause(1000); signal?.throwIfAborted(); return openRooms(signal, tries - 1);
+    }
     return { botName: found?.bot?.username ?? null, rooms: rowsOf(found?.rooms) };
   }
   return async function call(name, args = {}, signal) {

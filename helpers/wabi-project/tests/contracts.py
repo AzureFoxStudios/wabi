@@ -579,6 +579,14 @@ class WholeServerTests(unittest.TestCase):
   self.assertEqual(set(used(mock)),{'GET /bot/rooms'})
   for body in [{},{'rooms':None},{'rooms':{'project_one':True}},[],None]:
    m,_=self.connector(lambda *a,body=body:(200,body));self.assertEqual(m.call('list_cards'),'Invalid Wabi response.',body)
+ def test_88_a_server_that_limits_requests_is_given_a_pause_for_the_room_list_only(self):
+  busy='Wabi limits how many requests it takes (429); nothing was done. Wait a few seconds, then try again.';left=[1,1]
+  m,mock=self.connector(Wabi(lambda method,path,body:(429,{}) if path=='/bot/rooms' and left and left.pop() else None))
+  self.assertEqual(m.call('list_cards')['roomId'],'project_one');self.assertEqual(used(mock),['GET /bot/rooms']*3+['GET /projects/project_one/tasks'])
+  m,mock=self.connector(lambda *a:(429,{}));self.assertEqual(m.call('list_rooms'),busy);self.assertEqual(len(used(mock)),3)
+  m,mock=self.connector(Wabi(lambda method,path,body:None if path=='/bot/rooms' else (429,{})))
+  for name,args in [CARD_TOOLS[3][:2],('read_chat',{})]:self.assertEqual(m.call(name,args),busy);self.assertEqual(len(used(mock)),2,name)
+  m,_=self.connector(lambda *a:(429,{}),flags=());self.assertEqual(m.call('list_cards'),'Wabi request failed (429).')
  def test_87_a_room_without_cards_says_so(self):
   m,_=self.connector(Wabi(lambda method,path,body:(400,{'error':'Tasks require a Planning or Project channel'}) if path.endswith('/tasks') else None))
   for name,args,_ in CARD_TOOLS:
