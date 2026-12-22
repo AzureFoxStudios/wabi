@@ -18,7 +18,7 @@
 	import { openMediaAlbumsSurface } from '$lib/mediaAlbumsWorkspace';
 	import { _ } from '$lib/i18n';
   import { afterUpdate, onDestroy, onMount, tick } from 'svelte';
-  import { get } from 'svelte/store';
+  import { get, writable } from 'svelte/store';
   import { layoutStore } from '$lib/layoutStore';
   import { selectedDmChannelId, dmOtherUser, isMobile } from '$lib/layoutStoreStates';
   import { channelMessages, channelHasMoreHistory, channelHistoryLoading, currentUser, channels, users, serverMembers, connected, getSocket, joinChannel, loadHistory, loadOlderHistory, markChannelAsRead, sendMessage, socket, updateChannelSettings } from '$lib/socket';
@@ -26,6 +26,8 @@
   import { brandName } from '$lib/branding';
   import { callMode, incomingCall, isInCall, outgoingCall } from '$lib/callingStateStores';
   import { callRefusalKey, isGuestAccount } from '$lib/guestAccount';
+  import { hasBotMember } from '$lib/dm/botSwitch';
+  import { createBotSwitch } from '$lib/dm/botWorkspaceToggle';
   import { startCall, startGroupCall, type GroupCallRingingTarget } from '$lib/calling';
   import { getUserIdentityKey } from '$lib/localNicknames';
   import { showToast } from '$lib/toast';
@@ -484,6 +486,18 @@
     if (showGroupSettings) showNotes = false;
   }
 
+  // ── A DM with a bot: may it change notes, whiteboards and albums here? (groups: Group settings)
+  const botChat = writable({ id: '', asked: false });
+  const botSwitch = createBotSwitch(botChat);
+  $: withBot = !isGroup && hasBotMember(channel?.members ?? [], [...$serverMembers, ...$users]);
+  $: botChat.set({ id: channelId ?? '', asked: withBot });
+  $: botsMayEdit = $botSwitch.value === true;
+  $: botSwitchHint = $botSwitch.state === 'unavailable' ? $_('bot_workspace.load_error') : $_('bot_workspace.hint');
+
+  async function toggleBots(): Promise<void> {
+    if (!(await botSwitch.save(!botsMayEdit))) showToast($_('bot_workspace.save_error'), 'error');
+  }
+
   // ── Calls (the same paths as the DMs companion) ──────────────────────────
   // A direct call (or one ringing out) is said in the header; any direct or group call, or one
   // ringing in, blocks a new one (startCall refuses it). A voice room does not.
@@ -540,6 +554,7 @@
       : []),
     { id: 'notes', label: showNotes ? $_('dm.back_to_messages') : $_('shared_notes.title'), icon: 'note', onSelect: toggleSharedNotes },
     ...(isGroup ? [{ id: 'group', label: showGroupSettings ? $_('dmconv.back_to_group_messages') : $_('dm.group_settings'), icon: 'users', onSelect: toggleGroupSettings } as MenuEntry] : []),
+    ...(withBot ? [{ id: 'bots', label: $_('bot_workspace.short'), role: 'menuitemcheckbox', checked: botsMayEdit, disabled: $botSwitch.state !== 'ready', keepCase: true, onSelect: () => void toggleBots() } as MenuEntry] : []),
     ...(canTalkDirectly ? [{ id: 'direct', label: $_('direct_dm.notice_action'), icon: 'link', keepCase: true, onSelect: () => { directOpen = true; } } as MenuEntry] : []),
     ...(canEncrypt ? [{ id: 'encrypt', label: e2eeBusy ? $_('dmconv.turning_on') : $_('dmconv.turn_on_encryption'), icon: 'lock', seal: true, disabled: e2eeBusy, keepCase: true, onSelect: () => void enableE2ee() } as MenuEntry] : []),
     ...(channelId && channel
@@ -663,6 +678,13 @@
               <Icon name="note" size={14} /><span class="dm-tool-label">{$_('shared_notes.title')}</span>
             </button>
           </Tooltip>
+          {#if withBot}
+            <Tooltip text={botSwitchHint} placement="bottom">
+              <button type="button" class="w-btn w-btn--quiet w-btn--sm dm-bots-action" role="switch" aria-checked={botsMayEdit} disabled={$botSwitch.state !== 'ready'} on:click={() => void toggleBots()}>
+                <Icon name={botsMayEdit ? 'check' : 'pencil'} size={14} /><span>{$_(botsMayEdit ? 'bot_workspace.short_on' : 'bot_workspace.short_off')}</span>
+              </button>
+            </Tooltip>
+          {/if}
           {#if isGroup}
             <Tooltip text={$_('dm.group_settings')} placement="bottom" disabled={!toolWordsHidden}>
               <button type="button" class="w-btn w-btn--quiet w-btn--sm dm-group-action" aria-pressed={showGroupSettings} on:click={toggleGroupSettings}>

@@ -9057,5 +9057,14 @@
     "load_error": "No se pudo cargar tu elección, así que ahora no se puede cambiar.",
     "save_error": "El cambio no se guardó. Sigue valiendo tu elección anterior.",
     "retry": "Reintentar"
+  },
+  "bot_workspace": {
+    "label": "Permitir que los bots cambien cosas en este chat",
+    "hint": "Desactivado: los bots de aquí pueden leer y responder, pero no cambiar notas, pizarras, álbumes, publicaciones del foro ni páginas de la wiki. Cada intento queda anotado en el registro de bots del propietario del servidor.",
+    "short": "Los bots pueden editar aquí",
+    "short_on": "Los bots pueden editar",
+    "short_off": "Los bots solo leen",
+    "load_error": "No se pudo cargar este ajuste. Los bots se tratan como desactivados.",
+    "save_error": "El cambio no se guardó."
   }
 }
