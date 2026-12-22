@@ -136,6 +136,7 @@
 	import PeopleFacepile from './PeopleFacepile.svelte';
 	import { portal } from '$lib/actions/portal';
 	import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
+	import { channelGlyph } from '$lib/channelGlyph';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Menu from '$lib/components/ui/Menu.svelte';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
@@ -168,7 +169,7 @@
 	// Prefer the live peer identity for DMs: the stored channel name can be stale or blank.
 	const name = $derived(isDM && peer?.username ? peer.username : channel?.name || channelId);
 	const topic = $derived(conversation ? '' : channel?.description?.trim() || '');
-	const glyph = $derived(kind === 'wiki' ? 'book' : kind === 'forum' ? 'forum' : kind === 'gallery' ? 'image' : null);
+	const glyph = $derived(channelGlyph(kind));
 
 	// ---------------------------------------------------------------- privacy summary (fail closed)
 	let privacySummary = $state<ChannelPrivacySummary | null>(null);

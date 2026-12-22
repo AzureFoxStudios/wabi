@@ -16,15 +16,17 @@
 		facts?: string[];
 		onclose: () => void;
 		actions?: Snippet;
+		/** A column beside the thing itself: who made it, what people said about it. */
+		aside?: Snippet;
 		children: Snippet;
 	}
-	let { name, facts = [], onclose, actions, children }: Props = $props();
+	let { name, facts = [], onclose, actions, aside, children }: Props = $props();
 
 	/** Only a press that starts and ends on the ground closes: a drag that ends there does not. */
 	let pressedGround = false;
 </script>
 
-<div class="viewer" role="dialog" aria-modal="true" aria-label={name} tabindex="-1" use:portal use:modalFocus={onclose}>
+<div class="viewer" class:viewer--aside={aside} role="dialog" aria-modal="true" aria-label={name} tabindex="-1" use:portal use:modalFocus={onclose}>
 	<header class="viewer__bar">
 		<div class="viewer__what">
 			<span class="viewer__name" title={name}>{name}</span>
@@ -43,6 +45,7 @@
 	>
 		{@render children()}
 	</div>
+	{#if aside}<aside class="viewer__aside">{@render aside()}</aside>{/if}
 </div>
 
 <style>
@@ -102,6 +105,29 @@
 		overflow: hidden;
 		padding: 20px;
 		background: var(--w-sink);
+	}
+	.viewer--aside {
+		grid-template-columns: minmax(0, 1fr) 340px;
+	}
+	.viewer--aside .viewer__bar {
+		grid-column: 1 / -1;
+	}
+	.viewer__aside {
+		display: flex;
+		flex-direction: column;
+		min-height: 0;
+		border-inline-start: var(--w-bw) solid var(--w-line);
+	}
+	/* Narrow windows and phones: the picture on top at full width, the column below it. */
+	@media (max-width: 800px) {
+		.viewer--aside {
+			grid-template-columns: minmax(0, 1fr);
+			grid-template-rows: auto minmax(0, 1.2fr) minmax(0, 1fr);
+		}
+		.viewer__aside {
+			border-block-start: var(--w-bw) solid var(--w-line);
+			border-inline-start: 0;
+		}
 	}
 	@media (max-width: 640px) {
 		.viewer__bar {

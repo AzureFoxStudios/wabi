@@ -1,11 +1,16 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
-	import { onMount, onDestroy } from 'svelte';
-	import { fade } from 'svelte/transition';
+	import { onMount, onDestroy, tick } from 'svelte';
 	import type { GalleryItem, GalleryCreator } from '$lib/galleryStore';
 	import { getCreatorInitial, formatGalleryTime } from '$lib/galleryStore';
 	import { serverMembers, users } from '$lib/socket';
-	import ObjectShareMenu from './ObjectShareMenu.svelte';
+	import { inkFor } from '$lib/theme/identity';
+	import MediaViewer from './message/MediaViewer.svelte';
+	import Icon from './ui/Icon.svelte';
+	import Notice from './ui/Notice.svelte';
+	import Menu from './ui/Menu.svelte';
+	import { openShareModal } from '$lib/shareStore';
+	import { buildShareLink, buildShareRefText, copyToClipboard } from '$lib/shareToChannel';
 	import { slugify } from '$lib/objectRefRegistry';
 	import {
 		createGalleryFeedbackSession,
@@ -54,6 +59,12 @@
 		? creators.find((c) => c.dbUserId === currentItem?.creator?.dbUserId) || null
 		: null;
 
+	$: facts = currentItem ? [currentItem.albumName, items.length > 1 ? `${currentIndex + 1} / ${items.length}` : ''].filter(Boolean) : [];
+
+	// A clip plays on its own controls, so there is no spot to press: what people say is about the
+	// whole of it. The server keeps a spot with every comment, so a clip's is always its middle.
+	$: isClip = !!currentItem?.attachmentMime?.startsWith('video/');
+
 	$: feedbackMode = !!(channelId && workId);
 	// Feedback identity follows the work on screen. Internal navigation moves
 	// currentItem while the parent's workId prop may still name the opened
@@ -83,7 +94,7 @@
 	let composerText = '';
 	let composerEl: HTMLTextAreaElement | null = null;
 	let activeMarkerId: string | null = null;
-	let feedbackEl: HTMLDivElement | null = null;
+	let feedbackEl: HTMLElement | null = null;
 
 	const stopRetirement = feedbackSession.onRetired(() => {
 		draftGeneration += 1;
@@ -133,7 +144,8 @@
 
 	function handleKeydown(e: KeyboardEvent) {
 		if (!visible) return;
-		if (e.key === 'Escape') close();
+		// The arrows move the caret while someone is writing feedback, not the picture.
+		if (e.target instanceof HTMLElement && e.target.closest('input, textarea, video')) return;
 		if (e.key === 'ArrowLeft') navigate(-1);
 		if (e.key === 'ArrowRight') navigate(1);
 	}
@@ -155,19 +167,18 @@
 	}
 
 	function handleMediaClick(e: MouseEvent) {
-		if (!feedbackMode) {
-			close();
-			return;
-		}
 		const target = e.currentTarget as HTMLElement;
-		if (!target) return;
+		if (!feedbackMode || !target) return;
 		const rect = target.getBoundingClientRect();
-		const x = ((e.clientX - rect.left) / rect.width) * 100;
-		const y = ((e.clientY - rect.top) / rect.height) * 100;
+		// Enter and Space press the button without a pointer: the marker goes in the middle.
+		const byKey = e.detail === 0 && e.clientX === 0 && e.clientY === 0;
+		const x = byKey ? 50 : ((e.clientX - rect.left) / rect.width) * 100;
+		const y = byKey ? 50 : ((e.clientY - rect.top) / rect.height) * 100;
 		pendingMarker = { x, y };
 		activeMarkerId = null;
 		composerText = '';
-		if (composerEl) composerEl.focus();
+		// The field is only writable once there is a marker to attach the words to.
+		void tick().then(() => composerEl?.focus());
 	}
 
 	function handleMarkerClick(fb: GalleryFeedback) {
@@ -186,17 +197,18 @@
 	async function handleSend() {
 		const text = composerText.trim();
 		if (!text || !channelId || !activeWorkId || !feedbackKey) return;
-		if (!pendingMarker) return;
+		const spot = pendingMarker ?? (isClip ? { x: 50, y: 50 } : null);
+		if (!spot) return;
 		// Capture the saving scope and draft. Only a completion for this
 		// exact snapshot may clear it: if the composer navigated on or kept
 		// typing, the newer draft survives.
 		const saveKey = feedbackKey;
 		const saveGeneration = draftGeneration;
 		const saved: FeedbackDraftSnapshot = {
-			marker: { x: pendingMarker.x, y: pendingMarker.y },
+			marker: pendingMarker ? { x: pendingMarker.x, y: pendingMarker.y } : null,
 			text: composerText
 		};
-		const id = await feedbackSession.add(channelId, activeWorkId, text, pendingMarker.x, pendingMarker.y);
+		const id = await feedbackSession.add(channelId, activeWorkId, text, spot.x, spot.y);
 		if (!id || saveGeneration !== draftGeneration) return;
 		const current = drafts.get(saveKey) ?? (saveKey === feedbackKey ? snapshotDraft() : null);
 		if (shouldClearFeedbackDraft(saved, current)) {
@@ -214,444 +226,176 @@
 			handleSend();
 		}
 	}
-
-	function onActivateKey(e: KeyboardEvent, action: () => void) {
-		if (e.key === 'Enter' || e.key === ' ') {
-			e.preventDefault();
-			action();
-		}
-	}
 </script>
 
+{#snippet media(item: GalleryItem)}
+	{#if item.attachmentMime?.startsWith('video/')}
+		<video src={item.attachmentUrl} controls autoplay><track kind="captions" /></video>
+	{:else}
+		<img src={item.attachmentUrl} alt={item.attachmentName} />
+	{/if}
+{/snippet}
+
 {#if visible && currentItem}
-	<div
-		class="lightbox-backdrop"
-		role="presentation"
-		on:click|self={close}
-		transition:fade
-	>
-		<button class="lightbox-close" on:click={close} aria-label={$_('gallery.close_lightbox')}>
-			<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-				<line x1="18" y1="6" x2="6" y2="18"/>
-				<line x1="6" y1="6" x2="18" y2="18"/>
-			</svg>
-		</button>
+	{@const item = currentItem}
+	<MediaViewer name={item.attachmentName} {facts} onclose={close}>
+		{#snippet actions()}
+			{#if shareRecord}
+				{@const record = shareRecord}
+				<button type="button" class="w-ibtn" aria-label={$_('gallery.share')} title={$_('gallery.share')} on:click={() => openShareModal(record)}><Icon name="share" /></button>
+				<Menu
+					label={$_('messages.viewer.more_actions')}
+					triggerLabel={$_('messages.viewer.more_actions')}
+					align="end"
+					items={[
+						{ id: 'link', label: $_('gallery.copy_link'), icon: 'link', onSelect: () => void copyToClipboard(buildShareLink(record)) },
+						{ id: 'ref', label: $_('gallery.copy_ref'), icon: 'at', onSelect: () => void copyToClipboard(buildShareRefText(record)) }
+					]}
+				><Icon name="more" /></Menu>
+			{/if}
+		{/snippet}
 
-		{#if items.length > 1}
-			<button class="lightbox-nav lightbox-prev" on:click={() => navigate(-1)} aria-label={$_('gallery.previous')}>
-				<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-					<polyline points="15 18 9 12 15 6"/>
-				</svg>
-			</button>
-			<button class="lightbox-nav lightbox-next" on:click={() => navigate(1)} aria-label={$_('gallery.next')}>
-				<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-					<polyline points="9 18 15 12 9 6"/>
-				</svg>
-			</button>
-		{/if}
-
-		{#if feedbackMode}
-			<div class="lightbox-body-row">
-				<div class="lightbox-media-col">
+		<div class="stand">
+			{#if feedbackMode && !isClip}
+				<div class="picture">
 					<div
-						class="lightbox-media"
+						class="picture__press"
 						role="button"
 						tabindex="0"
 						aria-label={$_('gallery.place_marker_on_media')}
 						on:click={handleMediaClick}
-						on:keydown={(e) => onActivateKey(e, () => handleMediaClick(e as unknown as MouseEvent))}
-					>
-						{#if currentItem.attachmentMime?.startsWith('video/')}
-							<video
-								src={currentItem.attachmentUrl}
-								controls
-								autoplay
-								class="lightbox-video"
-								on:click|stopPropagation
-							>
-								<track kind="captions" />
-							</video>
-						{:else}
-							<img
-								src={currentItem.attachmentUrl}
-								alt={currentItem.attachmentName}
-								class="lightbox-image"
-							/>
-						{/if}
-						{#if feedbackList.length > 0 || pendingMarker}
-							<div class="lightbox-markers">
-								{#each feedbackList as fb, idx (fb.feedbackId)}
-									<button
-										class="lightbox-marker-dot"
-										class:active={activeMarkerId === fb.feedbackId}
-										style="left: {fb.xPercent}%; top: {fb.yPercent}%"
-										on:click|stopPropagation={() => handleMarkerClick(fb)}
-										aria-label={$_('gallery.feedback_marker', { values: { n: idx + 1 } })}
-									>
-										{idx + 1}
-									</button>
-								{/each}
-								{#if pendingMarker}
-									<div
-										class="lightbox-marker-dot lightbox-marker-pending"
-										style="left: {pendingMarker.x}%; top: {pendingMarker.y}%"
-									></div>
-								{/if}
-							</div>
-						{/if}
-					</div>
-				</div>
-				<div class="lightbox-feedback-sidebar" bind:this={feedbackEl}>
-					<div class="lightbox-feedback-header">
-						<span>{$_('gallery.feedback_count', { values: { count: feedbackList.length } })}</span>
-						<span class="lightbox-feedback-header-hint">
-							{pendingMarker ? $_('gallery.hint_type_send') : $_('gallery.hint_click_marker')}
-						</span>
-					</div>
-					{#if feedbackError}
-						<div class="lightbox-feedback-error">{feedbackError}</div>
+						on:keydown={(event) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); event.currentTarget.click(); } }}
+					>{@render media(item)}</div>
+					{#if feedbackList.length > 0 || pendingMarker}
+						<div class="lightbox-markers">
+							{#each feedbackList as fb, idx (fb.feedbackId)}
+								<button
+									type="button"
+									class="marker"
+									class:active={activeMarkerId === fb.feedbackId}
+									style="left: {fb.xPercent}%; top: {fb.yPercent}%"
+									on:click|stopPropagation={() => handleMarkerClick(fb)}
+									aria-label={$_('gallery.feedback_marker', { values: { n: idx + 1 } })}
+								>{idx + 1}</button>
+							{/each}
+							{#if pendingMarker}<div class="marker marker--new" style="left: {pendingMarker.x}%; top: {pendingMarker.y}%"></div>{/if}
+						</div>
 					{/if}
-					<div class="lightbox-feedback-list">
+				</div>
+			{:else}
+				<div class="picture">{@render media(item)}</div>
+			{/if}
+		</div>
+		{#if items.length > 1}
+			<button type="button" class="w-ibtn step step--back" on:click={() => navigate(-1)} aria-label={$_('gallery.previous')} title={$_('gallery.previous')}><Icon name="chevLeft" /></button>
+			<button type="button" class="w-ibtn step step--on" on:click={() => navigate(1)} aria-label={$_('gallery.next')} title={$_('gallery.next')}><Icon name="chevRight" /></button>
+		{/if}
+
+		{#snippet aside()}
+			<div class="maker">
+				<span class="stamp" style={$inkFor(currentCreator?.color)} aria-hidden="true">{currentCreator ? getCreatorInitial(currentCreator.username) : '?'}</span>
+				<div>
+					<p>{currentCreator?.username ?? $_('gallery.unknown_creator')}</p>
+					<time>{formatGalleryTime(item.uploadedAt)}</time>
+				</div>
+				{#if currentCreator}<button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={() => { handleFilterByCreator(); close(); }}>{$_('gallery.more_by', { values: { name: currentCreator.username } })}</button>{/if}
+			</div>
+			{#if item.caption}<p class="caption">{item.caption}</p>{/if}
+			{#if feedbackMode}
+				<div class="feedback" bind:this={feedbackEl}>
+					<header><h3>{$_('gallery.feedback_count', { values: { count: feedbackList.length } })}</h3>{#if !isClip}<span>{pendingMarker ? $_('gallery.hint_type_send') : $_('gallery.hint_click_marker')}</span>{/if}</header>
+					{#if feedbackError}<div class="fault"><Notice title={feedbackError} /></div>{/if}
+					<div class="notes">
 						{#if feedbackLoading && feedbackList.length === 0}
-							<div class="lightbox-feedback-loading">{$_('gallery.loading_feedback')}</div>
+							<p class="quiet">{$_('gallery.loading_feedback')}</p>
 						{:else if feedbackList.length === 0}
-							<div class="lightbox-feedback-empty">
-								{pendingMarker
-									? $_('gallery.empty_type_comment')
-									: $_('gallery.empty_click_marker')}
-							</div>
+							<p class="quiet">{isClip ? $_('gallery.empty_clip') : pendingMarker ? $_('gallery.empty_type_comment') : $_('gallery.empty_click_marker')}</p>
 						{:else}
 							{#each feedbackList as fb, idx (fb.feedbackId)}
 								{@const author = feedbackAuthors.get(fb.authorUserId) || creators.find((c) => c.dbUserId === fb.authorUserId)}
-								{@const timeStr = formatGalleryTime(fb.createdAtMicros > 1e12 ? Math.floor(fb.createdAtMicros / 1000) : fb.createdAtMicros)}
-								<div
-									class="lightbox-feedback-item"
+								<button
+									type="button"
+									class="said"
 									class:active={activeMarkerId === fb.feedbackId}
 									data-feedback-id={fb.feedbackId}
-									role="button"
-									tabindex="0"
 									aria-label={$_('gallery.feedback_item', { values: { n: idx + 1 } })}
+									aria-pressed={activeMarkerId === fb.feedbackId}
 									on:click={() => handleSidebarItemClick(fb)}
-									on:keydown={(e) => onActivateKey(e, () => handleSidebarItemClick(fb))}
 								>
-									<div class="lightbox-feedback-number">{idx + 1}</div>
-									<div class="lightbox-feedback-body">
-										<div class="lightbox-feedback-comment">{fb.comment}</div>
-										<div class="lightbox-feedback-meta">
-											{#if author}
-												<span class="lightbox-feedback-author" style="color: {author.color || 'var(--text-secondary)'}">
-													{author.username}
-												</span>
-											{:else}
-												<span class="lightbox-feedback-author">{$_('gallery.user_number', { values: { id: fb.authorUserId } })}</span>
-											{/if}
-											<span>{timeStr}</span>
-										</div>
-									</div>
-								</div>
+									<span class="said__n">{idx + 1}</span>
+									<span class="said__words">
+										<span class="lightbox-feedback-comment">{fb.comment}</span>
+										<span class="said__by"><b style={$inkFor(author?.color)}>{author?.username ?? $_('gallery.user_number', { values: { id: fb.authorUserId } })}</b> {formatGalleryTime(fb.createdAtMicros > 1e12 ? Math.floor(fb.createdAtMicros / 1000) : fb.createdAtMicros)}</span>
+									</span>
+								</button>
 							{/each}
 						{/if}
 					</div>
-					<div class="lightbox-feedback-composer">
+					<div class="compose">
 						<textarea
 							bind:this={composerEl}
-							class="lightbox-feedback-input"
-							placeholder={pendingMarker ? $_('gallery.placeholder_add_comment') : $_('gallery.placeholder_click_then_type')}
+							class="w-field lightbox-feedback-input"
+							placeholder={pendingMarker || isClip ? $_('gallery.placeholder_add_comment') : $_('gallery.placeholder_click_then_type')}
 							bind:value={composerText}
 							on:keydown={handleComposerKeydown}
-							disabled={!pendingMarker}
-							rows="1"
+							disabled={!pendingMarker && !isClip}
+							rows="2"
 						></textarea>
-						<button
-							class="lightbox-feedback-send"
-							on:click={handleSend}
-							disabled={!composerText.trim() || !pendingMarker}
-							aria-label={$_('gallery.send_feedback')}
-						>
-							<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16">
-								<line x1="22" y1="2" x2="11" y2="13"/>
-								<polygon points="22 2 15 22 11 13 2 9 22 2"/>
-							</svg>
-						</button>
+						<button type="button" class="w-btn w-btn--primary" on:click={handleSend} disabled={!composerText.trim() || !(pendingMarker || isClip)} aria-label={$_('gallery.send_feedback')}><Icon name="send" size={16} /></button>
 					</div>
 				</div>
-			</div>
-		{:else}
-			<div
-				class="lightbox-media"
-				role="button"
-				tabindex="0"
-				aria-label={$_('gallery.close_lightbox')}
-				on:click={close}
-				on:keydown={(e) => onActivateKey(e, close)}
-			>
-				{#if currentItem.attachmentMime?.startsWith('video/')}
-					<video
-						src={currentItem.attachmentUrl}
-						controls
-						autoplay
-						class="lightbox-video"
-						on:click|stopPropagation
-					>
-						<track kind="captions" />
-					</video>
-				{:else}
-					<img
-						src={currentItem.attachmentUrl}
-						alt={currentItem.attachmentName}
-						class="lightbox-image"
-					/>
-				{/if}
-			</div>
-		{/if}
-
-		<div class="lightbox-info" role="presentation" on:click|stopPropagation>
-			<div class="lightbox-info-row">
-				<div class="lightbox-info-left">
-					{#if currentCreator}
-						<div class="lightbox-creator">
-							<div class="lightbox-avatar" style="background: {currentCreator.color || 'var(--accent-primary-color)'};">
-								{getCreatorInitial(currentCreator.username)}
-							</div>
-							<div class="lightbox-creator-text">
-								<button class="lightbox-creator-name" on:click={handleFilterByCreator}>
-									{currentCreator.username}
-								</button>
-								<span class="lightbox-time">{formatGalleryTime(currentItem.uploadedAt)}</span>
-							</div>
-						</div>
-					{:else}
-						<div class="lightbox-creator">
-							<div class="lightbox-avatar">?</div>
-							<div class="lightbox-creator-text">
-								<span class="lightbox-creator-name">{$_('gallery.unknown_creator')}</span>
-								<span class="lightbox-time">{formatGalleryTime(currentItem.uploadedAt)}</span>
-							</div>
-						</div>
-					{/if}
-
-					<div class="lightbox-meta">
-						<span class="lightbox-album">{currentItem.albumName}</span>
-						<span class="lightbox-counter">{currentIndex + 1} / {items.length}</span>
-					</div>
-				</div>
-				{#if shareRecord}
-					<ObjectShareMenu record={shareRecord} />
-				{/if}
-			</div>
-
-			{#if currentItem.caption}
-				<div class="lightbox-caption">{currentItem.caption}</div>
 			{/if}
-
-			{#if currentCreator}
-				<button class="lightbox-more-by" on:click={handleFilterByCreator}>
-					{$_('gallery.more_by', { values: { name: currentCreator.username } })}
-				</button>
-			{/if}
-		</div>
-	</div>
+		{/snippet}
+	</MediaViewer>
 {/if}
 
 <style>
-	.lightbox-backdrop {
-		position: fixed;
-		inset: 0;
-		background: rgba(0, 0, 0, 0.92);
-		z-index: var(--z-lightbox, 2000);
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		flex-direction: column;
-	}
+	/* The box around the picture is exactly the picture: a marker is kept as a place within it, and
+	   drawn inside it, so it sits on the spot that was pressed. */
+	.stand { display: grid; place-items: center; width: 100%; height: 100%; min-width: 0; min-height: 0; container-type: size; }
+	.picture { position: relative; max-width: 100%; max-height: 100%; }
+	.picture :is(img, video) { display: block; max-width: 100cqw; max-height: 100cqh; object-fit: contain; }
+	.picture__press { cursor: crosshair; }
+	.picture__press:focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; }
 
-	.lightbox-close {
-		position: absolute;
-		top: 12px;
-		right: 12px;
-		width: 36px;
-		height: 36px;
-		border-radius: 2px;
-		border: none;
-		background: rgba(255, 255, 255, 0.08);
-		color: white;
-		cursor: pointer;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		transition: background 0.15s;
-	}
+	/* The layer never takes a press meant for the picture; the saved markers on it do. */
+	.lightbox-markers { position: absolute; inset: 0; pointer-events: none; }
+	.marker { position: absolute; display: grid; place-items: center; box-sizing: border-box; width: 24px; height: 24px; margin: 0; padding: 0; border: 2px solid var(--w-bg); border-radius: var(--w-avr); background: var(--w-text); color: var(--w-bg); font: 600 calc(11px * var(--w-fs)) / 1 var(--w-mono); translate: -50% -50%; cursor: pointer; pointer-events: auto; }
+	.marker.active { background: var(--w-accent); color: var(--w-on-accent); }
+	.marker:focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; }
+	.marker--new { border: 2px solid var(--w-accent); background: color-mix(in srgb, var(--w-bg) 60%, transparent); pointer-events: none; }
 
-	.lightbox-close:hover {
-		background: rgba(255, 255, 255, 0.18);
-	}
+	.step { position: absolute; top: 50%; width: 44px; height: 44px; border: var(--w-bw) solid var(--w-line-strong); background: var(--w-bg); translate: 0 -50%; }
+	.step--back { left: 16px; }
+	.step--on { right: 16px; }
 
-	.lightbox-close svg {
-		width: 18px;
-		height: 18px;
-	}
+	.maker { display: flex; flex: none; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: var(--w-bw) solid var(--w-line); }
+	.maker > div { flex: 1; min-width: 0; }
+	.maker p { margin: 0; overflow: hidden; font: var(--w-t-label); text-overflow: ellipsis; white-space: nowrap; }
+	.maker time { color: var(--w-faint); font: var(--w-t-micro); }
+	.maker button { flex: 0 1 auto; min-width: 0; }
+	.stamp { display: grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: var(--w-avr); background: var(--disc, var(--w-raise)); color: var(--on, var(--w-text)); font: 600 calc(14px * var(--w-fs)) / 1 var(--w-serif); }
+	.caption { flex: none; max-height: 30%; margin: 0; padding: 14px 16px; overflow-y: auto; border-bottom: var(--w-bw) solid var(--w-line); font: var(--w-t-ui); white-space: pre-wrap; overflow-wrap: anywhere; }
 
-	.lightbox-nav {
-		position: absolute;
-		top: 50%;
-		transform: translateY(-50%);
-		width: 40px;
-		height: 40px;
-		border-radius: 2px;
-		border: none;
-		background: rgba(255, 255, 255, 0.06);
-		color: white;
-		cursor: pointer;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		transition: background 0.15s;
-	}
+	.feedback { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+	.feedback header { display: flex; flex: none; align-items: baseline; justify-content: space-between; gap: 12px; padding: 14px 16px 8px; }
+	.feedback h3 { margin: 0; font: var(--w-t-label); }
+	.feedback header span, .quiet { color: var(--w-mute); font: var(--w-t-small); }
+	.quiet { margin: 0; padding: 4px 16px; }
+	.fault { padding: 0 16px 8px; }
+	.notes { flex: 1; min-height: 0; overflow-y: auto; }
+	.said { display: flex; gap: 10px; width: 100%; margin: 0; padding: 10px 16px; border: 0; border-bottom: var(--w-bw) solid var(--w-line); background: none; color: var(--w-text); text-align: start; cursor: pointer; }
+	.said:is(:hover, .active) { background: var(--w-raise); }
+	.said:focus-visible { outline: 2px solid var(--w-accent); outline-offset: -2px; }
+	.said__n { flex: none; min-width: 16px; padding-top: 1px; color: var(--w-sig); font: var(--w-t-mono); font-variant-numeric: tabular-nums; }
+	.said__words { display: grid; gap: 2px; min-width: 0; }
+	.lightbox-feedback-comment { font: var(--w-t-ui); overflow-wrap: anywhere; white-space: pre-wrap; }
+	.said__by { color: var(--w-faint); font: var(--w-t-micro); }
+	.said__by b { color: var(--ink, var(--w-mute)); font: var(--w-t-caption); }
+	.compose { display: flex; flex: none; align-items: flex-end; gap: 8px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); border-top: var(--w-bw) solid var(--w-line); }
+	.compose textarea { min-height: 52px; font: var(--w-t-ui); }
 
-	.lightbox-nav:hover {
-		background: rgba(255, 255, 255, 0.15);
-	}
-
-	.lightbox-nav svg {
-		width: 20px;
-		height: 20px;
-	}
-
-	.lightbox-prev { left: 12px; }
-	.lightbox-next { right: 12px; }
-
-	.lightbox-media {
-		max-width: 90vw;
-		max-height: 70vh;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		cursor: zoom-out;
-	}
-
-	.lightbox-image {
-		max-width: 90vw;
-		max-height: 70vh;
-		object-fit: contain;
-		border-radius: 2px;
-	}
-
-	.lightbox-video {
-		max-width: 90vw;
-		max-height: 70vh;
-		border-radius: 2px;
-	}
-
-	/* Beside the feedback list the picture has only its own column, not the whole window: fit it
-	   to that column so the list never covers part of it. The media box stays wrapped to the
-	   picture, because a feedback marker is stored as a position within that box, and the markers
-	   are drawn inside it so they sit on the spot that was pressed. */
-	.lightbox-media-col {
-		container-type: size;
-	}
-
-	.lightbox-media-col .lightbox-media {
-		position: relative;
-		max-width: 100%;
-		max-height: 100%;
-	}
-
-	.lightbox-media-col .lightbox-image,
-	.lightbox-media-col .lightbox-video {
-		display: block;
-		max-width: 100cqw;
-		max-height: 100cqh;
-	}
-
-	.lightbox-info {
-		margin-top: 12px;
-		padding: 10px 16px;
-		background: rgba(255, 255, 255, 0.05);
-		border-radius: 2px;
-		max-width: 480px;
-		width: 90vw;
-		display: flex;
-		flex-direction: column;
-		gap: 6px;
-	}
-
-	.lightbox-creator {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-	}
-
-	.lightbox-avatar {
-		width: 28px;
-		height: 28px;
-		border-radius: 2px;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		font-size: 12px;
-		font-weight: 700;
-		color: white;
-		flex-shrink: 0;
-	}
-
-	.lightbox-creator-text {
-		display: flex;
-		flex-direction: column;
-	}
-
-	.lightbox-creator-name {
-		font-size: 13px;
-		font-weight: 700;
-		color: white;
-		background: none;
-		border: none;
-		padding: 0;
-		cursor: pointer;
-		text-align: left;
-	}
-
-	.lightbox-creator-name:hover {
-		text-decoration: underline;
-	}
-
-	.lightbox-time {
-		font-size: 11px;
-		color: rgba(255, 255, 255, 0.45);
-	}
-
-	.lightbox-meta {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		font-size: 11px;
-		color: rgba(255, 255, 255, 0.35);
-	}
-
-	.lightbox-album {
-		font-weight: 600;
-		color: rgba(255, 255, 255, 0.55);
-	}
-
-	.lightbox-caption {
-		font-size: 12px;
-		color: rgba(255, 255, 255, 0.6);
-		line-height: 1.4;
-		padding-top: 4px;
-		border-top: 1px solid rgba(255, 255, 255, 0.06);
-	}
-
-	.lightbox-more-by {
-		font-size: 11px;
-		font-weight: 600;
-		color: var(--w-accent);
-		background: none;
-		border: none;
-		padding: 2px 0;
-		cursor: pointer;
-		text-align: left;
-	}
-
-	.lightbox-more-by:hover {
-		text-decoration: underline;
+	@media (max-width: 800px) {
+		.step { top: auto; bottom: 12px; translate: none; }
 	}
 </style>

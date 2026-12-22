@@ -15,22 +15,8 @@
 	import { channelAccessPolicyVersion } from '$lib/channelAccessPolicyVersion';
 	import { resolveServerAssetUrl } from '$lib/savedServerUtils';
 	import Icon from '$lib/components/ui/Icon.svelte';
-	import type { IconName } from '$lib/components/ui/icons';
+	import { channelGlyph } from '$lib/channelGlyph';
 	import type { Channel } from '$lib/socket';
-
-	// Leading glyph per kind (spec §6, as UnifiedChannelList.channelGlyph): a text channel typesets
-	// '#', every other kind its own icon. Without this a voice room read as "#general" too.
-	function roomGlyph(ch: Channel): IconName | null {
-		switch ((ch.type as string | undefined) || 'text') {
-			case 'voice': return 'voice';
-			case 'gallery': return 'image';
-			case 'forum': return 'forum';
-			case 'wiki': return 'book';
-			case 'lore': return 'box';
-			case 'planning': return 'columns';
-			default: return null;
-		}
-	}
 
 	type CommunityRole = { id: string; name: string; description: string; selfAssignable?: boolean };
 	/** A role only staff give: shown when held, never offered as a choice. */
@@ -217,7 +203,7 @@
 				<div class="room-list">
 					{#each $channels as ch (ch.id)}
 						{#if !['dm', 'group', 'category', 'reception'].includes(ch.type)}
-							<div class="room-row" class:room-row-off={isHidden(ch.id)}><span class="room-name">{#if roomGlyph(ch)}<Icon name={roomGlyph(ch)} size={14} />{:else}<span class="room-hash" aria-hidden="true">#</span>{/if}{ch.name}{#if ch.description}<small>{ch.description}</small>{/if}</span><button type="button" class="room-switch" role="switch" aria-checked={!isHidden(ch.id)} aria-label={$_('rb.show_in_sidebar', { values: { name: ch.name } })} onclick={() => toggleRoom(ch.id)}><span class="switch-track" aria-hidden="true"></span><span>{isHidden(ch.id) ? $_('audio_settings.off') : $_('audio_settings.on')}</span></button></div>
+							<div class="room-row" class:room-row-off={isHidden(ch.id)}><span class="room-name">{#if channelGlyph(ch.type)}<Icon name={channelGlyph(ch.type)} size={14} />{:else}<span class="room-hash" aria-hidden="true">#</span>{/if}{ch.name}{#if ch.description}<small>{ch.description}</small>{/if}</span><button type="button" class="room-switch" role="switch" aria-checked={!isHidden(ch.id)} aria-label={$_('rb.show_in_sidebar', { values: { name: ch.name } })} onclick={() => toggleRoom(ch.id)}><span class="switch-track" aria-hidden="true"></span><span>{isHidden(ch.id) ? $_('audio_settings.off') : $_('audio_settings.on')}</span></button></div>
 						{/if}
 					{/each}
 				</div>
@@ -281,7 +267,7 @@
 							role="switch" aria-checked={!isHidden(ch.id)} aria-label={$_('rb.show_in_sidebar', { values: { name: ch.name } })}
 							onclick={() => toggleRoom(ch.id)}
 						>
-							<span class="room-name">{#if roomGlyph(ch)}<Icon name={roomGlyph(ch)} size={14} />{:else}<span class="room-hash" aria-hidden="true">#</span>{/if}{ch.name}{#if ch.description}<small>{ch.description}</small>{/if}</span>
+							<span class="room-name">{#if channelGlyph(ch.type)}<Icon name={channelGlyph(ch.type)} size={14} />{:else}<span class="room-hash" aria-hidden="true">#</span>{/if}{ch.name}{#if ch.description}<small>{ch.description}</small>{/if}</span>
 							<span class="switch-track" aria-hidden="true"></span><span class="room-status">{isHidden(ch.id) ? $_('audio_settings.off') : $_('audio_settings.on')}</span>
 						</button>
 					{/if}

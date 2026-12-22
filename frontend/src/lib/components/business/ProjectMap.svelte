@@ -21,7 +21,7 @@
 		{ id: 'in_progress', label: $_('project_map.in_progress') },
 		{ id: 'done', label: $_('project_map.done') }
 	] as const;
-	const LABEL: Record<string, string> = { ideas: $_('project_map.ideas'), todo: $_('project_map.to_do'), in_progress: $_('project_map.in_progress'), done: $_('project_map.done'), scrapped: $_('project_map.scrapped') };
+	const LABEL: Record<string, string> = { ideas: $_('project_map.ideas'), todo: $_('project_map.to_do'), in_progress: $_('project_map.in_progress'), done: $_('project_map.done'), scrapped: $_('project_schedule.set_aside') };
 	const PRIORITY_RANK: Record<string, number> = { urgent: 0, high: 1, medium: 2, low: 3 };
 
 	const live = $derived(tasks.filter((task) => !task.isArchived && task.status !== 'scrapped'));
@@ -70,7 +70,7 @@
 				if (prev.assigneeUserId !== row.assigneeUserId && row.assigneeUserId != null) push($_('project_map.picked_up', { values: { name: nameOf(row.assigneeUserId) } }));
 			});
 		}
-		return out.sort((a, b) => b.at - a.at).slice(0, 5);
+		return out.sort((a, b) => b.at - a.at).slice(0, 4);
 	});
 	const recent = $derived([...live].sort((a, b) => b.updatedAtMicros - a.updatedAtMicros).slice(0, 4));
 
@@ -96,75 +96,85 @@
 			</li>
 		{/each}
 	</ol>
-	<div class="map-cards">
-		<div class="map-card">
-			<p class="kicker">{$_('project_map.next_step')}</p>
+	<div class="map-columns">
+		<section>
+			<h3>{$_('project_map.next_step')}</h3>
 			{#if next}
-				<button type="button" class="map-link" onclick={() => onOpen(next.taskId)}>{next.title}</button>
-				<p class="meta">{LABEL[next.status]}{#if next.assigneeUserId != null} · {nameOf(next.assigneeUserId)}{/if}{#if next.dueDateMillis != null} · {$_('project_map.due', { values: { date: due(next.dueDateMillis) } })}{/if}</p>
+				<button type="button" class="map-lead" onclick={() => onOpen(next.taskId)}>{next.title}</button>
+				<p class="meta">{LABEL[next.status]}{#if next.assigneeUserId != null}{' · '}{nameOf(next.assigneeUserId)}{/if}{#if next.dueDateMillis != null}{' · '}{$_('project_map.due', { values: { date: due(next.dueDateMillis) } })}{/if}</p>
 			{:else}<p class="meta">{$_('project_map.nothing_queued')}</p>{/if}
-		</div>
+		</section>
 		{#if calls.length}
-			<div class="map-card call">
-				<p class="kicker">{$_('project_map.needs_call')}</p>
+			<section>
+				<h3><span class="w-dot w-dot--accent" aria-hidden="true"></span>{$_('project_map.needs_call')}</h3>
 				{#each calls as task (task.taskId)}
 					<button type="button" class="map-decision" onclick={() => onOpen(task.taskId)}>
 						<strong>{task.decision!.question}</strong>
-						<span class="meta">{task.title}{#if task.decision!.deadlineMillis != null} · {$_('project_map.answer_by', { values: { date: due(task.decision!.deadlineMillis) } })}{/if}</span>
+						<span class="meta">{task.title}{#if task.decision!.deadlineMillis != null}{' · '}{$_('project_map.answer_by', { values: { date: due(task.decision!.deadlineMillis) } })}{/if}</span>
 						{#if task.decision!.fallback}<span class="meta">{$_('project_map.no_reply', { values: { fallback: task.decision!.fallback } })}</span>{/if}
 					</button>
 				{/each}
-			</div>
+			</section>
 		{/if}
-		<div class="map-card" class:alert={attention.length > 0}>
-			<p class="kicker">{$_('project_map.needs_attention')}</p>
+		<section>
+			<h3>{#if attention.length}<span class="w-dot w-dot--danger" aria-hidden="true"></span>{/if}{$_('project_map.needs_attention')}</h3>
 			{#each attention as task (task.taskId)}
-				<button type="button" class="map-row" onclick={() => onOpen(task.taskId)}><span>{task.title}{#if task.blockedReason} <em>· {task.blockedReason}</em>{/if}</span><span class="mono">{task.blockedReason ? $_('project_map.blocked') : task.dueDateMillis != null && task.dueDateMillis < now ? $_('project_map.overdue', { values: { date: due(task.dueDateMillis) } }) : $_('project_map.urgent')}</span></button>
+				<button type="button" class="map-row" onclick={() => onOpen(task.taskId)}><span>{task.title}{#if task.blockedReason}{' '}<em>{task.blockedReason}</em>{/if}</span><small>{task.blockedReason ? $_('project_map.blocked') : task.dueDateMillis != null && task.dueDateMillis < now ? $_('project_map.overdue', { values: { date: due(task.dueDateMillis) } }) : $_('project_map.urgent')}</small></button>
 			{:else}<p class="meta">{$_('project_map.nothing_attention')}</p>{/each}
-		</div>
-		<div class="map-card">
-			<p class="kicker">{$_('project_map.changed_recently')}</p>
+		</section>
+		<section>
+			<h3>{$_('project_map.changed_recently')}</h3>
 			{#if changes.length}
 				{#each changes as change, index (change.taskId + change.at + index)}
-					<button type="button" class="map-row" onclick={() => onOpen(change.taskId)}><span>{change.title} <em>{change.text}</em></span><span class="mono">{when(change.at)}</span></button>
+					<button type="button" class="map-row" title={`${change.title} · ${change.text}`} onclick={() => onOpen(change.taskId)}><span>{change.title} <em>{change.text}</em></span><small>{when(change.at)}</small></button>
 				{/each}
 			{:else}
 				{#each recent as task (task.taskId)}
-					<button type="button" class="map-row" onclick={() => onOpen(task.taskId)}><span>{task.title} <em>→ {LABEL[task.status] ?? task.status}</em></span><span class="mono">{when(task.updatedAtMicros)}</span></button>
+					<button type="button" class="map-row" onclick={() => onOpen(task.taskId)}><span>{task.title} <em>→ {LABEL[task.status] ?? task.status}</em></span><small>{when(task.updatedAtMicros)}</small></button>
 				{/each}
 			{/if}
-		</div>
+		</section>
 	</div>
 </section>
 {/if}
 
 <style>
-	.project-map { display: grid; gap: 1.1rem; padding: 1rem clamp(1rem, 3vw, 2.25rem) .25rem; color: var(--w-text); }
-	.pipeline { list-style: none; margin: 0; padding: 1.4rem 0 0; display: grid; grid-template-columns: repeat(4, 1fr); position: relative; }
-	.pipeline::before { content: ''; position: absolute; left: 12.5%; right: 12.5%; top: calc(1.4rem + 7px); height: 1px; background: var(--w-line-strong); }
-	.pipeline::after { content: ''; position: absolute; left: 12.5%; top: calc(1.4rem + 6px); height: 3px; width: calc(75% * var(--reached, 0)); background: var(--w-sig); }
-	.stage { position: relative; display: grid; justify-items: center; gap: .15rem; text-align: center; }
-	.node { width: 15px; height: 15px; border: 2px solid var(--w-line-strong); border-radius: 50%; background: var(--w-bg); z-index: 1; }
-	.stage.here .node { border-color: var(--w-sig); background: var(--w-sig); box-shadow: 0 0 0 4px var(--w-accent-soft); }
-	.stage.complete .node { border-color: var(--w-online); background: var(--w-online); }
-	.you-are-here { position: absolute; top: -1.35rem; font: 600 .62rem var(--w-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--w-sig); }
-	.stage-label { margin-top: .35rem; font: 600 .95rem var(--w-serif); }
-	.stage-count { font: 600 .8rem var(--w-mono); color: var(--w-mute); font-variant-numeric: tabular-nums; }
-	.map-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: .75rem; }
-	.map-card { padding: .8rem 1rem; border: var(--w-bw, 1px) solid var(--w-line); border-radius: calc(8px * var(--w-rs, 1)); display: grid; align-content: start; gap: .3rem; min-width: 0; }
-	.map-card.call { box-shadow: inset 3px 0 0 var(--w-sig); }
-	.map-decision { all: unset; cursor: pointer; display: grid; gap: .15rem; padding: .25rem 0; border-bottom: var(--w-bw, 1px) solid var(--w-line); }
-	.map-decision:last-child { border-bottom: 0; }
-	.map-decision strong { font: 600 1.05rem/1.3 var(--w-serif); }
-	.map-decision:hover strong { color: var(--w-accent); }
-	.map-card.alert { box-shadow: inset 3px 0 0 var(--w-danger); }
-	.kicker { margin: 0; font: 600 .64rem var(--w-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--w-mute); }
-	.meta { margin: 0; color: var(--w-mute); font-size: .8rem; }
-	.map-link { all: unset; cursor: pointer; font: 600 1.1rem/1.3 var(--w-serif); color: var(--w-text); overflow-wrap: anywhere; }
-	.map-link:hover, .map-row:hover > span:first-child { color: var(--w-accent); }
-	.map-row { all: unset; cursor: pointer; display: flex; justify-content: space-between; gap: .75rem; padding: .2rem 0; font-size: .85rem; border-bottom: var(--w-bw, 1px) solid var(--w-line); }
-	.map-row:last-child { border-bottom: 0; }
-	.map-row em { font-style: normal; color: var(--w-mute); }
-	.mono { font: 500 .72rem var(--w-mono); color: var(--w-mute); white-space: nowrap; align-self: center; }
-	:is(.map-link, .map-row, .map-decision):focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; }
+	.project-map { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 4px var(--w-gutter) 20px; color: var(--w-text); }
+
+	/* Where the work is: one line across the page, filled to the stage it has reached. */
+	.pipeline { position: relative; display: grid; grid-template-columns: repeat(4, 1fr); margin: 0; padding: 18px 0 0; list-style: none; }
+	.pipeline::before, .pipeline::after { content: ''; position: absolute; left: 12.5%; top: 23px; }
+	.pipeline::before { right: 12.5%; height: 1px; background: var(--w-line-strong); }
+	.pipeline::after { width: calc(75% * var(--reached, 0)); height: 1px; background: var(--w-sig); }
+	.stage { position: relative; display: grid; justify-items: center; gap: 2px; text-align: center; }
+	.node { z-index: 1; box-sizing: border-box; width: 11px; height: 11px; border: 1.5px solid var(--w-line-strong); border-radius: var(--w-avr); background: var(--w-bg); }
+	.stage.here .node { border-color: var(--w-sig); background: var(--w-sig); }
+	.stage.complete .node { border-color: var(--w-ok); background: var(--w-ok); }
+	.you-are-here { position: absolute; top: -18px; color: var(--w-mute); font: var(--w-t-micro); white-space: nowrap; }
+	.stage-label { margin-top: 6px; color: var(--w-mute); font: var(--w-t-small); }
+	.stage.here .stage-label { color: var(--w-text); }
+	.stage-count { color: var(--w-faint); font: var(--w-t-mono); font-variant-numeric: tabular-nums; }
+
+	/* Columns set apart by a hairline, not boxes. */
+	/* Each column draws its own leading hairline; the first one of every row is clipped away. */
+	.map-columns { --col: calc(20px + var(--w-bw)); display: grid; grid-template-columns: repeat(auto-fit, minmax(14.5rem, 1fr)); gap: 20px 0; margin-inline: calc(-1 * var(--col)) -20px; padding-top: 16px; border-top: var(--w-bw) solid var(--w-line); clip-path: inset(0 20px 0 var(--col)); }
+	.map-columns > section { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 2px; min-width: 0; padding-inline: 20px; border-inline-start: var(--w-bw) solid var(--w-line); }
+	h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; color: var(--w-faint); font: var(--w-t-kicker); letter-spacing: 0.12em; text-transform: uppercase; }
+	.meta { margin: 0; color: var(--w-mute); font: var(--w-t-small); }
+
+	:is(.map-lead, .map-row, .map-decision) { box-sizing: border-box; width: 100%; margin: 0; padding: 0; border: 0; background: none; color: var(--w-text); text-align: start; cursor: pointer; }
+	.map-lead { font: var(--w-t-heading); overflow-wrap: anywhere; }
+	.map-decision { display: grid; gap: 2px; padding: 6px 0; border-bottom: var(--w-bw) solid var(--w-line); }
+	.map-decision strong { font: var(--w-t-heading); overflow-wrap: anywhere; }
+	.map-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 5px 0; border-bottom: var(--w-bw) solid var(--w-line); font: var(--w-t-ui); }
+	:is(.map-row, .map-decision):last-child { border-bottom: 0; }
+	.map-row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.map-row em { color: var(--w-mute); font: var(--w-t-small); }
+	.map-row small { flex: none; color: var(--w-faint); font: var(--w-t-micro); font-variant-numeric: tabular-nums; white-space: nowrap; }
+	.map-lead:hover, .map-decision:hover strong, .map-row:hover > span { text-decoration: underline; text-decoration-color: var(--w-line-strong); text-underline-offset: 3px; }
+	:is(.map-lead, .map-row, .map-decision):focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; border-radius: var(--radius-sm); }
+
+	@container stage (max-width: 599.98px) {
+		.map-columns { grid-template-columns: minmax(0, 1fr); }
+	}
 </style>

@@ -509,8 +509,7 @@
   },
   "forward_dialog": {
     "title": "Forward message",
-    "description": "Choose a channel to forward this message to.",
-    "close": "Close"
+    "send": "Forward"
   },
   "camera": {
     "title": "Take photo",
@@ -791,8 +790,7 @@
       "share_profile": "Share profile"
     }
   },
-  "gallery_upload": "Upload image",
-  "gallery_drop_hint": "Drop image here",
+  "gallery_drop_hint": "Drop files here",
   "places": {
     "server_home": "Server home",
     "dms": "DMs",
@@ -1355,8 +1353,8 @@
     "search_placeholder": "Search works...",
     "loading": "Loading gallery...",
     "empty_title": "No works yet",
-    "empty_text": "Upload images or videos to albums in this channel to populate the gallery.",
-    "recently_uploaded": "Recently Uploaded",
+    "empty_text": "Upload pictures, video, documents or 3D models to start the gallery. You can also drop or paste them here.",
+    "recently_uploaded": "Newest",
     "unknown_creator": "Unknown",
     "no_match_title": "No works match these filters",
     "no_match_text": "Try a different search, media type, or creator.",
@@ -1381,7 +1379,25 @@
     "feedback_item": "Feedback {n}",
     "user_number": "User #{id}",
     "send_feedback": "Send feedback",
-    "more_by": "More by {name}"
+    "more_by": "More by {name}",
+    "upload": "Upload",
+    "upload_failed": "Some files were not uploaded",
+    "more_errors": "…and {count} more",
+    "filter_label": "Kind of work",
+    "open_work": "Open {name}",
+    "show_all": "Show all",
+    "work_one": "{count} work",
+    "work_other": "{count} works",
+    "unavailable_uploader": "Unavailable uploader",
+    "opens_model": "3D model, opens in the viewer",
+    "opens_document": "Document, opens on its own",
+    "uploaded_one": "Uploaded {count} file",
+    "uploaded_other": "Uploaded {count} files",
+    "uploaded_some": "Uploaded {count} of {total} files",
+    "share": "Share to a channel",
+    "copy_link": "Copy link",
+    "copy_ref": "Copy reference",
+    "empty_clip": "Say what you think of this clip."
   },
   "notebook": {
     "blank_title": "Your personal notebook",
@@ -4177,7 +4193,6 @@
     "copied": "Schedule copied as plain text.",
     "copy_failed": "Could not copy the schedule.",
     "aria_label": "Project schedule",
-    "by_day": "By day",
     "heading": "Schedule",
     "hint": "Cards with a due date, in order. Add or change dates on the board.",
     "copy_as_text": "Copy as text",
@@ -4188,7 +4203,8 @@
     "th_who": "Who",
     "th_status": "Status",
     "today": "today",
-    "overdue": "overdue"
+    "overdue": "overdue",
+    "empty_title": "Nothing scheduled yet"
   },
   "project_overview": {
     "assigned": "Assigned",
@@ -4300,7 +4316,6 @@
     "to_do": "To do",
     "in_progress": "In progress",
     "done": "Done",
-    "scrapped": "Scrapped",
     "added_to": "added to {status}",
     "blocked": "blocked",
     "unblocked": "unblocked",
@@ -4396,7 +4411,6 @@
     "no_details": "No details were recorded for this step.",
     "pending_with": "{tool} on {what} may or may not have finished.",
     "pending_plain": "{tool} may or may not have finished.",
-    "heading_eyebrow": "A CONVERSATION WITH THE WORK",
     "heading": "Your Project assistant",
     "heading_intro": "Ask a question, or give a worker a small piece of the Project.",
     "aria": "Project assistant",
@@ -6602,7 +6616,6 @@
   },
   "pjc": {
     "aria": "Project connections",
-    "eyebrow": "AI WORKER CONNECTIONS · OPTIONAL ADDON",
     "subtitle": "The computers helping with this Project.",
     "refresh": "Refresh connections",
     "workers_only": "This Project’s workers only",
@@ -6731,7 +6744,10 @@
     "err_tunnel": "You are using the desktop app’s private tunnel. Open Wabi at its web address to create an invite.",
     "toggle": "Connect AI",
     "other": "Other",
-    "invite_other": "Connect your AI app to “{project}” in Wabi. In its MCP settings, add a server with this address:"
+    "invite_other": "Connect your AI app to “{project}” in Wabi. In its MCP settings, add a server with this address:",
+    "unsupported_title": "This server cannot connect AI apps yet",
+    "unsupported_text": "Its version of Wabi is older than this feature. Update the server, then come back here.",
+    "err_load": "Could not load the AI connections."
   },
   "pw": {
     "channel_bar": "Channel title and views",
@@ -6740,7 +6756,6 @@
     "views": "Project views",
     "assistant": "Assistant",
     "discussion": "Discussion",
-    "discussion_title": "Project discussion",
     "discussion_desc": "Messages shared with the people in this project.",
     "no_project": "No project yet",
     "no_project_desc": "Create a Planning channel to share cards and wiki pages with your team and authorized agents.",
@@ -7137,30 +7152,18 @@
     "claim_conflict": "Someone changed or claimed this card. Review its assignment before trying again.",
     "claim_failed": "Could not claim this card.",
     "bot_suffix": " · bot",
-    "hint_ideas": "Capture what might be",
-    "hint_todo": "Ready when you are",
-    "hint_in_progress": "Being worked on",
-    "hint_done": "Finished work",
-    "hint_scrapped": "Set aside for now",
     "start_working": "Start working",
     "claim_task": "Claim this task",
     "is_working": "{name} is working on this",
     "estimate": "{hours}h · human estimate",
     "aria_plan": "Shared project plan",
-    "eyebrow": "THE SHARED BOARD",
-    "live": "LIVE",
-    "heading": "Work in motion",
-    "heading_desc": "Pick up a card, make progress, leave a clear trail for the team.",
     "refresh": "Refresh board",
     "new_card": "New card",
-    "on_board": "On the board",
+    "on_board": "on the board",
     "percent_complete": "{p}% complete",
     "cards_done": "Cards done",
     "board_progress": "Board progress",
     "loading_board": "Loading shared board…",
-    "board_lanes": "Board lanes",
-    "set_aside": "set aside",
-    "burndown": "estimate burndown",
     "burn_note": "For human planning · estimates never sent to bots",
     "burn_aria": "Human estimate burndown",
     "burn_title": "Estimated work remaining",
@@ -7174,7 +7177,6 @@
     "edit_card_aria": "Edit shared card",
     "create_card_aria": "Create shared card",
     "edit_card": "Edit card",
-    "close_editor": "Close card editor",
     "blocked": "Blocked because",
     "blocked_ph": "Leave blank if nothing is in the way (e.g. Waiting on live API keys)",
     "waiting_decision": "This card is waiting on a decision from a person",
@@ -7202,7 +7204,13 @@
     "no_match_cards": "No matching cards.",
     "link_help": "Click a linked card to inspect it without losing this draft. Unlinking does not delete the card.",
     "archive": "Archive",
-    "save_card": "Save card"
+    "save_card": "Save card",
+    "add_card": "Add a card",
+    "overview": "Overview",
+    "sum_working": "in progress",
+    "sum_done": "done",
+    "discard_title": "Discard your changes to this card?",
+    "discard_body": "They have not been saved."
   },
   "ast": {
     "policy_saved": "Saved. It applies to the next person who tries to join.",
@@ -8970,5 +8978,14 @@
     "forum_none": "No forum channels yet",
     "wiki_none_hint": "A wiki channel shows up here once someone in this community creates one.",
     "forum_none_hint": "A forum channel shows up here once someone in this community creates one."
+  },
+  "channel_picker": {
+    "search": "Find a channel",
+    "channels": "Channels",
+    "none": "No channel matches that.",
+    "note": "Add a few words (optional)",
+    "share_title": "Share to a channel",
+    "share": "Share",
+    "not_sent": "That was not sent. Try again."
   }
 }

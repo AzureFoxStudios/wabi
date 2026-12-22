@@ -257,16 +257,13 @@
 	}
 	/* A state is a word in mono; only a case still waiting carries the warning colour. */
 	.status {
-		color: var(--w-faint);
+		color: var(--w-text);
 		font: var(--w-t-micro);
 		letter-spacing: 0.1em;
 		text-transform: uppercase;
 	}
 	.status.open {
 		color: var(--w-warn);
-	}
-	.status.reviewing {
-		color: var(--w-text);
 	}
 	.people {
 		display: flex;

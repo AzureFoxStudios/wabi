@@ -16,7 +16,7 @@
 	import { _ } from '$lib/i18n';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Segmented from '$lib/components/ui/Segmented.svelte';
-	import type { IconName } from '$lib/components/ui/icons';
+	import { channelGlyph } from '$lib/channelGlyph';
 	import { buildChannelItem, buildFollowedServerGroups, followedServerGroupBodyId, type DrawerChannelItem } from './modeTabsDrawerHelpers';
 	import './ModeTabsDrawer.css';
 
@@ -40,14 +40,6 @@
 	];
 	$: activeSectionSubtitle = activeSection === 'recent' ? $_('shortcuts.recent_subtitle') : $_('shortcuts.followed_subtitle');
 
-	/** The channel's own glyph; a text channel is a typeset #. */
-	function glyphFor(type: string | null): IconName | null {
-		if (type === 'voice') return 'voice';
-		if (type === 'wiki') return 'book';
-		if (type === 'forum') return 'forum';
-		if (type === 'gallery') return 'image';
-		return null;
-	}
 	function badgeText(count: number): string {
 		return count > 99 ? '99+' : String(count);
 	}
@@ -72,7 +64,7 @@
 		{:else}
 			<ul class="mode-tabs__list" role="list">
 				{#each recentChannelItems as item (item.id)}
-					{@const glyph = glyphFor(item.channelType)}
+					{@const glyph = channelGlyph(item.channelType)}
 					<li class="mode-tabs__row" class:active={item.active}>
 						<button type="button" class="mode-tabs__item" aria-current={item.active ? 'page' : undefined} on:click={() => void selectChannel(item)}>
 							<span class="mode-tabs__glyph" aria-hidden="true">{#if glyph}<Icon name={glyph} size={16} />{:else}#{/if}</span>
@@ -98,7 +90,7 @@
 					</summary>
 					<ul id={followedServerGroupBodyId(group.serverUrl)} class="mode-tabs__list" role="list">
 						{#each group.channels as item (item.id)}
-							{@const glyph = glyphFor(item.channelType)}
+							{@const glyph = channelGlyph(item.channelType)}
 							<li class="mode-tabs__row" class:active={item.active}>
 								<button type="button" class="mode-tabs__item" aria-current={item.active ? 'page' : undefined} on:click={() => void selectChannel(item)}>
 									<span class="mode-tabs__glyph" aria-hidden="true">{#if glyph}<Icon name={glyph} size={16} />{:else}#{/if}</span>

@@ -71,7 +71,6 @@
 		background: transparent;
 	}
 	.lore-channel-surface.discussion-mode { flex: none; height: auto; }
-	.lore-channel-surface:has(.task-backdrop) { z-index: var(--z-modal); }
 
 
 	.whiteboard-surface {

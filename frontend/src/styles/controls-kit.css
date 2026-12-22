@@ -1110,8 +1110,11 @@ details[open] > summary.w-disclosure > svg:first-child {
 		width: 44px;
 		height: 44px;
 	}
-	.w-field,
 	.w-select {
+		height: 44px;
+	}
+	/* A field may hold several lines, so it only gets a floor. */
+	.w-field {
 		min-height: 44px;
 	}
 	/* The field's edge belongs to the control inside it, so the control itself is 44px too. */

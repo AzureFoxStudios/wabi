@@ -509,8 +509,7 @@
   },
   "forward_dialog": {
     "title": "Reenviar mensaje",
-    "description": "Elige un canal para reenviar este mensaje.",
-    "close": "Cerrar"
+    "send": "Reenviar"
   },
   "camera": {
     "title": "Tomar foto",
@@ -791,8 +790,7 @@
       "share_profile": "Compartir perfil"
     }
   },
-  "gallery_upload": "Subir imagen",
-  "gallery_drop_hint": "Suelta la imagen aquí",
+  "gallery_drop_hint": "Suelta los archivos aquí",
   "places": {
     "server_home": "Inicio del servidor",
     "dms": "DM",
@@ -1355,8 +1353,8 @@
     "search_placeholder": "Buscar obras...",
     "loading": "Cargando galería...",
     "empty_title": "Aún no hay obras",
-    "empty_text": "Sube imágenes o vídeos a los álbumes de este canal para llenar la galería.",
-    "recently_uploaded": "Subido recientemente",
+    "empty_text": "Sube imágenes, vídeo, documentos o modelos 3D para empezar la galería. También puedes soltarlos o pegarlos aquí.",
+    "recently_uploaded": "Lo más nuevo",
     "unknown_creator": "Desconocido",
     "no_match_title": "Ninguna obra coincide con estos filtros",
     "no_match_text": "Prueba otra búsqueda, tipo de medio o creador.",
@@ -1381,7 +1379,25 @@
     "feedback_item": "Comentario {n}",
     "user_number": "Usuario #{id}",
     "send_feedback": "Enviar comentario",
-    "more_by": "Más de {name}"
+    "more_by": "Más de {name}",
+    "upload": "Subir",
+    "upload_failed": "Algunos archivos no se subieron",
+    "more_errors": "…y {count} más",
+    "filter_label": "Tipo de obra",
+    "open_work": "Abrir {name}",
+    "show_all": "Mostrar todo",
+    "work_one": "{count} obra",
+    "work_other": "{count} obras",
+    "unavailable_uploader": "Autor no disponible",
+    "opens_model": "Modelo 3D, se abre en el visor",
+    "opens_document": "Documento, se abre aparte",
+    "uploaded_one": "{count} archivo subido",
+    "uploaded_other": "{count} archivos subidos",
+    "uploaded_some": "{count} de {total} archivos subidos",
+    "share": "Compartir en un canal",
+    "copy_link": "Copiar enlace",
+    "copy_ref": "Copiar referencia",
+    "empty_clip": "Di qué te parece este vídeo."
   },
   "notebook": {
     "blank_title": "Tu cuaderno personal",
@@ -4177,7 +4193,6 @@
     "copied": "Calendario copiado como texto sin formato.",
     "copy_failed": "No se pudo copiar el calendario.",
     "aria_label": "Calendario del proyecto",
-    "by_day": "Por día",
     "heading": "Calendario",
     "hint": "Tarjetas con fecha límite, en orden. Añade o cambia las fechas en el tablero.",
     "copy_as_text": "Copiar como texto",
@@ -4188,7 +4203,8 @@
     "th_who": "Quién",
     "th_status": "Estado",
     "today": "hoy",
-    "overdue": "vencido"
+    "overdue": "vencido",
+    "empty_title": "Aún no hay nada programado"
   },
   "project_overview": {
     "assigned": "Asignado",
@@ -4300,7 +4316,6 @@
     "to_do": "Por hacer",
     "in_progress": "En curso",
     "done": "Hecho",
-    "scrapped": "Descartado",
     "added_to": "añadido a {status}",
     "blocked": "bloqueado",
     "unblocked": "desbloqueado",
@@ -4396,7 +4411,6 @@
     "no_details": "No se registraron detalles para este paso.",
     "pending_with": "{tool} en {what} puede haber terminado o no.",
     "pending_plain": "{tool} puede haber terminado o no.",
-    "heading_eyebrow": "UNA CONVERSACIÓN CON EL TRABAJO",
     "heading": "Tu asistente del proyecto",
     "heading_intro": "Haz una pregunta o asigna a un worker una pequeña parte del proyecto.",
     "aria": "Asistente del proyecto",
@@ -6602,7 +6616,6 @@
   },
   "pjc": {
     "aria": "Conexiones del proyecto",
-    "eyebrow": "CONEXIONES DE TRABAJADORES DE IA · COMPLEMENTO OPCIONAL",
     "subtitle": "Los equipos que ayudan con este proyecto.",
     "refresh": "Actualizar conexiones",
     "workers_only": "Solo los trabajadores de este proyecto",
@@ -6731,7 +6744,10 @@
     "err_tunnel": "Estás usando el túnel privado de la aplicación de escritorio. Abre Wabi en su dirección web para crear una invitación.",
     "toggle": "Conectar IA",
     "other": "Otra",
-    "invite_other": "Conecta tu aplicación de IA a «{project}» en Wabi. En sus ajustes de MCP, añade un servidor con esta dirección:"
+    "invite_other": "Conecta tu aplicación de IA a «{project}» en Wabi. En sus ajustes de MCP, añade un servidor con esta dirección:",
+    "unsupported_title": "Este servidor aún no puede conectar apps de IA",
+    "unsupported_text": "Su versión de Wabi es anterior a esta función. Actualiza el servidor y vuelve aquí.",
+    "err_load": "No se pudieron cargar las conexiones de IA."
   },
   "pw": {
     "channel_bar": "Título del canal y vistas",
@@ -6740,7 +6756,6 @@
     "views": "Vistas del proyecto",
     "assistant": "Asistente",
     "discussion": "Debate",
-    "discussion_title": "Debate del proyecto",
     "discussion_desc": "Mensajes compartidos con las personas de este proyecto.",
     "no_project": "Aún no hay proyectos",
     "no_project_desc": "Crea un canal de planificación para compartir tarjetas y páginas de wiki con tu equipo y con agentes autorizados.",
@@ -7137,30 +7152,18 @@
     "claim_conflict": "Alguien cambió o reclamó esta tarjeta. Revisa su asignación antes de volver a intentarlo.",
     "claim_failed": "No se pudo reclamar esta tarjeta.",
     "bot_suffix": " · bot",
-    "hint_ideas": "Anota lo que podría ser",
-    "hint_todo": "Listo cuando tú lo estés",
-    "hint_in_progress": "En marcha",
-    "hint_done": "Trabajo terminado",
-    "hint_scrapped": "Apartado por ahora",
     "start_working": "Empezar a trabajar",
     "claim_task": "Reclamar esta tarea",
     "is_working": "{name} está trabajando en esto",
     "estimate": "{hours} h · estimación humana",
     "aria_plan": "Plan compartido del proyecto",
-    "eyebrow": "EL TABLERO COMPARTIDO",
-    "live": "EN VIVO",
-    "heading": "Trabajo en marcha",
-    "heading_desc": "Toma una tarjeta, avanza y deja un rastro claro para el equipo.",
     "refresh": "Actualizar tablero",
     "new_card": "Nueva tarjeta",
-    "on_board": "En el tablero",
+    "on_board": "en el tablero",
     "percent_complete": "{p} % completado",
     "cards_done": "Tarjetas terminadas",
     "board_progress": "Progreso del tablero",
     "loading_board": "Cargando tablero compartido…",
-    "board_lanes": "Carriles del tablero",
-    "set_aside": "apartadas",
-    "burndown": "gráfico de avance de estimaciones",
     "burn_note": "Para planificación humana · las estimaciones nunca se envían a bots",
     "burn_aria": "Gráfico de avance de estimaciones humanas",
     "burn_title": "Trabajo estimado pendiente",
@@ -7174,7 +7177,6 @@
     "edit_card_aria": "Editar tarjeta compartida",
     "create_card_aria": "Crear tarjeta compartida",
     "edit_card": "Editar tarjeta",
-    "close_editor": "Cerrar editor de tarjetas",
     "blocked": "Bloqueada porque",
     "blocked_ph": "Déjalo en blanco si nada lo impide (p. ej., esperando claves de API en vivo)",
     "waiting_decision": "Esta tarjeta espera una decisión de una persona",
@@ -7202,7 +7204,13 @@
     "no_match_cards": "No hay tarjetas coincidentes.",
     "link_help": "Haz clic en una tarjeta enlazada para verla sin perder este borrador. Desvincular no elimina la tarjeta.",
     "archive": "Archivar",
-    "save_card": "Guardar tarjeta"
+    "save_card": "Guardar tarjeta",
+    "add_card": "Añadir tarjeta",
+    "overview": "Resumen",
+    "sum_working": "en curso",
+    "sum_done": "hechas",
+    "discard_title": "¿Descartar tus cambios en esta tarjeta?",
+    "discard_body": "No se han guardado."
   },
   "ast": {
     "policy_saved": "Guardado. Se aplica a la próxima persona que intente unirse.",
@@ -8970,5 +8978,14 @@
     "forum_none": "Aún no hay canales de foro",
     "wiki_none_hint": "Un canal wiki aparece aquí cuando alguien de esta comunidad crea uno.",
     "forum_none_hint": "Un canal de foro aparece aquí cuando alguien de esta comunidad crea uno."
+  },
+  "channel_picker": {
+    "search": "Buscar un canal",
+    "channels": "Canales",
+    "none": "Ningún canal coincide.",
+    "note": "Añade unas palabras (opcional)",
+    "share_title": "Compartir en un canal",
+    "share": "Compartir",
+    "not_sent": "No se envió. Inténtalo de nuevo."
   }
 }

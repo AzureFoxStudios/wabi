@@ -6,7 +6,7 @@ const storage = new Map<string, string>();
 Object.assign(globalThis, {
 	localStorage: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => void storage.set(key, value), removeItem: (key: string) => void storage.delete(key) },
 	document: { documentElement: { dataset: {} } },
-	window: { innerWidth: 1400, innerHeight: 900, addEventListener() {}, removeEventListener() {} }
+	window: { location: { origin: 'http://localhost' }, innerWidth: 1400, innerHeight: 900, addEventListener() {}, removeEventListener() {} }
 });
 const floats = await import('./floatingPanelStore');
 const dock = await import('$lib/layoutStoreRightPanel');

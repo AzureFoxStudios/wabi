@@ -2,7 +2,7 @@
 	import ScreenSharePreview from './ScreenSharePreview.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
-	import type { IconName } from '$lib/components/ui/icons';
+	import { channelGlyph } from '$lib/channelGlyph';
 	import { onMount } from 'svelte';
 	import { slide, fly } from 'svelte/transition';
 	import { flip } from 'svelte/animate';
@@ -116,22 +116,6 @@
 
 	function isNsfwTaggedChannel(channel: Channel): boolean {
 		return isLikelyNsfwChannel(channel.name, channel.description);
-	}
-
-	/** Leading glyph per kind (spec §6): text channels typeset '#', every other kind an icon. */
-	function channelGlyph(ch: Channel): IconName | null {
-		switch (channelType(ch)) {
-			case 'voice': return 'voice';
-			case 'gallery': return 'image';
-			case 'forum': return 'forum';
-			case 'wiki': return 'book';
-			case 'lore': return 'box';
-			case 'planning': return 'columns';
-			case 'group': return 'users';
-			// Welcome (the arrival page) is not a text channel: it gets its own glyph, not '#'.
-			case 'reception': return 'home';
-			default: return null;
-		}
 	}
 
 	/**
@@ -452,7 +436,7 @@
 
 {#each channels as channel (channel.id)}
 	{@const isVoice = isVoiceLike(channel)}
-	{@const glyph = channelGlyph(channel)}
+	{@const glyph = channelGlyph(channelType(channel))}
 	{@const row = isVoice ? voiceRowsById.get(channel.id) : undefined}
 	{@const channelIsConnected = isVoice && (row?.isConnected ?? false)}
 	{@const isSelected = !isVoice && selectedChannelId === channel.id}
