@@ -1,5 +1,5 @@
 """Native executable contracts; fixtures never contact live Wabi or paid providers."""
-import base64, hashlib, http.client, http.server, itertools, json, os, pathlib, pty, re, signal, socket, subprocess, tempfile, threading, time, unittest, urllib.parse, uuid
+import base64, hashlib, http.client, http.server, inspect, itertools, json, os, pathlib, pty, re, signal, socket, subprocess, tempfile, threading, time, unittest, urllib.parse, uuid
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 BIN=pathlib.Path(os.environ.get('WABI_HELPER_TEST_BINARY',ROOT/'target/debug/wabi-project-helper'))
 BOT='disposable-bot-secret'; KEY='disposable-provider-secret'
@@ -437,11 +437,13 @@ class StopTests(unittest.TestCase):
 class AnyServerTests(unittest.TestCase):
  def test_67_the_connector_names_no_particular_server(self):
   # It serves any Wabi: the server, Project and bot come only from the operator's own files.
-  root=pathlib.Path(__file__).resolve().parents[3];files=[root/'frontend/src/lib/components/ProjectAIConnection.svelte',*root.glob('scripts/*wabi-project*.mjs')]
+  root=pathlib.Path(__file__).resolve().parents[3];files=[root/'frontend/src/lib/components/ProjectAIConnection.svelte',*root.glob('scripts/*wabi-project*.mjs'),*root.glob('scripts/tests/wabi-project-*.mjs'),*(root/'helpers/wabi-project/tests').glob('*.*')]
   for folder in ('helpers/wabi-project/src','helpers/wabi-project/assets','helpers/wabi-project/service','helpers/wabi-project/scripts','integrations/wabi-project-plugin'):files+=[p for p in (root/folder).rglob('*') if p.is_file()]
-  self.assertGreater(len(files),20)
+  self.assertGreater(len(files),25);self.assertTrue({'wabi-project-mcp.test.mjs','wabi-project-plugin.test.mjs','contracts.py'}<={p.name for p in files})
   for p in files:
-   text=p.read_text().replace('no required wabi.chat account','')
+   text=p.read_text()
+   if p==pathlib.Path(__file__).resolve():text=text.replace(inspect.getsource(type(self)),'') # its own list of names
+   text=text.replace('no required wabi.chat account','')
    for name in ('wabi.chat','ronin','ch_460'):self.assertNotIn(name,text.lower(),f'{p.relative_to(root)} names one particular server')
 class TypedTextTests(unittest.TestCase):
  def test_65_a_gateway_never_runs_under_an_altered_name_or_path(self):
