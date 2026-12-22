@@ -1,7 +1,7 @@
 # Shared Wabi Media Node Setup
 
 **Status:** early implementation / operator testing  
-**Updated:** 2026-10-01
+**Updated:** 2026-12-22
 
 A shared Wabi Media Node lets one publicly reachable SFU serve several completely
 independent Wabi Authorities. This is infrastructure sharing, not federation.
@@ -128,9 +128,141 @@ For every configured Authority it independently:
 8. applies exact-room participant-permission updates for admitted moderation;
 9. reports the result using that Authority's own node credential.
 
+Before steps 6 to 8 the controller checks that the room belongs to the community
+that pairing serves; see section 4a.
+
 After a successful first pairing, remove the consumed `pairingToken` from the
 config. The persisted pairing is sufficient on later starts. Pairing tokens are
 not copied into the controller's persisted state.
+
+## 4a. Community binding
+
+Status: built on branch `claude/bold-pasteur-gfch5s`, not merged, not deployed,
+and not tried on a real shared node or against a real LiveKit server.
+
+Every `mint_token` and `update_participant_permissions` job, and every
+`activate_room` job that names a room, must carry `tenantNamespace` (the Wabi
+server's community id), `roomId` and `externalRoomName`. The controller rebuilds
+the room name the way the Wabi server does, `wabi-<tenantNamespace>-<roomId>`,
+and refuses the job when the names differ. It also refuses a `roomId` that does
+not have the form `room-<id>`, or that holds `room-` a second time.
+
+An older stored room that has neither a `tenantNamespace` nor an
+`externalRoomName` is still acknowledged by `activate_room`. A token or grant job
+without them is refused, as before. The Wabi server fills both in the next time
+that channel's room is asked for.
+
+The first job of a pairing whose room passes this check saves its
+`tenantNamespace` in that Authority's entry in
+`data/wabi-media-node/pairings.json`, even if that job then fails for another
+reason. After that:
+
+- a job of that pairing that names a different community id is refused;
+- a pairing that has no saved id and names one that another entry in
+  `pairings.json` already holds is refused and stays without one. The node log
+  names the addresses of both Wabi servers.
+
+This is trust on first use, not proof of ownership. A paired server that names
+another community's id before that community's own first job is saved with it.
+The rightful server is then the one refused, until the node operator clears the
+wrong entry (below).
+
+If `pairings.json` cannot be written, the controller keeps the id in memory, says
+so in its log and tries again with the next job. If it restarts before a save
+works, the first job decides again.
+
+The controller can also list the SFU's rooms and remove participants when a job
+asks (`remove_participants`, `remove_room_participants`). This is experimental.
+No Wabi server sends these jobs yet, so nothing is removed from a LiveKit room
+today.
+
+### Clear a saved community
+
+Do not edit `pairings.json` by hand. It holds every pairing's node secret, and a
+stray comma or a changed file owner stops the controller for every community.
+
+LiveKit keeps running during these steps. While the controller is stopped no
+community gets join tokens or grant changes from this node, so do the steps one
+right after the other.
+
+1. Stop the controller:
+
+   ```bash
+   docker compose --profile media-node stop wabi-media-node
+   ```
+
+2. Clear the entry. Use that Wabi server's address as it is written in
+   `wabi.media-node.json`:
+
+   ```bash
+   docker compose --profile media-node run --rm --no-deps wabi-media-node \
+     python3 /app/wabi-media-node.py --state-dir /data \
+     --clear-community https://chat.example.org
+   ```
+
+3. Start the controller:
+
+   ```bash
+   docker compose --profile media-node start wabi-media-node
+   ```
+
+Without Compose: stop the `python3 scripts/wabi-media-node.py` process. Then run
+`python3 scripts/wabi-media-node.py --clear-community https://chat.example.org`
+as the same user, from the same folder and with the same `--state-dir`, and start
+the controller again.
+
+Clear an entry only while the controller is stopped. A running controller does
+not notice the change and can write over it.
+
+The next job of that pairing decides its community again. It still cannot take an
+id that another entry holds.
+
+### When a Wabi server is refused as "bound to another community"
+
+A Wabi server keeps its community id in `media_rooms.json` in its data directory.
+The server makes a new id if that file is lost or cannot be read, or if a backup
+from before its first media room is restored. The node then refuses every job of
+that pairing. People on that server cannot join a LiveKit call through this node;
+other communities are not affected.
+
+The node log shows `this pairing is bound to another community`. The Wabi
+server's log shows it too, in a `media token job failed` line, when the last of
+its three tries ends within the 15 seconds it waits.
+
+Ask that server's owner whether this happened. If it did, clear its entry with
+the three steps above. If nothing happened to that server, find out why it names
+another community before you clear anything.
+
+### When the log says another pairing already holds the community
+
+The node cannot tell which of the two servers is the right one. Find out which
+case it is:
+
+1. **The same Wabi server under two addresses**, for example after its address
+   changed. Remove the old address from `wabi.media-node.json` and clear the OLD
+   address with the three steps above. Serve one Wabi server under one address.
+2. **One server was started from a copy of the other's data directory.** Both
+   then have the same id and the same rooms. The copy needs its own: its owner
+   stops that Wabi server, moves `media_rooms.json` out of its data directory and
+   starts it again. It makes a new id with its next media room. If the copy was
+   the one saved here first, clear its entry as well.
+3. **Two different servers.** One of them asked for a community that is not its
+   own, and it may be the one that was saved, not the one that was refused. Ask
+   both owners. A server's own id is `tenant_namespace` in its
+   `media_rooms.json`; it is made at random, so two servers do not get the same
+   one by chance.
+
+In the third case:
+
+- If the refused server is the wrong one, clear nothing.
+- If the saved server is the wrong one: stop the controller, take the wrong
+  server's address out of `wabi.media-node.json`, clear the wrong server's entry,
+  and start the controller. Wait until the log says that the rightful server's
+  community is saved; its next join does that. Only then decide whether to put
+  the other address back.
+
+At start the controller logs one line for any two entries that are already saved
+with the same community. It keeps serving both until you clear one.
 
 ## 5. Trust boundary
 
