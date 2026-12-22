@@ -272,6 +272,7 @@ impl AppState {
                 state.livekit_removals().credentials_changed(&operation);
                 publish_operation(&mut guard, operation);
                 *owner = Some(target);
+                crate::api::tailcat::refresh_private_access(&state.tailcat);
                 state.wdb.invalidate_roster();
                 drop(owner);
                 drop(guard);

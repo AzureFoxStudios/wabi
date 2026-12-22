@@ -254,6 +254,7 @@ pub(crate) async fn recover(
     operations: InstanceOperations,
     io: Option<socketioxide::SocketIo>,
     secret: String,
+    tailcat: Arc<wabi_tailcat::TailcatManager>,
 ) -> Result<bool> {
     operations
         .spawn(async move {
@@ -298,6 +299,7 @@ pub(crate) async fn recover(
             removals.credentials_changed(&wabidb::projections::auth_revocations::Operation::GlobalFloor { epoch });
             revocations.epoch = epoch;
             *owner = Some(user_id);
+            crate::api::tailcat::refresh_private_access(&tailcat);
             drop(owner);
             drop(revocations);
             drop(codes);

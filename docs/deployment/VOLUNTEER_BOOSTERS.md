@@ -112,7 +112,7 @@ are disabled; old preferences are not silently converted into volunteer consent.
 
 ## Tailcat port and device controls
 
-**Admin → Runtime → Private access** shows the private pipe port and its fixed
+**Admin → Infrastructure → Private access** shows the private pipe port and its fixed
 loopback Wabi destination. Admins can select an unused port 1024–65535 distinct
 from the Wabi server port. The new socket is reserved before changing saved
 settings, so conflicts preserve the old configuration. A successful change

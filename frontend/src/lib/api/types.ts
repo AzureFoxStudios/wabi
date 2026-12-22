@@ -186,7 +186,8 @@ export type AdminPolicyKey =
 	| 'ai_space_marking'
 	| 'bot_activity_log'
 	| 'bot_wake'
-	| 'ai_conversation_limits';
+	| 'ai_conversation_limits'
+	| 'call_helper_machines';
 export interface DictionaryEntry {
 	id?: number;
 	term: string;

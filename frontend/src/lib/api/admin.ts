@@ -33,6 +33,7 @@ export type AdminPolicyKey =
 	| 'bot_activity_log'
 	| 'bot_wake'
 	| 'ai_conversation_limits'
+	| 'call_helper_machines'
 	| 'guest_profile_images'
 	| 'guest_default_media';
 

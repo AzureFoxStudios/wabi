@@ -1861,6 +1861,11 @@ async fn apply_report_action(
             CaseActionKind::LiftChannelTimeout => blacklist.remove_channel_restriction(&report.channel_id, target_user_id, true).await,
         },
     };
+    // The ban or its lift is saved: private access follows at once, also when
+    // the sign-out below fails.
+    if result.is_ok() && server_action {
+        crate::api::tailcat::refresh_private_access(&state.tailcat);
+    }
     if result.is_ok() && matches!(action.kind, CaseActionKind::ServerBan) {
         if let Err(error) = state.revoke_user(target_user_id).await {
             // The ban itself is saved, and the account is cut off below.

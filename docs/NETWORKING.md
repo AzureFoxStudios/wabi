@@ -184,6 +184,29 @@ An Authority grants helper capabilities when it creates a pairing token. A helpe
 
 With the December 2026 authorization work (in `main` since 22 December 2026), two things changed for helpers. A helper with the blob-cache capability now sends its node ID and node secret (`x-wabi-node-id`, `x-wabi-node-secret`) when a mirror job fetches a file's bytes and details from `/api/blobs/{hash}`, because those two routes now answer `401` to a caller with neither an account credential nor a paired blob-cache helper's credential. A helper built before that change fails its mirror jobs with `download failed: 401` until it is updated; its pairing stays valid, so update the Authority and its blob-cache helpers together. The helper list and LAN route tokens (`/api/lan/discover`, `/api/lan/route`) are for registered members only: a guest or a bot gets `403`. A LAN route for a media room names only a helper paired with the media relay (call) capability; if none is online the route answers `204`, so a worker-only helper is no longer offered for calls. Routes for blob downloads, uploads and cache reads still go to any online helper that reported a local address. Nobody has checked a real Authority and helper pair after this change.
 
+#### Who may add a call helper machine
+
+On the branch `claude/private-access-bans` only (22 December 2026), not merged or deployed.
+
+A call helper is a machine paired with a code that grants `media_relay`. The owner chooses who may add one, in Admin › Infrastructure. The setting is `call_helper_machines` in `admin_policies.json` (`adminsMayAdd`). While nothing is saved, the owner and admins may. When the file or the value cannot be read, only the owner may. The owner is never refused.
+
+Under "the owner alone":
+
+- only the owner makes a code that grants `media_relay`;
+- a call helper joins only with a code the current owner made;
+- admins see that such a code exists, but not its text;
+- switching to it cancels every unused call helper code, the owner's too, so the owner makes a fresh one afterwards.
+
+Under either choice, a call helper code made by an admin stops working when that admin is banned from the server or is no longer an admin.
+
+The setting does not cover other kinds of helper, machines already paired, removing a machine (any admin may) or community entry points. The built-in helper mode always asks for `media_relay`, so under "the owner alone" only the owner's code brings one online.
+
+A call helper is sent the id of each chat whose call it carries. The id of a direct message contains both people's account numbers, so whoever runs the machine can tell who is in that call. A group's id does not name its members. Private calls are hidden from staff inside the app. That does not hide them from a helper machine that carries them, or from whoever runs the server. The machine is not told who made its pairing code; the server keeps that for the owner and admins.
+
+No Wabi app sends a direct or group call through a helper machine today, but a member of the chat can do it through the API. Carrying calls through a helper is experimental and off in default builds. Saving the setting sends every connected app a signal with nothing in it, so open admin pages read the setting again.
+
+The call relay (TURN) is a different thing. It is set up on the server machine and this setting does not cover it. The username it is given contains the account number of the person who asked for it.
+
 ### WabiDB peer replication — experimental
 
 WabiDB replication transport/security code exists, but the full live-state convergence contract is not proven. It is explicitly gated for developer testing and must not be treated as a normal deployment option.

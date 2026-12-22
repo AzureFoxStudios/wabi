@@ -697,29 +697,17 @@ impl AppState {
                 let owner = owner.clone();
                 let bans = bans.clone();
                 Box::pin(async move {
-                    use crate::api::tailcat::PrivateAccessStanding as Standing;
-                    let standing =
-                        crate::api::tailcat::private_access_standing(&wdb, &bots, user_id).await;
+                    use crate::api::tailcat::{private_access_standing, private_access_verdict};
+                    let standing = private_access_standing(&wdb, &bots, user_id).await;
                     let is_owner = *owner.read().await == Some(user_id);
-                    match standing {
-                        Standing::Member | Standing::Inactive if is_owner => {
-                            wabi_tailcat::KeyOwnerVerdict::Accepted
-                        }
-                        Standing::Member => match bans.is_user_banned(user_id).await {
-                            Some(_) => wabi_tailcat::KeyOwnerVerdict::Refused("banned"),
-                            None => wabi_tailcat::KeyOwnerVerdict::Accepted,
-                        },
-                        Standing::Inactive => wabi_tailcat::KeyOwnerVerdict::Refused("inactive"),
-                        Standing::Guest => wabi_tailcat::KeyOwnerVerdict::Refused("guest"),
-                        Standing::Bot => wabi_tailcat::KeyOwnerVerdict::Refused("bot"),
-                        Standing::NoAccount => {
-                            wabi_tailcat::KeyOwnerVerdict::Refused("no_account")
-                        }
-                        Standing::Unknown => wabi_tailcat::KeyOwnerVerdict::Unknown(format!(
-                            "account {user_id} could not be read"
-                        )),
-                    }
+                    let banned = bans.is_user_banned(user_id).await.is_some();
+                    private_access_verdict(standing, is_owner, banned)
                 })
+            }));
+            let owner = owner_user_id.clone();
+            tailcat.set_server_owner_check(Arc::new(move |user_id| {
+                let owner = owner.clone();
+                Box::pin(async move { *owner.read().await == Some(user_id) })
             }));
         }
         // User-defined Lore roles: seed `<data_dir>/lore_roles.json` when
@@ -941,6 +929,7 @@ impl AppState {
         let owner = Arc::clone(&self.owner_user_id);
         let revocations = Arc::clone(&self.revocations);
         let wdb = Arc::clone(&self.wdb);
+        let tailcat = Arc::clone(&self.tailcat);
         self.instance_operations.spawn(async move {
             let _revocations = revocations.write_owned().await;
             let mut guard = owner.write_owned().await;
@@ -952,6 +941,7 @@ impl AppState {
             }
             wdb.claim_owner(user_id as u64).await?;
             *guard = Some(user_id);
+            crate::api::tailcat::refresh_private_access(&tailcat);
             Ok(true)
         }).await.map_err(|error| wabidb::error::WabiError::InternalInvariantViolated {
             invariant: format!("owner publication task failed; inspect canonical owner state: {error}"),
@@ -1176,6 +1166,14 @@ impl AppState {
     /// The owner's `ai_space_marking` setting ("Admins may mark rooms").
     pub async fn admins_may_mark_ai_spaces(&self) -> bool {
         self.owner_switch_on_when_unset("ai_space_marking", "adminsMayMark").await
+    }
+
+    /// The owner's `call_helper_machines` setting ("Admins can add call helper
+    /// machines"). On when nothing is saved; an unreadable or malformed file
+    /// reads as off, which means the owner alone. Never ask it about the owner:
+    /// they are always allowed.
+    pub async fn admins_may_add_call_helpers(&self) -> bool {
+        self.owner_switch_on_when_unset("call_helper_machines", "adminsMayAdd").await
     }
 
     /// The owner's `bot_blob_downloads` setting ("Bots can download files by
@@ -1543,7 +1541,7 @@ impl AppState {
     /// in one ordered event. A failed write publishes none of those changes.
     pub async fn recover_owner_with_code(&self, code: &str, user_id: i64) -> wabidb::error::Result<bool> {
         crate::recovery_codes::recover(Arc::clone(&self.recovery_codes), Arc::clone(&self.revocations),
-            Arc::clone(&self.owner_user_id), Arc::clone(&self.wdb), crate::recovery_codes::hash_code(code), user_id, self.livekit_removals(), self.instance_operations.clone(), self.socket_io(), self.config.jwt_secret.clone()).await
+            Arc::clone(&self.owner_user_id), Arc::clone(&self.wdb), crate::recovery_codes::hash_code(code), user_id, self.livekit_removals(), self.instance_operations.clone(), self.socket_io(), self.config.jwt_secret.clone(), Arc::clone(&self.tailcat)).await
     }
 }
 

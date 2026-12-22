@@ -770,6 +770,7 @@ fn policy_default(key: &str) -> Value {
         "bot_wake" => json!({ "ownerBotsWakeEachOther": true }),
         "ai_conversation_limits" => json!(crate::bot_conversation::Limits::DEFAULT),
         "guest_profile_images" => json!({ "guestImagesAllowed": true }),
+        "call_helper_machines" => json!({ "adminsMayAdd": true }),
         "guest_default_media" => json!({ "avatarUrl": "", "bannerUrl": "" }),
         _ => json!({}),
     }
@@ -851,6 +852,7 @@ fn is_valid_policy_key(key: &str) -> bool {
             | "ai_conversation_limits"
             | "guest_profile_images"
             | "guest_default_media"
+            | "call_helper_machines"
     )
 }
 
@@ -895,6 +897,13 @@ struct BotActivityLogInput {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct BotWakeInput {
     owner_bots_wake_each_other: bool,
+}
+
+/// The only body the owner may send for `call_helper_machines`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct CallHelperMachinesInput {
+    admins_may_add: bool,
 }
 
 /// The only body the owner may send for `guest_profile_images`.
@@ -1436,7 +1445,7 @@ async fn save_policy(
     }
     // The owner check for the switch runs before the body is read, so a
     // non-owner gets the same refusal whatever the body is.
-    let owner_only = matches!(key.as_str(), "staff_peer_actions" | "ai_space_marking" | "bot_blob_downloads" | "bots_paused" | "bot_activity_log" | "bot_wake" | "ai_conversation_limits" | "guest_profile_images");
+    let owner_only = matches!(key.as_str(), "staff_peer_actions" | "ai_space_marking" | "bot_blob_downloads" | "bots_paused" | "bot_activity_log" | "bot_wake" | "ai_conversation_limits" | "guest_profile_images" | "call_helper_machines");
     if owner_only && !state.is_owner(actor).await {
         return json_error(
             StatusCode::FORBIDDEN,
@@ -1626,6 +1635,41 @@ async fn save_policy(
         if requested {
             let settled = state.wait_for_admitted_bot_work(std::time::Duration::from_secs(10)).await;
             return Json(json!({ "key": key, "config": value, "inFlightSettled": settled })).into_response();
+        }
+        return Json(json!({ "key": key, "config": value })).into_response();
+    }
+    if key == "call_helper_machines" {
+        let requested = match serde_json::from_value::<CallHelperMachinesInput>(input.config.clone()) {
+            Ok(input) => input.admins_may_add,
+            Err(_) => return json_error(StatusCode::BAD_REQUEST, r#"Send {"adminsMayAdd": true|false}"#),
+        };
+        // Alone from here on: no code is made or used while the rule changes.
+        let _rule = state.node_registry.change_call_helper_rule().await;
+        let mut guard: tokio::sync::RwLockWriteGuard<'_, PolicyStore> = store.write().await;
+        // A settings file that cannot be read is left as it is, and nothing is cancelled.
+        if let Err(error) = guard.get(&key) {
+            return policy_unavailable(&error);
+        }
+        let mut cancelled = 0;
+        if !requested {
+            cancelled = match state.node_registry.expire_unused_call_helper_tokens().await {
+                Ok(count) => count,
+                Err(error) => return policy_unavailable(&error.into()),
+            };
+        }
+        let value = json!({
+            "adminsMayAdd": requested,
+            "changedBy": actor,
+            "changedAt": chrono::Utc::now().to_rfc3339(),
+        });
+        if let Err(error) = guard.set(key.clone(), value.clone()) {
+            return policy_unavailable(&error);
+        }
+        drop(guard);
+        drop(_rule);
+        tracing::info!(actor, admins_may_add = requested, cancelled, "call_helper_machines setting saved");
+        if let Some(io) = state.socket_io() {
+            let _ = io.broadcast().emit("call-helper-machines-updated", &json!({})).await;
         }
         return Json(json!({ "key": key, "config": value })).into_response();
     }

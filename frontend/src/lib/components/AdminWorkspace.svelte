@@ -60,7 +60,6 @@
 	import FrontendMetadataPanel from './admin/FrontendMetadataPanel.svelte';
 	import AdminUserList from './admin/AdminUserList.svelte';
 	import AdminPasswordReset from './admin/AdminPasswordReset.svelte';
-	import TailcatPanel from './admin/TailcatPanel.svelte';
 	import TailcatCallout from './admin/TailcatCallout.svelte';
 
 	let { section = 'all' }: { section?: 'all' | 'users' | 'roles' | 'channels' | 'ai' | 'gates' | 'payments' | 'runtime' | 'branding' | 'settings' } = $props();
@@ -983,8 +982,6 @@
 			onRefresh={refreshCompressionPanel}
 			onResetMetrics={resetCompressionPanelMetrics}
 		/>
-
-		<TailcatPanel canManageAdmin={canManageRoles} />
 	{/if}
 	{:else if section === 'branding'}
 	{#if canManageRoles}

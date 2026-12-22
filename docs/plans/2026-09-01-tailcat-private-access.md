@@ -18,7 +18,8 @@ cognitive-friction ON toggle, localhost-only services).
    server for?"; private → listener on + one legibility screen; public → off.
 2. **Per-member keys, no shared tokens** — client keypairs, pubkey registered
    against the Wabi account, `--allow nodekey:…` pinning on the listener.
-   Revocation drops only that member, live.
+   Revoking, blocking or registering a key restarts the listener: only that device is refused, but
+   every open tunnel drops for a moment (rarely twice).
 3. **Event-sourced hot config** (mesh env-var pattern explicitly rejected) —
    settings as domain events → projections → live push; every change audited
    and one-event reversible. In-memory projection maps only; no postcard
@@ -46,9 +47,8 @@ including keys registered before the rule, using the account check `AppState::ne
 Blocked devices still come from all keys, so a block holds whoever holds the device. An owner
 whose account cannot be read is left off and checked again after a bounded delay. Since
 `e989145` (answer P1) the same check also leaves off the keys of server-banned and switched-off
-accounts, never the owner's, and takes them back when that ends; nothing re-runs it when a ban is
-saved yet, so it takes effect at the next listener start or restart (task
-`p1-server-ban-and-lift-refresh-private-access`). `keys.json` is
+accounts, never the owner's, and takes them back when that ends; since `0071936`
+(branch `claude/private-access-bans`) it runs again as soon as a server ban or its lift is saved. `keys.json` is
 never rewritten for this: refused keys stay in it until an admin forgets them. One catch: the
 desktop app uses one fixed key per computer, and a key another account already holds cannot be
 registered again (409 `DEVICE_KEY_HELD` since `06910fd`, answer P2: "Ask the server owner or an
@@ -56,6 +56,12 @@ admin to forget the old key"; before that it was 400 "Device key belongs to anot
 account and cannot register the same computer until an admin forgets the old guest key (admins
 outrank guests, so they can). This decides who gets a way in; it is not a privacy promise — the
 pipe stays transport only (decision 6).
+
+**Bans (answer P1 (a); built in `0071936` on the branch `claude/private-access-bans`, not merged or
+deployed).** A server ban or a switched-off account keeps that person's devices off the tunnel until
+it ends; a channel ban or a timeout does not. The owner is never cut off, also when the owner's
+account or `keys.json` cannot be read. Design:
+`docs/plans/2026-12-22-private-access-bans-and-call-helpers.md`.
 
 ## Phase 1 spike — what was verified (2026-09-01, all PASS)
 
