@@ -42,6 +42,7 @@
 <style>
 	.departure {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: 8px;
 		min-width: 0;
 	}
@@ -55,5 +56,17 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 8px;
+	}
+	/* Long labels wrap on a narrow phone instead of widening the page. */
+	.departure__controls :global(.w-seg) {
+		flex: 0 1 auto;
+		align-items: stretch;
+		max-width: 100%;
+	}
+	.departure__controls :global(.w-seg > button) {
+		height: auto;
+		min-height: 26px;
+		padding-block: 4px;
+		white-space: normal;
 	}
 </style>

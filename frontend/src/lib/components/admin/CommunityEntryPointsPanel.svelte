@@ -158,12 +158,12 @@
 </section>
 
 <style>
-	.entry-points{display:grid;gap:var(--space-3);padding:var(--space-5);border:1px solid var(--w-line-strong);border-radius:calc(14px * var(--w-rs, 1));background:var(--w-bg2)}
+	.entry-points{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-3);padding:var(--space-5);border:1px solid var(--w-line-strong);border-radius:calc(14px * var(--w-rs, 1));background:var(--w-bg2)}
 	header{display:flex;justify-content:space-between;gap:var(--space-3);flex-wrap:wrap}h3,p{margin:0}header p,.hint,dt{color:var(--w-mute)}
 	.identity{display:grid;gap:var(--space-2);margin:0}.identity div{display:grid;grid-template-columns:9rem minmax(0,1fr);gap:var(--space-2)}dd{margin:0;overflow-wrap:anywhere}
 	.rows{display:grid;gap:var(--space-3)}.entry-row{display:grid;grid-template-columns:minmax(7rem,1fr) minmax(7rem,0.7fr) minmax(12rem,2fr) auto;gap:var(--space-2);align-items:end}
-	label{display:grid;gap:var(--space-1);min-width:0;color:var(--w-mute)}input,select,button{font:inherit;border:1px solid var(--w-line-strong);border-radius:calc(10px * var(--w-rs, 1));padding:var(--space-2);background:var(--w-raise);color:var(--w-text)}input{width:100%;box-sizing:border-box}button{cursor:pointer;white-space:nowrap}button:disabled{opacity:.55;cursor:not-allowed}
+	label{display:grid;gap:var(--space-1);min-width:0;color:var(--w-mute)}input,select,button{font:inherit;border:1px solid var(--w-line-strong);border-radius:calc(10px * var(--w-rs, 1));padding:var(--space-2);background:var(--w-raise);color:var(--w-text)}input,select{width:100%;box-sizing:border-box}button{cursor:pointer;white-space:nowrap}button:disabled{opacity:.55;cursor:not-allowed}
 	.actions{display:flex;align-items:end;gap:var(--space-2);flex-wrap:wrap}.actions label{min-width:12rem}.publish{background:var(--w-accent);color:var(--w-on-accent)}
 	.error{color:var(--w-danger)}.notice{color:var(--w-text)}code{overflow-wrap:anywhere}.read-only{margin:0;padding-left:var(--space-5)}
-	@media(max-width:720px){.entry-row{grid-template-columns:1fr 1fr}.entry-row label:nth-child(3){grid-column:1/-1}.identity div{grid-template-columns:1fr}}
+	@media(max-width:720px){.entry-row{grid-template-columns:repeat(2,minmax(0,1fr))}.entry-row label:nth-child(3){grid-column:1/-1}.identity div{grid-template-columns:1fr}}
 </style>
