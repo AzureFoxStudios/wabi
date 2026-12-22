@@ -394,6 +394,7 @@ call_relay_read() {
       if [[ "$rest" == *"$quote"* ]]; then
         inner="${rest%%"$quote"*}"
         rest="${rest#*"$quote"}"
+        rest="${rest%"${rest##*[![:blank:]]}"}"
         # Compose drops what follows the closing quote; bash joins it on.
         readings+=("$inner" "$inner$rest")
         continue
@@ -404,7 +405,8 @@ call_relay_read() {
     if [[ "$prefix" != "$variant" ]]; then
       readings+=("${prefix%"${prefix##*[![:space:]]}"}")
     fi
-    readings+=("$variant")
+    # Without quotes, no reader keeps the blanks at the end of the line.
+    readings+=("${variant%"${variant##*[![:blank:]]}"}")
   done
   seen=$'\n'
   for reading in "${readings[@]}"; do

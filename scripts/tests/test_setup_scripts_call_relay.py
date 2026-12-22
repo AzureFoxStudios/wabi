@@ -324,6 +324,23 @@ class LaunchShCallRelayTest(unittest.TestCase):
         self.assertIn('TURN_HMAC_KEY', output)
         self.assertNotIn('other', output)
 
+    def test_a_space_after_a_secret_is_not_a_difference(self):
+        # Compose and bash both drop it, so coturn and the server get one secret.
+        for name, secrets in (
+                ('after the key', 'TURN_HMAC_KEY=k1 \nWABI_TURN_SECRET=k1\n'),
+                ('after the secret', 'TURN_HMAC_KEY=k1\nWABI_TURN_SECRET=k1 \n'),
+                ('after a key in quotes', 'TURN_HMAC_KEY="k1" \nWABI_TURN_SECRET=k1\n'),
+                ('after the only secret', 'TURN_HMAC_KEY="k1" \n')):
+            for switch in ('', 'WABI_TURN_ENABLED=true\nWABI_TURN_URI=turn:203.0.113.7:3478\n'):
+                with self.subTest(space=name, switch=bool(switch)):
+                    env_file, code, output, _ = self.run_settle(
+                        secrets + 'TURN_EXTERNAL_IP=203.0.113.7\n' + switch, profile=True)
+                    self.assertEqual(code, 0, output)
+                    self.assertEqual(self.file_values(env_file).get('WABI_TURN_ENABLED'), 'true', output)
+                    self.assertTrue(env_file.read_text().startswith(secrets), 'a secret line changed')
+                    self.assertIn('Call relay: on at turn:203.0.113.7:3478', output)
+                    self.assertNotIn('Warning', output)
+
     # 9
     def test_values_the_server_refuses_stop_the_script(self):
         for value, profile in [('maybe', True), ('maybe', False), ('', False), ('', True)]:
@@ -1309,6 +1326,15 @@ class CallRelayLibraryTest(unittest.TestCase):
                 on + f'WABI_TURN_SECRET={key2}\n', {}, 'on', 'skip', 'set',
                 'the secret the server signs with (WABI_TURN_SECRET) differs from TURN_HMAC_KEY'),
             'the same secret': (on + f'WABI_TURN_SECRET={key}\n', {}, 'on', 'use', 'set', ''),
+            # No reader keeps blanks at the end of a line that has no quotes round them.
+            'the same secret, a space after the key': (
+                on.replace(secret, f'TURN_HMAC_KEY={key} \n') + f'WABI_TURN_SECRET={key}\n', {},
+                'on', 'use', 'set', ''),
+            'the same secret, a space after it': (
+                on + f'WABI_TURN_SECRET={key} \n', {}, 'on', 'use', 'set', ''),
+            'a space inside the quotes of one, a bare space after the other': (
+                on.replace(secret, f'TURN_HMAC_KEY={key} \n') + f'WABI_TURN_SECRET="{key} "\n', {},
+                'on', 'skip', 'set', 'differs from TURN_HMAC_KEY'),
             'a key with a comment': (
                 on.replace(secret, f'TURN_HMAC_KEY={key} # mine\n'), {}, 'on', 'unsure', 'set',
                 'coturn and the server may read the TURN_HMAC_KEY line in .env differently'),
