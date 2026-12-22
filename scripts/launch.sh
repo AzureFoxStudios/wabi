@@ -270,32 +270,6 @@ settle_call_relay_env() {
   local RELAY_PRESENT="" RELAY_READINGS="" RELAY_OPAQUE="" RELAY_VERDICTS="" RELAY_VERDICT="" RELAY_CERTAIN=""
   local crlf_warning='[launch] Warning: .env has Windows line endings (CR). coturn gets TURN_HMAC_KEY and TURN_EXTERNAL_IP through this script with the CR kept and will not start. Save .env with Unix line endings (for example: cp .env .env.crlf-copy && sed -i "s/\r$//" .env) and run again.'
 
-  # Reads the line in force for KEY (the last one) the ways an env-file
-  # reader such as Docker Compose, docker-compose v1 or podman-compose may
-  # read it. Sets RELAY_PRESENT (yes, no, or maybe when every matching line
-  # uses export), RELAY_READINGS (the possible values, one per line, with no
-  # duplicates) and RELAY_OPAQUE (true when launch.sh cannot list every
-  # reading: '$', a backquote, a backslash, an unclosed quote, export, spaces
-  # around '=' or before the key, or a value or reading whose first or last
-  # character is not printable ASCII: the server's trim strips Unicode spaces
-  # such as U+00A0, which the C-locale trim here keeps). Never prints a value.
-
-  # Reads KEY with call_relay_read and maps each reading to what the server makes
-  # of it (config.rs TurnStartupConfig): WABI_TURN_ENABLED gives off, on or
-  # refused; WABI_TURN_URI gives ok or refused; a secret gives blank or set;
-  # any other key gives its trimmed, lowercased value. A missing line gives
-  # off, refused or missing. Sets RELAY_VERDICTS (one per line), RELAY_CERTAIN
-  # (true when the line is not opaque, not maybe, and every reading agrees)
-  # and RELAY_VERDICT (that verdict, or "mixed").
-
-  # Trims spaces, tabs and CR at both ends, as the server's trim does for
-  # ASCII (non-ASCII edges make a line opaque instead).
-
-  # The first reading: CR dropped, quotes and any comment stripped.
-
-  # Compares two reading lists: equal (one reading each, the same), differs
-  # (no pair is equal) or maybe.
-
   # Names a line launch.sh cannot read for sure, once. Never prints a value.
   _relay_unsure() {
     if [[ "$unsure_said" != *" $1 "* ]]; then
@@ -353,7 +327,7 @@ settle_call_relay_env() {
     elif [[ "$hmac_generate" == "true" ]]; then
       secret_in_force=set
     else
-      call_relay_verdict_of TURN_HMAC_KEY
+      call_relay_verdict_of TURN_HMAC_KEY "$ENV_FILE"
       if [[ "$RELAY_CERTAIN" == "true" && "$RELAY_VERDICT" == "set" && "$RELAY_READINGS" == *$'\n'* ]]; then
         secret_in_force=hmac_maybe
       elif [[ "$RELAY_CERTAIN" == "true" && "$RELAY_VERDICT" == "set" ]]; then
@@ -377,10 +351,6 @@ settle_call_relay_env() {
   _relay_line_number() {
     grep -nE "^$1=" "$ENV_FILE" 2>/dev/null | tail -n 1 | cut -d: -f1 || true
   }
-  # Where the relay address $1 points, compared with TURN_EXTERNAL_IP's
-  # $host: sets uri_host and uri_where (here, elsewhere or unknown). Host
-  # names are not resolved, so they stay unknown.
-
   # The report for a relay address that certainly names another machine.
   _relay_elsewhere_line() {
     echo "[launch] Call relay: on, using WABI_TURN_URI from .env (set by you), which names $CALL_RELAY_URI_HOST, while TURN_EXTERNAL_IP gives $host. The coturn this run started is not that relay; that relay must use the same secret as the server. If WABI_TURN_URI should name this machine, fix it."
@@ -390,7 +360,7 @@ settle_call_relay_env() {
   # hmac_generate, hmac_key and the plan_* values, which _relay_commit writes.
   # Its only stops (exit 1) therefore come before any write.
   _relay_decide() {
-  call_relay_verdict_of WABI_TURN_ENABLED
+  call_relay_verdict_of WABI_TURN_ENABLED "$ENV_FILE"
   enabled_present="$RELAY_PRESENT"; enabled_certain="$RELAY_CERTAIN"
   enabled="$RELAY_VERDICT"; enabled_verdicts="$RELAY_VERDICTS"
   if [[ "$enabled_certain" == "true" ]]; then
@@ -399,12 +369,12 @@ settle_call_relay_env() {
   elif [[ $'\n'"$enabled_verdicts"$'\n' == *$'\n'on$'\n'* ]]; then
     enabled_any_on=true
   fi
-  call_relay_verdict_of WABI_TURN_URI
+  call_relay_verdict_of WABI_TURN_URI "$ENV_FILE"
   uri_present="$RELAY_PRESENT"; uri_certain="$RELAY_CERTAIN"
-  call_relay_verdict_of WABI_TURN_SECRET
+  call_relay_verdict_of WABI_TURN_SECRET "$ENV_FILE"
   secret_present="$RELAY_PRESENT"; secret_certain="$RELAY_CERTAIN"
   secret_verdict="$RELAY_VERDICT"; secret_readings="$RELAY_READINGS"
-  call_relay_verdict_of LAUNCH_CALL_RELAY_SWITCH
+  call_relay_verdict_of LAUNCH_CALL_RELAY_SWITCH "$ENV_FILE"
   mark_certain="$RELAY_CERTAIN"; mark="$RELAY_VERDICT"
   if [[ "$enabled_certain" == "true" && "$uri_certain" == "true" && "$mark_certain" == "true" ]]; then
     lines_certain=true
@@ -424,7 +394,7 @@ settle_call_relay_env() {
     # coturn reads TURN_HMAC_KEY; write one only when the file certainly has
     # none: no line, or a plain line whose every reading is empty or a
     # placeholder (upsert_env_file_key then replaces that line in place).
-    call_relay_verdict_of TURN_HMAC_KEY
+    call_relay_verdict_of TURN_HMAC_KEY "$ENV_FILE"
     hmac_readings="$RELAY_READINGS"
     hmac_key="$(call_relay_first_reading)"
     hmac_placeholder=false
@@ -462,7 +432,7 @@ settle_call_relay_env() {
       if [[ "$mark" == "paused" && "$mark_certain" == "true" ]]; then
         # Switch back on only when the URI in force is one the server accepts
         # and the secret in force is set.
-        call_relay_verdict_of WABI_TURN_URI
+        call_relay_verdict_of WABI_TURN_URI "$ENV_FILE"
         paused_uri=""
         if [[ "$RELAY_CERTAIN" != "true" ]]; then
           paused_uri="a line launch.sh cannot read for sure"
@@ -543,7 +513,7 @@ settle_call_relay_env() {
   if [[ "$enabled_any_on" != "true" ]]; then
     return 0
   fi
-  call_relay_verdict_of WABI_TURN_URI
+  call_relay_verdict_of WABI_TURN_URI "$ENV_FILE"
   uri_present="$RELAY_PRESENT"; uri_certain="$RELAY_CERTAIN"; uri_verdict="$RELAY_VERDICT"
   uri_value="$(call_relay_first_reading)"
   if [[ -n "$plan_uri" ]]; then
@@ -557,7 +527,7 @@ settle_call_relay_env() {
     secret_certain=false
   else
     secret_key=TURN_HMAC_KEY
-    call_relay_verdict_of TURN_HMAC_KEY
+    call_relay_verdict_of TURN_HMAC_KEY "$ENV_FILE"
     secret_certain="$RELAY_CERTAIN"; secret_verdict="$RELAY_VERDICT"
     if [[ "$hmac_generate" == "true" ]]; then
       # The key this run will write.

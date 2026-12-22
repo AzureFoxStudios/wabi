@@ -25,6 +25,7 @@ CONFIG_RS = ROOT / 'core' / 'crates' / 'wabi-server' / 'src' / 'config.rs'
 COMPOSE = ROOT / 'docker-compose.yml'
 TEMPLATE = ROOT / 'turn-server' / 'turnserver.conf.template'
 TURN_URIS = json.loads((ROOT / 'scripts' / 'tests' / 'fixtures' / 'turn_uris.json').read_text())
+ENV_SHAPES = json.loads((ROOT / 'scripts' / 'tests' / 'fixtures' / 'call-relay-env-shapes.json').read_text())
 CALL_RELAY_LIB = ROOT / 'scripts' / 'lib' / 'call-relay.sh'
 
 FUNCTIONS = ['upsert_env_file_key', 'generate_secret',
@@ -73,6 +74,18 @@ def relay_rules_defined_in(text: str) -> list:
     return sorted(names & set(re.findall(r'(?m)^\s*(\w+)\(\)\s*\{', text)))
 
 
+def shell_environment(lang: str | None = None, drop=()) -> dict:
+    """The caller's environment without anything that changes how .env is read."""
+    drop = ('WABI_TURN_', 'TURN_', 'LAUNCH_CALL_RELAY', 'RELAY_', *drop)
+    if lang is not None:
+        # LC_ALL and the LC_* names win over LANG, so they would decide instead.
+        drop += ('LC_', 'LANG')
+    env = {k: v for k, v in os.environ.items() if not k.startswith(drop)}
+    if lang is not None:
+        env['LANG'] = lang
+    return env
+
+
 def top_level_lines(text: str):
     """Yield (index, line) for lines outside function bodies and heredocs."""
     depth = 0
@@ -96,13 +109,13 @@ def top_level_lines(text: str):
 
 
 class LaunchShCallRelayTest(unittest.TestCase):
-    def run_settle(self, env_text: str, profile: bool, env_file: pathlib.Path | None = None,
-                   extra: str = ''):
+    def run_settle(self, env_text: str | bytes, profile: bool, env_file: pathlib.Path | None = None,
+                   extra: str = '', lang: str | None = None):
         if env_file is None:
             directory = tempfile.mkdtemp()
             self.addCleanup(lambda: subprocess.run(['rm', '-rf', directory]))
             env_file = pathlib.Path(directory) / '.env'
-            env_file.write_text(env_text)
+            env_file.write_bytes(env_text if isinstance(env_text, bytes) else env_text.encode())
         functions = '\n'.join(function_text(name) for name in FUNCTIONS)
         script = '\n'.join([
             'set -euo pipefail',
@@ -119,9 +132,8 @@ class LaunchShCallRelayTest(unittest.TestCase):
             'echo "EXPORT WABI_TURN_ENABLED=$(printenv WABI_TURN_ENABLED || true)"',
             'echo "EXPORT WABI_TURN_URI=$(printenv WABI_TURN_URI || true)"',
         ])
-        env = {k: v for k, v in os.environ.items()
-               if not k.startswith(('WABI_TURN_', 'TURN_', 'LAUNCH_CALL_RELAY'))}
-        result = subprocess.run(['bash', '-c', script], capture_output=True, text=True, env=env)
+        result = subprocess.run(['bash', '-c', script], capture_output=True, text=True, errors='replace',
+                                env=shell_environment(lang))
         output = result.stdout + result.stderr
         exports = dict(re.findall(r'^EXPORT (\w+)=(.*)$', result.stdout, re.M))
         return env_file, result.returncode, output, exports
@@ -697,6 +709,38 @@ class LaunchShCallRelayTest(unittest.TestCase):
                 checked += 1
         self.assertGreater(checked, 6)
 
+    def test_a_line_named_relay_env_file_changes_nothing(self):
+        # The relay lines are read from .env and from no file .env names.
+        directory = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: subprocess.run(['rm', '-rf', str(directory)]))
+        other = directory / 'other.env'
+        other.write_text('TURN_EXTERNAL_IP=203.0.113.7\n')
+        text = ('TURN_HMAC_KEY=zq-operator-key\nTURN_EXTERNAL_IP=203.0.113.7\nWABI_TURN_ENABLED=true\n'
+                'WABI_TURN_URI=turn:203.0.113.7:3478\n')
+        named = text + f'RELAY_ENV_FILE={other}\n'
+        plain_file, plain_code, plain_output, plain_exports = self.run_settle(text, profile=True)
+        env_file, code, output, exports = self.run_settle(named, profile=True)
+        self.assertTrue(env_file.read_text() == named, '.env was changed, going by another file')
+        self.assertTrue(exports == plain_exports, 'coturn gets another key or relay setting')
+        self.assertEqual((code, output), (plain_code, plain_output))
+
+    def test_an_odd_byte_does_not_cost_the_operator_their_key(self):
+        # A null byte in any line hid every relay line, and a byte that is not
+        # UTF-8 hid its own line in a UTF-8 locale. The script then made a new key.
+        rest = b'TURN_EXTERNAL_IP=203.0.113.7\nWABI_TURN_ENABLED=true\nWABI_TURN_URI=turn:203.0.113.7:3478\n'
+        cases = {
+            'a null byte in another line': b'NOTE=a\0b\nTURN_HMAC_KEY=zq-operator-key\n',
+            'a Latin-1 comment on the key line': b'TURN_HMAC_KEY=zq-operator-key # cl\xe9\n',
+        }
+        for lang in ('C', 'C.UTF-8'):
+            for name, lines in cases.items():
+                with self.subTest(case=name, lang=lang):
+                    env_file, code, output, exports = self.run_settle(lines + rest, profile=True, lang=lang)
+                    self.assertEqual(code, 0, output)
+                    self.assertTrue(env_file.read_bytes() == lines + rest, '.env was changed')
+                    self.assertTrue(exports['TURN_HMAC_KEY'] == 'zq-operator-key', 'coturn gets another key')
+                    self.assertNotIn('Wrote TURN_HMAC_KEY', output)
+
     # Checks before it writes (f3c-launch-relay-checks-before-it-writes).
     PAUSED_LINES = ('WABI_TURN_ENABLED', 'WABI_TURN_URI', 'LAUNCH_CALL_RELAY_SWITCH')
 
@@ -1019,6 +1063,76 @@ class CallRelayLibraryTest(unittest.TestCase):
         self.assertEqual(answers['STATE'], 'refused', answers)
         for secret in ('zq-pass', 'zq-shared-secret'):
             self.assertNotIn(secret, answers['REASON'])
+
+    SHAPE_KEYS = ('WABI_TURN_ENABLED', 'WABI_TURN_URI', 'WABI_TURN_SECRET', 'TURN_HMAC_KEY',
+                  'TURN_EXTERNAL_IP')
+
+    def read_shapes(self, lang: str) -> list:
+        """What the library reads for each key of each shape: certain, verdict, the readings, and
+        whether the server accepts the address Compose gives it."""
+        directory = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: subprocess.run(['rm', '-rf', str(directory)]))
+        for number, shape in enumerate(ENV_SHAPES['shapes']):
+            (directory / f'{number}.env').write_bytes(shape['env'].encode('latin-1'))
+            (directory / f'{number}.uri').write_text(shape['compose']['server'].get('WABI_TURN_URI', '').strip())
+        script = '\n'.join([
+            'set -euo pipefail',
+            f'source {str(CALL_RELAY_LIB)!r}',
+            f'cd {str(directory)!r}',
+            f'for (( number = 0; number < {len(ENV_SHAPES["shapes"])}; number++ )); do',
+            f'  for key in {" ".join(self.SHAPE_KEYS)}; do',
+            '    call_relay_verdict_of "$key" "$number.env"',
+            '    printf "%s\\0" "$RELAY_CERTAIN" "$RELAY_VERDICT" "$RELAY_READINGS"',
+            '  done',
+            '  if call_relay_uri_ok "$(cat "$number.uri")"; then printf "ok\\0"; else printf "refused\\0"; fi',
+            'done',
+        ])
+        result = subprocess.run(['bash', '-c', script], capture_output=True, env=shell_environment(lang))
+        self.assertEqual((result.returncode, result.stderr), (0, b''))
+        words = result.stdout.decode('latin-1').split('\0')
+        size = 3 * len(self.SHAPE_KEYS) + 1
+        self.assertEqual(len(words), size * len(ENV_SHAPES['shapes']) + 1)
+        answers = []
+        for number in range(len(ENV_SHAPES['shapes'])):
+            row = words[number * size:(number + 1) * size]
+            answers.append(({key: (row[3 * i] == 'true', row[3 * i + 1],
+                                   [reading.strip() for reading in row[3 * i + 2].split('\n')])
+                             for i, key in enumerate(self.SHAPE_KEYS)}, row[-1]))
+        return answers
+
+    def test_the_reader_agrees_with_compose_or_says_it_cannot_be_sure(self):
+        # The table holds what the real Compose CLI read; no docker is needed here.
+        self.assertGreater(len(ENV_SHAPES['shapes']), 50)
+        for lang in ('C', 'C.UTF-8'):
+            for shape, (answers, uri) in zip(ENV_SHAPES['shapes'], self.read_shapes(lang), strict=True):
+                server, coturn = shape['compose']['server'], shape['compose']['coturn']
+                for key, (certain, verdict, readings) in answers.items():
+                    with self.subTest(shape=shape['name'], key=key, lang=lang):
+                        value = server.get(key)
+                        text = (value or '').strip()
+                        if key == 'WABI_TURN_ENABLED':
+                            compose = {'true': 'on', '1': 'on', 'false': 'off', '0': 'off'}.get(
+                                text.lower(), 'off' if value is None else 'refused')
+                        elif key == 'WABI_TURN_URI':
+                            compose = uri
+                        elif key == 'TURN_EXTERNAL_IP':
+                            compose = text.lower()
+                        else:
+                            compose = 'missing' if value is None else 'set' if text else 'blank'
+                        said = verdict if certain else 'cannot be sure'
+                        self.assertEqual(said, 'cannot be sure' if key in shape['unsure'] else compose)
+                        if certain:
+                            # Every value Compose gives the server or coturn is a reading.
+                            for given in {text, (coturn.get(key) or '').strip()} - {''}:
+                                self.assertTrue(given.encode().decode('latin-1') in readings,
+                                                'Compose reads a value the script did not list')
+
+    def test_the_reader_does_not_depend_on_the_locale(self):
+        for shape, (plain, _), (utf8, _) in zip(ENV_SHAPES['shapes'], self.read_shapes('C'),
+                                                self.read_shapes('C.UTF-8'), strict=True):
+            with self.subTest(shape=shape['name']):
+                self.assertEqual({key: answer[:2] for key, answer in utf8.items()},
+                                 {key: answer[:2] for key, answer in plain.items()})
 
     def test_a_run_that_switches_the_relay_on_leaves_the_dot_env_bytes_and_mtime_alone(self):
         """launch.sh writes .env; the library's verdict never does."""

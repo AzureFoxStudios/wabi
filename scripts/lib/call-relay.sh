@@ -32,7 +32,6 @@ RELAY_OPAQUE=""
 RELAY_VERDICTS=""
 RELAY_CERTAIN=""
 RELAY_VERDICT=""
-RELAY_ENV_FILE=""
 
 turn_relay_host_from_external_ip() {
   local raw="${1:-}"
@@ -261,6 +260,9 @@ call_relay_uri_reason() {
   fi
 }
 
+# Where the relay address $1 points, compared with $2, the relay host
+# TURN_EXTERNAL_IP gives: sets CALL_RELAY_URI_HOST and CALL_RELAY_WHERE (here,
+# elsewhere or unknown). Host names are not resolved, so they stay unknown.
 call_relay_where() {
   local LC_ALL=C uri_host="${1#*:}" host="$2"
   [[ "${1,,}" == turn:* || "${1,,}" == turns:* ]] || uri_host="$1"
@@ -281,30 +283,44 @@ call_relay_where() {
   fi
 }
 
+# Reads the line in force for KEY (the last one) in FILE the ways an env-file
+# reader such as Docker Compose, docker-compose v1 or podman-compose may read
+# it. Compose also takes "KEY: value", and a byte-order mark or a no-break space
+# before the key. Sets RELAY_PRESENT (yes, no, or maybe when no matching line is
+# a plain KEY=), RELAY_READINGS (the possible values, one per line, with no
+# duplicates) and RELAY_OPAQUE (true when it cannot list every reading: '$', a
+# backquote, a backslash, an unclosed quote, export, KEY: instead of KEY=,
+# anything round '=' or before the key, or a value or reading whose first or last
+# character is not printable ASCII: the server's trim strips Unicode spaces such
+# as U+00A0, which the C-locale trim here keeps). Never prints a value.
+#
+# grep and tr are given LC_ALL=C themselves, because the local one does not
+# reach them: in a UTF-8 locale grep skips a line with a byte that is not UTF-8.
+# -a and tr keep a null byte in the file from hiding the lines.
 call_relay_read() {
-  local LC_ALL=C key="${2:-}" file="${1:-${RELAY_ENV_FILE:-${ENV_FILE:-}}}"
-  if [[ "$file" == "" || "$file" == -* ]]; then file="$key"; key="${2:-}"; fi
+  local LC_ALL=C file="$1" key="$2"
   local found line value base variant quote inner rest prefix reading seen
   local -a readings=()
   local comment_pattern='[[:space:]]#*'
   RELAY_PRESENT=no
   RELAY_READINGS=""
   RELAY_OPAQUE=false
-  found="$(grep -E "^[[:space:]]*(export[[:space:]]+)?${key}[[:space:]]*=" "$file" 2>/dev/null || true)"
+  found="$(LC_ALL=C grep -aE "^[^[:graph:]]*(export[^[:graph:]]+)?${key}[^[:graph:]]*[=:]" -- "$file" 2>/dev/null \
+    | LC_ALL=C tr '\000' '\001' || true)"
   if [[ -z "$found" ]]; then
     return 0
   fi
-  if grep -Eq "^[[:space:]]*${key}[[:space:]]*=" "$file" 2>/dev/null; then
+  if LC_ALL=C grep -aEq "^[[:space:]]*${key}[[:space:]]*=" -- "$file" 2>/dev/null; then
     RELAY_PRESENT=yes
   else
     RELAY_PRESENT=maybe
   fi
   line="${found##*$'\n'}"
-  if [[ "$line" =~ ^[[:space:]] ]]; then
+  if [[ "$line" =~ ^[^[:graph:]] ]]; then
     RELAY_OPAQUE=true
-    line="${line#"${line%%[![:space:]]*}"}"
+    line="${line#"${line%%[[:graph:]]*}"}"
   fi
-  if [[ "$line" =~ ^export[[:space:]]+ ]]; then
+  if [[ "$line" =~ ^export[^[:graph:]]+ ]]; then
     RELAY_OPAQUE=true
     line="${line#"${BASH_REMATCH[0]}"}"
   fi
@@ -312,7 +328,7 @@ call_relay_read() {
   if [[ "$line" != =* ]]; then
     RELAY_OPAQUE=true
   fi
-  value="${line#*=}"
+  value="${line#*[=:]}"
   base="${value%$'\r'}"
   if [[ "$base" =~ ^[[:space:]] || "$base" == *[\$\`\\]* ]]; then
     RELAY_OPAQUE=true
@@ -327,10 +343,8 @@ call_relay_read() {
       if [[ "$rest" == *"$quote"* ]]; then
         inner="${rest%%"$quote"*}"
         rest="${rest#*"$quote"}"
-        if [[ "$rest" =~ ^[[:space:]]*$ || "$rest" =~ ^[[:space:]]+# ]]; then
-          readings+=("$inner")
-        fi
-        readings+=("$inner$rest")
+        # Compose drops what follows the closing quote; bash joins it on.
+        readings+=("$inner" "$inner$rest")
         continue
       fi
       RELAY_OPAQUE=true
@@ -356,8 +370,17 @@ call_relay_read() {
   done
 }
 
+# Reads KEY in FILE with call_relay_read and maps each reading to what the server
+# makes of it (config.rs TurnStartupConfig): WABI_TURN_ENABLED gives off, on or
+# refused; WABI_TURN_URI gives ok or refused; a secret gives blank or set; any
+# other key gives its trimmed, lowercased value. A missing line gives off,
+# refused or missing. Sets RELAY_VERDICTS (one per line), RELAY_CERTAIN (true
+# when the line is not opaque, not maybe, and every reading agrees) and
+# RELAY_VERDICT (that verdict, or "mixed").
 call_relay_verdict_of() {
-  local key="$1" file="${2:-${RELAY_ENV_FILE:-}}"
+  # LC_ALL=C: in a UTF-8 locale read loses a reading that ends in a cut-off
+  # UTF-8 character.
+  local LC_ALL=C key="$1" file="$2"
   local reading trimmed verdict seen=$'\n'
   call_relay_read "$file" "$key"
   RELAY_VERDICTS=""
@@ -408,6 +431,8 @@ call_relay_verdict_of() {
   fi
 }
 
+# Trims spaces, tabs and CR at both ends, as the server's trim does for ASCII
+# (non-ASCII edges make a line opaque instead).
 call_relay_trim() {
   local LC_ALL=C value="$1"
   value="${value#"${value%%[![:space:]]*}"}"
@@ -415,12 +440,15 @@ call_relay_trim() {
   printf '%s' "$value"
 }
 
+# The first reading: CR dropped, quotes and any comment stripped.
 call_relay_first_reading() {
   call_relay_trim "${RELAY_READINGS%%$'\n'*}"
 }
 
+# Compares two reading lists: equal (one reading each, the same), differs (no
+# pair is equal) or maybe.
 call_relay_compare() {
-  local a b any_equal=false
+  local LC_ALL=C a b any_equal=false
   if [[ "$1" != *$'\n'* && "$2" != *$'\n'* && "$1" == "$2" ]]; then
     echo equal
     return 0
@@ -433,8 +461,9 @@ call_relay_compare() {
   if [[ "$any_equal" == "true" ]]; then echo maybe; else echo differs; fi
 }
 
+# The first reading of KEY in FILE, or nothing when there is no such line.
 call_relay_read_value() {
-  local key="$1" file="${2:-${RELAY_ENV_FILE:-}}"
+  local key="$1" file="$2"
   call_relay_read "$file" "$key"
   [[ "$RELAY_PRESENT" != "no" ]] || return 0
   call_relay_first_reading
@@ -472,9 +501,8 @@ call_relay_verdict() {
     CALL_RELAY_COTURN=skip
     return 0
   fi
-  RELAY_ENV_FILE="$env_file"
 
-  call_relay_verdict_of WABI_TURN_ENABLED
+  call_relay_verdict_of WABI_TURN_ENABLED "$env_file"
   enabled_certain="$RELAY_CERTAIN"
   enabled="$RELAY_VERDICT"; enabled_verdicts="$RELAY_VERDICTS"
 
@@ -504,7 +532,7 @@ call_relay_verdict() {
   fi
 
   # The switch is certainly on: the server checks these at start.
-  call_relay_verdict_of WABI_TURN_URI
+  call_relay_verdict_of WABI_TURN_URI "$env_file"
   uri_certain="$RELAY_CERTAIN"
   uri_verdict="$RELAY_VERDICT"; uri_value="$(call_relay_first_reading)"
   if [[ "$uri_certain" == "true" && "$uri_verdict" == "refused" ]]; then
@@ -515,13 +543,13 @@ call_relay_verdict() {
   fi
 
   secret_key=TURN_HMAC_KEY
-  call_relay_verdict_of WABI_TURN_SECRET
+  call_relay_verdict_of WABI_TURN_SECRET "$env_file"
   if [[ "$RELAY_PRESENT" == "yes" ]]; then
     secret_key=WABI_TURN_SECRET
     secret_certain="$RELAY_CERTAIN"; secret_verdict="$RELAY_VERDICT"
     secret_readings="$RELAY_READINGS"
   else
-    call_relay_verdict_of TURN_HMAC_KEY
+    call_relay_verdict_of TURN_HMAC_KEY "$env_file"
     secret_certain="$RELAY_CERTAIN"; secret_verdict="$RELAY_VERDICT"
     secret_readings="$RELAY_READINGS"
   fi
@@ -540,7 +568,7 @@ call_relay_verdict() {
 
   CALL_RELAY_STATE=on
   CALL_RELAY_REASON="WABI_TURN_ENABLED is on in .env."
-  external_ip="$(call_relay_read_value TURN_EXTERNAL_IP)"
+  external_ip="$(call_relay_read_value TURN_EXTERNAL_IP "$env_file")"
   host="$(turn_relay_host_from_external_ip "${external_ip%%/*}")"
   call_relay_where "$uri_value" "$host"
   where="$CALL_RELAY_WHERE"
@@ -550,7 +578,7 @@ call_relay_verdict() {
   # coturn reads TURN_HMAC_KEY; the server signs with WABI_TURN_SECRET when
   # that line is certainly there, and with TURN_HMAC_KEY otherwise.
   if [[ "$secret_key" == "WABI_TURN_SECRET" ]]; then
-    call_relay_verdict_of TURN_HMAC_KEY
+    call_relay_verdict_of TURN_HMAC_KEY "$env_file"
     if [[ "$(call_relay_compare "$secret_readings" "$RELAY_READINGS")" != "equal" ]]; then
       CALL_RELAY_COTURN=skip
       CALL_RELAY_REASON="the secret the server signs with differs from TURN_HMAC_KEY, so this machine's coturn would refuse its relay passwords."
