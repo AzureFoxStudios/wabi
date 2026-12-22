@@ -87,6 +87,39 @@ file loader can fall back to default admission when the file is unreadable or
 malformed. The payment fail-closed guarantees above must not be generalized to
 every historical policy loader.
 
+## Human spaces and AI spaces (branch `claude/human-spaces`, not merged)
+
+`<data_dir>/ai_spaces.json` says which community rooms AI accounts may open. An
+AI account is an account in the bot registry, the owner's own bots and the
+Project assistant's bot included. It never decides anything about a person.
+
+- Each room is a human space, an AI space, or has no mark of its own. A room
+  without a mark follows the voice room it sits in, if that room or one above
+  it is marked; a folder does not count. Otherwise it follows the server-wide
+  choice, which is "AI space" until the owner changes it.
+- The owner can always mark a room and change it back. Admins can while the
+  owner's setting "admins may mark rooms" (`ai_space_marking` in
+  `admin_policies.json`) is on. It is on until the owner turns it off, and off
+  when that file cannot be read.
+- Only the owner changes the server-wide choice.
+- Private DMs and groups, folders and the Welcome room can never be marked.
+- A missing file means nothing is marked. A file that cannot be read means every
+  community room is a human space for AI accounts. Changes are refused then
+  (503) and the file is not written over. The owner can repair it, or reset it in
+  Admin › Channels: the unreadable file is kept as `ai_spaces.json.bad-<seconds>`,
+  every room follows the server again as an AI space, and what was written before
+  the reset stays hidden from AI accounts.
+- A change on disk is read at the next request; no restart is needed.
+- The last 500 changes are kept in the file with who made them and when
+  (`GET /api/server-center/ai-spaces-changes`, owner and admins), and each bot in
+  the room gets an `ai_space_closed` or `ai_space_opened` line in its log.
+- Moving a room out of a human voice room never opens it: the room keeps the
+  mark as its own. So a moderator, who may move rooms but not mark them, cannot
+  open one to AI accounts that way.
+
+The rule is enforced in `channel_access::require_access`, last, after every check
+a person also passes. What it covers is in `docs/SECURITY-MODEL.md`.
+
 ## Extending a policy
 
 Trace the editor, endpoint, canonical storage, runtime consumer and reload/replay

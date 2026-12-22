@@ -1,0 +1,35 @@
+import { describe, expect, test } from 'bun:test';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const LIB = import.meta.dir;
+const read = (path: string) => readFileSync(join(LIB, path), 'utf8');
+function files(dir: string): string[] {
+	return readdirSync(join(LIB, dir), { withFileTypes: true }).flatMap((entry) => {
+		const path = join(dir, entry.name);
+		if (entry.isDirectory()) return files(path);
+		return /\.(svelte|ts)$/.test(entry.name) && !/\.test\.ts$/.test(entry.name) ? [path] : [];
+	});
+}
+
+/** One control changes a room and one row changes the server-wide choice; every other view only reads. */
+describe('human space controls', () => {
+	const all = files('.');
+	const users = (name: string) => all.filter((path) => path !== 'aiSpaceChoice.ts' && read(path).includes(name)).sort();
+	test('a room is marked only in its own settings', () => {
+		expect(users('saveRoomAiSpace')).toEqual(['components/sidebar/ChannelSettingsModal.svelte']);
+	});
+	test('the server-wide choice and the reset live only in the owner row', () => {
+		expect(users('saveServerAiSpaceDefault')).toEqual(['components/admin/AiSpacesServerRow.svelte']);
+		expect(users('resetAiSpaces')).toEqual(['components/admin/AiSpacesServerRow.svelte']);
+		expect(read('components/AdminWorkspace.svelte').match(/<AiSpacesServerRow/g)).toHaveLength(1);
+	});
+	test('the settings dialog asks before it sends anything', () => {
+		const modal = read('components/sidebar/ChannelSettingsModal.svelte');
+		const save = modal.slice(modal.indexOf('async function handleSave'));
+		const asked = save.indexOf('planSave(');
+		expect(asked).toBeGreaterThan(0);
+		expect(asked).toBeLessThan(save.indexOf('gateRequest('));
+		expect(asked).toBeLessThan(save.indexOf('saveRoomAiSpace('));
+	});
+});

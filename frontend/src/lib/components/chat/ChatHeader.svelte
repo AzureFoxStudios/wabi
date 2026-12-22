@@ -142,6 +142,8 @@
 	import PrivacyPopover from '$lib/components/PrivacyPopover.svelte';
 	import GroupAvatar from '$lib/components/GroupAvatar.svelte';
 	import type { WorkspaceViewKey } from './types';
+	import { canCarryMark, loadRoomAiSpace, roomAiNotice, type RoomAiSpace } from '$lib/aiSpaceChoice';
+	import { watchAiSpaces } from '$lib/aiSpaceEvents';
 
 	let {
 		channelId = '',
@@ -440,8 +442,50 @@
 		target?.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'center' });
 	}
 
-	// ---------------------------------------------------------------- popovers (About, Pinned)
-	type PopKind = 'about' | 'pinned';
+	// ---------------------------------------------------------------- human space or AI space
+	// What the server says about this room; nothing is shown until it has said so.
+	let roomAi = $state<RoomAiSpace | null>(null);
+	let roomAiFailed = $state(false);
+	let roomAiRequest = 0;
+	const roomAiShown = $derived(Boolean(channel) && canCarryMark(kind));
+	const aiNotice = $derived(roomAi ? roomAiNotice($_, roomAi) : null);
+	const aiPopBody = $derived(roomAiFailed ? $_('ai_space.load_failed') : (aiNotice?.body ?? ''));
+
+	async function loadRoomAi(id: string, server: string): Promise<void> {
+		const ticket = ++roomAiRequest;
+		const token = getAuthToken(server);
+		if (!token) return;
+		try {
+			const answer = await loadRoomAiSpace({ server, token }, id);
+			if (ticket !== roomAiRequest) return;
+			roomAi = answer;
+			roomAiFailed = false;
+		} catch {
+			if (ticket !== roomAiRequest) return;
+			roomAi = null;
+			roomAiFailed = true;
+		}
+	}
+
+	$effect(() => {
+		const id = channelId;
+		const server = $activeServerUrl;
+		void $currentUser?.dbUserId;
+		const wanted = roomAiShown;
+		untrack(() => {
+			roomAiRequest += 1;
+			roomAi = null;
+			roomAiFailed = false;
+		});
+		if (!id || !server || !wanted) return;
+		return watchAiSpaces((changed) => {
+			if (changed === null || changed === id) void loadRoomAi(id, server);
+		});
+	});
+
+	// ---------------------------------------------------------------- popovers (About, Pinned, AI accounts)
+	type PopKind = 'about' | 'pinned' | 'ai';
+	let aiButton = $state<HTMLButtonElement | null>(null);
 	let pop = $state<PopKind | null>(null);
 	let popAnchor = $state<HTMLElement | null>(null);
 	let popElement = $state<HTMLDivElement | null>(null);
@@ -552,6 +596,7 @@
 		if (!conversation) {
 			items.push({ id: 'about', label: $_('stage.about_channel'), icon: 'info', onSelect: () => void tick().then(() => openPop('about', shown(topicButton) ?? moreTrigger())) });
 			if (searchable) items.push({ id: 'pinned', label: pinnedLabel, icon: 'pin', hint: pinned.length ? String(pinned.length) : undefined, onSelect: () => void tick().then(() => openPop('pinned', shown(pinnedButton) ?? moreTrigger())) });
+			if (aiNotice || roomAiFailed) items.push({ id: 'ai_space', label: aiNotice?.short ?? $_('ai_space.col'), icon: 'users', onSelect: () => void tick().then(() => openPop('ai', shown(aiButton) ?? moreTrigger())) });
 			items.push({ id: 'bookmark', label: isBookmarked ? $_('chat_header.remove_bookmark') : $_('chat_header.bookmark'), icon: 'star', onSelect: () => void (isBookmarked ? unpinChannel(channelId) : pinChannel(channelId)) });
 		}
 		items.push({
@@ -716,6 +761,17 @@
 				onclick={() => void openPop('about', topicButton)}
 			>{topic}</button>
 		{/if}
+		{#if aiNotice && !phone}
+			<button
+				bind:this={aiButton}
+				type="button"
+				class="w-tag stage-a__chip stage-a__ai"
+				aria-haspopup="dialog"
+				aria-expanded={pop === 'ai'}
+				aria-controls={pop === 'ai' ? popId : undefined}
+				onclick={() => void openPop('ai', aiButton)}
+			>{aiNotice.short}</button>
+		{/if}
 		{#if retention || shownChips.length}
 			<span class="stage-a__chips">
 				{#if retention}<span class="w-tag stage-a__chip stage-a__kept" title={retention.title}><Icon name="clock" size={12} />{retention.label}</span>{/if}
@@ -788,6 +844,12 @@
 					<dd>{keptFact}</dd>
 				{/if}
 			</dl>
+		{:else if pop === 'ai'}
+			<p class="w-pop__title" id={`${popId}-title`}>{aiNotice?.short ?? $_('ai_space.col')}</p>
+			<p class="w-pop__body">{aiPopBody}</p>
+			{#if aiNotice?.bots.length}
+				<p class="w-pop__body">{$_(aiNotice.shutOut ? 'ai_space.bots_out' : 'ai_space.bots_in', { values: { names: aiNotice.bots.map((bot) => bot.username).join(', ') } })}</p>
+			{/if}
 		{:else}
 			<p class="w-pop__title" id={`${popId}-title`}><Icon name="pin" size={16} />{pinnedLabel}{#if pinned.length}<span class="w-count">{pinned.length}</span>{/if}</p>
 			{#if pinned.length}

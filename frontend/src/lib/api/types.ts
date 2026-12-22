@@ -180,7 +180,8 @@ export type AdminPolicyKey =
 	| 'frontend_app_metadata'
 	| 'auth_policy'
 	| 'translator_assist'
-	| 'staff_peer_actions';
+	| 'staff_peer_actions'
+	| 'ai_space_marking';
 export interface DictionaryEntry {
 	id?: number;
 	term: string;

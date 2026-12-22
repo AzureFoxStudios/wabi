@@ -128,6 +128,8 @@ export interface ChannelDraftBaseline {
 	voiceForceSolo: boolean;
 	renderWindow: number;
 	gate: string | null;
+	/** Human space or AI space; null until the server has said what it is. */
+	aiSpace: string | null;
 	/** Live rooms: post a line when someone goes away or comes back. The client default is on. */
 	afkAnnounce: boolean;
 }
@@ -145,6 +147,7 @@ export function channelDraftDirty(draft: ChannelDraft, base: ChannelDraftBaselin
 	if (draft.liveFields.some((value) => value.trim() !== '')) return true;
 	if ((draft.name.trim() || base.name) !== base.name) return true;
 	if (draft.gate !== null && base.gate !== null && draft.gate !== base.gate) return true;
+	if (draft.aiSpace !== null && base.aiSpace !== null && draft.aiSpace !== base.aiSpace) return true;
 	return (
 		draft.description !== base.description ||
 		draft.forceSpoiler !== base.forceSpoiler ||

@@ -7,10 +7,14 @@
 	import { getChannelTypeLabelKey } from '$lib/channelTypes';
 	import type { AdminChannelEntry } from '$lib/adminChannelNavigation';
 	import ChannelSettingsModal from '../sidebar/ChannelSettingsModal.svelte';
+	import { loadServerAiSpaces, spaceWord, type ServerAiSpaces } from '$lib/aiSpaceChoice';
+	import { watchAiSpaces } from '$lib/aiSpaceEvents';
 
 	let { customChannels, onOpenChannel }: { customChannels?: AdminChannelEntry[]; onOpenChannel?: (channelId: string) => boolean } = $props();
 
 	let minRoles: Record<string, string> = $state({});
+	/** Read-only here: a room's own settings are the one place that changes it. */
+	let aiSpaces: ServerAiSpaces = $state({ state: 'unknown' });
 	let loading = $state(true);
 	let busy = $state('');
 	let error = $state('');
@@ -58,6 +62,17 @@
 		catch (cause) { if (server === $activeServerUrl) error = cause instanceof Error ? cause.message : $_('channel_access.load_failed'); }
 		finally { if (server === $activeServerUrl) loading = false; }
 	}
+	async function refreshAiSpaces(server = $activeServerUrl) {
+		const token = getAuthToken(server);
+		if (!token) return;
+		try { const answer = await loadServerAiSpaces({ server, token }); if (server === $activeServerUrl) aiSpaces = answer; }
+		catch { if (server === $activeServerUrl) aiSpaces = { state: 'unknown' }; }
+	}
+	function aiWord(channelId: string): string {
+		if (aiSpaces.state === 'unreadable') return spaceWord($_, 'human');
+		const room = aiSpaces.state === 'ready' ? aiSpaces.rooms[channelId] : undefined;
+		return room ? spaceWord($_, room.effective) : '—';
+	}
 	async function setRole(channelId: string, role: string) {
 		const server = $activeServerUrl;
 		busy = channelId; error = ''; saved = '';
@@ -96,6 +111,7 @@
 	function requestDelete(event: CustomEvent<{ channel: Channel }>) { editing = null; confirmDelete = event.detail.channel; }
 
 	$effect(() => { const server = $activeServerUrl; minRoles = {}; loading = true; busy = ''; saved = ''; void refresh(server); });
+	$effect(() => { const server = $activeServerUrl; aiSpaces = { state: 'unknown' }; return watchAiSpaces(() => void refreshAiSpaces(server)); });
 </script>
 
 <section class="channels-center" aria-labelledby="channels-center-title">
@@ -131,13 +147,14 @@
 	{:else}
 		<div class="cc-table" role="table" aria-label={$_('channel_access.table_label')}>
 			<div class="cc-row cc-row--head" role="row">
-				<span role="columnheader">{$_('channel_access.col_room')}</span><span role="columnheader">{$_('channel_access.col_kind')}</span><span role="columnheader">{$_('channel_access.col_messages')}</span><span role="columnheader">{$_('channel_access.col_who')}</span><span role="columnheader"></span>
+				<span role="columnheader">{$_('channel_access.col_room')}</span><span role="columnheader">{$_('channel_access.col_kind')}</span><span role="columnheader">{$_('channel_access.col_messages')}</span><span role="columnheader">{$_('ai_space.col')}</span><span role="columnheader">{$_('channel_access.col_who')}</span><span role="columnheader"></span>
 			</div>
 			{#each ordinary as channel (channel.id)}
 				<div class="cc-row" role="row">
 					<span class="cc-name" role="cell"><b>#{channel.name}</b>{#if channel.description}<small>{channel.description}</small>{/if}</span>
 					<span class="w-mono cc-kind" role="cell">{$_(getChannelTypeLabelKey(channel.type as any))}</span>
 					<span class="w-mono cc-ret" role="cell">{retentionLabel(channel)}</span>
+					<span class="cc-ai" role="cell">{aiWord(channel.id)}</span>
 					<span role="cell">
 						<select class="w-field" aria-label={$_('channel_access.min_role_label', { values: { name: channel.name } })} value={minRoles[channel.id] ?? ''} onchange={(event) => void setRole(channel.id, event.currentTarget.value)} disabled={busy === channel.id || !isStaff}>
 							<option value="">{$_('channel_access.role_all')}</option><option value="member">{$_('channel_access.role_member')}</option><option value="moderator">{$_('channel_access.role_mod')}</option><option value="admin">{$_('channel_access.role_admin')}</option>
@@ -183,12 +200,13 @@
 	.cc-field.cc-type { flex: 0 1 180px; }
 	.cc-empty { color: var(--w-mute); font: 400 calc(14px * var(--w-fs, 1)) var(--w-sans); }
 	.cc-table { overflow-x: auto; }
-	.cc-row { display: grid; grid-template-columns: minmax(160px, 2fr) 90px 110px minmax(180px, 1.4fr) 130px; gap: 12px; align-items: center; padding: 10px 4px; border-top: var(--w-bw, 1px) solid var(--w-line); min-width: 720px; }
+	.cc-row { display: grid; grid-template-columns: minmax(160px, 2fr) 90px 110px 110px minmax(180px, 1.4fr) 130px; gap: 12px; align-items: center; padding: 10px 4px; border-top: var(--w-bw, 1px) solid var(--w-line); min-width: 840px; }
 	.cc-row--head { border-top: 0; padding-top: 0; font: 600 calc(11px * var(--w-fs, 1)) var(--w-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--w-faint); }
 	.cc-name { display: grid; gap: 2px; min-width: 0; }
 	.cc-name b { font: 600 calc(14.5px * var(--w-fs, 1)) var(--w-sans); color: var(--w-text); }
 	.cc-name small { font: 400 calc(12.5px * var(--w-fs, 1)) var(--w-sans); color: var(--w-mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.cc-kind, .cc-ret { font-size: calc(12px * var(--w-fs, 1)); color: var(--w-mute); }
+	.cc-ai { font: 400 calc(13px * var(--w-fs, 1)) var(--w-sans); color: var(--w-mute); }
 	.cc-actions { display: flex; gap: 6px; justify-content: flex-end; }
 	.cc-confirm { position: fixed; inset: 0; z-index: 2300; display: grid; place-items: center; background: color-mix(in srgb, var(--w-sink) 78%, transparent); }
 	.cc-confirm-card { width: min(420px, 92vw); padding: 20px; border: var(--w-bw, 1px) solid var(--w-line-strong); border-radius: calc(14px * var(--w-rs, 1)); background: var(--w-bg); box-shadow: var(--w-shadow); }

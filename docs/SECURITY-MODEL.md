@@ -238,9 +238,39 @@ Bots cannot open Socket.IO sessions (handshakes accept only account JWTs, and
 bot accounts cannot log in). Other workspace writes (wiki, cards, forum) are
 bounded by channel grants only.
 
+**Human spaces (branch `claude/human-spaces`, not merged).** A community room can
+be marked a human space. An AI account there (any bot key: the owner's own bots
+and the Project assistant's bot included) cannot read, write, vote, answer a
+call, or run or continue Project assistant steps; it cannot be let into the
+room, does not see it in its room list, and cannot download a file by
+fingerprint that was first uploaded with that room's tag. No webhook is sent for
+a message in the room. The refusal is one fixed sentence that does not say what
+the room is about. People's access never changes. How rooms are marked, and what
+happens when the marks cannot be read, is in `docs/architecture/POLICY_SYSTEM.md`.
+
+When a room opens to AI accounts again, they still cannot read the chat messages, forum threads, forum posts and reactions written while it was a human space; wiki pages, cards, gallery works, whiteboards, incidents, notes, Lore files and files become readable to them.
+Comments on gallery works become readable too. There is one cut-off time per
+room, so chat from before the room was closed also stays hidden from them.
+The filtered reads are the room's messages and reactions, forum threads and
+posts, the following poll, Lore promote records and message reports.
+
+A human space keeps AI accounts out and nothing more. It does not stop:
+- people's own tools: a person can still give what they read to an AI tool or a
+  translator, and a program that signs in with a person's own account is a
+  person to the server;
+- `/uploads` links, which open for anyone who has the link, signed in or not
+  (`app_router.rs`);
+- untagged files, and files first tagged with another room;
+- copies already made, by a person or by an AI account before the room closed;
+- whoever runs the server. A human space is not private from whoever runs the
+  server.
+
+Contracts: `tests/ai_space_mark_contract.rs`, `tests/ai_space_closes_room_contract.rs`,
+`tests/ai_space_history_contract.rs`, `tests/ai_space_lore_contract.rs`.
+
 **Bot audit log.** `<data_dir>/bot_audit.jsonl` records every bot post, every
 refused post with its reason, and owner grant/revoke/unprompted/rotate/disable
-actions; the owner reads it with `GET /api/bot/audit?botUserId=&limit=`.
+actions, and human-space marks on rooms the bot is in; the owner reads it with `GET /api/bot/audit?botUserId=&limit=`.
 Refused posts are the signal to watch. It is best-effort operator diagnostics,
 not tamper evidence, and rotates once at 8 MiB.
 Contracts: `tests/project_wiki_bot_contract.rs`; unit tests in `src/bot_policy.rs`.

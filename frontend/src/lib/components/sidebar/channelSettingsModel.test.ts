@@ -37,6 +37,7 @@ const base: ChannelDraftBaseline = {
 	voiceForceSolo: false,
 	renderWindow: 250,
 	gate: '',
+	aiSpace: '',
 	afkAnnounce: true
 };
 const draft = (patch: Partial<ChannelDraft> = {}): ChannelDraft => ({ ...base, retention: undefined, liveFields: [], ...patch });
@@ -145,6 +146,9 @@ describe('channel settings save rules', () => {
 		expect(channelDraftDirty(draft({ gate: null }), base)).toBe(false);
 		expect(channelDraftDirty(draft({ gate: 'admin' }), { ...base, gate: null })).toBe(false);
 		expect(channelDraftDirty(draft({ gate: 'admin' }), base)).toBe(true);
+		expect(channelDraftDirty(draft({ aiSpace: null }), base)).toBe(false);
+		expect(channelDraftDirty(draft({ aiSpace: 'human' }), { ...base, aiSpace: null })).toBe(false);
+		expect(channelDraftDirty(draft({ aiSpace: 'human' }), base)).toBe(true);
 	});
 
 	test('the section list moves with arrows, Home and End', () => {

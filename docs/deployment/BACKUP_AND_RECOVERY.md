@@ -40,6 +40,10 @@ Include `server_center.json` in the stopped Authority data-directory backup. It 
 
 The same `admin_policies.json` holds two more owner settings, on a branch that is not merged yet: `bot_blob_downloads` (may a bot's key download a file by its fingerprint) and `ai_space_marking` (may admins mark rooms as human or AI spaces). Both are on when the file or the setting is missing, and off when the file or the saved value cannot be read. Restoring an older copy, or promoting an experimental standby, can turn either back on. No startup log line exists for them: check both after a restore.
 
+## Human space marks
+
+`ai_spaces.json` in the data directory (on a branch that is not merged yet) says which rooms AI accounts may not open, when each room last opened to them again, and who made the last 500 changes. Keep it with the rest of the data. Without the file every room is open to AI accounts that were let in, and old human-space chat becomes readable to them. Restoring an older copy can bring back old marks and lose those times, with the same effect: after a restore, check the rooms in Admin › Channels before you switch bots on. While the file cannot be read, AI accounts are kept out of every community room; people are not affected. Repair the file, or let the owner use "Reset AI settings" in Admin › Channels, which keeps the unreadable file under another name.
+
 ## Voice moderation upgrade recovery
 
 Older server builds committed mute/deafen events without projecting them into
