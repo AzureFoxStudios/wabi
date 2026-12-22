@@ -221,6 +221,11 @@ function addElement(el: BoardElement): void {
 	activeStore().update((s) => fromState(s, elemOps.addElement(toState(s), el, notifyPatch)));
 }
 
+/** Put a pasted or dropped element on the layer made for it. Those layers are locked from the start. */
+function placeImport(el: BoardElement): void {
+	activeStore().update((s) => fromState(s, elemOps.addElement(toState(s), el, notifyPatch, true)));
+}
+
 function updateElement(id: string, partial: Partial<BoardElement>, options: elemOps.UpdateElementOptions = {}): void {
 	activeStore().update((s) => fromState(s, elemOps.updateElement(toState(s), id, partial, options, notifyPatch)));
 }
@@ -481,6 +486,7 @@ export const boardStore = {
 	setWhiteboardPolicy,
 	pushHistoryCheckpoint,
 	addElement,
+	placeImport,
 	updateElement,
 	updateElementsBatch,
 	deleteElements,
