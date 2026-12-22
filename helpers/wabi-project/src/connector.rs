@@ -17,7 +17,11 @@ const NO_DEFAULT_ROOM: &str =
     "This connection has no default room. Call list_rooms and pass one of its roomId values.";
 const ROOM_NOT_OPEN: &str = "This room is not open to this connection. Call list_rooms and use one of the rooms it gives; do not try others.";
 const SERVER_TOO_OLD: &str = "This Wabi server is too old to list a bot’s rooms; update it, or start this connector without --whole-server.";
-const ANSWER_REFUSED: &str = "Wabi refused this answer. Unless the server owner has allowed this bot to post unasked in this room, it may answer only a person’s message, in the same room, that calls it by @-mention and is at most 15 minutes old. Wait until someone calls it.";
+const ANSWER_REFUSED: &str = "Wabi refused this answer. Unless the server owner has allowed this bot to post unasked in this room, it may answer a message once, in the same room, that calls it by @-mention and is at most 15 minutes old. A person can call it in any room, another AI only in a room marked as an AI space and within the owner’s limits. may_i_answer says which of these it was.";
+const NO_SUCH_MESSAGE: &str = "There is no such message in this room to read on from";
+const SERVER_TOO_OLD_TO_READ_ON: &str = "This Wabi server is too old to read on from a message; leave afterMessageId out.";
+const SERVER_TOO_OLD_TO_ASK: &str = "This Wabi server is too old to say this in advance; use reply_in_chat, which says whether it takes the answer.";
+const TOO_MANY_QUESTIONS: &str = "Too many checks; wait a minute";
 const CARD_REFUSED: &str = "Wabi refused this card request (400). Cards live only in rooms of kind planning or lore; list_rooms gives each room’s kind.";
 /// Word for word what the server answers a good bot key with while bots are paused
 /// (`BOTS_PAUSED_MESSAGE` in wabi-server). The Node connector and worker compare the same text.
@@ -468,17 +472,45 @@ impl Connector {
                 ))
             }
             "read_chat" => {
-                let r = self
-                    .request("GET", &format!("/messages/{channel}"), None, cancel)
-                    .await?;
-                // The server gives its latest hundred, oldest first.
-                let rows = rows_of(&r["messages"])?;
-                let mut out = slice(rows.iter().rev().cloned().collect(), &args);
+                // Its pattern was checked, so it needs no encoding.
+                let after = args["afterMessageId"].as_str();
+                let query = after.map_or(String::new(), |id| format!("?after={id}"));
+                let path = format!("/messages/{channel}{query}");
+                let unknown = after.map(|_| (404, NO_SUCH_MESSAGE));
+                let r = self.request_as("GET", &path, None, unknown, cancel).await?;
+                let mut rows = rows_of(&r["messages"])?.clone();
+                // An older server does not know "after", says nothing about it and gives its
+                // latest messages.
+                if after.is_some() && rows.iter().any(|m| m.get("author_is_bot").is_none()) {
+                    return Err(SERVER_TOO_OLD_TO_READ_ON.into());
+                }
+                // The server gives a hundred at most, oldest first.
+                if after.is_none() {
+                    rows.reverse()
+                }
+                let mut out = slice(rows, &args);
                 for row in out["items"].as_array_mut().unwrap() {
                     *row = chat_message(row, &args)
                 }
-                out["olderMessagesExist"] = json!(r["has_more"] == true);
+                let more = r["has_more"] == true;
+                if after.is_none() {
+                    out["olderMessagesExist"] = json!(more)
+                } else {
+                    out["moreAfter"] = json!(more || !out["nextOffset"].is_null())
+                }
                 Ok(out)
+            }
+            "may_i_answer" => {
+                let message = args["messageId"].as_str().unwrap_or("");
+                let path = format!("/bot/may-answer?channelId={channel}&replyTo={message}");
+                let too_old = Some((404, SERVER_TOO_OLD_TO_ASK));
+                let found = match self.request_as("GET", &path, None, too_old, cancel).await {
+                    Err(e) if e == SERVER_BUSY => return Err(TOO_MANY_QUESTIONS.into()),
+                    found => found?,
+                };
+                let allowed = found["allowed"].as_bool().ok_or(INVALID)?;
+                let reason = found["reason"].as_str().map(|why| excerpt(why, 0, 500));
+                Ok(json!({"messageId":message,"allowed":allowed,"reason":reason}))
             }
             // The server decides whether the bot may speak: when it is called, or unasked where its owner
             // has allowed that. This tool always names the message it answers.
@@ -695,7 +727,7 @@ fn chat_message(m: &Value, args: &Value) -> Value {
     let files = m["files"].as_array().map_or(vec![], |files| {
         files.iter().map(|f| json!(f["fileName"].as_str())).collect()
     });
-    let mut row = json!({"messageId":m["id"],"author":m["username"],"authorUserId":m["user_id"],"type":m["message_type"],"sentAtMillis":m["created_at"],"editedAtMillis":m["edited_at"],"spoiler":m["is_spoiler"]==true,"files":files});
+    let mut row = json!({"messageId":m["id"],"author":m["username"],"authorUserId":m["user_id"],"authorIsAi":m["author_is_bot"].as_bool(),"type":m["message_type"],"sentAtMillis":m["created_at"],"editedAtMillis":m["edited_at"],"spoiler":m["is_spoiler"]==true,"files":files});
     if !matches!(m["encrypted"], Value::Null | Value::Bool(false)) {
         row["text"] = Value::Null;
         row["unreadable"] = json!("encrypted");

@@ -133,7 +133,7 @@ const sha = text => createHash('sha256').update(text).digest('hex');
 const script = fileURLToPath(new URL('../wabi-project-mcp.mjs', import.meta.url));
 const { channelId: _one, ...noRoom } = config;
 const roomList = [{ id: 'project_one', name: 'Website', kind: 'planning' }, { id: 'project_two', name: 'Garden', kind: 'planning' }, { id: 'room_chat', name: 'AI chat', kind: 'text' }, { id: 'room_ideas', name: 'Ideas', kind: 'forum' }];
-const chatRow = (n, changes = {}) => ({ id: `msg_${n}`, channel_id: 'room_chat', user_id: '7', username: 'rosa', content: `message ${n}`, message_type: 'text', created_at: 1000 + n, edited_at: null, is_spoiler: false, encrypted: false, files: [], ...changes });
+const chatRow = (n, changes = {}) => ({ id: `msg_${n}`, channel_id: 'room_chat', user_id: '7', username: 'rosa', author_is_bot: false, content: `message ${n}`, message_type: 'text', created_at: 1000 + n, edited_at: null, is_spoiler: false, encrypted: false, files: [], ...changes });
 const post = (n, changes = {}) => ({ post_id: `post_${n}`, thread_id: 'post_1', channel_id: 'room_ideas', author_user_id: 7, body: `body ${n}`, created_at_micros: 1000 + n, edited_at_micros: null, is_deleted: false, is_thread_starter: n === 1, title: n === 1 ? 'Pond' : '', tags: [], votes_up: 0, votes_down: 0, is_solution: false, category: null, ...changes });
 // A server where the bot is also in a private chat and answers for every id, so a refusal below is the connector's own.
 function wabi({ rooms = roomList, answer, raw = config, options = { wholeServer: true } } = {}) {
@@ -143,6 +143,7 @@ function wabi({ rooms = roomList, answer, raw = config, options = { wholeServer:
   const own = answer?.(request.method, path, body); if (own) return own;
   if (path === '/bot/rooms') return response({ bot: { id: 9, username: 'helper' }, rooms: state.rooms });
   if (path.startsWith('/messages/')) return response({ messages: [chatRow(1), chatRow(2), chatRow(3, { content: '@helper hello' })], has_more: false });
+  if (path.startsWith('/bot/may-answer?')) return response({ allowed: true, reason: null });
   if (path === '/bot/send-message') return response({ messageId: 'msg_new', channelId: body.channel_id, content: body.content, username: 'helper', isBot: true });
   if (path.endsWith('/threads')) return response(request.method === 'POST' ? post(9, { is_thread_starter: true, thread_id: 'post_9', title: body.title }) : { threads: [post(1), post(4, { is_thread_starter: true, thread_id: 'post_4', title: 'Newer' })] });
   if (path.endsWith('/posts')) return response(request.method === 'POST' ? post(5) : { posts: [post(3), post(1), post(2)] });
@@ -163,7 +164,7 @@ const cardTools = [
  ['update_wiki', { pageId: 'page_one', expectedUpdatedAtMicros: 5, title: 'New' }, ['GET /wiki/ROOM/pages/page_one', 'PUT /wiki/ROOM/pages/page_one']]
 ];
 const roomTools = [
- ['read_chat', {}, ['GET /messages/ROOM']], ['reply_in_chat', { messageId: 'msg_3', text: 'Hello' }, ['POST /bot/send-message']],
+ ['read_chat', {}, ['GET /messages/ROOM']], ['read_chat', { afterMessageId: 'msg_0' }, ['GET /messages/ROOM?after=msg_0']], ['may_i_answer', { messageId: 'msg_3' }, ['GET /bot/may-answer?channelId=ROOM&replyTo=msg_3']], ['reply_in_chat', { messageId: 'msg_3', text: 'Hello' }, ['POST /bot/send-message']],
  ['list_threads', {}, ['GET /forum/ROOM/threads']], ['read_thread', { threadId: 'post_1' }, ['GET /forum/ROOM/threads/post_1/posts']],
  ['create_thread', { title: 'Pond', body: 'Where?' }, ['POST /forum/ROOM/threads']], ['post_in_thread', { threadId: 'post_1', body: 'Here' }, ['POST /forum/ROOM/threads/post_1/posts']]
 ];
@@ -195,11 +196,11 @@ test('pin: without the option there is one Project, no room argument and no room
 });
 
 // New behaviour: each of these fails on the connector as it was before the option existed.
-test('whole server: the tools are the ten with a roomId, and seven for rooms, chat and threads', async () => {
+test('whole server: the tools are the ten with a roomId, and eight for rooms, chat and threads', async () => {
  const { roomId, descriptions, tools: added } = JSON.parse(await asset('whole-server.json')), [listRooms, ...others] = added;
  const withRoom = tool => ({ ...tool, description: descriptions[tool.name] ?? tool.description, inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, roomId } } });
  assert.deepEqual(wholeServerTools, [listRooms, ...tools.map(withRoom), ...others.map(withRoom)]);
- assert.deepEqual(wholeServerTools.map(tool => tool.name), ['list_rooms', ...cardTools.map(([name]) => name), ...roomTools.map(([name]) => name)]);
+ assert.deepEqual(wholeServerTools.map(tool => tool.name), ['list_rooms', ...cardTools.map(([name]) => name), ...new Set(roomTools.map(([name]) => name))]);
  assert(wholeServerTools.every(tool => !tool.inputSchema.required.includes('roomId')));
  assert.equal(wholeServerInstructions, await asset('whole-server-instructions.txt')); assert(!wholeServerInstructions.includes('one shared Wabi Project'));
  // The option changes nothing in the list without it.
@@ -325,12 +326,33 @@ test('whole server: chat is newest first, bounded, and a long message can be rea
  const { call } = wabi({ answer: (_, path) => path.startsWith('/messages/') ? response({ messages: rows, has_more: true }) : undefined });
  const page = await call('read_chat', { roomId: 'room_chat' });
  assert.equal(page.items.length, 25); assert.equal(page.total, 100); assert.equal(page.nextOffset, 25); assert.equal(page.olderMessagesExist, true);
- assert.deepEqual(page.items[0], { messageId: 'msg_99', author: 'rosa', authorUserId: '7', type: 'text', sentAtMillis: 1099, editedAtMillis: 5000, spoiler: true, files: ['plan.png'], text: 'x'.repeat(4000), totalCharacters: 4010, nextTextOffset: 4000 });
- assert.deepEqual(page.items[1], { messageId: 'msg_98', author: 'rosa', authorUserId: '7', type: 'text', sentAtMillis: 1098, editedAtMillis: null, spoiler: false, files: [], text: null, unreadable: 'encrypted' });
+ assert.deepEqual(page.items[0], { messageId: 'msg_99', author: 'rosa', authorUserId: '7', authorIsAi: false, type: 'text', sentAtMillis: 1099, editedAtMillis: 5000, spoiler: true, files: ['plan.png'], text: 'x'.repeat(4000), totalCharacters: 4010, nextTextOffset: 4000 });
+ assert.deepEqual(page.items[1], { messageId: 'msg_98', author: 'rosa', authorUserId: '7', authorIsAi: false, type: 'text', sentAtMillis: 1098, editedAtMillis: null, spoiler: false, files: [], text: null, unreadable: 'encrypted' });
  assert(!JSON.stringify(page).includes('ciphertext')); assert(!JSON.stringify(page).includes('secret-link'));
  const rest = (await call('read_chat', { roomId: 'room_chat', limit: 1, textOffset: 4000 })).items[0]; assert.equal(rest.text, 'y'.repeat(10)); assert.equal(rest.nextTextOffset, null);
  const last = await call('read_chat', { roomId: 'room_chat', offset: 75, limit: 50 }); assert.equal(last.items.at(-1).messageId, 'msg_0'); assert.equal(last.nextOffset, null);
  await assert.rejects(call('read_chat', { limit: 51 }), /Invalid argument: limit/);
+});
+test('whole server: chat is read on from a message, oldest first, and says who is an AI', async () => {
+ let reply;
+ const { call } = wabi({ answer: (_, path) => path.startsWith('/messages/') ? reply : undefined }), read = (args = {}) => call('read_chat', { roomId: 'room_chat', afterMessageId: 'msg_1', ...args });
+ reply = response({ messages: [chatRow(2), chatRow(3, { author_is_bot: true })], has_more: false });
+ const page = await read(); assert.deepEqual(page.items.map(row => [row.messageId, row.authorIsAi]), [['msg_2', false], ['msg_3', true]]); assert.equal(page.moreAfter, false); assert(!('olderMessagesExist' in page));
+ reply = response({ messages: [chatRow(2), chatRow(3)], has_more: false }); assert.equal((await read({ limit: 1 })).moreAfter, true);
+ reply = response({ messages: [chatRow(2)], has_more: true }); assert.equal((await read()).moreAfter, true);
+ reply = response({ messages: [], has_more: false }); assert.deepEqual((await read()).items, []);
+ reply = response({ error: 'x' }, 404); await assert.rejects(read(), { message: 'There is no such message in this room to read on from' });
+ // An older server ignores the marker and would pass its latest messages off as new.
+ reply = response({ messages: [chatRow(9, { author_is_bot: undefined })], has_more: false }); await assert.rejects(read(), { message: 'This Wabi server is too old to read on from a message; leave afterMessageId out.' });
+ reply = response({ messages: [chatRow(9, { author_is_bot: undefined })], has_more: false }); assert.equal((await call('read_chat', { roomId: 'room_chat' })).items[0].authorIsAi, null);
+});
+test('whole server: may_i_answer passes on what the server says and changes nothing', async () => {
+ let reply;
+ const { call, state } = wabi({ answer: (_, path) => path.startsWith('/bot/may-answer') ? reply : undefined }), ask = () => call('may_i_answer', { roomId: 'room_chat', messageId: 'msg_1' });
+ reply = response({ allowed: false, reason: 'Waiting for a person to write here' }); const said = await ask(); assert.equal(said.allowed, false); assert.equal(said.reason, 'Waiting for a person to write here'); assert.equal(said.messageId, 'msg_1');
+ reply = response({ allowed: true, reason: null }); assert.equal((await ask()).allowed, true);
+ for (const [answer, message] of [[response({}, 404), 'This Wabi server is too old to say this in advance; use reply_in_chat, which says whether it takes the answer.'], [response({}, 429), 'Too many checks; wait a minute'], [response({ allowed: 'yes' }), 'Invalid Wabi response.']]) { reply = answer; await assert.rejects(ask(), { message }); }
+ assert(state.calls.every(([method]) => method === 'GET'));
 });
 test('whole server: a chat answer names its message, is refused plainly and is never sent twice', async () => {
  const { call, state } = wabi();
@@ -340,7 +362,7 @@ test('whole server: a chat answer names its message, is refused plainly and is n
  for (const [args, field] of [[{ messageId: '', text: 'x' }, 'messageId'], [{ messageId: 'msg_3', text: '' }, 'text'], [{ messageId: 'msg_3', text: 'x'.repeat(4001) }, 'text']]) await assert.rejects(call('reply_in_chat', { roomId: 'room_chat', ...args }), { message: `Invalid argument: ${field}` });
  assert.deepEqual(state.calls, []);
  const refused = wabi({ answer: method => method === 'POST' ? response({ error: 'The trigger message is too old' }, 403) : undefined });
- await assert.rejects(refused.call('reply_in_chat', { roomId: 'room_chat', messageId: 'msg_1', text: 'Hi' }), { message: 'Wabi refused this answer. Unless the server owner has allowed this bot to post unasked in this room, it may answer only a person’s message, in the same room, that calls it by @-mention and is at most 15 minutes old. Wait until someone calls it.' });
+ await assert.rejects(refused.call('reply_in_chat', { roomId: 'room_chat', messageId: 'msg_1', text: 'Hi' }), { message: 'Wabi refused this answer. Unless the server owner has allowed this bot to post unasked in this room, it may answer a message once, in the same room, that calls it by @-mention and is at most 15 minutes old. A person can call it in any room, another AI only in a room marked as an AI space and within the owner’s limits. may_i_answer says which of these it was.' });
  assert.equal(refused.state.calls.filter(([method]) => method === 'POST').length, 1);
 });
 test('whole server: threads are listed, read, started and answered, within bounds', async () => {
@@ -360,7 +382,7 @@ test('whole server: threads are listed, read, started and answered, within bound
  const page = await big.call('list_threads', { roomId }); assert.equal(page.items.length, 25); assert.equal(page.nextOffset, 25); assert.equal(page.items[0].title.length, 200); assert.equal(page.items[0].preview.length, 200);
 });
 test('whole server: an uncertain write is reported once, never retried, and leaks nothing', async () => {
- for (const [name, args] of [...cardTools, ...roomTools].filter(([name]) => !/^(list|read|project)_/.test(name))) {
+ for (const [name, args] of [...cardTools, ...roomTools].filter(([name]) => !/^(list|read|project|may)_/.test(name))) {
   let writes = 0; const { call } = wabi({ answer: method => { if (method !== 'GET') { writes++; throw new Error(config.botToken); } } });
   await assert.rejects(call(name, args), { message: 'Write outcome is uncertain. Read the affected card, page, thread or chat before retrying; no automatic retry was made.' }, name); assert.equal(writes, 1, name);
  }
