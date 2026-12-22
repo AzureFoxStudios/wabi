@@ -1,5 +1,5 @@
 """Native executable contracts; fixtures never contact live Wabi or paid providers."""
-import base64, hashlib, http.client, http.server, itertools, json, os, pathlib, re, signal, socket, subprocess, tempfile, threading, time, unittest, urllib.parse, uuid
+import base64, hashlib, http.client, http.server, itertools, json, os, pathlib, pty, re, signal, socket, subprocess, tempfile, threading, time, unittest, urllib.parse, uuid
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 BIN=pathlib.Path(os.environ.get('WABI_HELPER_TEST_BINARY',ROOT/'target/debug/wabi-project-helper'))
 BOT='disposable-bot-secret'; KEY='disposable-provider-secret'
@@ -412,9 +412,9 @@ class StopTests(unittest.TestCase):
      for g in running.values():
       if g.poll() is None:g.kill();g.wait()
       g.stderr.close()
- def one(self,d,port):
+ def one(self,d,port,**kw):
   p=pathlib.Path(d)/'connection.json';p.write_text(json.dumps({'version':1,'serverUrl':'https://wabi.example','channelId':'project_one','botToken':BOT}));p.chmod(0o600);sock=pathlib.Path(d)/'control.sock'
-  g=subprocess.Popen([BIN,'gateway','--connection',p,'--public-url','https://plugin.example','--name','T','--callback','https://chatgpt.com/cb','--port',str(port),'--control-socket',sock],stdin=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True)
+  g=subprocess.Popen([BIN,'gateway','--connection',p,'--public-url','https://plugin.example','--name','T','--callback','https://chatgpt.com/cb','--port',str(port),'--control-socket',sock],**{'stdin':subprocess.DEVNULL,'stderr':subprocess.PIPE,'text':True,**kw})
   self.addCleanup(lambda:(g.poll() is None and g.kill(),g.wait(),g.stderr.close()));return g,sock
  def test_60_ctrl_c_stops_as_cleanly_as_a_service_stop(self):
   with tempfile.TemporaryDirectory() as d:
@@ -428,7 +428,18 @@ class StopTests(unittest.TestCase):
    port,=spare_ports(1);busy=socket.socket();self.addCleanup(busy.close);busy.bind(('127.0.0.1',port));busy.listen()
    g,sock=self.one(d,port);self.assertEqual((g.wait(timeout=20),g.stderr.read()),(1,GENERIC));self.assertFalse(sock.exists())
    busy.close();g,sock=self.one(d,port);self.assertIn('listening on',g.stderr.readline())
+ def test_64_closing_the_terminal_is_a_stop_and_nohup_is_not(self):
+  with tempfile.TemporaryDirectory() as d:
+   window,inside=pty.openpty();g,sock=self.one(d,*spare_ports(1),stdin=inside);os.close(inside);self.assertIn('listening on',g.stderr.readline());g.send_signal(signal.SIGHUP);self.assertEqual(g.wait(timeout=20),0);os.close(window);self.assertFalse(sock.exists())
+   g,sock=self.one(d,*spare_ports(1),preexec_fn=lambda:signal.signal(signal.SIGHUP,signal.SIG_IGN));self.assertIn('listening on',g.stderr.readline());g.send_signal(signal.SIGHUP)
+   with self.assertRaises(subprocess.TimeoutExpired):g.wait(timeout=1)
 class TypedTextTests(unittest.TestCase):
+ def test_65_a_gateway_never_runs_under_an_altered_name_or_path(self):
+  for name in ['--name','--control-socket','--auth-path']:self.assertEqual(refused_start([name,b'/tmp/TYPED-TEXT\xff']),(1,GENERIC),name)
+ def test_66_an_unreadable_folder_name_does_not_matter(self):
+  with tempfile.TemporaryDirectory() as d:
+   folder=os.path.join(d.encode(),b'm\xfcller');os.mkdir(folder);program=os.path.join(folder,b'helper');os.symlink(BIN,program)
+   r=subprocess.run([program,'package','https://mcp.example/mcp',f'{d}/plugin'],capture_output=True,text=True,timeout=20);self.assertEqual(r.returncode,0,r.stderr)
  def test_63_no_command_sends_or_creates_altered_text(self):
   writes=[];mock=Mock(lambda *a:(writes.append(a),(200,{'tasks':[],'pages':[]}))[1]);self.addCleanup(mock.close);odd=b'TYPED-TEXT\xff'
   with tempfile.TemporaryDirectory() as d:

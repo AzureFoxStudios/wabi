@@ -54,7 +54,7 @@ Local versions: Linux, Rust 1.93, Node 22.23.5. CI pins Node 22.23.4.
 ## Corrected after the second review
 
 A second review, also on 22 December, found no way around the sign-in rules. It found
-four older faults around starting and stopping, corrected in the change after it:
+four faults around starting, stopping and typed text, corrected in the change after it:
 
 - **Both, busy port:** a start on a port in use failed but left the control socket, so
   the next start failed too. The Node gateway also printed a crash report. Both now
@@ -68,11 +68,31 @@ four older faults around starting and stopping, corrected in the change after it
   folder with another name. From the same folder, a second env file replaces the
   running gateway. This was read from the names Compose gives; no container was run.
 
-With that change 63 contract tests, 32 Node tests and 24 Rust tests pass. Nine of the
-corrected or newly tested rules were broken on purpose, and the tests noticed each. The
-runs with real Codex below were made before this second change.
+## Corrected after the third review
 
-## One limit stays
+A third review the same day read that change and found more ways to leave a control
+socket, most of them older. Real Codex signed in to both gateways again
+during it. Corrected since:
+
+- **Both, closed terminal window:** closing the window of a gateway started by hand left
+  the socket. It is now a stop like Ctrl+C. Under `nohup` the gateway keeps running.
+- **Node, second stop signal:** a second signal in the first moment of the start left the
+  socket.
+- **Node, long path:** a control socket path that is too long left a socket under a
+  shortened name, and the program never ended.
+- **Both, text that is not UTF-8:** a gateway started under an altered name or path. It is
+  refused now. The Rust helper no longer refuses to work because of its own folder's name.
+
+With these changes 66 contract tests, 35 Node tests and 24 Rust tests pass. The rules of
+the last two reviews were broken on purpose in 17 ways, and the tests noticed each. In 590
+stops at random moments, by one to three signals, a closed terminal or Ctrl+C, no socket
+was left and no gateway hung.
+
+## Limits that stay
+
+A Node gateway removes its control socket by name. If someone deletes the socket file of
+a running gateway by hand and starts a second one on the same path, stopping the first
+removes the socket of the second. The Rust gateway checks first and leaves it.
 
 If a sign-in is approved in the last minute of its 15 minutes, and
 another client registers before the token is fetched, the sign-in fails and must

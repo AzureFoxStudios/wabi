@@ -317,7 +317,9 @@ export async function startControl(plugin, socketPath) {
   });
   control.maxConnections = 4;
   await new Promise((resolve, reject) => { control.once('error', reject); control.listen(socketPath, resolve); });
-  await chmod(socketPath, 0o600); return control;
+  // The system cuts a path that is too long; the protected file is then not there, and the server must not stay.
+  try { await chmod(socketPath, 0o600); } catch (error) { control.close(); throw error; }
+  return control;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -359,19 +361,25 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const port = Number(options.port ?? 4319); if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error();
     const listen = options.listen ?? '127.0.0.1'; if (!['127.0.0.1', '0.0.0.0'].includes(listen)) throw Error();
     const plugin = createProjectPlugin({ connection, publicUrl: options['public-url'], callbackUrls: options.callbackUrls, loopbackCallbackUrls: options.loopbackCallbackUrls, connectionName: options.name, authPath: options['auth-path'] ?? '', registeredClients });
-    if (empty) throw Error();
+    // Text that is not UTF-8 was read with replacement characters: a name or a path would be another one.
+    if (empty || args.some(text => text.includes('\uFFFD'))) throw Error();
     // Stop handlers first, then the port, then the control socket. A socket file left behind makes the next
-    // start fail; in this order neither an early stop nor a busy port leaves one.
-    let control = null, stopped = false;
-    const stop = () => { stopped = true; plugin.revoke(); control?.close(); plugin.server.close(); plugin.server.closeAllConnections(); };
-    process.once('SIGINT', stop); process.once('SIGTERM', stop);
+    // start fail; in this order neither an early stop nor a busy port leaves one. Closing the terminal window
+    // sends a hangup, a stop like Ctrl+C; without a terminal it keeps its usual meaning, so nohup works.
+    let control = null, stopped = false, starting = true;
+    const close = () => { plugin.revoke(); control?.close(); plugin.server.close(); plugin.server.closeAllConnections(); };
+    // A repeated signal ends the process at once, but not during the start: the socket may just have been made.
+    // The handlers stay for good, because exchanging them can lose a signal that has just arrived.
+    const stop = () => { if (!stopped) { stopped = true; close(); } else if (!starting) process.exit(); };
+    for (const signal of ['SIGINT', 'SIGTERM', ...process.stdin.isTTY ? ['SIGHUP'] : []]) process.on(signal, stop);
     await new Promise((resolve, reject) => {
       plugin.server.once('error', reject);
       plugin.server.listen(port, listen, () => { plugin.server.off('error', reject); resolve(); });
     });
     try { if (options['control-socket'] && !stopped) control = await startControl(plugin, options['control-socket']); }
-    catch (error) { stop(); throw error; }
-    if (stopped) stop(); else {
+    catch (error) { close(); throw error; }
+    starting = false;
+    if (stopped) close(); else {
       process.stderr.write(`Wabi Project plugin listening on ${listen}:${port}. Connect ${plugin.resource}\n`);
       for (const entry of plugin.loopbackCallbackUrls) process.stderr.write(`Native loopback sign-in is on: any port at ${entry}\n`);
       // Only print credentials to an interactive terminal, never a service log.

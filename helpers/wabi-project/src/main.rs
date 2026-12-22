@@ -36,13 +36,15 @@ fn env_connection() -> Value {
 async fn main() {
     // Text that is not UTF-8 is read with replacement characters, as the Node scripts read it.
     // `env::args` would stop with a crash that repeats it.
-    let mut readable = true;
-    let mut typed = env::args_os().map(|s| {
-        readable &= s.to_str().is_some();
-        s.to_string_lossy().into_owned()
-    });
+    let mut typed = env::args_os();
     let executable = typed.next().unwrap_or_default();
-    let mut args = typed.collect::<Vec<_>>();
+    let mut readable = true;
+    let mut args = typed
+        .map(|s| {
+            readable &= s.to_str().is_some();
+            s.to_string_lossy().into_owned()
+        })
+        .collect::<Vec<_>>();
     let name = Path::new(&executable)
         .file_name()
         .and_then(|s| s.to_str())
@@ -63,8 +65,8 @@ async fn main() {
             args.insert(0, command.into());
         }
     }
-    // The gateway's own start-up checks answer such text. Every other command would send or
-    // create something under a changed name, so it stops here.
+    // A command would send or create something under a changed name, so it stops here. The
+    // gateway refuses such text itself, after the hints it prints for a mistyped address.
     if !readable && args.first().map(String::as_str) != Some("gateway") {
         eprintln!(
             "Type the command again in plain text: part of it cannot be read as UTF-8. Nothing was done."
@@ -90,20 +92,31 @@ async fn dispatch(args: &[String]) -> Result<()> {
  "package"=>package(args),"agent"=>agent(args).await,_=>Err("Unknown helper command.".into())}
 }
 fn signals(cancel: CancellationToken) {
-    // Both handlers are in place when this returns. Installed by the task itself, they could come
+    // The handlers are in place when this returns. Installed by the task itself, they could come
     // after an early stop signal, which then ended the process without its clean-up.
+    // Closing the terminal window sends a hangup, a stop like Ctrl+C. Without a terminal the
+    // hangup keeps its usual meaning, so `nohup` works.
     #[cfg(unix)]
-    let (mut int, mut term) = {
+    let (mut int, mut term, mut hangup) = {
         use tokio::signal::unix::{SignalKind, signal};
         (
             signal(SignalKind::interrupt()).unwrap(),
             signal(SignalKind::terminate()).unwrap(),
+            io::stdin()
+                .is_terminal()
+                .then(|| signal(SignalKind::hangup()).unwrap()),
         )
     };
     tokio::spawn(async move {
         #[cfg(unix)]
         {
-            tokio::select! {_=int.recv()=>{},_=term.recv()=>{}}
+            let hung_up = async {
+                match hangup.as_mut() {
+                    Some(hangup) => hangup.recv().await,
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {_=int.recv()=>{},_=term.recv()=>{},_=hung_up=>{}}
         }
         #[cfg(not(unix))]
         {
@@ -289,6 +302,10 @@ async fn gateway_main(args: &[String]) -> Result<()> {
         registered,
         port,
     )?;
+    // Such text was read with replacement characters: a name or a path would be another one.
+    if args.iter().any(|s| s.contains('\u{FFFD}')) {
+        return Err("Invalid options".into());
+    }
     let cancel = CancellationToken::new();
     signals(cancel.clone());
     // The port comes before the control socket: a busy port then leaves no socket file behind.

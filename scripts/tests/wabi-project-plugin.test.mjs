@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm, writeFile, chmod } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile, chmod } from 'node:fs/promises';
 import { connect, createServer as createNetServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -499,6 +499,23 @@ test('a stop removes the control socket, also at the moment the socket appears',
     while (!existsSync(socket) && child.exitCode === null && Date.now() < limit) await new Promise(setImmediate);
     child.kill('SIGTERM'); assert.deepEqual(await closed, [0, null], `stop ${n}`); assert.equal(existsSync(socket), false, `stop ${n}`);
   }
+});
+test('a second stop signal during the start leaves no control socket', unix, async t => {
+  const { start, directory } = await commandLine(t), socket = join(directory, 'control.sock');
+  for (let n = 0; n < 12; n++) {
+    const child = start(['--control-socket', socket]), closed = once(child, 'close'), limit = Date.now() + 10000; child.stderr.resume();
+    while (!existsSync(socket) && child.exitCode === null && Date.now() < limit) await new Promise(setImmediate);
+    child.kill('SIGINT'); child.kill('SIGTERM');
+    await closed; assert.equal(existsSync(socket), false, `stop ${n}`);
+  }
+});
+test('a control socket path that is too long ends the start and leaves no control socket', unix, async t => {
+  const { run, directory } = await commandLine(t), long = join(directory, 'c'.repeat(120));
+  assert.deepEqual(await run(['--control-socket', long]), [1, generic]);
+  assert.deepEqual((await readdir(directory)).filter(name => name.startsWith('c'.repeat(20))), []);
+});
+test('text that is not UTF-8 never starts a gateway under an altered name', async t => {
+  const { run } = await commandLine(t); assert.deepEqual(await run(['--name', 'T\uFFFD']), [1, generic]);
 });
 test('a refused start leaves no control socket: busy port, or an empty value', unix, async t => {
   const { run, directory, port, listening } = await commandLine(t), socket = join(directory, 'control.sock'), extra = ['--control-socket', socket];
