@@ -1,5 +1,5 @@
 //! Exercise authorization through the production REST router and real WabiDB.
-use std::{path::Path, sync::Arc};
+use std::{collections::HashSet, path::Path, sync::Arc};
 
 use axum::{
     body::{to_bytes, Body},
@@ -92,6 +92,25 @@ fn jwt(state: &AppState, uid: u64) -> String {
             sub: uid.to_string(),
             username: format!("user-{uid}"),
             is_guest: false,
+            exp: now + 3600,
+            iat: now,
+            jti: uuid::Uuid::new_v4().to_string(),
+            stepup: false,
+            token_type: "access".into(),
+        },
+        &jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes()),
+    )
+    .unwrap()
+}
+
+fn guest_jwt(state: &AppState, uid: u64) -> String {
+    let now = chrono::Utc::now().timestamp();
+    jsonwebtoken::encode(
+        &jsonwebtoken::Header::default(),
+        &JwtClaims {
+            sub: uid.to_string(),
+            username: format!("Guest_{uid}"),
+            is_guest: true,
             exp: now + 3600,
             iat: now,
             jti: uuid::Uuid::new_v4().to_string(),
@@ -3782,6 +3801,69 @@ async fn listed_roles_are_self_chosen_only_when_marked_and_staff_can_give_any() 
     let (status, body) = request(&app, Method::PUT, &give, &owner_token, json!({"roleIds": []})).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(request(&app, Method::GET, &read, &member_token, json!(null)).await.0, StatusCode::FORBIDDEN);
+}
+
+/// Owner's answer 41: the Welcome board names a room behind a role only to people who can open it,
+/// and to members who may pick that role themselves. Guests cannot pick roles.
+#[tokio::test]
+async fn welcome_lists_a_role_room_only_to_people_who_can_open_it_or_pick_its_role() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, outsider, owner) = users(&state).await;
+    let moderator = state.wdb.create_user("steady-moderator", None, "x").await.unwrap();
+    state.wdb.ingest_event("rbac", "assign_role", &json!({"userId": moderator,
+        "workspaceId": "default-workspace", "role": "Moderator", "assignedBy": owner})).await.unwrap();
+    let guest = state.wdb.create_user("Guest_visitor", None, "").await.unwrap();
+    let jam_room = channel(&state, owner, ChannelKind::Text).await;
+    let kiwi_room = channel(&state, owner, ChannelKind::Text).await;
+    let gone_room = channel(&state, owner, ChannelKind::Text).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let owner_token = jwt(&state, owner);
+    let banana = format!("community-{}", uuid::Uuid::new_v4());
+    let kiwi = format!("community-{}", uuid::Uuid::new_v4());
+    let (status, body) = request(&app, Method::PUT, "/server-center/community-roles", &owner_token, json!({
+        "expectedRevision": 0,
+        "roles": [
+            {"id": banana, "name": "Banana Jammers", "description": "", "selfAssignable": true},
+            {"id": kiwi, "name": "Kiwi Killers", "description": "", "selfAssignable": false},
+        ],
+        "channelRoles": { jam_room.clone(): banana, kiwi_room.clone(): kiwi, gone_room.clone(): kiwi },
+    })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let welcome = |token: String| {
+        let app = app.clone();
+        async move {
+            let (status, body) = request(&app, Method::GET, "/server-center/reception", &token, json!(null)).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert_eq!(body["roles"].as_array().unwrap().len(), 2);
+            body["rooms"].as_array().unwrap().iter()
+                .map(|room| room["id"].as_str().unwrap().to_owned()).collect::<HashSet<_>>()
+        }
+    };
+    for person in [member, outsider] {
+        let rooms = welcome(jwt(&state, person)).await;
+        assert!(rooms.contains(&jam_room), "a member may pick this room's role");
+        assert!(!rooms.contains(&kiwi_room), "a member who cannot open the room is not told of it");
+    }
+    let rooms = welcome(guest_jwt(&state, guest)).await;
+    assert!(rooms.is_empty(), "a guest can neither pick a role nor open these rooms: {rooms:?}");
+    for staff in [moderator, owner] {
+        assert!(welcome(jwt(&state, staff)).await.contains(&kiwi_room), "staff open a role room without the role");
+    }
+
+    let give = format!("/server-center/members/{member}/roles");
+    let (status, body) = request(&app, Method::PUT, &give, &owner_token, json!({"roleIds": [kiwi]})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(welcome(jwt(&state, member)).await.contains(&kiwi_room));
+    assert!(!welcome(jwt(&state, outsider)).await.contains(&kiwi_room));
+
+    // A deleted room keeps its role entry; it is left out and never breaks the board.
+    let (status, body) = request(&app, Method::DELETE, &format!("/channels/{gone_room}"), &owner_token, json!(null)).await;
+    assert!(status.is_success(), "{status} {body}");
+    for person in [owner, moderator, member] {
+        assert!(!welcome(jwt(&state, person)).await.contains(&gone_room));
+    }
 }
 
 /// Role reactions: staff link an emoji on a message to a listed role. Reacting

@@ -3,7 +3,7 @@
 //! Reports preserve explicitly submitted evidence, safety rules are literal and
 //! local, privacy choices are explicit, and destructive storage deletion is owner-only.
 
-use std::{collections::HashMap, path::{Path as FsPath, PathBuf}, sync::Arc};
+use std::{collections::{HashMap, HashSet}, path::{Path as FsPath, PathBuf}, sync::Arc};
 
 use axum::{
     extract::{Path, Query, State},
@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::RwLock;
 
-use crate::{auth_extractor::AuthUser, state::AppState};
+use crate::{auth_extractor::AuthUser, error::AppError, state::AppState};
 use wabidb::engine::wabi_store::WabiStore;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1089,6 +1089,8 @@ async fn get_reception(
     let room_roles = guard.data.channel_community_roles.clone();
     let staff_gates = guard.data.channel_min_roles.clone();
     drop(guard);
+    let can_pick = !auth.is_guest && !auth.is_bot;
+    let pickable: HashSet<&str> = roles.iter().filter(|role| role.self_assignable).map(|role| role.id.as_str()).collect();
     let blacklist = match state.get_blacklist().await {
         Some(value) => value, None => return json_error(StatusCode::SERVICE_UNAVAILABLE, "Room access unavailable"),
     };
@@ -1096,16 +1098,35 @@ async fn get_reception(
     for (channel_id, role_id) in room_roles {
         if matches!(staff_gates.get(&channel_id).map(String::as_str), Some("moderator" | "admin"))
             || blacklist.is_channel_banned(&channel_id, auth.user_id).await.is_some() { continue; }
-        if let Ok(Some(channel)) = state.wdb.get_channel(&channel_id).await {
-            // An AI account is not shown rooms it may not open.
-            if auth.is_bot && crate::ai_spaces::is_human_space(&state, &channel).await { continue; }
-            rooms.push(json!({ "id": channel_id, "name": channel.name, "description": channel.description,
-                "roleId": role_id, "position": channel.position }));
+        let channel = match state.wdb.get_channel(&channel_id).await {
+            Ok(Some(channel)) => channel,
+            // A deleted room keeps its role entry.
+            Ok(None) => continue,
+            Err(error) => {
+                tracing::error!(%error, "welcome: room could not be read");
+                return json_error(StatusCode::SERVICE_UNAVAILABLE, "Room access unavailable");
+            }
+        };
+        // An AI account is not shown rooms it may not open.
+        if auth.is_bot && crate::ai_spaces::is_human_space(&state, &channel).await { continue; }
+        // Owner's answer 41: a room behind a role is named to people who can open it, and to
+        // members who may pick that role here themselves.
+        if !(can_pick && pickable.contains(role_id.as_str())) {
+            match crate::channel_access::channel_role_allows(&state, auth.user_id, &channel_id).await {
+                Ok(true) => {}
+                Ok(false) | Err(AppError::NotFound(_) | AppError::Forbidden(_)) => continue,
+                Err(error) => {
+                    tracing::error!(%error, "welcome: room access could not be read");
+                    return json_error(StatusCode::SERVICE_UNAVAILABLE, "Room access unavailable");
+                }
+            }
         }
+        rooms.push(json!({ "id": channel_id, "name": channel.name, "description": channel.description,
+            "roleId": role_id, "position": channel.position }));
     }
     rooms.sort_by_key(|room| room.get("position").and_then(|value| value.as_i64()).unwrap_or(0));
     Json(json!({ "roles": roles, "myRoleIds": owned, "rooms": rooms, "welcomePending": welcome_pending,
-        "canChooseRoles": !auth.is_guest && !auth.is_bot })).into_response()
+        "canChooseRoles": can_pick })).into_response()
 }
 
 pub async fn mark_welcome_pending(state: &AppState, user_id: i64) -> anyhow::Result<()> {
