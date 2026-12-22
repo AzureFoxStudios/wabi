@@ -1,0 +1,751 @@
+//! Human spaces and AI spaces: which community rooms AI accounts may open.
+//!
+//! `<data_dir>/ai_spaces.json` holds the server-wide choice, each room's own
+//! mark, when a room last opened to AI accounts again, and the last changes
+//! with who made them. An "AI account" is an account in the bot registry. A
+//! mark never changes what a person may do.
+//!
+//! A missing file means nothing was ever marked: every room is an AI space.
+//! A file that cannot be read means every room is a human space for AI
+//! accounts, until it is repaired or the owner resets it.
+//!
+//! This module never reads the bot registry, so an access check may call it
+//! while it holds a bot credential.
+
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    io::Write,
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicI64, Ordering},
+        Arc, Mutex, OnceLock, RwLock,
+    },
+    time::SystemTime,
+};
+use wabidb::{
+    domain::{Channel, ChannelKind},
+    engine::wabi_store::WabiStore,
+};
+
+use crate::{channel_access::is_conversation, state::AppState};
+
+const FILE: &str = "ai_spaces.json";
+const MAX_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_ROOMS: usize = 20_000;
+const MAX_ROOM_ID_CHARS: usize = 160;
+const MAX_CHANGES: usize = 500;
+const MAX_PARENTS: usize = 32;
+/// `target` of a change to the server-wide choice.
+pub const DEFAULT_TARGET: &str = "*default*";
+/// `target` of the owner's reset of an unreadable file.
+pub const RESET_TARGET: &str = "*reset*";
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SpaceMode {
+    #[default]
+    Ai,
+    Human,
+}
+
+impl SpaceMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ai => "ai",
+            Self::Human => "human",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RoomMark {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<SpaceMode>,
+    /// AI accounts do not see chat written before this moment (microseconds).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<i64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MarkChange {
+    pub target: String,
+    /// `None`: the room follows the server-wide choice again.
+    pub mode: Option<SpaceMode>,
+    pub actor: i64,
+    pub at: i64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiSpaces {
+    #[serde(default)]
+    pub default: SpaceMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_since: Option<i64>,
+    #[serde(default)]
+    pub rooms: BTreeMap<String, RoomMark>,
+    /// Oldest first; the newest `MAX_CHANGES` are kept.
+    #[serde(default)]
+    pub changes: Vec<MarkChange>,
+}
+
+/// What holds for one room right now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Effective {
+    pub mode: SpaceMode,
+    /// AI accounts do not see chat written before this moment.
+    pub hidden_before: Option<i64>,
+}
+
+impl AiSpaces {
+    fn validate(&self) -> Result<(), String> {
+        if self.rooms.len() > MAX_ROOMS {
+            return Err("too many rooms in the AI space file".into());
+        }
+        if self.changes.len() > MAX_CHANGES {
+            return Err("too many changes in the AI space file".into());
+        }
+        let ids = self.rooms.keys().chain(self.changes.iter().map(|change| &change.target));
+        for id in ids {
+            if id.is_empty() || id.chars().count() > MAX_ROOM_ID_CHARS {
+                return Err("invalid room id in the AI space file".into());
+            }
+        }
+        Ok(())
+    }
+
+    pub fn own_mode(&self, room: &str) -> Option<SpaceMode> {
+        self.rooms.get(room).and_then(|mark| mark.mode)
+    }
+
+    /// `voice_parents` are the voice rooms `room` sits in, nearest first. The
+    /// first mark found on the way up decides, then the server-wide choice.
+    pub fn effective(&self, room: &str, voice_parents: &[String]) -> Effective {
+        let mut hidden_before = None;
+        for id in std::iter::once(room).chain(voice_parents.iter().map(String::as_str)) {
+            if let Some(mark) = self.rooms.get(id) {
+                hidden_before = hidden_before.max(mark.since);
+                if let Some(mode) = mark.mode {
+                    return Effective { mode, hidden_before };
+                }
+            }
+        }
+        Effective { mode: self.default, hidden_before: hidden_before.max(self.default_since) }
+    }
+
+    fn log(&mut self, target: &str, mode: Option<SpaceMode>, actor: i64, now: i64) {
+        self.changes.push(MarkChange { target: target.to_owned(), mode, actor, at: now });
+        let extra = self.changes.len().saturating_sub(MAX_CHANGES);
+        self.changes.drain(..extra);
+    }
+
+    /// Mark one room, or clear its mark with `None`. Setting the mark it
+    /// already has changes nothing.
+    pub fn with_room_mark(
+        &self,
+        room: &str,
+        voice_parents: &[String],
+        mode: Option<SpaceMode>,
+        actor: i64,
+        now: i64,
+    ) -> Self {
+        if self.own_mode(room) == mode {
+            return self.clone();
+        }
+        let before = self.effective(room, voice_parents);
+        let mut next = self.clone();
+        next.rooms.entry(room.to_owned()).or_default().mode = mode;
+        let after = next.effective(room, voice_parents);
+        let mark = next.rooms.entry(room.to_owned()).or_default();
+        if before.mode == SpaceMode::Human && after.mode == SpaceMode::Ai {
+            mark.since = Some(now);
+        } else {
+            // A cut-off the room had through what it followed stays with it:
+            // its own mark must not bring closed chat back.
+            mark.since = mark.since.max(before.hidden_before);
+        }
+        next.log(room, mode, actor, now);
+        next
+    }
+
+    /// `with_room_mark` for a room whose parents cannot be followed: until now
+    /// it was closed to AI accounts, so opening it hides what came before.
+    pub fn with_mark_on_closed_room(&self, room: &str, mode: Option<SpaceMode>, actor: i64, now: i64) -> Self {
+        let mut next = self.with_room_mark(room, &[], mode, actor, now);
+        if self.own_mode(room).is_none() && mode == Some(SpaceMode::Ai) {
+            next.rooms.entry(room.to_owned()).or_default().since = Some(now);
+        }
+        next
+    }
+
+    pub fn with_default(&self, mode: SpaceMode, actor: i64, now: i64) -> Self {
+        if self.default == mode {
+            return self.clone();
+        }
+        let mut next = self.clone();
+        next.default = mode;
+        if mode == SpaceMode::Ai {
+            next.default_since = Some(now);
+        }
+        next.log(DEFAULT_TARGET, Some(mode), actor, now);
+        next
+    }
+
+    /// Moving a room must not open it to AI accounts, nor bring back chat they
+    /// may not see. A room that was a human space through the voice room it
+    /// sat in keeps that as its own mark. `voice_parents` is where it was,
+    /// `new_voice_parents` where it goes.
+    fn keep_across_move(
+        &mut self,
+        room: &str,
+        voice_parents: &[String],
+        new_voice_parents: &[String],
+        actor: i64,
+        now: i64,
+    ) {
+        let before = self.effective(room, voice_parents);
+        let after = self.effective(room, new_voice_parents);
+        if before.mode == SpaceMode::Human && after.mode == SpaceMode::Ai {
+            self.rooms.entry(room.to_owned()).or_default().mode = Some(SpaceMode::Human);
+            self.log(room, Some(SpaceMode::Human), actor, now);
+        }
+        if before.hidden_before > after.hidden_before {
+            self.rooms.entry(room.to_owned()).or_default().since = before.hidden_before;
+        }
+    }
+}
+
+// ─── File ───────────────────────────────────────────────────────────────────
+
+/// Tells a replaced or edited file from the one that was read. `None`: no file.
+type Stamp = Option<(SystemTime, u64, u64)>;
+
+fn cache() -> &'static RwLock<HashMap<PathBuf, (Stamp, Arc<AiSpaces>)>> {
+    static CACHE: OnceLock<RwLock<HashMap<PathBuf, (Stamp, Arc<AiSpaces>)>>> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+/// Held from reading the file to replacing it, so no change is lost.
+fn writer() -> &'static Mutex<()> {
+    static WRITER: Mutex<()> = Mutex::new(());
+    &WRITER
+}
+
+fn file_path(data_dir: &str) -> PathBuf {
+    Path::new(data_dir).join(FILE)
+}
+
+fn stamp(path: &Path) -> Result<Stamp, String> {
+    match std::fs::metadata(path) {
+        Ok(metadata) => {
+            #[cfg(unix)]
+            let inode = std::os::unix::fs::MetadataExt::ino(&metadata);
+            #[cfg(not(unix))]
+            let inode = 0;
+            let modified = metadata.modified().map_err(|error| format!("inspect AI space file: {error}"))?;
+            Ok(Some((modified, metadata.len(), inode)))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("inspect AI space file: {error}")),
+    }
+}
+
+fn read(path: &Path, stamp: Stamp) -> Result<AiSpaces, String> {
+    let Some((_, length, _)) = stamp else { return Ok(AiSpaces::default()) };
+    if length > MAX_BYTES {
+        return Err("AI space file too large".into());
+    }
+    let raw = std::fs::read(path).map_err(|error| format!("read AI space file: {error}"))?;
+    let value: serde_json::Value =
+        serde_json::from_slice(&raw).map_err(|error| format!("decode AI space file: {error}"))?;
+    // Serde also reads a list as a struct whose fields all have defaults,
+    // which would turn "[]" into "nothing is marked".
+    let rooms_are_objects = value.get("rooms").is_none_or(|rooms| {
+        rooms.as_object().is_some_and(|rooms| rooms.values().all(serde_json::Value::is_object))
+    });
+    if !value.is_object() || !rooms_are_objects {
+        return Err("AI space file has the wrong shape".into());
+    }
+    let data: AiSpaces =
+        serde_json::from_value(value).map_err(|error| format!("decode AI space file: {error}"))?;
+    data.validate()?;
+    Ok(data)
+}
+
+/// The current marks. Read again whenever the file on disk changed; an error
+/// is never remembered.
+pub fn load(data_dir: &str) -> Result<Arc<AiSpaces>, String> {
+    let path = file_path(data_dir);
+    let current = stamp(&path)?;
+    {
+        let guard = cache().read().map_err(|_| "AI space cache poisoned".to_string())?;
+        if let Some((seen, data)) = guard.get(&path) {
+            if *seen == current {
+                return Ok(data.clone());
+            }
+        }
+    }
+    let data = Arc::new(read(&path, current)?);
+    cache()
+        .write()
+        .map_err(|_| "AI space cache poisoned".to_string())?
+        .insert(path, (current, data.clone()));
+    Ok(data)
+}
+
+fn persist(path: &Path, data: &AiSpaces) -> Result<(), String> {
+    data.validate()?;
+    let bytes = serde_json::to_vec_pretty(data).map_err(|error| format!("serialize AI space file: {error}"))?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err("AI space file too large".into());
+    }
+    let temporary = path.with_extension(format!("tmp-{}", uuid::Uuid::new_v4().simple()));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&temporary).map_err(|error| format!("create AI space file: {error}"))?;
+    let result = (|| -> std::io::Result<()> {
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&temporary, path)?;
+        #[cfg(unix)]
+        std::fs::File::open(path.parent().unwrap_or(Path::new(".")))?.sync_all()?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    result.map_err(|error| format!("save AI space file: {error}"))
+}
+
+/// Why a change was not saved.
+#[derive(Debug, PartialEq, Eq)]
+pub enum SaveError {
+    /// The file cannot be read; nothing was written over it.
+    Unreadable(String),
+    Failed(String),
+}
+
+/// Change the marks and save them. Returns the marks before and after. A file
+/// that cannot be read is never written over.
+pub fn update(
+    data_dir: &str,
+    change: impl FnOnce(&AiSpaces) -> AiSpaces,
+) -> Result<(Arc<AiSpaces>, Arc<AiSpaces>), SaveError> {
+    let _writer = writer().lock().map_err(|_| SaveError::Failed("AI space writer poisoned".into()))?;
+    let before = load(data_dir).map_err(SaveError::Unreadable)?;
+    let after = change(&before);
+    if after == *before {
+        return Ok((before.clone(), before));
+    }
+    persist(&file_path(data_dir), &after).map_err(SaveError::Failed)?;
+    Ok((before, Arc::new(after)))
+}
+
+/// The owner's way out of a file that cannot be read: it is kept under another
+/// name and the marks start again. Until now every room was a human space for
+/// AI accounts, so what was written before this moment stays hidden from them.
+/// `Ok(None)` when the file reads correctly and nothing was done.
+pub fn reset_unreadable(data_dir: &str, actor: i64, now: i64) -> Result<Option<Arc<AiSpaces>>, String> {
+    let _writer = writer().lock().map_err(|_| "AI space writer poisoned".to_string())?;
+    if load(data_dir).is_ok() {
+        return Ok(None);
+    }
+    let path = file_path(data_dir);
+    let seconds = now / 1_000_000;
+    let mut kept = path.with_file_name(format!("{FILE}.bad-{seconds}"));
+    if kept.exists() {
+        kept = path.with_file_name(format!("{FILE}.bad-{seconds}-{}", uuid::Uuid::new_v4().simple()));
+    }
+    // Write the new marks before the rename replaces anything: a crash in
+    // between leaves the unreadable file, never a missing one, which would
+    // open every room.
+    let mut fresh = AiSpaces { default_since: Some(now), ..AiSpaces::default() };
+    fresh.log(RESET_TARGET, None, actor, now);
+    let is_directory = std::fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_dir());
+    if is_directory {
+        std::fs::rename(&path, &kept).map_err(|error| format!("set the unreadable AI space file aside: {error}"))?;
+    } else {
+        std::fs::hard_link(&path, &kept)
+            .or_else(|_| std::fs::copy(&path, &kept).map(|_| ()))
+            .map_err(|error| format!("set the unreadable AI space file aside: {error}"))?;
+    }
+    persist(&path, &fresh)?;
+    Ok(Some(Arc::new(fresh)))
+}
+
+// ─── Rooms ──────────────────────────────────────────────────────────────────
+
+/// Only community rooms carry a mark: private chats, folders and the Welcome
+/// room never do.
+pub fn can_be_marked(kind: ChannelKind) -> bool {
+    !is_conversation(kind) && !matches!(kind, ChannelKind::Category | ChannelKind::Reception)
+}
+
+/// The voice rooms `channel` sits in, nearest first. A folder ends the walk,
+/// as it does for access (`channel_access::channel_role_allows`).
+pub async fn voice_parents(state: &AppState, channel: &Channel) -> Result<Vec<String>, String> {
+    let mut parents = Vec::new();
+    let mut seen = HashSet::from([channel.channel_id.clone()]);
+    let mut next = channel.parent_id.clone();
+    while let Some(id) = next {
+        let parent = state
+            .wdb
+            .get_channel(&id)
+            .await
+            .map_err(|error| error.to_string())?
+            .ok_or("voice parent is unavailable")?;
+        if parent.channel_kind != ChannelKind::Voice {
+            break;
+        }
+        if !seen.insert(id.clone()) {
+            return Err("cyclic voice parents".into());
+        }
+        if parents.len() == MAX_PARENTS {
+            return Err("voice parents exceed the depth limit".into());
+        }
+        parents.push(id);
+        next = parent.parent_id;
+    }
+    Ok(parents)
+}
+
+/// `voice_parents` over a channel list already read.
+fn listed_voice_parents(rooms: &HashMap<&str, (ChannelKind, Option<&str>)>, room: &str) -> Result<Vec<String>, String> {
+    let mut parents = Vec::new();
+    let mut seen = HashSet::from([room]);
+    let mut next = rooms.get(room).and_then(|(_, parent)| *parent);
+    while let Some(id) = next {
+        let (kind, parent) = rooms.get(id).ok_or("voice parent is unavailable")?;
+        if *kind != ChannelKind::Voice {
+            break;
+        }
+        if !seen.insert(id) {
+            return Err("cyclic voice parents".into());
+        }
+        if parents.len() == MAX_PARENTS {
+            return Err("voice parents exceed the depth limit".into());
+        }
+        parents.push(id.to_owned());
+        next = *parent;
+    }
+    Ok(parents)
+}
+
+/// Every listed room that can be marked, with what holds for it in `spaces`.
+/// A room whose parents cannot be followed counts as a human space.
+pub fn effective_rooms(spaces: &AiSpaces, channels: &[Channel]) -> BTreeMap<String, Effective> {
+    let listed: HashMap<&str, (ChannelKind, Option<&str>)> = channels
+        .iter()
+        .map(|channel| (channel.channel_id.as_str(), (channel.channel_kind, channel.parent_id.as_deref())))
+        .collect();
+    channels
+        .iter()
+        .filter(|channel| can_be_marked(channel.channel_kind))
+        .map(|channel| {
+            let id = channel.channel_id.as_str();
+            // Its own mark decides without looking at what it sits in.
+            let parents = if spaces.own_mode(id).is_some() { Ok(Vec::new()) } else { listed_voice_parents(&listed, id) };
+            let effective = parents.map(|parents| spaces.effective(id, &parents)).unwrap_or(CLOSED);
+            (channel.channel_id.clone(), effective)
+        })
+        .collect()
+}
+
+/// The strict answer: closed to AI accounts, and nothing of it shown to them.
+const CLOSED: Effective = Effective { mode: SpaceMode::Human, hidden_before: Some(i64::MAX) };
+
+/// What holds for a room, or why it cannot be told. `None` for a room that
+/// never carries a mark.
+pub async fn room_state(state: &AppState, channel: &Channel) -> Result<Option<Effective>, String> {
+    if !can_be_marked(channel.channel_kind) {
+        return Ok(None);
+    }
+    let spaces = load(&state.config.data_dir)?;
+    // Its own mark decides without looking at what it sits in.
+    let parents = if channel.parent_id.is_none() || spaces.own_mode(&channel.channel_id).is_some() {
+        Vec::new()
+    } else {
+        voice_parents(state, channel).await?
+    };
+    Ok(Some(spaces.effective(&channel.channel_id, &parents)))
+}
+
+async fn strict_state(state: &AppState, channel: &Channel) -> Option<Effective> {
+    match room_state(state, channel).await {
+        Ok(effective) => effective,
+        Err(error) => {
+            static LAST_WARNING: AtomicI64 = AtomicI64::new(0);
+            let now = now_micros();
+            let last = LAST_WARNING.load(Ordering::Relaxed);
+            if now - last >= 60_000_000
+                && LAST_WARNING.compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed).is_ok()
+            {
+                tracing::warn!(%error, "AI space marks cannot be read; AI accounts are kept out of community rooms");
+            }
+            Some(CLOSED)
+        }
+    }
+}
+
+/// True when AI accounts may not open this room, also when that cannot be
+/// told. People are never asked this.
+pub async fn is_human_space(state: &AppState, channel: &Channel) -> bool {
+    strict_state(state, channel).await.is_some_and(|effective| effective.mode == SpaceMode::Human)
+}
+
+/// AI accounts do not see chat written in this room before this moment.
+pub async fn hidden_before(state: &AppState, channel: &Channel) -> Option<i64> {
+    strict_state(state, channel).await.and_then(|effective| effective.hidden_before)
+}
+
+/// Call before giving rooms other parents. Moving a room never opens it to AI
+/// accounts and never brings back chat hidden from them, for the moved rooms
+/// and everything inside them. With an unreadable file there is nothing to
+/// keep: every room is closed to AI accounts anyway.
+pub fn keep_across_moves(
+    data_dir: &str,
+    channels: &[Channel],
+    moves: &[(&str, Option<&str>)],
+    actor: i64,
+) -> Result<(), String> {
+    let before: HashMap<&str, (ChannelKind, Option<&str>)> = channels
+        .iter()
+        .map(|channel| (channel.channel_id.as_str(), (channel.channel_kind, channel.parent_id.as_deref())))
+        .collect();
+    let mut after = before.clone();
+    let mut moved = false;
+    for (id, parent) in moves {
+        if let Some(entry) = after.get_mut(id) {
+            moved |= entry.1 != *parent;
+            entry.1 = *parent;
+        }
+    }
+    if !moved {
+        return Ok(());
+    }
+    let now = now_micros();
+    let result = update(data_dir, |spaces| {
+        let mut next = spaces.clone();
+        // Outermost rooms first: a voice room that keeps its mark then covers
+        // everything inside it.
+        let mut changed: Vec<_> = channels
+            .iter()
+            .filter(|channel| can_be_marked(channel.channel_kind))
+            .filter_map(|channel| {
+                let id = channel.channel_id.as_str();
+                let goes = listed_voice_parents(&after, id).ok()?;
+                let was = listed_voice_parents(&before, id);
+                (was.as_ref() != Ok(&goes)).then_some((id, was, goes))
+            })
+            .collect();
+        changed.sort_by_key(|(_, _, goes)| goes.len());
+        for (id, was, goes) in changed {
+            match was {
+                Ok(was) => next.keep_across_move(id, &was, &goes, actor, now),
+                // Its parents could not be followed, so it was closed to AI
+                // accounts. It can be told again; what it held stays hidden.
+                Err(_) => next.rooms.entry(id.to_owned()).or_default().since = Some(now),
+            }
+        }
+        next
+    });
+    match result {
+        Ok(_) | Err(SaveError::Unreadable(_)) => Ok(()),
+        Err(SaveError::Failed(error)) => Err(error),
+    }
+}
+
+pub fn now_micros() -> i64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_micros() as i64)
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use SpaceMode::{Ai, Human};
+
+    fn mark(spaces: AiSpaces, room: &str, mode: Option<SpaceMode>, now: i64) -> AiSpaces {
+        spaces.with_room_mark(room, &[], mode, 7, now)
+    }
+
+    fn channel(id: &str, kind: ChannelKind, parent: Option<&str>) -> Channel {
+        let mut channel = Channel::new(id, id, 1);
+        channel.channel_kind = kind;
+        channel.parent_id = parent.map(str::to_owned);
+        channel
+    }
+
+    fn dir() -> (tempfile::TempDir, String) {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().to_string_lossy().into_owned();
+        (tmp, path)
+    }
+
+    #[test]
+    fn a_missing_file_leaves_every_room_an_ai_space_with_nothing_hidden() {
+        let (_tmp, dir) = dir();
+        let effective = load(&dir).unwrap().effective("room", &[]);
+        assert_eq!(effective, Effective { mode: Ai, hidden_before: None });
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_an_error_even_after_a_good_read_and_is_never_written_over() {
+        let (tmp, dir) = dir();
+        update(&dir, |spaces| mark(spaces.clone(), "room", Some(Human), 1)).unwrap();
+        assert_eq!(load(&dir).unwrap().own_mode("room"), Some(Human));
+        let path = tmp.path().join(FILE);
+        let mut huge = br#"{"rooms":{}}"#.to_vec();
+        huge.resize(3 * 1024 * 1024, b' ');
+        for bytes in [
+            b"{broken".to_vec(),
+            b"[]".to_vec(),
+            br#"{"default":"robots"}"#.to_vec(),
+            br#"{"unknown":1}"#.to_vec(),
+            br#"{"rooms":{"":{"mode":"ai"}}}"#.to_vec(),
+            br#"{"rooms":{"room":[]}}"#.to_vec(),
+            huge,
+        ] {
+            std::fs::write(&path, &bytes).unwrap();
+            assert!(load(&dir).is_err());
+            let refused = update(&dir, |spaces| mark(spaces.clone(), "room", None, 2));
+            assert!(matches!(refused, Err(SaveError::Unreadable(_))));
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        }
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(load(&dir).is_err(), "something that is not a file cannot be read either");
+    }
+
+    #[test]
+    fn a_repaired_file_is_read_again_without_a_restart() {
+        let (tmp, dir) = dir();
+        std::fs::write(tmp.path().join(FILE), b"{broken").unwrap();
+        assert!(load(&dir).is_err());
+        std::fs::write(tmp.path().join(FILE), br#"{"rooms":{"room":{"mode":"human"}}}"#).unwrap();
+        assert_eq!(load(&dir).unwrap().own_mode("room"), Some(Human));
+    }
+
+    #[test]
+    fn a_reset_keeps_the_bad_file_names_the_owner_and_hides_what_came_before() {
+        let (tmp, dir) = dir();
+        assert!(reset_unreadable(&dir, 1, 5_000_000).unwrap().is_none(), "nothing to reset");
+        let path = tmp.path().join(FILE);
+        std::fs::write(&path, b"{broken").unwrap();
+        reset_unreadable(&dir, 1, 5_000_000).unwrap().unwrap();
+        assert_eq!(std::fs::read(tmp.path().join("ai_spaces.json.bad-5")).unwrap(), b"{broken");
+        let spaces = load(&dir).unwrap();
+        assert_eq!(spaces.effective("room", &[]), Effective { mode: Ai, hidden_before: Some(5_000_000) });
+        assert_eq!(
+            spaces.changes,
+            vec![MarkChange { target: RESET_TARGET.into(), mode: None, actor: 1, at: 5_000_000 }]
+        );
+    }
+
+    #[test]
+    fn since_moves_only_when_a_room_opens_again() {
+        let human = mark(AiSpaces::default(), "room", Some(Human), 10);
+        assert_eq!(human.effective("room", &[]), Effective { mode: Human, hidden_before: None });
+        let ai = mark(human.clone(), "room", Some(Ai), 20);
+        assert_eq!(ai.effective("room", &[]), Effective { mode: Ai, hidden_before: Some(20) });
+        assert_eq!(mark(ai.clone(), "room", Some(Ai), 30), ai, "the same mark again changes nothing");
+        assert_eq!(ai.changes.len(), 2);
+
+        let cleared = mark(human, "room", None, 40);
+        assert_eq!(cleared.effective("room", &[]).hidden_before, Some(40), "clearing also opened it");
+        let marked = mark(ai, "room", None, 50);
+        assert_eq!(marked.effective("room", &[]).hidden_before, Some(20), "clearing keeps an older cut-off");
+    }
+
+    #[test]
+    fn opening_the_server_wide_choice_hides_only_rooms_that_followed_it() {
+        let spaces = mark(AiSpaces::default(), "always-ai", Some(Ai), 1).with_default(Human, 1, 10);
+        assert_eq!(spaces.effective("plain", &[]).mode, Human);
+        assert_eq!(spaces.effective("always-ai", &[]).mode, Ai);
+        let spaces = spaces.with_default(Ai, 1, 20);
+        assert_eq!(spaces.effective("plain", &[]), Effective { mode: Ai, hidden_before: Some(20) });
+        assert_eq!(spaces.effective("always-ai", &[]), Effective { mode: Ai, hidden_before: None });
+        assert_eq!(spaces.with_default(Ai, 1, 30), spaces);
+        // A room's own "AI space" mark must not bring that closed chat back.
+        let own = mark(spaces, "plain", Some(Ai), 40);
+        assert_eq!(own.effective("plain", &[]).hidden_before, Some(20));
+    }
+
+    #[test]
+    fn rooms_in_a_voice_room_follow_it_and_rooms_in_a_folder_do_not() {
+        let spaces = mark(mark(AiSpaces::default(), "voice", Some(Human), 1), "folder", Some(Human), 1);
+        let channels = [
+            channel("voice", ChannelKind::Voice, None),
+            channel("breakout", ChannelKind::Voice, Some("voice")),
+            channel("inner", ChannelKind::Text, Some("breakout")),
+            channel("folder", ChannelKind::Category, None),
+            channel("filed", ChannelKind::Text, Some("folder")),
+            channel("orphan", ChannelKind::Text, Some("gone")),
+            channel("loop-a", ChannelKind::Voice, Some("loop-b")),
+            channel("loop-b", ChannelKind::Voice, Some("loop-a")),
+            channel("dm-1-2", ChannelKind::Dm, None),
+            channel("welcome", ChannelKind::Reception, None),
+        ];
+        let rooms = effective_rooms(&spaces, &channels);
+        for closed in ["voice", "breakout", "inner", "orphan", "loop-a", "loop-b"] {
+            assert_eq!(rooms[closed].mode, Human, "{closed}");
+        }
+        assert_eq!(rooms["filed"].mode, Ai);
+        for never in ["folder", "dm-1-2", "welcome"] {
+            assert!(!rooms.contains_key(never), "{never}");
+        }
+    }
+
+    #[test]
+    fn a_move_never_opens_a_room_or_brings_closed_chat_back() {
+        let (_tmp, dir) = dir();
+        update(&dir, |spaces| {
+            let spaces = mark(spaces.clone(), "human-voice", Some(Human), 1);
+            mark(mark(spaces, "reopened", Some(Human), 1), "reopened", Some(Ai), 9)
+        })
+        .unwrap();
+        let channels = [
+            channel("human-voice", ChannelKind::Voice, None),
+            channel("breakout", ChannelKind::Voice, Some("human-voice")),
+            channel("inner", ChannelKind::Text, Some("breakout")),
+            channel("reopened", ChannelKind::Voice, None),
+            channel("talk", ChannelKind::Text, Some("reopened")),
+            channel("folder", ChannelKind::Category, None),
+            channel("plain", ChannelKind::Text, None),
+        ];
+        let before = load(&dir).unwrap();
+        keep_across_moves(&dir, &channels, &[("plain", Some("folder")), ("inner", Some("breakout"))], 3).unwrap();
+        assert_eq!(load(&dir).unwrap(), before, "a move between folders changes nothing");
+        keep_across_moves(&dir, &channels, &[("breakout", None), ("talk", Some("folder"))], 3).unwrap();
+        let after = load(&dir).unwrap();
+        assert_eq!(after.own_mode("breakout"), Some(Human));
+        assert_eq!(after.own_mode("inner"), None, "it still follows its voice room");
+        assert_eq!(after.effective("inner", &["breakout".into()]).mode, Human);
+        assert_eq!(after.effective("talk", &[]), Effective { mode: Ai, hidden_before: Some(9) });
+        let last = after.changes.last().unwrap();
+        assert_eq!((last.target.as_str(), last.mode, last.actor), ("breakout", Some(Human), 3));
+    }
+
+    #[test]
+    fn the_newest_five_hundred_changes_are_kept_with_who_made_them() {
+        let mut spaces = AiSpaces::default();
+        for index in 0..501 {
+            let mode = if index % 2 == 0 { Human } else { Ai };
+            spaces = spaces.with_room_mark("room", &[], Some(mode), 1000 + index, index);
+        }
+        assert_eq!(spaces.changes.len(), 500);
+        assert_eq!(spaces.changes[0].actor, 1001);
+        assert_eq!(spaces.changes[499].actor, 1500);
+    }
+}
