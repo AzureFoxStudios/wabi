@@ -27,7 +27,7 @@ const projectMode = {
 const wholeServerMode = {
   scope: 'rooms:read rooms:write', scopeRefusal: 'Use this resource, room scopes and PKCE S256.', connectFirst: 'Connect this Wabi server first.', tools: wholeServerTools, instructions: wholeServerInstructions,
   profile: 'Identify the connected Wabi server and service. Checks current access; list_rooms gives the rooms. No local harness or workspace is implied.',
-  covers: config => `<p>Whole server <strong>${escape(config.serverUrl)}</strong></p><p>This connection covers every room on this server that the server owner has let its bot into. There it can read everything, edit cards and wiki, write in forum threads, and answer in chat when someone calls the bot. The owner can add and remove rooms later; that changes what this connection reaches without a new sign-in. It opens no private chats and has no terminal or personal Planner access.</p>`,
+  covers: config => `<p>Whole server <strong>${escape(config.serverUrl)}</strong></p><p>This connection covers every room on this server that the server owner has let its bot into. There it can read everything, edit cards and wiki, write in forum threads, and answer in chat when someone calls the bot, or without a call in a room where the owner has allowed that. The owner can add and remove rooms later; that changes what this connection reaches without a new sign-in. It opens no private chats and has no terminal or personal Planner access.</p>`,
   allow: 'Allow this AI connection to read and write in every room this bot has been let into, now and later.', button: 'Connect server'
 };
 const fail = (status, message) => Object.assign(new Error(message), { status });

@@ -17,7 +17,7 @@ const NO_DEFAULT_ROOM: &str =
     "This connection has no default room. Call list_rooms and pass one of its roomId values.";
 const ROOM_NOT_OPEN: &str = "This room is not open to this connection. Call list_rooms and use one of the rooms it gives; do not try others.";
 const SERVER_TOO_OLD: &str = "This Wabi server is too old to list a bot’s rooms; update it, or start this connector without --whole-server.";
-const ANSWER_REFUSED: &str = "Wabi refused this answer. A bot may speak only in reply to a person’s message, in the same room, that calls it by @-mention and is at most 15 minutes old. Wait until someone calls it.";
+const ANSWER_REFUSED: &str = "Wabi refused this answer. Unless the server owner has allowed this bot to post unasked in this room, it may answer only a person’s message, in the same room, that calls it by @-mention and is at most 15 minutes old. Wait until someone calls it.";
 const CARD_REFUSED: &str = "Wabi refused this card request (400). Cards live only in rooms of kind planning or lore; list_rooms gives each room’s kind.";
 const INVALID: &str = "Invalid Wabi response.";
 const SERVER_BUSY: &str = "Wabi limits how many requests it takes (429); nothing was done. Wait a few seconds, then try again.";
@@ -475,7 +475,8 @@ impl Connector {
                 out["olderMessagesExist"] = json!(r["has_more"] == true);
                 Ok(out)
             }
-            // The server decides whether the bot was called; this never posts without the message it answers.
+            // The server decides whether the bot may speak: when it is called, or unasked where its owner
+            // has allowed that. This tool always names the message it answers.
             "reply_in_chat" => {
                 let sent = self
                     .request_as(

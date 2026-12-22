@@ -325,7 +325,7 @@ impl Gateway {
         let server = escape(&self.connector.server);
         if self.connector.whole_server {
             format!(
-                "<p>Whole server <strong>{server}</strong></p><p>This connection covers every room on this server that the server owner has let its bot into. There it can read everything, edit cards and wiki, write in forum threads, and answer in chat when someone calls the bot. The owner can add and remove rooms later; that changes what this connection reaches without a new sign-in. It opens no private chats and has no terminal or personal Planner access.</p>"
+                "<p>Whole server <strong>{server}</strong></p><p>This connection covers every room on this server that the server owner has let its bot into. There it can read everything, edit cards and wiki, write in forum threads, and answer in chat when someone calls the bot, or without a call in a room where the owner has allowed that. The owner can add and remove rooms later; that changes what this connection reaches without a new sign-in. It opens no private chats and has no terminal or personal Planner access.</p>"
             )
         } else {
             format!(

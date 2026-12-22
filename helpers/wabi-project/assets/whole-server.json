@@ -68,7 +68,7 @@
     },
     {
       "name": "reply_in_chat",
-      "description": "Answer one chat message in the same room. Only for a person’s message from the last 15 minutes that calls this bot by @-mention. Not idempotent: if the outcome is uncertain, read the chat before retrying.",
+      "description": "Answer one chat message in the same room: a person’s message from the last 15 minutes that calls this bot by @-mention. Wabi takes an answer without such a call only where the server owner has allowed this bot to post unasked. Not idempotent: if the outcome is uncertain, read the chat before retrying.",
       "inputSchema": {
         "type": "object",
         "properties": {

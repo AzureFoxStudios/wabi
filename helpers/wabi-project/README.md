@@ -92,7 +92,8 @@ option exits when it is given the option, and every restart ends all existing si
 The option works for `gateway` and for `mcp`. One connection then covers every room
 its bot has been let into on one Wabi server, instead of one Project. The AI calls
 `list_rooms` and names a room in each call. Next to cards and wiki it can read chat,
-answer a message that calls the bot, and use forum threads.
+answer a message that calls the bot (or any message, in a room where the owner has
+allowed the bot to post unasked), and use forum threads.
 
 - The server owner lets the bot into each room with `POST /api/bot/channel-access`,
   after a password step-up. The app has no screen for that yet. The connector asks for

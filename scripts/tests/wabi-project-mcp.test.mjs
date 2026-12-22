@@ -332,7 +332,7 @@ test('whole server: a chat answer names its message, is refused plainly and is n
  for (const [args, field] of [[{ messageId: '', text: 'x' }, 'messageId'], [{ messageId: 'msg_3', text: '' }, 'text'], [{ messageId: 'msg_3', text: 'x'.repeat(4001) }, 'text']]) await assert.rejects(call('reply_in_chat', { roomId: 'room_chat', ...args }), { message: `Invalid argument: ${field}` });
  assert.deepEqual(state.calls, []);
  const refused = wabi({ answer: method => method === 'POST' ? response({ error: 'The trigger message is too old' }, 403) : undefined });
- await assert.rejects(refused.call('reply_in_chat', { roomId: 'room_chat', messageId: 'msg_1', text: 'Hi' }), { message: 'Wabi refused this answer. A bot may speak only in reply to a person’s message, in the same room, that calls it by @-mention and is at most 15 minutes old. Wait until someone calls it.' });
+ await assert.rejects(refused.call('reply_in_chat', { roomId: 'room_chat', messageId: 'msg_1', text: 'Hi' }), { message: 'Wabi refused this answer. Unless the server owner has allowed this bot to post unasked in this room, it may answer only a person’s message, in the same room, that calls it by @-mention and is at most 15 minutes old. Wait until someone calls it.' });
  assert.equal(refused.state.calls.filter(([method]) => method === 'POST').length, 1);
 });
 test('whole server: threads are listed, read, started and answered, within bounds', async () => {

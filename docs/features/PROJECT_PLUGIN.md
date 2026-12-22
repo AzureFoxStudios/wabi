@@ -352,7 +352,7 @@ The AI starts with `list_rooms`. Every other tool takes a `roomId` from that lis
 A bot speaks in chat only as an answer: to a person's message, in the same room, at
 most 15 minutes old, that calls the bot by @-mention. The Wabi server enforces this,
 except in a room where its owner has allowed the bot to post unasked
-(`POST /api/bot/unprompted`). It has no such rule for cards, wiki pages and forum
+(`POST /api/bot/unprompted`); there `reply_in_chat` can answer any message. It has no such rule for cards, wiki pages and forum
 threads: there the bot can write in every room it was let into, without being called.
 
 ### Which rooms it may open
