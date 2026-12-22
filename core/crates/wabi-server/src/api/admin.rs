@@ -766,6 +766,7 @@ fn policy_default(key: &str) -> Value {
         "ai_space_marking" => json!({ "adminsMayMark": true }),
         "bot_blob_downloads" => json!({ "botsMayDownload": true }),
         "bots_paused" => json!({ "paused": false }),
+        "bot_activity_log" => json!({ "keepPrivateChatIds": false }),
         _ => json!({}),
     }
 }
@@ -841,6 +842,7 @@ fn is_valid_policy_key(key: &str) -> bool {
             | "ai_space_marking"
             | "bot_blob_downloads"
             | "bots_paused"
+            | "bot_activity_log"
     )
 }
 
@@ -871,6 +873,13 @@ struct BotBlobDownloadsInput {
 #[serde(deny_unknown_fields)]
 struct BotsPausedInput {
     paused: bool,
+}
+
+/// The only body the owner may send for `bot_activity_log`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct BotActivityLogInput {
+    keep_private_chat_ids: bool,
 }
 
 /// Turning a sensitive owner setting on needs a password step-up the owner
@@ -1332,7 +1341,7 @@ async fn save_policy(
     }
     // The owner check for the switch runs before the body is read, so a
     // non-owner gets the same refusal whatever the body is.
-    let owner_only = matches!(key.as_str(), "staff_peer_actions" | "ai_space_marking" | "bot_blob_downloads" | "bots_paused");
+    let owner_only = matches!(key.as_str(), "staff_peer_actions" | "ai_space_marking" | "bot_blob_downloads" | "bots_paused" | "bot_activity_log");
     if owner_only && !state.is_owner(actor).await {
         return json_error(
             StatusCode::FORBIDDEN,
@@ -1444,6 +1453,22 @@ async fn save_policy(
         if let Some(io) = state.socket_io() {
             let _ = io.broadcast().emit("bot-blob-downloads-updated", &json!({})).await;
         }
+        return Json(json!({ "key": key, "config": value })).into_response();
+    }
+    if key == "bot_activity_log" {
+        let requested = match serde_json::from_value::<BotActivityLogInput>(input.config.clone()) {
+            Ok(input) => input.keep_private_chat_ids,
+            Err(_) => return json_error(StatusCode::BAD_REQUEST, r#"Send {"keepPrivateChatIds": true|false}"#),
+        };
+        let value = json!({
+            "keepPrivateChatIds": requested,
+            "changedBy": actor,
+            "changedAt": chrono::Utc::now().to_rfc3339(),
+        });
+        if let Err(error) = store.write().await.set(key.clone(), value.clone()) {
+            return policy_unavailable(&error);
+        }
+        tracing::info!(actor, keep_private_chat_ids = requested, "bot_activity_log setting saved");
         return Json(json!({ "key": key, "config": value })).into_response();
     }
     if key == "bots_paused" {

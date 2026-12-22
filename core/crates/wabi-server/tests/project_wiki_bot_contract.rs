@@ -2687,3 +2687,49 @@ async fn bot_audit_gives_no_way_to_check_a_guessed_private_chat() {
     assert_eq!(of("workspace_write"), [json!({"botUserId":s.bot,"event":"workspace_write","privateChat":true})]);
     assert_eq!(of("post_refused").last().unwrap()["reason"], "Not a member of a private chat");
 }
+
+#[tokio::test]
+async fn only_the_owner_switches_the_bot_log_between_privacy_and_record() {
+    let s = audit_fixture().await;
+    let path = "/admin/policies/bot_activity_log";
+    let admin_id = s.state.wdb.create_user("log-admin", None, "test-hash").await.unwrap();
+    s.state.wdb.ingest_event("rbac", "assign_role", &json!({
+        "userId": admin_id, "workspaceId": "default-workspace", "role": "Admin", "assignedBy": s.owner_id,
+    })).await.unwrap();
+    let admin = jwt(&s.state, admin_id);
+    s.state.bot_policy.record(wabi_server::bot_policy::AuditEvent::new(s.bot, "post").channel(&s.dm)).await;
+    let settings = s.dir.path().join("admin_policies.json");
+    let (status, read) = request(&s.app, Method::GET, path, &admin, json!(null)).await;
+    assert_eq!((status, &read["config"]), (StatusCode::OK, &json!({"keepPrivateChatIds": false})), "{read}");
+    assert_eq!(request(&s.app, Method::GET, path, &s.member, json!(null)).await.0, StatusCode::FORBIDDEN);
+    for body in [json!({}), json!({"keepPrivateChatIds": true}), json!("garbage")] {
+        let (status, reply) = request(&s.app, Method::POST, path, &admin, body.clone()).await;
+        assert_eq!((status, reply["error"].as_str()), (StatusCode::FORBIDDEN, Some("Only the server owner can change this setting")), "{body}");
+        assert_eq!(request(&s.app, Method::POST, path, &s.member, body).await.0, StatusCode::FORBIDDEN);
+    }
+    for method in [Method::GET, Method::POST] {
+        assert_eq!(request(&s.app, method, path, &s.bot_key, json!({"keepPrivateChatIds": true})).await.0, StatusCode::UNAUTHORIZED);
+    }
+    for body in [json!({}), json!({"keepPrivateChatIds": "yes"}), json!({"keepPrivateChatIds": true, "x": 1})] {
+        assert_eq!(request(&s.app, Method::POST, path, &s.owner, body).await.0, StatusCode::BAD_REQUEST);
+    }
+    assert!(!settings.exists(), "nothing was written");
+
+    std::fs::write(&settings, r#"{"translator_assist":{"communityTranslatorUrl":"","label":"kept"}}"#).unwrap();
+    let (status, reply) = request(&s.app, Method::POST, path, &s.owner, json!({"keepPrivateChatIds": true})).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    let stored: Value = serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
+    assert_eq!(stored["translator_assist"]["label"], "kept");
+    assert_eq!((&stored["bot_activity_log"]["keepPrivateChatIds"], &stored["bot_activity_log"]["changedBy"]), (&json!(true), &json!(s.owner_id)));
+    assert!(stored["bot_activity_log"]["changedAt"].is_string());
+    let log = s.log().await;
+    assert!(log["privateChatIds"] == "kept" && log.to_string().contains(&s.dm), "{log}");
+    assert_eq!(request(&s.app, Method::POST, path, &s.owner, json!({"keepPrivateChatIds": false})).await.0, StatusCode::OK);
+    assert_eq!(s.log().await["privateChatIds"], "masked");
+
+    std::fs::write(&settings, "not-json").unwrap();
+    assert_eq!(request(&s.app, Method::POST, path, &s.owner, json!({"keepPrivateChatIds": true})).await.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(request(&s.app, Method::GET, path, &s.owner, json!(null)).await.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(std::fs::read(&settings).unwrap(), b"not-json");
+    assert_eq!(s.log().await["privateChatIds"], "masked");
+}
