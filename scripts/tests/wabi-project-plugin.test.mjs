@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { request as httpRequest } from 'node:http';
 import { createProjectPlugin, startControl } from '../wabi-project-plugin.mjs';
+import { tools, wholeServerInstructions, wholeServerTools } from '../wabi-project-mcp.mjs';
 import { packagePlugin } from '../package-wabi-project-plugin.mjs';
 
 const connection = { version: 1, serverUrl: 'https://wabi.example', channelId: 'project_one', botToken: 'private-bot-secret' };
@@ -524,4 +525,105 @@ test('a refused start leaves no control socket: busy port, or an empty value', u
   busy.close(); await once(busy, 'close');
   assert.deepEqual(await run([...extra, '--registered-clients', '']), [1, generic]); assert.equal(existsSync(socket), false);
   assert.deepEqual(await run(extra), [null, listening]);
+});
+
+// One connection for a whole server (--whole-server), off unless the operator types it.
+const { channelId: _one, ...noRoom } = connection, roomScope = 'rooms:read rooms:write', projectScope = 'project:read project:write';
+const openRooms = [{ id: 'project_one', name: 'Website plans', kind: 'planning' }, { id: 'project_two', name: 'Garden', kind: 'planning' }, { id: 'room_chat', name: 'Kitchen table', kind: 'text' }];
+// A made-up server where the bot may open three rooms; it records every request.
+function server() {
+  const calls = [], rooms = structuredClone(openRooms);
+  return { calls, rooms, fetcher: async (url, request) => {
+    const path = url.slice(`${connection.serverUrl}/api`.length); calls.push(`${request.method} ${path}`);
+    return new Response(JSON.stringify(path === '/bot/rooms' ? { bot: { id: 9, username: 'helper' }, rooms } : path === '/bot/send-message' ? { messageId: 'msg_new' } : { tasks: [], pages: [], taskId: 'task_one' }));
+  } };
+}
+const tool = async (f, token, name, args = {}) => { const { result } = await (await f.rpc(token, 'tools/call', { name, arguments: args })).json(); return result.isError ? result.content[0].text : { ...result, value: JSON.parse(result.content[0].text) }; };
+async function signIn(f, scope, clientId) {
+  clientId ??= await f.register(); const page = await f.start(clientId, { scope }); assert.equal(page.status, 200);
+  const approved = await f.approve(page); assert.equal(approved.status, 303);
+  const tokens = await f.exchange(clientId, new URL(approved.headers.get('location')).searchParams.get('code')); assert.equal(tokens.status, 200);
+  return { clientId, ...await tokens.json() };
+}
+// Everything a client is told, without the random parts.
+async function face(f, scope) {
+  const seen = [];
+  for (const path of ['/health', '/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp', '/.well-known/oauth-authorization-server', '/mcp', '/nothing']) {
+    const response = await f.request(path); seen.push([path, response.status, response.headers.get('www-authenticate'), response.headers.get('content-security-policy'), await response.text()]);
+  }
+  const clientId = await f.register(), page = await f.start(clientId, { scope });
+  seen.push((await page.text()).replace(/value="[A-Za-z0-9_-]{43}"/, 'value="T"'), await answer(await f.start(clientId, { scope: 'other:read' })));
+  const { access_token: token, refresh_token: _, clientId: __, ...rest } = await signIn(f, scope); seen.push(rest);
+  for (const [method, params] of [['initialize', {}], ['ping', {}], ['tools/list', {}], ['tools/call', { name: 'connection_profile' }], ['tools/call', { name: 'list_cards', arguments: { roomId: 'project_two' } }], ['tools/call', { name: 'list_rooms' }], ['tools/call', { name: 'list_wiki' }], ['tools/call', { name: 'claim_card', arguments: { taskId: 'task_one', expectedRevision: 3 } }]]) seen.push(await (await f.rpc(token, method, params)).text());
+  return seen;
+}
+
+// Pin: this passes on the gateway as it was before the option existed, and after.
+test('pin: without the option everything a client is told keeps every byte', async t => {
+  const seen = await face(await fixture(t, server().fetcher), projectScope);
+  assert.equal(createHash('sha256').update(JSON.stringify(seen)).digest('hex'), '5cb13767420d5aaf74d9d6eb6648c6aaf1415bb02057829d5131ddb0cad8667c');
+});
+
+// New behaviour: each of these fails on the gateway as it was before the option existed.
+test('whole server: the consent page says what the connection covers and gives nothing away', async t => {
+  const wabi = server(), f = await fixture(t, wabi.fetcher, { wholeServer: true }), clientId = await f.register(), page = await (await f.start(clientId, { scope: roomScope })).text();
+  assert(page.includes('<p>Whole server <strong>https://wabi.example</strong></p><p>This connection covers every room on this server that the server owner has let its bot into. There it can read everything, edit cards and wiki, write in forum threads, and answer in chat when someone calls the bot. The owner can add and remove rooms later; that changes what this connection reaches without a new sign-in. It opens no private chats and has no terminal or personal Planner access.</p><form method="post"'), page);
+  assert(page.includes('Allow this AI connection to read and write in every room this bot has been let into, now and later.')); assert(page.includes('>Connect server</button>'));
+  // The page is open to anyone who starts a sign-in: no room id, name, kind or number, and no request to Wabi for it.
+  for (const text of ['project_one', 'Shared Project', 'this Project', ...openRooms.flatMap(room => [room.name, room.kind])]) assert(!page.includes(text), text);
+  assert.deepEqual(wabi.calls, []);
+  const none = await fixture(t, async () => assert.fail('asked Wabi'), { wholeServer: true, connection: noRoom }), other = await (await none.start(await none.register(), { scope: roomScope })).text();
+  assert.equal(other.replace(/value="[A-Za-z0-9_-]{43}"/, ''), page.replace(/value="[A-Za-z0-9_-]{43}"/, ''));
+});
+test('whole server: the scope names are its own in discovery, sign-in, token and tools', async t => {
+  const f = await fixture(t, server().fetcher, { wholeServer: true }), seen = JSON.stringify(await face(f, roomScope)); assert(!seen.includes('project:'));
+  for (const path of ['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp', '/.well-known/oauth-authorization-server']) assert.deepEqual((await (await f.request(path)).json()).scopes_supported, roomScope.split(' '));
+  const noauth = await f.post('/mcp', { jsonrpc: '2.0', id: 1, method: 'initialize' }); assert(noauth.headers.get('www-authenticate').endsWith(`scope="${roomScope}"`)); assert.deepEqual(await noauth.json(), { error: 'Connect this Wabi server first.' });
+  const clientId = await f.register(), refusal = [400, { error: 'Use this resource, room scopes and PKCE S256.' }];
+  for (const scope of [projectScope, 'rooms:read', 'rooms:read project:write', `${roomScope} project:read`]) assert.deepEqual(await answer(await f.start(clientId, { scope })), refusal, scope);
+  const tokens = await signIn(f, roomScope, clientId); assert.equal(tokens.scope, roomScope);
+  const renewed = await f.post('/token', { grant_type: 'refresh_token', client_id: clientId, refresh_token: tokens.refresh_token, resource }, true); assert.equal((await renewed.json()).scope, roomScope);
+  const project = await fixture(t); assert.deepEqual(await answer(await project.start(await project.register(), { scope: roomScope })), [400, { error: 'Use this resource, Project scopes and PKCE S256.' }]);
+});
+test('whole server: a token of one gateway or mode does not work on another', async t => {
+  const clients = { version: 1, issuer, clients: [{ clientId: 'C'.repeat(43), redirectUris: [callback], expires: Date.now() + 86400000 }] }, clientId = 'C'.repeat(43);
+  // The same address and the same registered client, so only the token itself can make the difference.
+  const make = extra => fixture(t, server().fetcher, { registeredClients: clients, ...extra });
+  const gateways = [[await make({ wholeServer: true }), roomScope], [await make({}), projectScope], [await make({ wholeServer: true }), roomScope]];
+  for (const [one, scope] of gateways) {
+    const tokens = await signIn(one, scope, clientId); assert.equal((await one.rpc(tokens.access_token, 'ping')).status, 200);
+    for (const [other] of gateways) if (other !== one) {
+      assert.equal((await other.rpc(tokens.access_token, 'ping')).status, 401);
+      assert.equal((await other.post('/token', { grant_type: 'refresh_token', client_id: clientId, refresh_token: tokens.refresh_token, resource }, true)).status, 400);
+    }
+  }
+});
+test('whole server: one sign-in moves between rooms, and a closed room or private chat is refused', async t => {
+  const wabi = server(), f = await fixture(t, wabi.fetcher, { wholeServer: true, connection: noRoom }), { access_token: token } = await signIn(f, roomScope);
+  const hello = await (await f.rpc(token, 'initialize')).json(); assert.equal(hello.result.instructions, wholeServerInstructions);
+  const listed = (await (await f.rpc(token, 'tools/list')).json()).result.tools, scopes = [{ type: 'oauth2', scopes: roomScope.split(' ') }];
+  assert.deepEqual(listed.map(row => row.name), ['connection_profile', ...wholeServerTools.map(row => row.name)]);
+  listed.slice(1).forEach((row, n) => { const plain = wholeServerTools[n]; assert.deepEqual(row, { ...plain, annotations: { ...plain.annotations, openWorldHint: false }, securitySchemes: scopes, _meta: { securitySchemes: scopes } }); });
+  assert.deepEqual(listed[0].securitySchemes, scopes); assert(!JSON.stringify(listed).includes('this Project'));
+  wabi.calls.length = 0;
+  assert.deepEqual((await tool(f, token, 'connection_profile')).value, { id: 'https://wabi.example/rooms', name: 'Dot · disposable Project', serverUrl: 'https://wabi.example', defaultRoomId: null, connectionMode: 'whole_server_tools', harness: 'none', accessChecked: true, identity: 'configured_bot_service', workspaceVerified: false });
+  assert.deepEqual((await tool(f, token, 'list_rooms')).value.items.map(row => row.roomId), openRooms.map(room => room.id)); assert.deepEqual(wabi.calls.splice(0), ['GET /bot/rooms', 'GET /bot/rooms']);
+  for (const roomId of ['project_one', 'project_two']) assert.equal((await tool(f, token, 'list_cards', { roomId })).value.roomId, roomId);
+  assert.deepEqual(wabi.calls.splice(0), ['GET /bot/rooms', 'GET /projects/project_one/tasks', 'GET /bot/rooms', 'GET /projects/project_two/tasks']);
+  for (const roomId of ['room_closed', 'dm-7-9']) assert((await tool(f, token, 'read_chat', { roomId })).startsWith('This room is not open to this connection.'));
+  assert.equal(await tool(f, token, 'list_cards'), 'This connection has no default room. Call list_rooms and pass one of its roomId values.');
+  assert.deepEqual([...new Set(wabi.calls.splice(0))], ['GET /bot/rooms']);
+  assert.equal((await tool(f, token, 'claim_card', { roomId: 'project_two', taskId: 'task_one', expectedRevision: 3 })).content.length, 2);
+  const said = await tool(f, token, 'reply_in_chat', { roomId: 'room_chat', messageId: 'msg_1', text: 'Hello' }); assert.equal(said.content.length, 1); assert.equal(said.value.messageId, 'msg_new');
+  wabi.rooms.splice(1, 1); assert((await tool(f, token, 'list_cards', { roomId: 'project_two' })).startsWith('This room is not open to this connection.'));
+});
+test('whole server: the command line takes the flag anywhere, once, and says that it is on', async t => {
+  const { run, file, listening } = await commandLine(t), on = `${listening}Whole-server mode is on: this connection covers every room this bot has been let into.\n`, path = await file('no-room.json', JSON.stringify(noRoom));
+  for (const extra of [['--whole-server'], ['--whole-server', '--name', 'Second'], ['--name', 'Second', '--whole-server']]) assert.deepEqual(await run(extra), [null, on], String(extra));
+  assert.deepEqual(await run(['--whole-server'], { file: path }), [null, on]);
+  assert.deepEqual(await run(['--whole-server', ...option([loop])]), [null, `${on}Native loopback sign-in is on: any port at ${loop}\n`]);
+  for (const extra of [['--whole-server', '--whole-server'], ['--whole-server', 'yes'], ['--whole-server=yes']]) assert.deepEqual(await run(extra), [1, generic], String(extra));
+  assert.deepEqual(await run([], { file: path }), [1, generic]);
+  // As the value of another option it is that value, as before.
+  assert.deepEqual(await run(['--name', '--whole-server']), [null, listening]);
 });
