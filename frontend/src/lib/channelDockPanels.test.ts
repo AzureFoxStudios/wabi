@@ -47,10 +47,9 @@ describe('Chat is instance-scoped', () => {
 	});
 
 	test('dock, floating panel and detached window all pass their own channel', () => {
-		for (const path of ['./components/WorkspacePanelHost.svelte', '../routes/detached/+page.svelte']) {
-			expect(read(path)).toMatch(/channelId=\{[^}]+\} surface="companion"/);
-		}
-		// A floating window shows the same panel the dock does, channel panels included.
+		expect(read('./components/WorkspacePanelHost.svelte')).toMatch(/channelId=\{[^}]+\} surface="companion"/);
+		// The other two show the same panel the dock does, channel panels included.
 		expect(read('./components/windowing/FloatingPanel.svelte')).toContain('<WorkspacePanelHost panel={manifest}');
+		expect(read('../routes/detached/+page.svelte')).toContain('<WorkspacePanelHost {panel} />');
 	});
 });

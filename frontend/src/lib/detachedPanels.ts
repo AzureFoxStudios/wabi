@@ -26,7 +26,7 @@ async function open(panel: WorkspacePanelManifest): Promise<boolean> {
 	const url = new URL('/detached', window.location.origin);
 	url.searchParams.set('panel', panel.id);
 	url.searchParams.set('server', getServerUrl());
-	if (panel.component === 'channel-chat') url.searchParams.set('name', panel.label);
+	if (panel.component === 'channel-chat') url.searchParams.set('name', panel.label.replace(/^#/, ''));
 	const wide = panel.component === 'map' || panel.component === 'channel-chat';
 	const opened = await openWindow(url.toString(), `${panel.label} · ${brandName}`, wide ? { width: 960, height: 760 } : { width: 460, height: 720 });
 	if (!opened) {

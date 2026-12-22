@@ -7,38 +7,6 @@
    w2-retire-legacy-qa imports surfaces directly in that order, a rule added here loses
    equal-specificity ties to every skin that loads later. */
 
-/* HELD FOR w1-switcher-dms (ServerHub.svelte) — the reception board inside Server home
-   (ReceptionBoard.svelte, no wave-1 owner). Server home's own masthead lives in ServerHub's
-   scoped styles; these restyle the board on roles: serif place names, rules instead of boxed
-   rows, kit-weight buttons. The DMs hub header that sat here is DmHub's own now. */
-:root .reception-board h1 { font: var(--w-t-display); letter-spacing: 0.005em; color: var(--w-text); text-wrap: balance; }
-:root .reception-board .server-description { font: var(--w-t-ui); color: var(--w-mute); }
-:root .reception-board .reception-section h2 { margin-bottom: 6px; font: var(--w-t-heading); color: var(--w-text); }
-:root .reception-board .reception-hint { font: var(--w-t-small); color: var(--w-mute); }
-:root .reception-board .server-icon { border-radius: var(--radius-lg); }
-:root .reception-board .rules-button {
-	min-height: 32px;
-	padding: 0 12px;
-	border: var(--w-bw, 1px) solid var(--w-line-strong);
-	border-radius: var(--radius-md);
-	background: transparent;
-	color: var(--w-text);
-	font: var(--w-t-label);
-}
-:root .reception-board .rules-button:hover { background: var(--w-raise); }
-:root .reception-board .rules-button:focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; }
-/* The desk overview's scoped `.desk-overview .room-row` rule weighs (0,4,0); this list path outweighs it. */
-:root .reception-board .room-row,
-:root .reception-board .desk-overview .room-list .room-row {
-	border: 0;
-	border-bottom: var(--w-bw, 1px) solid var(--w-line);
-	border-radius: 0;
-	background: transparent;
-}
-:root .reception-board .room-name { font: var(--w-t-label); color: var(--w-text); }
-:root .reception-board .room-name small { color: var(--w-faint); font: var(--w-t-small); }
-:root .reception-board .room-switch { color: var(--w-mute); font: var(--w-t-caption); }
-
 /* ---------- workspaces: wiki, forum, gallery, project boards ---------- */
 /* Page titles are serif; message markdown and the panels keep their own type. Row A sets its
    own type (.stage-bar). A slide is user content with its own typography (AudienceSlide owns

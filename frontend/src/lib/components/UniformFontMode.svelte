@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { get } from 'svelte/store';
 	import { _ } from '$lib/i18n';
 	import { onDestroy } from 'svelte';
 	import { themeStore } from '../theme/themeStore';
@@ -62,7 +63,11 @@
 			});
 
 			console.log('[UniformFont] Sending to server...');
+			// The server keeps one theme record and replaces it whole: leaving the theme out would drop it.
 			await themeApi.saveThemePreferences({
+				theme_id: get(themeStore).themeId,
+				custom_theme: get(themeStore).customTheme,
+				theme_ambient: get(themeStore).themeAmbient,
 				uniform_font_enabled: uniformFontEnabled ? 1 : 0,
 				uniform_font_family: selectedFamily,
 				uniform_font_size: sizeMap[selectedSize as keyof typeof sizeMap],

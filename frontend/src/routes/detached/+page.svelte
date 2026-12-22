@@ -89,7 +89,7 @@
 			</div>
 		</div>
 	{:else if panel}
-		<header class="detached__head">
+		<header class="detached__head" class:has-toolbar={panel.ownsToolbar && panel.component !== 'channel-chat'}>
 			<h1 class="detached__title">
 				<WorkspacePanelIcon icon={panel.icon} />
 				<span class="w-panel__name">{panel.label}</span>
@@ -130,6 +130,10 @@
 		height: 48px;
 		padding: 0 12px 0 16px;
 		border-bottom: var(--w-bw) solid var(--w-line);
+	}
+	/* A panel that starts with its own search row draws the rule under that row. */
+	.detached__head.has-toolbar {
+		border-bottom-color: transparent;
 	}
 	.detached__title {
 		display: flex;
