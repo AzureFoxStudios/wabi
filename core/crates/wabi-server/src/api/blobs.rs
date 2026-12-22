@@ -23,7 +23,8 @@
 //! fetch any blob whose hash it knows. The owner can turn these two routes off
 //! for bots (`bot_blob_downloads`, on while nothing is saved); people, guests
 //! and helper nodes are not affected. To a bot a file first
-//! uploaded with the tag of a human-space room (`crate::ai_spaces`) is not found; an
+//! uploaded with the tag of a human-space room (`crate::ai_spaces`) is not found,
+//! unless that bot sent the same bytes itself: then it gets those, with its own labels. An
 //! untagged file, or one first tagged with another room, stays open to it.
 //!
 //! Phase 3: primary stores all blobs. Helper cache nodes mirror via jobs.
@@ -132,9 +133,12 @@ async fn upload_blob(
         .await
         .map_err(BlobApiError::from)?;
     // The same bytes may already be stored with a human-space room's tag. An
-    // AI account then gets its own labels back, not that room's.
+    // AI account then gets its own labels, now and when it asks for the file:
+    // otherwise it could find out what people shared by sending guesses.
     let meta = if auth.is_bot && belongs_to_human_space(&state, &meta).await {
-        crate::blobs::BlobMeta { hash: meta.hash, size: meta.size, storage_locations: meta.storage_locations, ..own_labels }
+        let own = crate::blobs::BlobMeta { hash: meta.hash, size: meta.size, storage_locations: vec!["primary".into()], ..own_labels };
+        state.blob_registry.keep_own_copy(&auth.user_id.to_string(), own.clone()).await;
+        own
     } else {
         meta
     };
@@ -191,10 +195,16 @@ async fn belongs_to_human_space(state: &AppState, meta: &crate::blobs::BlobMeta)
 /// The details of a file this caller may read.
 async fn readable_meta(state: &AppState, auth: &OptionalAuthUser, hash: &str) -> Result<crate::blobs::BlobMeta, BlobApiError> {
     let meta = state.blob_registry.get_meta(hash).await.ok_or(BlobApiError::NotFound)?;
-    if auth.0.as_ref().is_some_and(|user| user.is_bot) && belongs_to_human_space(state, &meta).await {
-        // The same answer as for a file that is not here: a bot that holds the
-        // bytes must not learn that people shared them there.
-        return Err(BlobApiError::NotFound);
+    if let Some(bot) = auth.0.as_ref().filter(|user| user.is_bot) {
+        if belongs_to_human_space(state, &meta).await {
+            // Its own upload of the same bytes, or the same answer as for a
+            // file that is not here: a bot must not learn that people shared
+            // them there.
+            return match state.blob_registry.own_copy(hash, &bot.user_id.to_string()).await {
+                Some(own) if !belongs_to_human_space(state, &own).await => Ok(own),
+                _ => Err(BlobApiError::NotFound),
+            };
+        }
     }
     Ok(meta)
 }

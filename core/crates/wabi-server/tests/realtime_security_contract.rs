@@ -1200,6 +1200,18 @@ async fn moving_a_room_out_of_a_human_voice_room_keeps_it_a_human_space() {
     assert_eq!(state.wdb.get_channel(&extra).await.unwrap().unwrap().parent_id, None);
     let last = wabi_server::ai_spaces::load(dir.path().to_str().unwrap()).unwrap().changes.clone();
     assert_eq!(last.iter().map(|change| change.actor).collect::<Vec<_>>(), [owner as i64, moderator as i64, owner as i64]);
+
+    // A room whose parent is gone (older data) does not stop the owner from
+    // ordering the rooms, nor can another room be put where it is.
+    let orphan = state.wdb.create_channel("orphan", ChannelKind::Voice, owner, false).await.unwrap();
+    state.wdb.update_channel(&orphan, &json!({"parent_id": "ch_missing"}), owner).await.unwrap();
+    admin.emit("reorder-channels", json!({"channels": [{"id": extra, "position": 1, "parentId": "ch_missing"}]})).await;
+    admin.event("reorder-channels-error").await;
+    admin.emit("reorder-channels", json!({"channels": [
+        {"id": extra, "position": 7, "parentId": null}, {"id": orphan, "position": 8, "parentId": "ch_missing"},
+    ]})).await;
+    reordered(&mut admin, &extra, Value::Null).await;
+    assert_eq!(state.wdb.get_channel(&orphan).await.unwrap().unwrap().position, 8);
 }
 
 #[tokio::test]

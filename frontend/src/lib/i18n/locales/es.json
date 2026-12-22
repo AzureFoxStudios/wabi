@@ -8879,6 +8879,8 @@
     "r_signIn": "Tu sesión terminó.",
     "r_owner": "Solo el propietario del servidor puede hacer esto.",
     "r_missing": "La sala o el bot ya no existe.",
+    "r_humanSpace": "Es un espacio humano. Conviértela primero en un espacio de IA.",
+    "r_marksUnread": "No se pueden leer los ajustes de los espacios humanos. Repáralos o restablécelos primero.",
     "r_busy": "El servidor estaba ocupado.",
     "r_network": "El servidor no respondió.",
     "r_refused": "El servidor no lo aceptó.",

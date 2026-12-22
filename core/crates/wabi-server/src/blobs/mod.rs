@@ -38,6 +38,11 @@ pub struct BlobMeta {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct BlobRegistryData {
     blobs: HashMap<String, BlobMeta>,
+    /// By hash, then by uploader: the labels a bot gave bytes that people had
+    /// already shared where it may not look. It gets those back, so it cannot
+    /// tell that they did.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    own_copies: HashMap<String, HashMap<String, BlobMeta>>,
 }
 
 #[derive(Clone, Debug)]
@@ -158,6 +163,20 @@ impl BlobRegistry {
         guard.blobs.get(hash).cloned().filter(|m| !m.deleted)
     }
 
+    /// Remember the labels a second uploader gave stored bytes.
+    pub async fn keep_own_copy(&self, uploader: &str, labels: BlobMeta) {
+        let mut guard = self.inner.write().await;
+        guard.own_copies.entry(labels.hash.clone()).or_default().insert(uploader.to_owned(), labels);
+        self.persist_locked(&guard).await;
+    }
+
+    /// What `keep_own_copy` remembered, while the bytes are still here.
+    pub async fn own_copy(&self, hash: &str, uploader: &str) -> Option<BlobMeta> {
+        let guard = self.inner.read().await;
+        guard.blobs.get(hash).filter(|meta| !meta.deleted)?;
+        guard.own_copies.get(hash)?.get(uploader).cloned()
+    }
+
     /// Absolute path to the blob file on disk, if it exists.
     pub fn blob_path(&self, hash: &str) -> PathBuf {
         let prefix = &hash[..2.min(hash.len())];
@@ -197,6 +216,7 @@ impl BlobRegistry {
             .ok_or(BlobRegistryError::NotFound)?;
         meta.deleted = true;
         let cloned = meta.clone();
+        guard.own_copies.remove(hash);
         self.persist_locked(&guard).await;
         Ok(cloned)
     }

@@ -154,8 +154,17 @@ async fn an_ai_account_cannot_answer_a_call_or_be_placed_or_be_handed_project_wo
     let (owner, stepup) = (s.bearer(s.owner), s.stepup(0));
     let (status, _) = s.call("POST", "/bot/channel-access", &owner, grant(&r.text, false)).await;
     assert_eq!(status, StatusCode::OK, "taking a bot out always works");
-    let (status, _) = s.call_stepped_up("POST", "/bot/channel-access", &owner, Some(&stepup), grant(&r.text, true)).await;
+    let (status, body) = s.call_stepped_up("POST", "/bot/channel-access", &owner, Some(&stepup), grant(&r.text, true)).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+    // The owner's screen knows the reason by how it starts (botRoomAccess.ts).
+    assert!(body["error"].as_str().unwrap().starts_with("This is a human space;"), "{body}");
+    let file = s.dir.path().join("ai_spaces.json");
+    let good = std::fs::read(&file).unwrap();
+    std::fs::write(&file, "{broken").unwrap();
+    let (status, body) = s.call_stepped_up("POST", "/bot/channel-access", &owner, Some(&stepup), grant(&r.text, true)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(body["error"].as_str().unwrap().starts_with("The human space settings cannot be read"), "{body}");
+    std::fs::write(&file, good).unwrap();
 
     mark_all(&s, &r, "ai").await;
     let (status, _) = s.call_stepped_up("POST", "/bot/channel-access", &owner, Some(&stepup), grant(&r.text, true)).await;
@@ -269,16 +278,16 @@ async fn files_first_tagged_with_a_human_space_are_closed_to_ai_accounts() {
         assert_eq!(s.get(&path, &member).await.0, StatusCode::OK);
     }
     for path in paths(&untagged) { assert_eq!(s.get(&path, &s.bot_key).await.0, StatusCode::OK); }
-    // Sending the same bytes again must not hand the room's labels to the bot.
-    let again = upload(s.bot_key.clone(), "originalName=mine.pdf".into(), "tagged").await;
-    assert_eq!((&again["hash"], &again["meta"]["originalName"], &again["meta"]["channelId"]),
-        (&tagged["hash"], &json!("mine.pdf"), &json!(null)));
     s.mark(&room, json!("ai")).await;
     for path in paths(&tagged) { assert_eq!(s.get(&path, &s.bot_key).await.0, StatusCode::OK); }
     // A deleted room's files keep what the room was.
     s.mark(&room, json!("human")).await;
     s.state.wdb.delete_channel(&room, s.owner).await.unwrap();
     for path in paths(&tagged) { assert_eq!(s.get(&path, &s.bot_key).await.0, StatusCode::NOT_FOUND); }
+    // Sending the same bytes again must not hand the room's labels to the bot.
+    let again = upload(s.bot_key.clone(), "originalName=mine.pdf".into(), "tagged").await;
+    assert_eq!((&again["hash"], &again["meta"]["originalName"], &again["meta"]["channelId"]),
+        (&tagged["hash"], &json!("mine.pdf"), &json!(null)));
     // Also when it was one only through the voice room it sat in.
     let voice = s.room("voice", ChannelKind::Voice).await;
     let inner = s.room("inner", ChannelKind::Text).await;

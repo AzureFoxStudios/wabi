@@ -104,14 +104,8 @@ async fn get_channel(
     if crate::channel_access::is_conversation(channel.channel_kind) {
         crate::channel_access::require_access(&state, auth.user_id, &id).await?;
     } else {
-        if !crate::channel_access::channel_role_allows(&state, auth.user_id, &id).await? {
-            return Err(AppError::Forbidden("Channel requires a role you have not chosen or been assigned".into()));
-        }
-        let blacklist = state.get_blacklist().await.ok_or_else(|| AppError::Internal("Channel restriction enforcement unavailable".into()))?;
-        if blacklist.is_channel_banned(&id, auth.user_id).await.is_some() {
-            return Err(AppError::Forbidden("Banned from this channel".into()));
-        }
-        // A room's name and description already say what it is about.
+        // A room's name and description already say what it is about, and any
+        // other refusal would say that it exists: this comes first.
         if crate::channel_access::closed_to_ai_account(&state, auth.user_id, &channel).await {
             // To a bot that was never placed there, the room is not there.
             return Err(if crate::channel_access::is_member(&state, auth.user_id, &id).await? {
@@ -119,6 +113,13 @@ async fn get_channel(
             } else {
                 AppError::NotFound(format!("Channel {id} not found"))
             });
+        }
+        if !crate::channel_access::channel_role_allows(&state, auth.user_id, &id).await? {
+            return Err(AppError::Forbidden("Channel requires a role you have not chosen or been assigned".into()));
+        }
+        let blacklist = state.get_blacklist().await.ok_or_else(|| AppError::Internal("Channel restriction enforcement unavailable".into()))?;
+        if blacklist.is_channel_banned(&id, auth.user_id).await.is_some() {
+            return Err(AppError::Forbidden("Banned from this channel".into()));
         }
     }
     Ok(Json(channel_to_response(channel)))
@@ -328,7 +329,18 @@ async fn create_channel(
     // The parent is part of the first stored event: a room made inside a human
     // voice room is never outside it, not even for a moment.
     let new_parent = req.parent_id().map(str::trim).filter(|s| !s.is_empty()).map(|s| s.to_string());
-    let channel_id = state.wdb.create_channel_with_parent(&name, channel_kind, auth.user_id as u64, req.force_spoiler, new_parent.as_deref()).await?;
+    let channel_id = {
+        // Deleting a room waits for this, so the parent is still there when the
+        // new room is stored.
+        let _membership = state.membership_gate.read().await;
+        if let Some(parent) = new_parent.as_deref() {
+            // A private chat answers like a room that does not exist.
+            if !state.wdb.get_channel(parent).await?.is_some_and(|parent| !crate::channel_access::is_conversation(parent.channel_kind)) {
+                return Err(AppError::BadRequest("The room or folder to put this in does not exist".into()));
+            }
+        }
+        state.wdb.create_channel_with_parent(&name, channel_kind, auth.user_id as u64, req.force_spoiler, new_parent.as_deref()).await?
+    };
     if let Err(error) = apply_channel_retention(&state, &channel_id, &default_retention).await {
         if let Err(cleanup) = state.wdb.delete_channel(&channel_id, auth.user_id as u64).await {
             tracing::error!(%channel_id, %cleanup, "failed to remove channel after initial retention save failed");
@@ -534,7 +546,8 @@ async fn delete_channel(
                 }
                 deleted_ids.truncate(1);
             }
-            for channel_id in &deleted_ids {
+            // Innermost first: should one fail, no room is left without its parent.
+            for channel_id in deleted_ids.iter().rev() {
                 state
                     .wdb
                     .delete_channel(channel_id, auth.user_id as u64)

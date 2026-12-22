@@ -114,9 +114,16 @@ async fn reorder_batch_links(state: &SioState, channels: &[Value]) -> (bool, Vec
     // batch before applying any position changes.
     let mut relinked: Vec<String> = Vec::new();
     for entry in channels {
+        let mut stored_parent = None;
         for id in [entry.get("id"), entry.get("parentId")].into_iter().flatten().filter_map(Value::as_str) {
-            if !matches!(state.app.wdb.get_channel(id).await, Ok(Some(c)) if !crate::channel_access::is_conversation(c.channel_kind)) {
-                return (false, relinked);
+            match state.app.wdb.get_channel(id).await {
+                Ok(Some(c)) if !crate::channel_access::is_conversation(c.channel_kind) => {
+                    if entry.get("id").and_then(Value::as_str) == Some(id) { stored_parent = c.parent_id; }
+                }
+                // A row that only repeats a parent that is gone moves nothing;
+                // it must not stop the owner from ordering the other rooms.
+                Ok(None) if stored_parent.as_deref() == Some(id) => {}
+                _ => return (false, relinked),
             }
         }
         // A Voice child's Voice parent carries access policy (channel_access

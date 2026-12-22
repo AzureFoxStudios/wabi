@@ -846,7 +846,7 @@ async fn put_ai_space(
     };
     let parents = crate::ai_spaces::voice_parents(&state, channel).await;
     let now = crate::ai_spaces::now_micros();
-    let saved = crate::ai_spaces::update(&state.config.data_dir, |spaces| {
+    let saved = crate::ai_spaces::update_rooms(&state, &channels, |spaces| {
         match &parents {
             Ok(parents) => spaces.with_room_mark(&channel_id, parents, input.mode, actor, now),
             Err(_) => spaces.with_mark_on_closed_room(&channel_id, input.mode, actor, now),
@@ -876,7 +876,7 @@ async fn put_ai_spaces_default(
         Err(error) => { tracing::error!(%error, "AI space room list failed"); return json_error(StatusCode::SERVICE_UNAVAILABLE, "Rooms could not be read"); }
     };
     let now = crate::ai_spaces::now_micros();
-    let saved = crate::ai_spaces::update(&state.config.data_dir, |spaces| spaces.with_default(input.mode, actor, now));
+    let saved = crate::ai_spaces::update_rooms(&state, &channels, |spaces| spaces.with_default(input.mode, actor, now));
     let (before, after) = match saved { Ok(saved) => saved, Err(error) => return ai_spaces_save_error(error) };
     drop(message_commit);
     drop(membership);
@@ -898,7 +898,11 @@ async fn reset_ai_spaces(State(state): State<Arc<AppState>>, headers: HeaderMap)
     let membership = state.membership_gate.write().await;
     let message_commit = state.retention_policy_lock.lock().await;
     if !state.is_owner(actor).await { return json_error(StatusCode::FORBIDDEN, "Only the server owner can reset room AI settings"); }
-    let reset = crate::ai_spaces::reset_unreadable(&state.config.data_dir, actor, crate::ai_spaces::now_micros());
+    let channels = match state.wdb.list_channels(None).await {
+        Ok(channels) => channels,
+        Err(error) => { tracing::error!(%error, "AI space room list failed"); return json_error(StatusCode::SERVICE_UNAVAILABLE, "Rooms could not be read"); }
+    };
+    let reset = crate::ai_spaces::reset_rooms(&state, &channels, actor, crate::ai_spaces::now_micros());
     drop(message_commit);
     drop(membership);
     match reset {

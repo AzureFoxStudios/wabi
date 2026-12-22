@@ -251,7 +251,9 @@ and the Project assistant's bot included) cannot read, write, vote, answer a
 call, or run or continue Project assistant steps; it cannot be let into the
 room, does not see it in its room list, and cannot download a file by
 fingerprint that was first uploaded with that room's tag: the answer is the one
-for a file that is not there. No webhook is sent for a message in the room. A
+for a file that is not there. If it sends the same bytes itself, it gets its own
+copy with its own labels, so it cannot find out by guessing what people shared.
+No webhook is sent for a message in the room. A
 bot that was let in earlier gets one fixed sentence that does not say what the
 room is about; to any other bot the room answers like one that does not exist.
 Files of deleted rooms are closed to AI accounts too, once any room on the

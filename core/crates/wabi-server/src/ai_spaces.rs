@@ -7,7 +7,8 @@
 //!
 //! A missing file means nothing was ever marked: every room is an AI space.
 //! A file that cannot be read means every room is a human space for AI
-//! accounts, until it is repaired or the owner resets it.
+//! accounts, until it is repaired or the owner resets it. What people wrote
+//! meanwhile stays hidden from AI accounts either way.
 //!
 //! This module never reads the bot registry, so an access check may call it
 //! while it holds a bot credential.
@@ -26,11 +27,15 @@ use std::{
 use wabidb::{
     domain::{Channel, ChannelKind},
     engine::wabi_store::WabiStore,
+    projections::{forum::ForumProjection, messages::MessagesProjection},
 };
 
 use crate::{channel_access::is_conversation, state::AppState};
 
 const FILE: &str = "ai_spaces.json";
+/// An empty file that stands beside the marks from the first read that failed
+/// until they read correctly again, also across a restart.
+const DAMAGED: &str = "ai_spaces.json.damaged";
 const MAX_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_ROOMS: usize = 20_000;
 const MAX_ROOM_ID_CHARS: usize = 160;
@@ -186,7 +191,19 @@ impl AiSpaces {
     pub fn with_mark_on_closed_room(&self, room: &str, mode: Option<SpaceMode>, actor: i64, now: i64) -> Self {
         let mut next = self.with_room_mark(room, &[], mode, actor, now);
         if self.own_mode(room).is_none() && mode == Some(SpaceMode::Ai) {
-            next.rooms.entry(room.to_owned()).or_default().since = Some(now);
+            let mark = next.rooms.entry(room.to_owned()).or_default();
+            mark.since = mark.since.max(Some(now));
+        }
+        next
+    }
+
+    /// The marks after a time in which they could not be read. Every room was
+    /// closed then, so what came before now stays hidden in all that open.
+    fn after_damage(&self, now: i64) -> Self {
+        let mut next = self.clone();
+        next.default_since = next.default_since.max(Some(now));
+        for mark in next.rooms.values_mut().filter(|mark| mark.mode == Some(SpaceMode::Ai)) {
+            mark.since = mark.since.max(Some(now));
         }
         next
     }
@@ -238,9 +255,69 @@ impl AiSpaces {
 /// Tells a replaced or edited file from the one that was read. `None`: no file.
 type Stamp = Option<(SystemTime, u64, u64)>;
 
-fn cache() -> &'static RwLock<HashMap<PathBuf, (Stamp, Arc<AiSpaces>)>> {
-    static CACHE: OnceLock<RwLock<HashMap<PathBuf, (Stamp, Arc<AiSpaces>)>>> = OnceLock::new();
+/// What a version of the file says: the marks, or why it holds none.
+type Known = Result<Arc<AiSpaces>, String>;
+
+fn cache() -> &'static RwLock<HashMap<PathBuf, (Stamp, Known)>> {
+    static CACHE: OnceLock<RwLock<HashMap<PathBuf, (Stamp, Known)>>> = OnceLock::new();
     CACHE.get_or_init(Default::default)
+}
+
+fn remembered(path: &Path, current: Stamp) -> Option<Known> {
+    let guard = cache().read().ok()?;
+    guard.get(path).filter(|(seen, _)| *seen == current).map(|(_, known)| known.clone())
+}
+
+fn remember(path: &Path, current: Stamp, known: &Known) {
+    if let Ok(mut guard) = cache().write() {
+        guard.insert(path.to_owned(), (current, known.clone()));
+    }
+}
+
+fn forget(path: &Path) {
+    if let Ok(mut guard) = cache().write() {
+        guard.remove(path);
+    }
+}
+
+/// Files whose last read failed, should `DAMAGED` not be writable.
+fn damaged() -> &'static Mutex<HashSet<PathBuf>> {
+    static DAMAGED_FILES: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+    DAMAGED_FILES.get_or_init(Default::default)
+}
+
+fn note_damage(path: &Path) {
+    if let Ok(mut files) = damaged().lock() {
+        files.insert(path.to_owned());
+    }
+    let marker = path.with_file_name(DAMAGED);
+    if !marker.exists() {
+        if let Err(error) = std::fs::File::create(&marker) {
+            tracing::warn!(%error, "could not note on disk that the AI space marks cannot be read");
+        }
+    }
+}
+
+fn was_damaged(path: &Path) -> bool {
+    damaged().lock().map_or(true, |files| files.contains(path)) || path.with_file_name(DAMAGED).exists()
+}
+
+fn clear_damage(path: &Path) {
+    match std::fs::remove_file(path.with_file_name(DAMAGED)) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            tracing::warn!(%error, "the note that the AI space marks were damaged could not be removed");
+        }
+        _ => {}
+    }
+    if let Ok(mut files) = damaged().lock() {
+        files.remove(path);
+    }
+}
+
+/// Too many open files, no memory, an interrupted call: the machine is short
+/// of something, the file is not damaged.
+fn passes_by_itself(error: &std::io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(4 | 12 | 23 | 24))
 }
 
 /// Held from reading the file to replacing it, so no change is lost.
@@ -253,29 +330,32 @@ fn file_path(data_dir: &str) -> PathBuf {
     Path::new(data_dir).join(FILE)
 }
 
-fn stamp(path: &Path) -> Result<Stamp, String> {
+fn stamp(path: &Path) -> std::io::Result<Stamp> {
     match std::fs::metadata(path) {
         Ok(metadata) => {
             #[cfg(unix)]
             let inode = std::os::unix::fs::MetadataExt::ino(&metadata);
             #[cfg(not(unix))]
             let inode = 0;
-            let modified = metadata.modified().map_err(|error| format!("inspect AI space file: {error}"))?;
-            Ok(Some((modified, metadata.len(), inode)))
+            Ok(Some((metadata.modified()?, metadata.len(), inode)))
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(format!("inspect AI space file: {error}")),
+        Err(error) => Err(error),
     }
 }
 
-fn read(path: &Path, stamp: Stamp) -> Result<AiSpaces, String> {
-    let Some((_, length, _)) = stamp else { return Ok(AiSpaces::default()) };
+fn read(path: &Path, stamp: Stamp) -> std::io::Result<Known> {
+    let Some((_, length, _)) = stamp else { return Ok(Ok(Arc::default())) };
     if length > MAX_BYTES {
-        return Err("AI space file too large".into());
+        return Ok(Err("AI space file too large".into()));
     }
-    let raw = std::fs::read(path).map_err(|error| format!("read AI space file: {error}"))?;
+    let raw = std::fs::read(path)?;
+    Ok(decode(&raw).map(Arc::new))
+}
+
+fn decode(raw: &[u8]) -> Result<AiSpaces, String> {
     let value: serde_json::Value =
-        serde_json::from_slice(&raw).map_err(|error| format!("decode AI space file: {error}"))?;
+        serde_json::from_slice(raw).map_err(|error| format!("decode AI space file: {error}"))?;
     // Serde also reads a list as a struct whose fields all have defaults,
     // which would turn "[]" into "nothing is marked".
     let rooms_are_objects = value.get("rooms").is_none_or(|rooms| {
@@ -290,32 +370,49 @@ fn read(path: &Path, stamp: Stamp) -> Result<AiSpaces, String> {
     Ok(data)
 }
 
-/// While a reset has the unreadable file set aside there is no file for a
-/// moment. That must not read as "nothing was ever marked".
-static RESETTING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-/// The current marks. Read again whenever the file on disk changed; an error
-/// is never remembered.
+/// The current marks. Read again whenever the file on disk changed. That a
+/// file holds no marks is remembered too; that it could not be opened is not.
 pub fn load(data_dir: &str) -> Result<Arc<AiSpaces>, String> {
-    if RESETTING.load(Ordering::SeqCst) > 0 {
-        return Err("AI space file is being reset".into());
-    }
     let path = file_path(data_dir);
-    let current = stamp(&path)?;
-    {
-        let guard = cache().read().map_err(|_| "AI space cache poisoned".to_string())?;
-        if let Some((seen, data)) = guard.get(&path) {
-            if *seen == current {
-                return Ok(data.clone());
-            }
-        }
+    if let Some(known) = stamp(&path).ok().and_then(|current| remembered(&path, current)) {
+        return known;
     }
-    let data = Arc::new(read(&path, current)?);
-    cache()
-        .write()
-        .map_err(|_| "AI space cache poisoned".to_string())?
-        .insert(path, (current, data.clone()));
-    Ok(data)
+    let _writer = writer().lock().map_err(|_| "AI space writer poisoned".to_string())?;
+    load_as_writer(&path)
+}
+
+/// `load` for a caller that holds the writer. The first good read after a
+/// failed one saves a new cut-off before anyone sees the marks.
+fn load_as_writer(path: &Path) -> Known {
+    let found = stamp(path).and_then(|current| match remembered(path, current) {
+        Some(known) => Ok((current, known, false)),
+        None => read(path, current).map(|known| (current, known, true)),
+    });
+    let (current, known, fresh) = match found {
+        Ok(found) => found,
+        Err(error) => {
+            forget(path);
+            if !passes_by_itself(&error) {
+                note_damage(path);
+            }
+            return Err(format!("read AI space file: {error}"));
+        }
+    };
+    if !fresh {
+        return known;
+    }
+    if known.is_err() {
+        note_damage(path);
+    } else if was_damaged(path) {
+        let marks = Arc::new(known?.after_damage(now_micros()));
+        persist(path, &marks)?;
+        clear_damage(path);
+        tracing::warn!("AI space marks read correctly again; what was written before now stays hidden from AI accounts");
+        // Read again at the next request, under the stamp it has then.
+        return Ok(marks);
+    }
+    remember(path, current, &known);
+    known
 }
 
 fn persist(path: &Path, data: &AiSpaces) -> Result<(), String> {
@@ -363,7 +460,7 @@ pub fn update(
     change: impl FnOnce(&AiSpaces) -> AiSpaces,
 ) -> Result<(Arc<AiSpaces>, Arc<AiSpaces>), SaveError> {
     let _writer = writer().lock().map_err(|_| SaveError::Failed("AI space writer poisoned".into()))?;
-    let before = load(data_dir).map_err(SaveError::Unreadable)?;
+    let before = load_as_writer(&file_path(data_dir)).map_err(SaveError::Unreadable)?;
     let after = change(&before);
     if after == *before {
         return Ok((before.clone(), before));
@@ -372,16 +469,74 @@ pub fn update(
     Ok((before, Arc::new(after)))
 }
 
+/// `update` for a change that may open rooms. Their cut-off is also after
+/// everything already written in them: the server's clock may have gone back,
+/// and then "now" is earlier than what people wrote while a room was closed.
+/// Call it with every write to the rooms held up.
+pub fn update_rooms(
+    state: &AppState,
+    channels: &[Channel],
+    change: impl FnOnce(&AiSpaces) -> AiSpaces,
+) -> Result<(Arc<AiSpaces>, Arc<AiSpaces>), SaveError> {
+    let mut failed = None;
+    let saved = update(&state.config.data_dir, |spaces| {
+        hide_written(state, channels, &effective_rooms(spaces, channels), change(spaces)).unwrap_or_else(|error| {
+            failed = Some(error);
+            spaces.clone()
+        })
+    });
+    match failed {
+        Some(error) => Err(SaveError::Failed(error)),
+        None => saved,
+    }
+}
+
+/// Raise the cut-off of each room that opens in `next` past what is stored in
+/// it. A room missing from `was` was closed.
+fn hide_written(
+    state: &AppState,
+    channels: &[Channel],
+    was: &BTreeMap<String, Effective>,
+    mut next: AiSpaces,
+) -> Result<AiSpaces, String> {
+    let stored = state.wdb.engine().projection_state();
+    for (room, now) in effective_rooms(&next, channels) {
+        if now.mode == SpaceMode::Human || was.get(&room).is_some_and(|was| was.mode == SpaceMode::Ai) {
+            continue;
+        }
+        let cutoff = now.hidden_before.unwrap_or(0);
+        // Newest first. Reactions go with their message.
+        let message = MessagesProjection::list_messages_in_time_range(&stored, &room, cutoff, i64::MAX, 1)
+            .map_err(|error| format!("read the newest message of a room that opens: {error}"))?
+            .first()
+            .map(|message| message.created_at_micros);
+        let newest = message.max(ForumProjection::newest_created_at(&stored, &room));
+        if let Some(newest) = newest.filter(|newest| *newest >= cutoff) {
+            next.rooms.entry(room).or_default().since = Some(newest.saturating_add(1));
+        }
+    }
+    Ok(next)
+}
+
 /// The owner's way out of a file that cannot be read: it is kept under another
 /// name and the marks start again. Until now every room was a human space for
 /// AI accounts, so what was written before this moment stays hidden from them.
 /// `Ok(None)` when the file reads correctly and nothing was done.
-pub fn reset_unreadable(data_dir: &str, actor: i64, now: i64) -> Result<Option<Arc<AiSpaces>>, String> {
+pub fn reset_rooms(state: &AppState, channels: &[Channel], actor: i64, now: i64) -> Result<Option<Arc<AiSpaces>>, String> {
+    reset_unreadable(&state.config.data_dir, actor, now, |fresh| hide_written(state, channels, &BTreeMap::new(), fresh))
+}
+
+fn reset_unreadable(
+    data_dir: &str,
+    actor: i64,
+    now: i64,
+    hide: impl FnOnce(AiSpaces) -> Result<AiSpaces, String>,
+) -> Result<Option<Arc<AiSpaces>>, String> {
     let _writer = writer().lock().map_err(|_| "AI space writer poisoned".to_string())?;
-    if load(data_dir).is_ok() {
+    let path = file_path(data_dir);
+    if load_as_writer(&path).is_ok() {
         return Ok(None);
     }
-    let path = file_path(data_dir);
     let seconds = now / 1_000_000;
     let mut kept = path.with_file_name(format!("{FILE}.bad-{seconds}"));
     if kept.exists() {
@@ -389,14 +544,18 @@ pub fn reset_unreadable(data_dir: &str, actor: i64, now: i64) -> Result<Option<A
     }
     let mut fresh = AiSpaces { default_since: Some(now), ..AiSpaces::default() };
     fresh.log(RESET_TARGET, None, actor, now);
+    let fresh = hide(fresh)?;
     // A second name for the same file is best: the new marks then replace the
     // old in one step. A file this server may not read, or a directory, can
     // only be renamed; until the new marks are there, every read fails.
     if std::fs::hard_link(&path, &kept).is_ok() {
         persist(&path, &fresh)?;
+        clear_damage(&path);
         return Ok(Some(Arc::new(fresh)));
     }
-    RESETTING.fetch_add(1, Ordering::SeqCst);
+    // For a moment there is no file then. That must not read as "nothing was
+    // ever marked", also not afterwards should putting it back fail.
+    remember(&path, None, &Err("AI space file is being reset".into()));
     let result = std::fs::rename(&path, &kept)
         .map_err(|error| format!("set the unreadable AI space file aside: {error}"))
         .and_then(|()| {
@@ -406,7 +565,10 @@ pub fn reset_unreadable(data_dir: &str, actor: i64, now: i64) -> Result<Option<A
                 }
             })
         });
-    RESETTING.fetch_sub(1, Ordering::SeqCst);
+    if result.is_ok() {
+        clear_damage(&path);
+        forget(&path);
+    }
     result.map(|()| Some(Arc::new(fresh)))
 }
 
@@ -627,7 +789,8 @@ pub fn keep_across_moves(
         if tree.get(id).is_none_or(|entry| entry.1 == *parent) {
             continue;
         }
-        if parent.is_some_and(|parent| !tree.contains_key(parent)) {
+        // A private chat answers like a room that does not exist.
+        if parent.is_some_and(|parent| tree.get(parent).is_none_or(|(kind, _)| is_conversation(*kind))) {
             return Err(MoveRefusal::Malformed);
         }
         if let Some(entry) = tree.get_mut(id) {
@@ -786,17 +949,61 @@ mod tests {
     }
 
     #[test]
+    fn the_first_good_read_after_a_failed_one_saves_a_cut_off_also_after_a_restart() {
+        let (tmp, dir) = dir();
+        let path = tmp.path().join(FILE);
+        let marks = br#"{"rooms":{"open":{"mode":"ai"},"closed":{"mode":"human"}}}"#;
+        std::fs::write(&path, marks).unwrap();
+        assert_eq!(load(&dir).unwrap().effective("open", &[]).hidden_before, None);
+        std::fs::write(&path, b"{broken").unwrap();
+        assert!(load(&dir).is_err());
+        // A restart forgets everything but what is on disk.
+        damaged().lock().unwrap().remove(&path);
+        cache().write().unwrap().remove(&path);
+        std::fs::write(&path, marks).unwrap();
+        let before = now_micros();
+        let spaces = load(&dir).unwrap();
+        for room in ["open", "plain"] {
+            assert!(spaces.effective(room, &[]).hidden_before >= Some(before), "{room}");
+        }
+        assert_eq!(spaces.own_mode("closed"), Some(Human));
+        assert_eq!(load(&dir).unwrap(), spaces, "saved once, not at every read");
+        assert!(!tmp.path().join(DAMAGED).exists());
+
+        // The same when the bad file is a directory, or is just taken away.
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(load(&dir).is_err());
+        std::fs::remove_dir(&path).unwrap();
+        assert!(load(&dir).unwrap().effective("plain", &[]).hidden_before > spaces.default_since);
+    }
+
+    #[test]
+    fn a_file_that_holds_no_marks_is_read_once() {
+        let (tmp, dir) = dir();
+        let path = tmp.path().join(FILE);
+        std::fs::write(&path, b"{broken....").unwrap();
+        assert!(load(&dir).is_err());
+        let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+        // The same length and time, so nothing but reading it again could tell.
+        std::fs::write(&path, b"{         }").unwrap();
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(modified).unwrap();
+        assert!(load(&dir).is_err(), "it was not read again");
+        std::fs::write(&path, b"{ }").unwrap();
+        assert!(load(&dir).is_ok());
+    }
+
+    #[test]
     fn a_reset_keeps_the_bad_file_names_the_owner_and_hides_what_came_before() {
         let (tmp, dir) = dir();
-        assert!(reset_unreadable(&dir, 1, 5_000_000).unwrap().is_none(), "nothing to reset");
+        assert!(reset_unreadable(&dir, 1, 5_000_000, Ok).unwrap().is_none(), "nothing to reset");
         let path = tmp.path().join(FILE);
         std::fs::write(&path, b"{broken").unwrap();
-        reset_unreadable(&dir, 1, 5_000_000).unwrap().unwrap();
+        reset_unreadable(&dir, 1, 5_000_000, Ok).unwrap().unwrap();
         assert_eq!(std::fs::read(tmp.path().join("ai_spaces.json.bad-5")).unwrap(), b"{broken");
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();
-        reset_unreadable(&dir, 1, 5_000_000).unwrap().unwrap();
-        assert_eq!(RESETTING.load(Ordering::SeqCst), 0);
+        reset_unreadable(&dir, 1, 5_000_000, Ok).unwrap().unwrap();
         let spaces = load(&dir).unwrap();
         assert_eq!(spaces.effective("room", &[]), Effective { mode: Ai, hidden_before: Some(5_000_000) });
         assert_eq!(
@@ -901,8 +1108,10 @@ mod tests {
             channel("inner", ChannelKind::Text, Some("human-voice")),
             channel("plain", ChannelKind::Text, None),
             channel("orphan", ChannelKind::Voice, Some("gone")),
+            channel("dm-1-2", ChannelKind::Dm, None),
         ];
         let before = load(&dir).unwrap();
+        assert_eq!(keep_across_moves(&dir, &channels, &[("plain", Some("dm-1-2"))], 3, true), Err(MoveRefusal::Malformed));
         // Out and back in one batch would be open between the two writes.
         let twice = [("inner", None), ("inner", Some("human-voice"))];
         assert_eq!(keep_across_moves(&dir, &channels, &twice, 3, true), Err(MoveRefusal::Malformed));

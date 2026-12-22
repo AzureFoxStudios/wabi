@@ -87,7 +87,12 @@ async fn authorized_album(state: &AppState, auth: &AuthUser, album_id: &str) -> 
     .filter(|record| !record.is_deleted)
     .map(wabidb::domain::Album::from)
     .ok_or_else(|| AppError::NotFound("Album not found".into()))?;
-    require_scope(state, auth, &album.scope_type, &album.scope_id).await?;
+    require_scope(state, auth, &album.scope_type, &album.scope_id).await.map_err(|error| match error {
+        // The caller asked for an album: a room it may not know of must not
+        // give a different answer than an album that is not there.
+        AppError::NotFound(_) => AppError::NotFound("Album not found".into()),
+        error => error,
+    })?;
     Ok(album)
 }
 

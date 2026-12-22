@@ -8879,6 +8879,8 @@
     "r_signIn": "Your sign-in has ended.",
     "r_owner": "Only the server owner can do this.",
     "r_missing": "The room or the bot no longer exists.",
+    "r_humanSpace": "It is a human space. Make it an AI space first.",
+    "r_marksUnread": "The human space settings cannot be read. Repair or reset them first.",
     "r_busy": "The server was busy.",
     "r_network": "The server did not answer.",
     "r_refused": "The server did not accept it.",

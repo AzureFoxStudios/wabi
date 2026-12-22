@@ -96,9 +96,10 @@ pub async fn require_session(state: &AppState, uid: i64, id: &str) -> Result<Cal
     Ok(session)
 }
 
-/// Answer an outsider of a persisted DM or group call like an unknown key.
+/// Answer an outsider of a persisted DM or group call like an unknown key, and
+/// an AI account outside a human space too.
 pub async fn refuse_private_outsider(state: &AppState, uid: i64, session: &CallSession) -> Result<()> {
-    if crate::channel_access::private_chat_hidden_from(state, uid, &session.channel_id).await? {
+    if crate::channel_access::room_hidden_from(state, uid, &session.channel_id).await? {
         return Err(session_not_found());
     }
     Ok(())
