@@ -3440,7 +3440,8 @@
     "count_other": "{count} people",
     "menu_view_profile": "View profile",
     "menu_voice_call": "Voice call",
-    "menu_video_call": "Video call"
+    "menu_video_call": "Video call",
+    "guest_scope_note": "As a guest you see people in rooms you have joined."
   },
   "kan": {
     "opt_any": "Any",

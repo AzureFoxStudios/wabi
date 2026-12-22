@@ -3440,7 +3440,8 @@
     "count_other": "{count} คน",
     "menu_view_profile": "ดูโปรไฟล์",
     "menu_voice_call": "โทรด้วยเสียง",
-    "menu_video_call": "วิดีโอคอล"
+    "menu_video_call": "วิดีโอคอล",
+    "guest_scope_note": "ในฐานะผู้เยี่ยมชม คุณเห็นคนในห้องที่คุณเข้าร่วมแล้ว"
   },
   "kan": {
     "opt_any": "ใดก็ได้",

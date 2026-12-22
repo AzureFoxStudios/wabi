@@ -14,6 +14,7 @@
 	import { attachUserBanListeners, bannedUserIds } from '$lib/presenceStore';
 	import { showToast } from '$lib/toast';
 	import { dmRefusalKey } from '$lib/guestAccount';
+	import { listedMembers } from '$lib/guestMemberVisibility';
 	import { layoutStore } from '$lib/layoutStore';
 	import { activeRightTab, activeWorkspace, centerDmChannelId, centerPanelView, rightPanelMode, selectedDmChannelId } from '$lib/layoutStoreStates';
 	import type { Channel, User } from '$lib/socket';
@@ -61,6 +62,7 @@
 		setLocalNicknameForUser
 	} from '$lib/localNicknames';
 	import {
+		peopleScopeNoteKey,
 		buildRolePriority,
 		buildRoleLabelMap,
 		getRoleLabel,
@@ -222,6 +224,7 @@
 		closeContextMenu();
 	}
 
+	$: scopeNoteKey = peopleScopeNoteKey($currentUser);
 	$: rememberPeople($users);
 	$: rememberPeople($serverMembers);
 
@@ -230,7 +233,7 @@
 	$: voiceRooms = $channels
 		.filter((channel) => channel.type === 'voice')
 		.map((channel): PeopleVoiceRoom => ({ id: channel.id, name: channel.name, members: $voiceChannelMembers[channel.id] || [] }));
-	$: peopleCount = buildPeopleEntries({ online: onlinePeople, members: $serverMembers, self: $currentUser, rooms: [] }).length;
+	$: peopleCount = buildPeopleEntries({ online: onlinePeople, members: listedMembers($serverMembers), self: $currentUser, rooms: [] }).length;
 	// The frame's title row shows how many people the community has (row A: "People 8").
 	$: setPanelFrameCount('users', peopleCount);
 	livePeopleLists += 1;
@@ -243,7 +246,7 @@
 	// of them changes (helpers called from the template would not track stores read inside them).
 	$: peopleGroups = buildPeopleGroups({
 		online: onlinePeople,
-		members: $serverMembers,
+		members: listedMembers($serverMembers),
 		self: $currentUser,
 		rooms: voiceRooms,
 		show: isEnhanced ? peopleShow : 'all',
@@ -654,6 +657,7 @@
 	{/if}
 
 	<div class="people-body">
+		{#if scopeNoteKey}<p class="people-scope">{$_(scopeNoteKey)}</p>{/if}
 		{#each groupViews as group (group.id)}
 			<div class="people-group" role="group" aria-labelledby={group.headingId}>
 				{#if group.kind === 'offline' && !offlineForced}

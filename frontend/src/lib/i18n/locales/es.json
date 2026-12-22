@@ -3440,7 +3440,8 @@
     "count_other": "{count} personas",
     "menu_view_profile": "Ver perfil",
     "menu_voice_call": "Llamada de voz",
-    "menu_video_call": "Videollamada"
+    "menu_video_call": "Videollamada",
+    "guest_scope_note": "Como invitado ves a las personas de las salas a las que te has unido."
   },
   "kan": {
     "opt_any": "Cualquiera",
