@@ -24,8 +24,17 @@ services:
       - ${WABI_PROJECT_PUBLIC_URL:?Set the public HTTPS origin}
       - --name
       - ${WABI_PROJECT_CONNECTION_NAME:?Set the visible connection name}
+      # Repeat the next two lines for each further exact https callback, sixteen at most.
       - --callback
       - ${WABI_PROJECT_CALLBACK:?Set the exact approved OAuth callback}
+      # Off unless you uncomment it: sign-in for command-line clients such as Codex, which
+      # return to http://127.0.0.1:ANY-PORT/callback on the user's own computer. Copy the new
+      # gateway scripts first: an older gateway exits on this option, and the restart policy
+      # above then starts it again without end. Any restart ends every existing sign-in, so
+      # prefer a separate copy of this service with its own bot and host name; that copy may
+      # leave out the two --callback lines. See "Connect a native client" in docs/features/PROJECT_PLUGIN.md.
+      # - --loopback-callback
+      # - http://127.0.0.1/callback
       - --auth-path
       - /project-plugin
       - --control-socket

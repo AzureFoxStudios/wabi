@@ -17,6 +17,16 @@ const digest = value => createHash('sha256').update(value).digest('base64url');
 const equal = (a, b) => typeof a === 'string' && typeof b === 'string' && a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const escape = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const fail = (status, message) => Object.assign(new Error(message), { status });
+// Native loopback sign-in (--loopback-callback) is off unless the operator gives the option.
+// A refused start may show one of these two lines before the generic sentence. They are
+// constants and never repeat typed text; the Rust gateway prints the same words.
+const loopbackOptionHint = '--loopback-callback must be typed exactly as http://127.0.0.1/PATH, for example http://127.0.0.1/callback, at most 4 times. Give no port: any port from 1024 to 65535 is then accepted for that path. PATH is one or more parts of letters, digits, _ or -, joined by single slashes. No localhost, no https, no query, no fragment, no dot, no percent sign, no trailing slash; 128 characters at most.';
+const loopbackInCallbackHint = '--callback takes https addresses when --public-url is https. For a command-line client that returns to its own computer, such as Codex, use --loopback-callback http://127.0.0.1/callback instead.';
+const loopbackHost = 'http://127.0.0.1';
+const loopbackOption = value => typeof value === 'string' && value.length <= 128 && /^http:\/\/127\.0\.0\.1(?:\/[A-Za-z0-9_-]+)+$/.test(value);
+// An http loopback address typed as a --callback: under an https public URL it gets its own hint.
+const httpLoopback = value => typeof value === 'string' && /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?:[:/]|$)/.test(value);
+const policy = origins => `default-src 'none'; style-src 'unsafe-inline'; form-action 'self'${origins && ` ${origins}`}; frame-ancestors 'none'; base-uri 'none'`;
 function origin(value) {
   const url = new URL(value);
   if (url.pathname !== '/' || url.search || url.hash || url.username || url.password ||
@@ -48,13 +58,16 @@ async function body(req, form = false) {
   } catch { throw fail(400, 'Invalid request body.'); }
 }
 
-export function createProjectPlugin({ connection, publicUrl, callbackUrls, connectionName, authPath = '', registeredClients, fetcher = fetch, now = Date.now }) {
+export function createProjectPlugin({ connection, publicUrl, callbackUrls = [], loopbackCallbackUrls = [], connectionName, authPath = '', registeredClients, fetcher = fetch, now = Date.now }) {
   // A hosted connection reports tools-only mode, never a verified local harness.
   const raw = { ...connection }; delete raw.runtime;
   const config = validateConfig(raw), issuer = origin(publicUrl), resource = `${issuer}/mcp`, name = label(connectionName);
   if (authPath !== '' && !/^\/[a-z][a-z0-9-]{0,63}$/.test(authPath)) throw Error('Use one plain authorization path segment.');
-  if (!Array.isArray(callbackUrls) || !callbackUrls.length || callbackUrls.length > 16) throw Error('Specify exact allowed OAuth callback URLs.');
+  if (!Array.isArray(loopbackCallbackUrls) || loopbackCallbackUrls.length > 4 || !loopbackCallbackUrls.every(loopbackOption)) throw Error(loopbackOptionHint);
+  // A gateway for native clients only may list no exact callback at all.
+  if (!Array.isArray(callbackUrls) || callbackUrls.length > 16 || !callbackUrls.length && !loopbackCallbackUrls.length) throw Error('Specify exact allowed OAuth callback URLs.');
   const callbacks = new Set(callbackUrls.map(value => {
+    if (issuer.startsWith('https:') && httpLoopback(value)) throw Error(loopbackInCallbackHint);
     const url = new URL(value);
     if (url.username || url.password || url.hash || url.search || value !== url.href ||
         !(url.protocol === 'https:' || issuer.startsWith('http:') && url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) throw Error('Use exact HTTPS callback URLs (loopback callbacks for local tests only).');
@@ -63,8 +76,17 @@ export function createProjectPlugin({ connection, publicUrl, callbackUrls, conne
   // Browsers apply form-action to the post-consent redirect too. Permit only
   // the approved callback origins; clientParams still binds the exact URL.
   const callbackOrigins = [...new Set([...callbacks].map(value => new URL(value).origin))].join(' ');
+  const loopback = new Set(loopbackCallbackUrls);
+  // The port of a redirect address that a --loopback-callback entry admits, or null. This is a
+  // string rule: exactly http://127.0.0.1: + PORT + the entry's path, PORT from 1024 to 65535 in
+  // plain decimal. No URL normalisation takes part, so no other spelling can match.
+  function loopbackPort(uri) {
+    const [, port, path] = typeof uri === 'string' && /^http:\/\/127\.0\.0\.1:([1-9][0-9]{3,4})(\/[A-Za-z0-9_/-]+)$/.exec(uri) || [];
+    return port >= 1024 && port <= 65535 && loopback.has(loopbackHost + path) ? port : null;
+  }
+  const approved = uri => callbacks.has(uri) || loopbackPort(uri) !== null;
   const call = createConnector(raw, fetcher);
-  const clients = new Map(), transactions = new Map(), codes = new Map(), access = new Map(), refresh = new Map();
+  const clients = new Map(), nativeClients = new Map(), transactions = new Map(), codes = new Map(), access = new Map(), refresh = new Map();
   // Optional operator-preserved public registrations survive a service restart.
   // They grant no Project access: fresh consent, private code and PKCE remain required.
   if (registeredClients !== undefined) {
@@ -81,6 +103,15 @@ export function createProjectPlugin({ connection, publicUrl, callbackUrls, conne
   let pairing, lastConsentFailure = null, active = 0, budget = { start: now(), count: 0 };
   function prune(map) { for (const [key, row] of map) if (row.expires <= now()) map.delete(key); }
   function add(map, key, value) { prune(map); if (map.size >= 128) throw fail(429, 'Too many pending connections.'); map.set(key, value); }
+  // Registrations that name only loopback addresses (a native client makes a new one at every
+  // sign-in) keep their own 32 places, so they never take one of the 128 web places. A place is
+  // held for the 15-minute sign-in window, and after that only while a live refresh token names it.
+  function addNative(clientId, redirectUris) {
+    const signedIn = new Set([...refresh.values()].filter(row => row.expires > now()).map(row => row.clientId));
+    for (const [id, row] of nativeClients) if (row.expires <= now() && !signedIn.has(id)) nativeClients.delete(id);
+    if (nativeClients.size >= 32) throw fail(429, 'Too many pending connections.');
+    nativeClients.set(clientId, { redirectUris, expires: now() + 15 * 60000 });
+  }
   function rotateLink() { const value = secret(); pairing = { hash: digest(value), expires: now() + 10 * 60 * 1000 }; return value; }
   function revoke() { access.clear(); refresh.clear(); codes.clear(); transactions.clear(); pairing = null; lastConsentFailure = null; }
   function rateLimit() {
@@ -88,8 +119,8 @@ export function createProjectPlugin({ connection, publicUrl, callbackUrls, conne
     if (++budget.count > 240) throw fail(429, 'Please wait before trying again.');
   }
   function clientParams(params) {
-    const client = clients.get(params.client_id);
-    if (!client || client.expires <= now() || !client.redirectUris.includes(params.redirect_uri) || !callbacks.has(params.redirect_uri)) throw fail(400, 'Unregistered client or callback.');
+    const client = clients.get(params.client_id) ?? nativeClients.get(params.client_id);
+    if (!client || client.expires <= now() || !client.redirectUris.includes(params.redirect_uri) || !approved(params.redirect_uri)) throw fail(400, 'Unregistered client or callback.');
     const requestedScopes = (params.scope ?? scope).split(' ');
     if (params.resource !== resource || requestedScopes.length !== 2 || !scope.split(' ').every(value => requestedScopes.includes(value)) || params.response_type !== 'code' || params.code_challenge_method !== 'S256' || !/^[A-Za-z0-9_-]{43}$/.test(params.code_challenge ?? '') || !params.state || params.state.length > 1024) throw fail(400, 'Use this resource, Project scopes and PKCE S256.');
     return client;
@@ -148,7 +179,7 @@ export function createProjectPlugin({ connection, publicUrl, callbackUrls, conne
   const server = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store'); res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer'); res.setHeader('X-Frame-Options', 'DENY');
-    res.setHeader('Content-Security-Policy', `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${callbackOrigins}; frame-ancestors 'none'; base-uri 'none'`);
+    res.setHeader('Content-Security-Policy', policy(callbackOrigins));
     const controller = new AbortController();
     res.on('close', () => { if (!res.writableEnded) controller.abort(); });
     try {
@@ -169,10 +200,12 @@ export function createProjectPlugin({ connection, publicUrl, callbackUrls, conne
       rateLimit();
       if (req.method === 'POST' && route === '/register') {
         const params = await body(req);
-        if (params.token_endpoint_auth_method !== undefined && params.token_endpoint_auth_method !== 'none' || !Array.isArray(params.redirect_uris) || !params.redirect_uris.length || params.redirect_uris.length > 16 || params.redirect_uris.some(uri => !callbacks.has(uri))) throw fail(400, 'Only operator-approved callbacks and public PKCE clients are supported.');
-        const clientId = secret();
-        add(clients, clientId, { redirectUris: [...new Set(params.redirect_uris)], expires: now() + 30 * 86400000 });
-        return json(res, 201, { client_id: clientId, client_id_issued_at: Math.floor(now() / 1000), redirect_uris: [...new Set(params.redirect_uris)], token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'] });
+        if (params.token_endpoint_auth_method !== undefined && params.token_endpoint_auth_method !== 'none' || !Array.isArray(params.redirect_uris) || !params.redirect_uris.length || params.redirect_uris.length > 16 || !params.redirect_uris.every(approved)) throw fail(400, 'Only operator-approved callbacks and public PKCE clients are supported.');
+        const clientId = secret(), redirectUris = [...new Set(params.redirect_uris)];
+        // One address that matches no loopback entry makes it a web registration.
+        if (redirectUris.every(uri => loopbackPort(uri) !== null)) addNative(clientId, redirectUris);
+        else add(clients, clientId, { redirectUris, expires: now() + 30 * 86400000 });
+        return json(res, 201, { client_id: clientId, client_id_issued_at: Math.floor(now() / 1000), redirect_uris: redirectUris, token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'] });
       }
       if (req.method === 'GET' && route === '/authorize') {
         if (new Set(url.searchParams.keys()).size !== [...url.searchParams.keys()].length) throw fail(400, 'Duplicate authorization parameter.');
@@ -182,9 +215,14 @@ export function createProjectPlugin({ connection, publicUrl, callbackUrls, conne
         // Native form POSTs under no-referrer send Origin: null. Keep the
         // same-origin CSRF check usable without leaking this URL off-site.
         res.setHeader('Referrer-Policy', 'same-origin');
+        // A return to a program on the user's own computer is named on the page, and the page
+        // allows the form to end at that one origin (form-action applies to the redirect too).
+        const port = loopbackPort(params.redirect_uri);
+        const notice = port === null ? '' : `<p>After you connect, this browser returns to a program on this computer at <strong>${escape(params.redirect_uri)}</strong>. Continue only if you started this sign-in on this computer just now.</p>`;
+        if (port !== null) res.setHeader('Content-Security-Policy', policy(`${loopbackHost}:${port}`));
         res.setHeader('Set-Cookie', `wabi_link=${csrf}; HttpOnly; SameSite=Lax; Path=${authPath}/authorize; Max-Age=600${issuer.startsWith('https:') ? '; Secure' : ''}`);
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-        return res.end(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connect Wabi</title><style>body{font:16px system-ui;background:#151522;color:#eee;margin:0;padding:8vh 24px}main{max-width:440px;margin:auto;padding:32px;background:#242438;border-radius:20px}h1{font-size:26px}p{line-height:1.6;color:#cbcbd9}input[type=password]{display:block;box-sizing:border-box;width:100%;padding:12px;margin:12px 0;background:#151522;color:#fff;border:1px solid #888;border-radius:8px}button{padding:12px 20px;margin-top:20px;background:#b8a3ff;border:0;border-radius:8px;font:inherit}label{line-height:1.5}</style><main><h1>Connect ${escape(name)}</h1><p>Shared Project <strong>${escape(config.channelId)}</strong><br>${escape(config.serverUrl)}</p><p>This connection can read and edit this Project’s cards and wiki as its configured bot. It has no terminal or personal Planner access.</p><form method="post" action="${authPath}/authorize"><input type="hidden" name="transaction" value="${transaction}"><label for="link">Enter your private, one-use connection code</label><input id="link" name="linkCode" type="password" required autocomplete="off"><label><input type="checkbox" name="consent" value="yes" required> Allow this AI connection to read and edit these cards and wiki.</label><br><button type="submit">Connect Project</button></form><p>Get the code from the person running this connector. It expires after ten minutes. Never paste it into an AI chat.</p></main></html>`);
+        return res.end(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connect Wabi</title><style>body{font:16px system-ui;background:#151522;color:#eee;margin:0;padding:8vh 24px}main{max-width:440px;margin:auto;padding:32px;background:#242438;border-radius:20px}h1{font-size:26px}p{line-height:1.6;color:#cbcbd9}input[type=password]{display:block;box-sizing:border-box;width:100%;padding:12px;margin:12px 0;background:#151522;color:#fff;border:1px solid #888;border-radius:8px}button{padding:12px 20px;margin-top:20px;background:#b8a3ff;border:0;border-radius:8px;font:inherit}label{line-height:1.5}</style><main><h1>Connect ${escape(name)}</h1><p>Shared Project <strong>${escape(config.channelId)}</strong><br>${escape(config.serverUrl)}</p><p>This connection can read and edit this Project’s cards and wiki as its configured bot. It has no terminal or personal Planner access.</p>${notice}<form method="post" action="${authPath}/authorize"><input type="hidden" name="transaction" value="${transaction}"><label for="link">Enter your private, one-use connection code</label><input id="link" name="linkCode" type="password" required autocomplete="off"><label><input type="checkbox" name="consent" value="yes" required> Allow this AI connection to read and edit these cards and wiki.</label><br><button type="submit">Connect Project</button></form><p>Get the code from the person running this connector. It expires after ten minutes. Never paste it into an AI chat.</p></main></html>`);
       }
       if (req.method === 'POST' && route === '/authorize') {
         const params = await body(req, true), key = digest(params.transaction ?? ''), tx = transactions.get(key);
@@ -209,7 +247,7 @@ export function createProjectPlugin({ connection, publicUrl, callbackUrls, conne
       }
       if (req.method === 'POST' && route === '/token') {
         const params = await body(req, true);
-        if (params.resource !== resource || typeof params.client_id !== 'string' || !clients.has(params.client_id)) throw fail(400, 'invalid_grant');
+        if (params.resource !== resource || typeof params.client_id !== 'string' || !clients.has(params.client_id) && !nativeClients.has(params.client_id)) throw fail(400, 'invalid_grant');
         if (params.grant_type === 'authorization_code') {
           const key = digest(params.code ?? ''), row = codes.get(key);
           if (!row || row.expires <= now() || row.clientId !== params.client_id || row.redirectUri !== params.redirect_uri || !/^[A-Za-z0-9._~-]{43,128}$/.test(params.code_verifier ?? '') || !equal(row.challenge, digest(params.code_verifier))) throw fail(400, 'invalid_grant');
@@ -254,7 +292,7 @@ export function createProjectPlugin({ connection, publicUrl, callbackUrls, conne
     }
   });
   server.requestTimeout = 20000; server.headersTimeout = 10000;
-  return { server, rotateLink, revoke, resource, consentStatus: () => ({ lastConsentFailure }) };
+  return { server, rotateLink, revoke, resource, loopbackCallbackUrls: [...loopback], consentStatus: () => ({ lastConsentFailure }) };
 }
 
 // Optional Unix control socket for a non-interactive service. The directory
@@ -284,7 +322,7 @@ export async function startControl(plugin, socketPath) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    const args = process.argv.slice(2), options = { callbackUrls: [] };
+    const args = process.argv.slice(2), options = { callbackUrls: [], loopbackCallbackUrls: [] };
     if (args[0] === '--control' && args.length === 3 && ['link', 'revoke', 'status'].includes(args[2])) {
       if (args[2] === 'link' && !process.stdout.isTTY) throw Error('Connection codes require a private terminal.');
       const socket = connect(args[1]); socket.setTimeout(2000, () => socket.destroy(Error('Control timeout.')));
@@ -297,7 +335,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       else if (args[2] === 'status') process.stdout.write(JSON.stringify(result) + '\n'); else throw Error();
     } else {
     for (let i = 0; i < args.length; i += 2) {
-      const value = args[i + 1]; if (!value) throw Error();
+      const value = args[i + 1];
+      // An empty value of this one option is a bad value and gets its hint; a missing value does not.
+      if (args[i] === '--loopback-callback' && value !== undefined) { options.loopbackCallbackUrls.push(value); continue; }
+      if (!value) throw Error();
       if (args[i] === '--callback') options.callbackUrls.push(value);
       else if (['--connection', '--public-url', '--name', '--port', '--auth-path', '--control-socket', '--listen', '--registered-clients'].includes(args[i])) options[args[i].slice(2)] = value;
       else throw Error();
@@ -311,12 +352,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       if (!isAbsolute(options['registered-clients']) || !info.isFile() || info.size > 65536 || process.platform !== 'win32' && (info.mode & 0o077)) throw Error();
       registeredClients = JSON.parse(await readFile(options['registered-clients'], 'utf8'));
     }
-    const plugin = createProjectPlugin({ connection, publicUrl: options['public-url'], callbackUrls: options.callbackUrls, connectionName: options.name, authPath: options['auth-path'] ?? '', registeredClients });
     const port = Number(options.port ?? 4319); if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error();
     const listen = options.listen ?? '127.0.0.1'; if (!['127.0.0.1', '0.0.0.0'].includes(listen)) throw Error();
+    const plugin = createProjectPlugin({ connection, publicUrl: options['public-url'], callbackUrls: options.callbackUrls, loopbackCallbackUrls: options.loopbackCallbackUrls, connectionName: options.name, authPath: options['auth-path'] ?? '', registeredClients });
     const control = options['control-socket'] ? await startControl(plugin, options['control-socket']) : null;
     plugin.server.listen(port, listen, () => {
       process.stderr.write(`Wabi Project plugin listening on ${listen}:${port}. Connect ${plugin.resource}\n`);
+      for (const entry of plugin.loopbackCallbackUrls) process.stderr.write(`Native loopback sign-in is on: any port at ${entry}\n`);
       // Only print credentials to an interactive terminal, never a service log.
       if (process.stdin.isTTY && process.stderr.isTTY) {
         process.stderr.write('Type link for a private ten-minute code; revoke to disconnect all clients.\n');
@@ -327,5 +369,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const stop = () => { plugin.revoke(); control?.close(); plugin.server.close(); plugin.server.closeAllConnections(); };
     process.once('SIGINT', stop); process.once('SIGTERM', stop);
     }
-  } catch { process.stderr.write('Cannot start Wabi Project plugin. Use a protected --connection FILE, --public-url ORIGIN, --name LABEL and at least one exact --callback URL.\n'); process.exitCode = 1; }
+  } catch (error) {
+    // Only the two fixed loopback hints are ever shown before the generic sentence; no other reason and no typed text is.
+    const hint = [loopbackOptionHint, loopbackInCallbackHint].find(text => text === error?.message);
+    if (hint) process.stderr.write(`${hint}\n`);
+    process.stderr.write('Cannot start Wabi Project plugin. Use a protected --connection FILE, --public-url ORIGIN, --name LABEL and at least one exact --callback URL.\n'); process.exitCode = 1;
+  }
 }

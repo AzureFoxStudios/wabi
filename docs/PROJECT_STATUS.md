@@ -169,7 +169,10 @@ revocation denial. This was a direct test client, not GPT Dot. The user’s pers
 connector container; public OAuth and standard-client card/wiki acceptance pass.
 Actual Dot installation/tool-selection acceptance and production authentication
 review remain pending. No Authority deployment, provider call,
-repository execution or public plugin publication is claimed. See
+repository execution or public plugin publication is claimed. An opt-in
+`--loopback-callback` option that lets command-line clients such as Codex sign in
+to the hosted gateway exists in source as a candidate; it was tested locally only
+and is not deployed ([record](testing/PROJECT_PLUGIN_NATIVE_SIGNIN_2026-12-18.md)). See
 [Project plugin setup and boundaries](features/PROJECT_PLUGIN.md).
 
 ## Moderation and newcomer candidate — current worktree, not deployed

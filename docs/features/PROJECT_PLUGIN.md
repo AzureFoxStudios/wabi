@@ -78,12 +78,16 @@ turns native form POST origins opaque and breaks the strict CSRF origin check.
 Do not work around this by allowing `Origin: null`.
 Preserve the connector's `form-action` policy, which includes approved callback
 origins. Limiting it to `'self'` can block the successful post-consent redirect
-in Chromium even when the server returns HTTP 303. The gateway continues to
+in Chromium even when the server returns HTTP 303. The page of a native client's
+sign-in sends its own `form-action` list with that client's one address, so a
+proxy must not replace this header. The gateway continues to
 validate the exact approved callback URI before issuing a code.
 
 Use the exact redirect URL shown in ChatGPT’s connection management page.
-Repeat `--callback` for additional approved URLs; there are no wildcard or
-arbitrary client redirects. This prototype uses dynamic client registration,
+Repeat `--callback` for additional approved URLs, sixteen at most. Each one is
+exact; there are no wildcard or arbitrary client redirects. The only other
+allowance is the opt-in rule for
+[native clients](#connect-a-native-client-codex-to-the-hosted-gateway). This prototype uses dynamic client registration,
 not CIMD. The documented stable callback above applies to issuer-identifying
 authorization servers; confirm the actual account’s callback before linking.
 
@@ -153,6 +157,153 @@ The control socket directory must be 0700. Codes expire after ten minutes and
 are one-use. Never send the code to an AI. See the native helper README for
 startup, registration, worker configuration and staged/live cutover boundaries.
 
+## Connect a native client (Codex) to the hosted gateway
+
+**Status:** a candidate in source, tested on one machine only and not deployed.
+What was run, and what was not, is in
+[the dated record](../testing/PROJECT_PLUGIN_NATIVE_SIGNIN_2026-12-18.md).
+
+If Codex runs only on your own computer, you may not need this. The local stdio
+connector (`wabi-project-helper mcp`) needs no sign-in; it needs the bot
+connection file on that computer. The steps below are for people who should reach
+the Project through the hosted gateway, without that file.
+
+### What you see without it
+
+Codex finishes its sign-in on its own computer, at
+`http://127.0.0.1:PORT/callback`, with a new port each time. The gateway refuses
+that address unless you allow it, and `codex mcp add` or `codex mcp login` stops
+with:
+
+```text
+Error: Registration failed: Dynamic registration failed: Registration failed: HTTP 400 Bad Request: {"error":"Only operator-approved callbacks and public PKCE clients are supported."}
+```
+
+### The option
+
+```text
+--loopback-callback http://127.0.0.1/callback
+```
+
+This admits `http://127.0.0.1:PORT/callback` with any port from 1024 to 65535,
+and nothing else. Web callbacks stay exact. The option is off unless you type it.
+The exact form, the limits and the two start-up messages are in the
+[native helper README](../../helpers/wabi-project/README.md#sign-in-for-command-line-clients-off-unless-you-add-it).
+The Node gateway (`node scripts/wabi-project-plugin.mjs`) takes the same option.
+
+### Turn it on
+
+Prefer a **separate gateway for native clients**: its own bot, its own host name
+and its own service, next to the one your web connectors use. Your web connectors
+are then never restarted, and each assistant has its own name on the board. That
+gateway needs no `--callback`.
+
+1. **Update the gateway program first.** A gateway from before this option exits
+   when it is given the option. Under a restart policy it then starts and exits
+   without end.
+2. **Know what a restart costs.** Any restart of a gateway ends every sign-in it
+   holds. Each person then needs a new code. This is one more reason for the
+   separate gateway.
+3. **Create a bot for this connection** in Wabi, admit it to the Project, and
+   write its connection file, as in [Operator setup](#operator-setup).
+4. **Try the full command by hand on a spare port**, in your own terminal:
+
+   ```bash
+   wabi-project-helper gateway \
+     --connection /private/path/codex-connection.json \
+     --public-url https://YOUR-MCP-HOST \
+     --name 'Codex · Design Project' \
+     --loopback-callback http://127.0.0.1/callback \
+     --auth-path /project-plugin \
+     --port 4320
+   ```
+
+   A good start prints two lines, the second one
+   `Native loopback sign-in is on: any port at http://127.0.0.1/callback`.
+   Two mistakes print a line that says what to type instead: a
+   `--loopback-callback` value in the wrong form, and a `http://127.0.0.1` or
+   `localhost` address given to `--callback`. Stop the gateway with Ctrl+C. Do this
+   by hand because the example service file discards the gateway's messages
+   (`StandardOutput=null`).
+5. **Set up the service** with the same command, its own port and its own
+   `--control-socket`. Copy the example service file under a new name and give the
+   copy its own `RuntimeDirectory`. Publish the new host name through your reverse
+   proxy with the same routes as before: `/mcp`, discovery and `/project-plugin/*`.
+
+To allow Codex on the gateway you already have instead, do steps 1, 2 and 4, then
+add the option next to its `--callback` lines and restart it.
+
+### Sign in with Codex
+
+On the computer that runs Codex:
+
+```bash
+codex mcp add wabi-hosted --url https://YOUR-MCP-HOST/mcp
+```
+
+1. Codex opens the connection page in the browser, or prints its address.
+2. Check the page. It names the Project and the address the browser returns to,
+   for example `http://127.0.0.1:36085/callback`. The port is different each time.
+3. The operator gets a code in a private terminal:
+
+   ```bash
+   wabi-project-helper control CONTROL_SOCKET link
+   ```
+
+4. Enter the code, tick the box and press **Connect Project**.
+5. The browser shows `Authentication complete. You may close this window.` and
+   Codex prints `Successfully logged in.`
+
+To sign in again later, for example after a gateway restart, run
+`codex mcp login wabi-hosted`. Every sign-in needs a new code.
+
+**Give a code only for a sign-in you started yourself.** Any program on a computer
+can ask for a return to that same computer, and the page cannot tell you which
+program asks. The private code is what protects the Project. If a page appears
+that you did not ask for, close it.
+
+### When the browser is on another computer
+
+- **Paste the address.** Run `codex mcp login wabi-hosted --no-browser` and open
+  the printed address in your browser. After **Connect Project** the browser
+  cannot reach the page it is sent to. Copy the whole address from the address bar
+  and paste it into Codex within one minute.
+- **Forward a port.** Give Codex a fixed port, 1024 or higher, in
+  `~/.codex/config.toml`. Then forward that port from the computer with the browser
+  to the one with Codex, for example with
+  `ssh -L 24319:127.0.0.1:24319 CODEX-COMPUTER`:
+
+  ```toml
+  [mcp_servers.wabi-hosted.oauth]
+  callback_port = 24319
+  ```
+
+  The port must be free on both computers when you sign in. The fixed port was
+  tested; the forwarding was not.
+
+### Limits
+
+At most 32 native clients can be signing in or signed in at one time. Each new
+sign-in holds a place for 15 minutes. After that, the client keeps the place only
+while it has a live refresh token. That token ends 24 hours after its last use, or
+when the operator runs `revoke`. When all places are taken, Codex gets
+`Too many pending connections.`
+
+These places are separate from the 128 registrations for web connectors, so Codex
+sign-ins never take a web connector's place. Registration itself needs no code.
+Someone who can reach the gateway could therefore fill the 32 places and block new
+Codex sign-ins for a while. That gives them no access to the Project.
+
+### Undo
+
+- **Separate gateway:** stop and remove its service, then remove its bot from the
+  Project.
+- **Shared gateway:** remove the option and restart. The restart ends every
+  sign-in, the web connectors included. Without the option the gateway answers as
+  it did before, so you need not go back to the older program. If you do go back,
+  remove the option first.
+- **In Codex:** `codex mcp remove wabi-hosted`.
+
 ## Install the personal plugin
 
 Enable Developer mode in ChatGPT’s **Settings → Security and login** if the
@@ -185,6 +336,12 @@ one. See [official packaging guidance](https://developers.openai.com/plugins/bui
 cargo +1.93 test --locked --manifest-path helpers/wabi-project/Cargo.toml
 cargo +1.93 build --locked --manifest-path helpers/wabi-project/Cargo.toml
 python3 helpers/wabi-project/tests/contracts.py
+```
+
+The Node gateway has its own tests, from the repository root:
+
+```bash
+node --test scripts/tests/wabi-project-plugin.test.mjs
 ```
 
 The legacy Node smoke below records the existing live gateway proof. It is not

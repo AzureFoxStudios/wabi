@@ -5,12 +5,20 @@ on:
     paths:
       - 'helpers/wabi-project/**'
       - 'integrations/wabi-project-plugin/**'
+      - 'scripts/wabi-project-plugin.mjs'
+      - 'scripts/wabi-project-mcp.mjs'
+      - 'scripts/package-wabi-project-plugin.mjs'
+      - 'scripts/tests/wabi-project-plugin.test.mjs'
       - '.github/workflows/project-plugin-checks.yml'
   push:
     branches: [main]
     paths:
       - 'helpers/wabi-project/**'
       - 'integrations/wabi-project-plugin/**'
+      - 'scripts/wabi-project-plugin.mjs'
+      - 'scripts/wabi-project-mcp.mjs'
+      - 'scripts/package-wabi-project-plugin.mjs'
+      - 'scripts/tests/wabi-project-plugin.test.mjs'
       - '.github/workflows/project-plugin-checks.yml'
 
 permissions:
@@ -21,6 +29,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.23.4
+      - name: Test the Node gateway
+        run: node --test scripts/tests/wabi-project-plugin.test.mjs
       - uses: dtolnay/rust-toolchain@633c1125191e55c620c8ae7d364073c0ead621c1 # 1.93 (branch)
       - name: Test independent native helpers
         run: |

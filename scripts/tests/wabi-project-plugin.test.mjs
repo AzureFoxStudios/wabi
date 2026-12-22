@@ -1,11 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm, writeFile, chmod } from 'node:fs/promises';
-import { connect } from 'node:net';
+import { connect, createServer as createNetServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { request as httpRequest } from 'node:http';
 import { createProjectPlugin, startControl } from '../wabi-project-plugin.mjs';
 import { packagePlugin } from '../package-wabi-project-plugin.mjs';
@@ -248,4 +250,214 @@ test('namespaced authorization works through discovery and private control socke
   assert.equal((await command('revoke')).revoked, true); assert.equal((await f.rpc(tokens.access_token, 'ping')).status, 401);
   assert.deepEqual(await command('status'), { lastConsentFailure: null });
   await chmod(directory, 0o755); await assert.rejects(startControl(f.plugin, join(directory, 'unsafe.sock')));
+});
+
+// Native loopback sign-in (--loopback-callback). The shared list and the fixed texts below are the
+// same for the Rust gateway: helpers/wabi-project/tests/contracts.py holds it to the same answers.
+const vectors = JSON.parse(await readFile(new URL('../../helpers/wabi-project/tests/loopback-vectors.json', import.meta.url), 'utf8'));
+const script = fileURLToPath(new URL('../wabi-project-plugin.mjs', import.meta.url));
+const generic = 'Cannot start Wabi Project plugin. Use a protected --connection FILE, --public-url ORIGIN, --name LABEL and at least one exact --callback URL.\n';
+const optionHint = '--loopback-callback must be typed exactly as http://127.0.0.1/PATH, for example http://127.0.0.1/callback, at most 4 times. Give no port: any port from 1024 to 65535 is then accepted for that path. PATH is one or more parts of letters, digits, _ or -, joined by single slashes. No localhost, no https, no query, no fragment, no dot, no percent sign, no trailing slash; 128 characters at most.\n';
+const callbackHint = '--callback takes https addresses when --public-url is https. For a command-line client that returns to its own computer, such as Codex, use --loopback-callback http://127.0.0.1/callback instead.\n';
+const notice = uri => `<p>After you connect, this browser returns to a program on this computer at <strong>${uri}</strong>. Continue only if you started this sign-in on this computer just now.</p>`;
+const policy = (origins = ' https://chatgpt.com') => `default-src 'none'; style-src 'unsafe-inline'; form-action 'self'${origins}; frame-ancestors 'none'; base-uri 'none'`;
+const consentText = 'personal Planner access.</p>', form = '<form method="post" action="/authorize">';
+const loop = 'http://127.0.0.1/callback', back = 'http://127.0.0.1:36085/callback';
+const refused = [400, { error: 'Only operator-approved callbacks and public PKCE clients are supported.' }];
+const unregistered = [400, { error: 'Unregistered client or callback.' }];
+const full = [429, { error: 'Too many pending connections.' }];
+const portAddress = n => `http://127.0.0.1:${20000 + n}/callback`;
+// The registration body Codex 0.179.0 sends, field for field.
+const codex = uri => ({ client_name: 'Codex', redirect_uris: [uri], grant_types: ['authorization_code', 'refresh_token'], token_endpoint_auth_method: 'none', response_types: ['code'], scope: 'project:read project:write', application_type: 'native' });
+const answer = async response => [response.status, await response.json()];
+const header = response => response.headers.get('content-security-policy');
+async function native(t, extra = { loopbackCallbackUrls: [loop] }) {
+  const f = await fixture(t, undefined, extra);
+  const add = async params => answer(await f.post('/register', params));
+  async function registered(params) { const [status, row] = await add(params); assert.equal(status, 201); return row.client_id; }
+  const refresh = (clientId, tokens) => f.post('/token', { grant_type: 'refresh_token', client_id: clientId, refresh_token: tokens.refresh_token, resource }, true);
+  async function signIn(uri) {
+    const clientId = await registered(codex(uri)), approved = await f.approve(await f.start(clientId, { redirect_uri: uri })); assert.equal(approved.status, 303);
+    const tokens = await f.exchange(clientId, new URL(approved.headers.get('location')).searchParams.get('code'), { redirect_uri: uri }); assert.equal(tokens.status, 200);
+    return { clientId, ...await tokens.json() };
+  }
+  return { ...f, add, registered, refresh, signIn };
+}
+// The real command line, with a protected made-up connection file and a spare port.
+async function commandLine(t) {
+  const directory = await mkdtemp(join(tmpdir(), 'wabi-plugin-start-')); t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = async (name, text) => { const path = join(directory, name); await writeFile(path, text, { mode: 0o600 }); return path; };
+  const good = await file('connection.json', JSON.stringify(connection));
+  const probe = createNetServer().listen(0, '127.0.0.1'); await once(probe, 'listening');
+  const port = String(probe.address().port); probe.close(); await once(probe, 'close');
+  // A gateway that starts is stopped again as soon as it says so; the result is then [null, its messages].
+  async function run(extra, { callbackUrls = [callback], publicUrl = issuer, file: path = good } = {}) {
+    const child = spawn(process.execPath, [script, '--connection', path, '--public-url', publicUrl, '--name', 'T', '--port', port, ...callbackUrls.flatMap(url => ['--callback', url]), ...extra], { stdio: ['ignore', 'ignore', 'pipe'] });
+    let text = '', started = false; const limit = setTimeout(() => child.kill('SIGKILL'), 10000);
+    child.stderr.on('data', data => { text += data; if (!started && text.includes('listening on ')) { started = true; child.kill('SIGTERM'); } });
+    const [code] = await once(child, 'close'); clearTimeout(limit); return [started ? null : code, text];
+  }
+  return { run, file, listening: `Wabi Project plugin listening on 127.0.0.1:${port}. Connect ${resource}\n` };
+}
+const option = values => values.flatMap(value => ['--loopback-callback', value]);
+
+// Pins: these pass on the gateway as it was before the option existed, and after.
+test('pin: without the option a native registration is refused as before', async t => {
+  const f = await native(t, {});
+  assert.deepEqual(await f.add(codex(back)), refused); assert.deepEqual(await f.add({ redirect_uris: [callback, back] }), refused);
+  assert.deepEqual(await answer(await f.start(await f.register(), { redirect_uri: back })), unregistered);
+});
+test('pin: start-up refusals keep the generic sentence, and sixteen callbacks are the limit', async t => {
+  const { run, file, listening } = await commandLine(t), many = Array.from({ length: 17 }, (_, n) => `https://web${n}.example/cb`);
+  for (const value of ['http://127.0.0.1:36085/callback', 'http://localhost:36085/callback', 'http://[::1]:36085/callback']) {
+    const [code, text] = await run(['--callback', value]); assert.equal(code, 1, value); assert(text.endsWith(generic), value);
+  }
+  for (const extra of [['--port', 'nope'], ['--callback', 'http://evil.example/cb'], ['--callback', 'https://user@example.org/cb'], ['--callback', 'not a url'], ['--unknown', 'x'], ['--callback'], ['--name', '']]) assert.deepEqual(await run(extra), [1, generic], String(extra));
+  assert.deepEqual(await run([], { callbackUrls: [] }), [1, generic]);
+  assert.deepEqual(await run([], { file: await file('broken.json', `{"botToken":"${connection.botToken}"`) }), [1, generic]);
+  assert.deepEqual(await run([], { callbackUrls: ['http://evil.example/cb'], publicUrl: 'http://127.0.0.1:4999' }), [1, generic]);
+  assert.deepEqual(await run([], { callbackUrls: many }), [1, generic]);
+  assert.deepEqual(await run([], { callbackUrls: many.slice(0, 16) }), [null, listening]);
+  const f = await native(t, { callbackUrls: many.slice(0, 16) });
+  assert.equal(header(await f.request('/health')), policy(many.slice(0, 16).map(url => ` ${new URL(url).origin}`).join('')));
+});
+test('pin: a web consent page keeps its text and its policy header', async t => {
+  const f = await native(t, {}), page = await f.start(await f.register());
+  assert.equal(page.status, 200); assert.equal(header(page), policy()); assert((await page.text()).includes(consentText + form));
+  assert.equal(header(await f.request('/health')), policy());
+});
+
+// New behaviour: each of these fails on the gateway as it was before the option existed.
+test('the exact Codex registration signs in to a loopback return', async t => {
+  const f = await native(t), [status, row] = await f.add(codex(back)); assert.equal(status, 201); assert.deepEqual(row.redirect_uris, [back]);
+  const client = row.client_id, page = await f.start(client, { redirect_uri: back }); assert.equal(page.status, 200);
+  assert.equal(header(page), policy(' http://127.0.0.1:36085')); assert(page.headers.get('set-cookie').includes('; Secure')); assert.equal(page.headers.get('referrer-policy'), 'same-origin');
+  assert((await page.clone().text()).includes(consentText + notice(back) + form));
+  const approved = await f.approve(page); assert.equal(approved.status, 303);
+  const location = approved.headers.get('location'), sent = new URL(location).searchParams; assert(location.startsWith(`${back}?code=`));
+  assert.equal(sent.get('state'), 'opaque-state'); assert.equal(sent.get('iss'), issuer); assert.equal(sent.get('code').length, 43);
+  // The token step is unchanged: the address must be the authorised one, port included.
+  for (const redirect_uri of ['http://127.0.0.1:36086/callback', loop, 'http://localhost:36085/callback', callback]) assert.deepEqual(await answer(await f.exchange(client, sent.get('code'), { redirect_uri })), [400, { error: 'invalid_grant' }], redirect_uri);
+  const exchanged = await f.exchange(client, sent.get('code'), { redirect_uri: back }); assert.equal(exchanged.status, 200);
+  const tokens = await exchanged.json(); assert.equal((await (await f.rpc(tokens.access_token, 'tools/list')).json()).result.tools.length, 11);
+  assert.equal((await f.exchange(client, sent.get('code'), { redirect_uri: back })).status, 400); assert.equal((await f.refresh(client, tokens)).status, 200);
+  // Each client is held to the addresses it registered itself.
+  const web = await f.register();
+  for (const [id, redirect_uri] of [[client, 'http://127.0.0.1:36086/callback'], [client, callback], [web, back]]) assert.deepEqual(await answer(await f.start(id, { redirect_uri })), unregistered);
+  // Every other response keeps the header it has today, a web consent page on the same gateway included.
+  const webPage = await f.start(web); assert.equal(header(webPage), policy()); assert((await webPage.text()).includes(consentText + form)); assert.equal(header(approved), policy());
+  for (const path of ['/health', '/mcp', '/.well-known/oauth-authorization-server', '/.well-known/oauth-protected-resource', '/nothing']) assert.equal(header(await f.request(path)), policy(), path);
+  // A registration that mixes both kinds gets the loopback page for its loopback return only.
+  const both = await f.registered({ redirect_uris: [callback, back] }); assert.equal(header(await f.start(both)), policy());
+  const local = await f.start(both, { redirect_uri: back }); assert.equal(header(local), policy(' http://127.0.0.1:36085')); assert((await local.text()).includes(notice(back)));
+});
+test('shared redirect list at the register endpoint', async t => {
+  const { entries, accept: good, refuse } = vectors.redirect, f = await native(t, { loopbackCallbackUrls: entries }); assert(refuse.length >= 40);
+  for (const uri of good) assert.equal((await f.add(codex(uri)))[0], 201, uri);
+  for (const uri of refuse) assert.deepEqual(await f.add(codex(uri)), refused, JSON.stringify(uri));
+  // One unapproved entry refuses the whole request, and only a string can be approved.
+  for (const params of [{ redirect_uris: [good[0], refuse[0]] }, { redirect_uris: [good[0], 7] }, { redirect_uris: [[good[0]]] }, { redirect_uris: [] }, { redirect_uris: good[0] }, { ...codex(good[0]), token_endpoint_auth_method: 'client_secret_post' }]) assert.deepEqual(await f.add(params), refused, JSON.stringify(params));
+});
+test('shared redirect list at the authorize endpoint', async t => {
+  const { entries, accept: good, refuse } = vectors.redirect, f = await native(t, { loopbackCallbackUrls: entries }), clients = [];
+  for (const uri of good) {
+    clients.push(await f.registered(codex(uri))); const page = await f.start(clients.at(-1), { redirect_uri: uri }); assert.equal(page.status, 200, uri);
+    assert.equal(header(page), policy(` http://127.0.0.1:${uri.split(':')[2].split('/')[0]}`), uri); assert((await page.text()).includes(notice(uri)), uri);
+  }
+  for (const uri of refuse) assert.deepEqual(await answer(await f.start(clients[0], { redirect_uri: uri })), unregistered, JSON.stringify(uri));
+  assert.deepEqual(await answer(await f.start(clients[0], { redirect_uri: good[1] })), unregistered);
+});
+test('shared option list decides the start, with one fixed hint line or one line per entry', async t => {
+  const { run, listening } = await commandLine(t), { max, accept: good, refuse } = vectors.option;
+  const on = values => listening + values.map(value => `Native loopback sign-in is on: any port at ${value}\n`).join('');
+  for (const value of good) assert.deepEqual(await run(option([value])), [null, on([value])], value);
+  for (const value of refuse) assert.deepEqual(await run(option([value])), [1, optionHint + generic], JSON.stringify(value));
+  const entries = Array.from({ length: max + 1 }, (_, n) => `http://127.0.0.1/cb${n}`), four = entries.slice(0, max);
+  for (const values of [entries, [...four, four[0]]]) assert.deepEqual(await run(option(values)), [1, optionHint + generic]);
+  assert.deepEqual(await run(option(four)), [null, on(four)]);
+  // A value typed twice is one entry.
+  assert.deepEqual(await run(option([four[0], four[1], four[0]])), [null, on(four.slice(0, 2))]);
+  const valid = { connection, publicUrl: issuer, callbackUrls: [callback], connectionName: 'Dot' };
+  for (const loopbackCallbackUrls of [loop, [7], [[loop]], null]) assert.throws(() => createProjectPlugin({ ...valid, loopbackCallbackUrls }), { message: optionHint.trimEnd() });
+});
+test('start-up hints are two constants printed before the generic sentence', async t => {
+  const { run, file } = await commandLine(t);
+  for (const value of ['http://127.0.0.1:36085/callback', 'http://localhost:36085/callback', 'http://[::1]:36085/callback', 'http://127.0.0.1/callback', 'http://localhost/TYPED-TEXT', 'http://localhost']) {
+    assert.deepEqual(await run(['--callback', value]), [1, callbackHint + generic], value);
+    assert.deepEqual(await run(['--callback', value, ...option([loop])]), [1, callbackHint + generic], value);
+  }
+  assert.deepEqual(await run(option(['http://127.0.0.1/callback?TYPED-TEXT'])), [1, optionHint + generic]);
+  // A bad option value is named first.
+  assert.deepEqual(await run(['--callback', back, ...option([back])]), [1, optionHint + generic]);
+  // Every other refusal keeps the one generic line, with the option as without it.
+  for (const extra of [['--loopback-callback'], ['--port', 'nope'], ['--listen', 'nowhere'], ['--callback', 'http://evil.example/cb'], ['--callback', 'http://127.0.0.1.evil.example/cb'], ['--callback', 'HTTP://127.0.0.1/cb'], ['--callback', 'https://user@example.org/cb'], ['--name', '']]) assert.deepEqual(await run([...option([loop]), ...extra]), [1, generic], String(extra));
+  const broken = await file('broken.json', `{"botToken":"${connection.botToken}"`);
+  for (const value of [loop, 'bad']) assert.deepEqual(await run(option([value]), { file: broken }), [1, generic], value);
+  assert.deepEqual(await run([...option(['bad']), '--port', 'nope']), [1, generic]);
+});
+test('a gateway for native clients only needs no web callback', async t => {
+  const f = await native(t, { callbackUrls: [], loopbackCallbackUrls: [loop] }), { run, listening } = await commandLine(t);
+  assert.equal(header(await f.request('/health')), policy('')); assert.deepEqual(await f.add({ redirect_uris: [callback] }), refused);
+  const tokens = await f.signIn(back); assert.equal((await (await f.rpc(tokens.access_token, 'tools/list')).json()).result.tools.length, 11);
+  assert.deepEqual(await run(option([loop]), { callbackUrls: [] }), [null, `${listening}Native loopback sign-in is on: any port at ${loop}\n`]);
+  assert.deepEqual(await run(option(['http://localhost/callback']), { callbackUrls: [] }), [1, optionHint + generic]);
+  const bare = { connection, connectionName: 'Dot', publicUrl: issuer }; assert.deepEqual(createProjectPlugin({ ...bare, loopbackCallbackUrls: [loop] }).loopbackCallbackUrls, [loop]);
+  for (const extra of [{}, { callbackUrls: [] }, { callbackUrls: null, loopbackCallbackUrls: [loop] }]) assert.throws(() => createProjectPlugin({ ...bare, ...extra }), { message: 'Specify exact allowed OAuth callback URLs.' });
+});
+test('stored registrations hold exact callbacks only, with the option as without it', async t => {
+  const client = 'p'.repeat(43), registeredClients = uri => ({ version: 1, issuer, clients: [{ clientId: client, redirectUris: [uri], expires: Date.now() + 60000 }] });
+  const f = await native(t, { loopbackCallbackUrls: [loop], registeredClients: registeredClients(callback) }); assert.equal((await f.start(client)).status, 200);
+  assert.deepEqual(await answer(await f.start(client, { redirect_uri: back })), unregistered);
+  assert.equal((await f.add(codex(back)))[0], 201);
+  const { run, file, listening } = await commandLine(t), stored = async uri => ['--registered-clients', await file('clients.json', JSON.stringify(registeredClients(uri)))];
+  assert.deepEqual(await run([...option([loop]), ...await stored(back)]), [1, generic]);
+  assert.deepEqual(await run([...option([loop]), ...await stored(callback)]), [null, `${listening}Native loopback sign-in is on: any port at ${loop}\n`]);
+});
+test('a listed local address that also matches an entry is a loopback return', async t => {
+  // Only under an http public URL (local tests) can one address be both.
+  const local = 'http://127.0.0.1:4999', listed = 'http://127.0.0.1:8999/callback', changes = { redirect_uri: listed, resource: `${local}/mcp` };
+  for (const [loopbackCallbackUrls, matches] of [[[loop], true], [[], false]]) {
+    const f = await native(t, { publicUrl: local, callbackUrls: [listed], loopbackCallbackUrls }), page = await f.start(await f.registered(codex(listed)), changes);
+    assert.equal(page.status, 200); assert.equal(header(page), policy(' http://127.0.0.1:8999')); assert.equal((await page.text()).includes(notice(listed)), matches);
+    assert.equal(header(await f.request('/health')), policy(' http://127.0.0.1:8999')); assert.equal((await f.add(codex(back)))[0], matches ? 201 : 400);
+  }
+});
+// Registration capacity. P1: loopback-only registrations never take a web place. P2: the web table is as
+// before. P3: loopback-only registrations have their own limit. P6: a mixed registration is a web one.
+test('loopback registrations have their own places and never take a web place', async t => {
+  const f = await native(t), web = { redirect_uris: [callback] }, mixed = { redirect_uris: [back, callback] };
+  for (let n = 0; n < 32; n++) assert.equal((await f.add(codex(portAddress(n))))[0], 201, String(n));
+  assert.deepEqual(await f.add(codex(back)), full);
+  const first = await f.registered(web), second = await f.registered(mixed);
+  for (let n = 2; n < 128; n++) assert.equal((await f.add(web))[0], 201, String(n));
+  for (const params of [web, mixed, codex(back)]) assert.deepEqual(await f.add(params), full);
+  f.advance(30 * 86400000 - 1); assert.deepEqual(await f.add(mixed), full);
+  for (const id of [first, second]) assert.equal((await f.start(id)).status, 200);
+  assert.equal((await f.start(second, { redirect_uri: back })).status, 200);
+  f.advance(1); for (const id of [first, second]) assert.deepEqual(await answer(await f.start(id)), unregistered);
+  assert.equal((await f.add(mixed))[0], 201);
+});
+// P4: a loopback-only registration that never completes a sign-in frees its place within fifteen minutes.
+test('a loopback registration without a sign-in frees its place after fifteen minutes', async t => {
+  const f = await native(t), ids = []; for (let n = 0; n < 32; n++) ids.push(await f.registered(codex(portAddress(n))));
+  f.advance(15 * 60000 - 1); assert.deepEqual(await f.add(codex(back)), full); assert.equal((await f.start(ids[0], { redirect_uri: portAddress(0) })).status, 200);
+  f.advance(1); assert.deepEqual(await answer(await f.start(ids[0], { redirect_uri: portAddress(0) })), unregistered);
+  for (let n = 0; n < 32; n++) assert.equal((await f.add(codex(portAddress(n))))[0], 201, String(n));
+  assert.deepEqual(await f.add(codex(back)), full);
+});
+// P5: a signed-in loopback client keeps its registration for as long as it holds a live refresh token.
+test('a signed-in loopback client keeps its place while it can refresh', async t => {
+  const f = await native(t), fill = async count => { for (let n = 0; n < count; n++) assert.equal((await f.add(codex(portAddress(n))))[0], 201, String(n)); assert.deepEqual(await f.add(codex(back)), full); };
+  let tokens = await f.signIn(back); const client = tokens.clientId;
+  // Three days, renewed every twenty hours, with the table filled again each time.
+  for (let round = 0; round < 4; round++) {
+    f.advance(20 * 3600000); await fill(31);
+    const renewed = await f.refresh(client, tokens); assert.equal(renewed.status, 200); tokens = await renewed.json();
+  }
+  assert.equal((await f.rpc(tokens.access_token, 'ping')).status, 200);
+  // Once no live refresh token names it, the next registration takes its place.
+  f.advance(24 * 3600000); await fill(32); assert.deepEqual(await answer(await f.refresh(client, tokens)), [400, { error: 'invalid_grant' }]);
+  // An operator revocation frees the places of signed-in clients too, once their sign-in time is over.
+  f.advance(900000); for (let n = 0; n < 32; n++) await f.signIn(portAddress(n));
+  f.advance(900000); assert.deepEqual(await f.add(codex(back)), full); f.plugin.revoke(); assert.equal((await f.add(codex(back)))[0], 201);
 });
