@@ -198,11 +198,20 @@ impl JobQueue {
         // A job may optionally carry an Authority-selected assignedNodeId in its
         // payload (media routing uses this). Such a job is claimable only by that
         // exact node. Untargeted legacy jobs remain pool-claimable.
-        let idx = data.jobs.iter().position(|j| {
-            j.status == JobStatus::Pending
-                && job_targets_node(j, &node.node_id)
-                && job_kind_matches_capabilities(&j.kind, &node.capabilities)
-        });
+        // Somebody waits for a join token, so that job goes first; `min_by_key`
+        // keeps the oldest-first order among equals.
+        let now = Utc::now();
+        let idx = data
+            .jobs
+            .iter()
+            .enumerate()
+            .filter(|(_, j)| {
+                j.status == JobStatus::Pending
+                    && job_targets_node(j, &node.node_id)
+                    && job_kind_matches_capabilities(&j.kind, &node.capabilities)
+            })
+            .min_by_key(|(_, j)| !somebody_waits_for(j, now))
+            .map(|(idx, _)| idx);
         let Some(idx) = idx else {
             return Err(JobQueueError::NoMatchingJob);
         };
@@ -425,6 +434,21 @@ fn map_node_auth_error(error: NodeRegistryError) -> JobQueueError {
     }
 }
 
+/// The `operation` a media job carries, or "" for any other job.
+fn media_operation(job: &Job) -> &str {
+    if job.kind != JobKind::MediaRelay {
+        return "";
+    }
+    job.payload.get("operation").and_then(|value| value.as_str()).unwrap_or("")
+}
+
+/// Whether a person is still waiting for this join token. The request gives up
+/// after 15 seconds (`api::media::MEDIA_TOKEN_WAIT`); an older token job has no
+/// one behind it and must not hold up the removals.
+fn somebody_waits_for(job: &Job, now: DateTime<Utc>) -> bool {
+    media_operation(job) == "mint_token" && now - job.created_at < chrono::Duration::seconds(30)
+}
+
 fn job_targets_node(job: &Job, node_id: &str) -> bool {
     job.payload
         .get("assignedNodeId")
@@ -615,6 +639,75 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(claimed.job_id, job.job_id);
+    }
+
+    fn media_job(node_id: &str, operation: &str, extra: serde_json::Value) -> SubmitJobRequest {
+        let mut payload = serde_json::json!({"operation": operation, "assignedNodeId": node_id});
+        for (key, value) in extra.as_object().into_iter().flatten() {
+            payload[key] = value.clone();
+        }
+        SubmitJobRequest { kind: JobKind::MediaRelay, payload, max_retries: 2 }
+    }
+
+    async fn claim(
+        q: &JobQueue,
+        reg: &NodeRegistry,
+        node: &crate::nodes::JoinNodeResponse,
+    ) -> Result<Job, JobQueueError> {
+        q.claim_next(
+            reg,
+            ClaimJobRequest {
+                node_id: node.node.node_id.clone(),
+                node_secret: node.node_secret.clone(),
+                capabilities: vec![],
+            },
+        )
+        .await
+    }
+
+    /// Somebody joining a call gives up after 15 seconds, so their token job
+    /// must not wait behind a row of others.
+    #[tokio::test]
+    async fn a_join_token_job_is_handed_out_before_older_jobs() {
+        let q = test_queue();
+        let reg = test_registry("ignored");
+        let node = pair_node(&reg, "media", vec![NodeCapability::MediaRelay]).await;
+        let mut expected = Vec::new();
+        for _ in 0..3 {
+            let job = q.submit(media_job(&node.node.node_id, "update_participant_permissions", serde_json::json!({}))).await;
+            expected.push(job.job_id);
+        }
+        let token = q.submit(media_job(&node.node.node_id, "mint_token", serde_json::json!({}))).await;
+        expected.insert(0, token.job_id);
+        let mut claimed = Vec::new();
+        for _ in 0..4 {
+            claimed.push(claim(&q, &reg, &node).await.unwrap().job_id);
+        }
+        assert_eq!(claimed, expected);
+    }
+
+    /// Its request gave up long ago. Many of these must not keep a removal waiting.
+    #[tokio::test]
+    async fn a_join_token_job_nobody_waits_for_keeps_its_place() {
+        let q = test_queue();
+        let reg = test_registry("ignored");
+        let node = pair_node(&reg, "media", vec![NodeCapability::MediaRelay]).await;
+        let removal = q.submit(media_job(&node.node.node_id, "update_participant_permissions", serde_json::json!({}))).await;
+        q.submit(media_job(&node.node.node_id, "mint_token", serde_json::json!({}))).await;
+        q.inner.write().await.jobs[1].created_at = Utc::now() - chrono::Duration::seconds(31);
+        assert_eq!(claim(&q, &reg, &node).await.unwrap().job_id, removal.job_id);
+    }
+
+    #[tokio::test]
+    async fn a_join_token_job_of_another_node_is_never_handed_out() {
+        let q = test_queue();
+        let reg = test_registry("ignored");
+        let node = pair_node(&reg, "media", vec![NodeCapability::MediaRelay]).await;
+        let other = pair_node(&reg, "other", vec![NodeCapability::MediaRelay]).await;
+        q.submit(media_job(&other.node.node_id, "mint_token", serde_json::json!({}))).await;
+        assert_eq!(claim(&q, &reg, &node).await.unwrap_err(), JobQueueError::NoMatchingJob);
+        let own = q.submit(media_job(&node.node.node_id, "update_participant_permissions", serde_json::json!({}))).await;
+        assert_eq!(claim(&q, &reg, &node).await.unwrap().job_id, own.job_id);
     }
 
     #[tokio::test]
