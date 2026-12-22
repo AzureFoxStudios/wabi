@@ -19,6 +19,7 @@ HANDOVER = PLANS / "2026-12-12-authorization-build-handover.md"
 TASK_LIST = PLANS / "2026-12-12-authorization-build-task-list.md"
 DECISIONS = PLANS / "2026-12-12-authorization-build-decisions.md"
 PLAN = PLANS / "2026-12-08-authorization-adjudication.md"
+REPORT = ROOT / "docs/audits/2026-12-authorization-adjudication.md"
 
 UNREVIEWED = "NOT YET INDEPENDENTLY REVIEWED"
 
@@ -143,6 +144,31 @@ class OpenQuestionsTest(unittest.TestCase):
         answered = set(re.findall(r"^- ([A-Z]\d)(?: again)?[.:].*\*\*Answered", read(PLAN), re.M))
         self.assertTrue(answered)
         self.assertEqual(answered & {label.split(" ")[0] for label in self.labels}, set())
+
+
+class ReportAndPlanTest(unittest.TestCase):
+    def test_the_first_pass_tables_have_the_stated_number_of_rows(self):
+        part = section(read(REPORT), "\n## What was wrong and what was fixed: the first pass", "\n## ")
+        stated = int(re.search(r"The tables below have (\d+) rows", part).group(1))
+        lines = [line for line in part.splitlines() if line.startswith("|")]
+        tables = sum(bool(re.fullmatch(r"[-|: ]+", line)) for line in lines)
+        self.assertEqual(len(lines) - 2 * tables, stated)
+
+    def test_corrected_sentences_stay_corrected(self):
+        for path in (REPORT, PLAN):
+            for old in (
+                "`7fd1833` to `7fd1833`", "non-admin outsider", "it waits for the owner's answer to N5",
+                "The next task, `s1-node-removes-livekit-participants`", "wabi-server/src/lore.rs:270",
+                "Nobody has reviewed these three commits",
+            ):
+                self.assertNotIn(old, read(path), path.name)
+
+    def test_every_row_of_the_last_build_rounds_belongs_to_a_table(self):
+        lines = read(REPORT).splitlines()
+        start = next(n for n, line in enumerate(lines) if line.startswith("### Build round 8c8"))
+        for n in range(start, len(lines)):
+            if lines[n].startswith("|") and not lines[n - 1].startswith("|"):
+                self.assertRegex(lines[n + 1], r"^\|[-|: ]+$", f"line {n + 1}: a row without a table head")
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@
 f3c-launch-relay-rules-in-one-file and its neighbours changed what the setup
 scripts do with the call relay, and the relay's own configuration refuses more
 addresses than it used to. Several documents still described the older
-behaviour. Each correction here quotes the sentence it replaced, so a reader can
+behaviour. Each test here names the sentence that was replaced, so a reader can
 tell what changed.
 
 These tests read text. They cannot show that a script behaves as described,
@@ -25,11 +25,17 @@ REPORT = ROOT / 'docs' / 'audits' / '2026-12-authorization-adjudication.md'
 BACKLOG_MD = ROOT / 'docs' / 'audits' / '2026-11-hardening-backlog.md'
 BACKLOG_JSON = ROOT / 'docs' / 'audits' / '2026-11-hardening-backlog.json'
 DEPLOY_SKILL = ROOT / '.agents' / 'skills' / 'wabi-deploy' / 'SKILL.md'
+HANDOVER = ROOT / 'docs' / 'plans' / '2026-12-12-authorization-build-handover.md'
+HANDOVER_NAME = 'docs/plans/2026-12-12-authorization-build-handover.md'
+
+
+def flat_text(text: str) -> str:
+    return ' '.join(text.split())
 
 
 def flat(path) -> str:
     """The file's text with every run of whitespace collapsed to one space."""
-    return ' '.join(path.read_text().split())
+    return flat_text(path.read_text())
 
 
 def backlog_item(number: str) -> dict:
@@ -47,7 +53,8 @@ class TurnSetupTest(unittest.TestCase):
         # refuses the IPv6 one through fc00::/7.
         self.assertIn('fd7a:115c:a1e0::/48', text)
         self.assertIn('100.64-100.127', text)
-        paragraph = text[text.index('Tailscale or Headscale'):]
+        paragraph = flat_text(next(one for one in TURN_SETUP.read_text().split('\n\n')
+                                   if 'Tailscale or Headscale' in flat_text(one)))
         self.assertIn('guests included', paragraph)
         # Nothing may claim that listing a range keeps it private.
         self.assertNotIn('which the relay now refuses; if your relay must carry calls', text)
@@ -59,6 +66,28 @@ class ProjectStatusTest(unittest.TestCase):
         self.assertNotIn('with one `launch.sh` exception', text)
         self.assertIn('one exception in each script is the same', text)
         self.assertIn('after the script\'s own off switch is switched back on', text)
+
+    def test_what_a_later_round_repaired_is_not_told_as_if_it_still_happened(self):
+        text = flat(PROJECT_STATUS)
+        self.assertNotIn('which it deletes, and writes every other line', text)
+        self.assertNotIn('each now quotes what it replaced', text)
+
+
+class GithubChecksTest(unittest.TestCase):
+    def test_no_document_says_the_checks_never_ran(self):
+        for path in (PROJECT_STATUS, HANDOVER, PLAN, REPORT, BACKLOG_MD, BACKLOG_JSON):
+            for old in ('CI has never run on', '(CI) have never run on', 'Never run on the branch'):
+                with self.subTest(document=path.name, old=old):
+                    self.assertNotIn(old, flat(path))
+
+
+class MergedPartTest(unittest.TestCase):
+    """The branch up to f07d419 has been in main since 22 December 2026."""
+
+    def test_the_status_page_names_the_merge(self):
+        text = flat(PROJECT_STATUS)
+        self.assertIn('`cbada74`', text)
+        self.assertIn('`f07d419`', text)
 
 
 class PlanTest(unittest.TestCase):
@@ -92,14 +121,15 @@ class HardeningBacklogTest(unittest.TestCase):
             self.assertIn('execution-proxy#5', text)   # named as fixed, not as open
             self.assertIn('no longer count', text)
 
-    def test_b20_lists_the_questions_that_still_wait(self):
-        for text in (flat(BACKLOG_MD), backlog_item('B-20')['evidence']):
-            self.assertNotIn('Still waiting: three small follow-up questions', text)
-            for asked in ('H1', 'A1 to A6', 'R1 to R6', 'T1 to T3', 'N1 to N4', 'V1', 'V2'):
-                self.assertIn(asked, text, asked)
-        # The record's older sentences about rounds 8c1 and 8c2 are gone too.
-        waiting = flat(BACKLOG_MD)
-        self.assertNotIn('three new ones from build round 8c1', waiting)
+    def test_b20_points_to_the_one_list_of_open_questions(self):
+        row = next(line for line in BACKLOG_MD.read_text().split('\n') if line.startswith('| B-20 |'))
+        for text in (flat_text(row), backlog_item('B-20')['evidence']):
+            self.assertIn(HANDOVER_NAME, text)
+            self.assertIn('section 3', text)
+            # A second copy of the list goes stale with the next reply.
+            for copied in ('T1 to T3', 'N1 to N4', 'V1 and V2', 'Still waiting: three small follow-up questions'):
+                self.assertNotIn(copied, text)
+        self.assertNotIn('three new ones from build round 8c1', flat_text(row))
         self.assertNotIn('nothing is built', backlog_item('B-20')['evidence'])
 
 
