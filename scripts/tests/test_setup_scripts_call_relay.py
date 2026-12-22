@@ -1423,6 +1423,17 @@ class CallRelayLibraryTest(unittest.TestCase):
                 'uncertain', 'unsure', 'set', shell_line),
             'a bare key, set in the shell': (
                 on.replace(secret, 'TURN_HMAC_KEY\n'), {'TURN_HMAC_KEY': key}, 'uncertain', 'unsure', 'set', shell_line),
+            # The server reads those lines only when the switch is on.
+            'off, and a bare key, set in the shell': (
+                'WABI_TURN_ENABLED=false\nTURN_HMAC_KEY\n' + external + address, {'TURN_HMAC_KEY': key2},
+                'off', 'skip', 'set', 'WABI_TURN_ENABLED is off in .env.'),
+            'no switch, a bare address and a bare secret, set in the shell': (
+                secret + external + 'WABI_TURN_URI\nWABI_TURN_SECRET\n',
+                {'WABI_TURN_URI': 'turn:203.0.113.7:3478', 'WABI_TURN_SECRET': key2},
+                'off', 'skip', 'set', 'WABI_TURN_ENABLED is off in .env.'),
+            'refused, and a bare key, set in the shell': (
+                'WABI_TURN_ENABLED=maybe\nTURN_HMAC_KEY\n' + external + address, {'TURN_HMAC_KEY': key2},
+                'refused', 'skip', 'set', 'not true or false'),
             'a bare switch and nothing in the shell': (
                 rest + 'WABI_TURN_ENABLED\n', {}, 'off', 'skip', 'set', 'WABI_TURN_ENABLED is off in .env.'),
             'a plain switch, another in the shell': (

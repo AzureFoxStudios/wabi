@@ -536,11 +536,11 @@ _call_relay_switch_only_off() {
   ! LC_ALL=C grep -aqviE "${start}[[:space:]]*($word|\"$word\"|'$word')( +#.*|[[:space:]]*)\$" <<< "$lines"
 }
 
-# True when a relay line in FILE is only a name (no = or :) and the shell has
-# that name set: Compose then gives the server the shell's value.
+# True when a line in FILE is only one of the names that follow (no = or :) and
+# the shell has that name set: Compose then gives the server the shell's value.
 _call_relay_filled_from_shell() {
   local key
-  for key in WABI_TURN_ENABLED WABI_TURN_URI WABI_TURN_SECRET TURN_HMAC_KEY; do
+  for key in "${@:2}"; do
     if [[ -n "${!key+set}" ]] \
       && LC_ALL=C grep -aqE "^[^[:graph:]]*(export[^[:graph:]]+)?${key}[^[:graph:]]*\$" -- "$1" 2>/dev/null; then
       return 0
@@ -583,6 +583,7 @@ call_relay_verdict() {
   local line_present=no line_readings="" line_opaque=false
   local coturn_readings="" shell_differs=false match=""
   local env_host="" env_where="" host=""
+  local from_shell="a relay line in .env has no value of its own, so Compose takes it from the environment this script runs in."
 
   CALL_RELAY_STATE=""
   CALL_RELAY_REASON=""
@@ -622,9 +623,9 @@ call_relay_verdict() {
     CALL_RELAY_COTURN=skip
     return 0
   fi
-  if _call_relay_filled_from_shell "$env_file"; then
+  if _call_relay_filled_from_shell "$env_file" WABI_TURN_ENABLED; then
     CALL_RELAY_STATE=uncertain
-    CALL_RELAY_REASON="a relay line in .env has no value of its own, so Compose takes it from the environment this script runs in."
+    CALL_RELAY_REASON="$from_shell"
     return 0
   fi
 
@@ -655,6 +656,11 @@ call_relay_verdict() {
   fi
 
   # The switch is certainly on: the server checks these at start.
+  if _call_relay_filled_from_shell "$env_file" WABI_TURN_URI WABI_TURN_SECRET TURN_HMAC_KEY; then
+    CALL_RELAY_STATE=uncertain
+    CALL_RELAY_REASON="$from_shell"
+    return 0
+  fi
   call_relay_verdict_of WABI_TURN_URI "$env_file"
   uri_certain="$RELAY_CERTAIN"
   uri_value="$(call_relay_first_reading)"
