@@ -6,6 +6,7 @@ They are not part of the product and nothing imports them.
 
 Where the work stands, every decision and what is left: `docs/plans/2026-12-12-authorization-build-handover.md`.
 The task list they read: `../results/round8-build-order.json`.
+After changing it, run `python3 -m unittest scripts/tests/test_authorization_build_records.py`: it fails while a built task is still queued, or while the task list, the decisions file or the handover says something else.
 
 | File | What it is |
 |---|---|
@@ -14,7 +15,7 @@ The task list they read: `../results/round8-build-order.json`.
 | `notes-round.workflow.js` | Read-only. Sorts the small notes reviewers and builders left, has a second reader try to refute each real one, plans tasks for the confirmed ones and has an independent reader check each plan. |
 | `decisions-extract.workflow.js` | Read-only. Draws every decision, built stage, idea and owner-only check out of the working record, part by part, with a second reader correcting each part. It made the lists behind `docs/plans/2026-12-12-authorization-build-decisions.md`. On 12 December the second read finished for one part of six; run it again with the same parts to finish the other five. |
 | `apply_ops.py` | Applies a planner's merge list (add, drop, hold, release) to the build order. |
-| `record_round_example.py` | How one finished build part was recorded: results into the evidence files, its ids moved to `already_built`. A worked example, not a general tool. |
+| `record_round_example.py` | How one finished build part was recorded: results into the evidence files, its ids moved to `already_built`. A worked example, not a general tool. It takes ids from the front of a round; remove ids that were built out of order from their round one by one. |
 | `xform.py` | Writes made-up private example addresses with an `x` in the third place so that `collect.py` cannot change what a sentence says. |
 | `dry-run.mjs` | Runs a workflow script with stand-in agents to list the calls it would make. |
 

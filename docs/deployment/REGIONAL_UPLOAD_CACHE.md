@@ -1,6 +1,6 @@
 # Regional upload cache for an Anchor
 
-**Status:** Opt-in working-tree candidate for reducing repeat attachment bytes over the Authority uplink. It is not a standby, a replacement for the Authority, or a completed three-site field result.
+**Status:** In `main`, off unless you turn it on. It is for reducing repeat attachment bytes over the Authority uplink. It is not a standby, a replacement for the Authority, or a completed three-site field result.
 
 Set `WABI_ANCHOR_UPLOAD_CACHE_MB=64` on an Anchor to set a 64 MiB budget for retained upload copies. Zero or an unset value disables the cache. Values above 1024 MiB are refused. Up to eight cache fills may temporarily hold another 8 MiB each, and active responses can keep evicted bytes alive until delivery finishes; size host memory above the configured cache budget. A single cached file is limited to 8 MiB; large downloads still stream from the Authority. The Anchor only considers simple `GET /uploads/{filename}` requests with no query, range, or conditional header. Eligible files need a canonical `upload_published_v1` size and SHA-256 record; older registered files can enter that path through the [offline backfill](LEGACY_UPLOAD_BACKFILL.md). Other API and media routes continue through their existing paths.
 

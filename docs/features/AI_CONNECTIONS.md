@@ -66,7 +66,10 @@ lasts a minute. Other sites cannot show the page in a frame.
 
 Codex 0.177.4 signed in for real against a disposable server on 2026-12-22. Claude
 and ChatGPT have not been tried: their return addresses are the ones the owner's
-separate connectors already use, and the sign-in steps are the same. Not deployed.
+separate connectors already use, and the sign-in steps are the same. Merged into `main` and
+live since 2026-12-22; no human security review has been done. The rule about human
+spaces in the table is newer: it is on the branch
+`claude/bold-pasteur-gfch5s` only.
 
 ## Tests
 

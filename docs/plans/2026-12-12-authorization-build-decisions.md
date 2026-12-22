@@ -1,6 +1,6 @@
 # Authorization build: every decision, by topic
 
-**Date:** 12 December 2026. **Branch:** `claude/bold-pasteur-gfch5s`. Nothing here is merged or deployed.
+**Date:** 12 December 2026, corrected on 22 December 2026. **Branch:** `claude/bold-pasteur-gfch5s`. Since 22 December the branch up to `f07d419` is merged into `main` (pull request 436, `cbada74`) and runs on the owner's server. Newer work is on the branch only.
 
 This file belongs to the handover document, [`2026-12-12-authorization-build-handover.md`](2026-12-12-authorization-build-handover.md). Read that first: it says where the work stands, which questions are still open and how to continue.
 
@@ -10,6 +10,8 @@ This file belongs to the handover document, [`2026-12-12-authorization-build-han
 - **You said** gives your words as the working record holds them. Where the record holds none, the line is left out.
 - **Decided** says what was decided and by whom: *your decision*, *you left it to the agent*, or *the agent's choice, open to your correction*. A second line starting "Then" is a later choice or reading on the same question.
 - **Stands** is worked out from the build order as of the pause: how many of the decision's tasks are built, queued or held, and in which build part or round. The sentence after it is what the working record says. "Built" never means merged, deployed or tried on a real device.
+- **Corrected by hand on 22 December 2026**, because the program that made this file is not in the repository: the "Stands" lines of Guests 3 and 6, S1, S2, L1, where the tasks went, F3, N5, N6, the sixth reply's questions 13 and 15, P1, K1 to K4, the AI design, the bot list lock, the Windows rerun, lore:file-changed and the pause.
+- **"Not merged, not deployed"** in a "Stands" line is as of 12 December. What build parts 8a to 8d-part 3 built is now merged and live, as the first line says. A line that names 22 December says itself where the work is.
 - Questions that are still open are not here. They are in section 3 of the handover document.
 
 Six readers drew these out of the working record. A second reader corrected the first of the six parts. The second read of the other five parts was cut off by a usage limit, so they were read once. Where this list and the working record differ, the working record is right.
@@ -145,7 +147,7 @@ Six readers drew these out of the working record. A second reader corrected the 
 - **Question 3.** May guests call a person directly?
   - Decided (your decision): Guests cannot ring a person directly. They can still join voice channels they are allowed into.
   - Then (the agent's choice, open to your correction): A guest may answer a call a member places to them. A guest may join a group call already running in a chat they belong to. A guest cannot place a call.
-  - Stands: Built on 22 December on branch `claude/walkthrough-repairs`: the server refuses a guest who rings a person or starts a group call, and a guest who joins a running group call rings nobody (test: `a_guest_rings_nobody_but_may_join_a_running_group_call`). Not merged, not deployed.
+  - Stands: Partly built: 1 task, its server half built on 22 December (`73cd684`). The server refuses a guest who rings a person or starts a group call, and a guest who joins a running group call rings nobody (test: `a_guest_rings_nobody_but_may_join_a_running_group_call`). Still to do: the call buttons of an open private chat, and a plain sentence when a guest tries to start a group call. On the branch only, not live.
 - **Question 4.** May guests use a project assistant?
   - Decided (your decision): Registered members only: guests cannot start, pause, cancel or take over a project assistant's work (the owner's second reply on 10 December). As built, the server refuses a guest who asks for assistant work or tries to pause, cancel, take over or resume a run, and writes nothing. The web screen shows guests one line in place of the request form and hides the run controls.
   - Stands: Built: 1 task; 1 built (8b1). Round 8b1, 10 December; recorded as fixed. Not merged, not deployed. The guest view of the project assistant has not been seen on a real device.
@@ -154,7 +156,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Stands: Queued: 3 tasks; 3 queued (8e, 8f).
 - **Question 6.** May guests vote on forum posts?
   - Decided (your decision): Guest votes on forum posts are blocked. As built on the server, a guest's vote is refused and nothing is written. Votes guests cast before the change stay in the score, because the score keeps only totals. Guests still see posts and their vote counts. Since 22 December the forum screen shows guests the score without vote buttons.
-  - Stands: Partly built: 2 tasks; 1 built (8b1), 1 queued (8f). Server-only part built in round 8b1, 10 December. Not merged, not deployed.
+  - Stands: Built: 2 tasks; 2 built (8b1, and 22 December). The server part, built in round 8b1 on 10 December, is live. The forum shows guests the score without vote buttons since 22 December (`0e906c8`), on the branch only.
 - **Question 7.** May guests have a profile picture or banner?
   - Decided (your decision): Guests may link a picture or banner. It is removed when the guest leaves. The owner can switch guest pictures off. The owner or admins can set the generic guest picture and banner.
   - Then (the agent's choice, open to your correction): Yes. Until someone saves the setting, guests may link a picture.
@@ -263,7 +265,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Decided (the agent's choice, open to your correction): When it was asked: it ends that one token, so the device signs straight back in by refreshing, and only a push device registered with that exact token is removed. Recommended then: yes. The reply is in the tenth reply, outside these lines.
   - Then (your decision): The owner was unsure and set one condition: whoever uses the tool must pass a password screen. So POST /api/admin/revoke/token asks for the owner's password again (a step-up token), as "sign out this account" and "sign out everyone" do, and stays owner-only. Today it is owner-only but does not ask again, and no screen calls it.
   - Then (the agent's choice, open to your correction): Agent's choice where the owner was unsure, which the owner may reverse: when the token carries a sign-in id, the tool ends that whole sign-in (its refresh token, live connections and push devices) through the code logout already uses. A token made before sign-in ids existed is still signed out on its own. The owner cannot lock themselves out: signing in with the password still works.
-  - Stands: Queued: 2 tasks; 2 queued (8c). Second of two s2- tasks, at the end of round 8c, as its own commit. Nothing built yet. Reason given: a sign-out the device undoes a moment later does not do what its name says.
+  - Stands: Built: 2 tasks; 2 built (22 December, not in round 8c). The password check in `9bc9138`, the end of the whole sign-in in `6e9ce43`, each as its own commit. On the branch only: not in `main`, not live. Not yet independently reviewed. No screen uses this tool. Reason given: a sign-out the device undoes a moment later does not do what its name says.
 - **sign-out from any tab.** If a password change in another tab kept a sign-in going, does signing out from any tab of that sign-in still end it?
   - Decided (the agent's choice, open to your correction): Yes. Signing out from any tab of a sign-in ends it, even after a password change from another tab of that sign-in kept it going. Settled in the round on the recommended side.
   - Stands: Built. Built in 4d7b528 (build round 8c2). Raised by the round's sweep and settled in the round, open to correction.
@@ -416,9 +418,9 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Then (the agent's choice, open to your correction): Not yet. Until f8-web-signout-tells-server is built (round 8f), sign-out in the web and desktop app does not tell the server, so it removes nobody from LiveKit either.
   - Then (the agent's choice, open to your correction): Agent's choice, open to the owner's correction: every cut-off that ends a sign-in counts, also "sign out other devices", a person's own password change, owner transfer and owner recovery.
   - Then (the agent's choice, open to your correction): Agent's choice, open to the owner's correction: private DM and group call rooms on LiveKit are included, because the person's own sign-in ended and not because of any server rank.
-  - Then (the agent's choice, open to your correction): Agent's choice, open to the owner's correction: a one-hour watch; a 75-second list of recently issued join tokens; a 30-second watch pass; two retries; a 120-second fallback when LiveKit gives no join time.
-  - Then (the agent's choice, open to your correction): Agent's choice, open to the owner's correction: a shared Media Node binds to a community on first use.
-  - Stands: Queued: 10 tasks; 10 queued (8d, 8e, 8f). Part of the nine s1- tasks. Nothing built.
+  - Then (the agent's choice, open to your correction): Agent's choice, open to the owner's correction: a one-hour watch; a 75-second list of recently issued join tokens; a 30-second watch pass; two retries; a 120-second fallback when LiveKit gives no join time. As built on 22 December: the server remembers a device for a day, the node looks every 10 to 30 seconds, and after a sign-out or a ban it goes on until 12 minutes after a device last came back.
+  - Then (the agent's choice, open to your correction): Agent's choice, open to the owner's correction: a shared Media Node binds to a community on first use. As repaired on 22 December: a community that another pairing already holds is refused, and the node's operator clears a saved one with `--clear-community` while the node is stopped.
+  - Stands: Partly built: 10 tasks; 9 built (8d, parts 1 and 2, and 22 December), 1 queued (8f). The Wabi server sends the removal and the Media Node carries it out. Still queued: signing out in the web and desktop app tells the server (`f8-web-signout-tells-server`), so that sign-out removes nobody yet. Tested against a small stand-in; not tried against a real LiveKit server. LiveKit is experimental and off in a normal build. On the branch only, not live.
 - **L1.** Should voice kick and channel ban also take the person out of that one LiveKit room?
   - You said: "L1a"
   - Decided (your decision): (a): yes, as a small follow-up to the S1 tasks, using the same removal job limited to that one room. It keeps the rank rule the kick or channel ban already passed and adds no new staff power. Today both take the person off Wabi's own list and the built-in relay, but neither stops LiveKit media, so a modified app could stay in a LiveKit call after a kick.
@@ -431,7 +433,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Then (the agent's choice, open to your correction): Agent's choice, open to the owner's correction: yes, automatic safety-rule bans count as channel bans.
   - Then (the agent's choice, open to your correction): Agent's choice, open to the owner's correction: the one-hour limits and the other numbers are carried over from the s1- tasks.
   - Then (the agent's choice, open to your correction): Agent's choice, open to the owner's correction: the room-scoped removal is its own operation, not a new field on the account-wide job, so an older node cannot misread it.
-  - Stands: Queued: 7 tasks; 7 queued (8d, 8e, 8f). Part of six l1- tasks; nothing built.
+  - Stands: Built: 7 tasks; 7 built (8d, part 3, and 22 December). The Wabi server sends the removal for a kick, for a channel ban with its breakout rooms, and for the end of a ban; the Media Node carries it out. Tested against a small stand-in; not tried against a real LiveKit server. LiveKit is experimental and off in a normal build. On the branch only, not live.
 - **V2.** Should a LiveKit room be told when someone leaves, is moved, or loses the room without a sign-in ending?
   - You said: "V2a"
   - Decided (your decision): (a): one follow-up is planned that makes a LiveKit room follow Wabi's own list for that room, read-only first, with a second reader. It must not end a call on a short network drop. Today Wabi takes the person off its own list and refuses new join tokens where the room is closed to them, but nothing tells LiveKit, so a modified app could stay connected.
@@ -452,7 +454,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Then (the agent's choice, open to your correction): No. The relay stays off at a private address.
   - Then (the agent's choice, open to your correction): Only what the script itself switched on. As built, launch.sh has two exceptions: after it has paused its own switch it cannot tell an operator's "false" from its own; and --reconfigure, or a missing or empty .env or frontend/.env, writes .env again from scratch and keeps no copy.
   - Then (the agent's choice, open to your correction): No. Nothing is tested from outside, so the start message names the ports.
-  - Stands: Partly built: 33 tasks; 17 built (8c4, 8c6), 4 built, not yet reviewed, 9 queued (8c, 8h), 2 held. Round 8c4 (c117b1e, f37fcd7, b5edc54, docs 75bd0f3), repaired in 8c4 and 8c6. Closes hole execution-proxy#5. A wrong TURN_ALLOWED_PEER_IPS value stops the relay and keeps the last good file. Windows script repairs follow in round 8c. Not tried with a real relay, Docker or Windows.
+  - Stands: Partly built: 33 tasks; 24 built (8c4, 8c6, 8c7, 8c8), 6 queued (8c, 8h), 2 held. Round 8c4 (c117b1e, f37fcd7, b5edc54, docs 75bd0f3), repaired in 8c4 and 8c6. Closes hole execution-proxy#5. A wrong TURN_ALLOWED_PEER_IPS value stops the relay and keeps the last good file. The first four Windows script repairs are built (8c7); the rest follow in round 8c. AI reviewers read 8c7 and 8c8 afterwards; what they found was repaired on 22 December, on the branch only. Not tried with a real relay, Docker or Windows.
 - **Sixth reply, question 14.** Should people who are not signed in keep seeing the call relay server's host and port?
   - You said: "14a"
   - Decided (your decision): No. The host and port are hidden until sign-in (14a in the sixth reply).
@@ -500,7 +502,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Then (the agent's choice, open to your correction): Rounds 8d, 8e and 8f take the AI tasks that only add a refusal, a limit or a record (4, 3 and 12), as early as their dependencies allow, with the paused-bot queue, the voice room delete, the guest-access switch and the walkthrough tabs. The server refuses AI accounts in a human space from 8f, before any screen can mark a room; a missing marks file means today's behaviour.
   - Then (the agent's choice, open to your correction): Five new rounds: 8i signed file links (12 tasks), 8j members' own AIs with every refusal that bounds them (12), 8k labels, notices and controls (9), 8l keepers get the key and choose rooms (7), 8m AIs talk to each other (9). A member's AI can act only from 8l, after every refusal in 8j and every label in 8k.
   - Then (the agent's choice, open to your correction): They keep their places at the ends of rounds 8c to 8f.
-  - Stands: Queued. Seventeen tasks, at the ends of rounds 8c to 8f. These lines do not say what they build.
+  - Stands: Built. The seventeen `s1-`, `s2-` and `l1-` tasks (S1, S2, L1) were built between 13 and 22 December, out of the order named here.
 
 ### DMs and groups
 
@@ -696,7 +698,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - You said: "15 make a setup decision so servers can be anti-bots."
   - Decided (your decision): When it was asked: a bot's key counted as signed in for file download by fingerprint. The owner answered on 11 December (sixth reply). The answer itself is recorded with that reply, outside these lines.
   - Then (your decision): A setting the owner changes. Agent's reading: when nothing is saved bots keep the download, which is what the server does today and what the agent had recommended. If the settings file cannot be read, bots are refused. A wider 'no bots on this server' switch was recorded here as an idea and not built; the owner later asked for it (P4).
-  - Stands: Queued: 2 tasks; 2 queued (8e, 8f). The tasks for 15 are in the build order (ids starting q15b-) and are not built yet.
+  - Stands: Partly built: 2 tasks; 1 built (22 December, `3b41b4e`), 1 queued (8f). The server setting is built; its control on the screen is not. On the branch only, not live.
 - **Bot activity log and private chat ids.** Should the bot activity log show the ids of private chats, or hide them?
   - You said: "setting for privacy vs record"
   - Decided (your decision): A setting the owner changes: private chat ids in the bot activity log are masked, or kept as a record. Agent's reading of the default: masked, because the owner called private chats private in answer 28 and a DM's id contains both people's account numbers. If the settings file cannot be read, the ids are masked.
@@ -719,7 +721,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Stands: Queued. Planned; nothing built is named.
 - **Found while planning: the bot list lock (real, medium).** Can the server stop answering because of how bot requests read the bot list?
   - Decided (the agent's choice, open to your correction): Yes, until it is restarted. Some bot requests read the bot list twice while holding it. If the owner creates, renews or disables a bot key in the few milliseconds between, both wait on each other and every sign-in queues behind them. Only the owner's own action can set it off, and nobody gains access. Fix planned: reading 'is this a bot' never waits on that lock.
-  - Stands: Queued: 1 task; 1 queued (8d). In the build order, not built yet.
+  - Stands: Built: 1 task; 1 built (22 December, `169afca`). Merged and live since that day. A rarer hang through the owner record was repaired separately (`ece69f0`), on the branch only.
 - **15 (choices the agent took).** What does the bot-download setting do when turned off, and who may turn it on?
   - Decided (the agent's choice, open to your correction): Turned off, the setting refuses every bot key on both fingerprint routes (the file and its details). Uploads are not affected. Turning it on asks for the owner's password again, even when nothing is saved yet.
   - Stands: Queued.
@@ -809,7 +811,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Stands: Queued. Both changes carry a note in the build order. These lines do not name the six tasks.
 - **pl-bot-status-read-never-waits-on-registry-lock.** Does the AI design affect the task about reading bot status without waiting on the registry lock?
   - Decided (the agent's choice, open to your correction): Yes. That task assumes only the owner writes the bot registry. The design makes keepers writers too. So a second reader re-checks that analysis before the keeper's key slice is planned.
-  - Stands: Queued: 1 task; 1 queued (8d). A re-check to do before the keeper's key slice is planned.
+  - Stands: Built: 1 task; 1 built (22 December, `169afca`). The re-check before the keeper's key slice is planned still has to be done.
 - **AI design: build it?.** Build the AI design? May the seven first slices be planned and built now?
   - Decided (the agent's choice, open to your correction): The owner answered K1 to K4 and raised no objection to the design. The agent reads that as the go-ahead and told the owner so in chat. A read-only round revises the design for these answers and turns its slices into build tasks, each attacked by a second reader. The tasks join the build order after that. The owner can still say no before any of it is built.
   - Stands: Planned, not queued. Nothing of the AI design is in the build order. Nothing is built.
@@ -817,20 +819,20 @@ Six readers drew these out of the working record. A second reader corrected the 
   - You said: "K1A+B (Lazy is anywhere, set up is admins making a human space and ai space that you can change)"
   - Decided (your decision): (a) and (b) together. Agent's reading: out of the box AIs may talk in every community channel they are in. The owner or an admin can mark a channel as a human space, where AIs do not talk on their own, and can change it back. One server-wide choice sets how a channel starts. In forum threads the wait-for-a-person rule applies whatever the answer.
   - Then (your decision): The owner's answers became the final AI design (see the entries labelled "The AI design"). It was planned as 67 tasks in seven groups: chat guards 5; guards on forums, wiki and cards 7; keeper 10; reach 12; conversation 14; votes, cards and wiki 7; screens 12.
-  - Stands: Queued and held: 67 tasks; 60 queued (8c, 8d, 8e, 8f, 8j, 8k, 8l, 8m), 7 held. 67 tasks (ai-); 7 held (A3 four, A4 one, A5 one, ai-23 one). The rest: four near the end of 8c, then 8d 4, 8e 3, 8f 12, 8j 12, 8k 9, 8l 7, 8m 9. Not built.
+  - Stands: Partly built: 67 tasks; 7 built (22 December), 53 queued (8c, 8d, 8e, 8f, 8j, 8k, 8l, 8m), 7 held. The marks are built: the owner, and admins if the owner allows it, can mark a room as a human space, and the server then refuses AI accounts there. AIs talking to each other is not built. On the branch only, not live.
 - **K2.** Who may wake a member's AI with an @-mention?
   - You said: "and they want the two talking. shouldn't it be both bots literalliy talking to each other?"
   - Decided (your decision): Neither option as written. Agent's reading: AIs must be able to talk to each other directly, one AI's message waking another, at least between AIs of the same keeper, inside the limits already designed (the wait-for-a-person rule and each AI's budget). Who else may wake a member's AI is designed again around that in the read-only round.
-  - Stands: Queued and held: 67 tasks; 60 queued (8c, 8d, 8e, 8f, 8j, 8k, 8l, 8m), 7 held. Not in the build order. The earlier recommendation, not taken as written: only the keeper by default, who can open it to everyone in the rooms they put it in.
+  - Stands: Partly built: 67 tasks; 7 built (22 December), 53 queued (8c, 8d, 8e, 8f, 8j, 8k, 8l, 8m), 7 held. What is built is human spaces, not this. The earlier recommendation, not taken as written: only the keeper by default, who can open it to everyone in the rooms they put it in.
 - **K3.** When staff time out, ban or remove a member's AI, whose rank counts?
   - You said: "K3 if the keeper is a member then moderators/admin/owners out rank them since they RUN the community. if it's a moderator then there's some tension but if it's a mod getting silenced then they didn't follow the rules they swore to uphold I suppose"
   - Decided (your decision): (a): the keeper's rank. Staff who outrank the keeper can time out, ban or remove the AI. A moderator's AI can be silenced by admins and the owner. Today any moderator can act on any bot, an admin's included.
   - Then (your decision): Staff time out, ban or remove an AI only when they outrank its keeper.
-  - Stands: Queued and held: 67 tasks; 60 queued (8c, 8d, 8e, 8f, 8j, 8k, 8l, 8m), 7 held. Part of the ai- tasks. Equal rank is open question A5 (ai-20-peer-equal-rank-on-ais is held). The owner's own bots are open question A6. Not built.
+  - Stands: Partly built: 67 tasks; 7 built (22 December), 53 queued (8c, 8d, 8e, 8f, 8j, 8k, 8l, 8m), 7 held. What is built is human spaces, not this. Equal rank is open question A5 (ai-20-peer-equal-rank-on-ais is held). The owner's own bots are open question A6.
 - **K4.** May AIs vote in forums?
   - You said: "K4 b+c we should have \"ai this is a human space\" notes. if toggled then just humans if not then people should expect ai's."
   - Decided (your decision): (b) and (c), by place. Agent's reading: the same per-channel mark as K1. In a human space only people vote. Elsewhere AI votes count like people's, once one account can only vote once. That fix (ai-18) comes first and changes how stored votes are counted.
-  - Stands: Queued and held: 67 tasks; 60 queued (8c, 8d, 8e, 8f, 8j, 8k, 8l, 8m), 7 held. Not in the build order. Earlier recommendation: no AI votes until one vote per account is fixed, then AI votes shown beside people's while only people's votes set the order.
+  - Stands: Partly built: 67 tasks; 7 built (22 December), 53 queued (8c, 8d, 8e, 8f, 8j, 8k, 8l, 8m), 7 held. The human space notes in the room header are built, and an AI account cannot vote in a human space. One vote per account (ai-18) is held for question A3. Earlier recommendation: no AI votes until one vote per account is fixed, then AI votes shown beside people's while only people's votes set the order.
 - **The AI design.** Which rooms are open to AI accounts, and who can change that?
   - You said: "Lazy is anywhere"
   - You said: "if toggled then just humans"
@@ -849,7 +851,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Then (the agent's choice, open to your correction): AI accounts are refused a forum vote until votes count once per account. That fix needs two stored-data tasks, each built alone on the versioned path (rule 5). After the fix, AI votes count in AI spaces and are left out in human spaces, and each score says how many votes came from AI accounts.
   - Then (the agent's choice, open to your correction): Each room says "AI space" or "Human space". An AI's message says whose AI it is. Members get a "My AI" page. The owner gets a Requests list.
   - Then (the agent's choice, open to your correction): It says so itself. It does not limit people's own AI tools. It does not close file links someone already holds. It does not limit whoever runs the server machine. Its counters reset when the server restarts.
-  - Stands: Not stated in the record. A stated limit of the design. The file names no task here for where this is said.
+  - Stands: Not stated in the record. A stated limit of the design. The file names no task here for where this is said. Update 22 December: the room marks, what a human space refuses, and which older chat stays hidden from AI accounts are built (`113e2b2` to `f52ff27`), on the branch only. The rest of the design is not.
 - **clashes.** Two tasks each touched the control for the AI limits. How many controls are there?
   - Decided (the agent's choice, open to your correction): One control for the AI limits, not two. This is now a note on the tasks it names.
   - Then (the agent's choice, open to your correction): Through a named "no control yet" entry. The later screen task removes that entry when it adds the control.
@@ -871,7 +873,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Then (the agent's choice, open to your correction): The bot log records AI forum, wiki and card writes by id only.
   - Then (the agent's choice, open to your correction): Only the owner changes any server-wide AI number or switch. Two plans disagreed on this; the agent settled it with the owner's G1 words.
     - This replaces an earlier reading: Settles a point where two of the plans disagreed.
-  - Stands: Queued. Part of the ai- tasks. Not built.
+  - Stands: Partly built. The first answer is built on 22 December (`09698db`): in a human space AI accounts cannot even read. On the branch only, not live. The other answers are part of the queued ai- tasks.
 - **gathered view.** Where does the gathered view of each member's AI output stand? The file calls it the owner's first AI ask.
   - Decided (your decision): It is still not designed. It is offered to the owner as the next read-only round.
   - Stands: Idea only. The owner asked for it. Not designed, not planned, no tasks. Offered as the next read-only round.
@@ -945,7 +947,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - You said: "N5a"
   - Decided (your decision): (a): repair it so it only updates the server and never edits .env. It starts the relay only when .env already says the relay is on. Not chosen: remove it, let it switch the relay on like launch.sh, or make it a short wrapper that runs launch.sh.
   - Then (your decision): (a): repair it so it only updates the server, never edits .env, and starts the relay only when .env already says the relay is on.
-  - Stands: Open question. Not built. These lines do not say whether the owner answered; later lines record an answer of 12 December.
+  - Stands: Built: 3 tasks; 3 built (8c8, `7fd1833`). The owner answered (a) on 12 December. `scripts/deploy-clean.sh` updates only `wabi-server`, never writes `.env`, and starts coturn as `docs/deployment/TURN_SETUP.md` describes. Repaired on 22 December (`0404f65`, `1947675`, `3eca588`), on the branch only. Not tried with a Docker daemon or a real coturn.
 - **copy of .env before --reconfigure.** Should launch.sh keep a copy of .env before it rewrites it?
   - Decided (the agent's choice, open to your correction): In place today: 'launch.sh --reconfigure', and a run with frontend/.env missing, rewrite .env with no copy and sign everyone out. That older code was not changed; the docs were corrected to say so.
   - Stands: Not stated in the record. Listed as not built in round 8c6. These lines do not say whether it is queued. Docs corrected in 25b2e7d.
@@ -958,13 +960,13 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Decided (your decision): Stop and explain by default, because the server itself refuses to start in that state and a key lost by accident may still be in a backup copy of .env. A new key is made only as the explicit choice of whoever runs the script, after saying that everyone is signed out and that helper tokens and signed Lore links break until made again.
   - Then (your decision): "a+b foss user decision" is read as: whoever runs the script decides. By default the script stops and explains how to put a key back (a).
   - Then (your decision): Making a new key (b) becomes an explicit choice of the person running the script. It is never taken silently. It comes only after the script has said that everyone is signed out and that helper tokens and signed Lore links break until they are made again.
-  - Stands: Built, part not yet reviewed: 1 task; 1 built, not yet reviewed. A follow-up task, planned read-only with a second reader. The planner also checks what scripts/launch.sh does in the same state.
+  - Stands: Built: 1 task; 1 built (8c7, `bca85a6`). The first half only: stop and explain. Making a new key as an explicit choice is not planned yet. Read by AI reviewers afterwards and repaired on 22 December, on the branch only.
 - **launch.sh relay lines.** When does the launch script stop on a relay line someone wrote by hand?
   - Decided (the agent's choice, open to your correction): A set-up script stops on a hand-written relay line only when the server would refuse it however the line is read, and warns when it cannot be sure; the server then decides. A paused relay is left off and the script names the lines to delete. The script checks before it writes. A refused line's value is not printed.
   - Stands: Built. Built in build round 8c6, not merged, not deployed: cdc3166, deb0445, 5e9eefc, 2108b6e, 50efa87, 0175b24. Its review found three more faults, repaired in a62e2b0, 701e532 and 25b2e7d (docs only).
 - **Windows set-up script rerun.** What does a rerun of the Windows set-up script keep in .env?
   - Decided (the agent's choice, open to your correction): A Windows rerun keeps every line it does not own, and keeps a usable sign-in key and relay key, with a dated copy of the old file. The reason: a set-up script must never delete what an operator wrote.
-  - Stands: Queued. Nine tasks for the Windows script at the front of round 8c, starting with a behaviour-test harness. Not built in these lines. Not tried on Windows or PowerShell 5.1.
+  - Stands: Partly built: 9 tasks; 4 built (8c7), 5 queued (8c). Read by AI reviewers afterwards and repaired on 22 December, on the branch only. Not tried on Windows or PowerShell 5.1.
 - **launch.sh reads .env with bash.** What about the older fault that the launch script reads .env with bash?
   - Decided (the agent's choice, open to your correction): Not repaired by these plans. The script stops on lines Compose accepts (spaces around the equals sign, "KEY: value", an unquoted space inside a value, a variable that is not set), and the error can show part of such a line. It is recorded for the hardening backlog, and the planned docs say it plainly.
   - Stands: Planned, not queued. Older than this work. Found by the launch.sh reader. Recorded for the hardening backlog only.
@@ -1046,14 +1048,14 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Decided (your decision): When it was asked: any signed-in guest or bot could register its own device key, which was allowed at once, and then got the private-access address. The owner answered on 11 December (sixth reply). Other lines here say answer 13 keeps private access for registered members and covers key registration and the connect route only.
   - Then (your decision): (a): no, registered members only. Registering a key and asking for the connection details answer 403 'Private access is for registered members' for a guest, a bot, or an account that is password-less, missing, switched off or cannot be read. Keys owned by a guest, a bot or a missing account are left off the listener, older keys included.
   - Then (the agent's choice, open to your correction): Refused keys stay in keys.json, where whoever runs the machine can read them. A guest connected through private access at the upgrade keeps the tunnel until the listener next starts. A guest or bot still learns whether private access is on, though not the address or port. A guest who opens the desktop private-access card now sees a status-check error.
-  - Stands: Partly built: 10 tasks; 4 built (8c4), 6 queued (8c, 8f). Round 8c4: f9c7749, ae78dad, 92ddd7b, docs e829f67, repair 69e3add. Not built: the admin panel's label for a key that is not accepted, and the member card's 'members only' text. The add-on list still shows guests and bots whether private access is on.
+  - Stands: Partly built: 10 tasks; 5 built (8c4, 8c8), 5 queued (8c, 8f). Round 8c4: f9c7749, ae78dad, 92ddd7b, docs e829f67, repair 69e3add. Not built: the admin panel's label for a key that is not accepted, and the member card's 'members only' text. The add-on list still shows guests and bots whether private access is on.
 - **P1.** When a member is banned or their account is switched off, should their registered devices also be left off the private connection while that lasts?
   - You said: "P1a (ban + use their resources is on par stealing)"
   - Decided (your decision): (a): cut off while the ban lasts. The listener's check now leaves off the devices of a server-banned or switched-off account, never the owner's, and takes them back when the ban ends or the account is switched on again, without registering again. It reads only the server ban list; a ban in one channel, a timeout and an IP ban do not cut private access.
   - Then (your decision): While a member is banned from the server, or their account is switched off, the computers they registered are left off the private connection. Lifting the ban brings them back without registering again. The cut starts as soon as the ban is saved, even if a later sign-out step fails.
   - Then (the agent's choice, open to your correction): A ban in one channel, a timeout and an IP ban do not cut private access. The owner's own devices are never cut off this way. A banned person can still reach a public address like any stranger, where sign-in refuses them.
   - Then (the agent's choice, open to your correction): The cut restarts the private listener. That briefly drops every member's open private connection, as adding or blocking a device already does.
-  - Stands: Partly built: 8 tasks; 1 built (8c4), 7 queued (8c, 8e, 8f). Check built in round 8c4 (e989145, tests c305aa4). A ban or unban refreshing the listener is a round 8e task.
+  - Stands: Partly built: 8 tasks; 2 built (8c4, 8c8), 6 queued (8c, 8e, 8f). Check built in round 8c4 (e989145, tests c305aa4). A ban or unban refreshing the listener is a round 8e task.
 - **P2.** A guest who later registers finds their computer's private-access key tied to the old guest account. May the new member take the key over themselves?
   - You said: "P2a? I don't get it but make sure people can't get hijacked as a guest (why should a guest add their ai? that sounds very weird)"
   - Decided (your decision): (a), with a condition. The question was about a computer's private-access key, not about AI. Agent's reading: plan it, have a second reader look for any way one person could take another person's key, and drop it if one exists. One was found, so no takeover is built. Registering a key another account holds answers 409 with one fixed text.
@@ -1171,7 +1173,7 @@ Six readers drew these out of the working record. A second reader corrected the 
 
 - **Pause.** Should the work stop for now?
   - Decided (your decision): The work was paused on 12 December 2026 at the owner's request. A handover document says where everything stands, every decision and what is left. A second document holds the full task list. This plan stays as the working plan and running record.
-  - Stands: Held. Build round 8c7 was the latest; it stopped after four of its twelve tasks. A few small questions, real-device checks and a merge decision still wait. Nothing is merged or deployed.
+  - Stands: Held. Build round 8c7 was the latest; it stopped after four of its twelve tasks. A few small questions, real-device checks and a merge decision still wait. Nothing is merged or deployed. Update 22 December: more was built after the pause, and the branch up to `f07d419` was merged and put live; see the handover document.
 - **Guard model primer versus code.** When the guard model primer and the code differ, which is right?
   - Decided (the agent's choice, open to your correction): The code wins. The primer was written before the fixes.
   - Stands: Nothing to build. A working rule stated in the progress table.
@@ -1218,7 +1220,7 @@ Six readers drew these out of the working record. A second reader corrected the 
 - **Found while planning: lore:file-changed (not real).** Does the live update lore:file-changed reach nobody, as the audit's record said?
   - Decided (the agent's choice, open to your correction): Not real. It reaches whoever passed the access check to join that Lore channel's room, which is correct. A task corrects the record.
     - This replaces an earlier reading: Corrects the audit's own record, which said the update reaches nobody.
-  - Stands: Queued: 1 task; 1 queued (8c). In the build order, not built yet.
+  - Stands: Built: 1 task; 1 built (8c8, `7fd1833`). Corrected again on 22 December.
 - **same protocol as other services.** How should choices like T2 and T3 be made?
   - You said: "(please follow same protocol as other services that are the same. unless it is bluntly better to follow a more simple system)"
   - Decided (your decision): Read as a rule for T2, T3 and choices like them: do what comparable services do, unless a simpler way is clearly better. A read-only step checks, with sources, what comparable services do about a weak admin secret at start and about push on a shared browser. The built and queued tasks change only if that check shows a clear difference, and the owner is told first.

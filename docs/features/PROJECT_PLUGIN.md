@@ -132,7 +132,11 @@ automated relinking after service recovery or independently audited authenticati
 
 ## Personal deployment and reverse proxy
 
-The user’s personal deployment is separate from the Authority: an unprivileged,
+On the owner's own machine the Rust helper runs as this gateway (seen in a read-only
+check on 18 December 2026; which version and which options is not recorded here). The
+rest of this section describes the older set-up it came from, a Node container.
+
+That personal deployment was separate from the Authority: an unprivileged,
 read-only Node 22 container on the existing proxy network, with no published
 container port. A private tmpfs control socket resets with the container.
 The selected Wabi origin and bot credential are operator files outside Git.
@@ -169,7 +173,8 @@ startup, registration, worker configuration and staged/live cutover boundaries.
 
 ## Connect a native client (Codex) to the hosted gateway
 
-**Status:** a candidate in source, tested on one machine only and not deployed.
+**Status:** in `main` since 22 December 2026, tested on one machine only. Whether a
+running gateway uses this option is not recorded.
 What was run, and what was not, is in
 [the dated record](../testing/PROJECT_PLUGIN_NATIVE_SIGNIN_2026-12-18.md).
 
@@ -311,7 +316,9 @@ There are 32 places for sign-ins by native clients. Every sign-in takes its own
 place, also when the same person signs in again, because Codex registers anew each
 time. The place is held for 15 minutes; the sign-in must be finished in that time.
 After that, the place is kept only while that sign-in has a live refresh token. The
-token ends 24 hours after its last use, or when the operator runs `revoke`. When
+token ends 24 hours after it was last renewed, or when the operator runs `revoke`. An
+access token lasts an hour, so the sign-in can end up to about an hour earlier than
+24 hours after its last use. When
 all places are taken, Codex gets `Too many pending connections.`
 
 These places are separate from the 128 registrations for web connectors, so Codex
@@ -330,7 +337,7 @@ Codex sign-ins for a while. That gives them no access to the Project.
 - **In Codex:** `codex mcp remove wabi-hosted`. This removes the entry, but it does
   not end the sign-in. In our test, on a computer without a system keyring, Codex
   kept the stored token and the gateway still accepted it. The sign-in ends by
-  itself 24 hours after its last use. To end it at once, the operator runs
+  itself 24 hours after it was last renewed. To end it at once, the operator runs
   `wabi-project-helper control CONTROL_SOCKET revoke`, which ends every sign-in on
   that gateway.
 
@@ -341,8 +348,9 @@ connection covers every room its bot has been let into on one Wabi server, and t
 AI can move between those rooms. This works with any Wabi server that has the
 `GET /api/bot/rooms` route. An older server gets one sentence that says so.
 
-**Candidate:** the option exists in source and was tested against local servers. It
-is not deployed.
+**Status:** built and tested against local servers. It is on the branch
+`claude/bold-pasteur-gfch5s` only since 22 December 2026: not in `main`, not in use on
+a live server.
 
 ### What it reaches
 
@@ -364,10 +372,17 @@ threads: there the bot can write in every room it was let into, without being ca
 ### Which rooms it may open
 
 You decide this on the Wabi server, not in the connector. The server owner lets the
-bot into each room, one by one. Today the app has no screen for that. **Connect Codex**
-in a Project makes a new bot, lets it into that one Project, gives you the connection
-file and shows the bot's number as "Service identity". Further rooms are possible only
-through the server's routes:
+bot into each room, one by one.
+
+On the branch `claude/bold-pasteur-gfch5s` (not in `main` yet) the app has a screen for
+this: Server Center > Channels > "Rooms a bot may use". It has three limits:
+
+- A bot made a moment ago shows only after the page is loaded again.
+- A disabled bot looks the same as an active one.
+- A bot you ticked is still refused in a room that is limited to moderators.
+
+**Connect AI** in a Project is another way in. It makes its own bot for that one Project
+and gives no connection file. Without the screen, use the server's routes:
 
 1. `POST /api/auth/stepup` with the owner's sign-in and `{"password": "..."}` gives a
    `stepupToken`. It is good for two minutes here.

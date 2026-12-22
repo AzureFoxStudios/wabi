@@ -12,8 +12,8 @@
   (status / audit / enable{confirm:true} / disable / keys / connect); init in `main.rs`.
 - Guest rate limiting is now pipe-aware (per-pipe-connection keys) — `auth.rs` `handle_guest`.
 - Frontend: admin panel (Admin → Runtime → "Private access"), member card in Settings → Server
-  (registered members only: since owner's answer 13, built on the branch in `f9c7749`, `ae78dad`
-  and `92ddd7b` and not deployed, the server refuses key registration and `/connect` to guests
+  (registered members only: since owner's answer 13, built in `f9c7749`, `ae78dad`
+  and `92ddd7b`, in `main` since 22 December 2026, the server refuses key registration and `/connect` to guests
   and bots with 403, and leaves keys held by guests, bots or deleted accounts off the listener;
   the card itself does not say so yet; since `e989145` keys of server-banned and switched-off
   accounts, never the owner's, are left off too, at the next listener start; since `06910fd`

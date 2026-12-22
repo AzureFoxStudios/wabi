@@ -1,6 +1,6 @@
 # Account recovery state and recovery copies
 
-**Status:** Main Wabi working-tree candidate, not deployed. Ordered code state
+**Status:** in `main`. Ordered code state
 and compound code-based ownership recovery are one component of complete
 instance recovery. They do not authorize standby promotion.
 

@@ -2,7 +2,7 @@
 
 Independent Rust helper replacement for Project MCP and the optional API AI
 worker. It does not build the Authority, frontend, Office or media services.
-The existing live gateway has not been replaced.
+The owner's own gateway runs this helper (seen in a read-only check on 18 December 2026).
 
 ## Install
 
@@ -222,12 +222,17 @@ link Authority crates.
 Replace the documented Node commands with the native commands above. Install
 and review the native systemd entrypoints on the operator's host.
 
-Do not stop or replace the deployed Node gateway as part of source integration.
+Do not stop or replace a running gateway as part of source integration.
 Live cutover needs separate authorization, a reviewed reverse-proxy/service
 change and fresh OAuth linking because gateway sessions do not survive restart.
 Preserve the existing protected connection files and public registration file.
 
 ## Local Project registration
+
+This section is about older Wabi versions. Since 22 December 2026 **Connect AI** gives an
+invite and no file; see [Connecting an AI to a Project](../../docs/features/AI_CONNECTIONS.md).
+To use this helper with a newer version, make the bot and the file by hand as in
+[Operator setup](../../docs/features/PROJECT_PLUGIN.md#operator-setup).
 
 Open Connect AI in the Project as the server owner. Pick Codex or Hermes, grant access and download the private JSON. With this version of the helper installed, copy the generated setup command into Bash on the machine running the assistant. It assumes the download is in $HOME/Downloads. Set the full file path if it is elsewhere.
 

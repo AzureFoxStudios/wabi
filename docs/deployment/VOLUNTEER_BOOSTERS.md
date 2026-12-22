@@ -1,6 +1,7 @@
 # Network health and voluntary file boosters
 
-Status: working-tree candidate, 2026-09-20. Not a release/deployment claim.
+Status: written for a working tree of 2026-09-20; the code is in `main` now. The page's
+own open checks still stand.
 
 Wabi remains one Authority. Operator helpers and voluntary member contributions
 are separate. A volunteer never receives Authority credentials, a database,

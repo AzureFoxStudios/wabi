@@ -22,8 +22,9 @@ are committed so a reviewer can re-check claims without trusting prose. The
 ## `2026-12-authz/`: the December 2026 authorization audit
 
 Evidence for [the December authorization audit](../2026-12-authorization-adjudication.md)
-(backlog item B-13 and items B-20 to B-26). The work is on branch
-`claude/bold-pasteur-gfch5s`: not merged, not deployed. AI agents produced it and
+(backlog item B-13 and items B-20 to B-26). The work was done on branch
+`claude/bold-pasteur-gfch5s`; up to `f07d419` it is in `main` and live since 22 December
+2026, and newer work is on the branch only. AI agents produced it and
 independent AI second readers checked it; no human security reviewer has checked it.
 Tests ran in a sandbox. Several files are over 1 MB: read them with a script, not whole.
 
@@ -45,7 +46,12 @@ Tests ran in a sandbox. Several files are over 1 MB: read them with a script, no
 | `results/peer-power-design.json`, `results/peer-switch-plan.json` | the design and build plan of the "Admins can act on other admins" switch |
 | `results/round6-tests.json` | the missing-refusal-tests tasks, their repeat-run check and the last full test run (1410 passed, 13 failed; 12 sandbox-only, 1 timed out once) |
 | `results/owner-questions.json` | the 45 open owner questions, each with a recommended answer (a) (key `check:questions`) |
-| `results/owner-answers-plan.json` | the checked build plan for answer (a) of each question and its build order; nothing in it is approved or built |
+| `results/owner-answers-plan.json` | the checked build plan for answer (a) of each question and its build order; when it was written nothing in it was approved or built (what is built now is in `results/round8-build-order.json`) |
+
+One statement in `rows.json` and `findings.json` was wrong and is left as it was
+reported: that no socket joins the room `lore:file-changed` is sent to. Sockets
+enter it through the access-checked `join-channel`; see the `lore:file-changed`
+entry in `broadcast-check.json`.
 
 ## Reproducing the frontend verification harness
 

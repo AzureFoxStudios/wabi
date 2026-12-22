@@ -1,4 +1,6 @@
-# Community entry points (working-tree candidate)
+# Community entry points
+
+**Status:** in `main`; acceptance checks are open.
 
 One community may publish Authority and Anchor URLs for clients. The Authority derives a P-256 roster-signing key from its effective WabiDB root key. The public community ID is SHA-256 of that signing key's uncompressed public key. It is distinct from the Desktop Host Mode `server_id` shown in the host profile. A stopped full-instance restore that preserves the WabiDB root key preserves this community ID; creating a fresh server at the same address does not.
 
