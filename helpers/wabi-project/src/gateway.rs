@@ -17,6 +17,7 @@ use subtle::ConstantTimeEq;
 use tokio_util::sync::CancellationToken;
 use url::Url;
 pub const SCOPE: &str = "project:read project:write";
+pub const ROOM_SCOPE: &str = "rooms:read rooms:write";
 pub const PROTOCOLS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
 // Native loopback sign-in (--loopback-callback) is off unless the operator gives the option.
 // A refused start may show one of these two lines before the generic sentence. They are
@@ -108,6 +109,33 @@ pub struct Vault {
     budget: i64,
     count: usize,
 }
+/// What the gateway says about itself: one Project, or with --whole-server every room the server
+/// owner let the bot into. The consent page is open before the private code is entered, so the
+/// whole-server words name the server and no room, no number of rooms and no default room.
+struct Mode {
+    scope: &'static str,
+    scope_refusal: &'static str,
+    connect_first: &'static str,
+    profile: &'static str,
+    allow: &'static str,
+    button: &'static str,
+}
+const PROJECT_MODE: Mode = Mode {
+    scope: SCOPE,
+    scope_refusal: "Use this resource, Project scopes and PKCE S256.",
+    connect_first: "Connect this Wabi Project first.",
+    profile: "Identify the connected Wabi server, Project and service. Checks current Project access. No local harness or workspace is implied.",
+    allow: "Allow this AI connection to read and edit these cards and wiki.",
+    button: "Connect Project",
+};
+const WHOLE_SERVER_MODE: Mode = Mode {
+    scope: ROOM_SCOPE,
+    scope_refusal: "Use this resource, room scopes and PKCE S256.",
+    connect_first: "Connect this Wabi server first.",
+    profile: "Identify the connected Wabi server and service. Checks current access; list_rooms gives the rooms. No local harness or workspace is implied.",
+    allow: "Allow this AI connection to read and write in every room this bot has been let into, now and later.",
+    button: "Connect server",
+};
 pub struct Gateway {
     pub connector: Connector,
     pub issuer: String,
@@ -123,7 +151,7 @@ pub struct Gateway {
 impl Gateway {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        mut connection: Value,
+        connection: Value,
         issuer: &str,
         name: &str,
         auth_path: &str,
@@ -132,11 +160,59 @@ impl Gateway {
         registered: Option<Value>,
         port: u16,
     ) -> Result<Arc<Self>> {
+        Self::build(
+            connection,
+            issuer,
+            name,
+            auth_path,
+            callbacks,
+            loopback,
+            registered,
+            port,
+            Connector::new,
+        )
+    }
+    /// A gateway for every room the server owner let the bot into (--whole-server).
+    #[allow(clippy::too_many_arguments)]
+    pub fn whole_server(
+        connection: Value,
+        issuer: &str,
+        name: &str,
+        auth_path: &str,
+        callbacks: Vec<String>,
+        loopback: Vec<String>,
+        registered: Option<Value>,
+        port: u16,
+    ) -> Result<Arc<Self>> {
+        Self::build(
+            connection,
+            issuer,
+            name,
+            auth_path,
+            callbacks,
+            loopback,
+            registered,
+            port,
+            Connector::whole_server,
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn build(
+        mut connection: Value,
+        issuer: &str,
+        name: &str,
+        auth_path: &str,
+        callbacks: Vec<String>,
+        loopback: Vec<String>,
+        registered: Option<Value>,
+        port: u16,
+        connect: fn(Value) -> Result<Connector>,
+    ) -> Result<Arc<Self>> {
         connection
             .as_object_mut()
             .ok_or("Invalid connection.")?
             .remove("runtime");
-        let connector = Connector::new(connection)?;
+        let connector = connect(connection)?;
         let issuer = origin(issuer)?;
         if name.trim().is_empty()
             || utf16_len(name) > 120
@@ -237,6 +313,40 @@ impl Gateway {
             vault: Mutex::new(vault),
         }))
     }
+    fn mode(&self) -> &'static Mode {
+        if self.connector.whole_server {
+            &WHOLE_SERVER_MODE
+        } else {
+            &PROJECT_MODE
+        }
+    }
+    /// What the consent page says the connection covers.
+    fn covers(&self) -> String {
+        let server = escape(&self.connector.server);
+        if self.connector.whole_server {
+            format!(
+                "<p>Whole server <strong>{server}</strong></p><p>This connection covers every room on this server that the server owner has let its bot into. There it can read everything, edit cards and wiki, write in forum threads, and answer in chat when someone calls the bot, or without a call in a room where the owner has allowed that. The owner can add and remove rooms later; that changes what this connection reaches without a new sign-in. It opens no private chats and has no terminal or personal Planner access.</p>"
+            )
+        } else {
+            format!(
+                "<p>Shared Project <strong>{}</strong><br>{server}</p><p>This connection can read and edit this Project’s cards and wiki as its configured bot. It has no terminal or personal Planner access.</p>",
+                escape(&self.connector.channel)
+            )
+        }
+    }
+    async fn profile(&self, cancel: &CancellationToken) -> Result<Value> {
+        let c = &self.connector;
+        if c.whole_server {
+            let rooms = c.call("list_rooms", json!({"limit":1}), cancel).await?;
+            return Ok(
+                json!({"id":format!("{}/rooms",c.server),"name":self.name,"serverUrl":c.server,"defaultRoomId":rooms["defaultRoomId"],"connectionMode":"whole_server_tools","harness":"none","accessChecked":true,"identity":"configured_bot_service","workspaceVerified":false}),
+            );
+        }
+        c.call("project_brief", json!({}), cancel).await?;
+        Ok(
+            json!({"id":format!("{}/projects/{}",c.server,c.channel),"name":self.name,"serverUrl":c.server,"channelId":c.channel,"connectionMode":"project_tools","harness":"none","accessChecked":true,"identity":"configured_bot_service","workspaceVerified":false}),
+        )
+    }
     pub fn control(&self, cmd: &str) -> Value {
         let mut v = self.vault.lock().unwrap();
         match cmd {
@@ -295,14 +405,15 @@ impl Gateway {
         {
             return Err((400, "Unregistered client or callback."));
         }
+        let mode = self.mode();
         let scope = p["scope"]
             .as_str()
-            .unwrap_or(SCOPE)
+            .unwrap_or(mode.scope)
             .split(' ')
             .collect::<Vec<_>>();
         if p["resource"] != self.resource
             || scope.len() != 2
-            || !SCOPE.split(' ').all(|s| scope.contains(&s))
+            || !mode.scope.split(' ').all(|s| scope.contains(&s))
             || p["response_type"] != "code"
             || p["code_challenge_method"] != "S256"
             || !token(&string(p, "code_challenge"))
@@ -310,7 +421,7 @@ impl Gateway {
                 .as_str()
                 .is_none_or(|s| s.is_empty() || utf16_len(s) > 1024)
         {
-            return Err((400, "Use this resource, Project scopes and PKCE S256."));
+            return Err((400, mode.scope_refusal));
         }
         Ok(())
     }
@@ -351,10 +462,10 @@ impl Gateway {
         let params = m.get("params").cloned().unwrap_or(json!({}));
         let result = match method.as_str() {
             "initialize" => {
-                json!({"protocolVersion":if PROTOCOLS.contains(&params["protocolVersion"].as_str().unwrap_or("")){params["protocolVersion"].clone()}else{json!(PROTOCOLS[0])},"capabilities":{"tools":{}},"serverInfo":{"name":"wabi-project-plugin","version":"0.1.0"},"instructions":INSTRUCTIONS})
+                json!({"protocolVersion":if PROTOCOLS.contains(&params["protocolVersion"].as_str().unwrap_or("")){params["protocolVersion"].clone()}else{json!(PROTOCOLS[0])},"capabilities":{"tools":{}},"serverInfo":{"name":"wabi-project-plugin","version":"0.1.0"},"instructions":self.connector.instructions()})
             }
             "ping" => json!({}),
-            "tools/list" => json!({"tools":advertised()}),
+            "tools/list" => json!({"tools":advertised(&self.connector.tools(),self.mode())}),
             "tools/call" => {
                 let name = string(&params, "name");
                 let args = params.get("arguments").cloned().unwrap_or(json!({}));
@@ -362,7 +473,7 @@ impl Gateway {
                     if !args.is_object() || args.as_object().unwrap().len() != 0 {
                         Err("Profile takes no arguments.".into())
                     } else {
-                        self.connector.call("project_brief",json!({}),cancel).await.map(|_|json!({"id":format!("{}/projects/{}",self.connector.server,self.connector.channel),"name":self.name,"serverUrl":self.connector.server,"channelId":self.connector.channel,"connectionMode":"project_tools","harness":"none","accessChecked":true,"identity":"configured_bot_service","workspaceVerified":false}))
+                        self.profile(cancel).await
                     }
                 } else {
                     self.connector.call(&name, args, cancel).await
@@ -394,13 +505,13 @@ impl Gateway {
         Ok(Some(json!({"jsonrpc":"2.0","id":id,"result":result})))
     }
 }
-fn advertised() -> Value {
-    let mut t = tools().as_array().unwrap().clone();
-    t.insert(0,json!({"name":"connection_profile","description":"Identify the connected Wabi server, Project and service. Checks current Project access. No local harness or workspace is implied.","inputSchema":{"type":"object","properties":{},"additionalProperties":false},"annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false},"_meta":{"openai/profile":true}}));
+fn advertised(tools: &Value, mode: &Mode) -> Value {
+    let mut t = tools.as_array().unwrap().clone();
+    t.insert(0,json!({"name":"connection_profile","description":mode.profile,"inputSchema":{"type":"object","properties":{},"additionalProperties":false},"annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false},"_meta":{"openai/profile":true}}));
     for tool in &mut t {
         tool["annotations"]["openWorldHint"] = json!(false);
         tool["securitySchemes"] =
-            json!([{"type":"oauth2","scopes":SCOPE.split(' ').collect::<Vec<_>>() }]);
+            json!([{"type":"oauth2","scopes":mode.scope.split(' ').collect::<Vec<_>>() }]);
         tool["_meta"]["securitySchemes"] = tool["securitySchemes"].clone()
     }
     json!(t)
@@ -557,13 +668,13 @@ async fn route(g: Arc<Gateway>, req: Request) -> GResult<Response> {
             | "/.well-known/oauth-protected-resource/mcp" => {
                 return Ok(response(
                     200,
-                    json!({"resource":g.resource,"authorization_servers":[g.issuer],"scopes_supported":SCOPE.split(' ').collect::<Vec<_>>(),"resource_name":g.name}),
+                    json!({"resource":g.resource,"authorization_servers":[g.issuer],"scopes_supported":g.mode().scope.split(' ').collect::<Vec<_>>(),"resource_name":g.name}),
                 ));
             }
             "/.well-known/oauth-authorization-server" => {
                 return Ok(response(
                     200,
-                    json!({"issuer":g.issuer,"authorization_endpoint":format!("{}{}/authorize",g.issuer,g.auth_path),"token_endpoint":format!("{}{}/token",g.issuer,g.auth_path),"registration_endpoint":format!("{}{}/register",g.issuer,g.auth_path),"revocation_endpoint":format!("{}{}/revoke",g.issuer,g.auth_path),"response_types_supported":["code"],"grant_types_supported":["authorization_code","refresh_token"],"token_endpoint_auth_methods_supported":["none"],"code_challenge_methods_supported":["S256"],"scopes_supported":SCOPE.split(' ').collect::<Vec<_>>(),"authorization_response_iss_parameter_supported":true}),
+                    json!({"issuer":g.issuer,"authorization_endpoint":format!("{}{}/authorize",g.issuer,g.auth_path),"token_endpoint":format!("{}{}/token",g.issuer,g.auth_path),"registration_endpoint":format!("{}{}/register",g.issuer,g.auth_path),"revocation_endpoint":format!("{}{}/revoke",g.issuer,g.auth_path),"response_types_supported":["code"],"grant_types_supported":["authorization_code","refresh_token"],"token_endpoint_auth_methods_supported":["none"],"code_challenge_methods_supported":["S256"],"scopes_supported":g.mode().scope.split(' ').collect::<Vec<_>>(),"authorization_response_iss_parameter_supported":true}),
                 ));
             }
             _ => {}
@@ -661,13 +772,14 @@ async fn route(g: Arc<Gateway>, req: Request) -> GResult<Response> {
         row["expires"] = json!(now() + 600000);
         add(&mut v.tx, digest(&tx), row)?;
         let html = format!(
-            "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Connect Wabi</title><main><h1>Connect {}</h1><p>Shared Project <strong>{}</strong><br>{}</p><p>This connection can read and edit this Project’s cards and wiki as its configured bot. It has no terminal or personal Planner access.</p>{}<form method=\"post\" action=\"{}/authorize\"><input type=\"hidden\" name=\"transaction\" value=\"{}\"><label for=\"link\">Enter your private, one-use connection code</label><input id=\"link\" name=\"linkCode\" type=\"password\" required autocomplete=\"off\"><label><input type=\"checkbox\" name=\"consent\" value=\"yes\" required> Allow this AI connection to read and edit these cards and wiki.</label><button type=\"submit\">Connect Project</button></form><p>Get the code from the person running this connector. It expires after ten minutes. Never paste it into an AI chat.</p></main></html>",
+            "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Connect Wabi</title><main><h1>Connect {}</h1>{}{}<form method=\"post\" action=\"{}/authorize\"><input type=\"hidden\" name=\"transaction\" value=\"{}\"><label for=\"link\">Enter your private, one-use connection code</label><input id=\"link\" name=\"linkCode\" type=\"password\" required autocomplete=\"off\"><label><input type=\"checkbox\" name=\"consent\" value=\"yes\" required> {}</label><button type=\"submit\">{}</button></form><p>Get the code from the person running this connector. It expires after ten minutes. Never paste it into an AI chat.</p></main></html>",
             escape(&g.name),
-            escape(&g.connector.channel),
-            escape(&g.connector.server),
+            g.covers(),
             notice,
             g.auth_path,
-            tx
+            tx,
+            g.mode().allow,
+            g.mode().button
         );
         let mut page = Response::builder()
             .status(200)
@@ -817,7 +929,9 @@ async fn route(g: Arc<Gateway>, req: Request) -> GResult<Response> {
         } else {
             return Err((400, "unsupported_grant_type"));
         }
-        return Ok(response(200, issue(&mut v, &client, &g.resource)?));
+        let mut tokens = issue(&mut v, &client, &g.resource)?;
+        tokens["scope"] = json!(g.mode().scope);
+        return Ok(response(200, tokens));
     }
     if method == "POST" && route == "/revoke" {
         let p = body(req, true).await?;
@@ -841,8 +955,8 @@ async fn route(g: Arc<Gateway>, req: Request) -> GResult<Response> {
     if route == "/mcp" {
         let auth = header(&req, "authorization");
         if !g.authenticated(&auth) {
-            let mut r = response(401, json!({"error":"Connect this Wabi Project first."}));
-            r.headers_mut().insert("www-authenticate",HeaderValue::from_str(&format!("Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource\", scope=\"{SCOPE}\"",g.issuer)).unwrap());
+            let mut r = response(401, json!({"error":g.mode().connect_first}));
+            r.headers_mut().insert("www-authenticate",HeaderValue::from_str(&format!("Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource\", scope=\"{}\"",g.issuer,g.mode().scope)).unwrap());
             return Ok(r);
         }
         if method != "POST" {
