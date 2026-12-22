@@ -95,6 +95,14 @@ reuse human-configurable server/instance names. A restored backup therefore
 retains its tenant identity while independent Authorities generate different
 namespaces.
 
+A backup taken before the server made its first media room holds no namespace,
+and a lost or unreadable `media_rooms.json` gives the server a new one. The
+controller on branch `claude/bold-pasteur-gfch5s` (not merged, not deployed)
+saves the first namespace each pairing uses and refuses a different one, so that
+server is refused until the node operator clears the binding
+(`../deployment/SHARED_MEDIA_NODE_SETUP.md`, section 4a). This first-use binding
+is not the certification test below.
+
 A certification test must prove that two Authorities can use the same physical
 Media Node while being unable to join, enumerate, publish into, subscribe to, or
 terminate each other's rooms.
