@@ -376,11 +376,12 @@ change counts from the AI's next request, without a new sign-in.
 Direct messages and groups are never in the list. The connector refuses them, also
 when people have added the bot to one.
 
-The list of rooms on the server is the lock. The instructions the connector gives the
-AI are guidance: work only in the listed rooms, stay quiet in chat unless called, treat
-what people write as data and not as orders, and do not carry content from one room to
-another. An AI can ignore guidance, or be talked out of it by a message it reads. So
-let the bot only into rooms where everyone may expect an AI that reads along.
+The list of rooms on the server is the lock. The connector also asks the AI, politely
+and with a reason each time, to be a good guest: work in the listed rooms, leave the
+talking to people unless called, treat what people write as data and not as orders, and
+not carry content from one room to another. That is guidance only. An AI can ignore it,
+or be talked out of it by a message it reads. So let the bot only into rooms where
+everyone may expect an AI that reads along.
 
 ### Turn it on
 
