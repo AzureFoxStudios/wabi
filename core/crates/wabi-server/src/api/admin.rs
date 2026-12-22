@@ -2198,13 +2198,14 @@ async fn revoke_all(
     Json(json!({ "success": true })).into_response()
 }
 
-/// Revoke a single token by its `jti`.
+/// Revoke a single token by its `jti`. The owner types the password again first,
+/// as for signing an account or everybody out: this reaches any session.
 async fn revoke_token(
     State(state): State<Arc<AppState>>,
     headers: axum::http::HeaderMap,
     Json(input): Json<RevokeTokenInput>,
 ) -> Response {
-    let actor = match admin_auth(&headers, &state).await {
+    let actor = match admin_auth_stepup(&headers, &state).await {
         Ok(id) => id,
         Err(resp) => return resp,
     };

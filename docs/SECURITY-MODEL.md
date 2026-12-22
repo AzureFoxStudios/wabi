@@ -363,7 +363,7 @@ HTTP endpoints:
   experimental LiveKit relay. On the branch the web and desktop app do not call
   it yet; the terminal client does.
 - `POST /api/admin/revoke/user`  `{ "userId": <id> }` (admin + step-up; only the owner may target another administrator)
-- `POST /api/admin/revoke/token` `{ "jti": "<id>" }` (owner only: a `jti`
+- `POST /api/admin/revoke/token` `{ "jti": "<id>" }` (owner + step-up: a `jti`
   names no account, so no rank comparison is possible)
 - `POST /api/admin/revoke/all`    (owner only; global re-auth; see step-up, §6)
 
@@ -398,7 +398,7 @@ reset, §7), until the next transfer.
 
 ## 6. Step-up authentication (destructive-action gate)
 
-A stolen bearer token is not enough to take over the server, because the five
+A stolen bearer token is not enough to take over the server, because the six
 most destructive admin actions require a **step-up token** — a short-lived
 (10-minute) JWT minted only after the user re-proves their password.
 
@@ -414,6 +414,7 @@ Flow:
 
 Gated endpoints (require both `Authorization: Bearer …` and `X-Stepup-Token`):
 - `POST /api/admin/revoke/user`
+- `POST /api/admin/revoke/token`
 - `POST /api/admin/revoke/all`
 - `POST /api/admin/transfer-ownership`
 - `POST /api/admin/recovery-codes`
@@ -637,7 +638,7 @@ and `has_role` O(1) and live, instead of a hardcoded constant.
 | POST | `/api/auth/recover` | none | one-time recovery code → reassert owner |
 | POST | `/api/auth/stepup` | bearer | password → 10-min step-up token |
 | POST | `/api/admin/revoke/user` | admin + **step-up** | cannot target the owner; only the owner can revoke another administrator's sessions |
-| POST | `/api/admin/revoke/token` | owner | by `jti` |
+| POST | `/api/admin/revoke/token` | owner + **step-up** | by `jti` |
 | POST | `/api/admin/revoke/all` | owner + **step-up** | global epoch bump |
 | POST | `/api/admin/transfer-ownership` | owner + **step-up** | |
 | POST | `/api/admin/recovery-codes` | owner + **step-up** | returns codes once |

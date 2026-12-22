@@ -290,7 +290,7 @@ async fn owner_revoking_the_token_that_registered_a_device_removes_that_device()
         Method::POST,
         "/admin/revoke/token",
         Some(&owner),
-        None,
+        Some(&token(&f.state, f.owner, "owner-stepup", issued, true)),
         json!({ "jti": "a-phone-session", "exp": issued + 600 }),
     )
     .await;
