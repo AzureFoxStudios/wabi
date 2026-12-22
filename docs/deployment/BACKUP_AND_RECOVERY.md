@@ -38,7 +38,7 @@ Include `server_center.json` in the stopped Authority data-directory backup. It 
 
 ## Who may add a call helper machine
 
-On the branch `claude/private-access-bans` only (22 December 2026), not in `main` yet. `admin_policies.json` also holds `call_helper_machines` (`adminsMayAdd`, `changedBy`, `changedAt`): whether admins may add a machine that carries calls. The owner and admins may while the file or the setting is missing. Only the owner may while the file or the saved value cannot be read. A value the server cannot read is replaced at the owner's next save; a whole file it cannot read is never written over, so repair it first. Restoring an older copy, or promoting an experimental standby, can bring "the owner and admins" back. No startup log line exists for it: check Admin › Infrastructure after a restore.
+On the audit branch only (22 December 2026), not in `main` yet. `admin_policies.json` also holds `call_helper_machines` (`adminsMayAdd`, `changedBy`, `changedAt`): whether admins may add a machine that carries calls. The owner and admins may while the file or the setting is missing. Only the owner may while the file or the saved value cannot be read. A value the server cannot read is replaced at the owner's next save; a whole file it cannot read is never written over, so repair it first. Restoring an older copy, or promoting an experimental standby, can bring "the owner and admins" back. No startup log line exists for it: check Admin › Infrastructure after a restore.
 
 `node_registry.json` holds the paired machines and the pairing codes, and since then also who made each code. Restoring an older copy can bring back machines you removed and codes that were used or cancelled. Check the list of machines after a restore. A code from an old copy works for a day at most after it was made.
 
@@ -46,7 +46,7 @@ On the branch `claude/private-access-bans` only (22 December 2026), not in `main
 
 ## Private access devices
 
-`tailcat/keys.json` in the data directory holds the devices registered for private access and which of them are blocked. Without the file nobody has a device registered, and every block is gone. Restoring an older copy can bring back a device you forgot and lose a newer block. Since the branch `claude/private-access-bans` (22 December 2026, not in `main` yet) a damaged file is left as it is: only the owner's devices stay on while the server runs, no key can be changed, and after a start with the damaged file no device gets in until it is repaired. An older version reads a damaged file as an empty list and writes over it at the next change.
+`tailcat/keys.json` in the data directory holds the devices registered for private access and which of them are blocked. Without the file nobody has a device registered, and every block is gone. Restoring an older copy can bring back a device you forgot and lose a newer block. On the audit branch (22 December 2026, not in `main` yet) a damaged file is left as it is: only the owner's devices stay on while the server runs, no key can be changed, and after a start with the damaged file no device gets in until it is repaired. An older version reads a damaged file as an empty list and writes over it at the next change.
 
 ## Bot download and room marking settings
 

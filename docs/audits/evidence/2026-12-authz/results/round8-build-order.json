@@ -10,9 +10,6 @@
     "f3c-windows-relay-address-classification-fixes",
     "f3c-windows-start-command-follows-usable-relay",
     "f3c-windows-docs-rerun-and-relay-exceptions",
-    "q13c-owner-recheck-survives-listener-restart",
-    "q13c-private-access-routes-say-try-again-when-account-unreadable",
-    "q13c-owner-devices-stay-on-when-owner-row-unreadable",
     "ai-4-bots-get-no-encryption-keys"
    ]
   },
@@ -78,7 +75,6 @@
     "f2-case-lift-clears-every-community-timeout",
     "f2-staff-lift-timeout-without-report",
     "d3-server-member-timeouts-answer-shape",
-    "p1-server-ban-and-lift-refresh-private-access",
     "u1-upload-in-use-check",
     "u1-message-delete-stops-its-files",
     "f6-staff-actions-on-named-members-skip-guests",
@@ -91,8 +87,6 @@
     "q40-desk-visibility-setting-server",
     "q47-server-channel-deletion-switch",
     "g3-voice-room-delete-refuses-keeping-any-room",
-    "q12b-call-helper-setting-server",
-    "q12b-owner-alone-accepts-only-the-owners-call-helper-code",
     "dash-server-rules-route",
     "ob-server-owner-setup-marker"
    ]
@@ -124,13 +118,6 @@
     "r3-ui-push-switch-asks-server",
     "f8-docs-single-signout",
     "q15b-ui-bot-blob-download-switch",
-    "q13b-admin-key-list-says-not-accepted",
-    "q13b-member-card-says-members-only",
-    "p1-admin-key-list-says-banned-or-switched-off",
-    "p2-member-card-says-ask-admin-when-key-held",
-    "p1-docs-ban-cuts-private-access",
-    "q12b-call-helper-setting-ui",
-    "q12b-call-helper-docs",
     "f4-storage-screen-explains-unlisted-private-files",
     "q32-g1-assistant-resume-list-shows-only-allowed-targets",
     "q32-g2-bot-sponsor-ui-settings",
@@ -481,7 +468,20 @@
   "ai-14-read-after-marker": "built on 22 December (05bbf04 and 4e86d19), reviewed by another AI agent the same day",
   "ai-15-ai-talk-tracker": "built on 22 December (05bbf04, repaired in 9cd4e6a), reviewed by another AI agent the same day",
   "ai-15-ai-talk-limits-enforced": "built on 22 December (05bbf04, repaired in 9cd4e6a), reviewed by another AI agent the same day",
-  "ai-15-may-i-answer-precheck": "built on 22 December (05bbf04 and 4e86d19), reviewed by another AI agent the same day"
+  "ai-15-may-i-answer-precheck": "built on 22 December (05bbf04 and 4e86d19), reviewed by another AI agent the same day",
+  "q13c-owner-recheck-survives-listener-restart": "built on 22 December (0071936, repaired in 3a576f1), reviewed by another AI agent the same day",
+  "q13c-private-access-routes-say-try-again-when-account-unreadable": "built on 22 December (0071936, repaired in 3a576f1), reviewed by another AI agent the same day",
+  "q13c-owner-devices-stay-on-when-owner-row-unreadable": "built on 22 December (0071936, repaired in 3a576f1), reviewed by another AI agent the same day",
+  "p1-server-ban-and-lift-refresh-private-access": "built on 22 December (0071936, repaired in 3a576f1), reviewed by another AI agent the same day",
+  "q12b-call-helper-setting-server": "built on 22 December (641a114, repaired in 3a576f1), reviewed by another AI agent the same day",
+  "q12b-owner-alone-accepts-only-the-owners-call-helper-code": "built on 22 December (641a114, repaired in 3a576f1), reviewed by another AI agent the same day",
+  "q13b-admin-key-list-says-not-accepted": "built on 22 December (c24e053, repaired in 3a576f1), reviewed by another AI agent the same day",
+  "q13b-member-card-says-members-only": "built on 22 December (c24e053, repaired in 3a576f1), reviewed by another AI agent the same day",
+  "p1-admin-key-list-says-banned-or-switched-off": "built on 22 December (c24e053, repaired in 3a576f1), reviewed by another AI agent the same day",
+  "p2-member-card-says-ask-admin-when-key-held": "built on 22 December (c24e053, repaired in 3a576f1), reviewed by another AI agent the same day",
+  "q12b-call-helper-setting-ui": "built on 22 December (c24e053, repaired in 3a576f1), reviewed by another AI agent the same day",
+  "p1-docs-ban-cuts-private-access": "built on 22 December (0e5f1b3 and afb6da8), reviewed by another AI agent the same day",
+  "q12b-call-helper-docs": "built on 22 December (0e5f1b3 and afb6da8), reviewed by another AI agent the same day"
  },
  "tasks": {
   "q28-media-room-assign-refuses-staff-outside-private-chats": {

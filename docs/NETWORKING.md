@@ -186,7 +186,7 @@ With the December 2026 authorization work (in `main` since 22 December 2026), tw
 
 #### Who may add a call helper machine
 
-On the branch `claude/private-access-bans` only (22 December 2026), not merged or deployed.
+On the audit branch only (22 December 2026), not live.
 
 A call helper is a machine paired with a code that grants `media_relay`. The owner chooses who may add one, in Admin › Infrastructure. The setting is `call_helper_machines` in `admin_policies.json` (`adminsMayAdd`). While nothing is saved, the owner and admins may. When the file or the value cannot be read, only the owner may. The owner is never refused.
 

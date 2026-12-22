@@ -48,7 +48,7 @@ Blocked devices still come from all keys, so a block holds whoever holds the dev
 whose account cannot be read is left off and checked again after a bounded delay. Since
 `e989145` (answer P1) the same check also leaves off the keys of server-banned and switched-off
 accounts, never the owner's, and takes them back when that ends; since `0071936`
-(branch `claude/private-access-bans`) it runs again as soon as a server ban or its lift is saved. `keys.json` is
+(audit branch) it runs again as soon as a server ban or its lift is saved. `keys.json` is
 never rewritten for this: refused keys stay in it until an admin forgets them. One catch: the
 desktop app uses one fixed key per computer, and a key another account already holds cannot be
 registered again (409 `DEVICE_KEY_HELD` since `06910fd`, answer P2: "Ask the server owner or an
@@ -57,7 +57,7 @@ account and cannot register the same computer until an admin forgets the old gue
 outrank guests, so they can). This decides who gets a way in; it is not a privacy promise — the
 pipe stays transport only (decision 6).
 
-**Bans (answer P1 (a); built in `0071936` on the branch `claude/private-access-bans`, not merged or
+**Bans (answer P1 (a); built in `0071936` on the audit branch, not merged into `main` or
 deployed).** A server ban or a switched-off account keeps that person's devices off the tunnel until
 it ends; a channel ban or a timeout does not. The owner is never cut off, also when the owner's
 account or `keys.json` cannot be read. Design:

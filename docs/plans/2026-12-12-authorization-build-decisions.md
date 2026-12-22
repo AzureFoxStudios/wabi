@@ -122,17 +122,17 @@ Six readers drew these out of the working record. A second reader corrected the 
 - **Who may add call helper machines.** Who may add helper machines that carry calls: the owner alone, or the owner with admins?
   - You said: "we need an admin dashboard, same logic as before"
   - Decided (your decision): Agent's reading: a setting the owner changes, like the others, between the owner alone and the owner with admins. The default stays the owner with admins, which is what the server does today. If the settings file cannot be read, it is the owner alone. The control says that a helper relaying a private call can see who is in it.
-  - Stands: Queued. Planned and in the build order; the setting is not built. One related line (same-network routes for media rooms) is built in 8f7f7f2. The owner confirmed the plan as D4.
+  - Stands: Built. The setting, its screen and the rule for codes are in `641a114` and `c24e053`, repaired in `3a576f1`; on the audit branch since 22 December (merge `6f7ea70`), not live. The same-network route line (8f7f7f2) is live. The owner confirmed the plan as D4.
 - **Call helper machines (fourth reply).** How does the setting for who may add call helper machines work?
   - Decided (the agent's choice, open to your correction): Two positions: 'the owner with admins' (the default, today's behaviour) and 'the owner alone' (also used when the settings file cannot be read). The rule covers only machines that may carry calls. Under 'the owner alone' a call helper joins only with a code the owner made; switching to it cancels unused codes and keeps machines already paired. Each new code and machine records who added it.
-  - Stands: Queued. Not built yet, apart from the same-network route line (8f7f7f2). The owner confirmed the plan as D4.
+  - Stands: Built. `641a114` and `c24e053`, repaired in `3a576f1`: a code made by an admin who has since been banned or is no longer an admin is refused too; on the audit branch since 22 December (merge `6f7ea70`), not live. Not tried with a real call machine.
 - **Where two plans disagreed: the 'Admins may delete channels' switch.** Where does the 'Admins may delete channels' switch sit?
   - Decided (the agent's choice, open to your correction): Settled by the agent: the switch is mounted in the Channels section only.
   - Stands: Queued. Planned; nothing built is named.
 - **D4.** Should adding call helper machines start at 'the owner with admins' or at 'the owner alone', and are paired machines kept when the owner switches to 'alone'?
   - You said: "D4a I don't get it. but it sounds pre-answered?"
   - Decided (your decision): (a), as planned: the owner and admins can add one, with a switch to 'the owner alone'. The file says the owner is right that this was already answered: 'hosting powers' stay with the owner and admins.
-  - Stands: Queued. As planned; the setting is not built in these lines.
+  - Stands: Built. `641a114` and `c24e053`; on the audit branch since 22 December (merge `6f7ea70`), not live.
 
 ### Guests
 
@@ -394,7 +394,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Stands: Queued and held: 5 tasks; 3 queued (8e, 8f), 2 held. Dropped. Nothing is built for it.
 - **Call helper machines (fourth reply): same-network route.** Which helper machine may be named as the same-network route for a media room?
   - Decided (the agent's choice, open to your correction): One line the owner did not ask for: a same-network route for a media room is given only to a helper that may carry calls, and the answer is empty (204) when none is online. Routes for file downloads, uploads and the cache still go to any online helper that reported a local address. The discover route is unchanged.
-  - Stands: Built. Built in 8f7f7f2, in `main` and live since 22 December (GET /api/lan/route). The rest of the call helper setting is not built yet.
+  - Stands: Built. Built in 8f7f7f2, in `main` and live since 22 December (GET /api/lan/route). The rest of the call helper setting is on the audit branch since 22 December, not live.
 - **Found while planning: 'keep channels' on a deleted folder (real, low).** What happens to breakout rooms when a folder is deleted with 'keep channels'?
   - Decided (the agent's choice, open to your correction): Before, breakouts were cut loose from their voice room, so a person its ban or lock kept out could get in and read earlier messages. Now 'keep channels' moves only the deleted room's direct children to the top level. Rooms deeper down keep their parent, so a breakout stays under its voice room.
   - Stands: Built: 1 task; 1 built (8c1). Built in 5e76cb2; the web app's own screen matched in 7bb5efd (a frontend unit test, not tried in a browser). In `main` and live since 22 December.
@@ -1048,14 +1048,14 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Decided (your decision): When it was asked: any signed-in guest or bot could register its own device key, which was allowed at once, and then got the private-access address. The owner answered on 11 December (sixth reply). Other lines here say answer 13 keeps private access for registered members and covers key registration and the connect route only.
   - Then (your decision): (a): no, registered members only. Registering a key and asking for the connection details answer 403 'Private access is for registered members' for a guest, a bot, or an account that is password-less, missing, switched off or cannot be read. Keys owned by a guest, a bot or a missing account are left off the listener, older keys included.
   - Then (the agent's choice, open to your correction): Refused keys stay in keys.json, where whoever runs the machine can read them. A guest connected through private access at the upgrade keeps the tunnel until the listener next starts. A guest or bot still learns whether private access is on, though not the address or port. A guest who opens the desktop private-access card now sees a status-check error.
-  - Stands: Partly built: 10 tasks; 5 built (8c4, 8c8), 5 queued (8c, 8f). Round 8c4: f9c7749, ae78dad, 92ddd7b, docs e829f67, repair 69e3add. Not built: the admin panel's label for a key that is not accepted, and the member card's 'members only' text. The add-on list still shows guests and bots whether private access is on.
+  - Stands: Built: 10 tasks. Refusing guests and bots: f9c7749, ae78dad, 92ddd7b, docs e829f67, repair 69e3add; in `main` and live. The admin panel's reason for a key that is not accepted and the member card's 'members only' text (`c24e053`), and the server error when an account cannot be read (`0071936`): on the audit branch since 22 December (merge `6f7ea70`), not live. The add-on list still shows guests and bots whether private access is on.
 - **P1.** When a member is banned or their account is switched off, should their registered devices also be left off the private connection while that lasts?
   - You said: "P1a (ban + use their resources is on par stealing)"
   - Decided (your decision): (a): cut off while the ban lasts. The listener's check now leaves off the devices of a server-banned or switched-off account, never the owner's, and takes them back when the ban ends or the account is switched on again, without registering again. It reads only the server ban list; a ban in one channel, a timeout and an IP ban do not cut private access.
   - Then (your decision): While a member is banned from the server, or their account is switched off, the computers they registered are left off the private connection. Lifting the ban brings them back without registering again. The cut starts as soon as the ban is saved, even if a later sign-out step fails.
   - Then (the agent's choice, open to your correction): A ban in one channel, a timeout and an IP ban do not cut private access. The owner's own devices are never cut off this way. A banned person can still reach a public address like any stranger, where sign-in refuses them.
   - Then (the agent's choice, open to your correction): The cut restarts the private listener. That briefly drops every member's open private connection, as adding or blocking a device already does.
-  - Stands: Partly built: 8 tasks; 2 built (8c4, 8c8), 6 queued (8c, 8e, 8f). Check built in round 8c4 (e989145, tests c305aa4). A ban or unban refreshing the listener is a round 8e task.
+  - Stands: Built: 8 tasks. The check at the listener's start (e989145, tests c305aa4) is in `main` and live. The cut as soon as a ban is saved and the return when it is lifted (`0071936`, repaired in `3a576f1`), the admin panel (`c24e053`) and the guides: on the audit branch since 22 December (merge `6f7ea70`), not live. Not tried with the real Tailcat program.
 - **P2.** A guest who later registers finds their computer's private-access key tied to the old guest account. May the new member take the key over themselves?
   - You said: "P2a? I don't get it but make sure people can't get hijacked as a guest (why should a guest add their ai? that sounds very weird)"
   - Decided (your decision): (a), with a condition. The question was about a computer's private-access key, not about AI. Agent's reading: plan it, have a second reader look for any way one person could take another person's key, and drop it if one exists. One was found, so no takeover is built. Registering a key another account holds answers 409 with one fixed text.
@@ -1065,21 +1065,21 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Then (the agent's choice, open to your correction): The server and the app give one plain message, the same whoever holds the key: ask the owner or an admin to forget the old key, then register again.
   - Then (the agent's choice, open to your correction): Yes, already true today and not planned to change: any member can register any public key that is not yet on file, with no proof that the computer is theirs.
   - Then (the agent's choice, open to your correction): No. Taken as recommended, open to correction: no later design for a proof that a computer holds its key.
-  - Stands: Partly built: 2 tasks; 1 built (8c4), 1 queued (8f). Built in round 8c4 (06910fd). The desktop card's display of the 409 is not built yet. Not merged, not deployed.
+  - Stands: Built: 2 tasks. The refusal (06910fd) is in `main` and live. The desktop card's text (`c24e053`): on the audit branch since 22 December (merge `6f7ea70`), not live. Not tried in the real desktop app.
 - **N8.** If the database briefly cannot read the owner's own account, should the owner's own computers stay on private access?
   - You said: "N8a"
   - Decided (your decision): (a): keep the owner's own computers on, because a safety feature must never lock the owner out. Nobody else gains access either way. As built before the answer: they are left off and checked again within about five minutes, like every other account that cannot be read.
   - Then (your decision): (a): they stay on private access. Every other account that cannot be read is still left off and checked again.
-  - Stands: Queued. The held task is released into round 8c, behind the two private-access tasks of build part 8c7.
+  - Stands: Built. `0071936`; on the audit branch since 22 December (merge `6f7ea70`), not live. The owner's devices stay on, also while the file with the device keys cannot be read. If the server starts with that file damaged, nobody's device gets in, the owner's included; the usual address still works.
 - **Private access repairs.** Which private-access repairs are queued after the review?
   - Decided (the agent's choice, open to your correction): Three tasks: a wording task, a re-check of the owner after a listener restart, and "try again" instead of a refusal when an account cannot be read.
-  - Stands: Queued. In the 25 tasks at the front of round 8c. Leftovers noted: two narrow races around the timed re-check, and its waits (30 seconds, doubling, 5 minutes at most) are untested.
+  - Stands: Built. The wording task in 8c8 (live); the other two in `0071936`, on the audit branch since 22 December (merge `6f7ea70`), not live. The races around the timed re-check are closed and its waits are tested.
 - **13 (choices the agent took): older keys.** Does the rule cover keys a guest or bot registered before it?
   - Decided (the agent's choice, open to your correction): Yes. Those keys stay in the key file and are left off the private-access listener each time it starts; nothing stored is rewritten. A key whose account no longer exists is left off too. A guest or bot is refused the whole connection-info answer, not only the address.
-  - Stands: Built. Built in build round 8c4; not merged, not deployed.
+  - Stands: Built. Built in build round 8c4; in `main` and live.
 - **13 (choices the agent took): failed checks and the admin panel.** What happens when an account check fails as the listener starts?
   - Decided (the agent's choice, open to your correction): That key is left off and the server checks again after a bounded delay (30 seconds, doubling up to 5 minutes). If no key can be accepted the listener stays off and the admin status says so. The admin panel is to say why a key is not accepted and keep every existing button; the server already sends the reason, but the panel does not show it yet.
-  - Stands: Queued: 1 task; 1 queued (8f). Built in build round 8c4 except the panel (task q13b-admin-key-list-says-not-accepted).
+  - Stands: Built: 1 task. The check in build round 8c4 (in `main` and live); the panel shows the reason since `c24e053`, on the audit branch since 22 December (merge `6f7ea70`), not live.
 
 ### Set-up walkthrough and admin dashboard
 

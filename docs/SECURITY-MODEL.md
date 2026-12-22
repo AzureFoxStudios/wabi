@@ -221,7 +221,7 @@ the machine has it in the server's configuration. Guests are
 refused the two `/api/lan` routes too. `/api/lan/route` for a media room
 names only a helper paired with the media relay power, and answers 204 when
 none is online. Who may add such a machine is the owner's choice (setting
-`call_helper_machines`; on the branch `claude/private-access-bans` only): the
+`call_helper_machines`; on the audit branch only): the
 owner and admins while nothing is saved, the owner alone when the owner says so
 or the settings file cannot be read. A code made by an admin who has since
 been banned or is no longer an admin is refused. The machine is sent the id of each chat
@@ -471,7 +471,7 @@ live socketio handlers (`wiring_handlers.rs`, `dm_moderation.rs`).
 
 ### Private access and bans
 
-On the branch `claude/private-access-bans` only (22 December 2026). Private access (Tailcat) is a
+On the audit branch only (22 December 2026). Private access (Tailcat) is a
 way to reach the server, not a membership: every sign-in and permission check applies to it as to
 any other way in, and an address on the private network proves nothing about who is there.
 

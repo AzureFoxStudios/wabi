@@ -1,6 +1,6 @@
 # Private access after a ban, and who may add a call helper machine
 
-22 December 2026. Work branch `claude/private-access-bans`; not merged, not deployed.
+22 December 2026. Merged into the audit branch on 22 December (`6f7ea70`); not in `main`, not live.
 Task records: `docs/audits/evidence/2026-12-authz/results/round8-build-order.json`
 (ids `q13c-*`, `q13b-*`, `p1-*`, `p2-*`, `q12b-*`).
 

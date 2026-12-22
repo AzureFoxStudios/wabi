@@ -63,7 +63,7 @@ time it joins.
 
 No screen makes the code. It takes one signed-in request to that Wabi server, by its owner, or by an
 admin while the owner allows it (see "Who may add a call helper machine" in
-[NETWORKING.md](../NETWORKING.md); that choice is on the branch `claude/private-access-bans` only).
+[NETWORKING.md](../NETWORKING.md); that choice is on the audit branch only).
 Use an access token of that account, and do not share the answer: whoever has the code can pair a
 machine with it.
 

@@ -59,8 +59,8 @@ listener allow-lists those keys whose owner passes the account check (hard rule 
    holds gets 409 `DEVICE_KEY_HELD` (answer P2, `06910fd`), one text whoever holds it. This is about who gets a way in,
    not a privacy promise: the pipe is transport only (rule 1).
 
-9. **A server ban cuts private access while it lasts** (answer P1 (a); on the branch
-   `claude/private-access-bans` only). While an account is banned from the server or switched off,
+9. **A server ban cuts private access while it lasts** (answer P1 (a); on
+   the audit branch only). While an account is banned from the server or switched off,
    its devices are off the list; when the ban is lifted they come back without registering again,
    unless blocked or forgotten. A channel ban, a timeout or an IP ban does not count. The server
    owner's devices are never cut off this way.
