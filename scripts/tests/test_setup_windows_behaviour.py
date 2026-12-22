@@ -25,6 +25,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import time
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -457,9 +458,12 @@ class WindowsEnvLineFormsTest(unittest.TestCase):
         self.assert_kept_off(out, line)
 
     def test_switch_on_two_lines_counts_as_hand_written_and_both_stay(self):
-        out = self.run_ok('WABI_TURN_ENABLED=false\nWABI_TURN_ENABLED=false\n')
+        # The last value is what this script wrote for itself, so only the number
+        # of lines says that the operator was here.
+        mark = 'SETUP_WINDOWS_CALL_RELAY_SWITCH=false'
+        out = self.run_ok(f'WABI_TURN_ENABLED=false\nWABI_TURN_ENABLED=false\n{mark}\n')
         self.assert_kept_off(out, 'WABI_TURN_ENABLED=false', times=2)
-        self.assertNotIn('SETUP_WINDOWS_CALL_RELAY_SWITCH', out['env'].decode('utf-8-sig'))
+        self.assertEqual(self.raw_lines(out).count(mark), 1)
         texts = [line['Text'] for line in out['json']['NextSteps']]
         self.assertTrue(any('WABI_TURN_ENABLED is on 2 lines in .env; this script changed none of them' in t
                             for t in texts), texts)
@@ -615,6 +619,41 @@ class WindowsRerunKeepsLinesTest(unittest.TestCase):
         self.assertNotIn('test-giphy', out['stdout'])
         given = self.run_ok(root, self.PUBLIC, giphy='test-giphy-2')
         self.assertEqual(env_lines(given['frontend_env'])['VITE_GIPHY_API_KEY'], ['test-giphy-2'])
+
+    def test_a_replaced_giphy_key_is_named_but_not_shown(self):
+        root = make_root(self.tmp, None, {'frontend/.env': 'VITE_GIPHY_API_KEY=test-giphy-old\n'})
+        out = self.run_ok(root, self.PUBLIC, giphy='test-giphy-new')
+        self.assertEqual(env_lines(out['frontend_env'])['VITE_GIPHY_API_KEY'], ['test-giphy-new'])
+        self.assertIn('    VITE_GIPHY_API_KEY\n', out['stdout'])
+        self.assert_no_secret(out['stdout'] + out['stderr'], ['test-giphy-old', 'test-giphy-new'])
+
+    def test_every_changed_file_gets_one_copy_of_its_old_text(self):
+        old = {'.env': 'FOO=bar\n', 'frontend/.env': 'VITE_TURN_SERVER=192.0.2.1\n',
+               'Caddyfile': 'old.example {\n    reverse_proxy localhost:1\n}\n'}
+        root = make_root(self.tmp, None, old)
+        out = self.run_ok(root, self.PUBLIC)
+        for name, text in old.items():
+            with self.subTest(file=name):
+                self.assertFalse((root / name).read_text() == text, f'{name} did not change')
+                copies = self.copies(root, name)
+                self.assertEqual(len(copies), 1)
+                self.assertTrue(copies[0].read_text() == text, 'the copy does not hold the old text')
+                self.assertIn(f'  Saved a copy of the old {name} as {name}{copies[0].name[len(root.joinpath(name).name):]}',
+                              out['stdout'])
+
+    def test_a_copy_never_replaces_an_older_file(self):
+        # A copy is named after the second it is made in, so every name it could
+        # get in the next minute is taken.
+        root = make_root(self.tmp, 'FOO=bar\n')
+        now = int(time.time())
+        taken = [root / time.strftime('.env.bak-%Y%m%dT%H%M%SZ', time.gmtime(now + second)) for second in range(-1, 100)]
+        for path in taken:
+            path.write_text('an older copy\n')
+        self.run_ok(root, self.PUBLIC)
+        self.assertEqual({path.read_text() for path in taken}, {'an older copy\n'})
+        new = set(self.copies(root, '.env')) - set(taken)
+        self.assertEqual([re.sub(r'\d{8}T\d{6}', 'TIME', path.name) for path in new], ['.env.bak-TIMEZ-2'])
+        self.assertEqual({path.read_text() for path in new}, {'FOO=bar\n'})
 
     def test_first_run_writes_every_key_of_the_old_template(self):
         root = make_root(self.tmp, None)
@@ -1912,6 +1951,91 @@ class WindowsEnvReadingTest(unittest.TestCase):
         # The second run reads both keys and keeps them.
         self.assertIn('.env (unchanged)', out['text'])
         self.assert_not_shown(out, 'q7')
+
+    # Lines the operator wrote
+
+    def test_an_answer_that_is_already_there_stays_as_written(self):
+        lines = [f'  export TURN_EXTERNAL_IP = "{self.PUBLIC}"  # office line', "TURN_REALM='203.0.113.5'",
+                 'ENABLE_TURN_PROFILE= true']
+        out = self.ok(self.run_all({'one': {'env': self.KEYS + '\n'.join(lines) + '\n'}})['one'])
+        self.assert_kept(out)
+        self.assertNotIn('TURN_EXTERNAL_IP', '\n'.join(out['said']))
+
+    def test_a_name_in_other_letter_case_is_another_name(self):
+        # Compose and the server read names letter case included.
+        lines = ['turn_external_ip=192.0.2.9', 'Frontend_Url=http://old.example', 'node_env=development',
+                 'wabi_turn_enabled=false', 'Wabi_Turn_Uri=turn:192.0.2.77:3478', 'setup_windows_call_relay_uri=mine']
+        cases = {'relay chosen': True, 'relay not chosen': False}
+        outs = self.run_all({name: {'env': self.KEYS + '\n'.join(lines) + '\n', 'enable_turn': turn, 'runs': 2}
+                             for name, turn in cases.items()})
+        for name, turn in cases.items():
+            with self.subTest(case=name):
+                out = self.ok(outs[name])
+                self.assert_kept(out)
+                new = env_lines(out['env'])
+                self.assertEqual(new['TURN_EXTERNAL_IP'], [self.PUBLIC])
+                self.assertEqual(new['NODE_ENV'], ['production'])
+                self.assertEqual(new['WABI_TURN_ENABLED'], ['true' if turn else 'false'])
+                self.assertEqual(new.get('WABI_TURN_URI'), [self.URI] if turn else None)
+
+    def test_an_operators_relay_address_is_never_replaced(self):
+        own = 'WABI_TURN_URI=turn:192.0.2.77:3478\n'
+        script = f'WABI_TURN_URI={self.URI}\n'
+        marks = f'SETUP_WINDOWS_CALL_RELAY_SWITCH=true\nSETUP_WINDOWS_CALL_RELAY_URI={self.URI}\n'
+        # The relay lines, whether the relay is on after a run that chose it, and
+        # the reason when it is not.
+        cases = {
+            'address alone': (own, False), 'switched off by this script': (
+                own + 'WABI_TURN_ENABLED=false\nSETUP_WINDOWS_CALL_RELAY_SWITCH=false\n', False),
+            'changed after this script switched on': (own + 'WABI_TURN_ENABLED=true\n' + marks, True),
+            'both on, by hand': (own + 'WABI_TURN_ENABLED=true\n', True),
+            # Two lines are not this script's, also when the last is what it wrote.
+            'on two lines': (own + script + 'WABI_TURN_ENABLED=true\n' + marks, True),
+            'emptied': ('WABI_TURN_URI=\nWABI_TURN_ENABLED=true\n' + marks, False),
+        }
+        outs = self.run_all({f'{name}, {turn}': {'env': self.KEYS + lines, 'enable_turn': turn}
+                             for name, (lines, _) in cases.items() for turn in (True, False)})
+        for name, (lines, on) in cases.items():
+            for turn in (True, False):
+                with self.subTest(case=name, relay_chosen=turn):
+                    out = self.ok(outs[f'{name}, {turn}'])
+                    values = env_lines(lines.encode())['WABI_TURN_URI']
+                    self.assertEqual(env_lines(out['env'])['WABI_TURN_URI'], values)
+                    self.assertEqual(out['result']['RelayOn'], on and (turn or name == 'both on, by hand'))
+                    if turn and not on:
+                        self.assertIn('Call relay: off. WABI_TURN_URI in .env is set by you but WABI_TURN_ENABLED is '
+                                      'not.', out['text'])
+
+    def test_an_address_on_two_lines_is_reported_as_it_is(self):
+        # Neither line is changed, so the relay keeps the address of the last one.
+        env = self.KEYS + self.OWN_RELAY + f'WABI_TURN_URI={self.URI}\n'
+        out = self.ok(self.run_all({'one': {'env': env, 'public_ip': '198.51.100.4'}})['one'])
+        self.assertEqual(env_lines(out['env'])['WABI_TURN_URI'], [self.URI] * 2)
+        self.assertIn(f'Call relay: on at {self.URI}.', out['text'])
+        self.assertIn('WABI_TURN_URI is on 2 lines in .env; this script changed none of them.', out['text'])
+
+    def test_a_relay_line_of_this_script_on_two_lines_is_not_removed(self):
+        env = f'{self.KEYS}{self.OWN_RELAY}SETUP_WINDOWS_CALL_RELAY_URI={self.URI}\n'
+        out = self.ok(self.run_all({'one': {'env': env, 'enable_turn': False}})['one'])
+        self.assertEqual(env_lines(out['env'])['SETUP_WINDOWS_CALL_RELAY_URI'], [self.URI] * 2)
+        self.assertIn('SETUP_WINDOWS_CALL_RELAY_URI is on 2 lines in .env; this script changed none of them.',
+                      out['text'])
+
+    def test_an_empty_relay_secret_never_stands_beside_a_relay_that_is_on(self):
+        # The server refuses to start like that.
+        by_hand = f'WABI_TURN_ENABLED=true\nWABI_TURN_URI={self.OUTSIDE}\n'
+        for secret in ('WABI_TURN_SECRET=\n', 'WABI_TURN_SECRET=""  # none\n'):
+            outs = self.run_all({'by hand': {'env': self.KEYS + secret + by_hand}, 'no switch': {'env': self.KEYS + secret},
+                                 'own switch': {'env': self.KEYS + secret + self.OWN_RELAY}})
+            for name, out in outs.items():
+                with self.subTest(secret=secret, case=name):
+                    if name == 'by hand':
+                        self.assert_stopped(out, 'WABI_TURN_ENABLED is true in .env but WABI_TURN_SECRET is empty')
+                        continue
+                    self.ok(out)
+                    self.assertEqual(env_lines(out['env'])['WABI_TURN_ENABLED'], ['false'])
+                    self.assertIn(secret.encode(), out['env'])
+                    self.assertIn('Call relay: off. WABI_TURN_SECRET in .env (set by you) is empty', out['text'])
 
     # Questions nobody answered
 
