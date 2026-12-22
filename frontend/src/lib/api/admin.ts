@@ -36,6 +36,7 @@ export type AdminPolicyKey =
 	| 'bot_wake'
 	| 'ai_conversation_limits'
 	| 'call_helper_machines'
+	| 'safety_rules_for_admins'
 	| 'guest_profile_images'
 	| 'guest_default_media';
 

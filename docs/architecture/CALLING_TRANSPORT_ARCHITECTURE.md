@@ -322,6 +322,9 @@ mute sends `screen-share-stopped` to the other people in the room and in the
 rooms under it, so a share connected before the mute ends. That last part relies
 on the viewers' apps closing the connection; a modified app could ignore it. A
 share that already runs towards somebody who is deafened later is not ended.
+On the branch `claude/bold-pasteur-gfch5s` only: a timed-out person is taken out of the
+voice room altogether, their share gets the same `screen-share-stopped`, and they
+cannot join, watch or signal there until the timeout ends.
 
 ## Group media ownership and signaling scope (2026-09-08)
 

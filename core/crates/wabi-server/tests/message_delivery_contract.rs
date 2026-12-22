@@ -866,6 +866,8 @@ async fn an_admin_edit_of_another_members_message_meets_the_safety_rules() {
     assert_eq!(content(sent.clone()).await, "hello");
     assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), watermark);
 
+    // The owner chose the full rule: only then does a rule time an admin out.
+    std::fs::write(dir.path().join("admin_policies.json"), json!({"safety_rules_for_admins": {"mode": "full"}}).to_string()).unwrap();
     admin.emit("message", json!({"channelId":channel,"clientMessageId":"own","text":"my own"})).await;
     let own = admin.event("message-accepted").await["messageId"].as_str().unwrap().to_string();
     // A Timeout falls on the editing admin, never on the message's author.

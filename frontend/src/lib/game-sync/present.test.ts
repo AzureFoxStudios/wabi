@@ -102,6 +102,7 @@ describe('errorWords', () => {
     'missing y',
     'timeout',
     'You are timed out in this channel',
+    'You are muted in this channel',
     "Read and acknowledge this server's current rules before posting"
   ];
 
@@ -117,6 +118,15 @@ describe('errorWords', () => {
       if (raw.includes(' ')) expect(`${words.title} ${words.text}`).not.toContain(raw);
       expect(words.raw).toBe(raw);
     }
+  });
+
+  test('a mute and a timeout are recognised with the length the server adds', () => {
+    const out = errorWords('You are timed out in this channel and in every other community channel until 1 May 2026, 10:00 UTC (in 3 hours).');
+    expect(out.title).toBe('You are timed out here');
+    expect(out.text).toContain('It ends in 3 hours.');
+    const muted = errorWords('You are muted in this channel. It has no end time: it lasts until an admin lifts it.');
+    expect(muted.title).toBe('You are muted here');
+    expect(muted.text).toContain('watch this board');
   });
 
   test('participation refusals say why and do not suggest a new game', () => {

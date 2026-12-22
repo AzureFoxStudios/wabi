@@ -607,6 +607,24 @@ async fn asking_first_has_its_own_limit_and_never_waits_for_messages() {
     w.answer(&w.one, &called, "Hi").await.unwrap();
 }
 
+#[tokio::test]
+async fn asking_first_says_when_the_bot_is_timed_out_or_muted() {
+    let w = world().await;
+    let called = w.say(w.member, "@ai-one @ai-two hi").await;
+    let end = chrono::Utc::now().timestamp() as u64 + 600;
+    let blacklist = w.state.get_blacklist().await.unwrap();
+    blacklist.restrict_channel(&w.room, w.one.id as i64, "test", Some(end)).await.unwrap();
+    w.state.wdb.mute_user(&w.room, w.owner, w.two.id, i64::MAX).await.unwrap();
+    for (bot, why) in [(&w.one, "Bot is timed out in this channel"), (&w.two, "Bot is muted in this channel")] {
+        let (status, said) = w.ask(&w.room, bot, &called).await;
+        assert_eq!(status, StatusCode::OK, "{said}");
+        assert_eq!(said["allowed"], json!(false));
+        let answer = w.answer(bot, &called, "Hi").await;
+        assert_eq!(said["reason"].as_str(), answer.as_ref().err().map(String::as_str));
+        refused(answer, why);
+    }
+}
+
 // ── Reading what is new ─────────────────────────────────────────────────────
 
 #[tokio::test]

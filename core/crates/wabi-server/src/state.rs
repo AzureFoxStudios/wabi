@@ -458,6 +458,23 @@ pub enum PeerAction {
     VoiceModeration,
     /// Delete or pin another admin's community content.
     CommunityContent,
+    /// Time out or channel-ban another admin in a community channel from a
+    /// report, or end either. Not what the owner placed, nor what has no
+    /// record of who placed it.
+    ChannelRestriction,
+}
+
+/// How word filters (safety rules) treat an admin's own message: the owner's
+/// `safety_rules_for_admins` setting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SafetyAdminMode {
+    /// As they skip the owner. This holds while nothing is saved.
+    Skip,
+    /// A matching message is refused; no admin is timed out or banned.
+    Block,
+    /// Every rule, as for a member.
+    Full,
 }
 
 impl AppState {
@@ -558,6 +575,7 @@ impl AppState {
                 .into_iter()
                 .collect();
         let owner_user_id = Arc::new(RwLock::new(None));
+        blacklist.follow_owner(owner_user_id.clone());
         let addon_switches =
             RwLock::new(crate::addon_switches::AddonSwitches::load(&config.data_dir));
         let node_registry = NodeRegistry::new_persistent(
@@ -866,6 +884,7 @@ impl AppState {
     /// key owner check installed in `new` keeps the first manager, so a
     /// manager set here is not seen by it.
     pub async fn set_blacklist(&self, blacklist: BlacklistManager) {
+        blacklist.follow_owner(self.owner_user_id.clone());
         let mut guard = self.blacklist.write().await;
         *guard = Some(Arc::new(blacklist));
     }
@@ -1177,6 +1196,31 @@ impl AppState {
                 .and_then(|switch| switch.get("adminsOnAdmins")),
             Some(serde_json::Value::Bool(true))
         )
+    }
+
+    /// The owner's `safety_rules_for_admins` setting, read from
+    /// `admin_policies.json` on every call. Nothing saved (no file, no key)
+    /// means `Skip`; anything that cannot be read or understood means `Block`.
+    /// Takes no lock and keeps no cache.
+    pub async fn safety_rules_for_admins(&self) -> SafetyAdminMode {
+        let path = PathBuf::from(&self.config.data_dir).join("admin_policies.json");
+        let problem = match tokio::fs::read(&path).await {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return SafetyAdminMode::Skip,
+            Err(error) => error.to_string(),
+            Ok(bytes) => match serde_json::from_slice::<serde_json::Value>(&bytes) {
+                Err(error) => error.to_string(),
+                Ok(serde_json::Value::Object(policies)) => match policies.get("safety_rules_for_admins") {
+                    None => return SafetyAdminMode::Skip,
+                    Some(saved) => match serde_json::from_value(saved["mode"].clone()) {
+                        Ok(mode) => return mode,
+                        Err(error) => error.to_string(),
+                    },
+                },
+                Ok(_) => "the file is not a JSON object".into(),
+            },
+        };
+        tracing::warn!(%problem, "safety_rules_for_admins cannot be read; an admin's matching message is blocked");
+        SafetyAdminMode::Block
     }
 
     /// The owner's `ai_space_marking` setting ("Admins may mark rooms").

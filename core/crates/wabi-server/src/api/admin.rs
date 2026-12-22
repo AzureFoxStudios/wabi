@@ -771,6 +771,7 @@ fn policy_default(key: &str) -> Value {
         "bot_activity_log" => json!({ "keepPrivateChatIds": false }),
         "bot_wake" => json!({ "ownerBotsWakeEachOther": true }),
         "ai_conversation_limits" => json!(crate::bot_conversation::Limits::DEFAULT),
+        "safety_rules_for_admins" => json!({ "mode": "skip" }),
         "guest_profile_images" => json!({ "guestImagesAllowed": true }),
         "call_helper_machines" => json!({ "adminsMayAdd": true }),
         "guest_default_media" => json!({ "avatarUrl": "", "bannerUrl": "" }),
@@ -854,6 +855,7 @@ fn is_valid_policy_key(key: &str) -> bool {
             | "bot_activity_log"
             | "bot_wake"
             | "ai_conversation_limits"
+            | "safety_rules_for_admins"
             | "guest_profile_images"
             | "guest_default_media"
             | "call_helper_machines"
@@ -922,6 +924,13 @@ struct BotWakeInput {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct CallHelperMachinesInput {
     admins_may_add: bool,
+}
+
+/// The only body the owner may send for `safety_rules_for_admins`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SafetyRulesForAdminsInput {
+    mode: crate::state::SafetyAdminMode,
 }
 
 /// The only body the owner may send for `guest_profile_images`.
@@ -1496,7 +1505,7 @@ async fn save_policy(
     }
     // The owner check for the switch runs before the body is read, so a
     // non-owner gets the same refusal whatever the body is.
-    let owner_only = matches!(key.as_str(), "staff_peer_actions" | "ai_space_marking" | "bot_blob_downloads" | "bots_paused" | "bot_activity_log" | "bot_wake" | "ai_conversation_limits" | "guest_profile_images" | "call_helper_machines" | "channel_deletion" | "account_names");
+    let owner_only = matches!(key.as_str(), "staff_peer_actions" | "ai_space_marking" | "bot_blob_downloads" | "bots_paused" | "bot_activity_log" | "bot_wake" | "ai_conversation_limits" | "guest_profile_images" | "call_helper_machines" | "channel_deletion" | "account_names" | "safety_rules_for_admins");
     if owner_only && !state.is_owner(actor).await {
         return json_error(
             StatusCode::FORBIDDEN,
@@ -1692,6 +1701,27 @@ async fn save_policy(
             return policy_unavailable(&error);
         }
         tracing::info!(actor, %key, %value, "setting for AIs that answer each other saved");
+        return Json(json!({ "key": key, "config": value })).into_response();
+    }
+    if key == "safety_rules_for_admins" {
+        let mode = match serde_json::from_value::<SafetyRulesForAdminsInput>(input.config.clone()) {
+            Ok(input) => input.mode,
+            Err(_) => return json_error(StatusCode::BAD_REQUEST, r#"Send {"mode": "skip"|"block"|"full"}"#),
+        };
+        let value = json!({
+            "mode": mode,
+            "changedBy": actor,
+            "changedAt": chrono::Utc::now().to_rfc3339(),
+        });
+        if let Err(error) = store.write().await.set(key.clone(), value.clone()) {
+            return policy_unavailable(&error);
+        }
+        tracing::info!(actor, ?mode, "safety_rules_for_admins setting saved");
+        // Other admins' apps read it again (GET is for admins only), so the
+        // signal carries no value.
+        if let Some(io) = state.socket_io() {
+            let _ = io.broadcast().emit("safety-rules-for-admins-updated", &json!({})).await;
+        }
         return Json(json!({ "key": key, "config": value })).into_response();
     }
     if key == "bots_paused" {

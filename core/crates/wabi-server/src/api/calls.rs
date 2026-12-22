@@ -125,6 +125,37 @@ async fn push_participants(state: &AppState, id: &str) -> Result<()> {
     Ok(())
 }
 
+/// A timed-out person is in no voice room, so they start, join and signal no
+/// call there. Leaving stays open. DM and group calls are not looked at.
+async fn refuse_timed_out(state: &AppState, user: i64, channel_id: &str) -> Result<()> {
+    if !matches!(state.wdb.get_channel(channel_id).await?, Some(channel) if channel.channel_kind == wabidb::domain::ChannelKind::Voice) {
+        return Ok(());
+    }
+    match crate::channel_access::active_timeout(state, channel_id, user).await? {
+        None => Ok(()),
+        Some(timeout) => Err(timeout.refusal()),
+    }
+}
+
+/// Mark a timed-out person as gone from the calls of all voice rooms.
+pub(crate) async fn leave_voice_calls(state: &AppState, user: i64) -> Result<()> {
+    for channel in state.wdb.list_channels(None).await? {
+        if channel.channel_kind != wabidb::domain::ChannelKind::Voice { continue; }
+        for session in state.wdb.list_channel_call_sessions(&channel.channel_id).await? {
+            if !session.active { continue; }
+            let id = session.session_id;
+            let _guard = state.call_session_locks.lock(&id).await;
+            let listed = state.wdb.get_call_participants(&id).await?.iter()
+                .any(|p| p.user_id == user as u64 && p.left_at_micros.is_none());
+            if listed {
+                state.wdb.leave_call_session(id.clone(), user as u64).await?;
+                push_participants(state, &id).await?;
+            }
+        }
+    }
+    Ok(())
+}
+
 async fn create_session(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
@@ -134,6 +165,8 @@ async fn create_session(
     let _guard = state.call_session_locks.lock(&req.session_id).await;
     let scope = require_scope(&state, auth.user_id, &req.session_id, &req.channel_id).await?;
     require_membership_revision(&state, &scope, &epoch).await?;
+    refuse_timed_out(&state, auth.user_id, &scope).await?;
+    let call_room = scope.clone();
     if !matches!(req.call_type.as_str(), "audio-call" | "video-call")
         || req.transport != "wabidb"
         || req.max_participants > 1000
@@ -187,7 +220,13 @@ async fn create_session(
             req.transport,
         )
         .await?;
+    // A timeout saved meanwhile may have looked for calls before this one was there.
+    let refused = refuse_timed_out(&state, auth.user_id, &call_room).await;
+    if refused.is_err() {
+        state.wdb.leave_call_session(req.session_id.clone(), auth.user_id as u64).await?;
+    }
     push_session(&state, &req.session_id).await?;
+    refused?;
     Ok(committed(seq))
 }
 
@@ -210,6 +249,7 @@ async fn join_session(
     let _guard = state.call_session_locks.lock(&id).await;
     let session = require_session(&state, auth.user_id, &id).await?;
     require_membership_revision(&state, &session.channel_id, &epoch).await?;
+    refuse_timed_out(&state, auth.user_id, &session.channel_id).await?;
     if !session.active {
         return Err(AppError::Conflict("Call has ended".into()));
     }
@@ -324,6 +364,7 @@ async fn emit_signal(
     let _guard = state.call_session_locks.lock(&id).await;
     let session = require_session(&state, auth.user_id, &id).await?;
     require_participant(&state, &session, auth.user_id as u64).await?;
+    refuse_timed_out(&state, auth.user_id, &session.channel_id).await?;
     if !matches!(
         req.signal_type.as_str(),
         "offer" | "answer" | "ice" | "mute" | "unmute" | "video"

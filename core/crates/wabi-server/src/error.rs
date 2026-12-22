@@ -31,6 +31,11 @@ pub enum AppError {
     #[error("Forbidden: {0}")]
     Forbidden(String),
 
+    /// The caller is muted or timed out here. `until` is the end (RFC 3339);
+    /// `None` when it has no end time.
+    #[error("{message}")]
+    Restricted { code: &'static str, message: String, until: Option<String> },
+
     #[error("Not found: {0}")]
     #[allow(dead_code)]
     NotFound(String),
@@ -135,13 +140,20 @@ impl IntoResponse for AppError {
             )
                 .into_response();
         }
+        if let Self::Restricted { code, message, until } = self {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(json!({ "error": message, "type": "Forbidden", "code": code, "until": until })),
+            )
+                .into_response();
+        }
         let error_type = match &self {
             Self::BadRequest(_) => "BadRequest",
             Self::Unauthorized(_) => "Unauthorized",
             Self::TooManyRequests(_) => "TooManyRequests",
             Self::TooManyAttempts { .. } => "TooManyAttempts",
             Self::PasswordChecksBusy => "PasswordChecksBusy",
-            Self::Forbidden(_) => "Forbidden",
+            Self::Forbidden(_) | Self::Restricted { .. } => "Forbidden",
             Self::NotFound(_) => "NotFound",
             Self::Conflict(_) => "Conflict",
             Self::ServiceUnavailable(_) => "ServiceUnavailable",

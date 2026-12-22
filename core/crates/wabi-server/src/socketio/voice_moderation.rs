@@ -76,21 +76,11 @@ async fn refresh_voice_after_relink(state: &SioState, io: &SocketIo, channel_id:
     }
 }
 
-/// Tell everybody else in these rooms that `target` no longer shares a screen.
-/// The server is not in the path of a browser-to-browser share; their apps
-/// close it. Only people who can open the room are told.
+/// Tell everybody else in this room and the rooms under it that `target` no
+/// longer shares a screen.
 async fn stop_peer_shares(state: &SioState, io: &SocketIo, channel_id: &str, target: &str) {
     for room in voice_rooms_under(state, channel_id).await {
-        let others: Vec<(String, i64)> = state.voice_channels.read().await.get(&room).into_iter().flatten()
-            .filter(|p| p.stable_id != target)
-            .filter_map(|p| Some((p.socket_id.clone(), p.stable_id.strip_prefix("user-")?.parse().ok()?))).collect();
-        let mut told = Vec::new();
-        for (socket_id, user_id) in others {
-            if can_access_channel(state, user_id, &room).await { told.push(socket_id); }
-        }
-        let _ = emit_to_rooms_nonempty(io, told, "screen-share-stopped", &json!({
-            "senderId": target, "userId": target, "channelId": room,
-        })).await;
+        stop_shares_of(io, &state.app, &room, target).await;
     }
 }
 

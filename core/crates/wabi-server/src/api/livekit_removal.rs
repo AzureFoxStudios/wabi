@@ -314,8 +314,45 @@ pub fn kicked(state: &Arc<AppState>, user_id: i64, channel_id: &str) {
     let cutoff_at_ms = chrono::Utc::now().timestamp_millis();
     let (removals, channel_id) = (state.livekit_removals(), channel_id.to_owned());
     state.instance_operations.spawn(async move {
-        removals.queue_for_channels("kick", user_id, &[channel_id], cutoff_at_ms).await;
+        removals.queue_for_channels("kick", user_id, Some(&[channel_id]), cutoff_at_ms).await;
     });
+}
+
+/// How often the removal of a timed-out person is asked for again. The Media
+/// Node watches for a kicked person for one hour, and LiveKit hands a connected
+/// device fresh tokens, so an altered app could wait that hour out.
+const TIMEOUT_REPEAT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
+/// Queue the removal of one account from every LiveKit room of this server: it
+/// is timed out. Only voice rooms have LiveKit rooms, so no private call is
+/// meant. `cutoff_at_ms` is a time at which the person certainly could not join.
+pub async fn timed_out(state: &Arc<AppState>, user_id: i64, cutoff_at_ms: i64) {
+    state.livekit_removals().queue_for_channels("kick", user_id, None, cutoff_at_ms).await;
+}
+
+/// Ask again for everybody who is timed out now.
+pub async fn repeat_for_timed_out(state: &Arc<AppState>) {
+    let Some(blacklist) = state.get_blacklist().await else { return };
+    for user_id in blacklist.timed_out_users().await {
+        // The time first: whoever joins after the timeout ended is later than it.
+        let cutoff_at_ms = chrono::Utc::now().timestamp_millis();
+        if matches!(crate::channel_access::community_timeout(state, user_id).await, Ok(Some(_))) {
+            timed_out(state, user_id, cutoff_at_ms).await;
+        }
+    }
+}
+
+/// Runs [`repeat_for_timed_out`] at the start of the server and then every half hour.
+pub fn spawn_timeout_repeat_loop(state: &Arc<AppState>) -> tokio::task::JoinHandle<()> {
+    let state = Arc::downgrade(state);
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(TIMEOUT_REPEAT);
+        loop {
+            interval.tick().await;
+            let Some(state) = state.upgrade() else { return };
+            state.instance_operations.clone().run(repeat_for_timed_out(&state)).await;
+        }
+    })
 }
 
 /// Queue the removal of one account from a voice room and the rooms under it, after
@@ -335,7 +372,7 @@ pub fn channel_banned(state: &Arc<AppState>, user_id: i64, channel_id: &str) {
                 vec![channel_id]
             }
         };
-        state.livekit_removals().queue_for_channels("ban", user_id, &channels, cutoff_at_ms).await;
+        state.livekit_removals().queue_for_channels("ban", user_id, Some(&channels), cutoff_at_ms).await;
     });
 }
 
@@ -361,7 +398,7 @@ pub fn channel_ban_lifted(state: &Arc<AppState>, user_id: i64, channel_id: &str)
             ),
         }
         if !released.is_empty() {
-            state.livekit_removals().queue_for_channels("release", user_id, &released, lifted_at_ms).await;
+            state.livekit_removals().queue_for_channels("release", user_id, Some(&released), lifted_at_ms).await;
         }
     });
 }
@@ -406,13 +443,15 @@ async fn still_banned(state: &AppState, all: &[Channel], user_id: i64, channel_i
 }
 
 impl LivekitRemovals {
-    /// The jobs of a kick, a channel ban or a lifted one (`mode`).
-    async fn queue_for_channels(&self, mode: &str, user_id: i64, channels: &[String], cutoff_at_ms: i64) {
+    /// The jobs of a kick, a channel ban or a lifted one (`mode`); `None` for
+    /// every room.
+    async fn queue_for_channels(&self, mode: &str, user_id: i64, channels: Option<&[String]>, cutoff_at_ms: i64) {
+        let meant = |channel: &String| channels.is_none_or(|channels| channels.contains(channel));
         let account = livekit_account_prefix(user_id);
         let mut devices = known_devices(&self.data_dir);
-        devices.retain(|device| device.account() == account && channels.contains(&device.room.channel_id));
+        devices.retain(|device| device.account() == account && meant(&device.room.channel_id));
         let mut rooms = self.open_rooms().await;
-        rooms.retain(|room| channels.contains(&room.channel_id));
+        rooms.retain(|room| meant(&room.channel_id));
         let (reachable, lost) = self.reachable(with_known_rooms(rooms, &devices.iter().collect::<Vec<_>>())).await;
         let release = mode == "release";
         if release {

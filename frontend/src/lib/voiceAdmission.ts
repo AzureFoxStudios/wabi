@@ -1,6 +1,7 @@
 import type { Socket } from 'socket.io-client';
 import { get } from 'svelte/store';
 import { isDeafened, isMuted } from './callingStateStores';
+import { VoiceTimeoutError } from './voiceTimeout';
 import { isMutedByRoom, rememberVoiceAdmission, setMutedByRoom } from './voiceAdmissionState';
 
 type AdmissionSocket = Pick<Socket, 'id' | 'connected' | 'on' | 'off' | 'emit'>;
@@ -123,7 +124,13 @@ async function requestAdmission(
       if (matches(reply)) finish(socket.connected && socket.id === socketId
         ? undefined : new Error('Connection changed during voice admission'), reply);
     };
-    const denied = (reply: Reply) => { if (matches(reply)) finish(new Error(reply.error || reply.message || 'Voice admission denied')); };
+    const denied = (reply: Reply) => {
+      if (!matches(reply)) return;
+      const text = reply.error || reply.message || 'Voice admission denied';
+      finish(reply.code === 'timed_out'
+        ? new VoiceTimeoutError(text, typeof reply.until === 'string' ? reply.until : null)
+        : new Error(text));
+    };
     const disconnected = () => finish(new Error('Disconnected during voice admission'));
     const aborted = () => finish(new DOMException('Voice admission cancelled', 'AbortError'));
     const timer = setTimeout(() => finish(new Error('Voice admission timed out')), timeoutMs);

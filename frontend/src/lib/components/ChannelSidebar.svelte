@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { VoiceTimeoutError } from '$lib/voiceTimeout';
 	import { openGlance } from '$lib/glance';
 	import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
 	import { confirmLeaveWhileRecording } from '$lib/callRecording';
@@ -457,14 +458,14 @@
 		try {
 			if (runtimeActiveVoiceChannelId) await subscribeVoiceChannel(id);
 			else await joinVoiceChannel(id);
-		} catch (error) { showToast(error instanceof Error ? error.message : $_('chan_sidebar.err_join_voice'), 'error'); }
+		} catch (error) { if (!(error instanceof VoiceTimeoutError)) showToast(error instanceof Error ? error.message : $_('chan_sidebar.err_join_voice'), 'error'); }
 	}
 	async function handleToggleListenChannel(id: string) {
 		if (isPrimaryVoiceChannel(id)) return;
 		try {
 			if (isConnectedToVoice(id)) await unsubscribeVoiceChannel(id);
 			else await subscribeVoiceChannel(id);
-		} catch (error) { showToast(error instanceof Error ? error.message : $_('chan_sidebar.err_voice_sub'), 'error'); }
+		} catch (error) { if (!(error instanceof VoiceTimeoutError)) showToast(error instanceof Error ? error.message : $_('chan_sidebar.err_voice_sub'), 'error'); }
 	}
 	function handleTransmitModeChange(e: Event) {
 		const mode = (e.currentTarget as HTMLSelectElement).value as 'primary' | 'all-listening';

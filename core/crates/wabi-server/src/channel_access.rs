@@ -282,7 +282,7 @@ pub async fn require_access(state: &AppState, user_id: i64, channel_id: &str) ->
         .await
         .is_some()
     {
-        return Err(AppError::Forbidden("Banned from this channel".into()));
+        return Err(AppError::Forbidden(BANNED_TEXT.into()));
     }
     if !is_conversation(channel.channel_kind)
         && !channel_role_allows(state, user_id, channel_id).await?
@@ -399,26 +399,164 @@ async fn require_rules_for_mutation(
     Ok(())
 }
 
+/// A timeout that stops somebody in the channel that was asked about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActiveTimeout {
+    /// Unix seconds; `None` for a line without an end.
+    pub until: Option<u64>,
+    /// It holds in every community channel, not only in one private chat.
+    everywhere: bool,
+}
+
+impl ActiveTimeout {
+    pub fn until_rfc3339(&self) -> Option<String> {
+        self.end().map(|end| end.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+    }
+
+    fn end(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+        chrono::DateTime::from_timestamp(i64::try_from(self.until?).ok()?, 0)
+    }
+
+    /// "You are timed out in this channel … until …", for the person themselves.
+    /// The end is given in UTC and as the time left, so it is right in every
+    /// time zone. An app that knows `until` shows local time instead.
+    pub fn text(&self) -> String {
+        let reach = if self.everywhere { " and in every other community channel" } else { "" };
+        let until = match self.end() {
+            None => "staff end it".to_string(),
+            Some(end) => {
+                let left = (end - chrono::Utc::now()).num_seconds().max(0);
+                format!("{} UTC (in {})", end.format("%-d %B %Y, %H:%M"), time_left(left))
+            }
+        };
+        format!("You are timed out in this channel{reach} until {until}.")
+    }
+
+    /// For somebody who is taken out of, or asks to enter, a voice room.
+    pub fn voice_text(&self) -> String {
+        let text = self.text();
+        let until = text.rfind(" until ").map_or("", |at| &text[at..]);
+        format!("You are timed out, so you cannot be in a voice room{until}")
+    }
+
+    pub fn refusal(&self) -> AppError {
+        AppError::Restricted { code: "timed_out", message: self.text(), until: self.until_rfc3339() }
+    }
+}
+
+/// "less than a minute", "5 minutes", "2 hours", "3 days": rounded up.
+fn time_left(seconds: i64) -> String {
+    let (size, unit) = match seconds {
+        ..60 => return "less than a minute".into(),
+        60..=7200 => (60, "minute"),
+        7201..=172_800 => (3600, "hour"),
+        _ => (86_400, "day"),
+    };
+    let count = (seconds + size - 1) / size;
+    format!("{count} {unit}{}", if count == 1 { "" } else { "s" })
+}
+
+/// The timeout that stops this person in this channel, if one does; of several,
+/// the one that ends last. A timeout given in one community channel holds in
+/// all of them. One given in a DM or group holds only there, and nothing else
+/// reaches into a DM or group. The owner is never timed out.
+///
+/// Fails when the restrictions or a channel cannot be read, and callers then
+/// refuse. Somebody without a timeout costs no channel read.
+pub async fn active_timeout(state: &AppState, channel_id: &str, user_id: i64) -> Result<Option<ActiveTimeout>> {
+    let list = state
+        .get_blacklist()
+        .await
+        .ok_or_else(|| AppError::Internal("Channel restriction enforcement unavailable".into()));
+    let lines = match &list {
+        Ok(list) => list.active_channel_timeouts_for_user(user_id).await,
+        Err(_) => Vec::new(),
+    };
+    if list.is_ok() && lines.is_empty() || state.is_owner(user_id).await {
+        return Ok(None);
+    }
+    list?;
+    let private = is_private_chat_id(state, channel_id).await?;
+    let mut found: Option<ActiveTimeout> = None;
+    for (channel, line) in lines {
+        // A community channel that was deleted counts until the line ends.
+        if channel != channel_id && (private || is_private_chat_id(state, &channel).await?) {
+            continue;
+        }
+        let ends = |until: Option<u64>| until.unwrap_or(u64::MAX);
+        if found.as_ref().is_none_or(|longest| ends(line.expires_at) > ends(longest.until)) {
+            found = Some(ActiveTimeout { until: line.expires_at, everywhere: !private });
+        }
+    }
+    Ok(found)
+}
+
+/// The longest timeout that holds in every community channel.
+pub async fn community_timeout(state: &AppState, user_id: i64) -> Result<Option<ActiveTimeout>> {
+    // An id no channel has is an ordinary community channel here.
+    active_timeout(state, "", user_id).await
+}
+
+const BANNED_TEXT: &str = "Banned from this channel";
+const OTHER_CANNOT_TAKE_PART: &str = "An account this request needs cannot take part in this channel";
+
+/// What a muted person is told. A mute has no end time.
+pub const MUTED_TEXT: &str = "You are muted in this channel. It has no end time: it lasts until an admin lifts it.";
+
+/// Whether a mute stops this person from writing in this channel. Never the
+/// owner, and without asking, so a damaged record cannot lock them out.
+pub async fn mute_stops_writing(state: &AppState, channel_id: &str, user_id: i64) -> Result<bool> {
+    if state.is_owner(user_id).await {
+        return Ok(false);
+    }
+    state
+        .wdb
+        .is_user_muted(channel_id, user_id as u64)
+        .await
+        .map_err(|_| AppError::Internal("Channel restriction enforcement unavailable".into()))
+}
+
+/// The caller's own timeout, then their mute (nothing else): what stops a write
+/// here although they may read.
+pub async fn require_unrestricted(state: &AppState, user_id: i64, channel_id: &str) -> Result<()> {
+    if let Some(timeout) = active_timeout(state, channel_id, user_id).await? {
+        return Err(timeout.refusal());
+    }
+    if mute_stops_writing(state, channel_id, user_id).await? {
+        return Err(AppError::Restricted { code: "muted", message: MUTED_TEXT.into(), until: None });
+    }
+    Ok(())
+}
+
+/// `require_participation` for an account other than the caller, such as the
+/// bot or the person behind a Project run. A mute, timeout or ban is that
+/// account's business, so the caller learns only that it does not work.
+pub async fn require_participation_of_other(state: &AppState, user_id: i64, channel_id: &str) -> Result<Channel> {
+    require_participation(state, user_id, channel_id).await.map_err(|error| match error {
+        AppError::Restricted { .. } => AppError::Forbidden(OTHER_CANNOT_TAKE_PART.into()),
+        // A ban reads the same, or the difference would tell them apart. Reasons
+        // about the room, such as a human space, stay.
+        AppError::Forbidden(reason) if reason == BANNED_TEXT => {
+            AppError::Forbidden(OTHER_CANNOT_TAKE_PART.into())
+        }
+        other => other,
+    })
+}
+
 /// Content-bearing mutations use this as well as the ordinary access check.
 /// Returns the channel it checked, so callers can use its persisted kind.
 pub async fn require_participation(state: &AppState, user_id: i64, channel_id: &str) -> Result<Channel> {
     let channel = require_access(state, user_id, channel_id).await?;
-    // Timeouts stop write paths everywhere, not only chat messages. require_access
-    // leaves them alone so timed-out members can still read. Every caller of this
-    // gate is a write path.
-    let blacklist = state
-        .get_blacklist()
-        .await
-        .ok_or_else(|| AppError::Internal("Channel restriction enforcement unavailable".into()))?;
-    if blacklist.is_channel_timed_out(channel_id, user_id).await.is_some() {
-        return Err(AppError::Forbidden("You are timed out in this channel".into()));
-    }
+    // Timeouts and mutes stop every write path, not only chat messages: a timeout
+    // in all community channels, a mute in its own. require_access leaves both
+    // alone so these members can still read. Every caller of this gate is a
+    // write path. The order is fixed: timeout, mute, rules.
+    require_unrestricted(state, user_id, channel_id).await?;
     require_rules_for_mutation(state, user_id, channel.channel_kind).await?;
     Ok(channel)
 }
 
-/// Chat-like writes (forum threads and posts) also stop under a channel mute,
-/// as a chat send does. Fails closed when the mute cannot be read.
+/// Chat-like writes (forum threads and posts): `require_participation`, and
 /// Announcement channels also stop anyone below moderator (answer 14).
 ///
 /// Reads bot status through `BotRegistry::is_bot`, so it may run under a held
@@ -446,14 +584,8 @@ async fn chat_participation(
     channel_id: &str,
 ) -> Result<Channel> {
     let channel = require_participation(state, user_id, channel_id).await?;
-    match state.wdb.is_user_muted(channel_id, user_id as u64).await {
-        Ok(false) => {
-            announcement_poster(state, user_id, holds_bot_credential, channel.channel_kind).await?;
-            Ok(channel)
-        }
-        Ok(true) => Err(AppError::Forbidden("You are muted in this channel".into())),
-        Err(_) => Err(AppError::Internal("Channel restriction enforcement unavailable".into())),
-    }
+    announcement_poster(state, user_id, holds_bot_credential, channel.channel_kind).await?;
+    Ok(channel)
 }
 
 /// Owner's answer 14: in an Announcement channel only a moderator, an admin or
@@ -570,7 +702,13 @@ pub async fn require_channel(
         || request.method() == Method::PATCH
         || request.method() == Method::DELETE
     {
-        require_rules_for_mutation(&state, auth.user_id, channel.channel_kind).await?;
+        // The order of `require_participation`. Some of these take something of
+        // one's own back, which a restriction allows, so it only decides which
+        // reason somebody hears who is refused anyway.
+        if let Err(rules) = require_rules_for_mutation(&state, auth.user_id, channel.channel_kind).await {
+            require_unrestricted(&state, auth.user_id, &path.channel_id).await?;
+            return Err(rules);
+        }
     }
     // For handlers behind `require_channel_with_read_gate`: it still holds the
     // caller's credential, and checking a bot's key again would wait for ever

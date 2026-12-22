@@ -633,7 +633,10 @@ pub(super) async fn may_answer(
     let answer = Answer { channel_id, reply_to: Some(reply_to), text: None };
     match authorize_bot_post(state, auth, answer, member).await {
         Ok(_) => Ok(None),
-        Err(AppError::Forbidden(why) | AppError::BadRequest(why) | AppError::NotFound(why) | AppError::Conflict(why)) => Ok(Some(why)),
+        Err(
+            AppError::Forbidden(why) | AppError::Restricted { message: why, .. }
+            | AppError::BadRequest(why) | AppError::NotFound(why) | AppError::Conflict(why),
+        ) => Ok(Some(why)),
         Err(error) => Err(error),
     }
 }
@@ -854,7 +857,9 @@ pub async fn ensure_hermes_bot(state: &AppState) -> Result<String> {
 /// it unless the owner switched them on for private chats.
 async fn require_unfiltered(state: &AppState, member: i64, content: &str, private: bool) -> Result<()> {
     use super::server_center::SafetyAction;
-    if state.is_owner(member).await {
+    if state.is_owner(member).await
+        || super::server_center::safety_treatment(state, member, true).await == super::server_center::SafetyTreatment::Skip
+    {
         return Ok(());
     }
     let rule = super::server_center::evaluate_safety_rules(&state.config.data_dir, content, private)
@@ -916,20 +921,14 @@ async fn authorize_bot_post<'a>(
             require_unfiltered(state, member.id, text, own_chat).await?;
         }
     }
-    let channel = crate::channel_access::require_participation(state, auth.user_id, channel_id).await?;
-    let blacklist = state
-        .get_blacklist()
-        .await
-        .ok_or_else(|| AppError::Internal("Channel restriction enforcement unavailable".into()))?;
-    if blacklist
-        .is_channel_timed_out(channel_id, auth.user_id)
-        .await
-        .is_some()
-    {
-        return Err(AppError::Forbidden(
-            "Bot is timed out in this channel".into(),
-        ));
-    }
+    // A member's AI is told about the bot, not about the member.
+    let about_the_bot = |error| match error {
+        AppError::Restricted { code, message, until } => {
+            AppError::Restricted { code, message: message.replacen("You are", "Bot is", 1), until }
+        }
+        other => other,
+    };
+    let channel = crate::channel_access::require_participation(state, auth.user_id, channel_id).await.map_err(about_the_bot)?;
     // Answer 14: bots hold no staff rank, so they never post in an
     // Announcement channel.
     crate::channel_access::require_announcement_poster(state, auth.user_id, channel.channel_kind).await?;
@@ -946,7 +945,9 @@ async fn authorize_bot_post<'a>(
     // After the last long wait, and before the bot's credential is held.
     if let Some(member) = member {
         member.require_allowed(state).await?;
+        crate::channel_access::require_unrestricted(state, member.id, channel_id).await?;
     }
+    crate::channel_access::require_unrestricted(state, auth.user_id, channel_id).await.map_err(about_the_bot)?;
     let credential = auth.admit_current(state).await?;
     crate::api::e2ee::require_bot_post_allowed(state, &credential, channel_id).await?;
     if state

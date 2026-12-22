@@ -766,6 +766,7 @@ pub async fn run_with_modules(
             state.instance_operations.clone(),
         );
     }
+    let _timeout_repeat_handle = crate::api::livekit_removal::spawn_timeout_repeat_loop(&state);
 
     // WDB had a one-time "register the ingest key with the database"
     // call. WDB has no equivalent. The block was removed in the WDB

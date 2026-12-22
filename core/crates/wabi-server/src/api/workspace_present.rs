@@ -412,7 +412,7 @@ async fn heartbeat(
                     "Only the current presenter may send a heartbeat".into(),
                 ));
             }
-            // The pointer is drawn on every viewer's screen.
+            // The pointer is drawn on every viewer's screen, and the beat keeps the floor.
             if let Some(channel) = &session.channel_id {
                 channel_access::require_contribution(&state.app, auth.user_id, auth.is_bot, channel).await?;
             }

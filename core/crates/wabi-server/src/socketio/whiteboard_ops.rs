@@ -320,6 +320,8 @@ async fn on_whiteboard_snapshot(socket: SocketRef, data: Value, state: SioState,
                     ("RULES_REQUIRED", "Read and acknowledge this server's rules before editing"),
                 crate::error::AppError::Forbidden(ref reason) if reason.starts_with("Only moderators and above") =>
                     ("ANNOUNCEMENT_STAFF_ONLY", "Only moderators and above can draw in announcement channels"),
+                crate::error::AppError::Restricted { .. } =>
+                    ("RESTRICTED", "You can watch this board but cannot draw here right now"),
                 _ => ("ACCESS_DENIED", "This board is unavailable to your account"),
             };
             whiteboard_board_error(&socket, &board_id, code, message);
@@ -437,6 +439,8 @@ async fn on_whiteboard_patch(socket: SocketRef, data: Value, state: SioState, io
                     ("RULES_REQUIRED", "Read and acknowledge this server's rules before editing"),
                 crate::error::AppError::Forbidden(ref reason) if reason.starts_with("Only moderators and above") =>
                     ("ANNOUNCEMENT_STAFF_ONLY", "Only moderators and above can draw in announcement channels"),
+                crate::error::AppError::Restricted { .. } =>
+                    ("RESTRICTED", "You can watch this board but cannot draw here right now"),
                 _ => ("ACCESS_DENIED", "This board is unavailable to your account"),
             };
             whiteboard_board_error(&socket, &board_id, code, message);
@@ -522,8 +526,9 @@ async fn on_whiteboard_cursor(socket: SocketRef, data: Value, state: SioState, i
     let _board = crate::api::whiteboard_policy::write_gate(&state.app, &board_id).lock().await;
     let Some(identity) = require_socket_channel(&socket, &state, &board_to_channel_id(&board_id), "whiteboard:error").await else { return; };
     let user_id = identity.user_id;
-    // A member timed out here, who has not acknowledged the rules, or below
-    // moderator in an Announcement channel, may watch but not relay. Dropped silently: cursors fire on every move.
+    // A member who is muted or timed out, who has not acknowledged the rules, or
+    // who is below moderator in an Announcement channel, may watch but not relay.
+    // Dropped silently: cursors fire on every move.
     if crate::channel_access::require_contribution(&state.app, user_id, false, &board_to_channel_id(&board_id)).await.is_err() {
         return;
     }

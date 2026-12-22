@@ -48,6 +48,17 @@ On the audit branch only (22 December 2026), not in `main` yet. `admin_policies.
 
 `tailcat/keys.json` in the data directory holds the devices registered for private access and which of them are blocked. Without the file nobody has a device registered, and every block is gone. Restoring an older copy can bring back a device you forgot and lose a newer block. On the audit branch (22 December 2026, not in `main` yet) a damaged file is left as it is: only the owner's devices stay on while the server runs, no key can be changed, and after a start with the damaged file no device gets in until it is repaired. An older version reads a damaged file as an empty list and writes over it at the next change.
 
+## How safety rules treat admins
+
+On the branch `claude/bold-pasteur-gfch5s` only. `admin_policies.json` also holds the owner's choice under Admin › Safety rules, in the key `safety_rules_for_admins`: `{"mode", "changedBy", "changedAt"}`, where `mode` is `skip`, `block` or `full`.
+
+| Situation | What Wabi does |
+|---|---|
+| The file or the key is missing | `skip`: the rules do not look at an admin's own messages. |
+| The file cannot be read, or holds a word Wabi does not know | `block`: a matching message of an admin is refused, and no rule times out or bans an admin. The owner is never affected. |
+
+**Going back to an older version.** It does not know the key, leaves it in the file, and applies every rule to admins in full, timeouts and channel bans included. When you return to the newer version the choice counts again. Restoring an older copy of the file brings back the older choice; check it after a restore.
+
 ## Bot download and room marking settings
 
 This part and the next are for a build with human spaces (22 December 2026, on the branch `claude/bold-pasteur-gfch5s`, not in `main` yet).

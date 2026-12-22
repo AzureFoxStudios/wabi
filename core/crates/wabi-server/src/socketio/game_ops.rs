@@ -228,7 +228,7 @@ fn game_error(socket: &SocketRef, msg: &str) {
     let _ = socket.emit("game:error", &serde_json::json!({"error": msg}));
 }
 
-/// Creating, claiming, moving and passing are writes: a channel timeout,
+/// Creating, claiming, moving and passing are writes: a mute, a timeout,
 /// unacknowledged server rules or an Announcement channel (staff only) refuse
 /// them, while join keeps the read guard so
 /// a timed-out member can still watch.
@@ -236,7 +236,7 @@ async fn require_game_participation(socket: &SocketRef, state: &SioState, user_i
     match crate::channel_access::require_contribution(&state.app, user_id, false, channel_id).await {
         Ok(_) => true,
         Err(e) => {
-            let msg = match e { crate::error::AppError::Forbidden(m) => m, _ => "Channel access denied".to_string() };
+            let msg = match e { crate::error::AppError::Forbidden(m) | crate::error::AppError::Restricted { message: m, .. } => m, _ => "Channel access denied".to_string() };
             game_error(socket, &msg);
             false
         }

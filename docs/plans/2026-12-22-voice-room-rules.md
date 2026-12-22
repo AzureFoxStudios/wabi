@@ -65,7 +65,9 @@ listener into a speaker. A destination whose rule cannot be read refuses the mov
   until now it silenced even the owner. For everybody else it stays as strict.
 - Only the owner may choose `owner`, change away from it, or open or close a room
   for which it is chosen.
-- A timeout or a staff mute still wins over the choice.
+- A timeout or a staff mute still wins over the choice. (Changed later the same day: a timed-out person cannot be in a voice room at all, so
+  `listenOnlyReason` is only `room`. See
+  [mutes and timeouts](2026-12-22-mutes-and-timeouts.md).)
 - A change counts from the next time somebody joins, like every entry rule today.
 - A role that cannot be read means: listens.
 

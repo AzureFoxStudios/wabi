@@ -50,7 +50,7 @@ import DmHub from '$lib/components/DmHub.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import { mobileTabQueue } from '$lib/mobileTabQueue';
 	import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
-import { _ } from '$lib/i18n';
+import { _, currentLocale } from '$lib/i18n';
 import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import { playNotificationSound } from '$lib/notifications';
 	import { MAP_ADDON_ID } from '$lib/mapWorkspace';
@@ -92,6 +92,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import YouPage from '$lib/components/YouPage.svelte';
 	import type { SettingsRequest } from '$lib/components/settings/settingsFrame';
 	import { VOICE_REMOVED_EVENT, voiceRemovedText } from '$lib/voiceRemovedNotice';
+	import { voiceTimeoutText } from '$lib/voiceTimeout';
 	import { showToast, toast, type ToastHandle } from '$lib/toast';
 	import { workspaceViewSelect, workspaceActivityBadge } from '$lib/workspaceViewBridge';
 
@@ -921,8 +922,16 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		return () => window.removeEventListener(VOICE_REMOVED_EVENT, announceVoiceRemoval);
 	});
 
+	let timeoutToldAt = 0;
 	function announceVoiceRemoval(event: Event): void {
-		showToast(voiceRemovedText((event as CustomEvent<{ channelId: string }>).detail.channelId, $channels, $_), 'info', 12000);
+		const detail = (event as CustomEvent<{ channelId: string; timeoutUntil?: string | null }>).detail;
+		if (detail.timeoutUntil !== undefined) {
+			// Once, also when the timeout ended several rooms.
+			if (Date.now() - timeoutToldAt > 5000) showToast(voiceTimeoutText('removed', detail.timeoutUntil, $_, $currentLocale), 'info', 12000);
+			timeoutToldAt = Date.now();
+			return;
+		}
+		showToast(voiceRemovedText(detail.channelId, $channels, $_), 'info', 12000);
 	}
 
 	// A reaction gave or took a role: the reaction alone does not say so.

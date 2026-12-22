@@ -470,7 +470,39 @@ lifting a restriction whose record names a placer other than the current
 owner), deleting or pinning messages, deleting forum posts, gallery works,
 feedback and albums, and ending presentations in community channels
 (`AppState::outranks_or_peer`). The DM and group fences are unchanged: the switch
-gives no power inside a DM or group.
+gives no power inside a DM or group. On the branch `claude/bold-pasteur-gfch5s` only it
+also reaches channel timeouts and channel bans from a report, and ending timeouts
+from the profile (`PeerAction::ChannelRestriction`), except where the owner placed
+the restriction or no record says who did.
+
+**Mutes and timeouts** (on the branch `claude/bold-pasteur-gfch5s` only, not live). One function
+answers "is this person timed out here", `channel_access::active_timeout`, and every
+write path asks it through `require_unrestricted`: first the timeout, then the mute,
+then the room's rules.
+
+- A stored `channel_timeout` line on any community channel counts in all of them. A
+  line on a DM or group counts only there. The owner is answered first, so a damaged
+  file cannot lock the owner out. A channel that cannot be read refuses.
+- A timeout takes the person out of every community voice room, the relay rooms and
+  the stored calls, and refuses joining, being moved in, a LiveKit token and relay
+  packets, listening included. Joins that were already past the check are waited for
+  through the room gates, then the person is taken off the roster in one step.
+- A refusal is a 403 whose body has `code` (`timed_out` or `muted`) and `until` next to
+  `message`. They go only to the person concerned. When a bot or a Project run is
+  stopped because somebody else is restricted, the answer does not say so.
+- A message, an edit and a bot's post ask again after each wait, so a burst that is
+  already queued stops at the timeout. A safety rule never shortens a restriction
+  that ends later.
+- A channel ban, a voice mute or a voice deafen that somebody else placed never holds
+  the owner, also not one from before they became the owner.
+- `GET /api/server-center/members/{id}/timeouts` answers only staff who may end them,
+  names no channel and no rule, and refuses everybody else the same way whether or not
+  the member is timed out.
+
+Limits: LiveKit is asked to remove the person when the timeout starts and again every
+30 minutes, because its node forgets a removal after an hour; this was tested against a
+stand-in, not a real LiveKit server. Browser-to-browser shares end because the apps
+close them. Deleting one's own message and taking back one's own reaction stay allowed.
 
 **Announcement channels, deleting channels and account names** (on the branch
 `claude/bold-pasteur-gfch5s` only, not live).
@@ -925,6 +957,9 @@ and `has_role` O(1) and live, instead of a hardcoded constant.
 | POST | `/api/admin/users/reset-password` | admin + **step-up** | not self, owner or bot; only the owner can reset another admin; recorded in `staff-password-resets-v1.json` before the password changes (503 and no change if it cannot be recorded) |
 | GET | `/api/admin/users/password-resets` | owner | staff password resets, newest first: who, whom, when, and whether the member is still being told |
 | GET/POST | `/api/admin/policies/staff_peer_actions` | admin read; owner write; **step-up** (minted within 120 s) only to turn on | `{adminsOnAdmins}` stored with `changedBy`/`changedAt` in `admin_policies.json`; the rank checks treat any read error as off |
+| GET/POST | `/api/admin/policies/safety_rules_for_admins` | admin read; owner write; no step-up | `{mode}` (`skip`, `block`, `full`) stored with `changedBy`/`changedAt`; nothing saved means `skip`, an unreadable file or value means `block`. On the branch `claude/bold-pasteur-gfch5s` only |
+| GET | `/api/server-center/members/{id}/timeouts` | staff who outrank the member, or a peer admin while the switch is on | until when, whether a report was behind it and its reason, and `canLift`; no channel or rule is named. Same branch only |
+| POST | `/api/server-center/members/{id}/timeouts/lift` | as above; on a peer admin not what the owner placed or what has no recorded placer | ends all of the member's community timeouts or none. Same branch only |
 | GET/POST | `/api/admin/policies/bots_paused` | admin read; owner write; **step-up** (minted within 120 s) only to resume | `{paused}` stored with `changedBy`/`changedAt` in `admin_policies.json`; an unreadable file or value means paused; the answer to a pause adds `inFlightSettled` |
 | GET/POST | `/api/admin/policies/channel_deletion` | admin read; owner write; no step-up | `{adminsMayDelete}` stored with `changedBy`/`changedAt`; anything but a stored `true` means only the owner deletes channels |
 | GET/POST | `/api/admin/policies/account_names` | admin read; owner write; no step-up | `{refuseLookAlikes}` stored with `changedBy`/`changedAt`; anything but a stored `false` refuses look-alike names |
