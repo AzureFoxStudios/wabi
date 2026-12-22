@@ -57,7 +57,7 @@ audit list shows every change with who/when. Nothing here ever requires restarti
 - **For registered members only.** Guests and bots cannot use private access.
 - **If the key file is damaged** (`tailcat/keys.json` in the data directory), only the owner's
   devices stay connected, and no key can be added, blocked or forgotten until the file is repaired
-  or restored. If the server is started with a damaged file, no device gets in, the owner's
+  or restored. The panel says so. If the server is started with a damaged file, no device gets in, the owner's
   included. The usual address keeps working. Do not delete the file: that also deletes every block.
 - **Same-box extras (future):** the data model already supports exposing other services on the
   same machine (a Minecraft server on localhost:25565) through the same UI — deliberately not

@@ -81,6 +81,31 @@ version ignores them. The helper machine itself is not told.
 6. The Private access panel moved to Admin › Infrastructure. The admin page that used to hold it no
    longer opens it, so nobody could turn private access on or see a device key in the app.
 
+7. A call helper code made by an admin who was since banned or is no longer an admin is refused, under
+   the default setting too. The answer does not say why. Codes for other kinds of helper are not
+   checked.
+
+## What the independent review found
+
+A reviewer agent attacked the finished branch. It found no way for a banned person to stay on or come
+back, no deadlock and no way round the setting. It proved these faults, repaired with tests that failed
+first:
+
+- With a damaged `keys.json` the desktop card told the owner "not registered", so they could not
+  connect although their device was accepted.
+- A banned admin's unused call helper code still paired a machine (older than this branch).
+- With a damaged `keys.json` the admin page said "No member keys yet".
+- A device shown as "unknown, stays out" stayed on the listener if its account broke while it ran.
+- After a server error the switch said "refused", although codes could already be cancelled.
+
+Left as they are:
+
+- While the owner's own account row cannot be read, sign-in refuses the owner too, so only a tunnel
+  that is already open or registered keeps working.
+- Any admin can still give a waiting media room (not a private chat they are not in) to a machine that
+  is already paired, with an address the admin types (`assign_room` in `api/media.rs`). No app uses it.
+  It should be closed before calls through helpers are switched on.
+
 ## Commits
 
 `0071936` private access, `641a114` call helper setting, `c24e053` screens.

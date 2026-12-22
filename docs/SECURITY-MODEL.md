@@ -223,7 +223,8 @@ names only a helper paired with the media relay power, and answers 204 when
 none is online. Who may add such a machine is the owner's choice (setting
 `call_helper_machines`; on the branch `claude/private-access-bans` only): the
 owner and admins while nothing is saved, the owner alone when the owner says so
-or the settings file cannot be read. The machine is sent the id of each chat
+or the settings file cannot be read. A code made by an admin who has since
+been banned or is no longer an admin is refused. The machine is sent the id of each chat
 whose call it carries, which for a direct message contains both account
 numbers. `docs/NETWORKING.md` says what the setting covers. A bot key still counts as an account
 credential for `GET /api/blobs/{hash}` and its `/meta` route, which since the
@@ -419,7 +420,9 @@ any other way in, and an address on the private network proves nothing about who
   ban fails. The listener restarts, which drops every open tunnel for a moment. A channel ban, a
   timeout or an IP ban does not count.
 - An account that cannot be read is left off and checked again. While `tailcat/keys.json` cannot be
-  read, everybody but the owner is left off.
+  read, everybody but the owner is left off. A row or file that breaks while the listener runs is
+  noticed the next time the list is worked out (a ban, a key change, a restart, or an admin opening
+  the page), not at the moment it breaks.
 - The owner's devices stay on in all of these cases, except after a start with an unreadable
   `keys.json`: then no device is known. The public or local address still works.
 - A ban does not lift or place a block on a device, and does not hide anything from whoever runs

@@ -197,7 +197,9 @@ Under "the owner alone":
 - admins see that such a code exists, but not its text;
 - switching to it cancels every unused call helper code, the owner's too, so the owner makes a fresh one afterwards.
 
-It does not cover other kinds of helper, machines already paired, removing a machine (any admin may) or community entry points. The built-in helper mode always asks for `media_relay`, so under "the owner alone" only the owner's code brings one online.
+Under either choice, a call helper code made by an admin stops working when that admin is banned from the server or is no longer an admin.
+
+The setting does not cover other kinds of helper, machines already paired, removing a machine (any admin may) or community entry points. The built-in helper mode always asks for `media_relay`, so under "the owner alone" only the owner's code brings one online.
 
 A call helper is sent the id of each chat whose call it carries. The id of a direct message contains both people's account numbers, so whoever runs the machine can tell who is in that call. A group's id does not name its members. Private calls are hidden from staff inside the app. That does not hide them from a helper machine that carries them, or from whoever runs the server. The machine is not told who made its pairing code; the server keeps that for the owner and admins.
 

@@ -79,7 +79,10 @@ listener allow-lists those keys whose owner passes the account check (hard rule 
 10. **An unreadable keys.json is not an empty one.** The owner's devices as last seen in it stay on
     (blocks included), everybody else's leave, the server tries again, and every key change is
     refused, so the blocks in the file are not overwritten. After a start with an unreadable file
-    nobody's devices are known.
+    nobody's devices are known. A row or file that breaks while the listener runs is noticed at the
+    next re-check; opening the admin view asks for one when it shows an unknown account or an
+    unreadable file. `/connect` answers 500 to a member while the file cannot be read, and gives the
+    owner the address.
 
 ## Where things are
 
