@@ -50,7 +50,8 @@ export interface MessageMenuInput {
 	/** Staff only, on a message in a shared room: link emoji on it to roles. */
 	onRoleReactions?: Action;
 	onEdit: Action;
-	onPin: Action;
+	/** Absent when the server would refuse this person's pin (messagePermissions.ts). */
+	onPin?: Action;
 	onTogglePersonalPin?: Action;
 	onReport?: Action;
 	onDelete: Action;
@@ -101,12 +102,14 @@ export function buildMessageMenu(input: MessageMenuInput): MenuEntry[] {
 
 	const edit: MenuEntry[] = [];
 	if (input.canEdit) edit.push({ id: 'edit', label: t('context_menu.edit_message'), icon: 'pencil', onSelect: input.onEdit });
-	edit.push({
-		id: 'pin',
-		label: input.isPinned ? t('context_menu.unpin_message') : t('context_menu.pin_message'),
-		icon: 'pin',
-		onSelect: input.onPin
-	});
+	if (input.onPin) {
+		edit.push({
+			id: 'pin',
+			label: input.isPinned ? t('context_menu.unpin_message') : t('context_menu.pin_message'),
+			icon: 'pin',
+			onSelect: input.onPin
+		});
+	}
 	if (input.onRoleReactions) {
 		edit.push({ id: 'role-reactions', label: t('context_menu.role_reactions'), icon: 'smilePlus', onSelect: input.onRoleReactions });
 	}

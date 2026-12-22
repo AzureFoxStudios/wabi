@@ -49,6 +49,11 @@ export function guestsAllowed(policy: AuthPolicy | null | undefined): boolean {
 	return policy.allowGuest === true && policy.mode !== 'invite' && policy.mode !== 'closed';
 }
 
+/** Whether a save stops guests being allowed. The server then signs out the guests already inside. */
+export function closesGuestAccess(before: AuthPolicy | null | undefined, after: AuthPolicy | null | undefined): boolean {
+	return guestsAllowed(before) && !guestsAllowed(after);
+}
+
 /**
  * The policy to save for a chosen mode. Guest access is carried forward as people saw it (and is
  * off under Invite only, which refuses guests), email checks are cleared because the server

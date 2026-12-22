@@ -16,6 +16,7 @@
   import { centerDmChannelId } from '$lib/layoutStoreStates';
   import { channels, channelMessages, currentUser, users, serverMembers, connected, channelUnreadCounts, createDM, joinChannel, markChannelAsRead, leaveGroup } from '$lib/socket';
   import type { Channel, User, Message } from '$lib/socket-types';
+  import { dmRefusalKey, isGuestAccount } from '$lib/guestAccount';
   import { getDmDirectoryKey } from '$lib/dmUserDirectory';
   import { buildDmPlaceholderChannel, findExistingDmChannel, getDmStableUserId, resolveDmOtherUser } from '$lib/dmConversations';
   import PeoplePicker from './PeoplePicker.svelte';
@@ -48,6 +49,8 @@
   const dispatch = createEventDispatcher<{ tabChange: { tab: 'messages' | 'friends' }; serverHome: void }>();
 
   let showPeoplePicker = false;
+  /** The server lets only registered members start conversations or groups. */
+  $: viewerIsGuest = isGuestAccount($currentUser);
   let showCreateGroup = false;
   let activeTab: 'messages' | 'friends' = 'messages';
   let pendingDmUser: User | null = null;
@@ -346,10 +349,11 @@
 
     pendingDmUser = null;
     // Plain words; the server's own text goes to the log, never the screen.
-    if (!result.ok) console.warn('[DMs] Could not start a conversation:', (result as { ok: false; error: string }).error);
+    const serverError = result.ok ? '' : (result as { ok: false; error: string }).error;
+    if (serverError) console.warn('[DMs] Could not start a conversation:', serverError);
     pendingDmError = result.ok
       ? $_('dm_hub.pending_created')
-      : $_('dm_hub.pending_failed');
+      : $_(dmRefusalKey(serverError) ?? 'dm_hub.pending_failed');
     showPeoplePicker = true;
   }
 
@@ -462,6 +466,7 @@
             on:keydown={(event) => { if (event.key === 'Escape' && hubQuery) { event.preventDefault(); hubQuery = ''; } }}
           />
         </label>
+        {#if !viewerIsGuest}
         <div class="w-split dm-hub-new">
           <button
             type="button"
@@ -480,6 +485,7 @@
             <Icon name="chevDown" size={16} />
           </Menu>
         </div>
+        {/if}
       {:else}
         <p class="dm-hub-b-note">{$_('dm_hub.people_on_server')}{#if $friendships.outgoing.length > 0}<span class="w-count">{$_('dm_hub.sent_count', { values: { count: $friendships.outgoing.length } })}</span>{/if}</p>
       {/if}
@@ -530,10 +536,12 @@
           as="p"
           icon="dm"
           title={batchMode ? $_('dm_hub.no_groups_leave') : $_('dm_hub.no_conversations')}
-          text={batchMode ? $_('dm_hub.no_groups_text') : $_('dm_hub.start_text')}
+          text={batchMode ? $_('dm_hub.no_groups_text') : viewerIsGuest ? $_('dm_hub.guest_text') : $_('dm_hub.start_text')}
         >
           {#snippet actions()}
-            <button type="button" class="w-btn" on:click={() => { if (batchMode) exitBatchMode(); else showPeoplePicker = true; }}>{batchMode ? $_('dm_hub.done') : $_('dm_hub.new_message')}</button>
+            {#if batchMode || !viewerIsGuest}
+              <button type="button" class="w-btn" on:click={() => { if (batchMode) exitBatchMode(); else showPeoplePicker = true; }}>{batchMode ? $_('dm_hub.done') : $_('dm_hub.new_message')}</button>
+            {/if}
           {/snippet}
         </EmptyState>
       {:else if shownChannels.length === 0}
@@ -887,12 +895,7 @@
     flex: none;
   }
 
-  /* Phones and coarse pointers: 44px targets, 56px rows; the masthead keeps its 96px rule. */
-  @media (pointer: coarse) {
-    .dm-hub-conversation {
-      min-height: 56px;
-    }
-  }
+  /* Phones: a two-line masthead; the masthead keeps its 96px rule. */
   @media (max-width: 768px) {
     .dm-hub-mast {
       padding: 0 16px;
@@ -917,6 +920,17 @@
     .dm-hub-mast {
       height: auto;
       min-height: var(--w-mast);
+    }
+  }
+  /* Coarse pointers: 44px targets, 56px rows. After the phone rules, which set 36px for a mouse. */
+  @media (pointer: coarse) {
+    .dm-hub-conversation {
+      min-height: 56px;
+    }
+    .dm-hub-seg > :global(button),
+    .dm-hub-find,
+    .dm-hub-new :global(.w-btn) {
+      height: 44px;
     }
   }
 

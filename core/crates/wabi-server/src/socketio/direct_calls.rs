@@ -85,7 +85,16 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
     let rejoining = data.get("rejoin").and_then(Value::as_bool) == Some(true);
     let group_intent = data.get("channelId").and_then(Value::as_str)
         .map(|id| advance_voice_intent(&socket, id, false));
-    if resolve_identity(&socket, &state).await.is_none() { return; }
+    let Some(identity) = resolve_identity(&socket, &state).await else { return; };
+    // Owner's answer, Guests question 3: a guest never rings anybody. A guest
+    // may answer a call and may join a group call that is already running.
+    let is_guest = identity.is_guest;
+    let guest_refusal = |target: &str| {
+        let _ = socket.emit("call-error", &json!({
+            "code": "guest_cannot_call", "message": "Guests cannot call people",
+            "channelId": data.get("channelId"), "targetUserId": target, "requestId": data.get("requestId"),
+        }));
+    };
     let my_stable_id = get_my_stable_id(&socket, &state.app.config.jwt_secret);
     let my_username = {
         let connected = state.connected_users.read().await;
@@ -187,6 +196,11 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
         let (invitees, existing_connected, is_video, ch_name) = {
             let mut sessions = state.group_call_sessions.write().await;
             if !voice_intent_current(&socket, &channel_id, false, intent) { return; }
+            if is_guest && sessions.get(&channel_id).is_none_or(|call| call.connected_participants.is_empty()) {
+                drop(sessions);
+                guest_refusal(&channel_id);
+                return;
+            }
             let session = sessions
                 .entry(channel_id.clone())
                 .or_insert_with(|| GroupCallSession {
@@ -220,7 +234,7 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
                 }
             }
 
-            let invitees: Vec<String> = if rejoining { Vec::new() } else { channel_members
+            let invitees: Vec<String> = if rejoining || is_guest { Vec::new() } else { channel_members
                     .iter()
                     .filter(|id| {
                         *id != &my_stable_id
@@ -303,6 +317,10 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
         .and_then(|v| v.as_str())
         .map(String::from)
     {
+        if is_guest {
+            guest_refusal(&target_id);
+            return;
+        }
         // A presence choice (including Invisible) is never call admission.
         // The stable room can receive an invite even when roster presence is
         // hidden; an offline member simply receives no live packet and the

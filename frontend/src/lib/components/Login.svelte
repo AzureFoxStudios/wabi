@@ -12,10 +12,9 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 	import { isCurrentTailcatProxy, restoreTailcatConnection } from '$lib/tailcatConnection';
 	import { isTauriRuntime } from '$lib/tauri-platform';
 	import { describeConnectionFailure, isNetworkFailure } from '$lib/connectionDiagnostics';
-	import { brandName, selectBrandConfig } from '$lib/branding';
+	import { brandConfig, brandName, selectBrandConfig, smallBrandLogo } from '$lib/branding';
 	import { currentSavedServer } from '$lib/savedServerStore';
 	import LaunchPanel from '$lib/components/login/LaunchPanel.svelte';
-	import LoginQRModal from '$lib/components/login/LoginQRModal.svelte';
 	import LoginConnectionPrompt from '$lib/components/login/LoginConnectionPrompt.svelte';
 	import { currentTheme } from '$lib/theme/themeStore';
 	import { communityDisplayFont } from '$lib/theme/displayFonts';
@@ -27,6 +26,9 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 	const dispatch = createEventDispatcher<{
 		login: { username: string; token?: string; authMethod: 'guest' | 'registered'; newlyRegistered?: boolean; mustChangePassword?: boolean };
 	}>();
+
+	/** Why the person is here, when it was not their choice (a guest visit the server ended). */
+	export let notice = '';
 
 	let authMode: 'login' | 'register' = 'login';
 	let guestExpanded = false;
@@ -93,12 +95,12 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 	$: activeLaunchPageConfig = showLaunchPanel ? launchPageConfig : null;
 	$: hostBrandName = neutralBranding ? '' : launchPageConfig?.brandName || fallbackBrand.name || brandName;
 	$: localeLabel = getAvailableLocales().find((locale) => locale.code === selectedLocale)?.label || selectedLocale;
-	$: hostLogoUrl = neutralBranding ? fallbackBrand.logoSmallUrl : launchPageConfig?.logoUrl || fallbackBrand.logoSmallUrl || '/wabi-logo.png';
+	$: hostLogoUrl = neutralBranding ? fallbackBrand.logoSmallUrl : smallBrandLogo(launchPageConfig?.logoUrl) || fallbackBrand.logoSmallUrl;
 	$: if (lastHostLogoUrl !== hostLogoUrl) {
 		lastHostLogoUrl = hostLogoUrl;
 		logoFailed = false;
 	}
-	$: displayLogoUrl = logoFailed ? '/wabi-logo.png' : hostLogoUrl;
+	$: displayLogoUrl = logoFailed ? brandConfig.logoSmallUrl : hostLogoUrl;
 	$: invertHostLogo = /(?:^|\/)(?:wabi-logo(?:-small)?\.(?:webp|png)|icon\.png)(?:\?|$)/i.test(hostLogoUrl);
 	$: atmosphereUrl = neutralBranding ? null : launchPageConfig?.backgroundImageUrl || null;
 	$: operatorPalette = hasOperatorLaunchStyling(launchPageConfig, neutralBranding);
@@ -453,6 +455,10 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 							</p>
 						</header>
 
+						{#if notice && !error}
+							<div class="w-notice w-notice--info login-notice" role="status"><Icon name="info" size={16} /><p class="w-notice__title">{notice}</p></div>
+						{/if}
+
 						{#if authMode === 'login'}
 							<form class="auth-form" on:submit|preventDefault={handleLogin}>
 								<label class="field-label">
@@ -586,6 +592,10 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 	</div>
 
 	{#if showQR}
-		<LoginQRModal {serverUrl} on:close={() => (showQR = false)} />
+		<!-- Loaded when asked for: the QR drawing code is not part of the first visit.
+		     A failed load is reported by failedScreenLoad.ts. -->
+		{#await import('$lib/components/login/LoginQRModal.svelte') then { default: LoginQRModal }}
+			<LoginQRModal {serverUrl} on:close={() => (showQR = false)} />
+		{/await}
 	{/if}
 </div>

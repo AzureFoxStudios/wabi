@@ -10,7 +10,6 @@
 	import {
 		channels,
 		currentChannel,
-		switchChannel,
 		createThread,
 		deleteChannel,
 		markMessagesAsRead,
@@ -85,10 +84,11 @@
 	import { _ } from '$lib/i18n';
 	import type { Channel } from '$lib/socket';
 	import { layoutStore } from '$lib/layoutStore';
-	import { compactShellTier, selectedDmChannelId } from '$lib/layoutStoreStates';
+	import { compactShellTier } from '$lib/layoutStoreStates';
 	import { currentSavedServer } from '$lib/savedServers';
 	import { resolveServerUrl } from '$lib/serverUrl';
 	import { openDetachedPanel } from '$lib/detachedPanels';
+	import { openChannel } from '$lib/channelNavigation';
 	import { openChannelInDock } from '$lib/channelDockPanels';
 	import { isTextLikeChannelType } from '$lib/channelTypes';
 	import { floatingPanelStore } from '$lib/windowing/floatingPanelStore';
@@ -373,9 +373,9 @@
 		const channel = $channels.find((candidate) => candidate.id === id);
 		if (!channel) return;
 		mobileTabQueue.closeAllAddonTabs();
-		switchChannel(id);
+		// The middle leaves an open private chat for the channel; one docked on the right stays.
+		openChannel(id);
 		if ($callMode === 'channel') channelCallPanelOpen.set(false);
-		if ($selectedDmChannelId) layoutStore.closeDM();
 		dispatch('close');
 	}
 	$: glimpseChannel = glimpseChannelId ? ($channels.find((c) => c.id === glimpseChannelId) || null) : null;
@@ -963,7 +963,7 @@
 			if ((createdType === 'lore' || createdType === 'planning') && createdId) {
 				// give the optimistic upsert a tick, then switch into it
 				await new Promise((r) => setTimeout(r, 50));
-				switchChannel(createdId);
+				openChannel(createdId);
 			}
 		} catch (error) {
 			createChannelError = error instanceof Error ? error.message : $_('chan_sidebar.err_create');

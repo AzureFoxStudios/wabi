@@ -881,6 +881,13 @@ textarea.w-field {
 	border-color: var(--w-line-strong);
 	color: var(--w-text);
 }
+/* A reaction this person can see but not press (guests). */
+.w-react.w-react--static {
+	border-color: var(--w-line);
+	box-shadow: none;
+	color: var(--w-mute);
+	cursor: default;
+}
 .w-react[aria-pressed='true'] {
 	border-color: color-mix(in srgb, var(--w-accent) 55%, transparent);
 	background: var(--w-accent-soft);

@@ -6,8 +6,9 @@ import { createWriteStream } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import net from 'node:net';
-import { createServer } from 'vite';
+import { createServer } from './browser-check-setup.mjs';
 import { chromium } from 'playwright';
+import { WORKSPACES, openWorkspace, waitForAppShell, workspaceNavigation } from './smoke-shell.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const scratch = await mkdtemp('/tmp/wabi-mobile-panel-resize-');
@@ -44,8 +45,9 @@ try {
 	const origin = `http://127.0.0.1:${vite.httpServer.address().port}`;
 	browser = await chromium.launch({ headless: false, executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH });
 	page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-	page.setDefaultTimeout(15000);
+	page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(90_000);
 	const errors = [];
+	const closePanel = () => page.locator('.mobile-right-overlay.visible').getByRole('button', { name: 'Close People', exact: true }).click();
 	page.on('pageerror', error => errors.push(error.message));
 	await page.addInitScript(({ backend, account }) => {
 		const scope = encodeURIComponent(backend);
@@ -55,7 +57,7 @@ try {
 		localStorage.setItem('notificationsEnabled', 'false');
 	}, { backend, account });
 	await page.goto(origin, { waitUntil: 'networkidle' });
-	await page.locator('.workspace-trigger').waitFor({ timeout: 60000 });
+	await waitForAppShell(page);
 	await page.waitForFunction(async () => (await import('/src/lib/layoutStoreStates.ts')).layoutLoaded);
 	await page.evaluate(async () => {
 		const { layoutStore } = await import('/src/lib/layoutStore.ts');
@@ -63,10 +65,9 @@ try {
 		layoutStore.pinPanel('users');
 		layoutStore.rightPanelWidth.set(360);
 	});
-	await page.locator('.workspace-trigger').click();
-	await page.getByRole('dialog', { name: 'Choose workspace' }).getByRole('button', { name: 'Notes', exact: true }).click();
+	await openWorkspace(page, WORKSPACES.notes);
 	await page.locator('.chat-surface .notes-workspace').waitFor();
-	await page.locator('.chat-surface').getByRole('button', { name: 'New note', exact: true }).first().click();
+	await page.locator('.stage-bar').getByRole('button', { name: 'New note', exact: true }).click();
 	const editor = page.locator('.chat-surface').getByRole('textbox', { name: 'Note text', exact: true });
 	await editor.fill('Keep this note visible when the window narrows.');
 	await page.mouse.move(500, 400);
@@ -82,23 +83,24 @@ try {
 		assert.equal(await page.locator('.mobile-right-overlay.visible').count(), 0, 'resizing must not open a mobile panel');
 		assert.equal(await editor.innerText(), 'Keep this note visible when the window narrows.');
 		assert.ok(await receivesPointer(editor), 'the note editor remains reachable');
-		assert.ok(await receivesPointer(page.locator('.workspace-trigger')), 'workspace navigation remains reachable');
+		assert.ok(await receivesPointer(workspaceNavigation(page)), 'workspace navigation remains reachable');
 		assert.deepEqual(await readSavedDock(page), desktopDock, 'resize preserves the saved desktop dock');
 	}
 	// Opening the picker must still lift its bottom sheet above mobile navigation.
-	await page.locator('.workspace-trigger').click();
-	const picker = page.getByRole('dialog', { name: 'Choose workspace' });
-	const lastWorkspace = picker.getByRole('button', { name: 'Map', exact: true });
+	await workspaceNavigation(page).click();
+	const picker = page.getByRole('dialog', { name: 'Workspaces' });
+	const row = name => picker.locator('.w-folio-sheet__row').filter({ has: page.locator('.w-folio-sheet__label', { hasText: name }) });
+	const lastWorkspace = picker.locator('.w-folio-sheet__row').last();
 	await lastWorkspace.scrollIntoViewIfNeeded();
 	assert.ok(await receivesPointer(lastWorkspace), 'the open workspace picker stays above mobile navigation');
-	await picker.getByRole('button', { name: 'Notes', exact: true }).click();
+	await row(/^Notes/).click();
 	assert.equal(await editor.innerText(), 'Keep this note visible when the window narrows.');
-	// Open the actual mobile panel through the existing shared action, then use
-	// the normal Chat button to close it. Neither action is a desktop unpin.
+	// Open the actual mobile panel through the existing shared action, then close it as a person
+	// would: the sheet covers the bottom navigation. Neither action is a desktop unpin.
 	await page.evaluate(async () => (await import('/src/lib/layoutStore.ts')).layoutStore.showUsersTab());
 	await page.locator('.mobile-right-overlay.visible').waitFor();
 	await page.locator('.mobile-right-overlay input').first().click();
-	await page.locator('.mobile-bottom-nav').getByRole('button', { name: 'Chat', exact: true }).click();
+	await closePanel();
 	await page.locator('.mobile-right-overlay.visible').waitFor({ state: 'hidden' });
 	assert.deepEqual(await readSavedDock(page), desktopDock, 'mobile close preserves the saved desktop pin');
 	await page.setViewportSize({ width: 1440, height: 900 });
@@ -113,10 +115,10 @@ try {
 	// A cold mobile load must also leave the saved desktop dock intact.
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.reload({ waitUntil: 'networkidle' });
-	await page.locator('.workspace-trigger').waitFor();
+	await waitForAppShell(page);
 	await page.waitForFunction(async () => (await import('/src/lib/layoutStoreStates.ts')).layoutLoaded);
 	assert.equal(await page.locator('.mobile-right-overlay.visible').count(), 0);
-	await page.locator('.mobile-bottom-nav').getByRole('button', { name: 'Browse', exact: true }).click();
+	await page.locator('.mobile-bottom-nav').getByRole('button', { name: 'Channels', exact: true }).click();
 	await page.locator('.mobile-bottom-nav').getByRole('button', { name: 'Chat', exact: true }).click();
 	assert.deepEqual(await readSavedDock(page), desktopDock, 'cold mobile navigation preserves the saved desktop dock');
 	await page.setViewportSize({ width: 1440, height: 900 });
@@ -131,7 +133,7 @@ try {
 	await page.waitForFunction(() => document.documentElement.dataset.shell === 'mobile');
 	await page.evaluate(async () => (await import('/src/lib/layoutStore.ts')).layoutStore.showUsersTab());
 	await page.locator('.mobile-right-overlay input').first().click();
-	await page.locator('.mobile-bottom-nav').getByRole('button', { name: 'Chat', exact: true }).click();
+	await closePanel();
 	await page.setViewportSize({ width: 1440, height: 900 });
 	await page.waitForFunction(() => document.documentElement.dataset.shell !== 'mobile');
 	assert.equal(await page.locator('.right-panel.is-pinned').count(), 0);

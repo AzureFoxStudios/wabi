@@ -1,6 +1,6 @@
 // Headful, isolated media harness. Does not load Wabi accounts, connect to a
 // deployed server, acquire real microphones, or play sound through speakers.
-import { createServer } from 'vite';
+import { createServer } from './browser-check-setup.mjs';
 import { chromium } from 'playwright';
 import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
@@ -26,7 +26,7 @@ const server = await createServer({
 		resolveId(id, importer) {
 			if (id === '$app/environment') return '\0audio-smoke-environment';
 			const entry = id.replace(root + 'src/lib/', '$lib/').replace(/\.ts$/, '');
-			if (importer?.split('?')[0].endsWith('/AudioSettingsTab.svelte') && ['$lib/calling', '$lib/desktopHelper', '$lib/callRecording', '$lib/i18n'].includes(entry)) {
+			if (importer?.split('?')[0].endsWith('/AudioSettingsTab.svelte') && ['$lib/calling', '$lib/desktopHelper', '$lib/callRecording'].includes(entry)) {
 				return fileURLToPath(new URL('../test/audio-settings-boundaries.ts', import.meta.url));
 			}
 		},
@@ -45,7 +45,7 @@ let browser;
 try {
 	await server.listen();
 	const address = server.httpServer.address();
-	browser = await chromium.launch({ headless: false });
+	browser = await chromium.launch({ headless: false, executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH || undefined });
 	const page = await browser.newPage();
 	page.on('console', message => { if (message.type() === 'error' || message.type() === 'warning') console.error('[browser]', message.text()); });
 	page.on('pageerror', error => console.error('[browser]', error.stack || error.message));

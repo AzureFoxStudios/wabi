@@ -184,6 +184,7 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
                 if m.get("id").and_then(|v| v.as_str()) == Some(message_id.as_str()) {
                     m["text"] = json!(new_text);
                     m["isEdited"] = json!(true);
+                    if let Some(message) = m.as_object_mut() { message.remove("entities"); }
                     if e2ee { m["encrypted"] = json!(true); }
                     found_in_session = true;
                     break;
@@ -254,6 +255,15 @@ async fn on_toggle_pin(socket: SocketRef, data: Value, state: SioState, io: Sock
         );
         return;
     }
+    // A timeout stops every write path, and a pin is stored for everyone.
+    let Some(blacklist) = state.app.get_blacklist().await else {
+        let _ = socket.emit("pin-error", &json!({"messageId": message_id, "error": "Channel restrictions could not be checked"}));
+        return;
+    };
+    if blacklist.is_channel_timed_out(&channel_id, user_id).await.is_some() {
+        let _ = socket.emit("pin-error", &json!({"messageId": message_id, "code": "timed_out", "error": "You are timed out in this channel."}));
+        return;
+    }
     // In a community channel staff pin another account's message only when
     // they strictly outrank its author; an unresolved author is left to the
     // owner. Pinning inside a DM or group is unchanged. With the owner's
@@ -285,20 +295,34 @@ async fn on_toggle_pin(socket: SocketRef, data: Value, state: SioState, io: Sock
         }
     }
 
-    let mut new_pinned = false;
+    // Same boundary as sends and clears: a pin never rewrites a message that a
+    // history clear is removing.
+    let _retention_guard = state.app.retention_policy_lock.lock().await;
+    // The stored pin is the truth. Only a Live message, which is never stored,
+    // keeps its pin in memory.
+    let stored = match state.app.wdb.toggle_message_pin(&message_id, user_id as u64).await {
+        Ok(stored) => stored,
+        Err(error) => {
+            warn!("[sio] pin of message {message_id} not confirmed: {error}");
+            let _ = socket.emit("pin-error", &json!({"messageId": message_id, "code": "persistence_unconfirmed", "error": "The pin could not be saved. Try again."}));
+            return;
+        }
+    };
+    let mut new_pinned = stored;
     {
         let mut session = state.app.session_messages.write().await;
-        if let Some(msgs) = session.get_mut(&channel_id) {
-            for m in msgs.iter_mut() {
-                if m.get("id").and_then(|v| v.as_str()) == Some(message_id.as_str()) {
-                    let current = m.get("isPinned").and_then(|v| v.as_bool()).unwrap_or(false);
-                    new_pinned = !current;
-                    m["isPinned"] = json!(new_pinned);
-                    break;
-                }
-            }
+        if let Some(m) = session.get_mut(&channel_id)
+            .and_then(|msgs| msgs.iter_mut().find(|m| m.get("id").and_then(Value::as_str) == Some(message_id.as_str())))
+        {
+            let live = !m.get("isPinned").and_then(Value::as_bool).unwrap_or(false);
+            let pinned = *new_pinned.get_or_insert(live);
+            m["isPinned"] = json!(pinned);
         }
     }
+    let Some(new_pinned) = new_pinned else {
+        let _ = socket.emit("pin-error", &json!({"messageId": message_id, "error": "Message not found in channel"}));
+        return;
+    };
 
     let _ = io.to(channel_id.clone()).emit(
         "message-pinned",

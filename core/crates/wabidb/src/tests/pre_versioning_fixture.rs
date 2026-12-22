@@ -67,7 +67,9 @@ fn describe_value(index: &str, value: &[u8]) -> String {
         "channel_members" => show(channel_members::decode_record(value)),
         // The three secondary indexes store the message event payload itself.
         "messages" | "messages_by_channel" | "messages_by_author" | "messages_by_channel_time" => {
-            show(messages::decode_record(value))
+            // The committed description predates version 2: a message without
+            // version-2 details must read exactly as it did then.
+            show(messages::decode_record(value)).replace(&format!(", extras: {:?}", messages::MessageExtras::default()), "")
         }
         "reactions" => show(reactions::decode_reaction(value)),
         "emotes" => show(emotes::decode_record(value)),
@@ -786,4 +788,75 @@ async fn raw_event_payloads_pass_offline_inspection() {
     assert!(matches!(matches, Ok(true)), "{:?}", matches.map_err(|e| e.to_string()));
     // This build wrote a read model on the way; its rows were compared too.
     assert!(inspect_receipt(&data).await.unwrap().read_model_compared);
+}
+
+/// Old and new message layouts in one directory. An unversioned message from
+/// the committed fixture is pinned by this build (its latest record is then
+/// version 2, its older ones stay as they were) and a reply with a GIF is
+/// added. The directory must read the same from the saved files, from the log
+/// without the snapshot, from the log without the read model, and from the log
+/// alone, and offline inspection must agree each time a saved state exists.
+#[tokio::test]
+async fn message_versions_mix_in_a_directory_from_before_versioning() {
+    use messages::{MessageExtras, MessagesProjection};
+    let scratch = scratch_copy();
+    let data = scratch.path().join("data");
+    let old = sample::message();
+    let mut pinned = old.clone();
+    pinned.extras.is_pinned = true;
+    let reply = messages::MessageRecord {
+        message_id: "reply-after-upgrade".into(),
+        created_at_micros: old.created_at_micros + 1_000,
+        extras: MessageExtras {
+            reply_to: Some(old.message_id.clone()),
+            gif_url: Some("https://media.example.com/a.gif".into()),
+            ..Default::default()
+        },
+        ..old.clone()
+    };
+    let engine = reopen(&data).await;
+    for (kind, record) in [("message_edited", &pinned), ("message_created", &reply)] {
+        let (response_tx, _response_rx) = tokio::sync::oneshot::channel();
+        engine
+            .run_command(CommandCommit {
+                room_owner_precondition: None,
+                caller_user_id: 7,
+                caller_device_id: "fixture".into(),
+                command_name: "fixture_message".into(),
+                idempotency_key: None,
+                events: vec![event("ch_general", 1, kind, messages::encode_record(record))],
+                essential: true,
+                response_tx,
+            })
+            .await
+            .unwrap();
+    }
+    let live = describe_state(&engine.projection_state());
+    drop(engine);
+    drop(super::wait_for_stopped_engine(&data).await);
+
+    let snapshot = ProjectionState::snapshot_path(&data);
+    let read_model = ProjectionState::read_model_path(&data);
+    for (case, removed) in [
+        ("saved files", vec![]),
+        ("no snapshot", vec![&snapshot]),
+        ("no read model", vec![&read_model]),
+        ("log alone", vec![&snapshot, &read_model]),
+    ] {
+        for file in removed {
+            std::fs::remove_file(file).unwrap();
+        }
+        let engine = reopen(&data).await;
+        let state = engine.projection_state();
+        let read = |id: &str| MessagesProjection::get_message(&state, "ch_general", id).unwrap().unwrap();
+        assert_eq!(read(&old.message_id), pinned, "{case}");
+        assert_eq!(read(&reply.message_id), reply, "{case}");
+        let described = describe_state(&state);
+        assert_eq!(described, live, "{case}");
+        assert!(!described.contains("DECODE ERROR"), "{case}: {described}");
+        drop(engine);
+        drop(super::wait_for_stopped_engine(&data).await);
+        let receipt = inspect_receipt(&data).await.unwrap();
+        assert!(receipt.persisted_projection_matches && receipt.read_model_compared, "{case}");
+    }
 }

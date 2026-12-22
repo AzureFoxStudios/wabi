@@ -195,6 +195,44 @@ pub struct Message {
     /// File attachments uploaded with the message.
     #[serde(default)]
     pub files: Vec<FileAttachmentRecord>,
+    #[serde(default)]
+    pub extras: MessageExtras,
+}
+
+/// What a message carries besides its text and files. Stored from version 2 of
+/// the message record on; older messages have none of it. **Part of a durable
+/// record**: changing these fields needs a new record version.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MessageExtras {
+    pub is_pinned: bool,
+    /// Id of the message this one answers. The quoted words are not stored,
+    /// so a quote can never outlive the deletion of what it quotes.
+    pub reply_to: Option<String>,
+    pub gif_url: Option<String>,
+    pub emoji_url: Option<String>,
+    pub emoji_name: Option<String>,
+    /// JSON list of the marked places, pages and people inside the text.
+    pub entities_json: Option<String>,
+}
+
+impl MessageExtras {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The kind of message the app draws. Derived, so messages stored before
+    /// version 2 that carry files are drawn as files too.
+    pub fn message_type(&self, has_files: bool) -> &'static str {
+        if self.gif_url.is_some() {
+            "gif"
+        } else if self.emoji_url.is_some() {
+            "emoji"
+        } else if has_files {
+            "file"
+        } else {
+            "text"
+        }
+    }
 }
 
 /// A reaction on a message.
@@ -953,6 +991,7 @@ mod tests {
             is_deleted: false,
             is_spoiler: false,
             files: vec![],
+            extras: Default::default(),
         };
         let s = serde_json::to_string(&m).unwrap();
         let back: Message = serde_json::from_str(&s).unwrap();
@@ -996,6 +1035,7 @@ mod tests {
             is_deleted: false,
             is_spoiler: false,
             files: vec![],
+            extras: Default::default(),
         };
         let json = serde_json::to_string(&m).unwrap();
         let back: Message = serde_json::from_str(&json).unwrap();

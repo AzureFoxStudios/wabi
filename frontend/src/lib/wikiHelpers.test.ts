@@ -1,6 +1,10 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, test } from 'bun:test';
 import {
 	buildWikiTree,
+	canDeleteWikiPage,
+	wikiChildPages,
 	extractWikiHeadings,
 	formatWikiCitationMarkdown,
 	getWikiBreadcrumbs,
@@ -199,5 +203,44 @@ describe('wiki reading', () => {
 		expect(ids).toEqual(['p-weekly-rhythm', 'p-weekly-rhythm-2', 'p-weekly-rhythm-2-2', 'p-weekly-rhythm-2-3']);
 		const reversed = headingAnchorIds(['Weekly rhythm 2', 'Weekly rhythm', 'Weekly rhythm'], 'p');
 		expect(new Set(reversed).size).toBe(3);
+	});
+});
+
+describe('deleting a wiki page', () => {
+	const by = (authorUserId: number) => page({ authorUserId });
+	const viewer = (dbUserId: number, highestRole: string) => ({ dbUserId, highestRole });
+
+	test('the author may, in every kind of room, guests and Announcement rooms included', () => {
+		for (const type of ['wiki', 'announcement', 'dm', 'group']) expect(canDeleteWikiPage(viewer(7, 'member'), by(7), 'member', type)).toBe(true);
+		expect(canDeleteWikiPage(viewer(9, 'guest'), by(9), 'guest', 'wiki')).toBe(true);
+	});
+	test('others may only from moderator up, and only over a lower rank', () => {
+		expect(canDeleteWikiPage(viewer(8, 'member'), by(7), 'member', 'wiki')).toBe(false);
+		expect(canDeleteWikiPage(viewer(8, 'guest'), by(7), 'member', 'wiki')).toBe(false);
+		expect(canDeleteWikiPage(viewer(8, 'mod'), by(7), 'member', 'wiki')).toBe(true);
+		expect(canDeleteWikiPage(viewer(8, 'mod'), by(7), 'mod', 'wiki')).toBe(false);
+		expect(canDeleteWikiPage(viewer(8, 'mod'), by(7), 'owner', 'wiki')).toBe(false);
+		expect(canDeleteWikiPage(viewer(8, 'admin'), by(7), 'admin', 'wiki')).toBe(false);
+		expect(canDeleteWikiPage(viewer(8, 'owner'), by(7), 'admin', 'wiki')).toBe(true);
+	});
+	test('staff rank does not reach private conversations', () => {
+		for (const type of ['dm', 'group']) expect(canDeleteWikiPage(viewer(8, 'owner'), by(7), 'member', type)).toBe(false);
+	});
+	test('nobody signed in may not', () => {
+		expect(canDeleteWikiPage(null, by(0), null, 'wiki')).toBe(false);
+	});
+	test('sub-pages of a deleted page stay and stand at the top level', () => {
+		const pages = [page({ pageId: 'root' }), page({ pageId: 'child', parentPageId: 'root' }), page({ pageId: 'grandchild', parentPageId: 'child' })];
+		expect(wikiChildPages(pages, 'root').map((entry) => entry.pageId)).toEqual(['child']);
+		const after = buildWikiTree(pages.filter((entry) => entry.pageId !== 'root'));
+		expect(after.map((node) => node.page.pageId)).toEqual(['child']);
+		expect(after[0].children.map((node) => node.page.pageId)).toEqual(['grandchild']);
+	});
+	test('the page menu has it, behind a confirmation', () => {
+		const source = readFileSync(join(import.meta.dir, 'components', 'WikiChannel.svelte'), 'utf8');
+		const handler = source.slice(source.indexOf('async function handleDeletePage'), source.indexOf('$: shareRecord'));
+		expect(handler.indexOf('await confirmAction(')).toBeGreaterThan(-1);
+		expect(handler.indexOf('await confirmAction(')).toBeLessThan(handler.indexOf('await deleteWikiPage('));
+		expect(source).toContain('...(canDeletePage ? [');
 	});
 });

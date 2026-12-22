@@ -3,11 +3,11 @@
 	import { onMount } from 'svelte';
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { getAuthToken } from '$lib/authSession';
-	import { currentUser } from '$lib/socket';
+	import { channels, currentUser } from '$lib/socket';
+	import { caseActionChoices, reportRoomLabel, type CaseActionKind } from '$lib/moderationCase';
 
 	type ReportStatus = 'open' | 'reviewing' | 'resolved' | 'dismissed';
 	type StaffComment = { id: string; authorUserId: number; authorUsername: string; body: string; createdAt: string };
-	type CaseActionKind = 'server_ban' | 'channel_ban' | 'channel_timeout' | 'lift_server_ban' | 'lift_channel_ban' | 'lift_channel_timeout';
 	type CaseAction = { id: string; kind: CaseActionKind; actorUsername: string; targetUserId: number; reason: string; createdAt: string; expiresAt: string | null; outcome: string };
 	type Report = {
 		id: string; source: string; channelId: string; messageId: string; messageSnapshot: string;
@@ -29,6 +29,9 @@
 	let actionMinutes: Record<string, number> = $state({});
 	let confirmRedaction: Record<string, boolean> = $state({});
 	const canRemoveEvidence = $derived($currentUser?.highestRole?.toLowerCase() === 'owner');
+
+	const choicesFor = (report: { channelId: string }) => caseActionChoices($currentUser?.highestRole, report.channelId, $channels);
+	const chosenKind = (report: { id: string; channelId: string }) => actionKind[report.id] ?? choicesFor(report)[0]?.kind;
 
 	const openCount = $derived(reports.filter(r => r.status === 'open').length);
 	const reviewingCount = $derived(reports.filter(r => r.status === 'reviewing').length);
@@ -80,7 +83,8 @@
 	}
 
 	async function applyAction(report: Report) {
-		const kind = actionKind[report.id] ?? 'channel_timeout';
+		const kind = chosenKind(report);
+		if (!kind) return;
 		busy = report.id; error = '';
 		try {
 			await request(`/reports/${encodeURIComponent(report.id)}/action`, {
@@ -90,8 +94,9 @@
 			actionOpen[report.id] = false;
 			await refresh();
 		} catch (cause) {
-			error = cause instanceof Error ? cause.message : $_('mod.action_failed');
+			// The reload shows the case as the server has it now; it clears the notice, so say why last.
 			await refresh();
+			error = cause instanceof Error ? cause.message : $_('mod.action_failed');
 		} finally { busy = null; }
 	}
 
@@ -139,7 +144,7 @@
 		{#each reports as report (report.id)}
 			<article class:closed={report.status === 'resolved' || report.status === 'dismissed'}>
 				<header>
-					<div class="report-title"><span class="status {report.status}">{$_('mod.status_' + report.status)}</span><strong>{report.reason}</strong><span>#{report.channelId}</span></div>
+					<div class="report-title"><span class="status {report.status}">{$_('mod.status_' + report.status)}</span><strong>{report.reason}</strong><span>{reportRoomLabel(report.channelId, $channels, $_)}</span></div>
 					<time>{when(report.createdAt)}</time>
 				</header>
 				<div class="people"><span>{report.source === 'safety_flag' ? $_('mod.flagged_message') : $_('mod.reported_message')} {$_('mod.by_author')} <strong>@{report.authorUsername}</strong></span><span>{report.source === 'safety_flag' ? $_('mod.safety_rule') : $_('mod.reported_by', { values: { name: report.reporterUsername } })}</span>{#if report.assignedToUsername}<span>{$_('mod.assigned_to', { values: { name: report.assignedToUsername } })}</span>{/if}</div>
@@ -157,18 +162,14 @@
 					{#if canRemoveEvidence && report.messageSnapshot && !report.evidenceDeletedAt}<button class="quiet" onclick={() => confirmRedaction[report.id] = !confirmRedaction[report.id]} disabled={busy === report.id}>{$_('mod.remove_snapshot')}</button>{/if}
 				</div>
 				{#if confirmRedaction[report.id] && !report.evidenceDeletedAt}<div class="notice">{$_('mod.confirm_removal_text')} <button onclick={() => removeEvidence(report)} disabled={busy === report.id}>{$_('mod.confirm_removal')}</button></div>{/if}
-				{#if actionOpen[report.id]}
+				{#if actionOpen[report.id] && !choicesFor(report).length}<p class="notice">{$_('mod.private_admin_only')}</p>
+				{:else if actionOpen[report.id]}
 					<section class="case-action-form">
 						<p>{$_('mod.action_form_desc', { values: { name: report.authorUsername } })}</p>
 						<label>{$_('ffxiv.kind_action')}<select bind:value={actionKind[report.id]}>
-							<option value="channel_timeout">{$_('mod.opt_channel_timeout')}</option>
-							<option value="channel_ban">{$_('mod.opt_channel_ban')}</option>
-							<option value="server_ban">{$_('mod.opt_server_ban')}</option>
-							<option value="lift_channel_timeout">{$_('mod.opt_lift_channel_timeout')}</option>
-							<option value="lift_channel_ban">{$_('mod.opt_lift_channel_ban')}</option>
-							<option value="lift_server_ban">{$_('mod.opt_lift_server_ban')}</option>
+							{#each choicesFor(report) as choice (choice.kind)}<option value={choice.kind}>{$_(choice.labelKey)}</option>{/each}
 						</select></label>
-						{#if (actionKind[report.id] ?? 'channel_timeout') === 'channel_timeout'}<label>{$_('mod.minutes')}<input type="number" min="1" max="10080" bind:value={actionMinutes[report.id]} placeholder="10" /></label>{/if}
+						{#if chosenKind(report) === 'channel_timeout'}<label>{$_('mod.minutes')}<input type="number" min="1" max="10080" bind:value={actionMinutes[report.id]} placeholder="10" /></label>{/if}
 						<label>{$_('mod.reason')}<input bind:value={actionReason[report.id]} placeholder={report.reason} maxlength="280" /></label>
 						<button onclick={() => applyAction(report)} disabled={busy === report.id}>{$_('mod.apply_action')}</button>
 					</section>
@@ -198,6 +199,6 @@
 </div>
 
 <style>
-	.mod-center{display:grid;gap:18px}.hero{display:flex;justify-content:space-between;gap:24px;align-items:flex-start;padding:24px;border:1px solid var(--w-line-strong);border-radius:18px;background:linear-gradient(135deg,var(--w-raise),var(--w-bg2))}.hero h2{margin:4px 0 6px;font-size:1.7rem}.hero p{margin:0;color:var(--w-mute);max-width:720px}.eyebrow{text-transform:uppercase;letter-spacing:.11em;font-size:.72rem;color:var(--w-mute)}button{font:inherit;cursor:pointer;border:1px solid var(--w-line-strong);border-radius:10px;background:var(--w-bg2);color:var(--w-text);padding:9px 13px}button:hover{background:var(--w-raise)}button:disabled{opacity:.5;cursor:not-allowed}.summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.summary div{padding:18px;border:1px solid var(--w-line-strong);border-radius:14px;background:var(--w-raise);display:grid;gap:3px}.summary strong{font-size:1.6rem}.summary span,.people,time{color:var(--w-mute);font-size:.86rem}.queue{display:grid;gap:12px}.queue article{padding:18px;border:1px solid var(--w-line-strong);border-radius:16px;background:var(--w-raise)}.queue article.closed{opacity:.78}.queue header{display:flex;justify-content:space-between;gap:16px}.report-title{display:flex;align-items:center;gap:9px;flex-wrap:wrap}.status{font-size:.72rem;text-transform:uppercase;letter-spacing:.06em;border:1px solid var(--w-line-strong);border-radius:999px;padding:3px 8px}.status.open,.status.reviewing{background:var(--w-raise)}.people{display:flex;gap:14px;flex-wrap:wrap;margin:10px 0}blockquote{margin:12px 0;padding:14px 16px;border-left:3px solid var(--w-accent);background:var(--w-bg2);border-radius:0 10px 10px 0;white-space:pre-wrap}.notice,.staff-note{padding:10px 12px;border:1px solid var(--w-line-strong);border-radius:10px;background:var(--w-bg2);color:var(--w-mute)}.reporter-comment{color:var(--w-mute)}.actions{display:flex;gap:8px;flex-wrap:wrap}.quiet{margin-left:auto}.staff-thread{margin-top:14px;padding-top:14px;border-top:1px solid var(--w-line-strong);display:grid;gap:10px}.comment{padding:10px 12px;background:var(--w-bg2);border-radius:10px}.comment div{display:flex;justify-content:space-between}.comment p{margin:5px 0 0;white-space:pre-wrap}.comment-box{display:flex;gap:8px}.comment-box textarea{flex:1;resize:vertical;background:var(--w-bg2);border:1px solid var(--w-line-strong);border-radius:10px;padding:10px;color:var(--w-text);font:inherit}.error{padding:12px;border:1px solid var(--w-danger);border-radius:10px}.empty{padding:28px;border:1px dashed var(--w-line-strong);border-radius:14px;display:grid;text-align:center;gap:4px;color:var(--w-mute)}.empty strong{color:var(--w-text)}@media(max-width:720px){.hero{display:grid}.summary{grid-template-columns:1fr}.queue header{display:grid}.quiet{margin-left:0}.comment-box{display:grid}}
+	.mod-center{display:grid;gap:18px}.hero{display:flex;justify-content:space-between;gap:24px;align-items:flex-start;padding:24px;border:1px solid var(--w-line-strong);border-radius:18px;background:linear-gradient(135deg,var(--w-raise),var(--w-bg2))}.hero h2{margin:4px 0 6px;font-size:1.7rem}.hero p{margin:0;color:var(--w-mute);max-width:720px}.eyebrow{text-transform:uppercase;letter-spacing:.11em;font-size:.72rem;color:var(--w-mute)}button{font:inherit;cursor:pointer;border:1px solid var(--w-line-strong);border-radius:10px;background:var(--w-bg2);color:var(--w-text);padding:9px 13px}button:hover{background:var(--w-raise)}button:disabled{opacity:.5;cursor:not-allowed}.summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.summary div{padding:18px;border:1px solid var(--w-line-strong);border-radius:14px;background:var(--w-raise);display:grid;gap:3px}.summary strong{font-size:1.6rem}.summary span,.people,time{color:var(--w-mute);font-size:.86rem}.queue{display:grid;gap:12px}.queue article{padding:18px;border:1px solid var(--w-line-strong);border-radius:16px;background:var(--w-raise)}.queue article.closed{opacity:.78}.queue header{display:flex;justify-content:space-between;gap:16px}.report-title{display:flex;align-items:center;gap:9px;flex-wrap:wrap}.status{font-size:.72rem;text-transform:uppercase;letter-spacing:.06em;border:1px solid var(--w-line-strong);border-radius:999px;padding:3px 8px;color:var(--w-text)}.status.open,.status.reviewing{background:var(--w-raise)}.people{display:flex;gap:14px;flex-wrap:wrap;margin:10px 0}blockquote{margin:12px 0;padding:14px 16px;border-left:3px solid var(--w-accent);background:var(--w-bg2);border-radius:0 10px 10px 0;white-space:pre-wrap}.notice,.staff-note{padding:10px 12px;border:1px solid var(--w-line-strong);border-radius:10px;background:var(--w-bg2);color:var(--w-mute)}.reporter-comment{color:var(--w-mute)}.actions{display:flex;gap:8px;flex-wrap:wrap}.quiet{margin-left:auto}.staff-thread{margin-top:14px;padding-top:14px;border-top:1px solid var(--w-line-strong);display:grid;gap:10px}.comment{padding:10px 12px;background:var(--w-bg2);border-radius:10px}.comment div{display:flex;justify-content:space-between}.comment p{margin:5px 0 0;white-space:pre-wrap}.comment-box{display:flex;gap:8px}.comment-box textarea{flex:1;resize:vertical;background:var(--w-bg2);border:1px solid var(--w-line-strong);border-radius:10px;padding:10px;color:var(--w-text);font:inherit}.error{padding:12px;border:1px solid var(--w-danger);border-radius:10px}.empty{padding:28px;border:1px dashed var(--w-line-strong);border-radius:14px;display:grid;text-align:center;gap:4px;color:var(--w-mute)}.empty strong{color:var(--w-text)}@media(max-width:720px){.hero{display:grid}.summary{grid-template-columns:1fr}.queue header{display:grid}.quiet{margin-left:0}.comment-box{display:grid}}
 	.case-action-form,.case-history{margin-top:14px;padding:14px;border:1px solid var(--w-line-strong);border-radius:12px;background:var(--w-bg2);display:grid;gap:10px}.case-action-form p{margin:0;color:var(--w-mute);font-size:.86rem}.case-action-form label{display:grid;gap:5px;font-size:.84rem}.case-action-form input,.case-action-form select{min-width:0;padding:9px 11px;border:1px solid var(--w-line-strong);border-radius:9px;background:var(--w-raise);color:var(--w-text);font:inherit}.case-action-form button{justify-self:start}.case-history div{display:grid;gap:3px}.case-history small{color:var(--w-mute)}
 </style>

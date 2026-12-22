@@ -28,6 +28,13 @@ export function serviceRoleServicesLocked(roleId: string, actorRole: string | nu
 	return (actorRole ?? '').toLowerCase() !== 'owner' && (roleId === 'builtin:owner' || roleId === 'builtin:admin');
 }
 
+const STAFF_ROLES = new Set(['owner', 'admin', 'mod', 'moderator']);
+
+/** The roles to offer for an account: a bot is never staff (socketio/wiring_handlers.rs, assign-role). */
+export function rolesOfferedTo<Role extends string>(target: { isBot?: boolean } | null | undefined, roles: readonly Role[]): Role[] {
+	return target?.isBot === true ? roles.filter((role) => !STAFF_ROLES.has(role.toLowerCase())) : [...roles];
+}
+
 type RemovalAnswer = { status: number; body: unknown };
 
 /**

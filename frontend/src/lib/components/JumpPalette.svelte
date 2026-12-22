@@ -66,7 +66,8 @@
 		type PendingPaletteKey
 	} from '$lib/jumpIndex';
 	import { buildMixedRoot, splitRootSections } from '$lib/components/sidebar/channelSidebarHelpers';
-	import { channels, currentChannel, switchChannel } from '$lib/channelStore';
+	import { channels, currentChannel } from '$lib/channelStore';
+	import { openChannel } from '$lib/channelNavigation';
 	import { channelUnreadCounts, markChannelAsRead, markMessagesAsRead } from '$lib/messageStore';
 	import { currentUser, serverMembers, users, voiceChannelMembers } from '$lib/presenceStore';
 	import type { Channel, User } from '$lib/socket-types';
@@ -599,7 +600,7 @@
 	function runStep(step: JumpStep): void {
 		switch (step.kind) {
 			case 'channel':
-				switchChannel(step.channelId);
+				openChannel(step.channelId);
 				break;
 			case 'view':
 				selectView(step.view);

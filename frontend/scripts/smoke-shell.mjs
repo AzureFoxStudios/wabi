@@ -20,6 +20,21 @@ export async function waitForAppShell(page, { timeout = 60000 } = {}) {
 	await page.locator('.main-content .chat-surface').waitFor({ state: 'visible', timeout });
 }
 
+/** The workspaces by the names the checks use: view id and the label people see. */
+export const WORKSPACES = {
+	chat: { view: 'messages', label: 'Chat' },
+	files: { view: 'files', label: 'Files' },
+	whiteboard: { view: 'whiteboard', label: 'Whiteboard' },
+	media: { view: 'media', label: 'Media' },
+	calls: { view: 'voice', label: 'Calls' },
+	project: { view: 'lore', label: 'Project' },
+	map: { view: 'map', label: 'Map' },
+	planner: { view: 'planner', label: 'My Planner' },
+	notes: { view: 'notes', label: 'Notes' },
+	reader: { view: 'reader', label: 'Reader' },
+	model: { view: 'model', label: '3D viewer' }
+};
+
 /** The control that opens workspace navigation in the current viewport. */
 export function workspaceNavigation(page) {
 	return page.locator('.stage-bar .w-folio-trigger:visible, .stage-bar .w-folio:visible').first();
@@ -32,6 +47,18 @@ export function workspaceNavigation(page) {
  */
 export async function openWorkspace(page, { view, label, channel = 'general' }) {
 	await waitForAppShell(page);
+	// Just after a sign-in the masthead shows for a moment and then gives way to the server
+	// Welcome hub. A try that loses it that way starts over; any other failure is final.
+	for (let tries = 1; ; tries++) {
+		try {
+			return await switchWorkspace(page, view, label, channel, tries < 3 ? 5000 : 15000);
+		} catch (error) {
+			if (tries === 3 || await page.locator('.stage-bar').isVisible()) throw error;
+		}
+	}
+}
+
+async function switchWorkspace(page, view, label, channel, timeout) {
 	// A fresh owner lands on the server Welcome hub, which has no StageBar; open a text channel
 	// first, as a person would, so the workspace masthead is there to navigate from.
 	if (!(await page.locator('.stage-bar').isVisible())) {
@@ -42,23 +69,23 @@ export async function openWorkspace(page, { view, label, channel = 'general' }) 
 	}
 	const phoneTrigger = page.locator('.stage-bar .w-folio-trigger');
 	if (await phoneTrigger.isVisible()) {
-		await phoneTrigger.click();
+		await phoneTrigger.click({ timeout });
 		const sheet = page.getByRole('dialog', { name: 'Workspaces' });
-		await sheet.locator('.w-folio-sheet__row').filter({ has: page.locator('.w-folio-sheet__label', { hasText: new RegExp(`^${escape(label)}`) }) }).first().click();
+		await sheet.locator('.w-folio-sheet__row').filter({ has: page.locator('.w-folio-sheet__label', { hasText: new RegExp(`^${escape(label)}`) }) }).first().click({ timeout });
 		await sheet.waitFor({ state: 'hidden' });
 	} else {
 		const tab = page.locator(`.stage-bar .w-folio [role="tab"][data-view="${view}"]`);
 		if (await tab.isVisible()) {
-			await tab.click();
+			await tab.click({ timeout });
 		} else {
-			await page.locator('.stage-bar .w-folio__more-wrap button').first().click();
-			await page.getByRole('menuitemradio', { name: new RegExp(`^${escape(label)}`) }).click();
+			await page.locator('.stage-bar .w-folio__more-wrap button').first().click({ timeout });
+			await page.getByRole('menuitemradio', { name: new RegExp(`^${escape(label)}`) }).click({ timeout });
 		}
 	}
 	await page.waitForFunction(
 		(id) => document.querySelector('.stage-bar')?.getAttribute('data-view') === id,
 		view,
-		{ timeout: 15000 }
+		{ timeout }
 	);
 }
 
@@ -87,4 +114,18 @@ export async function openDmHub(page) {
 	if (await sidebar.count()) await sidebar.click();
 	else await page.locator('.mobile-bottom-nav .mnav-tab[data-nav="dms"]').click();
 	await page.locator('.center-dm-layout').waitFor({ state: 'visible' });
+}
+
+/**
+ * Run `check` with the page's pointer coarse, as on a phone or tablet: the kit's controls are 32–38px
+ * for a mouse and 44px for a finger, and only the pointer type tells them apart.
+ */
+export async function withTouchPointer(page, check) {
+	const session = await page.context().newCDPSession(page);
+	const touch = async enabled => {
+		await session.send('Emulation.setTouchEmulationEnabled', { enabled });
+		await page.waitForFunction(enabled => matchMedia('(pointer: coarse)').matches === enabled, enabled);
+	};
+	await touch(true);
+	try { return await check(); } finally { await touch(false); await session.detach(); }
 }

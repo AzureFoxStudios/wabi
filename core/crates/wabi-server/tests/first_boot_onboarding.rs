@@ -2051,6 +2051,9 @@ async fn new_names_may_hold_ordinary_emoji_but_not_a_hidden_twin() {
         "mia\u{2800}",
         "mia\u{1D159}",
         "Rosa  \u{2764}\u{FE0F}",
+        // Reads as somebody's handle.
+        "@rosa",
+        " \u{FF20}rosa",
     ] {
         let response = app.clone().oneshot(post("/auth/register", name)).await.unwrap();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST, "accepted {name:?}");
@@ -2065,6 +2068,43 @@ async fn new_names_may_hold_ordinary_emoji_but_not_a_hidden_twin() {
     ] {
         let login = request_from("/auth/login", serde_json::json!({"username":typed,"password":password}), None, 200);
         assert_eq!(app.clone().oneshot(login).await.unwrap().status(), expected, "sign-in as {typed:?}");
+    }
+
+    // The permanent handle signs in too, with or without its '@', but never into
+    // an account that merely has a handle equal to somebody else's name.
+    let hash = state.wdb.get_user_by_username("Rosa \u{2764}\u{FE0F}").await.unwrap().unwrap().password_hash;
+    state.wdb.create_user("Hana Handle", Some("hana_h"), &hash).await.unwrap();
+    let shared = state.wdb.create_user("Older Account", Some("older_a"), &hash).await.unwrap();
+    for (typed, password, expected) in [
+        ("hana_h", "password123", StatusCode::OK),
+        (" @Hana_H ", "password123", StatusCode::OK),
+        ("hana_h", "password124", StatusCode::UNAUTHORIZED),
+        ("@nobody", "password123", StatusCode::UNAUTHORIZED),
+        ("@", "password123", StatusCode::UNAUTHORIZED),
+        ("older_a", "password123", StatusCode::OK),
+    ] {
+        let login = request_from("/auth/login", serde_json::json!({"username":typed,"password":password}), None, 200);
+        assert_eq!(app.clone().oneshot(login).await.unwrap().status(), expected, "sign-in as {typed:?}");
+    }
+    // Accounts from before the look-alike rule can clash. The name wins.
+    {
+        use wabidb::projections::users::{decode_record, encode_record};
+        let projections = state.wdb.engine().projection_state();
+        let mut named = decode_record(&projections.get("users", &shared.to_be_bytes()).unwrap()).unwrap();
+        named.user_id = shared + 1000;
+        named.username = "older_a".into();
+        named.handle = None;
+        named.password_hash = bcrypt::hash("named-password", 4).unwrap();
+        projections.insert("users", named.user_id.to_be_bytes().to_vec(), encode_record(&named), state.wdb.engine().barrier().current());
+    }
+    for (typed, password, expected) in [
+        ("older_a", "password123", StatusCode::UNAUTHORIZED),
+        ("@older_a", "password123", StatusCode::UNAUTHORIZED),
+        ("older_a", "named-password", StatusCode::OK),
+        ("Older Account", "password123", StatusCode::OK),
+    ] {
+        let login = request_from("/auth/login", serde_json::json!({"username":typed,"password":password}), None, 200);
+        assert_eq!(app.clone().oneshot(login).await.unwrap().status(), expected, "sign-in as {typed:?}, account {shared}");
     }
 
     // Renames, over REST and over the socket.

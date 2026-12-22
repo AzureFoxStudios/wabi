@@ -855,6 +855,9 @@ impl Applier<'_> {
         }));
         let failure = match applied {
             Ok(Ok(())) => return Ok(()),
+            // A full or failing disk is not a damaged record: naming the
+            // commit here would invite an operator to throw it away.
+            Ok(Err(e)) if e.is_storage_fault() => return Err(e),
             Ok(Err(e)) => format!("replay failed: {e}"),
             Err(panic) => format!("handler panicked: {}", panic_message(&*panic)),
         };

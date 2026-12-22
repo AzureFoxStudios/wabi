@@ -83,6 +83,10 @@
 	export let message: Message;
 	export let ownMessage: boolean;
 	export let quickReactionEmojis: Emoji[];
+	/** False for a guest: the server refuses guest reactions, so none are offered. */
+	export let canReact = true;
+	/** False when the server would refuse this person's pin or unpin of this message. */
+	export let canPin = true;
 	export let mobileActionsMessageId: string | null;
 	export let displayEnhancementSettingsStore: any;
 	export let onReply: (message: Message) => void;
@@ -101,7 +105,7 @@
 
 	/** Hover toolbar order (§7.15): 3 quick reactions | Add reaction, Reply, Forward | More. */
 	const QUICK_LIMIT = 3;
-	$: quick = quickReactionEmojis.slice(0, QUICK_LIMIT);
+	$: quick = canReact ? quickReactionEmojis.slice(0, QUICK_LIMIT) : [];
 
 	// An emoji whose image cannot load (no bundled art, a deleted server emoji, a CDN hiccup)
 	// shows the character it stands for, or its :shortcode:, so the key keeps working.
@@ -257,9 +261,11 @@
 		<span class="w-tool__sep" aria-hidden="true"></span>
 	{/if}
 
-	<button type="button" class="action-btn w-ibtn" title={$_('messages.add_reaction')} aria-label={$_('messages.add_reaction')} on:click={(event) => onOpenReactionPicker(event, message.id)}>
-		<Icon name="smilePlus" size={16} />
-	</button>
+	{#if canReact}
+		<button type="button" class="action-btn w-ibtn" title={$_('messages.add_reaction')} aria-label={$_('messages.add_reaction')} on:click={(event) => onOpenReactionPicker(event, message.id)}>
+			<Icon name="smilePlus" size={16} />
+		</button>
+	{/if}
 
 	<button type="button" class="action-btn w-ibtn" title={$_('messages.actions.reply')} aria-label={$_('messages.actions.reply')} on:click={() => onReply(message)}>
 		<Icon name="reply" size={16} />
@@ -286,15 +292,17 @@
 				<Icon name="at" size={16} />
 			</button>
 		{/if}
-		<button
-			type="button"
-			class="action-btn utility-btn w-ibtn"
-			title={message.isPinned ? $_('context_menu.unpin_message') : $_('context_menu.pin_message')}
-			aria-label={message.isPinned ? $_('context_menu.unpin_message') : $_('context_menu.pin_message')}
-			on:click={() => onHandleUtilityPinToggle(message)}
-		>
-			<Icon name="pin" size={16} />
-		</button>
+		{#if canPin}
+			<button
+				type="button"
+				class="action-btn utility-btn w-ibtn"
+				title={message.isPinned ? $_('context_menu.unpin_message') : $_('context_menu.pin_message')}
+				aria-label={message.isPinned ? $_('context_menu.unpin_message') : $_('context_menu.pin_message')}
+				on:click={() => onHandleUtilityPinToggle(message)}
+			>
+				<Icon name="pin" size={16} />
+			</button>
+		{/if}
 		{#if ownMessage}
 			<button type="button" class="action-btn utility-btn w-ibtn" title={$_('context_menu.edit_message')} aria-label={$_('context_menu.edit_message')} on:click={() => onHandleUtilityEdit(message)}>
 				<Icon name="pencil" size={16} />

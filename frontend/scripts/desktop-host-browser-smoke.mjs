@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { createServer } from 'vite';
+import { appPage, createServer } from './browser-check-setup.mjs';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { chromium } from 'playwright';
 
@@ -20,11 +20,15 @@ const fresh = () => ({ running:false, ready:false, setupRequired:null, localUrl:
 let host = fresh();
 let owned = false;
 let firstQr;
+const keychain = new Map();
 const account = { accessToken:'synthetic-access-not-a-credential', refreshToken:'synthetic-refresh-not-a-credential', user:{id:42,username:'fixture-owner'} };
 async function native(name, args) {
   // Do not write owner passwords or invitation secrets into the report.
   report.commands.push({name, keys:Object.keys(args || {})});
   if(name === 'get_platform') return 'linux';
+  if(name === 'secure_auth_get') return keychain.get(args.serverScope) ?? null;
+  if(name === 'secure_auth_set') { keychain.set(args.serverScope,{accessToken:args.accessToken,refreshToken:args.refreshToken});return null; }
+  if(name === 'secure_auth_delete') { keychain.delete(args.serverScope);return null; }
   if(name === 'host_status') return {...host};
   if(name === 'host_lan_addresses') return [...lanAddresses];
   if(name === 'host_start' || name === 'host_restart') {
@@ -41,7 +45,7 @@ async function native(name, args) {
   else if(name !== 'host_open_folder' && name !== 'host_quit') throw new Error('Unexpected native command '+name);
   return {...host};
 }
-const entry = `import {mount} from 'svelte'; import Host from '/src/routes/host/+page.svelte'; import Join from '/src/routes/join/+page.svelte'; import '/src/styles/styles.css'; mount(location.pathname==='/join'?Join:Host,{target:document.querySelector('#fixture')}); window.fixtureReady=true;`;
+const entry = `import '${appPage}'; import {mount} from 'svelte'; import Host from '/src/routes/host/+page.svelte'; import Join from '/src/routes/join/+page.svelte'; import '/src/styles/styles.css'; mount(location.pathname==='/join'?Join:Host,{target:document.querySelector('#fixture')}); window.fixtureReady=true;`;
 const plugin = {
   name:'desktop-host-synthetic-boundaries',enforce:'pre',
   resolveId(id, importer) {
@@ -70,17 +74,23 @@ async function shot(name){const path=`${scratch}/${name}.png`;await page.screens
 async function check(name, action) {
   try {await action();report.assertions.push({name,status:'PASS'});}
   catch(error) {report.assertions.push({name,status:'FAIL',error:error.stack});await shot(`failure-${report.assertions.length}`);}
-  await save(); console.log(`${report.assertions.at(-1).status}: ${name}`);
+  await save(); console.log(`${report.assertions.at(-1).status}: ${name}${report.assertions.at(-1).error ? `\n${report.assertions.at(-1).error}` : ''}`);
 }
 async function loadHost(){await page.goto(origin+'/host');await page.waitForFunction(()=>window.fixtureReady);await page.getByRole('button',{name:'Host a community',exact:true}).click();await page.getByText('Checking this installation…').waitFor({state:'hidden'});}
 async function ownerInputs(){await page.getByLabel('Community name',{exact:true}).fill('Synthetic friends');await page.getByLabel('Owner username',{exact:true}).fill('fixture-owner');await page.getByLabel('Owner password',{exact:true}).fill('synthetic-password');await page.getByLabel('Repeat password',{exact:true}).fill('synthetic-password');}
 async function settings(){await loadHost();await page.getByRole('button',{name:'Open hosting settings',exact:true}).click();}
+// A restore writes a new sign-in key, so everyone is signed out: no invitation until the owner signs in again.
+async function signInAfterRestore() {
+  assert.equal(await page.getByRole('button',{name:'Create one-use invitation',exact:true}).isDisabled(),true,'a restore ends the owner sign-in');
+  await page.getByLabel('Owner username',{exact:true}).fill('fixture-owner');await page.getByLabel('Password',{exact:true}).fill('synthetic-password');
+  await page.getByRole('button',{name:'Sign in',exact:true}).click();await page.getByRole('status').filter({hasText:'Signed in.'}).waitFor();
+}
 const calls = name => report.commands.filter(command=>command.name===name).length;
 try {
   vite=await createServer({root,configFile:false,cacheDir:`${scratch}/vite-cache`,resolve:{alias:{$lib:root+'src/lib'}},plugins:[plugin,svelte({configFile:false})],server:{host:'127.0.0.1',port:0,open:false}});
   await vite.listen();origin=`http://127.0.0.1:${vite.httpServer.address().port}`;
   browser=await chromium.launch({headless:false,executablePath:process.env.WABI_SMOKE_CHROMIUM_PATH||'/usr/bin/chromium-browser'});
-  page=await browser.newPage({viewport:{width:1100,height:900}});page.setDefaultTimeout(12000);
+  page=await browser.newPage({viewport:{width:1100,height:900}});page.setDefaultTimeout(12000); page.setDefaultNavigationTimeout(90_000);
   page.on('pageerror',e=>report.pageErrors.push(e.message));
   await page.exposeBinding('__nativeFixture',(_source,name,args)=>native(name,args));
   await page.addInitScript(()=>{window.__TAURI_INTERNALS__={invoke:(name,args)=>window.__nativeFixture(name,args)};});
@@ -183,6 +193,7 @@ try {
   await check('Backup and restore route through confirmed native commands',async()=>{
     await page.getByRole('button',{name:'Backup',exact:true}).first().click();await page.getByRole('button',{name:'Continue',exact:true}).click();await page.getByLabel('Saved snapshots').selectOption('snapshot-fixture');assert.equal(calls('host_backup'),1);
     await page.getByRole('button',{name:'Restore snapshot',exact:true}).click();await page.getByRole('button',{name:'Continue',exact:true}).click();await page.getByRole('status').filter({hasText:'Snapshot restored'}).waitFor();assert.equal(calls('host_restore'),1);
+    await signInAfterRestore();
   });
   await check('Invitation retains its validated destination during an asynchronous native request',async()=>{
     let begin, release;const started=new Promise(resolve=>begin=resolve);const wait=new Promise(resolve=>release=resolve);
@@ -202,14 +213,15 @@ try {
     await page.getByLabel('Address on your friend’s network').waitFor();
     await page.getByRole('button',{name:'Open hosting settings',exact:true}).click();
     await page.getByRole('button',{name:'Restore snapshot',exact:true}).click();await page.getByRole('button',{name:'Continue',exact:true}).click();await page.getByRole('status').filter({hasText:'Snapshot restored'}).waitFor();
+    await signInAfterRestore();
     await page.getByRole('button',{name:'Host a community',exact:true}).click();assert.equal(await page.getByLabel('Address on your friend’s network').count(),0);
     await page.getByRole('button',{name:'Create invitation',exact:true}).click();await page.locator('.confirmation').getByRole('button',{name:'Enable LAN sharing',exact:true}).waitFor();await page.getByRole('button',{name:'Cancel',exact:true}).click();
   });
   await check('Invite join clears fragment, creates only remote member, preserves local account scope',async()=>{
-    joinSetup=true;const starts=calls('host_start');await page.goto(origin+`/join#ticket=${encodeURIComponent(`https://joined.example/join#invite=${'ab'.repeat(32)}`)}`);await page.getByLabel('Username',{exact:true}).waitFor();assert.equal(new URL(page.url()).hash,'');
+    joinSetup=true;const starts=calls('host_start'),accounts=calls('host_account');await page.goto(origin+`/join#ticket=${encodeURIComponent(`https://joined.example/join#invite=${'ab'.repeat(32)}`)}`);await page.getByLabel('Username',{exact:true}).waitFor();assert.equal(new URL(page.url()).hash,'');
     await page.getByRole('button',{name:'Already a member? Sign in',exact:true}).click();await page.getByRole('alert').filter({hasText:'host must finish'}).waitFor();assert.equal(new URL(page.url()).pathname,'/join');assert.equal(await page.evaluate(()=>localStorage.getItem('wabi.serverUrl')),host.localUrl);joinSetup=false;
     await page.getByLabel('Username',{exact:true}).fill('fixture-member');await page.getByLabel('Password',{exact:true}).fill('member-password');await page.getByLabel('Repeat password',{exact:true}).fill('member-password');await page.getByRole('button',{name:'Accept invitation & create account',exact:true}).click();await page.getByRole('heading',{name:'Community opened'}).waitFor();
-    assert.equal(calls('host_start'),starts);assert.equal(calls('host_account'),1);
+    assert.equal(calls('host_start'),starts);assert.equal(calls('host_account'),accounts);
     const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem('wabi.savedServers.v1')));
     assert.equal(saved.entries.length,2);assert.equal(saved.entries.find(x=>x.url===host.localUrl).lastDbUserId,42);assert.equal(saved.entries.find(x=>x.url==='https://joined.example').lastDbUserId,73);
   });

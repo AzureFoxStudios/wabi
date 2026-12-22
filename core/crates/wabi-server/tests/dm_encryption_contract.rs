@@ -1910,8 +1910,7 @@ async fn encrypted_messages_carry_only_server_issued_upload_references() {
 
     for (name, extra) in [
         ("free-text fileUrl", json!({"fileUrl":format!("https://example.invalid/{m}"),"fileName":"x"})),
-        // `files[]` entries are decoded as snake_case records (see the PR notes:
-        // camelCase entries are dropped before this check ever sees them).
+        ("free-text files[] under the app's names", json!({"files":[{"fileUrl":format!("https://example.invalid/{m}"),"fileName":"x","fileSize":1}]})),
         ("free-text files[]", json!({"files":[{"file_url":format!("/uploads/{m} meet at noon"),"file_name":"x","file_size":1}]})),
         ("another room's upload", json!({"files":[{"file_url":foreign,"file_name":"x","file_size":1}]})),
         ("path escape", json!({"files":[{"file_url":format!("/uploads/../{m}"),"file_name":"x","file_size":1}]})),
@@ -1926,7 +1925,7 @@ async fn encrypted_messages_carry_only_server_issued_upload_references() {
     }
     let (event, body) = sio
         .send(json!({"channelId":room.ch,"clientMessageId":"issued","text":room.envelope(&app, &state, 0, 1).await,
-                     "files":[{"file_url":issued,"file_name":format!("{m}-original.pdf"),"file_size":12345}]}))
+                     "files":[{"fileUrl":issued,"fileName":format!("{m}-original.pdf"),"fileSize":12345}]}))
         .await;
     assert_eq!(event, "message-accepted", "{body}");
     let messages = state.wdb.list_messages_typed(&room.ch, 10).await.unwrap();
@@ -1938,6 +1937,13 @@ async fn encrypted_messages_carry_only_server_issued_upload_references() {
     assert_eq!(messages[0].files[0].file_name, "encrypted.bin");
     let seen = sio.drain().await;
     assert!(!seen.contains(&m), "beside-envelope text relayed: {seen}");
+    // Readers never get the placeholders: an app would offer them for download.
+    assert!(!seen.contains("encrypted.bin"), "placeholder relayed: {seen}");
+    state.session_messages.write().await.clear();
+    sio.emit("load-history", json!({"channelId":room.ch,"limit":10,"requestId":"stored"})).await;
+    let history = sio.event("history-loaded").await;
+    assert_eq!(history["messages"][0]["encrypted"], true);
+    assert_eq!(history["messages"][0]["files"], json!([]), "{history}");
 }
 
 #[tokio::test]
@@ -2637,11 +2643,55 @@ async fn albums_in_an_encrypted_room_need_every_members_own_agreement() {
     .await;
     assert_ne!(status, StatusCode::OK, "album agreement must not admit plaintext messages");
 
+    // A picture for the album follows the album agreement; the same picture as
+    // a chat attachment stays refused, because messages stay encrypted.
+    let album_picture = |uid: u64, for_album: bool| {
+        let (app, auth, ch) = (app.clone(), bearer(&state, uid), ch.clone());
+        async move {
+            request(
+                &app,
+                Method::POST,
+                "/upload/resumable/init",
+                &auth,
+                json!({"fileName":"cat.png","fileSize":4,"mimeType":"image/png","channelId":ch,"forAlbum":for_album}),
+            )
+            .await
+        }
+    };
+    let (status, started) = album_picture(a, true).await;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    assert_eq!(album_picture(a, false).await.0, StatusCode::FORBIDDEN);
+    let (upload_id, upload_token) = (
+        started["uploadId"].as_str().unwrap().to_string(),
+        started["uploadToken"].as_str().unwrap().to_string(),
+    );
+    let (status, body) = raw_request(
+        &app,
+        Method::PUT,
+        &format!("/upload/resumable/chunk?uploadId={upload_id}&offset=0"),
+        &bearer(&state, a),
+        &[("x-upload-token", upload_token.clone()), ("content-type", "application/octet-stream".into())],
+        b"cat!".to_vec(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
     // a withdraws: closed again for both.
     let (status, body) = agree(a, false).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["albumsAgreed"], false);
     assert_eq!(create(b, "after-withdrawal").await.0, StatusCode::FORBIDDEN);
+    // The picture that was under way can no longer be published, and no new one starts.
+    let (status, body) = request(
+        &app,
+        Method::POST,
+        "/upload/resumable/complete",
+        &bearer(&state, a),
+        json!({"uploadId":upload_id,"uploadToken":upload_token}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(album_picture(b, true).await.0, StatusCode::FORBIDDEN);
 
     // A non-member cannot agree for the room.
     let outsider = user(&state, "album-agree-outsider").await;

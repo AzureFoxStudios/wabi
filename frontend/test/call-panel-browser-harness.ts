@@ -20,7 +20,10 @@ import { setConfiguredServerUrl } from '../src/lib/serverUrl';
 import { setAuthToken, setStoredDbUserId } from '../src/lib/authSession';
 import { setAudioProcessingMode, setCallTransportMode } from '../src/lib/mediaRuntime';
 import { socketManager } from '../src/lib/socketConnection';
+import { initI18n } from '../src/lib/i18n';
 import '../src/styles/styles.css';
+
+initI18n();
 
 function assert(value: unknown, message: string) { if (!value) throw new Error(message); }
 async function until(check: () => boolean, label: string) {

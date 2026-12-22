@@ -9,8 +9,9 @@ import { browser } from '$app/environment';
 import { get } from 'svelte/store';
 import { authStore } from './authStore';
 import { getServerUrl, normalizeServerUrl } from './serverUrl';
-import { getAuthToken, getGuestSessionId, authSessionGeneration, onAuthSessionCleared } from './authSession';
-import { tryRefresh } from './api/authRefresh';
+import { getAuthToken, getGuestSessionId, authSessionGeneration, isTemporaryGuestSession, onAuthSessionCleared } from './authSession';
+import { authRejectionOutcome } from './authRejection';
+import { getRefreshToken, tryRefresh } from './api/authRefresh';
 import { VALID_TRANSITIONS, type ConnectionState, socket, connected, connectionState } from './socketConnectionState';
 import { callSessionManager, backfillCallSessionChannelNames } from './callSessionManager';
 import { callSocketDisconnected, callSocketInitialized } from './callSocketLifecycle';
@@ -33,6 +34,7 @@ import { channelAccessPolicyVersion } from './channelAccessPolicyVersion';
 import { refreshRoleHolders } from './serverRoles';
 import { upsertBreakoutRooms, removeBreakoutRooms } from './breakoutChannels';
 import { SURFACED_SOCKET_ERRORS } from './surfacedSocketErrors';
+import { roomLeftByModerator, VOICE_REMOVED_EVENT } from './voiceRemovedNotice';
 import { channelMessages, _incrementUnreadCount, _updateOptimisticMessage, _removeOptimisticMessage, rejectPendingEdit, settlePendingEdit, rejectPendingDelete, settlePendingDelete } from './messageStore';
 import {
 	loadDmPreview, _completeHistoryRequest, _failHistoryRequests, _resetHistoryRequests,
@@ -640,15 +642,33 @@ export class SocketManager {
 		// The socket token is dead even if the TCP layer is fine: try one silent refresh (which rotates the
 		// access token), then reconnect with the fresh credential. If refresh
 		// fails there is no valid session left — surface session-expired so
-		// the app routes to login instead of retry-looping.
+		// the app routes to login instead of retry-looping. A guest cannot refresh:
+		// the visit is over (authRejection.ts).
 		const handleAuthRejection = async (event: string, payload?: { reason?: string } | null) => {
 			console.warn(`[SocketManager] ${event}:`, payload?.reason || 'unknown reason');
 			try { sock.disconnect(); } catch { /* already down */ }
+			const server = getServerUrl();
+			const generation = authSessionGeneration(server);
+			const refused = (sock.auth as { token?: string } | undefined)?.token;
 			const refreshed = await tryRefresh();
-			if (refreshed) {
+			// Signed out, or in as someone else, while that was running: not this session's business.
+			if (this.socketInstance !== sock || getServerUrl() !== server || authSessionGeneration(server) !== generation) return;
+			const outcome = authRejectionOutcome({
+				refreshed,
+				replaced: Boolean(refused) && getAuthToken() !== refused,
+				hasAccessToken: Boolean(getAuthToken()),
+				hasRefreshToken: Boolean(getRefreshToken()),
+				temporaryGuest: isTemporaryGuestSession()
+			});
+			if (outcome === 'reconnect' || outcome === 'retry') {
 				this.authToken = getAuthToken() || this.authToken;
+				// Our own disconnect() above moved a live connection to 'disconnected', and nothing
+				// reconnects from there: the member would sit in a dead app with a good token.
+				if (this.state === 'disconnected') this.transition('connecting');
 				if (this.canTransition('reconnecting')) this.scheduleReconnect();
-			} else if (!getAuthToken()) {
+			} else if (outcome === 'guest_ended') {
+				authStore.setAuthError('Your guest visit has ended.', 'guest_ended');
+			} else if (outcome === 'session_expired') {
 				authStore.setAuthError('Your session has expired. Please log in again.', 'session_expired');
 			}
 		};
@@ -799,14 +819,24 @@ export class SocketManager {
 			void drainOutboundQueue();
 			void callSocketInitialized(sock);
 		});
-		const refreshAccessibleChannels = () => {
+		// Only the newest request may write the list: a slow older answer must not undo a newer one.
+		let channelListRequest = 0;
+		const refreshAccessibleChannels = (reloadOpenRoom = true, retry = true) => {
+			const request = ++channelListRequest;
 			const token = getAuthToken(server);
 			if (!token) return;
 			void fetch(`${server}/api/channels`, { headers: { Authorization: `Bearer ${token}` }, credentials: 'include' })
 				.then(async response => {
-					if (!response.ok || !currentConnection()) return;
+					if (request !== channelListRequest || !currentConnection()) return;
+					if (!response.ok) {
+						// Everyone asks at about the same moment; behind one shared address the limit refuses some.
+						if (retry && (response.status === 429 || response.status >= 500)) {
+							setTimeout(() => { if (request === channelListRequest && currentConnection()) refreshAccessibleChannels(reloadOpenRoom, false); }, 2000 + Math.random() * 3000);
+						}
+						return;
+					}
 					const data = await response.json();
-					if (!currentConnection()) return;
+					if (request !== channelListRequest || !currentConnection()) return;
 					const previous = new Map(get(channels).map(channel => [channel.id, channel]));
 					const visible = normalizeChannelList(data.channels).filter(channel => channel.type !== 'group' || (realm && groupMembership.acceptsContent(channel.id)));
 					const allowed = new Set(visible.map(channel => channel.id));
@@ -825,9 +855,18 @@ export class SocketManager {
 						const next = visible.find(channel => channel.type !== 'category')?.id ?? '';
 						currentChannel.set(next); persistLastChannel(next);
 						if (next) joinChannel(next);
-					} else if (active) joinChannel(active);
+					} else if (active && reloadOpenRoom) joinChannel(active);
 				}).catch(() => {});
 		};
+		// Someone made a room this person may see. Only the list changes.
+		// Spread over a short moment, and one request for several new rooms.
+		let newRoomTimer: ReturnType<typeof setTimeout> | null = null;
+		on('channel-created', () => {
+			newRoomTimer ??= setTimeout(() => {
+				newRoomTimer = null;
+				if (currentConnection()) refreshAccessibleChannels(false);
+			}, 200 + Math.random() * 1300);
+		});
 		on('channel-access-policy-updated', (payload?: { roleChangedUserId?: number; reactionRolesMessageId?: string }) => {
 			void refreshRoleHolders();
 			// Someone else's roles, or a role-reaction link, change what the role lists show but not
@@ -1172,7 +1211,9 @@ export class SocketManager {
 			settlePendingEdit(payload.messageId);
 			_updateOptimisticMessage(payload.channelId, (message) => message.id === payload.messageId, {
 				text: payload.newText,
-				isEdited: true
+				isEdited: true,
+				// Marked places and pages are positions in the old text.
+				entities: undefined
 			});
 		});
 
@@ -1406,6 +1447,9 @@ export class SocketManager {
 
 		on('voice-self-kicked', (payload: { channelId?: string; userId?: string }) => {
 			if (!payload?.channelId) return;
+			// The shell tells the person; this module raises no toasts.
+			const channelId = roomLeftByModerator(payload);
+			if (channelId && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(VOICE_REMOVED_EVENT, { detail: { channelId } }));
 			void import('./calling').then(({ handleForcedVoiceLeave }) =>
 				currentConnection() ? handleForcedVoiceLeave(sock, payload.channelId!) : undefined
 			).catch((error) => console.warn('[Socket] Failed to handle voice kick:', error));

@@ -16,6 +16,7 @@ import {
 	persistToggleTab,
 	retentionChoiceFor,
 	retentionOptions,
+	retentionProblem,
 	retentionValue,
 	type ChannelDraft,
 	type ChannelDraftBaseline
@@ -226,5 +227,20 @@ describe('ChannelSettingsModal frame (§7.13, §8.9)', () => {
 		expect(modalSource).toMatch(/<Switch labelledby="\{uid\}-afk-label"[^>]*bind:checked=\{tempAfkAnnounce\} disabled \/>/);
 		expect(modalSource).toContain("{$_('chset.afk_hint')}");
 		expect(tr('chset.afk_hint')).toContain("Always on for now: this server doesn't keep a per-room choice yet.");
+	});
+});
+
+describe('a lifetime that could not be read', () => {
+	test('a room the person has not opened yet is said to be so', () => {
+		expect(retentionProblem(403, 'Channel access denied', false)).toBe('unopened');
+	});
+	test('other refusals and failures are not blamed on that', () => {
+		expect(retentionProblem(403, 'Banned from this channel', false)).toBe('failed');
+		expect(retentionProblem(403, 'Channel access denied', true)).toBe('failed');
+		expect(retentionProblem(500, 'Channel access denied', false)).toBe('failed');
+	});
+	test('the screen has its own words for it', () => {
+		expect(modalSource).toContain("$_('chset.unopened_title')");
+		expect(modalSource).toContain("$_('chset.unopened_text')");
 	});
 });

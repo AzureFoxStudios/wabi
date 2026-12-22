@@ -97,7 +97,8 @@
 	});
 
 	function closeLabel(panel: WorkspacePanelManifest): string {
-		return shownAsPeek(panel) ? `Close ${panel.label}` : `Unpin ${panel.label}`;
+		// On a phone the × only closes the sheet: the saved desktop pin stays.
+		return shownAsPeek(panel) || $layoutStore.isMobile ? `Close ${panel.label}` : `Unpin ${panel.label}`;
 	}
 
 	// Unpin is explicit and takes only this panel; a peek's × only puts the peek away (§8.4).

@@ -388,6 +388,13 @@ async fn create_channel(
     let new_position = max_pos + 1;
     let _ = state.wdb.update_channel(&channel_id, &serde_json::json!({ "position": new_position }), auth.user_id as u64).await;
 
+    // Tell people already signed in that there is a room to fetch. It carries
+    // no name: each app asks for its own list, where the access rules apply.
+    if let Some(io) = state.socket_io() {
+        let created = serde_json::json!({ "channelId": channel_id });
+        crate::socketio::emit_to_channel_viewers(&io, &state, &[channel_id.as_str()], None, "channel-created", &created).await;
+    }
+
     Ok(Json(ChannelResponse {
         id: channel_id,
         name,

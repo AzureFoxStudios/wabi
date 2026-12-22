@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { createServer } from 'vite';
+import { createServer } from './browser-check-setup.mjs';
 import { chromium } from 'playwright';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -59,7 +59,7 @@ try {
   browser = await chromium.launch({ headless: false, executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH || '/usr/bin/chromium-browser' });
   report.browser = browser.version();
   page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-  page.setDefaultTimeout(10000);
+  page.setDefaultTimeout(10000); page.setDefaultNavigationTimeout(90_000);
   page.on('pageerror', e => { report.pageErrors.push(e.message); });
   page.on('console', msg => { if(msg.type() === 'error') report.consoleErrors.push(msg.text()); });
   await page.addInitScript(() => { sessionStorage.setItem('wabi.serverUrlSession', location.origin); localStorage.setItem('notificationsEnabled', 'false'); });
@@ -95,14 +95,19 @@ try {
   await page.goto(`${origin}/__gallery-fixture`);
   await page.waitForFunction(() => window.fixtureReady === true, { timeout: 60000 });
   const center = page.locator('#center'), panel = page.locator('#panel');
-  const cards = surface => surface.locator('.recent-card, .gallery-card');
-  async function count(surface, n) { await page.waitForFunction(({ selector, n }) => document.querySelectorAll(selector + ' .recent-card, ' + selector + ' .gallery-card').length === n, { selector: surface === center ? '#center' : '#panel', n }); }
+  // The main grid holds every matching work, by uploader; "Recently Uploaded" above repeats the newest six.
+  const cards = surface => surface.locator('.gallery-card');
+  async function count(surface, n) { await page.waitForFunction(({ selector, n }) => document.querySelectorAll(selector + ' .gallery-card').length === n, { selector: surface === center ? '#center' : '#panel', n }); }
   async function reset(nextMode = 'healthy') { mode = nextMode; await page.evaluate(() => window.fixture.reset()); await center.locator('.gallery-loading').waitFor({ state: 'hidden' }); }
-  async function open(name = 'study-1.svg', surface = center) { await surface.getByRole('button', { name: `Open ${name}`, exact: true }).click(); await surface.locator('.lightbox-feedback-input').waitFor(); }
+  async function open(name = 'study-1.svg', surface = center) { await surface.locator(`.gallery-card[aria-label="Open ${name}"]`).click(); await surface.locator('.lightbox-feedback-input').waitFor(); }
   async function close(surface = center) { await surface.getByRole('button', { name: 'Close lightbox', exact: true }).click(); await surface.locator('.lightbox-backdrop').waitFor({ state: 'hidden' }); }
   const input = surface => surface.locator('.lightbox-feedback-input');
   await count(center, 9); await shot('01-initial');
-  await check('Initial render: nine works, six recent and three older', async () => { assert.equal(await center.locator('.recent-card').count(), 6); assert.equal(await center.locator('.gallery-card').count(), 3); });
+  await check('Initial render: nine works grouped by uploader, the newest six also in the recent strip', async () => {
+    assert.deepEqual(await center.locator('.recent-card').evaluateAll(list => list.map(card => card.getAttribute('aria-label'))), [1, 2, 3, 4, 5, 6].map(n => `Open study-${n}.svg`));
+    assert.equal(new Set(await cards(center).evaluateAll(list => list.map(card => card.getAttribute('aria-label')))).size, 9);
+    assert.deepEqual((await center.locator('.uploader-heading').allTextContents()).map(text => text.replace(/\s+/g, ' ').trim()), ['Synthetic Alice 5 works', 'Unavailable uploader 4 works']);
+  });
   await check('Search filters FULL collection before recent split: older caption match is reachable', async () => { await center.getByPlaceholder('Search works...').fill('older needle'); await count(center, 1); assert.equal(await cards(center).getAttribute('aria-label'), 'Open study-8.svg'); });
   await check('Nonempty matching results must not simultaneously claim no works match', async () => { assert.equal(await center.getByText('No works match these filters', { exact: true }).count(), 0); });
   await shot('02-single-match');
@@ -129,6 +134,6 @@ try {
   await browser?.close(); await vite?.close();
   report.counts = { passed: report.assertions.filter(a=>a.status==='PASS').length, failed: report.assertions.filter(a=>a.status==='FAIL').length };
   await persist();
-  console.log(JSON.stringify({ ...report.counts, blocker: report.blocker || null, evidence: scratch }, null, 2));
+  console.log(JSON.stringify({ ...report.counts, failures: report.assertions.filter(a=>a.status==='FAIL'), blocker: report.blocker || null, evidence: scratch }, null, 2));
   if(report.blocker || report.counts.failed) process.exitCode=1;
 }

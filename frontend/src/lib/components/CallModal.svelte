@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { bindMediaStream } from '$lib/mediaStreamBinding';
 	import { _ } from '$lib/i18n';
 	import { fade } from 'svelte/transition';
 	import { socket, getSocket, users, currentUser, currentChannel, channels, voiceChannelMembers } from '$lib/socket';
@@ -592,18 +593,6 @@
 		const y = Math.max(15, Math.min(85, 50 + Math.sin(angle) * radius));
 		const size = 78 + (seed % 24);
 		return `left:${x}%; top:${y}%; width:${size}px; height:${size}px;`;
-	}
-
-	function bindMediaStream(node: HTMLMediaElement, stream: MediaStream | null) {
-		node.srcObject = stream ?? null;
-		return {
-			update(nextStream: MediaStream | null) {
-				node.srcObject = nextStream ?? null;
-			},
-			destroy() {
-				node.srcObject = null;
-			}
-		};
 	}
 
 	async function handleAnswer() {

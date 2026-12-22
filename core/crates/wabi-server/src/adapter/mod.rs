@@ -36,6 +36,7 @@ use wabidb::sequencer::types::{CommandCommit, EventToWrite, RoomOwnerPreconditio
 pub(crate) mod friends;
 pub(crate) mod game_profiles;
 mod group_commands;
+mod message_writes;
 mod messages_page;
 pub(crate) mod project_tasks;
 pub(crate) mod project_runs;
@@ -55,6 +56,9 @@ pub struct WdbAdapter {
     pub(crate) project_run_write: tokio::sync::Mutex<()>,
     project_task_write: tokio::sync::Mutex<()>,
     wiki_write: tokio::sync::Mutex<()>,
+    /// Edit, delete and pin each read a message record and write it back
+    /// whole; without this one of two at the same moment would undo the other.
+    message_rewrite: tokio::sync::Mutex<()>,
     payment_write: tokio::sync::Mutex<()>,
 }
 
@@ -173,6 +177,7 @@ impl WdbAdapter {
             project_run_write: tokio::sync::Mutex::new(()),
             project_task_write: tokio::sync::Mutex::new(()),
             wiki_write: tokio::sync::Mutex::new(()),
+            message_rewrite: tokio::sync::Mutex::new(()),
             payment_write: tokio::sync::Mutex::new(()),
         })
     }
@@ -555,43 +560,8 @@ impl WabiStore for WdbAdapter {
         is_spoiler: bool,
         files: &[wabidb::projections::messages::FileAttachmentRecord],
     ) -> Result<String> {
-        use wabidb::projections::messages::{encode_record, MessageRecord};
-        self.require_local_room_owner(channel_id, "send_message")?;
-        let idem = format!("send_message:{}:{}", channel_id, uuid::Uuid::new_v4());
-        // Canonical wire/DB id: UUID. Must be stamped into the record BEFORE
-        // commit so projection, session_messages, and socket emits agree.
-        // Using only commit_seq caused client keyed {#each} collapses when
-        // ids collided ("new message eats old").
-        let message_id = format!("msg_{}", uuid::Uuid::new_v4().simple());
-        let record = MessageRecord {
-            message_id: message_id.clone(),
-            channel_id: channel_id.to_string(),
-            author_user_id: user_id,
-            author_device_id: String::new(),
-            created_at_micros: now_micros(),
-            encrypted_body_ref: content.to_string(),
-            idempotency_key: Some(idem.clone()),
-            edit_history: vec![],
-            edited_at_micros: None,
-            is_deleted: false,
-            is_spoiler,
-            files: files.to_vec(),
-        };
-        let payload = encode_record(&record);
-        let _seq = self
-            .run_room(
-                channel_id,
-                user_id,
-                "send_message",
-                channel_id.to_string(),
-                "message_created",
-                1, // 1 = channel
-                payload,
-                true,
-                Some(idem),
-            )
-            .await?;
-        Ok(message_id)
+        self.send_message_with_extras(channel_id, user_id, content, is_spoiler, files, Default::default())
+            .await
     }
 
     async fn create_user(
@@ -1322,6 +1292,7 @@ impl WabiStore for WdbAdapter {
 
     async fn delete_message(&self, message_id: &str, actor_user_id: u64) -> Result<()> {
         use wabidb::projections::messages::{encode_record, MessageRecord};
+        let _rewrite = self.message_rewrite.lock().await;
         if let Some(mut m) = self.get_message_typed(message_id).await? {
             self.require_local_room_owner(&m.channel_id, "delete_message")?;
             m.is_deleted = true;
@@ -1357,9 +1328,16 @@ impl WabiStore for WdbAdapter {
         new_content: &str,
     ) -> Result<()> {
         use wabidb::projections::messages::{encode_record, MessageRecord};
+        let _rewrite = self.message_rewrite.lock().await;
         if let Some(mut m) = self.get_message_typed(message_id).await? {
+            if m.is_deleted {
+                // Rewriting the record would bring a deleted message back.
+                return Err(WabiError::NotFound { what: format!("message {message_id}") });
+            }
             self.require_local_room_owner(&m.channel_id, "edit_message")?;
             m.content = new_content.to_string();
+            // Marked places and pages are positions in the old text.
+            m.extras.entities_json = None;
             m.edited_at_micros = Some(now_micros());
             let record = MessageRecord::from(m);
             let payload = encode_record(&record);

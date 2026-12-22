@@ -2,6 +2,7 @@
 	import type { KeepReason } from '$lib/privacy/contentEgress';
 	import { _ } from '$lib/i18n';
 	import type { Message, User } from '$lib/socket';
+	import ReactionPickerPopover from './ReactionPickerPopover.svelte';
 	import MessageContextMenu from '../MessageContextMenu.svelte';
 	import ReportMessageDialog from '../ReportMessageDialog.svelte';
 	import ForwardDialog from '../ForwardDialog.svelte';
@@ -51,7 +52,8 @@
 	export let closeReactionPicker: () => void;
 	export let handleEdit: () => void;
 	export let handleDelete: () => void;
-	export let handlePin: () => void;
+	/** Absent when this person may not pin the menu's message. */
+	export let handlePin: (() => void) | undefined = undefined;
 	export let handleReply: (message?: Message) => void;
 	export let handleQuickMention: (message?: Message) => void;
 	export let handleTogglePersonalPin: (message?: Message) => void;
@@ -64,7 +66,8 @@
 	export let handleCopyQuote: () => void;
 	export let handleCopyMessageLink: () => void;
 	export let handleForward: () => void;
-	export let handleAddReaction: () => void;
+	/** Absent for a guest, who cannot react. */
+	export let handleAddReaction: (() => void) | undefined = undefined;
 	export let handleTranslate: () => void;
 	export let confirmDeleteMessage: () => void;
 	export let queueBlendImport: (event: CustomEvent<any>) => void | Promise<void>;
@@ -103,26 +106,13 @@
 {/if}
 
 {#if showReactionPicker}
-	{#if EmojiPickerComponent}
-		<!-- Reaction picker is anchored to the clicked message's action bar
-		     (Discord-style popover). The raw EmojiPicker CSS is composed
-		     bottom-right; this fixed wrapper re-anchors it at the click point
-		     so it visibly spawns below/above the message instead of opening
-		     somewhere near the composer. -->
-		<div
-			class="reaction-picker-anchor"
-			style="left: {reactionPickerX}px; top: {reactionPickerY}px;"
-			role="presentation"
-		>
-			<svelte:component
-				this={EmojiPickerComponent}
-				on:select={handleReactionSelect}
-				on:close={closeReactionPicker}
-			/>
-		</div>
-	{:else}
-		<div class="emoji-picker-loading">{$_('emoji_picker.loading')}</div>
-	{/if}
+	<ReactionPickerPopover
+		{EmojiPickerComponent}
+		x={reactionPickerX}
+		y={reactionPickerY}
+		onSelect={handleReactionSelect}
+		onClose={closeReactionPicker}
+	/>
 {/if}
 
 {#if contextMenuMessage}

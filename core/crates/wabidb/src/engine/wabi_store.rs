@@ -1642,6 +1642,7 @@ mod tests {
             is_deleted: false,
             is_spoiler: false,
             files: vec![],
+            extras: Default::default(),
         };
         let s = serde_json::to_string(&m).unwrap();
         let back: Message = serde_json::from_str(&s).unwrap();

@@ -2,6 +2,7 @@ import { get } from 'svelte/store';
 import { releasePeerMicrophones, replacePeerMicrophone } from './peerMicrophone';
 import { requestVoiceAdmission, requestGroupCallAnswer, requestGroupCallStart, requestGroupCallReadmission } from './voiceAdmission';
 import { registerCallSocketOwner } from './callSocketLifecycle';
+import { directCallName } from './callSessionTypes';
 import { OutgoingRingDeadline, noAnswerNotice } from './callRinging';
 import { captureGroupAccess, groupMembership } from './groupAccess';
 import { ensureChannelMembership } from './api/channelAccess';
@@ -43,7 +44,8 @@ import {
 	type DirectRoutePlan
 } from './callRouteHandshake';
 import { voiceChannelMembers, _updateVoiceChannelMember, _removeVoiceChannelMember } from './presenceStore';
-import { getStoredDbUserId, getStoredUsername } from './authSession';
+import { getStoredUsername } from './authSession';
+import { callAccountId } from './callIdentity';
 import { clearActiveAudioCaptureSession,
 	prepareActiveAudioCaptureSession,
 	getActiveAudioCaptureSession,
@@ -1724,7 +1726,7 @@ async function joinVoiceChannelAttempt(socket: Socket, channelId: string, signal
 		// Phase 5: optimistic self-membership — the chip renders on click,
 		// before the server roster echo (Discord-style fluidity). The echo's
 		// voice-channel-state upsert is idempotent over this entry.
-		const selfDbId = getStoredDbUserId();
+		const selfDbId = callAccountId();
 		if (selfDbId) {
 			_updateVoiceChannelMember(channelId, `user-${selfDbId}`, {
 				username: getStoredUsername() ?? `${brandName} User`,
@@ -1794,7 +1796,7 @@ async function joinVoiceChannelAttempt(socket: Socket, channelId: string, signal
 		// dialog. Its late catch must not erase a subsequent visit to this ID.
 		if (pendingVoiceJoins.get(channelId)?.controller.signal !== signal) throw error;
 		const cancelled = signal.aborted;
-		const selfDbId = getStoredDbUserId();
+		const selfDbId = callAccountId();
 		if (selfDbId) _removeVoiceChannelMember(channelId, `user-${selfDbId}`);
 		// A failed setup still owns peers and possibly screen/capture work.
 		// Reuse scoped leave rather than maintaining a second partial teardown.
@@ -2393,7 +2395,7 @@ export async function answerCall(
 				id: directCallSessionKey(callerId),
 				channelId: null,
 				kind: 'direct',
-				name: callerId,
+				name: directCallName(ringing, callerId) ?? 'Direct call',
 				direction: 'transmit'
 			});
 			connectionState.set('signaling');
@@ -3302,7 +3304,7 @@ export function openChannelCallPanel(): void {
  * receives the event (server emits to sender + audience) — filtered here.
  */
 export function presentRemoteScreenShare(sharerStableId: string, username?: string): void {
-	const selfDbId = getStoredDbUserId();
+	const selfDbId = callAccountId();
 	const selfStableId = selfDbId != null ? `user-${selfDbId}` : getStoredUsername() || null;
 	if (sharerStableId === selfStableId) return;
 	const label = username || sharerStableId.replace(/^user-/, '');

@@ -23,7 +23,7 @@
 
 	$effect(() => {
 		if (!el || pending) return;
-		el.srcObject = stream;
+		if (el.srcObject !== stream) el.srcObject = stream; // setting it again restarts the video
 		el.muted = muted;
 		void el.play().catch(() => undefined);
 	});

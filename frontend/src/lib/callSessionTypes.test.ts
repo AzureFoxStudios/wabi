@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import en from './i18n/locales/en.json';
 import {
 	callStateWord,
 	callsSummary,
+	directCallName,
 	focusedSession,
 	micGoesTo,
 	sessionBadgeLabel,
@@ -243,5 +246,20 @@ describe('voiceStatusLine', () => {
 		expect(voiceStatusLine([session('lounge', { ...micRoom, lifecycle: 'failed' })], { t })?.line).toBe('Connection trouble');
 		expect(voiceStatusLine([], { t })).toBeNull();
 		expect(voiceStatusLine([session('dm', { kind: 'direct', ...micRoom })], { t })).toBeNull();
+	});
+});
+
+describe('the name of a direct call you answered', () => {
+	it('is the caller, never their account id', () => {
+		expect(directCallName({ userId: 'user-14', username: 'Mika' }, 'user-14')).toBe('Mika');
+		expect(directCallName({ userId: 'user-14', username: '  ' }, 'user-14')).toBeUndefined();
+		expect(directCallName({ userId: 'user-9', username: 'Someone else' }, 'user-14')).toBeUndefined();
+		expect(directCallName(null, 'user-14')).toBeUndefined();
+	});
+
+	it('is what answering registers', () => {
+		const core = readFileSync(join(import.meta.dir, 'calling_impl_core.ts'), 'utf8');
+		expect(core).toContain("name: directCallName(ringing, callerId) ?? 'Direct call'");
+		expect(core).not.toMatch(/name: callerId,/);
 	});
 });

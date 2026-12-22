@@ -170,3 +170,14 @@ export function nextTab<T>(tabs: T[], current: T, key: string): T | null {
 	if (key === 'End') return tabs[tabs.length - 1];
 	return null;
 }
+
+export type RetentionProblem = 'signin' | 'invalid' | 'unopened' | 'failed';
+
+/**
+ * Why the lifetime check did not answer. A person becomes a member of a community room by opening
+ * it, and until then the server refuses with "Channel access denied". Other refusals (a ban, a
+ * missing role) are not cured by opening the room, so they are not described that way.
+ */
+export function retentionProblem(status: number, serverError: unknown, isConversation: boolean): RetentionProblem {
+	return status === 403 && serverError === 'Channel access denied' && !isConversation ? 'unopened' : 'failed';
+}

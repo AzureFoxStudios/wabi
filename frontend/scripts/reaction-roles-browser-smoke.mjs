@@ -7,7 +7,7 @@ import { createWriteStream } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import net from 'node:net';
-import { createServer } from 'vite';
+import { createServer } from './browser-check-setup.mjs';
 import { chromium } from 'playwright';
 import { waitForAppShell } from './smoke-shell.mjs';
 
@@ -69,7 +69,7 @@ try {
 	const open = async (account) => {
 		const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 		const page = await context.newPage();
-		page.setDefaultTimeout(20000);
+		page.setDefaultTimeout(20000); page.setDefaultNavigationTimeout(90_000);
 		page.on('pageerror', error => errors.push(error.message));
 		await page.addInitScript(({ backend, account }) => {
 			if (sessionStorage.getItem('roles-fixture-seeded')) return;

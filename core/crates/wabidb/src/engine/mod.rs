@@ -24,6 +24,7 @@ use crate::crypto::bootstrap::{load_bootstrap_key, BootstrapSource};
 use crate::crypto::stream_key_registry::StreamKeyRegistry;
 use crate::engine::locks::{spawn_projection_dispatcher_with_lock, ProjectionState, SequencerPermit};
 use crate::projections::read_model::FileState;
+use crate::projections::read_model::explain_failed_start;
 use crate::error::{ErrorCategory, Result, WabiError};
 use crate::projections::barrier::LinearizabilityBarrier;
 use crate::projections::handler::DispatchTable;
@@ -447,25 +448,28 @@ impl WabiDbEngine {
             }
             _ => None,
         };
-        let read_model = Arc::new(match &model_file {
+        let opened = match &model_file {
             FileState::Unusable { reason, .. } => {
                 tracing::warn!(
                     "projection read model is replaced and rebuilt from the log: {reason}"
                 );
-                crate::projections::read_model::ReadModel::recreate(data_dir)?
+                crate::projections::read_model::ReadModel::recreate(data_dir)
             }
-            _ => crate::projections::read_model::ReadModel::open(data_dir)?,
-        });
+            _ => crate::projections::read_model::ReadModel::open(data_dir),
+        };
+        let read_model = Arc::new(opened.map_err(explain_failed_start)?);
         // A rebuild rebuilds only what lives in the read model. The other
         // projections load from the snapshot exactly as without a rebuild
         // (open-time repairs included); replay feeds the read model the commits
         // the snapshot covers.
-        if rebuild && saved.is_some() {
+        let rebuild_started = (rebuild && index_high_seq > 0).then(|| {
             tracing::warn!(
-                "projection read model covers commit {model_claimed_seq}, the snapshot \
-                 covers {saved_watermark}; rebuilding the read model from the log"
+                "rebuilding the projection read model from the log (it covers commit \
+                 {model_claimed_seq}, the snapshot {saved_watermark}, the log {index_high_seq}); \
+                 the server does not answer until this is done"
             );
-        }
+            std::time::Instant::now()
+        });
         let state = match saved {
             Some(loaded) => loaded.state,
             None => ProjectionState::new(),
@@ -516,7 +520,7 @@ impl WabiDbEngine {
         // read model is one transaction: committed only when the whole log
         // replayed, rolled back otherwise.
         // Returns the highest commit_seq observed on disk (orphans included).
-        read_model.begin_startup(rebuild)?;
+        read_model.begin_startup(rebuild).map_err(explain_failed_start)?;
         let replayed = replay::replay_projections_rebuilding(
             data_dir,
             &key_registry,
@@ -533,12 +537,18 @@ impl WabiDbEngine {
             Ok(high) => high,
             Err(error) => {
                 read_model.rollback();
-                return Err(error);
+                return Err(explain_failed_start(error));
             }
         };
         if let Err(error) = read_model.commit_startup(barrier.current()) {
             read_model.rollback();
-            return Err(error);
+            return Err(explain_failed_start(error));
+        }
+        if let Some(started) = rebuild_started {
+            tracing::warn!(
+                "the projection read model is rebuilt ({:.1} s)",
+                started.elapsed().as_secs_f64()
+            );
         }
         // Every registered module's indexes now match the log. Save a
         // rebuild at once, so that it is not repeated at every start until

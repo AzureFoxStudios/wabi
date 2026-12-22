@@ -7,6 +7,8 @@ use crate::projections::query::{apply_limit, MessagesFilter, QueryableProjection
 use crate::projections::read_model::{self, Table};
 use serde::{Deserialize, Serialize};
 
+pub use crate::domain::MessageExtras;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FileAttachmentRecord {
     pub file_url: String,
@@ -34,6 +36,63 @@ pub struct MessageRecord {
     /// (defaults to `vec![]` during decode).
     #[serde(default)]
     pub files: Vec<FileAttachmentRecord>,
+    /// Pin, reply, GIF, emoji and marked references; version 2 of the layout.
+    #[serde(default)]
+    pub extras: MessageExtras,
+}
+
+/// Version 1 of the layout, and the last one written without a header. Never
+/// change it. Borrows when encoding, owns when decoding.
+#[derive(Serialize)]
+struct MessageRecordV1Ref<'a> {
+    message_id: &'a str,
+    channel_id: &'a str,
+    author_user_id: u64,
+    author_device_id: &'a str,
+    created_at_micros: i64,
+    encrypted_body_ref: &'a str,
+    idempotency_key: &'a Option<String>,
+    edit_history: &'a [(i64, String)],
+    edited_at_micros: Option<i64>,
+    is_deleted: bool,
+    is_spoiler: bool,
+    files: &'a [FileAttachmentRecord],
+}
+
+#[derive(Deserialize)]
+struct MessageRecordV1 {
+    message_id: String,
+    channel_id: String,
+    author_user_id: u64,
+    author_device_id: String,
+    created_at_micros: i64,
+    encrypted_body_ref: String,
+    idempotency_key: Option<String>,
+    edit_history: Vec<(i64, String)>,
+    edited_at_micros: Option<i64>,
+    is_deleted: bool,
+    is_spoiler: bool,
+    files: Vec<FileAttachmentRecord>,
+}
+
+impl From<MessageRecordV1> for MessageRecord {
+    fn from(v1: MessageRecordV1) -> Self {
+        Self {
+            message_id: v1.message_id,
+            channel_id: v1.channel_id,
+            author_user_id: v1.author_user_id,
+            author_device_id: v1.author_device_id,
+            created_at_micros: v1.created_at_micros,
+            encrypted_body_ref: v1.encrypted_body_ref,
+            idempotency_key: v1.idempotency_key,
+            edit_history: v1.edit_history,
+            edited_at_micros: v1.edited_at_micros,
+            is_deleted: v1.is_deleted,
+            is_spoiler: v1.is_spoiler,
+            files: v1.files,
+            extras: MessageExtras::default(),
+        }
+    }
 }
 
 /// Pre-`is_spoiler` schema, used as a fallback so messages written before
@@ -76,7 +135,7 @@ impl From<MessageRecord> for crate::domain::Message {
             author_display_name: None,
             author_device_id: r.author_device_id,
             content: r.encrypted_body_ref,
-            message_type: "text".to_string(),
+            message_type: r.extras.message_type(!r.files.is_empty()).to_string(),
             created_at_micros: r.created_at_micros,
             edited_at_micros: r.edited_at_micros,
             commit_seq: 0,
@@ -91,6 +150,7 @@ impl From<MessageRecord> for crate::domain::Message {
                     file_size: f.file_size,
                 })
                 .collect(),
+            extras: r.extras,
         }
     }
 }
@@ -118,6 +178,7 @@ impl From<crate::domain::Message> for MessageRecord {
                     file_size: f.file_size,
                 })
                 .collect(),
+            extras: m.extras,
         }
     }
 }
@@ -125,8 +186,30 @@ impl From<crate::domain::Message> for MessageRecord {
 /// Versioned durable layout of [`MessageRecord`]; see `format::versioned`.
 const FORMAT: RecordFormat = RecordFormat::new(*b"MESG", "messages projection");
 
+/// Version 2 is written only for a message that has something in `extras`.
+/// Every other message keeps the version-1 bytes it always had, so a replay of
+/// an older log still produces the rows an older build saved.
 pub fn encode_record(r: &MessageRecord) -> Vec<u8> {
-    versioned::encode_v1(&FORMAT, r)
+    if !r.extras.is_empty() {
+        return versioned::encode(&FORMAT, 2, r);
+    }
+    versioned::encode_v1(
+        &FORMAT,
+        &MessageRecordV1Ref {
+            message_id: &r.message_id,
+            channel_id: &r.channel_id,
+            author_user_id: r.author_user_id,
+            author_device_id: &r.author_device_id,
+            created_at_micros: r.created_at_micros,
+            encrypted_body_ref: &r.encrypted_body_ref,
+            idempotency_key: &r.idempotency_key,
+            edit_history: &r.edit_history,
+            edited_at_micros: r.edited_at_micros,
+            is_deleted: r.is_deleted,
+            is_spoiler: r.is_spoiler,
+            files: &r.files,
+        },
+    )
 }
 
 pub fn decode_record(buf: &[u8]) -> Result<MessageRecord> {
@@ -140,19 +223,20 @@ pub fn decode_record_lenient(buf: &[u8]) -> Result<MessageRecord> {
         &FORMAT,
         buf,
         |version, body| match version {
-            1 => Some(versioned::payload(&FORMAT, body)),
+            1 => Some(versioned::payload::<MessageRecordV1>(&FORMAT, body).map(MessageRecord::from)),
+            2 => Some(versioned::payload(&FORMAT, body)),
             _ => None,
         },
         decode_unversioned,
     )
 }
 
-/// Unversioned bytes: the current layout, falling back to the pre-`is_spoiler`
+/// Unversioned bytes: the version-1 layout, falling back to the pre-`is_spoiler`
 /// schema so records written before the field existed still load (with
 /// `is_spoiler` defaulting to `false`).
 fn decode_unversioned(buf: &[u8]) -> Result<MessageRecord> {
-    match postcard::from_bytes::<MessageRecord>(buf) {
-        Ok(r) => Ok(r),
+    match postcard::from_bytes::<MessageRecordV1>(buf) {
+        Ok(r) => Ok(r.into()),
         Err(_) => {
             let v0 = postcard::from_bytes::<MessageRecordV0>(buf).map_err(|e| {
                 crate::error::WabiError::Corrupt {
@@ -173,6 +257,7 @@ fn decode_unversioned(buf: &[u8]) -> Result<MessageRecord> {
                 is_deleted: v0.is_deleted,
                 is_spoiler: false,
                 files: vec![],
+                extras: Default::default(),
             })
         }
     }
@@ -909,6 +994,7 @@ mod tests {
             is_deleted: false,
             is_spoiler: false,
             files: vec![],
+            extras: Default::default(),
         }
     }
 
@@ -935,6 +1021,7 @@ mod tests {
             is_deleted: false,
             is_spoiler: false,
             files: vec![],
+            extras: Default::default(),
         };
         let buf = encode_record(&r);
         let decoded = decode_record(&buf).unwrap();
@@ -999,6 +1086,7 @@ mod tests {
             is_deleted: false,
             is_spoiler: false,
             files: vec![],
+            extras: Default::default(),
         }
     }
 
@@ -1105,6 +1193,7 @@ mod tests {
             is_deleted: false,
             is_spoiler: false,
             files: vec![],
+            extras: Default::default(),
         };
 
         let event = make_event(1, "message_created", &r);
@@ -1150,6 +1239,7 @@ mod tests {
             is_deleted: false,
             is_spoiler: false,
             files: vec![],
+            extras: Default::default(),
         };
         let create_event = make_event(1, "message_created", &r);
         proj.apply(&create_event, &state).unwrap();
@@ -1249,6 +1339,7 @@ mod tests {
             is_deleted: false,
             is_spoiler: false,
             files: vec![],
+            extras: Default::default(),
         };
         let event = make_event(1, "message_created", &r);
         proj.apply(&event, &state).unwrap();
@@ -1285,6 +1376,7 @@ mod tests {
                 is_deleted: false,
                 is_spoiler: false,
                 files: vec![],
+                extras: Default::default(),
             };
             proj.apply(&make_event(seq, "message_created", &r), &state)
                 .unwrap();
@@ -1608,6 +1700,7 @@ mod tests {
             is_deleted: deleted,
             is_spoiler: false,
             files: vec![],
+            extras: Default::default(),
         }
     }
 
@@ -2072,7 +2165,7 @@ mod tests {
         println!("generation {} rows {stored}", read_model::READ_MODEL_GENERATION);
         assert_eq!(
             (read_model::READ_MODEL_GENERATION, stored.as_str()),
-            (4, "8bd61196391107fb6ace5af422a2520b1d22b618b4a0eeac30280933c9c33dca"),
+            (5, "8bd61196391107fb6ace5af422a2520b1d22b618b4a0eeac30280933c9c33dca"),
             "replay stores different rows: bump READ_MODEL_GENERATION and update this pin with it"
         );
     }

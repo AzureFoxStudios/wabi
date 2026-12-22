@@ -14,6 +14,9 @@ import { callSessionManager } from '../src/lib/callSessionManager';
 import { setAuthToken, setStoredDbUserId } from '../src/lib/authSession';
 import { setConfiguredServerUrl } from '../src/lib/serverUrl';
 import { setAudioProcessingMode, setCallTransportMode } from '../src/lib/mediaRuntime';
+import { initI18n } from '../src/lib/i18n';
+
+initI18n();
 
 function assert(value: unknown, label: string) { if (!value) throw new Error(label); }
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));

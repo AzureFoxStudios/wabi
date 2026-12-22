@@ -13,8 +13,9 @@
 	import Icon from '../ui/Icon.svelte';
 	import Segmented from '../ui/Segmented.svelte';
 	import Switch from '../ui/Switch.svelte';
+	import InviteLinkRow from './InviteLinkRow.svelte';
 	import CommunityTranslatorSettings from './CommunityTranslatorSettings.svelte';
-	import { guestSwitchAvailable, guestsAllowed, joinModeOf, needsEmailCheck, policyForJoinMode, type AuthPolicy, type JoinMode } from './adminJoinPolicy';
+	import { closesGuestAccess, guestSwitchAvailable, guestsAllowed, joinModeOf, needsEmailCheck, policyForJoinMode, type AuthPolicy, type JoinMode } from './adminJoinPolicy';
 	import { captureScope, request } from '$lib/workspaces/bridge';
 
 	const dispatch = createEventDispatcher<{ openDashboard: { section: AdminSection } }>();
@@ -69,7 +70,7 @@
 		try {
 			const saved = await saveAdminPolicy<AuthPolicy>(token, 'auth_policy', next);
 			policy = { ...next, ...(saved ?? {}) };
-			policyNote = { text: $t('ast.policy_saved'), error: false };
+			policyNote = { text: $t(closesGuestAccess(previous, policy) ? 'ast.policy_saved_guests_out' : 'ast.policy_saved'), error: false };
 		} catch (error) {
 			console.warn('[Admin] auth policy save failed:', error);
 			policy = previous;
@@ -160,6 +161,9 @@
 						/>
 					</div>
 				</div>
+				{#if joinMode === 'invite'}
+					<InviteLinkRow role={$currentUser?.highestRole} />
+				{/if}
 				<div class="w-srow">
 					<div class="w-srow__text">
 						<p class="w-srow__label" id="admin-join-guest">{label('login.wizard.join_guest_label', 'Allow guest access')}</p>
@@ -169,7 +173,7 @@
 							{:else if policy && !guestSwitchAvailable(policy)}
 								{joinMode === 'invite' ? $t('ast.invite_no_guests') : $t('ast.closed_no_guests')}
 							{:else}
-								{label('login.wizard.join_guest_desc', 'Let people join as temporary guests without an account.')}
+								{label('login.wizard.join_guest_desc', 'Let people join as temporary guests without an account.')}{#if guestsAllowed(policy)}{' '}{$t('ast.guest_off_hint')}{/if}
 							{/if}
 						</p>
 					</div>

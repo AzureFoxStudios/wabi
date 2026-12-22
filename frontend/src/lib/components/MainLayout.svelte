@@ -90,6 +90,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import MobileNav from '$lib/components/MobileNav.svelte';
 	import YouPage from '$lib/components/YouPage.svelte';
 	import type { SettingsRequest } from '$lib/components/settings/settingsFrame';
+	import { VOICE_REMOVED_EVENT, voiceRemovedText } from '$lib/voiceRemovedNotice';
 	import { showToast, toast, type ToastHandle } from '$lib/toast';
 	import { workspaceViewSelect, workspaceActivityBadge } from '$lib/workspaceViewBridge';
 
@@ -239,6 +240,9 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	// on purpose also takes the covered stage out of keyboard reach; a hover glance never touches focus.
 	$: stageScrim = dockPeeking && ($peekHeld || $peekRequested);
 	$: stageInert = dockPeeking && $peekHeld;
+	// That app-opened peek still lies over one side of the stage: the call foot below the stage keeps
+	// its buttons (Open, mute, Leave) clear of it.
+	$: peekCover = dockPeeking && !stageScrim ? dock.width : 0;
 	// A closing peek keeps its place, edge and shadow while it leaves.
 	let zoneWasPeek = false;
 	$: if (zoneOpen) zoneWasPeek = dockPeeking;
@@ -799,7 +803,10 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 			activeView = 'chat';
 			layoutStore.showMobileChannels.set(false);
 			if (detail.preserveRightPanel !== true) layoutStore.closeRightPanel();
+			// A chosen channel comes in front of Calls, Planner or any other workspace on the stage.
+			if (detail.stage === 'channel' || detail.channelId) selectWorkspaceView('messages');
 			if (typeof detail.channelId === 'string' && detail.channelId) {
+				layoutStore.closeCenterDm();
 				currentChannel.set(detail.channelId);
 				void joinChannel(detail.channelId);
 			}
@@ -895,6 +902,15 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		window.addEventListener('wabi-reaction-role-changed', announceReactionRole);
 		return () => window.removeEventListener('wabi-reaction-role-changed', announceReactionRole);
 	});
+
+	onMount(() => {
+		window.addEventListener(VOICE_REMOVED_EVENT, announceVoiceRemoval);
+		return () => window.removeEventListener(VOICE_REMOVED_EVENT, announceVoiceRemoval);
+	});
+
+	function announceVoiceRemoval(event: Event): void {
+		showToast(voiceRemovedText((event as CustomEvent<{ channelId: string }>).detail.channelId, $channels, $_), 'info', 12000);
+	}
 
 	// A reaction gave or took a role: the reaction alone does not say so.
 	function announceReactionRole(event: Event): void {
@@ -1632,7 +1648,9 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	     so switching workspaces never moves or unmounts the folio. Server home and the DM hub have
 	     their own headers. -->
 	<div class="main-content">
-		<div class="chat-stack" bind:this={chatStack} use:coverStage={stageInert || compactDrawerOpen}>
+		<div class="chat-stack" bind:this={chatStack} use:coverStage={stageInert || compactDrawerOpen}
+			style:--w-cover-right={peekCover && $layoutStore.stubSide !== 'left' ? `${peekCover}px` : null}
+			style:--w-cover-left={peekCover && $layoutStore.stubSide === 'left' ? `${peekCover}px` : null}>
 			{#if !youPageShown && activeView !== 'server' && ((!$layoutStore.centerDmChannelId && activeView !== 'dm' && activeView !== 'following') || $activeWorkspaceView !== 'messages')}
 				<StageBar {activityBadge} onSelectView={handleWorkspaceViewSelect} />
 			{/if}

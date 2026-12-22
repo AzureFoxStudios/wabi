@@ -1,6 +1,7 @@
 import { get } from 'svelte/store';
 import { brandName } from '$lib/branding';
-import { getSocket, joinVoiceChannel, switchChannel } from '$lib/socket';
+import { getSocket, joinVoiceChannel } from '$lib/socket';
+import { openChannel } from '$lib/channelNavigation';
 import {
 	currentSavedServer,
 	savedServers,
@@ -120,7 +121,7 @@ export async function selectChannel(
 		setDrawerOpen(false);
 		return;
 	}
-	switchChannel(item.channelId);
+	openChannel(item.channelId);
 	setDrawerOpen(false);
 }
 

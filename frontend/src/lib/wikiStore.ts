@@ -225,6 +225,31 @@ export function createWikiWorkspace() {
 		}
 	}
 
+	/** Deletes the page as it was shown: if someone changed it since, the server refuses and nothing is lost. */
+	async function deleteWikiPage(
+		channelId: string,
+		page: Pick<WikiPage, 'pageId' | 'updatedAtMicros'>
+	): Promise<{ ok: true } | { ok: false; reason: 'changed' | 'refused' | 'failed'; detail: string }> {
+		const isCurrent = capture(channelId);
+		if (!isCurrent()) return { ok: false, reason: 'failed', detail: '' };
+		try {
+			const res = await fetchChannel(channelId,
+				`${apiBase()}/${encodeURIComponent(channelId)}/pages/${encodeURIComponent(page.pageId)}?expectedUpdatedAtMicros=${page.updatedAtMicros}`,
+				{ method: 'DELETE', headers: headers() }
+			);
+			// Already gone (someone else deleted it): the result is what was asked for.
+			if (!res.ok && res.status !== 404) {
+				const payload = await res.json().catch(() => null);
+				const detail = typeof payload?.error === 'string' ? payload.error : '';
+				return { ok: false, reason: res.status === 409 ? 'changed' : res.status === 403 ? 'refused' : 'failed', detail };
+			}
+			if (isCurrent()) wikiPages.update((pages) => pages.filter((entry) => entry.pageId !== page.pageId));
+			return { ok: true };
+		} catch (err) {
+			return { ok: false, reason: 'failed', detail: err instanceof Error ? err.message : '' };
+		}
+	}
+
 	function findWikiAuthor(userId: number): User | undefined {
 		return get(users).find((u) => u.dbUserId === userId);
 	}
@@ -249,7 +274,7 @@ export function createWikiWorkspace() {
 		}
 	}
 
-	return { wikiPagesStore, wikiRevisionsStore, wikiLoadingStore, wikiErrorStore, loadWiki, loadRevisions, createWikiPage, updateWikiPage, findWikiAuthor, formatWikiTime, dispose };
+	return { wikiPagesStore, wikiRevisionsStore, wikiLoadingStore, wikiErrorStore, loadWiki, loadRevisions, createWikiPage, updateWikiPage, deleteWikiPage, findWikiAuthor, formatWikiTime, dispose };
 }
 
 // Compatibility facade for non-view callers and presentation helpers.

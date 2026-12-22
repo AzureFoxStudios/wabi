@@ -292,10 +292,12 @@
 		return peerAdminsAllowed($currentUser.highestRole, 'admin', $staffPeerActions.adminsOnAdmins);
 	}
 
-	// The server refuses a non-owner resetting another administrator's password.
+	// The server refuses a non-owner resetting another administrator's password, and anyone
+	// resetting a bot's (it has a token, managed in the bot settings).
 	function canResetTargetPassword(user: User): boolean {
 		if (!canManageTargetUser(user)) return false;
 		const latest = rosterUsers.find((entry) => entry.dbUserId === user.dbUserId) ?? user;
+		if (latest.isBot === true) return false;
 		return $currentUser?.highestRole === 'owner' || !userHasRole(latest, 'admin');
 	}
 

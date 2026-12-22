@@ -541,6 +541,7 @@ fn crash_message(id: &str, body: &str) -> crate::projections::messages::MessageR
         is_deleted: false,
         is_spoiler: false,
         files: vec![],
+        extras: Default::default(),
     }
 }
 

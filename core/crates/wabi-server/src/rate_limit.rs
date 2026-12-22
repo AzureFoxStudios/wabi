@@ -217,8 +217,11 @@ pub async fn rate_limit_middleware(
     // A cold SPA load needs more requests than the API burst allows. Exempt
     // only GET/HEAD files verified against this build's immutable assets;
     // arbitrary fallback paths and missing asset versions stay rate limited.
+    // The emoji pictures are the same kind of file: opening the picker once
+    // asks for about a hundred.
     if request.extensions().get::<MatchedPath>().is_none()
-        && crate::app_router::embedded_immutable_asset(request.method(), request.uri()).is_some()
+        && (crate::app_router::embedded_immutable_asset(request.method(), request.uri()).is_some()
+            || crate::app_router::is_embedded_emoji_file(request.method(), request.uri()))
     {
         return next.run(request).await;
     }
@@ -386,6 +389,24 @@ mod tests {
                 "192.0.2.1:1234"
             )
             .await,
+            StatusCode::TOO_MANY_REQUESTS
+        );
+    }
+
+    #[tokio::test]
+    async fn emoji_files_in_the_build_are_exempt_but_missing_ones_are_not() {
+        let state = RateLimitState::new(1, 1);
+        let app = test_router(state.clone());
+        for index in 0..100 {
+            assert_eq!(
+                request(&app, &format!("/openmoji/emojis.json?load={index}"), "192.0.2.1:1234").await,
+                StatusCode::OK
+            );
+        }
+        assert_eq!(state.limiter.len(), 0);
+        assert_eq!(request(&app, "/openmoji/png/absent-1.png", "192.0.2.1:1234").await, StatusCode::OK);
+        assert_eq!(
+            request(&app, "/openmoji/../index.html", "192.0.2.1:1234").await,
             StatusCode::TOO_MANY_REQUESTS
         );
     }

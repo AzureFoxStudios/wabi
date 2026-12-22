@@ -138,7 +138,7 @@ async fn get_launch_page(State(state): State<Arc<AppState>>) -> Result<Json<Valu
         .get("iconUrl")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
-        .unwrap_or("/icon.png")
+        .unwrap_or("/wabi-logo-small.webp")
         .to_string();
     let banner = policy
         .get("bannerUrl")

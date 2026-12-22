@@ -100,6 +100,7 @@ proptest! {
             is_deleted: false,
             is_spoiler: false,
             files: vec![],
+            extras: Default::default(),
         };
         projection_round_trip(&record);
     }

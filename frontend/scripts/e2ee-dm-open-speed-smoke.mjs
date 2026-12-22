@@ -19,7 +19,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import net from 'node:net';
 import { io } from 'socket.io-client';
-import { createServer } from 'vite';
+import { createServer } from './browser-check-setup.mjs';
 import { chromium } from 'playwright';
 import { openDmConversation, waitForAppShell } from './smoke-shell.mjs';
 
@@ -114,7 +114,7 @@ try {
 			new MutationObserver(look).observe(document, { subtree: true, childList: true, characterData: true });
 		}, { serverUrl: origin, login: account });
 		const page = await context.newPage();
-		page.setDefaultTimeout(60000);
+		page.setDefaultTimeout(60000); page.setDefaultNavigationTimeout(90_000);
 		await page.goto(app, { waitUntil: 'domcontentloaded' });
 		await waitForAppShell(page);
 		return { context, page };

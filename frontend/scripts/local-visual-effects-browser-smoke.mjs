@@ -1,6 +1,6 @@
 // Compile the real Svelte shader component; exercise WebGL, SVG decoding and
 // IndexedDB in an isolated headful browser without loading accounts or servers.
-import { createServer } from 'vite';
+import { createServer } from './browser-check-setup.mjs';
 import { chromium } from 'playwright';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { fileURLToPath } from 'node:url';

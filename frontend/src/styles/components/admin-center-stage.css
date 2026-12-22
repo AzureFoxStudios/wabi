@@ -1068,3 +1068,10 @@
   font-size: 11px;
   color: var(--w-mute);
 }
+
+/* The member list (AdminUserList) sets 34-40px for a mouse after its own touch rule; a finger needs 44px. */
+@media (pointer: coarse) {
+  .admin-center-stage .admin-people :is(input.admin-search, button.admin-person-action, select.admin-select) {
+    min-height: 44px;
+  }
+}

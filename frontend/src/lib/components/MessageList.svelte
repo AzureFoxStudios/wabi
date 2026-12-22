@@ -7,6 +7,8 @@
 	import { themeStore } from '$lib/theme/themeStore';
 	import { deletionModeEnabled as deletionModeStore } from '$lib/moderationDeleteMode';
 	import { voiceMemberRole, voiceModeratorOutranks } from '$lib/voiceModerationRank';
+	import { canPinIn } from '$lib/messagePinAccess';
+	import { canReactToMessages } from '$lib/messagePermissions';
 	import { staffPeerActions } from '$lib/staffPeerActions';
 	import MessageItem from './MessageItem.svelte';
 	import MessageListOverlays from './message/MessageListOverlays.svelte';
@@ -987,7 +989,7 @@
 					const source = selectedItems.find((item) => item.fileUrl === payload.attachmentUrl);
 					const blob = source ? await readAttachmentBlob(source, scope.scopeId) : null;
 					if (!source || !blob) throw new Error('The file could not be read on this device');
-					const uploaded = await uploadAlbumFile(token, galleryFileFrom(blob, source));
+					const uploaded = await uploadAlbumFile(scope.scopeId, galleryFileFrom(blob, source));
 					return addMediaAlbumItem(token, albumId, {
 						attachmentUrl: uploaded.fileUrl,
 						attachmentName: source.fileName,
@@ -1192,49 +1194,6 @@
 		albumAnnouncementUploadInput?.click();
 	}
 
-	async function uploadAlbumAnnouncementFile(
-		token: string,
-		file: File
-	): Promise<{ fileUrl: string; fileName: string; fileSize: number; mimeType: string | null }> {
-		const formData = new FormData();
-		formData.append('file', file, file.name);
-
-		const response = await fetch(`${getServerUrl()}/api/upload`, {
-			method: 'POST',
-			headers: {
-				Authorization: `Bearer ${token}`
-			},
-			body: formData
-		});
-
-		if (!response.ok) {
-			let detail = '';
-			try {
-				const payload = await response.json();
-				detail = payload?.error || '';
-			} catch {
-				detail = await response.text();
-			}
-			throw new Error(detail || get(_)('branding.upload_failed', { values: { status: response.status } }));
-		}
-
-		const payload = await response.json();
-		const fileUrl = typeof payload?.fileUrl === 'string' ? payload.fileUrl : '';
-		if (!fileUrl) {
-			throw new Error(get(_)('msgl.no_file_url'));
-		}
-
-		return {
-			fileUrl,
-			fileName: typeof payload?.fileName === 'string' ? payload.fileName : file.name,
-			fileSize:
-				typeof payload?.fileSize === 'number' && Number.isFinite(payload.fileSize)
-					? payload.fileSize
-					: file.size,
-			mimeType: file.type || null
-		};
-	}
-
 	async function uploadFilesToAlbumAnnouncement(
 		meta: AlbumAnnouncementMeta,
 		fileList: FileList | File[],
@@ -1277,7 +1236,7 @@
 
 			let addedCount = 0;
 			for (const file of files) {
-				const uploaded = await uploadAlbumAnnouncementFile(token, file);
+				const uploaded = await uploadAlbumFile(scope.scopeId, file);
 				await addMediaAlbumItem(token, targetAlbum.id, {
 					attachmentUrl: uploaded.fileUrl,
 					attachmentName: uploaded.fileName,
@@ -1450,6 +1409,7 @@
 	}
 
 	function openReactionPicker(event: MouseEvent, messageId: string) {
+		if (!canReact) return;
 		event.stopPropagation();
 		recordQuickReactionTelemetry('picker_open');
 		reactionPickerMessageId = messageId;
@@ -1492,6 +1452,8 @@
 	}
 
 	$: currentUserModeratorTools = userHasModeratorTools($currentUser);
+	// Guests see reactions but the server refuses theirs.
+	$: canReact = canReactToMessages($currentUser);
 	$: canUseDeletionMode = currentUserModeratorTools && !activeChannelIsPrivateConversation;
 	$: if (!canUseDeletionMode && deletionModeEnabled) deletionModeEnabled = false;
 
@@ -1562,6 +1524,7 @@
 		return userIds.map(getReactionUsername).filter(Boolean).join(', ');
 	}
 	function toggleReaction(messageId: string, emojiId: string, channelId: string = activeChannelId) {
+		if (!canReact) return;
 		const message = messages.find(m => m.id === messageId);
 		if (!message || !message.reactions) {
 			addReaction(channelId, messageId, emojiId);
@@ -2344,6 +2307,8 @@
 			{filteredMessage}
 			{shouldAnimateMessage}
 			{quickReactionEmojis}
+			{canReact}
+			canPin={$canPinIn(activeChannelId, message)}
 			isPersonalPinned={isPersonalPinnedMessage(message.id)}
 			{messageAnimation}
 			{gifCaptionStyleClass}
@@ -2480,7 +2445,7 @@
 	handleRoleReactions={canSetRoleReactions ? handleRoleReactions : undefined}
 	{handleEdit}
 	{handleDelete}
-	{handlePin}
+	handlePin={contextMenuMessage && $canPinIn(activeChannelId, contextMenuMessage) ? handlePin : undefined}
 	{handleReply}
 	{handleQuickMention}
 	{handleTogglePersonalPin}
@@ -2491,7 +2456,7 @@
 	{handleCopyQuote}
 	{handleCopyMessageLink}
 	{handleForward}
-	{handleAddReaction}
+	handleAddReaction={canReact ? handleAddReaction : undefined}
 	{handleTranslate}
 	{confirmDeleteMessage}
 	{queueBlendImport}

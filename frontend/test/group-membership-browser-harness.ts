@@ -11,7 +11,7 @@ import { setAuthToken, setStoredDbUserId, setStoredUsername } from '../src/lib/a
 import { setConfiguredServerUrl } from '../src/lib/serverUrl';
 import { channels, joinChannel, currentChannel, channelLoadingOlder } from '../src/lib/channelStore';
 import { channelMessages, unreadCount, channelUnreadCounts } from '../src/lib/messageStore';
-import { voiceChannelMembers, banUser } from '../src/lib/presenceStore';
+import { voiceChannelMembers, banUser, bannedUserIds } from '../src/lib/presenceStore';
 import { typingUsers } from '../src/lib/typingStore';
 import { selectedDmChannelId, selectedGroupChannel, centerDmChannelId } from '../src/lib/layoutStoreStates';
 import { groupMembership } from '../src/lib/groupAccess';
@@ -84,28 +84,41 @@ install(); init();
 mount(GroupMembershipHarness, { target: document.querySelector('#harness')! });
 (window as any).__group = {
 	messageDeliveryContract: () => messageDeliveryContract({ socket: () => fixture, install, init, owner }),
-	unsupportedBanContract: async () => {
+	banContract: async () => {
 		const assert = (condition: boolean, message: string) => { if (!condition) throw new Error(message); };
 		const db = getWabiDB() || await openWabiDB();
 		const raw = new QueueDB();
-		const pendingId = `unsupported-ban-pending-${crypto.randomUUID()}`;
-		const failedId = `unsupported-ban-failed-${crypto.randomUUID()}`;
+		const pendingId = `queued-ban-pending-${crypto.randomUUID()}`;
+		const failedId = `queued-ban-failed-${crypto.randomUUID()}`;
 		const start = fixture.sent.length;
 		try {
 			for (const role of ['owner', 'admin', 'mod', 'member', 'guest']) {
 				const menu = buildUserMenuItems({ contextMenuUser: { ...second, isRegistered: true } as any,
 					currentUser: { ...owner, highestRole: role } as any, rolePriority: { owner: 400, admin: 300, mod: 200, member: 100, guest: 0 },
 					localNicknamesEnabled: false, hasLocalNickname: false, socket: fixture });
-				assert(!menu.some(item => item.id === 'ban-user'), `${role} menu offered an unsupported Ban`);
+				assert(menu.some(item => item.id === 'ban-user') === ['owner', 'admin'].includes(role), `${role} menu: Ban is for the owner and admins only`);
 			}
-			let apiRejected = false;
-			try { await banUser(2, 'canary'); }
-			catch (error) { apiRejected = error instanceof Error && error.message.includes('No account access was changed'); }
-			assert(apiRejected, 'compatibility Ban API silently succeeded');
+			// A ban is a live request: it succeeds only once the server confirms this very request.
+			for (const outcome of ['refused', 'confirmed'] as const) {
+				let settled: unknown;
+				const ban = banUser(2, 'canary').then(() => { settled = 'confirmed'; }, error => { settled = error instanceof Error ? error.message : error; });
+				const request = fixture.sent.filter(([event]) => event === 'admin-ban-user').at(-1)?.[1];
+				assert(request?.targetUserId === 2 && request.reason === 'canary' && !!request.requestId, 'Ban did not reach the server as a correlated request');
+				fixture.receive('admin-ban-success', { requestId: crypto.randomUUID(), targetUserId: 2 });
+				await new Promise(resolve => setTimeout(resolve, 20));
+				assert(settled === undefined && !get(bannedUserIds).has(2), 'Ban claimed success before the server confirmed it');
+				if (outcome === 'refused') fixture.receive('admin-ban-error', { requestId: request.requestId, error: 'Fixture refusal' });
+				else fixture.receive('admin-ban-success', { requestId: request.requestId, targetUserId: 2 });
+				await ban;
+				assert(settled === (outcome === 'refused' ? 'Fixture refusal' : 'confirmed'), `Ban ${outcome} by the server was reported as ${settled}`);
+				assert(get(bannedUserIds).has(2) === (outcome === 'confirmed'), `Ban list is wrong after a ${outcome} ban`);
+			}
+			fixture.receive('user-unbanned', { targetUserId: 2 });
+			assert(!get(bannedUserIds).has(2), 'Unban broadcast left the member banned');
 			let enqueueRejected = false;
 			try { await db.enqueue({ type: 'ban-user', scopeId: 'corechat', payload: { targetUserId: 2 } }); }
 			catch (error) { enqueueRejected = error instanceof Error && error.message.includes('bans are not available'); }
-			assert(enqueueRejected, 'unsupported Ban was accepted by the offline queue');
+			assert(enqueueRejected, 'Ban was accepted by the offline queue');
 			for (const [id, status] of [[pendingId, 'pending'], [failedId, 'failed']] as const) {
 				await raw.put(`corechat:${id}`, { id, key: `corechat:${id}`, scopeId: 'corechat', type: 'ban-user', status,
 					payload: { targetUserId: 2 }, createdAt: Date.now() });
@@ -120,7 +133,7 @@ mount(GroupMembershipHarness, { target: document.querySelector('#harness')! });
 				assert(row?.status === 'failed' && row.retryable === false, 'old Ban was deleted, synced or made retryable');
 				assert(row?.error?.includes('did not revoke account access') === true, 'old Ban had no truthful failure reason');
 			}
-			assert(!fixture.sent.slice(start).some(([event]) => event === 'ban-user'), 'unsupported Ban reached transport');
+			assert(!fixture.sent.slice(start).some(([event]) => event === 'ban-user'), 'a queued Ban reached transport');
 			return true;
 		} finally {
 			// These are fixture-created records only, never pre-existing user data.

@@ -317,6 +317,10 @@ html[data-theme='light'] .login-container .login-logo-invert {
 }
 
 /* Errors are the kit .w-notice, under the action that failed. */
+.login-container .login-notice {
+	margin: 0 0 16px;
+}
+
 .login-container .error-message {
 	margin: 16px 0 0;
 	overflow-wrap: anywhere;

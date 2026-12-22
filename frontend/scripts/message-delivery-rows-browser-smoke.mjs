@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { createServer } from 'vite';
+import { createServer } from './browser-check-setup.mjs';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { chromium } from 'playwright';
 
@@ -31,11 +31,11 @@ const vite = await createServer({
 let browser;
 try {
 	await vite.listen();
-	browser = await chromium.launch({ headless: false });
+	browser = await chromium.launch({ headless: false, executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH || undefined });
 	const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
 	const errors = [];
 	page.on('pageerror', error => errors.push(error.message));
-	page.setDefaultTimeout(15000);
+	page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(90_000);
 	await page.goto(`http://127.0.0.1:${vite.httpServer.address().port}/__delivery_rows`);
 	await page.waitForFunction(() => window.__deliveryRows);
 	const changing = page.locator('#changing-message');

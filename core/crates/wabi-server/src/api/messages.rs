@@ -74,24 +74,36 @@ struct MessageResponse {
     encrypted: bool,
     #[serde(default)]
     files: Vec<serde_json::Value>,
+    #[serde(default)]
+    is_pinned: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reply_to: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    gif_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    emoji_url: Option<String>,
 }
 
 fn message_to_response(m: wabidb::domain::Message, username: String) -> MessageResponse {
     let encrypted = crate::api::e2ee::is_ciphertext(&m.content);
+    let files = crate::message_content::file_views(&m);
+    let message_type = crate::message_content::message_type(&m).to_string();
     MessageResponse {
         id: m.message_id,
         channel_id: m.channel_id,
         user_id: m.author_user_id.to_string(),
         username: if username.is_empty() { m.author_device_id } else { username },
         content: m.content,
-        message_type: m.message_type,
+        message_type,
         created_at: m.created_at_micros / 1000,
         edited_at: m.edited_at_micros.map(|e| e / 1000),
         is_spoiler: m.is_spoiler,
         encrypted,
-        files: m.files.into_iter().map(|f| json!({
-            "fileUrl": f.file_url, "fileName": f.file_name, "fileSize": f.file_size,
-        })).collect(),
+        files,
+        is_pinned: m.extras.is_pinned,
+        reply_to: m.extras.reply_to,
+        gif_url: m.extras.gif_url,
+        emoji_url: m.extras.emoji_url,
     }
 }
 
@@ -294,6 +306,10 @@ async fn send_message(
             is_spoiler,
             encrypted: e2ee,
             files: vec![],
+            is_pinned: false,
+            reply_to: None,
+            gif_url: None,
+            emoji_url: None,
         }))
     }).await
 }

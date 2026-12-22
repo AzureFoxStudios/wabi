@@ -22,6 +22,7 @@
 	import { clearActiveCustomStatusPreset, customStatusPresetsStore, getActiveCustomStatusPreset } from '$lib/customStatusPresets';
 	import { selectPresence, getStoredPresence, maskedStatus, type PresenceState } from '$lib/presenceControl';
 	import { mediaUrl } from '$lib/mediaUrl';
+	import { handleLabel, loadHandle, userHandles } from '$lib/userHandles';
 	import { inkFor } from '$lib/theme/identity';
 	import { planSidebarFoot } from './channelSidebarHelpers';
 
@@ -66,10 +67,11 @@
 		if (raw.toLowerCase() === 'unknown' || raw.toLowerCase() === 'unknown user') return $_('login.tabs.guest');
 		return raw;
 	})();
+	$: if ($currentUser?.dbUserId) void loadHandle($currentUser);
+	/** "@handle", or the plain name while the handle is unknown (and for guests, who have none). */
 	$: displayHandle = (() => {
-		const handle = ($currentUser?.handle || '').trim();
-		if (handle && handle.toLowerCase() !== 'unknown') return handle;
-		return displayUsername;
+		const label = handleLabel($currentUser, $userHandles);
+		return label.startsWith('@') && label.toLowerCase() !== '@unknown' ? label : displayUsername;
 	})();
 	$: avatarInitial = (displayUsername.charAt(0) || 'G').toUpperCase();
 	$: avatarInk = $inkFor($currentUser?.color);
@@ -180,7 +182,7 @@
 				on:click={(event) => openProfilePopout(event.currentTarget)}
 			>
 				<span class="sb-foot-name"><ProfileName username={displayUsername} font={$currentUser.usernameFont} /></span>
-				<span class="sb-foot-handle">@{displayHandle}</span>
+				<span class="sb-foot-handle">{displayHandle}</span>
 				{#if activeCustomStatus?.label}
 					<span class="sb-foot-status">{activeCustomStatus.label}</span>
 				{/if}
