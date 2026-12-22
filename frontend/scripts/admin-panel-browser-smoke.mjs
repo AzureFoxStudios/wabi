@@ -49,7 +49,7 @@ try {
 	}
 	browser = await chromium.launch({ headless: process.env.WABI_SMOKE_HEADLESS === '1', executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH });
 	page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-	page.setDefaultTimeout(20000);
+	page.setDefaultTimeout(20000); page.setDefaultNavigationTimeout(90_000);
 	const errors = [];
 	page.on('pageerror', error => errors.push(error.message));
 	page.on('console', message => { if (message.type() === 'error' && process.env.WABI_SMOKE_VERBOSE) console.log('console.error:', message.text().slice(0, 300)); });

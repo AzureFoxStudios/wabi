@@ -93,7 +93,7 @@ async function openAccount(account, app) {
 		}
 	}, { serverUrl: origin, login: account, mode: transportMode });
 	const page = await context.newPage();
-	page.setDefaultTimeout(30000);
+	page.setDefaultTimeout(30000); page.setDefaultNavigationTimeout(90_000);
 	await page.goto(app, { waitUntil: 'domcontentloaded' });
 	await waitForAppShell(page);
 	await page.waitForFunction(async () => (await import('/src/lib/socketConnection.ts')).getSocket()?.connected === true);

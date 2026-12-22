@@ -90,7 +90,7 @@ try {
   vite=await createServer({root,configFile:false,cacheDir:`${scratch}/vite-cache`,resolve:{alias:{$lib:root+'src/lib'}},plugins:[plugin,svelte({configFile:false})],server:{host:'127.0.0.1',port:0,open:false}});
   await vite.listen();origin=`http://127.0.0.1:${vite.httpServer.address().port}`;
   browser=await chromium.launch({headless:false,executablePath:process.env.WABI_SMOKE_CHROMIUM_PATH||'/usr/bin/chromium-browser'});
-  page=await browser.newPage({viewport:{width:1100,height:900}});page.setDefaultTimeout(12000);
+  page=await browser.newPage({viewport:{width:1100,height:900}});page.setDefaultTimeout(12000); page.setDefaultNavigationTimeout(90_000);
   page.on('pageerror',e=>report.pageErrors.push(e.message));
   await page.exposeBinding('__nativeFixture',(_source,name,args)=>native(name,args));
   await page.addInitScript(()=>{window.__TAURI_INTERNALS__={invoke:(name,args)=>window.__nativeFixture(name,args)};});

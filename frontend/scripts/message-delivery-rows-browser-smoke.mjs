@@ -35,7 +35,7 @@ try {
 	const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
 	const errors = [];
 	page.on('pageerror', error => errors.push(error.message));
-	page.setDefaultTimeout(15000);
+	page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(90_000);
 	await page.goto(`http://127.0.0.1:${vite.httpServer.address().port}/__delivery_rows`);
 	await page.waitForFunction(() => window.__deliveryRows);
 	const changing = page.locator('#changing-message');

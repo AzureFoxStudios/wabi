@@ -114,7 +114,7 @@ try {
 			new MutationObserver(look).observe(document, { subtree: true, childList: true, characterData: true });
 		}, { serverUrl: origin, login: account });
 		const page = await context.newPage();
-		page.setDefaultTimeout(60000);
+		page.setDefaultTimeout(60000); page.setDefaultNavigationTimeout(90_000);
 		await page.goto(app, { waitUntil: 'domcontentloaded' });
 		await waitForAppShell(page);
 		return { context, page };

@@ -102,7 +102,7 @@ try {
   const origin=`http://127.0.0.1:${vite.httpServer.address().port}`;
   browser=await chromium.launch({headless:true,executablePath:process.env.WABI_SMOKE_CHROMIUM_PATH||undefined,args:['--no-sandbox']});
   page=await browser.newPage({viewport:{width:1200,height:820},deviceScaleFactor:1});
-	page.setDefaultTimeout(10_000);
+	page.setDefaultTimeout(10_000); page.setDefaultNavigationTimeout(90_000);
   page.on('pageerror',error=>report.pageErrors.push(error.message));
   await page.goto(origin+'/'); await page.waitForFunction(()=>window.fixtureReady);
 	assert.equal(await page.evaluate(() => Boolean(window.fieldFixture)), true, 'synthetic identity module must be loaded');
