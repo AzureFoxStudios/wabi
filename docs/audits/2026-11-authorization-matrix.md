@@ -340,13 +340,13 @@ scan, not a claim that a fixture router is production-exposed.
 | `core/crates/wabi-server/src/api/upload.rs:81` | API | `/upload` | `/resumable/complete` | POST | `complete_upload` | AuthUser bearer, channel_access module, gate |
 | `core/crates/wabi-server/src/api/upload.rs:82` | API | `/upload` | `/group-avatar` | POST | `upload_group_avatar` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/upload.rs:83` | API | `/upload` | `/` | POST | `upload_simple` | AuthUser bearer, membership gate, gate |
-| `core/crates/wabi-server/src/api/user.rs:392` | API | `/user` | `/me` | GET | `get_current_user` | AuthUser bearer, owner |
-| `core/crates/wabi-server/src/api/user.rs:394` | API | `/user` | `/settings` | GET/POST/PUT | `get_settings, update_settings` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/user.rs:400` | API | `/user` | `/profile/{id}` | GET | `get_user_profile` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/user.rs:401` | API | `/user` | `/layout` | GET/POST/PUT | `get_layout, save_layout` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/user.rs:407` | API | `/user` | `/theme` | GET/POST | `get_theme, save_theme` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/user.rs:408` | API | `/user` | `/theme/reset` | POST | `reset_theme` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/user.rs:409` | API | `/user` | `/profile-media` | GET/POST | `get_profile_media, save_profile_media` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/user.rs:397` | API | `/user` | `/me` | GET | `get_current_user` | AuthUser bearer, owner |
+| `core/crates/wabi-server/src/api/user.rs:399` | API | `/user` | `/settings` | GET/POST/PUT | `get_settings, update_settings` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/user.rs:405` | API | `/user` | `/profile/{id}` | GET | `get_user_profile` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/user.rs:406` | API | `/user` | `/layout` | GET/POST/PUT | `get_layout, save_layout` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/user.rs:412` | API | `/user` | `/theme` | GET/POST | `get_theme, save_theme` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/user.rs:413` | API | `/user` | `/theme/reset` | POST | `reset_theme` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/user.rs:414` | API | `/user` | `/profile-media` | GET/POST | `get_profile_media, save_profile_media` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/voice_policy.rs:423` | API | `/voice-policy` | `/{channel_id}` | PUT | `put_policy_route` | AuthUser bearer, channel policy, channel_access module, owner, membership gate, gate |
 | `core/crates/wabi-server/src/api/voice_policy.rs:427` | API | `/voice-policy` | `/{channel_id}/restrictions/{user_id}` | GET | `get_restrictions_route` | AuthUser bearer, channel policy, channel_access module |
 | `core/crates/wabi-server/src/api/whiteboard.rs:64` | API | `/whiteboard` | `/boards/{board_id}/images` | POST | `upload_whiteboard_image` | AuthUser bearer, channel policy, channel_access module, gate |
@@ -505,7 +505,7 @@ scan, not a claim that a fixture router is production-exposed.
 | `wiring.rs:811` | `close-breakout-rooms` | `on_close_breakout_rooms` | scoped_socket_event + membership_gate.read_owned() | channel policy |
 | `wiring.rs:819` | `move-user-to-breakout` | `on_move_user_to_breakout` | scoped_socket_event + membership_gate.read_owned() | channel_access module, gate |
 | `wiring.rs:827` | `move-user-to-voice-channel` | `on_move_user_to_voice_channel` | scoped_socket_event + membership_gate.read_owned() | channel_access module, gate |
-| `wiring.rs:835` | `whiteboard:join` | `on_whiteboard_join` | scoped_socket_event + membership_gate.read_owned() | socket identity, gate |
+| `wiring.rs:835` | `whiteboard:join` | `on_whiteboard_join` | scoped_socket_event + membership_gate.read_owned() | channel_access module, socket identity, gate |
 | `wiring.rs:843` | `whiteboard:leave` | `on_whiteboard_leave` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
 | `wiring.rs:851` | `whiteboard:snapshot` | `on_whiteboard_snapshot` | scoped_socket_event + membership_gate.read_owned() | channel_access module, socket identity, gate |
 | `wiring.rs:859` | `whiteboard:patch` | `on_whiteboard_patch` | scoped_socket_event + membership_gate.read_owned() | channel_access module, socket identity, gate |

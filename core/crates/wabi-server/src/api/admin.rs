@@ -1440,7 +1440,7 @@ async fn list_name_clashes(State(state): State<Arc<AppState>>, headers: axum::ht
         Err(error) => return crate::error::AppError::from(error).into_response(),
     };
     let names = users.iter().map(|user| (user.user_id, user.username.as_str(), user.handle.as_deref()));
-    let groups: Vec<Value> = wabidb::projections::users::group_name_clashes(names)
+    let groups: Vec<Value> = wabidb::projections::users::group_name_clashes(names, Some(actor as u64))
         .into_iter()
         .map(|ids| {
             let accounts: Vec<Value> = ids

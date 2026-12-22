@@ -193,3 +193,43 @@ async fn switching_off_waits_for_a_delete_that_was_let_in() {
     let status = tokio::time::timeout(std::time::Duration::from_secs(5), off).await.unwrap().unwrap();
     assert_eq!(status, StatusCode::OK);
 }
+
+#[path = "fixtures/polling_socket.rs"]
+mod polling_socket;
+
+/// Breakout rooms are closed by staff, which deletes them. A channel placed
+/// under one of them would lose its parent and with it every reader, so that
+/// close is refused until the channel is out.
+#[tokio::test]
+async fn closing_breakouts_never_strands_another_channel() {
+    let s = Server::new().await;
+    let (main, target) = (s.room(ChannelKind::Voice).await, s.room(ChannelKind::Voice).await);
+    for room in [&main, &target] {
+        for user in [s.owner, s.admin, s.member] {
+            s.state.wdb.add_channel_member(room, user, wabidb::domain::MemberRole::Member).await.unwrap();
+        }
+    }
+    let token = s.bearer(s.admin).replace("Bearer ", "");
+    let mut admin = polling_socket::Client::connect(&s.app, &token).await;
+    admin.emit("create-breakout-rooms", json!({"parentChannelId": main, "roomCount": 1})).await;
+    let made = admin.event("breakout-rooms-created").await;
+    let breakout = made["rooms"][0]["id"].as_str().unwrap().to_owned();
+    admin.emit("update-channel-settings", json!({"channelId": target, "settings": {"parentId": breakout}})).await;
+    for _ in 0..50 {
+        if s.state.wdb.get_channel(&target).await.unwrap().unwrap().parent_id.as_ref() == Some(&breakout) { break; }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(s.state.wdb.get_channel(&target).await.unwrap().unwrap().parent_id, Some(breakout.clone()));
+
+    admin.emit("close-breakout-rooms", json!({"parentChannelId": main})).await;
+    let error = admin.event("breakout-rooms-error").await;
+    assert!(error["error"].as_str().unwrap().contains("Move it out first"), "{error}");
+    assert!(s.exists(&breakout).await);
+    assert!(wabi_server::channel_access::require_access(&s.state, s.owner as i64, &target).await.is_ok());
+
+    s.state.wdb.update_channel(&target, &json!({"parent_id": null}), s.owner).await.unwrap();
+    admin.emit("close-breakout-rooms", json!({"parentChannelId": main})).await;
+    admin.event("breakout-rooms-closed").await;
+    assert!(!s.exists(&breakout).await);
+    assert!(wabi_server::channel_access::require_access(&s.state, s.member as i64, &target).await.is_ok());
+}

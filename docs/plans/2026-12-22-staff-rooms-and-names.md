@@ -17,8 +17,8 @@ Source: the owner's answers 14, 47 and 9. The task records are in `docs/audits/e
 | Games: create, claim, move, pass | `require_contribution` (resigning stays open) |
 | Shared documents, sheets and decks: publish, edit, protect, comment | `require_contribution` |
 | Presentations: start, steer, point, ask | `require_contribution` (ending your own stays open) |
-| Lore: everything that adds or changes | `ensure_channel_contributor` |
-| Lore: delete, unlock, unbind, reject | unchanged, the Lore role decides |
+| Lore: everything that adds, changes or removes | `ensure_channel_contributor` |
+| Lore: unlock | unchanged, the Lore role decides |
 | Reactions, reading, deleting your own | unchanged |
 
 A test lists every call of both checks with its reason, so a new handler that forgets the rule fails.
@@ -51,3 +51,17 @@ No route changes a channel's kind today. The check runs on every write, so a roo
 ## Settings and older versions
 
 No WabiDB record changes. An older version ignores both new keys: there admins can delete channels again and look-alikes are refused.
+
+## What the independent review found
+
+An AI reviewer tried to break the first version. Repaired:
+
+- **Closing breakout rooms could close another channel for everyone.** An admin who may not delete could place a voice channel under a breakout room and then close the breakouts. That close is now refused.
+- **A member could delete other people's Lore files** in an Announcement channel, with a message of their own. The task record left Lore removals to the Lore role; the owner's rule says members remove their own things only, so staff alone remove there now.
+- **Some names read like the owner's:** `RON1N` and `RONlN` for `Ronin`, a second dot on an i, small capitals, and characters that draw nothing. The first two are refused only near the owner's and the service bot's names, because `lena` and `iena` are two people. The others count for every name.
+- **A board said "you may draw" to a member** in an Announcement channel. It now says read-only.
+- A member could label an uploaded file with the channel, and a timed-out presenter could still point. Both are refused.
+
+Left as it was, and older than this work: an admin can set a Live channel to keep one message, which empties it, although clearing a channel's history is the owner's. Stored messages are not touched by it.
+
+Known limits: only what is drawn alike is found, so `Ronin.` or `Ronin 2` is a free name. A few country flags are drawn alike and are not found.

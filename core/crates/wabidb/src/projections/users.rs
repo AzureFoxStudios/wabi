@@ -221,10 +221,37 @@ pub fn login_name_key(typed: &str) -> String {
 /// catches `R\u{043e}NIN`/`ronin`.
 pub fn name_keys(name: &str) -> [String; 2] {
     use unicode_security::confusable_detection::skeleton;
-    let name = nfkc_trimmed(&same_picture(name));
+    let name: String = nfkc_trimmed(&same_picture(name)).chars().map(large_letter).collect();
     let typed: String = skeleton(&name).collect();
     let lower: String = skeleton(&name.to_lowercase()).collect();
-    [typed.to_lowercase(), lower.to_lowercase()]
+    [undoubled_dots(&typed), undoubled_dots(&lower)]
+}
+
+/// The letter a small capital is drawn like (a Latin alphabet the TR39 table
+/// leaves out).
+fn large_letter(c: char) -> char {
+    const SMALL: &str = "ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘꞯʀꜱᴛᴜᴠᴡʏᴢ";
+    const LARGE: &str = "ABCDEFGHIJKLMNOPQRSTUVWYZ";
+    SMALL.chars().position(|small| small == c).and_then(|at| LARGE.chars().nth(at)).unwrap_or(c)
+}
+
+/// Lowercase, without a dot placed on a letter that already has one.
+fn undoubled_dots(key: &str) -> String {
+    let mut out = String::with_capacity(key.len());
+    for c in key.to_lowercase().chars() {
+        if c != '\u{0307}' || !out.ends_with(['i', 'j', 'l', '\u{0131}', '\u{0237}']) {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The key of a name nobody may come near: also without the difference
+/// between i, l, I and 1, which are drawn alike in capitals (`RON1N`, `RONlN`).
+/// Too strict for every name (`lena` and `iena` are two people).
+fn guarded_key(name: &str) -> String {
+    let [_, lower] = name_keys(name);
+    lower.replace(['i', '1', '|', '\u{0131}'], "l")
 }
 
 /// Whether new name `a` clashes with existing name `b`. Exact copies always
@@ -269,14 +296,17 @@ impl NameRule {
         let protected = self.owner == Some(holder)
             || holder_username.trim().eq_ignore_ascii_case(SERVICE_BOT_NAME);
         names_clash(new, existing, self.refuse_lookalikes || protected)
+            .or_else(|| (protected && guarded_key(new) == guarded_key(existing)).then_some(Clash::LookAlike))
     }
 }
 
 /// Existing accounts whose usernames or handles look alike, whatever the
 /// owner's setting says: groups of two or more ids, lowest first. An account
-/// whose own username and handle look alike is not a group.
+/// whose own username and handle look alike is not a group. Names near the
+/// owner's or the service bot's are compared as closely as a new name is.
 pub fn group_name_clashes<'a>(
     accounts: impl IntoIterator<Item = (u64, &'a str, Option<&'a str>)>,
+    owner: Option<u64>,
 ) -> Vec<Vec<u64>> {
     use std::collections::{BTreeMap, HashMap};
     fn root(parent: &mut BTreeMap<u64, u64>, id: u64) -> u64 {
@@ -287,6 +317,13 @@ pub fn group_name_clashes<'a>(
         parent.insert(id, top);
         top
     }
+    let accounts: Vec<_> = accounts.into_iter().collect();
+    let guarded: std::collections::HashSet<String> = accounts
+        .iter()
+        .filter(|(id, username, _)| owner == Some(*id) || username.trim().eq_ignore_ascii_case(SERVICE_BOT_NAME))
+        .flat_map(|(_, username, handle)| std::iter::once(*username).chain(*handle))
+        .map(guarded_key)
+        .collect();
     let mut parent = BTreeMap::new();
     let mut first_with: HashMap<String, u64> = HashMap::new();
     for (id, username, handle) in accounts {
@@ -294,7 +331,8 @@ pub fn group_name_clashes<'a>(
         for name in std::iter::once(username).chain(handle) {
             // Two names clash exactly when they share one of these keys.
             let [typed, lower] = name_keys(name);
-            for key in [format!("x{}", exact_key(name)), format!("k{typed}"), format!("k{lower}")] {
+            let near = Some(guarded_key(name)).filter(|key| guarded.contains(key)).map(|key| format!("g{key}"));
+            for key in [format!("x{}", exact_key(name)), format!("k{typed}"), format!("k{lower}")].into_iter().chain(near) {
                 let other = *first_with.entry(key).or_insert(id);
                 let (a, b) = (root(&mut parent, id), root(&mut parent, other));
                 parent.insert(a.max(b), a.min(b));
@@ -886,7 +924,10 @@ mod tests {
         let owner = serde_json::to_vec(&crate::projections::owner::OwnerRecord { owner_user_id: 1 }).unwrap();
         state.insert("server_meta", crate::projections::owner::OWNER_KEY.to_vec(), owner, 4);
         state.set_lookalike_names_refused(false);
-        for name in ["r0nin", "R\u{043e}NIN", "c\u{0430}ptain", "hermes-b0t", "RONIN"] {
+        for name in [
+            "r0nin", "R\u{043e}NIN", "c\u{0430}ptain", "hermes-b0t", "RONIN", "RONlN", "RON1N", "Ron1n", "ron|n",
+            "roni\u{0307}n", "Ro\u{0274}in", "CAPTA1N",
+        ] {
             refused(preflight_command(&[write("user_registered", &user(name, None))], &state));
             refused(preflight_command(&[write("user_registered", &user("free name", Some(name)))], &state));
             let mut rename = user(name, None);
@@ -905,15 +946,18 @@ mod tests {
             (1, "ronin", None), (2, "r\u{043e}nin", None), (3, "alice", None), (4, "ali", Some("ali")),
             (5, "Iris", None), (6, "lris", None), (9, "bob", Some("r0nin")), (8, "Bea  Two", None), (7, "bea two", None),
         ];
-        assert_eq!(group_name_clashes(accounts), vec![vec![1, 2, 9], vec![5, 6], vec![7, 8]]);
-        assert!(group_name_clashes([(1, "ronin", Some("ronin")), (2, "alice", None)]).is_empty());
+        assert_eq!(group_name_clashes(accounts, None), vec![vec![1, 2, 9], vec![5, 6], vec![7, 8]]);
+        assert!(group_name_clashes([(1, "ronin", Some("ronin")), (2, "alice", None)], None).is_empty());
+        let near = [(1, "ronin", None), (2, "RON1N", None), (3, "lena", None), (4, "iena", None)];
+        assert!(group_name_clashes(near, None).is_empty());
+        assert_eq!(group_name_clashes(near, Some(1)), vec![vec![1, 2]]);
         // The same answer as the check for a new name, pair by pair.
         for (a, name, handle) in accounts {
             for (b, other, other_handle) in accounts.iter().copied().filter(|(b, ..)| *b != a) {
                 let clash = [Some(name), handle].into_iter().flatten().any(|x| {
                     [Some(other), other_handle].into_iter().flatten().any(|y| names_clash(x, y, true).is_some())
                 });
-                assert_eq!(!group_name_clashes([(a, name, handle), (b, other, other_handle)]).is_empty(), clash, "{name} {other}");
+                assert_eq!(!group_name_clashes([(a, name, handle), (b, other, other_handle)], None).is_empty(), clash, "{name} {other}");
             }
         }
     }
@@ -926,6 +970,11 @@ mod tests {
         assert_eq!(names_clash("lris", "Iris", true), Some(Clash::LookAlike));
         assert_eq!(names_clash("r0nin", "ronin", true), Some(Clash::LookAlike));
         assert_eq!(names_clash("r0nin", "ronin", false), None);
+        assert_eq!(names_clash("ali\u{0307}ce", "alice", true), Some(Clash::LookAlike));
+        assert_eq!(names_clash("a\u{029F}ice", "ALICE", true), Some(Clash::LookAlike));
+        // A dot that makes another letter, and an accent, stay different.
+        assert_eq!(names_clash("zo\u{0307}e", "zoe", true), None);
+        assert_eq!(names_clash("Jos\u{00E9}", "Jose", true), None);
         // Nothing drawn tells these apart.
         for (a, b) in [("Bea  Two", "Bea Two"), ("Bea\u{00A0}\u{2003}Two", "bea two"), ("Rosa \u{2764}\u{FE0F}", "Rosa \u{2764}")] {
             assert_eq!(names_clash(a, b, false), Some(Clash::Exact), "{a:?} vs {b:?}");

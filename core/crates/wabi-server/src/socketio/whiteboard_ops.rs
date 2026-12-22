@@ -223,7 +223,13 @@ async fn on_whiteboard_join(socket: SocketRef, data: Value, state: SioState) {
         return;
     }
 
-    let write = !(write_access == "desktop" && client_class != "tauri")
+    // Told now, so nobody draws something that is then refused.
+    let staff_only = match state.app.wdb.get_channel(&board_to_channel_id(&board_id)).await {
+        Ok(Some(channel)) => crate::channel_access::require_announcement_poster(&state.app, user_id, channel.channel_kind).await.is_err(),
+        _ => false,
+    };
+    let write = !staff_only
+        && !(write_access == "desktop" && client_class != "tauri")
         && crate::api::whiteboard_policy::can_draw(&state.app, user_id, &document).await;
 
     let room = format!("wb:{}", board_id);

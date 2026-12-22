@@ -19,7 +19,7 @@ Rules:
 - In an **Announcement channel** only moderators, admins and the owner add or change anything (owner's answer 14). It is a rank threshold, so listed roles and the admins-on-admins switch do not change it.
   - Everyone who can open the room reads it. Members and bots react and remove their own things (guests cannot react anywhere).
   - In `main`: messages, message edits, forum threads and replies, and promoting an attachment to Lore.
-  - On the branch `claude/staff-rooms-and-names` only: file uploads, gallery works and feedback, albums and album items, incidents, wiki pages, forum votes and solutions, whiteboards and CAD review markup, games, shared documents, sheets and decks (editing and review comments included, whatever grant the member holds), presentations (steering, pointing and questions included), and everything that adds or changes content in a Lore repository bound to the channel. Members still end their own presentation, take their own item out of the channel and resign from a game.
+  - On the branch `claude/staff-rooms-and-names` only: file uploads, gallery works and feedback, albums and album items, incidents, wiki pages, forum votes and solutions, whiteboards and CAD review markup, games, shared documents, sheets and decks (editing and review comments included, whatever grant the member holds), presentations (steering, pointing and questions included), and everything that adds, changes or removes content in a Lore repository bound to the channel (a holder of the Lore right can still let go of a lock). Members still end their own presentation, take their own item out of the channel and resign from a game.
   - Bots and AI connections never contribute there, the owner's own included.
   - A test (`tests/announcement_write_sites_contract.rs`) lists every call of the write checks, so a new way to write that skips the rule fails.
 - Signed-in members can see who holds which role (the profile card lists them). Guests cannot.
@@ -37,7 +37,7 @@ On the branch `claude/staff-rooms-and-names` only (owner's answer 47).
 - A setting that is missing, unreadable or damaged means only the owner.
 - Folders, voice rooms with breakout rooms and "keep the channels inside" follow the same rule.
 - When the owner is told it is off, no delete by an admin is still under way.
-- Closing breakout rooms is a different action and is not affected.
+- Closing breakout rooms is a different action. It is refused while another channel sits inside one of them, because that channel would then be closed to everyone.
 
 ## Voice rooms
 

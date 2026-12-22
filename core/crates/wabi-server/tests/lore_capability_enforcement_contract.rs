@@ -1159,7 +1159,7 @@ async fn a_member_cannot_promote_from_an_announcement_channel() {
 }
 
 /// Answer 14: in a repository bound to an Announcement channel a Lore role
-/// alone adds nothing. Removing and releasing stay with the Lore role.
+/// alone adds, changes and removes nothing. It only lets go of a lock.
 #[tokio::test]
 async fn a_member_cannot_add_to_a_lore_repo_bound_to_an_announcement_channel() {
     let f = fixture().await;
@@ -1183,6 +1183,10 @@ async fn a_member_cannot_add_to_a_lore_repo_bound_to_an_announcement_channel() {
         ("almost-admin", Method::POST, format!("/addons/lore/repos/{repo}/branches"), Some(json!({"name": "b1"}))),
         ("almost-admin", Method::POST, format!("/addons/lore/repos/{repo}/branches/b1/merge"), Some(json!({"target": "main"}))),
         ("almost-admin", Method::POST, format!("/addons/lore/repos/{repo}/review/chat-u1/approve"), None),
+        ("almost-admin", Method::POST, format!("/addons/lore/repos/{repo}/review/chat-u1/reject"), None),
+        ("locker", Method::DELETE, format!("/addons/lore/repos/{repo}/files/rules.txt"), Some(json!({"message": "words of a member"}))),
+        ("almost-admin", Method::DELETE, format!("/addons/lore/binding/{repo}"), None),
+        ("repo-admin", Method::DELETE, format!("/addons/lore/repos/{repo}"), None),
         ("repo-admin", Method::PATCH, format!("/addons/lore/repos/{repo}"), Some(json!({"auto_branch_on_upload": true}))),
         ("almost-admin", Method::POST, "/addons/lore/promote/from-message".into(), Some(json!({
             "message_id": f.message_id, "file_url": "/uploads/art.png", "repo_channel_id": repo, "path": "p", "mode": "direct",
@@ -1195,13 +1199,11 @@ async fn a_member_cannot_add_to_a_lore_repo_bound_to_an_announcement_channel() {
     }
     assert!(!f.commit_log.exists(), "a refused write reached the Lore CLI");
 
-    // The owner locks; the member with the Lore right still unlocks, rejects
-    // a review and reads.
+    // The owner locks; the member with the Lore right still unlocks and reads.
     let (status, body) = call(&f, "owner", Method::POST, &lock("a.bin"), None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     for (who, method, uri) in [
         ("locker", Method::DELETE, lock("a.bin")),
-        ("almost-admin", Method::POST, format!("/addons/lore/repos/{repo}/review/chat-u1/reject")),
         ("locker", Method::GET, format!("/addons/lore/repos/{repo}")),
     ] {
         let (_, answer) = call(&f, who, method, &uri, None).await;

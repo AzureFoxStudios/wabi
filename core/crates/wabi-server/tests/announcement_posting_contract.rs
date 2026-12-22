@@ -949,6 +949,29 @@ async fn a_member_marks_up_no_cad_review_in_an_announcement_channel() {
     }
 }
 
+/// Told before they start, and by a file label too.
+#[tokio::test]
+async fn a_member_is_told_the_board_is_read_only_and_labels_no_file_with_the_room() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let f = seed(&state).await;
+    let app = router(&state);
+    for (uid, channel, may) in [
+        (f.member, &f.news, false), (f.moderator, &f.news, true), (f.owner, &f.news, true), (f.member, &f.general, true),
+    ] {
+        let mut client = Client::connect(&app, &token(&state, uid)).await;
+        client.emit("whiteboard:join", json!({"boardId": format!("channel:{channel}")})).await;
+        let joined = client.event("whiteboard:joined").await;
+        assert_eq!(joined["capability"], json!({"read": true, "write": may}), "{uid} {channel}");
+        let (status, body) = request(
+            &app, Method::POST, &format!("/blobs/upload?channelId={channel}"),
+            &format!("Bearer {}", token(&state, uid)), None, json!({"canary": uid}),
+        )
+        .await;
+        assert_eq!(status.is_success(), may, "{uid} {channel}: {status} {body}");
+    }
+}
+
 /// Rooms keep their other rules: a timeout and an AI-closed room answer first,
 /// and the admins-on-admins switch changes nothing here.
 #[tokio::test]

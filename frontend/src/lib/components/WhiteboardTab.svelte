@@ -9,6 +9,7 @@
 	} from '$lib/whiteboard/boardTypes';
 	import { createSyncSession, boardSyncError, type SyncSession } from '$lib/whiteboard/boardSync';
 	import { boardStore, policy, selection } from '$lib/whiteboard/boardStore';
+	import { composerPostingBlocked } from './chat/composerPrivacy';
 	import { boardRoleAllowsDrawing } from '$lib/whiteboard/boardRoleAccess';
 	import { recognizeStrokes } from '$lib/whiteboard/mathRecognition';
 	import {
@@ -91,7 +92,8 @@
 
 	$: boardSyncErrorText = $boardSyncError;
 	$: desktopRequired = !!boardSyncErrorText && boardSyncErrorText.includes('desktop-only');
-	$: roleCanDraw = boardRoleAllowsDrawing($policy, $currentUser);
+	$: roleCanDraw = boardRoleAllowsDrawing($policy, $currentUser)
+		&& !composerPostingBlocked($channels.find((channel) => channel.id === channelId)?.type, $currentUser?.highestRole);
 	$: readOnly = !roleCanDraw || !isDesktopClient && (($policy?.writeAccess === 'desktop') || (!!boardSyncErrorText && boardSyncErrorText.includes('read-only')));
 	// The sync store carries real failures ("Sync failed — reload the board",
 	// conflict re-sync notices) that were previously set but never displayed

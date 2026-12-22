@@ -100,7 +100,7 @@ async fn relaxed_never_gives_out_the_owners_or_the_service_bots_name() {
     let s = Server::relaxed().await;
     wabi_server::api::bots::ensure_hermes_bot(&s.state).await.unwrap();
     for name in [
-        "r0nin", "R\u{043e}NIN", "RON\u{0406}N", "\u{ff32}onin", "ronin",
+        "r0nin", "RONlN", "RON1N", "Ron1n", "roni\u{0307}n", "Ro\u{0274}in", "R\u{043e}NIN", "RON\u{0406}N", "\u{ff32}onin", "ronin",
         "hermes-b0t", "herm\u{0435}s-bot", "Hermes-Bot", "hermes\u{2010}bot",
     ] {
         s.refuses(name).await;
@@ -144,7 +144,7 @@ async fn emoji_combined_letters_other_alphabets_and_blanks() {
             s.refuses(first).await;
         }
         // Blank or hidden characters are refused before any comparison.
-        for hidden in ["al\u{200B}ice", "\u{3164}", "alice\u{2800}", "   ", "al\u{202E}ice"] {
+        for hidden in ["alice\u{2D7F}", "alice\u{16FE4}", "alice\u{1D17B}", "alice\u{1107F}", "al\u{200B}ice", "\u{3164}", "alice\u{2800}", "   ", "al\u{202E}ice"] {
             s.refuses(hidden).await;
         }
         // Another alphabet, or another picture that is drawn the same.

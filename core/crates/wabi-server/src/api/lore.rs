@@ -510,11 +510,11 @@ async fn ensure_channel_member(state: &AppState, channel_id: i64, user_id: i64) 
     Ok(())
 }
 
-/// Removing or releasing (delete a repo, a binding or a file, unlock, reject a
-/// review): the strict member check plus channel_access::require_participation,
-/// so channel timeouts and the rules acknowledgement stop Lore writes too.
-/// These add no content, so in an Announcement channel the Lore capability
-/// checks alone decide. Everything else uses ensure_channel_contributor.
+/// Letting go of a lock: the strict member check plus
+/// channel_access::require_participation, so channel timeouts and the rules
+/// acknowledgement stop Lore writes too. It changes nothing in the repository,
+/// so in an Announcement channel the Lore role alone decides. Everything else
+/// uses ensure_channel_contributor.
 /// Reads keep ensure_channel_member, so a timed-out member can still read.
 async fn ensure_channel_participant(state: &AppState, channel_id: i64, user_id: i64) -> Result<()> {
     let ch_str = format!("ch_{:x}", channel_id);
@@ -523,9 +523,10 @@ async fn ensure_channel_participant(state: &AppState, channel_id: i64, user_id: 
     require_listed_member(state, channel_id, &ch_str, user_id).await
 }
 
-/// Adding or changing content: `ensure_channel_participant`, and in an
-/// Announcement channel only a moderator, an admin or the owner, whatever
-/// Lore role the caller holds (answer 14).
+/// Adding, changing or removing content: `ensure_channel_participant`, and in
+/// an Announcement channel only a moderator, an admin or the owner, whatever
+/// Lore role the caller holds (answer 14). Removing is here too: a repository
+/// holds everybody's files, and a delete commits a message others read.
 async fn ensure_channel_contributor(state: &AppState, channel_id: i64, auth: &AuthUser) -> Result<()> {
     let ch_str = format!("ch_{:x}", channel_id);
     crate::auth_extractor::ensure_active_principal(state, auth.user_id).await?;
@@ -836,7 +837,7 @@ async fn delete_repo(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            ensure_channel_participant(&state, channel_id, auth.user_id).await?;
+            ensure_channel_contributor(&state, channel_id, &auth).await?;
             if !can_lore(&state, auth.user_id, crate::lore_roles::CAP_ADMIN).await {
                 return Err(AppError::Forbidden(
                     "Deleting a Lore repo requires the lore.admin capability".into(),
@@ -1042,7 +1043,7 @@ async fn delete_binding(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            ensure_channel_participant(&state, channel_id, auth.user_id).await?;
+            ensure_channel_contributor(&state, channel_id, &auth).await?;
             if !can_lore(&state, auth.user_id, "lore.manage-binding").await {
                 return Err(AppError::Forbidden(
                     "Managing Lore bindings requires the lore.manage-binding capability".into(),
@@ -2893,7 +2894,7 @@ async fn delete_file(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            ensure_channel_participant(&state, channel_id, auth.user_id).await?;
+            ensure_channel_contributor(&state, channel_id, &auth).await?;
             // L8: asset writes = Owner/Admin/Developer/Artist
             if !can_asset_write_lore(&state, auth.user_id).await {
                 return Err(AppError::Forbidden(
@@ -3261,7 +3262,7 @@ async fn reject_review_branch(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            ensure_channel_participant(&state, channel_id, auth.user_id).await?;
+            ensure_channel_contributor(&state, channel_id, &auth).await?;
             if !can_lore(&state, auth.user_id, crate::lore_roles::CAP_APPROVE).await {
                 return Err(AppError::Forbidden(
                     "Review rejection requires the lore.approve capability".into(),

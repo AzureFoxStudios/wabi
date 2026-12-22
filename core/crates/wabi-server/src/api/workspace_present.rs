@@ -410,8 +410,7 @@ async fn heartbeat(
             }
             // The pointer is drawn on every viewer's screen.
             if let Some(channel) = &session.channel_id {
-                let channel = channel_access::require_access(&state.app, auth.user_id, channel).await?;
-                channel_access::require_announcement_poster(&state.app, auth.user_id, channel.channel_kind).await?;
+                channel_access::require_contribution(&state.app, auth.user_id, auth.is_bot, channel).await?;
             }
             if session.ended
                 || session.controller_lost

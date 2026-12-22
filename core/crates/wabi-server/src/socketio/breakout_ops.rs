@@ -553,6 +553,24 @@ async fn on_close_breakout_rooms(socket: SocketRef, data: Value, state: SioState
         }
     }
 
+    // Closing deletes the breakout rooms. Another channel that was placed under
+    // one of them would be left without its parent and close to everyone, which
+    // is as good as deleting it, and that is not decided here. The lock keeps
+    // the tree as it was checked until the rooms are gone.
+    let _tree = state.app.channel_tree_lock.lock().await;
+    let strangers = match state.app.wdb.list_channels(None).await {
+        Ok(channels) => channels.iter().any(|channel| {
+            channel.is_active
+                && channel.parent_id.as_ref().is_some_and(|parent| rooms.iter().any(|room| room.id == *parent))
+                && !rooms.iter().any(|room| room.id == channel.channel_id)
+        }),
+        Err(_) => true,
+    };
+    if strangers {
+        let _ = socket.emit("breakout-rooms-error", &json!({ "parentChannelId": parent_channel_id, "error": "Another channel is inside one of these breakout rooms. Move it out first, then close them" }));
+        return;
+    }
+
     let rooms = state.breakout_rooms.write().await.remove(&parent_channel_id).unwrap_or_default();
     if rooms.is_empty() {
         let _ = socket.emit(
