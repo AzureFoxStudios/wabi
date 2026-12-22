@@ -15,6 +15,7 @@ import json
 import os
 import pathlib
 import re
+import shlex
 import shutil
 import struct
 import subprocess
@@ -1145,8 +1146,12 @@ class CallRelayLibraryTest(unittest.TestCase):
     cannot disagree about what a relay line means.
     """
 
-    def verdict(self, env_text: str, turn_hmac_in_shell: str | None = None):
-        """Run call_relay_verdict against a temporary .env; return its answers."""
+    def verdict(self, env_text: str, turn_hmac_in_shell: str | None = None, shell: dict | None = None):
+        """Run call_relay_verdict against a temporary .env; return its answers.
+
+        turn_hmac_in_shell and shell are what the caller's shell sets: Compose
+        takes coturn's values from there before .env.
+        """
         directory = tempfile.mkdtemp()
         self.addCleanup(lambda: subprocess.run(['rm', '-rf', directory]))
         env_file = pathlib.Path(directory) / '.env'
@@ -1162,14 +1167,14 @@ class CallRelayLibraryTest(unittest.TestCase):
             'printf "REASON=%s\\n" "$CALL_RELAY_REASON"',
             'printf "WHERE=%s\\n" "$CALL_RELAY_WHERE"',
             'printf "COTURN=%s\\n" "$CALL_RELAY_COTURN"',
+            'printf "SECRET=%s\\n" "$CALL_RELAY_COTURN_SECRET"',
         ])
-        env = {k: v for k, v in os.environ.items()
-               if not k.startswith(('WABI_TURN_', 'TURN_', 'LAUNCH_CALL_RELAY'))}
+        env = {**shell_environment(), **(shell or {})}
         if turn_hmac_in_shell is not None:
             env['TURN_HMAC_KEY'] = turn_hmac_in_shell
         result = subprocess.run(['bash', '-c', script], capture_output=True, text=True, env=env)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        answers = dict(re.findall(r'^(STATE|REASON|WHERE|COTURN)=(.*)$', result.stdout, re.M))
+        answers = dict(re.findall(r'^(STATE|REASON|WHERE|COTURN|SECRET)=(.*)$', result.stdout, re.M))
         self.assertEqual(env_file.read_bytes(), before, 'the verdict wrote to .env')
         self.assertEqual(env_file.stat().st_mtime_ns, before_mtime, 'the verdict touched .env')
         return answers
@@ -1274,6 +1279,194 @@ class CallRelayLibraryTest(unittest.TestCase):
                 answers = self.verdict(text)
                 for key, value in expected.items():
                     self.assertEqual(answers[key], value, (name, answers))
+
+    def test_the_verdict_is_certain_only_when_it_is(self):
+        key, key2 = 'made-up-key-1', 'made-up-key-2'
+        secret, external = f'TURN_HMAC_KEY={key}\n', 'TURN_EXTERNAL_IP=203.0.113.7\n'
+        address = 'WABI_TURN_URI=turn:203.0.113.7:3478\n'
+        rest = secret + external + address
+        on = 'WABI_TURN_ENABLED=true\n' + rest
+        other = 'WABI_TURN_URI=turn:198.51.100.4:3478\n'
+        may_differ = 'WABI_TURN_SECRET and TURN_HMAC_KEY in .env may differ'
+        two_ways = 'a relay line in .env can be read more than one way'
+        switch_two_ways = 'the WABI_TURN_ENABLED line in .env can be read more than one way'
+        not_on = 'does not switch the relay on, however that line is read'
+        shell_key = 'it is not certain to be the secret the server reads from .env'
+        shell_line = 'a relay line in .env has no value of its own'
+        shell_address = 'TURN_EXTERNAL_IP is set in the environment this script runs in'
+        # name: (.env, shell, state, coturn, coturn's secret, words in the reason)
+        cases = {
+            # Two secrets, compared the ways they can be read.
+            'the same secret, one with a comment': (
+                on + f'WABI_TURN_SECRET={key} # same\n', {}, 'on', 'unsure', 'set', may_differ),
+            'the same secret, one after export': (
+                on.replace(secret, 'export ' + secret) + f'WABI_TURN_SECRET={key}\n', {},
+                'on', 'unsure', 'unsure', may_differ),
+            'another secret, and an exported key': (
+                on.replace(secret, 'export ' + secret) + f'WABI_TURN_SECRET={key2}\n', {},
+                'on', 'unsure', 'unsure', may_differ),
+            'another secret': (
+                on + f'WABI_TURN_SECRET={key2}\n', {}, 'on', 'skip', 'set',
+                'the secret the server signs with (WABI_TURN_SECRET) differs from TURN_HMAC_KEY'),
+            'the same secret': (on + f'WABI_TURN_SECRET={key}\n', {}, 'on', 'use', 'set', ''),
+            'a key with a comment': (
+                on.replace(secret, f'TURN_HMAC_KEY={key} # mine\n'), {}, 'on', 'unsure', 'set',
+                'coturn and the server may read the TURN_HMAC_KEY line in .env differently'),
+            'an exported secret': (
+                on + f'export WABI_TURN_SECRET={key2}\n', {}, 'uncertain', 'unsure', 'set', two_ways),
+            'an exported empty secret': (
+                on + 'export WABI_TURN_SECRET=\n', {}, 'uncertain', 'unsure', 'set', two_ways),
+            'an address with a comment': (
+                on.replace(address, address.strip() + ' # home\n'), {}, 'uncertain', 'unsure', 'set', two_ways),
+            'the server secret and no key': (
+                on.replace(secret, '') + f'WABI_TURN_SECRET={key}\n', {}, 'on', 'skip', 'missing',
+                'TURN_HMAC_KEY, the secret coturn reads, is not set'),
+            'the server secret and an empty key': (
+                on.replace(secret, 'TURN_HMAC_KEY=\n') + f'WABI_TURN_SECRET={key}\n', {}, 'on', 'skip', 'empty',
+                'TURN_HMAC_KEY, the secret coturn reads, is not set'),
+            # A switch line that is not plain but can only mean off.
+            'off with Windows line ends': (
+                ('WABI_TURN_ENABLED=false\n' + rest).replace('\n', '\r\n'), {}, 'off', 'skip', 'unsure', not_on),
+            'off and a comment that says true': (
+                rest + 'WABI_TURN_ENABLED=false # was: true\n', {}, 'off', 'skip', 'set', not_on),
+            'off, indented': (rest + '  WABI_TURN_ENABLED=0\n', {}, 'off', 'skip', 'set', not_on),
+            'off with a colon and quotes': (
+                rest + 'WABI_TURN_ENABLED: "False"  # x\n', {}, 'off', 'skip', 'set', not_on),
+            # Lines the relay can be on with, or that the server refuses.
+            'on and a comment that says false': (
+                rest + 'WABI_TURN_ENABLED=true # was: false\n', {}, 'uncertain', 'unsure', 'set', switch_two_ways),
+            'on and a comment that says =0': (
+                rest + 'WABI_TURN_ENABLED=true # =0\n', {}, 'uncertain', 'unsure', 'set', switch_two_ways),
+            'on, then an indented off': (
+                rest + 'WABI_TURN_ENABLED=true\n WABI_TURN_ENABLED=false\n', {},
+                'uncertain', 'unsure', 'set', switch_two_ways),
+            'off, a tab, then a comment': (
+                rest + 'WABI_TURN_ENABLED=false\t# x\n', {}, 'uncertain', 'unsure', 'set', switch_two_ways),
+            'off with a comment inside the quotes': (
+                rest + 'WABI_TURN_ENABLED="false # x"\r\n', {}, 'uncertain', 'unsure', 'set', switch_two_ways),
+            # Coturn gets the shell's TURN_HMAC_KEY first; the server reads .env.
+            'the server secret from the shell too': (
+                on.replace(secret, '') + f'WABI_TURN_SECRET={key}\n', {'TURN_HMAC_KEY': key}, 'on', 'use', 'set', ''),
+            'the same key in the shell': (on, {'TURN_HMAC_KEY': key}, 'on', 'use', 'set', ''),
+            'another key in the shell': (on, {'TURN_HMAC_KEY': key2}, 'on', 'unsure', 'set', shell_key),
+            'a key with a comment, and in the shell': (
+                on.replace(secret, f'TURN_HMAC_KEY={key} # mine\n'), {'TURN_HMAC_KEY': key},
+                'on', 'unsure', 'set', shell_key),
+            'another secret and the same key in the shell': (
+                on + f'WABI_TURN_SECRET={key2}\n', {'TURN_HMAC_KEY': key}, 'on', 'skip', 'set', 'differs from'),
+            'a key set to nothing in the shell': (
+                on, {'TURN_HMAC_KEY': ''}, 'on', 'skip', 'shell_empty',
+                'TURN_HMAC_KEY is set to nothing in the environment this script runs in'),
+            'a key of spaces in the shell': (
+                on, {'TURN_HMAC_KEY': '  '}, 'on', 'skip', 'shell_empty', 'is set to nothing in the environment'),
+            'a shell key and no line': (
+                on.replace(secret, ''), {'TURN_HMAC_KEY': key}, 'refused', 'skip', 'set', 'is empty'),
+            'off and another key in the shell': (
+                secret + external, {'TURN_HMAC_KEY': key2}, 'off', 'skip', 'set', 'WABI_TURN_ENABLED is off in .env.'),
+            'refused and another key in the shell': (
+                'WABI_TURN_ENABLED=maybe\n' + rest, {'TURN_HMAC_KEY': key2}, 'refused', 'skip', 'set', 'not true or false'),
+            # Coturn gets the shell's TURN_EXTERNAL_IP first too.
+            'the relay address in the shell': (
+                on.replace(address, other), {'TURN_EXTERNAL_IP': '198.51.100.4'}, 'on', 'use', 'set', ''),
+            'the relay address in .env, another in the shell': (
+                on, {'TURN_EXTERNAL_IP': '198.51.100.4'}, 'on', 'unsure', 'set', shell_address),
+            'another address in the shell and none in .env': (
+                on.replace(external, ''), {'TURN_EXTERNAL_IP': '198.51.100.4'}, 'on', 'unsure', 'set', shell_address),
+            'an address set to nothing in the shell': (
+                on.replace(address, other), {'TURN_EXTERNAL_IP': ''}, 'on', 'unsure', 'set', shell_address),
+            'another address in .env and in the shell': (
+                on.replace(address, other), {'TURN_EXTERNAL_IP': '192.0.2.5'}, 'on', 'skip', 'set',
+                'taken to be on another machine'),
+            'another address in .env': (
+                on.replace(address, other), {}, 'on', 'skip', 'set',
+                'a public address that is not TURN_EXTERNAL_IP, so the relay is taken to be on another machine'),
+            'an address that may be this machine': (
+                on.replace(address, 'WABI_TURN_URI=turn:100.64.0.1:3478\n'), {}, 'on', 'unsure', 'set',
+                '.env does not say whether it is this machine too'),
+            'no address to compare with': (on.replace(external, ''), {}, 'on', 'use', 'set', ''),
+            # A bare name: Compose fills it in from the shell.
+            'a bare switch, on in the shell': (
+                rest + 'WABI_TURN_ENABLED\n', {'WABI_TURN_ENABLED': 'true'}, 'uncertain', 'unsure', 'set', shell_line),
+            'off, then a bare switch, on in the shell': (
+                rest + 'WABI_TURN_ENABLED=false\nexport WABI_TURN_ENABLED\r\n', {'WABI_TURN_ENABLED': 'true'},
+                'uncertain', 'unsure', 'set', shell_line),
+            'a bare secret, set in the shell': (
+                on + 'WABI_TURN_SECRET\n', {'WABI_TURN_SECRET': key2}, 'uncertain', 'unsure', 'set', shell_line),
+            'a bare address, set in the shell': (
+                on.replace(address, 'WABI_TURN_URI\n'), {'WABI_TURN_URI': 'turn:203.0.113.7:3478'},
+                'uncertain', 'unsure', 'set', shell_line),
+            'a bare key, set in the shell': (
+                on.replace(secret, 'TURN_HMAC_KEY\n'), {'TURN_HMAC_KEY': key}, 'uncertain', 'unsure', 'set', shell_line),
+            'a bare switch and nothing in the shell': (
+                rest + 'WABI_TURN_ENABLED\n', {}, 'off', 'skip', 'set', 'WABI_TURN_ENABLED is off in .env.'),
+            'a plain switch, another in the shell': (
+                rest + 'WABI_TURN_ENABLED=false\n', {'WABI_TURN_ENABLED': 'true'}, 'off', 'skip', 'set', 'is off in .env'),
+        }
+        for name, (text, shell, state, coturn, coturn_secret, words) in cases.items():
+            with self.subTest(case=name):
+                answers = self.verdict(text, shell.get('TURN_HMAC_KEY'), shell)
+                reason = answers.pop('REASON')
+                self.assertEqual((answers['STATE'], answers['COTURN'], answers.get('SECRET')),
+                                 (state, coturn, coturn_secret), reason)
+                self.assertIn(words, reason)
+                self.assertNotIn('launch.sh', reason)
+                for value in (key, key2, '203.0.113.7', '198.51.100.4', '192.0.2.5', '100.64.0.1'):
+                    self.assertNotIn(value, reason)
+
+    def test_the_verdict_agrees_with_compose_or_says_it_cannot_be_sure(self):
+        # What the real Compose CLI gave the server and coturn for each .env and shell.
+        shapes = ENV_SHAPES['shapes'] + ENV_SHAPES['shell_shapes']
+        self.assertGreater(len(ENV_SHAPES['shell_shapes']), 15)
+        directory = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: subprocess.run(['rm', '-rf', str(directory)]))
+        lines = ['set -euo pipefail', f'source {str(CALL_RELAY_LIB)!r}', f'cd {str(directory)!r}']
+        for number, shape in enumerate(shapes):
+            (directory / f'{number}.env').write_bytes(shape['env'].encode('latin-1'))
+            uri = shape['compose']['server'].get('WABI_TURN_URI', '').strip()
+            exports = ''.join(f'export {k}={shlex.quote(v)}; ' for k, v in shape.get('shell', {}).items())
+            lines.append(f'( {exports}call_relay_verdict {number}.env; uri=refused; '
+                         f'! call_relay_uri_ok {shlex.quote(uri)} || uri=ok; '
+                         'echo "$CALL_RELAY_STATE $CALL_RELAY_COTURN $CALL_RELAY_COTURN_SECRET $uri" )')
+        for lang in ('C', 'C.UTF-8'):
+            result = subprocess.run(['bash', '-c', '\n'.join(lines)], capture_output=True, text=True,
+                                    env=shell_environment(lang))
+            self.assertEqual((result.returncode, result.stderr), (0, ''))
+            for shape, line in zip(shapes, result.stdout.splitlines(), strict=True):
+                with self.subTest(shape=shape['name'], lang=lang):
+                    state, coturn, coturn_secret, uri = line.split()
+                    server = shape['compose']['server']
+                    coturn_key = shape['compose']['coturn'].get('TURN_HMAC_KEY') or ''
+                    signing_key = server.get('WABI_TURN_SECRET', server.get('TURN_HMAC_KEY', ''))
+                    switch = server.get('WABI_TURN_ENABLED', 'false').strip().lower()
+                    if switch in ('false', '0'):
+                        compose = 'off'
+                    elif switch in ('true', '1') and uri == 'ok' and signing_key.strip():
+                        compose = 'on'
+                    else:
+                        compose = 'refused'
+                    serves = compose == 'on' and signing_key == coturn_key and coturn_key.strip() != ''
+                    if state != 'uncertain':
+                        self.assertEqual(state, compose)
+                    if coturn != 'unsure':
+                        self.assertEqual(coturn, 'use' if serves else 'skip')
+                    if coturn_secret != 'unsure':
+                        self.assertEqual(coturn_secret == 'set', coturn_key.strip() != '')
+
+    def test_the_verdict_never_stops_its_caller(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(lambda: subprocess.run(['rm', '-rf', folder]))
+        for path in (folder, f'{folder}/missing', ''):
+            for shell, coturn_secret in (({}, 'missing'), ({'TURN_HMAC_KEY': ''}, 'shell_empty'),
+                                         ({'TURN_HMAC_KEY': 'made-up-key-1'}, 'set')):
+                with self.subTest(path='missing' if 'missing' in path else 'folder' if path else 'none', shell=shell):
+                    script = '\n'.join([
+                        'set -euo pipefail', f'source {str(CALL_RELAY_LIB)!r}', f'call_relay_verdict {path!r}',
+                        'echo "$CALL_RELAY_STATE $CALL_RELAY_COTURN $CALL_RELAY_COTURN_SECRET"'])
+                    result = subprocess.run(['bash', '-c', script], capture_output=True, text=True,
+                                            env={**shell_environment(), **shell})
+                    self.assertEqual((result.returncode, result.stdout, result.stderr),
+                                     (0, f'off skip {coturn_secret}\n', ''))
+                    self.assertEqual(os.listdir(folder), [])
 
     def test_the_relay_place_compares_addresses(self):
         # (relay address, TURN_EXTERNAL_IP, where the relay is)
@@ -1417,7 +1610,7 @@ class CallRelayLibraryTest(unittest.TestCase):
             f'call_relay_verdict {str(env_file)!r}',
             'printf "STATE=%s COTURN=%s\\n" "$CALL_RELAY_STATE" "$CALL_RELAY_COTURN"',
         ])
-        result = subprocess.run(['bash', '-c', script], capture_output=True, text=True)
+        result = subprocess.run(['bash', '-c', script], capture_output=True, text=True, env=shell_environment())
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('STATE=on COTURN=use', result.stdout)
         self.assertEqual(env_file.read_bytes(), text.encode())
@@ -1431,7 +1624,7 @@ class CallRelayLibraryTest(unittest.TestCase):
             'printf "STATE=%s\\n" "$CALL_RELAY_STATE"',
             'printf "COTURN=%s\\n" "$CALL_RELAY_COTURN"',
         ])
-        result = subprocess.run(['bash', '-c', script], capture_output=True, text=True)
+        result = subprocess.run(['bash', '-c', script], capture_output=True, text=True, env=shell_environment())
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('STATE=off', result.stdout)
         self.assertIn('COTURN=skip', result.stdout)

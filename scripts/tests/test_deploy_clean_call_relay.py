@@ -371,6 +371,45 @@ class DeployCleanCallRelayTest(unittest.TestCase):
         self.assertNotIn('zq-from-the-shell', output, 'the script printed a relay secret')
         self.assertTrue([c for c in self.coturn_calls(calls) if ' up ' in c], calls)
 
+    def test_a_shell_secret_does_not_switch_the_relay_on(self):
+        for switch in ('', 'WABI_TURN_ENABLED=false\n'):
+            with self.subTest(switch=switch):
+                code, output, calls, _ = self.run_deploy(
+                    self.BASE + switch, shell_env={'TURN_HMAC_KEY': 'zq-from-the-shell'})
+                self.assertEqual(code, 0, output)
+                self.assertIn('Call relay: off because WABI_TURN_ENABLED is off in .env.', output)
+                self.assertEqual(self.coturn_calls(calls), [], calls)
+
+    def test_an_off_switch_that_is_not_plain_starts_no_coturn(self):
+        for name, text in (
+                ('Windows line ends', (self.BASE + 'WABI_TURN_ENABLED=false\n').replace('\n', '\r\n')),
+                ('a comment', self.BASE + 'WABI_TURN_ENABLED=false # was: true\n')):
+            with self.subTest(name=name):
+                code, output, calls, _ = self.run_deploy(text)
+                self.assertEqual(code, 0, output)
+                self.assertIn('Call relay: off because', output)
+                self.assertEqual(self.coturn_calls(calls), [], calls)
+
+    def test_a_comment_that_says_false_does_not_switch_the_relay_off(self):
+        # Compose reads the line as true, so the calls use this coturn.
+        code, output, calls, _ = self.run_deploy(
+            self.BASE + self.ON.replace('=true\n', '=true # was: false\n'))
+        self.assertEqual(code, 0, output)
+        self.assertIn('cannot be sure', output)
+        self.assertTrue([c for c in self.coturn_calls(calls) if ' up ' in c], calls)
+
+    def test_a_secret_set_to_nothing_in_the_shell_starts_no_coturn(self):
+        # Compose gives coturn the shell's empty value, and coturn exits at once.
+        for arguments in ((), ('--turn-profile',)):
+            with self.subTest(arguments=arguments):
+                code, output, calls, _ = self.run_deploy(
+                    self.BASE + self.ON, arguments, shell_env={'TURN_HMAC_KEY': ''})
+                self.assertEqual(code, 0, output)
+                self.assertEqual(self.coturn_calls(calls), [], calls)
+                self.assertIn('Not starting coturn: TURN_HMAC_KEY is set to nothing in the environment', output)
+                self.assertIn('unset TURN_HMAC_KEY', output)
+                self.assertTrue([c for c in calls if ' up ' in c and 'wabi-server' in c], calls)
+
     def test_an_empty_secret_starts_no_coturn(self):
         # coturn exits without a secret, so starting it would only fail.
         text = 'TURN_HMAC_KEY=\nTURN_EXTERNAL_IP=203.0.113.7\n'

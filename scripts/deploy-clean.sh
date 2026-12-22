@@ -168,33 +168,24 @@ env_dir="$(cd "$(dirname "${COMPOSE_FILES[0]}")" && pwd)"
 ENV_FILE="$env_dir/.env"
 
 # What the server will do with the relay lines in .env, read with the same
-# rules scripts/launch.sh uses. This script never writes .env.
+# rules scripts/launch.sh uses, and whether the coturn of this machine serves it.
+# The rules also look at a TURN_HMAC_KEY or TURN_EXTERNAL_IP in the shell, which
+# Compose gives coturn before the .env line. This script never writes .env.
 call_relay_verdict "$ENV_FILE"
 relay_state="$CALL_RELAY_STATE"
 relay_coturn="$CALL_RELAY_COTURN"
 relay_reason="$CALL_RELAY_REASON"
 
-# Compose fills coturn's TURN_HMAC_KEY in from the shell before .env
-# (docker-compose.yml:169), so a .env that looks consistent can still hand
-# coturn a different secret. When the two differ, nothing here can be sure,
-# and an unsure answer keeps today's behaviour.
-if [[ -n "${TURN_HMAC_KEY:-}" ]]; then
-  shell_secret="${TURN_HMAC_KEY}"
-  call_relay_read "$ENV_FILE" TURN_HMAC_KEY
-  if [[ "$RELAY_PRESENT" == "yes" && "$RELAY_READINGS" != "$shell_secret" ]]; then
-    relay_state=uncertain
-    relay_coturn=unsure
-    relay_reason="TURN_HMAC_KEY is set in the environment this script runs in, and it differs from the line in .env, which Compose gives coturn only after the shell's value."
-  fi
-  unset shell_secret
-fi
-
 # coturn exits at once with an empty secret, so starting it would only fail.
-hmac_empty=false
-call_relay_read "$ENV_FILE" TURN_HMAC_KEY
-if [[ "$RELAY_PRESENT" == "yes" && -z "$(call_relay_first_reading)" ]]; then
-  hmac_empty=true
-fi
+no_secret=""
+case "$CALL_RELAY_COTURN_SECRET" in
+  empty)
+    no_secret="TURN_HMAC_KEY in .env is empty, and coturn exits at once without a secret. Set TURN_HMAC_KEY or leave the relay off."
+    ;;
+  shell_empty)
+    no_secret="TURN_HMAC_KEY is set to nothing in the environment this script runs in. Compose gives coturn that instead of the .env line, and coturn exits at once without a secret. Run unset TURN_HMAC_KEY and try again."
+    ;;
+esac
 
 start_coturn=false
 start_unasked=false
@@ -222,7 +213,7 @@ case "$USE_TURN_PROFILE" in
     ;;
 esac
 
-if [[ "$hmac_empty" == "true" ]]; then
+if [[ -n "$no_secret" ]]; then
   start_coturn=false
   stop_advice=yes
 fi
@@ -235,7 +226,7 @@ echo "[deploy] Compose files: ${COMPOSE_FILES[*]}"
 case "$relay_state" in
   on)
     echo "[deploy] Call relay: on (from .env)."
-    if [[ "$start_coturn" != "true" && "$hmac_empty" != "true" && "$USE_TURN_PROFILE" != "false" ]]; then
+    if [[ "$start_coturn" != "true" && -z "$no_secret" && "$USE_TURN_PROFILE" != "false" ]]; then
       echo "[deploy] The server uses a relay this machine's coturn cannot serve: $relay_reason"
     fi
     ;;
@@ -252,7 +243,7 @@ esac
 
 if [[ "$start_unasked" == "true" ]]; then
   if [[ "$relay_coturn" == "unsure" ]]; then
-    echo "[deploy] Warning: coturn is being started or updated, but deploy-clean.sh cannot tell whether the server's call relay will use it: $relay_reason"
+    echo "[deploy] Warning: coturn is being started or updated, but deploy-clean.sh cannot be sure that the server's call relay will use it: $relay_reason"
   else
     echo "[deploy] Warning: coturn is being started or updated, but the server's call relay will not use it: $relay_reason"
   fi
@@ -267,8 +258,8 @@ echo "[deploy] Building and updating app services (no full down)..."
 if [[ "$start_coturn" == "true" ]]; then
   echo "[deploy] Updating coturn profile service..."
   "${compose[@]}" --profile turn up -d --build --remove-orphans coturn
-elif [[ "$hmac_empty" == "true" ]]; then
-  echo "[deploy] Not starting coturn: TURN_HMAC_KEY in .env is empty, and coturn exits at once without a secret. Set TURN_HMAC_KEY or leave the relay off."
+elif [[ -n "$no_secret" ]]; then
+  echo "[deploy] Not starting coturn: $no_secret"
 elif [[ "$stop_advice" == "yes" ]]; then
   echo "[deploy] Not starting coturn: the server's call relay will not use it."
   echo "[deploy] A coturn from an earlier run keeps running until you stop it: ${COMPOSE_DISPLAY} --profile turn stop coturn"

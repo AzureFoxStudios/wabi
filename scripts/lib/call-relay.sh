@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The call relay's rules, shared by scripts/launch.sh and scripts/deploy-clean.sh.
 #
-# Everything here reads .env text and decides what the server and coturn will
-# do with it. Nothing here writes a file, changes a variable outside its own
+# Everything here reads .env text (call_relay_verdict also the shell's own
+# relay names) and decides what the server and coturn will do with it. Nothing here writes a file, changes a variable outside its own
 # answers, starts or stops a container, or exits. launch.sh keeps the one step
 # that writes .env, because that step is also the one that starts coturn.
 #
@@ -19,6 +19,7 @@ CALL_RELAY_STATE=""
 CALL_RELAY_REASON=""
 CALL_RELAY_WHERE=""
 CALL_RELAY_COTURN=""
+CALL_RELAY_COTURN_SECRET=""
 
 # What call_relay_where left behind, and the address it took out of a relay URI.
 CALL_RELAY_URI_HOST=""
@@ -519,59 +520,129 @@ call_relay_read_value() {
   call_relay_first_reading
 }
 
+# True when every WABI_TURN_ENABLED line in FILE says false or 0, whoever reads
+# it: with or without quotes round the word, spaces, a Windows line end, or a
+# comment. Only a space may stand before the #, because Compose keeps a comment
+# after a tab in the value, and the server then refuses the line. The pattern
+# starts at the start of the line, so a comment that says false does not count.
+_call_relay_switch_only_off() {
+  local LC_ALL=C lines start='^[^[:graph:]]*(export[^[:graph:]]+)?WABI_TURN_ENABLED[^[:graph:]]*[=:]'
+  local word='[[:space:]]*(false|0)[[:space:]]*'
+  # Collected first: a pipe into grep -q can fail under pipefail on a match.
+  lines="$(LC_ALL=C grep -aE "$start" -- "$1" 2>/dev/null | LC_ALL=C tr '\000' '\001' || true)"
+  [[ -n "$lines" ]] || return 1
+  ! LC_ALL=C grep -aqviE "${start}[[:space:]]*($word|\"$word\"|'$word')( +#.*|[[:space:]]*)\$" <<< "$lines"
+}
+
+# True when a relay line in FILE is only a name (no = or :) and the shell has
+# that name set: Compose then gives the server the shell's value.
+_call_relay_filled_from_shell() {
+  local key
+  for key in WABI_TURN_ENABLED WABI_TURN_URI WABI_TURN_SECRET TURN_HMAC_KEY; do
+    if [[ -n "${!key+set}" ]] \
+      && LC_ALL=C grep -aqE "^[^[:graph:]]*(export[^[:graph:]]+)?${key}[^[:graph:]]*\$" -- "$1" 2>/dev/null; then
+      return 0
+    fi
+  done
+  return 1
+}
+
 # Decides what the server does with the relay lines in ENV_FILE (which the
-# caller passes; deploy-clean.sh never sources .env). Writes nothing, changes
-# no file, and never exits. It is the read-only twin of launch.sh's settle step,
-# which is the one place that may write .env.
+# caller passes; deploy-clean.sh never sources .env), and whether the coturn of
+# this machine serves that relay. Writes nothing, changes no file, and never
+# exits. It is the read-only twin of launch.sh's settle step, which is the one
+# place that may write .env.
+#
+# The server gets its relay settings from .env. Compose fills in coturn's
+# TURN_HMAC_KEY and TURN_EXTERNAL_IP (docker-compose.yml) from the shell first,
+# even when the shell sets them to nothing, and from .env only when the shell
+# does not have them, so this looks at the shell too.
 #
 # Sets:
 #   CALL_RELAY_STATE   on, off, refused or uncertain
 #   CALL_RELAY_REASON  one plain sentence, never holding a relay value
-#   CALL_RELAY_WHERE   here, elsewhere or unknown
-#   CALL_RELAY_COTURN  use, skip or unsure. use means STATE is on, the secret
-#                      the server signs with is certainly TURN_HMAC_KEY as
-#                      coturn reads it, and WHERE is here. A host name counts
-#                      as here: on a machine the guide sets up, the operator's
-#                      own name for this machine is the common case, and the
-#                      server resolves it. unsure is only for lines that can
-#                      be read more than one way.
+#   CALL_RELAY_WHERE   here, elsewhere or unknown (see call_relay_where)
+#   CALL_RELAY_COTURN  use, skip or unsure. use means STATE is on, coturn's
+#                      secret is certainly the one the server signs with, and
+#                      nothing says the relay is on another machine. A host name
+#                      counts as this machine: where the guide sets up a relay,
+#                      the operator's own name for this machine is the common
+#                      case. skip means the server certainly does not use this
+#                      coturn, or coturn has no secret to start with; an address
+#                      that WHERE calls elsewhere counts as certain here. unsure
+#                      is everything in between, and the caller must then start
+#                      coturn.
+#   CALL_RELAY_COTURN_SECRET  the TURN_HMAC_KEY coturn gets: set, empty (the
+#                      .env line), shell_empty (set to nothing in the shell),
+#                      missing (in neither place) or unsure
 call_relay_verdict() {
-  local env_file="${1:-}" enabled_certain="" enabled="" enabled_verdicts=""
-  local uri_certain="" uri_verdict="" uri_value=""
-  local secret_present="" secret_certain="" secret_verdict="" secret_readings="" secret_key=""
-  local host="" where=unknown external_ip
+  local env_file="${1:-}" enabled="" uri_certain="" uri_value=""
+  local secret_key=TURN_HMAC_KEY secret_certain="" secret_verdict="" secret_readings=""
+  local line_present=no line_readings="" line_opaque=false
+  local coturn_readings="" shell_differs=false match=""
+  local env_host="" env_where="" host=""
 
   CALL_RELAY_STATE=""
   CALL_RELAY_REASON=""
   CALL_RELAY_WHERE=unknown
   CALL_RELAY_COTURN=unsure
+  CALL_RELAY_COTURN_SECRET=missing
+
+  if [[ -n "$env_file" && -f "$env_file" ]]; then
+    call_relay_verdict_of TURN_HMAC_KEY "$env_file"
+    line_present="$RELAY_PRESENT"; line_readings="$RELAY_READINGS"; line_opaque="$RELAY_OPAQUE"
+    if [[ "$line_present" == "no" ]]; then
+      :
+    elif [[ "$RELAY_VERDICT" == "blank" ]]; then
+      CALL_RELAY_COTURN_SECRET=empty
+    elif [[ "$RELAY_CERTAIN" == "true" ]]; then
+      CALL_RELAY_COTURN_SECRET=set
+    else
+      CALL_RELAY_COTURN_SECRET=unsure
+    fi
+  fi
+  coturn_readings="$line_readings"
+  if [[ -n "${TURN_HMAC_KEY+set}" ]]; then
+    coturn_readings="$TURN_HMAC_KEY"
+    if [[ "$line_present" == "no" || "$line_readings" != "$TURN_HMAC_KEY" ]]; then
+      shell_differs=true
+    fi
+    line_opaque=false
+    CALL_RELAY_COTURN_SECRET=set
+    if [[ -z "$(call_relay_trim "$TURN_HMAC_KEY")" ]]; then
+      CALL_RELAY_COTURN_SECRET=shell_empty
+    fi
+  fi
+
   if [[ -z "$env_file" || ! -f "$env_file" ]]; then
     CALL_RELAY_STATE=off
     CALL_RELAY_REASON=".env is missing, so the server's call relay is off."
     CALL_RELAY_COTURN=skip
     return 0
   fi
-
-  call_relay_verdict_of WABI_TURN_ENABLED "$env_file"
-  enabled_certain="$RELAY_CERTAIN"
-  enabled="$RELAY_VERDICT"; enabled_verdicts="$RELAY_VERDICTS"
-
-  if [[ "$enabled_certain" == "true" && "$enabled" == "refused" ]]; then
-    CALL_RELAY_STATE=refused
-    CALL_RELAY_REASON="WABI_TURN_ENABLED in .env is not true or false, and the server will not start with it."
-    CALL_RELAY_COTURN=skip
+  if _call_relay_filled_from_shell "$env_file"; then
+    CALL_RELAY_STATE=uncertain
+    CALL_RELAY_REASON="a relay line in .env has no value of its own, so Compose takes it from the environment this script runs in."
     return 0
   fi
-  if [[ "$enabled_certain" != "true" ]]; then
-    if [[ $'\n'"$enabled_verdicts"$'\n' != *$'\n'on$'\n'* ]]; then
+
+  call_relay_verdict_of WABI_TURN_ENABLED "$env_file"
+  enabled="$RELAY_VERDICT"
+  if [[ "$RELAY_CERTAIN" != "true" ]]; then
+    if _call_relay_switch_only_off "$env_file"; then
       CALL_RELAY_STATE=off
-      CALL_RELAY_REASON="launch.sh cannot be sure how Compose reads the WABI_TURN_ENABLED line, so the relay may be off."
-      CALL_RELAY_COTURN=unsure
+      CALL_RELAY_REASON="WABI_TURN_ENABLED in .env does not switch the relay on, however that line is read."
+      CALL_RELAY_COTURN=skip
       return 0
     fi
     CALL_RELAY_STATE=uncertain
-    CALL_RELAY_REASON="the WABI_TURN_ENABLED line can be read more than one way, and the server checks it when it starts."
-    CALL_RELAY_COTURN=unsure
+    CALL_RELAY_REASON="the WABI_TURN_ENABLED line in .env can be read more than one way, and the server checks it when it starts."
+    return 0
+  fi
+  if [[ "$enabled" == "refused" ]]; then
+    CALL_RELAY_STATE=refused
+    CALL_RELAY_REASON="WABI_TURN_ENABLED in .env is not true or false, and the server will not start with it."
+    CALL_RELAY_COTURN=skip
     return 0
   fi
   if [[ "$enabled" != "on" ]]; then
@@ -584,25 +655,23 @@ call_relay_verdict() {
   # The switch is certainly on: the server checks these at start.
   call_relay_verdict_of WABI_TURN_URI "$env_file"
   uri_certain="$RELAY_CERTAIN"
-  uri_verdict="$RELAY_VERDICT"; uri_value="$(call_relay_first_reading)"
-  if [[ "$uri_certain" == "true" && "$uri_verdict" == "refused" ]]; then
+  uri_value="$(call_relay_first_reading)"
+  if [[ "$uri_certain" == "true" && "$RELAY_VERDICT" == "refused" ]]; then
     CALL_RELAY_STATE=refused
     CALL_RELAY_REASON="WABI_TURN_ENABLED is true in .env but WABI_TURN_URI is missing or not an address the server accepts."
     CALL_RELAY_COTURN=skip
     return 0
   fi
 
-  secret_key=TURN_HMAC_KEY
+  # The server signs with WABI_TURN_SECRET when it has that line, even an empty
+  # one, and with TURN_HMAC_KEY otherwise.
   call_relay_verdict_of WABI_TURN_SECRET "$env_file"
-  if [[ "$RELAY_PRESENT" == "yes" ]]; then
+  if [[ "$RELAY_PRESENT" != "no" ]]; then
     secret_key=WABI_TURN_SECRET
-    secret_certain="$RELAY_CERTAIN"; secret_verdict="$RELAY_VERDICT"
-    secret_readings="$RELAY_READINGS"
   else
     call_relay_verdict_of TURN_HMAC_KEY "$env_file"
-    secret_certain="$RELAY_CERTAIN"; secret_verdict="$RELAY_VERDICT"
-    secret_readings="$RELAY_READINGS"
   fi
+  secret_certain="$RELAY_CERTAIN"; secret_verdict="$RELAY_VERDICT"; secret_readings="$RELAY_READINGS"
   if [[ "$secret_certain" == "true" && ( "$secret_verdict" == "blank" || "$secret_verdict" == "missing" ) ]]; then
     CALL_RELAY_STATE=refused
     CALL_RELAY_REASON="WABI_TURN_ENABLED is true in .env but the relay secret ($secret_key) is empty, and the server will not start."
@@ -611,40 +680,65 @@ call_relay_verdict() {
   fi
   if [[ "$uri_certain" != "true" || "$secret_certain" != "true" ]]; then
     CALL_RELAY_STATE=uncertain
-    CALL_RELAY_REASON="launch.sh cannot be sure how Compose reads the relay lines in .env; the server checks them when it starts."
-    CALL_RELAY_COTURN=unsure
+    CALL_RELAY_REASON="a relay line in .env can be read more than one way, and the server checks it when it starts."
     return 0
   fi
 
+  # The relay is certainly on. Does the server sign with the secret coturn gets?
   CALL_RELAY_STATE=on
-  CALL_RELAY_REASON="WABI_TURN_ENABLED is on in .env."
-  external_ip="$(call_relay_read_value TURN_EXTERNAL_IP "$env_file")"
-  host="$(turn_relay_host_from_external_ip "${external_ip%%/*}")"
-  call_relay_where "$uri_value" "$host"
-  where="$CALL_RELAY_WHERE"
-
-  # coturn can serve this relay only when the server's secret is certainly the
-  # one coturn reads, and the address is not certainly another machine's.
-  # coturn reads TURN_HMAC_KEY; the server signs with WABI_TURN_SECRET when
-  # that line is certainly there, and with TURN_HMAC_KEY otherwise.
-  if [[ "$secret_key" == "WABI_TURN_SECRET" ]]; then
-    call_relay_verdict_of TURN_HMAC_KEY "$env_file"
-    if [[ "$(call_relay_compare "$secret_readings" "$RELAY_READINGS")" != "equal" ]]; then
-      CALL_RELAY_COTURN=skip
-      CALL_RELAY_REASON="the secret the server signs with differs from TURN_HMAC_KEY, so this machine's coturn would refuse its relay passwords."
-      return 0
-    fi
-  elif [[ "$secret_readings" == *$'\n'* ]]; then
-    CALL_RELAY_COTURN=unsure
-    CALL_RELAY_REASON="launch.sh cannot be sure coturn and the server read TURN_HMAC_KEY the same way."
+  if [[ "$CALL_RELAY_COTURN_SECRET" == "shell_empty" ]]; then
+    CALL_RELAY_COTURN=skip
+    CALL_RELAY_REASON="TURN_HMAC_KEY is set to nothing in the environment this script runs in, and Compose gives coturn that instead of the .env line."
     return 0
   fi
-  if [[ "$where" == "elsewhere" ]]; then
+  if [[ "$CALL_RELAY_COTURN_SECRET" == "empty" || "$CALL_RELAY_COTURN_SECRET" == "missing" ]]; then
     CALL_RELAY_COTURN=skip
-    CALL_RELAY_REASON="WABI_TURN_URI names another machine, not this one."
+    CALL_RELAY_REASON="the server signs with WABI_TURN_SECRET, but TURN_HMAC_KEY, the secret coturn reads, is not set."
+    return 0
+  fi
+  match="$(call_relay_compare "$secret_readings" "$coturn_readings")"
+  if [[ "$match" != "equal" || "$line_opaque" == "true" ]]; then
+    if [[ "$shell_differs" == "true" ]]; then
+      CALL_RELAY_REASON="TURN_HMAC_KEY is set in the environment this script runs in. Compose gives coturn that value, and it is not certain to be the secret the server reads from .env."
+    elif [[ "$match" == "differs" && "$line_opaque" == "false" ]]; then
+      CALL_RELAY_COTURN=skip
+      CALL_RELAY_REASON="the secret the server signs with (WABI_TURN_SECRET) differs from TURN_HMAC_KEY, so this machine's coturn would refuse its relay passwords."
+    elif [[ "$secret_key" == "WABI_TURN_SECRET" ]]; then
+      CALL_RELAY_REASON="WABI_TURN_SECRET and TURN_HMAC_KEY in .env may differ: one of those lines can be read more than one way."
+    else
+      CALL_RELAY_REASON="coturn and the server may read the TURN_HMAC_KEY line in .env differently."
+    fi
+    return 0
+  fi
+
+  # The relay address, compared with the address coturn gets. A shell address
+  # alone never makes it another machine's: .env must say so too.
+  env_host="$(turn_relay_host_from_external_ip "$(call_relay_read_value TURN_EXTERNAL_IP "$env_file")")"
+  host="$env_host"
+  call_relay_where "$uri_value" "$host"
+  if [[ -n "${TURN_EXTERNAL_IP+set}" ]]; then
+    env_where="$CALL_RELAY_WHERE"
+    host="$(turn_relay_host_from_external_ip "$TURN_EXTERNAL_IP")"
+    call_relay_where "$uri_value" "$host"
+    if [[ "$CALL_RELAY_WHERE" == "elsewhere" && "$env_where" != "elsewhere" ]]; then
+      CALL_RELAY_WHERE=unknown
+    fi
+  fi
+  if [[ "$CALL_RELAY_WHERE" == "elsewhere" ]]; then
+    CALL_RELAY_COTURN=skip
+    CALL_RELAY_REASON="WABI_TURN_URI gives a public address that is not TURN_EXTERNAL_IP, so the relay is taken to be on another machine."
+    return 0
+  fi
+  if [[ "$CALL_RELAY_WHERE" == "unknown" && -n "$host$env_host" \
+    && ( "$CALL_RELAY_URI_HOST" =~ ^[0-9.]+$ || "$CALL_RELAY_URI_HOST" == \[* ) ]]; then
+    if [[ "$host" != "$env_host" ]]; then
+      CALL_RELAY_REASON="TURN_EXTERNAL_IP is set in the environment this script runs in. Compose gives coturn that value, and WABI_TURN_URI gives another address."
+    else
+      CALL_RELAY_REASON="WABI_TURN_URI gives an address that is not TURN_EXTERNAL_IP, and .env does not say whether it is this machine too."
+    fi
     return 0
   fi
   CALL_RELAY_COTURN=use
-  CALL_RELAY_REASON="WABI_TURN_ENABLED is on in .env and WABI_TURN_URI names this machine."
+  CALL_RELAY_REASON="WABI_TURN_ENABLED is on in .env and the server signs with the secret coturn reads."
   return 0
 }
