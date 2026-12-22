@@ -2946,7 +2946,7 @@ class MediaNodeRoomRemovalTests(unittest.TestCase):
                 now.at = cutoff + 1
                 with self.assertRaisesRegex(media_node.ControllerError, "too large") as refused:
                     self.run_job(session, kind, identities=[self.DEVICE, other], **self.cut(kind, cutoff))
-                self.assertEqual(self.removed(attempts), [self.DEVICE, other])
+                self.assertEqual(sorted(self.removed(attempts)), [self.DEVICE, other])
                 self.assertIn("only devices named in the job", str(refused.exception))
                 now.at = cutoff + 5
                 if kind == "ban":
