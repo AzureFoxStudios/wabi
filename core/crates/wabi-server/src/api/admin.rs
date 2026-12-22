@@ -767,6 +767,8 @@ fn policy_default(key: &str) -> Value {
         "bot_blob_downloads" => json!({ "botsMayDownload": true }),
         "bots_paused" => json!({ "paused": false }),
         "bot_activity_log" => json!({ "keepPrivateChatIds": false }),
+        "guest_profile_images" => json!({ "guestImagesAllowed": true }),
+        "guest_default_media" => json!({ "avatarUrl": "", "bannerUrl": "" }),
         _ => json!({}),
     }
 }
@@ -843,6 +845,8 @@ fn is_valid_policy_key(key: &str) -> bool {
             | "bot_blob_downloads"
             | "bots_paused"
             | "bot_activity_log"
+            | "guest_profile_images"
+            | "guest_default_media"
     )
 }
 
@@ -880,6 +884,24 @@ struct BotsPausedInput {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct BotActivityLogInput {
     keep_private_chat_ids: bool,
+}
+
+/// The only body the owner may send for `guest_profile_images`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct GuestProfileImagesInput {
+    guest_images_allowed: bool,
+}
+
+/// The only body an admin may send for `guest_default_media`; null or an empty
+/// text clears a picture.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct GuestDefaultMediaInput {
+    #[serde(default)]
+    avatar_url: Value,
+    #[serde(default)]
+    banner_url: Value,
 }
 
 /// Turning a sensitive owner setting on needs a password step-up the owner
@@ -1038,22 +1060,31 @@ pub struct RegisteredUserRow {
 
 /// GET /api/users — list registered users for assignee pickers.
 ///
-/// Any authenticated client (member or guest) may list the user directory;
-/// it only exposes the same fields already broadcast over the presence socket
-/// (username, avatar, color). Returns a JSON array (never the SPA HTML
+/// Any authenticated client may list the user directory; it only exposes the
+/// same fields already broadcast over the presence socket (username, avatar,
+/// color). A guest gets only itself and the people in rooms it has joined. Returns a JSON array (never the SPA HTML
 /// fallthrough) so the frontend's `response.json()` does not throw.
 pub async fn list_users(
-    _auth: AuthUser,
+    auth: AuthUser,
     State(state): State<Arc<AppState>>,
 ) -> crate::error::Result<Json<Vec<RegisteredUserRow>>> {
-    let users = state.wdb.list_users().await?;
+    let mut users = state.wdb.list_users().await?;
+    if crate::guest_visibility::is_guest_viewer(&state, auth.user_id, auth.is_guest).await {
+        let visible = crate::guest_visibility::guest_visible_user_ids(&state, auth.user_id).await?;
+        users.retain(|user| visible.contains(&(user.user_id as i64)));
+    }
+    let guest_media = state.guest_media_policy().await;
     Ok(Json(
         users
             .into_iter()
             .map(|u| RegisteredUserRow {
                 user_id: u.user_id as i64,
                 username: u.username,
-                profile_picture: u.profile_picture,
+                profile_picture: if u.password_hash.is_empty() {
+                    guest_media.picture(u.profile_picture)
+                } else {
+                    u.profile_picture
+                },
                 color: u.color,
             })
             .collect(),
@@ -1361,6 +1392,20 @@ async fn get_policy(
     .into_response()
 }
 
+/// `guestDeparture` and `graceMinutes` of a join setting save, if sent.
+fn departure_from_query(query: &str) -> Option<crate::guest_departure::Departure> {
+    let mut mode = None;
+    let mut grace = None;
+    for pair in query.split('&') {
+        match pair.split_once('=') {
+            Some(("guestDeparture", value)) => mode = Some(json!(value)),
+            Some(("graceMinutes", value)) => grace = Some(value.parse::<u64>().map_or_else(|_| json!(value), |minutes| json!(minutes))),
+            _ => {}
+        }
+    }
+    crate::guest_departure::parse_departure(mode.as_ref(), grace.as_ref())
+}
+
 async fn save_policy(
     State(state): State<Arc<AppState>>,
     headers: axum::http::HeaderMap,
@@ -1380,13 +1425,16 @@ async fn save_policy(
     }
     // The owner check for the switch runs before the body is read, so a
     // non-owner gets the same refusal whatever the body is.
-    let owner_only = matches!(key.as_str(), "staff_peer_actions" | "ai_space_marking" | "bot_blob_downloads" | "bots_paused" | "bot_activity_log");
+    let owner_only = matches!(key.as_str(), "staff_peer_actions" | "ai_space_marking" | "bot_blob_downloads" | "bots_paused" | "bot_activity_log" | "guest_profile_images");
     if owner_only && !state.is_owner(actor).await {
         return json_error(
             StatusCode::FORBIDDEN,
             "Only the server owner can change this setting",
         );
     }
+    // What happens to the guests inside travels with the save that closes guest
+    // access, in the address: nothing of it is stored with the setting.
+    let departure = (key == "auth_policy").then(|| departure_from_query(request.uri().query().unwrap_or(""))).flatten();
     let input = match <Json<SavePolicyInput> as axum::extract::FromRequest<()>>::from_request(request, &()).await {
         Ok(Json(input)) => input,
         Err(rejection) => return rejection.into_response(),
@@ -1548,6 +1596,33 @@ async fn save_policy(
         }
         return Json(json!({ "key": key, "config": value })).into_response();
     }
+    if key == "guest_profile_images" || key == "guest_default_media" {
+        let mut value = if key == "guest_profile_images" {
+            match serde_json::from_value::<GuestProfileImagesInput>(input.config.clone()) {
+                Ok(input) => json!({ "guestImagesAllowed": input.guest_images_allowed }),
+                Err(_) => return json_error(StatusCode::BAD_REQUEST, r#"Send {"guestImagesAllowed": true|false}"#),
+            }
+        } else {
+            let media = match serde_json::from_value::<GuestDefaultMediaInput>(input.config.clone()) {
+                Ok(input) => input,
+                Err(_) => return json_error(StatusCode::BAD_REQUEST, r#"Send {"avatarUrl": "", "bannerUrl": ""}"#),
+            };
+            let checked = crate::api::user::profile_image_url(&media.avatar_url, "avatarUrl")
+                .and_then(|avatar| Ok((avatar, crate::api::user::profile_image_url(&media.banner_url, "bannerUrl")?)));
+            match checked {
+                Ok((avatar, banner)) => json!({ "avatarUrl": avatar, "bannerUrl": banner }),
+                Err(message) => return json_error(StatusCode::BAD_REQUEST, &message),
+            }
+        };
+        value["changedBy"] = json!(actor);
+        value["changedAt"] = json!(chrono::Utc::now().to_rfc3339());
+        if let Err(error) = store.write().await.set(key.clone(), value.clone()) {
+            return policy_unavailable(&error);
+        }
+        tracing::info!(actor, %key, "guest picture setting saved");
+        crate::socketio::republish_guest_views(&state).await;
+        return Json(json!({ "key": key, "config": value })).into_response();
+    }
     if key == "payments_access" {
         let policy = match crate::api::payments::parse_access_policy(&input.config) {
             Ok(policy) => policy,
@@ -1631,11 +1706,11 @@ async fn save_policy(
         if !matches!(policy.mode.as_str(), "open" | "invite" | "closed") || policy.email_verify_required {
             return json_error(StatusCode::BAD_REQUEST, "Email verification is not implemented; choose open, invite, or closed admission");
         }
-        // Note whether guest access was open before this save, so a closing
-        // is seen as one (question 2).
-        crate::guest_departure::evaluate_at(&state, crate::guest_departure::now_micros()).await;
     }
-    {
+    // Note whether guest access was open before this save, so a closing is seen
+    // as one, and what the admin chose for the guests inside (question 2).
+    let closing = if key == "auth_policy" { Some(crate::guest_departure::before_closing(&state, departure).await) } else { None };
+    let refused = {
         let mut guard: tokio::sync::RwLockWriteGuard<'_, PolicyStore> = store.write().await;
         if key == "frontend_app_metadata" {
             let current = match guard.get(&key) {
@@ -1649,15 +1724,20 @@ async fn save_policy(
             }
             merged["revision"] = json!(current_revision.saturating_add(1));
         }
-        if let Err(error) = guard.set(key.clone(), merged.clone()) {
-            return policy_unavailable(&error);
+        guard.set(key.clone(), merged.clone()).err()
+    };
+    let mut answer = json!({ "config": merged });
+    if let Some(closing) = closing {
+        // Closing guest access signs out the guests already inside, now or
+        // after the notice chosen.
+        if let Some(applied) = crate::guest_departure::after_closing(&state, closing, refused.is_none()).await {
+            answer["guestDeparture"] = applied.as_json();
         }
     }
-    if key == "auth_policy" {
-        // Closing guest access signs out the guests already inside.
-        crate::guest_departure::enforce_guest_admission(&state).await;
+    match refused {
+        Some(error) => policy_unavailable(&error),
+        None => Json(answer).into_response(),
     }
-    Json(json!({ "config": merged })).into_response()
 }
 
 // ─── Compression Handlers ───────────────────────────────────────────────────

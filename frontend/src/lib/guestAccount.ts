@@ -12,3 +12,12 @@ export function dmRefusalKey(serverError: string): string | null {
 	if (serverError === 'Choose a valid member' || serverError === 'Target must be an active registered user') return 'dm_hub.refused_target';
 	return null;
 }
+
+/**
+ * The words for a call the server refused because a guest asked for it, or null for any other
+ * failure. A guest may answer a call and join one that is running; it never rings anybody.
+ */
+export function callRefusalKey(error: unknown): string | null {
+	const message = error instanceof Error ? error.message : '';
+	return message === 'Guests cannot call people' ? 'dm_hub.refused_guest_call' : null;
+}

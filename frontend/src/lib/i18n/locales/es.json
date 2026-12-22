@@ -2671,7 +2671,9 @@
     "delete_role": "Eliminar rol…",
     "saving": "Guardando…",
     "create_role": "Crear rol",
-    "save_changes": "Guardar cambios"
+    "save_changes": "Guardar cambios",
+    "guest_files": "Los invitados pueden añadir, cambiar y eliminar archivos",
+    "guest_files_hint": "Desactivado por defecto. Los invitados son visitantes temporales sin cuenta. Si está activado, el acceso predeterminado de arriba decide lo que pueden hacer."
   },
   "lore_history": {
     "no_history": "No se devolvió historial de archivo registrado para esta ruta.",
@@ -3440,7 +3442,8 @@
     "count_other": "{count} personas",
     "menu_view_profile": "Ver perfil",
     "menu_voice_call": "Llamada de voz",
-    "menu_video_call": "Videollamada"
+    "menu_video_call": "Videollamada",
+    "guest_scope_note": "Como invitado ves a las personas de las salas a las que te has unido."
   },
   "kan": {
     "opt_any": "Cualquiera",
@@ -6389,7 +6392,8 @@
     "no_match": "Ninguna conversación coincide",
     "no_match_text": "Aquí no hay nada llamado “{query}”. Prueba con otro nombre.",
     "clear_search": "Borrar búsqueda",
-    "conversation_actions": "Acciones de la conversación"
+    "conversation_actions": "Acciones de la conversación",
+    "refused_guest_call": "Los invitados no pueden iniciar llamadas. Puedes unirte a una llamada que haya iniciado un miembro, o registrar una cuenta."
   },
   "theme_c": {
     "panel_server_rail": "Barra de servidores",
@@ -7211,8 +7215,8 @@
   "ast": {
     "policy_saved": "Guardado. Se aplica a la próxima persona que intente unirse.",
     "policy_saved_guests_out": "Guardado. Los invitados que estaban dentro han salido de su sesión y no pueden entrar invitados nuevos.",
-    "guest_off_hint": "Al desactivarlo se cierra la sesión de los invitados que están dentro.",
-    "raid_desc": "Durante una incursión, las cuentas nuevas necesitan una invitación y los invitados no pueden entrar. Se cierra la sesión de los invitados que están dentro. Los miembros siguen con su sesión abierta. Termina por sí solo y no guarda contenido adicional de los mensajes.",
+    "guest_off_hint": "Al desactivarlo se cierra la sesión de los invitados que están dentro, al momento o tras el aviso que elijas.",
+    "raid_desc": "Durante una incursión, las cuentas nuevas necesitan una invitación y los invitados no pueden entrar. Se cierra la sesión de los invitados que están dentro, al momento o tras el aviso que elijas. Los miembros siguen con la sesión iniciada. Termina solo y no guarda contenido adicional de mensajes.",
     "policy_not_saved": "No se guardó ese cambio. Unirse funciona como antes.",
     "office_saved": "Guardado. Se aplica a los nuevos recursos compartidos de este servidor.",
     "office_not_saved": "No se guardó ese cambio. Compartir funciona como antes.",
@@ -7258,7 +7262,27 @@
     "offline": "Sin conexión. Los recuentos son de la última conexión.",
     "online_roster": "En línea en tu lista",
     "channels_visible": "Canales que puedes ver",
-    "your_role": "Tu rol"
+    "your_role": "Tu rol",
+    "guest_images_label": "Los invitados pueden usar su propia imagen y su propio banner",
+    "guest_images_hint": "Si está desactivado, nadie ve la imagen ni el banner propios de un invitado. A los miembros no les afecta.",
+    "guest_images_owner_only": "Solo el propietario del servidor puede cambiarlo.",
+    "guest_images_saved_on": "Guardado. Los invitados pueden mostrar su propia imagen y su propio banner.",
+    "guest_images_saved_off": "Guardado. Las imágenes propias de los invitados ya no se muestran.",
+    "guest_media_hint": "Un invitado sin imagen se muestra con estas. Deja un campo vacío para no usar ninguna. Usa una dirección https completa o la ruta de un archivo subido aquí (/uploads/…).",
+    "guest_avatar_url": "Imagen para invitados",
+    "guest_banner_url": "Banner para invitados",
+    "guest_media_saved": "Guardado. Los invitados sin imagen se ven ahora así.",
+    "guest_media_not_saved": "Ese cambio no se guardó. Los invitados se ven como antes.",
+    "guest_media_invalid": "Usa una dirección que empiece por https://, o una ruta que empiece por /uploads/.",
+    "guest_media_loading": "Comprobando las imágenes de invitados…",
+    "guest_media_failed": "No se cargaron los ajustes de imágenes de invitados.",
+    "departure_label": "Invitados que están aquí ahora",
+    "departure_now": "Cerrar su sesión ahora",
+    "departure_notice": "Avisar primero",
+    "departure_minutes": "{minutes} min de aviso",
+    "departure_minutes_label": "Cuánto tiempo antes de cerrar su sesión",
+    "departure_confirm": "Cerrar a invitados",
+    "policy_saved_guests_notice": "Guardado. No pueden entrar nuevos invitados. Se ha avisado a los que están dentro de cuándo se cerrará su sesión."
   },
   "us": {
     "saved": "✓ Ajustes guardados correctamente",
@@ -9003,5 +9027,13 @@
     "change_rooms": "Elegir sus salas",
     "not_added": "La invitación está lista, pero estas salas no se añadieron:",
     "rooms_not_sent": "La invitación está lista, pero sus salas no se guardaron. Elígelas abajo."
+  },
+  "guest_closing": {
+    "title": "Este servidor deja de admitir invitados. Tu sesión se cerrará a las {time}.",
+    "next_open": "Crea una cuenta para seguir usándolo. Tu visita como invitado y su nombre no se conservan.",
+    "next_invite": "Las cuentas nuevas necesitan una invitación de este servidor.",
+    "next_closed": "Este servidor no acepta cuentas nuevas por ahora.",
+    "register": "Crear una cuenta",
+    "dismiss": "Entendido"
   }
 }

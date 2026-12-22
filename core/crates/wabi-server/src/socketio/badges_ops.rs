@@ -136,13 +136,11 @@ pub async fn handle_assign_badge(socket: SocketRef, data: Value, state: &SioStat
             return;
         }
     };
-    if let Err(error) = io.emit("user-badges-updated", &json!({
+    emit_about_account(&state.app, io, target_user_id, "user-badges-updated", &json!({
         "userId": format!("user-{}", target_user_id),
         "dbUserId": target_user_id,
         "badges": badges,
-    })).await {
-        warn!(user_id = target_user_id, %error, "persisted badge assignment could not be broadcast");
-    }
+    })).await;
     let _ = socket.emit("assign-badge-success", &json!({
         "requestId": request_id, "targetUserId": target_user_id, "badgeId": badge_id,
     }));
@@ -200,13 +198,11 @@ pub async fn handle_remove_badge(socket: SocketRef, data: Value, state: &SioStat
             return;
         }
     };
-    if let Err(error) = io.emit("user-badges-updated", &json!({
+    emit_about_account(&state.app, io, target_user_id, "user-badges-updated", &json!({
         "userId": format!("user-{}", target_user_id),
         "dbUserId": target_user_id,
         "badges": badges,
-    })).await {
-        warn!(user_id = target_user_id, %error, "persisted badge removal could not be broadcast");
-    }
+    })).await;
     let _ = socket.emit("remove-badge-success", &json!({
         "requestId": request_id, "targetUserId": target_user_id, "badgeId": badge_id,
     }));

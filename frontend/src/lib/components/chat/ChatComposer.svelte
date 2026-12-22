@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { listedMembers } from '$lib/guestMemberVisibility';
 	import { stopPropagation } from 'svelte/legacy';
 
 	import { createEventDispatcher, onDestroy, onMount, tick, untrack } from 'svelte';
@@ -359,7 +360,7 @@ import type { MediaAlbum } from '$lib/api';
 			gameMentionsLoaded = false;
 		}
 		if (messageInput.startsWith('/')) { showCommandPalette = getMatchingCommands(messageInput).length > 0; showMentionSuggestions = false; }
-		else { showCommandPalette = false; const caret = textareaElement?.selectionStart ?? messageInput.length; if (!$placeRegistry.length) void loadPlaceRegistry(); if (/@game(?::[^\s]*)?$/i.test(messageInput.slice(0, caret))) void loadGameMentionChoices(); const result = computeMentionSuggestions(messageInput, caret, mentionDirectory($serverMembers as User[], $users as User[]), $currentUser?.id, $placeRegistry, sharedGameMentions); if (result.show) { mentionTokenStart = result.tokenStart; mentionSuggestions = result.suggestions; mentionSelectedIndex = 0; showMentionSuggestions = true; } else showMentionSuggestions = false; updateEmojiSuggestions(caret); }
+		else { showCommandPalette = false; const caret = textareaElement?.selectionStart ?? messageInput.length; if (!$placeRegistry.length) void loadPlaceRegistry(); if (/@game(?::[^\s]*)?$/i.test(messageInput.slice(0, caret))) void loadGameMentionChoices(); const result = computeMentionSuggestions(messageInput, caret, mentionDirectory(listedMembers($serverMembers as User[]), $users as User[]), $currentUser?.id, $placeRegistry, sharedGameMentions); if (result.show) { mentionTokenStart = result.tokenStart; mentionSuggestions = result.suggestions; mentionSelectedIndex = 0; showMentionSuggestions = true; } else showMentionSuggestions = false; updateEmojiSuggestions(caret); }
 	}
 	async function loadGameMentionChoices(): Promise<void> {
 		if (gameMentionsLoading || gameMentionsLoaded) return;
@@ -372,7 +373,7 @@ import type { MediaAlbum } from '$lib/api';
 		gameMentionsLoaded = true;
 		sharedGameMentions = games;
 		const caret = textareaElement?.selectionStart ?? messageInput.length;
-		const result = computeMentionSuggestions(messageInput, caret, mentionDirectory($serverMembers as User[], $users as User[]), $currentUser?.id, $placeRegistry, sharedGameMentions);
+		const result = computeMentionSuggestions(messageInput, caret, mentionDirectory(listedMembers($serverMembers as User[]), $users as User[]), $currentUser?.id, $placeRegistry, sharedGameMentions);
 		if (result.show) { mentionTokenStart = result.tokenStart; mentionSuggestions = result.suggestions; mentionSelectedIndex = 0; showMentionSuggestions = true; }
 	}
 	function updateEmojiSuggestions(caret: number): void {

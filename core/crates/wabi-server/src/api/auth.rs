@@ -20,7 +20,7 @@ use crate::state::AppState;
 use serde_json::{json, Value};
 use wabidb::engine::wabi_store::WabiStore;
 
-fn load_auth_policy(state: &AppState) -> Result<Value> {
+pub(crate) fn load_auth_policy(state: &AppState) -> Result<Value> {
     let path = std::path::Path::new(&state.config.data_dir).join("admin_policies.json");
     let policy = match std::fs::read(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => json!({}),

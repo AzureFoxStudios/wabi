@@ -282,6 +282,7 @@ async fn make(state: Arc<AppState>, auth: AuthUser, headers: HeaderMap, app: AiA
             let made = async {
                 if let Some(channel) = &project {
                     state.wdb.add_channel_member(&channel.channel_id, bot_user_id, wabidb::domain::MemberRole::Member).await?;
+                    crate::socketio::announce_new_shared_members(&state, &channel.channel_id, bot_user_id as i64);
                 }
                 state.ai_connections.insert(connection.clone()).await.map_err(internal)
             }.await;

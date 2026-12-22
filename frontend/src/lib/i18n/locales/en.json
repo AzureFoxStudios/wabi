@@ -2671,7 +2671,9 @@
     "delete_role": "Delete role…",
     "saving": "Saving…",
     "create_role": "Create role",
-    "save_changes": "Save changes"
+    "save_changes": "Save changes",
+    "guest_files": "Guests may add, change and delete files",
+    "guest_files_hint": "Off by default. Guests are temporary visitors without an account. When this is on, the default access above decides what they can do."
   },
   "lore_history": {
     "no_history": "No recorded file history was returned for this path.",
@@ -3440,7 +3442,8 @@
     "count_other": "{count} people",
     "menu_view_profile": "View profile",
     "menu_voice_call": "Voice call",
-    "menu_video_call": "Video call"
+    "menu_video_call": "Video call",
+    "guest_scope_note": "As a guest you see people in rooms you have joined."
   },
   "kan": {
     "opt_any": "Any",
@@ -6389,7 +6392,8 @@
     "no_match": "No conversations match",
     "no_match_text": "Nothing here is called “{query}”. Try another name.",
     "clear_search": "Clear search",
-    "conversation_actions": "Conversation actions"
+    "conversation_actions": "Conversation actions",
+    "refused_guest_call": "Guests cannot start calls. You can join a call that a member has started, or register an account."
   },
   "theme_c": {
     "panel_server_rail": "Server Rail",
@@ -7211,8 +7215,8 @@
   "ast": {
     "policy_saved": "Saved. It applies to the next person who tries to join.",
     "policy_saved_guests_out": "Saved. Guests who were inside have been signed out, and no new guests can join.",
-    "guest_off_hint": "Turning this off signs out guests who are inside.",
-    "raid_desc": "During a raid, new accounts need an invitation and guests cannot join. Guests who are inside are signed out. Members stay signed in. This ends by itself and does not keep extra message content.",
+    "guest_off_hint": "Turning this off signs out guests who are inside, at once or after a notice you choose.",
+    "raid_desc": "During a raid, new accounts need an invitation and guests cannot join. Guests who are inside are signed out, at once or after the notice you choose. Members stay signed in. This ends by itself and does not keep extra message content.",
     "policy_not_saved": "That change wasn't saved. Joining works as it did before.",
     "office_saved": "Saved. It applies to new shares on this server.",
     "office_not_saved": "That change wasn't saved. Sharing works as it did before.",
@@ -7258,7 +7262,27 @@
     "offline": "Offline. Counts are from the last connection.",
     "online_roster": "Online in your roster",
     "channels_visible": "Channels you can see",
-    "your_role": "Your role"
+    "your_role": "Your role",
+    "guest_images_label": "Guests may use their own picture and banner",
+    "guest_images_hint": "When this is off, nobody sees a guest's own picture or banner. Members are not affected.",
+    "guest_images_owner_only": "Only the server owner can change this.",
+    "guest_images_saved_on": "Saved. Guests can show their own picture and banner.",
+    "guest_images_saved_off": "Saved. Guests' own pictures are no longer shown.",
+    "guest_media_hint": "A guest without a picture is shown with these. Leave a field empty for none. Use a full https address, or the path of a file uploaded here (/uploads/…).",
+    "guest_avatar_url": "Picture for guests",
+    "guest_banner_url": "Banner for guests",
+    "guest_media_saved": "Saved. Guests without a picture now look like this.",
+    "guest_media_not_saved": "That change wasn't saved. Guests look as they did before.",
+    "guest_media_invalid": "Use an address that starts with https://, or a path that starts with /uploads/.",
+    "guest_media_loading": "Checking guest pictures…",
+    "guest_media_failed": "The guest picture settings didn't load.",
+    "departure_label": "Guests who are here now",
+    "departure_now": "Sign them out now",
+    "departure_notice": "Give notice first",
+    "departure_minutes": "{minutes} minutes",
+    "departure_minutes_label": "How long before they are signed out",
+    "departure_confirm": "Close to guests",
+    "policy_saved_guests_notice": "Saved. No new guests can join. Guests who are inside have been told when they will be signed out."
   },
   "us": {
     "saved": "✓ Settings saved successfully",
@@ -9003,5 +9027,13 @@
     "change_rooms": "Choose its rooms",
     "not_added": "The invite is ready, but these rooms were not added:",
     "rooms_not_sent": "The invite is ready, but its rooms were not saved. Choose them below."
+  },
+  "guest_closing": {
+    "title": "This server is closing to guests. You will be signed out at {time}.",
+    "next_open": "Create an account to keep using it. Your guest visit and its name do not carry over.",
+    "next_invite": "New accounts need an invitation from this server.",
+    "next_closed": "This server is not taking new accounts right now.",
+    "register": "Create an account",
+    "dismiss": "Got it"
   }
 }

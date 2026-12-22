@@ -1,3 +1,4 @@
+import { serverMembers } from '$lib/presenceIdentity';
 import { writable, derived } from 'svelte/store';
 import { browser } from '$app/environment';
 import { isPersonalWorkspace, personalWorkspace } from './personalWorkspace';
@@ -80,8 +81,12 @@ export function ensurePlannerDirectory(): void {
 }
 
 /** O(1) assignee lookup for cards/rows/chips. */
-export const plannerUserById = derived(plannerDirectoryUsers, ($users) => {
+export const plannerUserById = derived([plannerDirectoryUsers, serverMembers], ([$users, $members]) => {
 	const map = new Map<number, PlannerDirectoryUser>();
+	// A guest's directory leaves out people it shares no room with; a card of theirs keeps its name.
+	for (const member of $members) {
+		if (member.nameOnly && member.dbUserId) map.set(member.dbUserId, { user_id: member.dbUserId, username: member.username, color: '#6366f1' });
+	}
 	for (const u of $users) map.set(u.user_id, u);
 	return map;
 });

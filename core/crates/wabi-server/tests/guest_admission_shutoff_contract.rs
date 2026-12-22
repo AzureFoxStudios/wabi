@@ -520,3 +520,156 @@ async fn open_guest_access_touches_nobody() {
     let (status, reply) = refresh(&app, &token(&state, member, "refresh")).await;
     assert_eq!(status, StatusCode::OK, "{reply}");
 }
+
+const CLOSED_TO_GUESTS: &str = r#"{"mode": "open", "allowGuest": false, "allowRegister": true, "emailVerifyRequired": false}"#;
+
+/// A server open to guests, with one guest inside on a live connection.
+struct Visit {
+    dir: tempfile::TempDir,
+    state: Arc<AppState>,
+    app: Router,
+    owner: String,
+    guest: SocketClient,
+    refresh: String,
+}
+
+async fn visit() -> Visit {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_, owner) = accounts(&state).await;
+    let app = app(&state);
+    write_auth_policy(dir.path(), open_policy());
+    let (_, access, refresh) = new_guest(&app, "visitor").await;
+    let guest = SocketClient::connect(&app, &access).await;
+    let owner = token(&state, owner, "access");
+    Visit { dir, state, app, owner, guest, refresh }
+}
+
+impl Visit {
+    async fn close(&self, query: &str) -> Value {
+        let (status, body) = request(&self.app, Method::POST, &format!("/admin/policies/auth_policy{query}"),
+            &self.owner, serde_json::from_str(CLOSED_TO_GUESTS).unwrap()).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body
+    }
+    async fn raid(&self, body: Value) -> Value {
+        let (status, body) = request(&self.app, Method::PUT, "/server-center/raid-mode", &self.owner, body).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body
+    }
+    /// The guest was cut off, and was not told of any notice first.
+    async fn signed_out_at_once(&mut self, case: &str) {
+        self.guest.event("auth-revoked").await;
+        assert!(!self.guest.events.iter().any(|event| event[0] == "guest-access-closing"), "{case}");
+        assert_eq!(refresh(&self.app, &self.refresh).await.0, StatusCode::UNAUTHORIZED, "{case}");
+    }
+}
+
+/// Minutes from now until the time a guest was told.
+fn minutes_left(told: &Value) -> f64 {
+    let at = chrono::DateTime::parse_from_rfc3339(told["signOutAt"].as_str().unwrap()).unwrap();
+    (at.timestamp_micros() - now_micros()) as f64 / 60_000_000.0
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn notice_choice_warns_then_signs_out_after_grace() {
+    let mut v = visit().await;
+    let body = v.close("?guestDeparture=notice&graceMinutes=15").await;
+    assert_eq!(body["guestDeparture"], json!({"mode": "notice", "graceMinutes": 15}));
+    assert!(body["config"].get("guestDeparture").is_none(), "the choice is not stored: {body}");
+    let told = v.guest.event("guest-access-closing").await;
+    assert_eq!(told["registration"], "open");
+    assert!((14.5..=15.0).contains(&minutes_left(&told)), "{told}");
+    // It stays signed in, but nobody new comes in as a guest.
+    assert!(socket_live(&v.state, &v.guest));
+    assert_eq!(refresh(&v.app, &v.refresh).await.0, StatusCode::OK);
+    assert_eq!(request(&v.app, Method::POST, "/auth/guest", "", json!({"username": "late"})).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(wabi_server::guest_departure::enforce_guest_admission_at(&v.state, now_micros() + 14 * 60_000_000).await, 0);
+    assert!(socket_live(&v.state, &v.guest));
+    wabi_server::guest_departure::enforce_guest_admission_at(&v.state, now_micros() + 16 * 60_000_000).await;
+    v.guest.event("auth-revoked").await;
+    assert_eq!(refresh(&v.app, &v.refresh).await.0, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn raid_start_takes_its_own_choice() {
+    let mut v = visit().await;
+    assert_eq!(v.raid(json!({"minutes": 30})).await["guestDeparture"], json!({"mode": "sign_out_now"}));
+    v.signed_out_at_once("raid without a choice").await;
+
+    let mut v = visit().await;
+    let body = v.raid(json!({"minutes": 30, "guestDeparture": {"mode": "notice", "graceMinutes": 5}})).await;
+    assert_eq!(body["guestDeparture"], json!({"mode": "notice", "graceMinutes": 5}));
+    let told = v.guest.event("guest-access-closing").await;
+    assert_eq!(told["registration"], "invite");
+    assert!((4.5..=5.0).contains(&minutes_left(&told)), "{told}");
+    // Somebody asks for "now" while the notice runs.
+    v.close("?guestDeparture=sign_out_now").await;
+    v.guest.event("auth-revoked").await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn malformed_choice_signs_out_at_once_and_still_closes() {
+    for query in ["?guestDeparture=later", "?guestDeparture=notice", "?guestDeparture=notice&graceMinutes=0",
+        "?guestDeparture=notice&graceMinutes=61", "?guestDeparture=notice&graceMinutes=x", "?graceMinutes=15"] {
+        let mut v = visit().await;
+        let body = v.close(query).await;
+        assert_eq!((&body["guestDeparture"], &body["config"]["allowGuest"]), (&json!({"mode": "sign_out_now"}), &json!(false)), "{query}");
+        v.signed_out_at_once(query).await;
+    }
+    for choice in [json!({"mode": "notice", "graceMinutes": "15"}), json!("notice"), json!({})] {
+        let mut v = visit().await;
+        let body = v.raid(json!({"minutes": 30, "guestDeparture": choice})).await;
+        assert_eq!((&body["active"], &body["guestDeparture"]), (&json!(true), &json!({"mode": "sign_out_now"})), "{choice}");
+        v.signed_out_at_once("raid").await;
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_notice_is_never_extended_and_ends_when_guests_are_welcome_again() {
+    let mut v = visit().await;
+    v.close("?guestDeparture=notice&graceMinutes=15").await;
+    let first = v.guest.event("guest-access-closing").await["signOutAt"].clone();
+    v.raid(json!({"minutes": 30, "guestDeparture": {"mode": "notice", "graceMinutes": 60}})).await;
+    assert_eq!(v.guest.event("guest-access-closing").await["signOutAt"], first);
+    v.raid(json!({"minutes": 0})).await;
+    assert_eq!(v.guest.event("guest-access-closing").await["signOutAt"], first, "guests are still turned off");
+    let (status, _) = request(&v.app, Method::POST, "/admin/policies/auth_policy", &v.owner, open_policy()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(v.guest.event("guest-access-closing").await["signOutAt"], Value::Null, "the notice is taken back");
+    assert_eq!(wabi_server::guest_departure::enforce_guest_admission_at(&v.state, now_micros() + 90 * 60_000_000).await, 0);
+    assert!(socket_live(&v.state, &v.guest));
+}
+
+/// The notice lives in memory: a server that comes back closed signs guests out.
+#[tokio::test(flavor = "current_thread")]
+async fn a_notice_ends_on_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let refresh_token = {
+        let state = server(dir.path()).await;
+        let (_, owner) = accounts(&state).await;
+        // No socket layer: its live connections would keep the engine open.
+        let app = create_api_router(state.clone()).with_state(state.clone());
+        write_auth_policy(dir.path(), open_policy());
+        let (_, _, refresh_token) = new_guest(&app, "restart").await;
+        let (status, body) = request(&app, Method::POST, "/admin/policies/auth_policy?guestDeparture=notice&graceMinutes=60",
+            &token(&state, owner, "access"), serde_json::from_str(CLOSED_TO_GUESTS).unwrap()).await;
+        assert_eq!((status, &body["guestDeparture"]["graceMinutes"]), (StatusCode::OK, &json!(60)));
+        assert_eq!(refresh(&app, &refresh_token).await.0, StatusCode::OK);
+        refresh_token
+    };
+    let state = reopen_server(dir.path()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    assert_eq!(wabi_server::guest_departure::enforce_guest_admission(&state).await, 1);
+    assert_eq!(refresh(&app, &refresh_token).await.0, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn choice_only_applies_when_guests_were_open() {
+    let mut v = visit().await;
+    v.close("").await;
+    v.signed_out_at_once("no choice").await;
+    let body = v.close("?guestDeparture=notice&graceMinutes=15").await;
+    assert!(body.get("guestDeparture").is_none(), "{body}");
+    assert_eq!(refresh(&v.app, &v.refresh).await.0, StatusCode::UNAUTHORIZED, "a late notice brings nobody back");
+}

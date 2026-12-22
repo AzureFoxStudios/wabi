@@ -218,6 +218,9 @@ async fn create_group_admitted(
         .collect();
     let payload = json!({"channelId":id, "channel":channel});
     group_emit_accounts(io, &current, "group-channel-added", &payload);
+    for member in &current {
+        announce_new_shared_members(&state.app, &id, *member as i64);
+    }
     let _ = socket.emit("group-created", &payload);
     Ok(
         json!({"ok":true, "channelId":id, "membershipRevision":channel["membershipRevision"], "channel":channel}),
@@ -373,6 +376,10 @@ async fn announce_group_membership(
     group_emit_accounts(io, &recipients, "group-membership-updated", &payload);
     if let Some(added) = added {
         group_emit_accounts(io, &HashSet::from([added]), "group-channel-added", &payload);
+        announce_new_shared_members(&state.app, id, added as i64);
+    }
+    if let Some(removed) = removed {
+        announce_hidden_after_loss(&state.app, vec![id.to_string()], Some(removed as i64));
     }
     Ok(channel)
 }
@@ -400,6 +407,8 @@ pub(crate) async fn delete_user_announcing_groups(
         Vec::new()
     });
     state.app.wdb.delete_user(user_id).await?;
+    // The banner went with the account; so does this copy of it.
+    state.app.profile_media_cache.write().await.remove(&user_id);
     for id in channels {
         match state.app.wdb.get_channel(&id).await {
             Ok(Some(channel)) if channel.channel_kind == wabidb::domain::ChannelKind::GroupDm => {}

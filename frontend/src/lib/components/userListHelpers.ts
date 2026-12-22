@@ -342,3 +342,8 @@ export async function startDMCall(socket: unknown, user: User, video: boolean): 
 	if (!socket) return;
 	await startCall(socket as any, getUserIdentityKey(user), video, { scope: 'dm', displayName: user.username });
 }
+
+/** A guest is told why the list is short; everyone else sees every member and needs no line. */
+export function peopleScopeNoteKey(viewer: User | null | undefined): string | null {
+	return viewer && viewer.isRegistered === false && !viewer.isBot ? 'ulist.guest_scope_note' : null;
+}

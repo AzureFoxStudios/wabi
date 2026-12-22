@@ -127,6 +127,7 @@
 	import { communityRulesAvailable, communityRulesOpen } from '$lib/communityRulesUi';
 	import { callMode, isInCall, outgoingCall } from '$lib/callingStateStores';
 	import { startCall } from '$lib/calling';
+	import { isGuestAccount } from '$lib/guestAccount';
 	import { getUserIdentityKey } from '$lib/localNicknames';
 	import { cachedE2eeStatus, refreshE2eeStatus } from '$lib/dm/dmE2eeState';
 	import { watchComposerRoomStatus, type RoomStatusSocket } from './composerRoomStatus';
@@ -322,6 +323,8 @@
 	);
 
 	// ---------------------------------------------------------------- DM calls
+	// The server lets a guest ring nobody.
+	const mayRing = $derived(!isGuestAccount($currentUser));
 	const callActive = $derived(($isInCall && $callMode === 'direct') || Boolean($outgoingCall));
 	const callPending = $derived(Boolean($outgoingCall) && !$isInCall && $callMode === 'direct');
 
@@ -589,7 +592,7 @@
 			const words = privacyWords(privacy, { conversation: true });
 			const short = privacyWords(privacy, { surface: 'phone', conversation: true });
 			items.push({ id: 'privacy', label: words.word, icon: words.glyph, seal: true, keepCase: true, hint: short.sentence || undefined, onSelect: () => void tick().then(openPrivacy) });
-			if (isDM && peer) {
+			if (isDM && peer && mayRing) {
 				const user = peer.username;
 				items.push({ id: 'voice-call', label: $_('chat.dm.voice_call_title', { values: { user } }), icon: 'phone', keepCase: true, disabled: callActive, hint: callWord, onSelect: () => void startDmCall(false) });
 				items.push({ id: 'video-call', label: $_('chat.dm.video_call_title', { values: { user } }), icon: 'video', keepCase: true, disabled: callActive, hint: callWord, onSelect: () => void startDmCall(true) });
@@ -733,7 +736,7 @@
 			<span class="w-tag stage-a__call" role="status" aria-live="polite"><span class="w-dot w-dot--online"></span>{callWord}</span>
 		{/if}
 		{@render searchControl()}
-		{#if isDM && peer && !phone}
+		{#if isDM && peer && mayRing && !phone}
 			<Tooltip text={$_('chat.dm.voice_call_title', { values: { user: peer.username } })} placement="bottom">
 				<button type="button" class="w-ibtn" aria-label={$_('chat.dm.voice_call_title', { values: { user: peer.username } })} disabled={callActive} onclick={() => void startDmCall(false)}>
 					<Icon name="phone" />

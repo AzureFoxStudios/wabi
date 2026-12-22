@@ -70,9 +70,13 @@ pub fn routes(state: Arc<AppState>) -> axum::Router<Arc<AppState>> {
 
 async fn list_works(
     State(state): State<Arc<AppState>>,
+    axum::Extension(auth): axum::Extension<AuthUser>,
     Path(channel_id): Path<String>,
 ) -> Result<Json<Value>, AppError> {
     let works = state.wdb.list_gallery_works(&channel_id).await?;
+    if auth.is_guest {
+        crate::socketio::name_authors_for_guest(&state, auth.user_id, works.iter().map(|work| work.author_user_id as i64)).await;
+    }
     Ok(Json(json!({ "works": works })))
 }
 
@@ -224,6 +228,7 @@ async fn delete_work(
 
 async fn list_feedback(
     State(state): State<Arc<AppState>>,
+    axum::Extension(auth): axum::Extension<AuthUser>,
     Path((channel_id, work_id)): Path<(String, String)>,
 ) -> Result<Json<Value>, AppError> {
     resolve_feedback_work(&state, &channel_id, &work_id).await?;
@@ -231,6 +236,9 @@ async fn list_feedback(
         .wdb
         .list_gallery_feedback(&channel_id, &work_id)
         .await?;
+    if auth.is_guest {
+        crate::socketio::name_authors_for_guest(&state, auth.user_id, feedback.iter().map(|entry| entry.author_user_id as i64)).await;
+    }
     Ok(Json(json!({ "feedback": feedback })))
 }
 

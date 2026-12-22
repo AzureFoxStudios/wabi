@@ -66,6 +66,8 @@ async fn on_voice_channel_join(socket: SocketRef, data: Value, state: SioState, 
 
     let profile_picture = if user_id_num > 0 {
         match state.app.wdb.get_user(user_id_num as u64).await {
+            Ok(Some(db_user)) if db_user.password_hash.is_empty() =>
+                state.app.guest_media_policy().await.picture(db_user.profile_picture),
             Ok(Some(db_user)) => db_user.profile_picture,
             _ => None,
         }
@@ -211,6 +213,8 @@ async fn on_voice_channel_subscribe(socket: SocketRef, data: Value, state: SioSt
 
     let profile_picture = if user_id_num > 0 {
         match state.app.wdb.get_user(user_id_num as u64).await {
+            Ok(Some(db_user)) if db_user.password_hash.is_empty() =>
+                state.app.guest_media_policy().await.picture(db_user.profile_picture),
             Ok(Some(db_user)) => db_user.profile_picture,
             _ => None,
         }

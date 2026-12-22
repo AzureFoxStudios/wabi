@@ -80,6 +80,7 @@ pub async fn evict_channel_user(io: &SocketIo, state: &AppState, channel_id: &st
             }
         }
     }
+    announce_hidden_after_loss(state, evicted.into_iter().collect(), Some(user_id));
 }
 
 /// Remove an account's sockets from one channel's realtime rooms.
@@ -133,6 +134,11 @@ async fn evict_channel_user_rooms(io: &SocketIo, state: &AppState, channel_id: &
 /// Remove only viewers who fail the newly saved role gate. Members whose role
 /// still permits access keep their voice session and media room intact.
 pub async fn evict_channel_disallowed(io: &SocketIo, state: &AppState, channel_id: &str) {
+    // Members who are not connected lose the room too, so this does not wait
+    // for the devices below. It runs on its own.
+    announce_hidden_after_loss(state, vec![channel_id.to_string()], None);
+    // The same save may have opened the room to people it was closed to.
+    announce_room_shared_again(state, channel_id);
     let media_room = format!("wabidb-call-channel:{channel_id}");
     let game_room = format!("game:{channel_id}");
     let mut denied: HashSet<String> = HashSet::new();
@@ -221,7 +227,8 @@ async fn voice_roster_visible(
 
 /// Send a voice roster event to each device whose account can see the roster
 /// of at least one of `channel_ids`. Fails closed when channel restrictions
-/// cannot be read.
+/// cannot be read. Who is in a voice room is a list of people, so a guest gets
+/// it only for a room it has joined; there it sees everybody in the call.
 pub async fn emit_voice_roster(
     io: &SocketIo,
     state: &AppState,
@@ -230,7 +237,7 @@ pub async fn emit_voice_roster(
     event: &'static str,
     payload: &Value,
 ) {
-    emit_to_channel_viewers(io, state, channel_ids, skip_socket, event, payload).await;
+    emit_to_viewers(io, state, channel_ids, skip_socket, event, payload, true).await;
 }
 
 /// Emit `event` to the given rooms, and to nobody when the list is empty.
@@ -262,6 +269,18 @@ pub async fn emit_to_channel_viewers(
     event: &'static str,
     payload: &Value,
 ) {
+    emit_to_viewers(io, state, channel_ids, skip_socket, event, payload, false).await;
+}
+
+async fn emit_to_viewers(
+    io: &SocketIo,
+    state: &AppState,
+    channel_ids: &[&str],
+    skip_socket: Option<&str>,
+    event: &'static str,
+    payload: &Value,
+    guests_must_have_joined: bool,
+) {
     let Some(blacklist) = state.get_blacklist().await else { return; };
     let mut audience: HashMap<i64, bool> = HashMap::new();
     for device in io.sockets() {
@@ -272,7 +291,12 @@ pub async fn emit_to_channel_viewers(
             Some(visible) => *visible,
             None => {
                 let mut visible = false;
+                let must_have_joined = guests_must_have_joined && device.extensions.get::<GuestViewer>().is_some();
                 for channel_id in channel_ids {
+                    if must_have_joined
+                        && !matches!(crate::channel_access::is_member(state, user_id, channel_id).await, Ok(true)) {
+                        continue;
+                    }
                     if voice_roster_visible(state, &blacklist, user_id, channel_id).await {
                         visible = true;
                         break;
@@ -364,6 +388,15 @@ async fn authorize_socket_identity(
     let blacklist = state.app.get_blacklist().await.ok_or("ban enforcement unavailable")?;
     if blacklist.is_user_banned(identity.user_id).await.is_some() {
         return Err("account banned from this server");
+    }
+    // An account that cannot be read right now is asked to try again: taking a
+    // member for a guest would cut the member's lists for this whole visit.
+    let guest = identity.is_guest || match state.app.wdb.get_user(identity.user_id as u64).await {
+        Ok(Some(user)) => user.password_hash.is_empty(),
+        _ => return Err("account access unavailable; please sign in again"),
+    };
+    if guest {
+        socket.extensions.insert(GuestViewer);
     }
     socket.extensions.insert(identity);
     socket.extensions.insert(AuthToken(token));
@@ -634,6 +667,7 @@ pub struct SioState {
 
 pub struct RosterSnapshot {
     pub revision: u64,
+    pub(crate) guest_media: crate::api::user::GuestMediaPolicy,
     pub built_at: Instant,
     pub members: Vec<Value>,
 }
@@ -774,6 +808,13 @@ pub async fn reap_disconnected_guests_at(state: &SioState, now_micros: i64) -> u
         tracing::info!("[guest-reap] tombstoned {reaped} disconnected guest account(s)");
     }
     reaped
+}
+
+/// The live socket state for code that holds only `AppState`; `None` when no
+/// Socket.IO layer is installed.
+pub(crate) fn live_state(app: &AppState) -> Option<SioState> {
+    app.socket_state.read().expect("socket state handle lock poisoned").clone()?
+        .downcast_ref::<SweepState>()?.upgrade()
 }
 
 /// Idle sweep scheduling must not keep an otherwise stopped Authority alive.
@@ -2335,6 +2376,12 @@ fn row_to_user_view(row: &HashMap<String, Value>, owner_id: Option<i64>) -> Valu
 
 #[allow(dead_code)]
 async fn connected_user_to_view(user: &ConnectedUser, _owner_id: Option<i64>, state: &SioState) -> Value {
+    connected_user_to_view_with(user, state, None).await
+}
+
+/// `guest_media` is what guests may show, if the caller read it already; it is
+/// read here for a guest otherwise.
+async fn connected_user_to_view_with(user: &ConnectedUser, state: &SioState, guest_media: Option<&crate::api::user::GuestMediaPolicy>) -> Value {
     let (profile_picture, username_font, bio, status_message, is_registered) = if let Some(db_id) = user.db_user_id {
         if db_id > 0 {
             if let Ok(Some(db_user)) = state.app.wdb.get_user(db_id as u64).await {
@@ -2393,7 +2440,7 @@ async fn connected_user_to_view(user: &ConnectedUser, _owner_id: Option<i64>, st
     // Same masking as set-presence: Invisible reads as offline, with no status.
     let invisible = user.presence == UserPresence::Invisible;
     let status_message = if invisible { None } else { status_message };
-    json!({
+    let mut view = json!({
         "id":          user.stable_id,
         "username":    user.username,
         "color":       user.color,
@@ -2414,7 +2461,14 @@ async fn connected_user_to_view(user: &ConnectedUser, _owner_id: Option<i64>, st
         "badges":      badges,
         "isRegistered": is_registered,
         "isBot": is_bot,
-    })
+    });
+    if is_registered != Some(true) {
+        match guest_media {
+            Some(policy) => policy.apply_to_view(&mut view),
+            None => state.app.guest_media_policy().await.apply_to_view(&mut view),
+        }
+    }
+    view
 }
 
 #[allow(dead_code)]
