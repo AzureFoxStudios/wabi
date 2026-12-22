@@ -230,7 +230,7 @@ function getImage(latex: string, fontSize: number, color: string): HTMLImageElem
 	// The <img> decodes asynchronously (even for data: URLs); re-request a
 	// canvas render once it's ready so the first frame never sticks on the
 	// monospace fallback.
-	img.onload = () => boardStore.bumpVersion();
+	img.onload = () => boardStore.repaint();
 	img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
 	imageCache.set(key, img);
 	trimCache(imageCache);
