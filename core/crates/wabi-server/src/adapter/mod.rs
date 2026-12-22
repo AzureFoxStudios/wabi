@@ -1445,10 +1445,9 @@ impl WabiStore for WdbAdapter {
         Ok(())
     }
 
+    /// In this room or, for a voice room, in any voice room above it.
     async fn is_user_muted(&self, channel_id: &str, user_id: u64) -> Result<bool> {
-        wabidb::projections::voice_restrictions::is_muted(
-            self.engine.projection_state(), channel_id, user_id, now_micros(),
-        )
+        self.is_user_muted_in_lineage(&self.voice_lineage(channel_id).await?, user_id)
     }
 
     async fn deafen_user(
@@ -1502,10 +1501,9 @@ impl WabiStore for WdbAdapter {
         Ok(())
     }
 
+    /// In this room or, for a voice room, in any voice room above it.
     async fn is_user_deafened(&self, channel_id: &str, user_id: u64) -> Result<bool> {
-        wabidb::projections::voice_restrictions::is_deafened(
-            self.engine.projection_state(), channel_id, user_id,
-        )
+        self.is_user_deafened_in_lineage(&self.voice_lineage(channel_id).await?, user_id)
     }
 
     // ============================================================
@@ -3992,6 +3990,111 @@ impl WabiStore for WdbAdapter {
             .await?;
         }
         Ok(())
+    }
+}
+
+/// A mute or deafen that staff put on somebody in a voice room also holds in the
+/// voice rooms under it (its breakout rooms). Nothing extra is stored: these walk
+/// the saved parent links and read the ordinary restriction rows.
+impl WdbAdapter {
+    /// `channel_id`, then the voice rooms above it, nearest first. A folder is
+    /// not a voice room and ends the walk. A missing room or a loop above a
+    /// voice room is an error, which every caller answers with a refusal.
+    pub async fn voice_lineage(&self, channel_id: &str) -> Result<Vec<String>> {
+        use wabidb::domain::ChannelKind::Voice;
+        let broken = |detail: &str| wabidb::error::WabiError::Corrupt {
+            location: "voice rooms".into(),
+            detail: detail.into(),
+        };
+        let mut lineage = vec![channel_id.to_owned()];
+        let mut current = self.get_channel(channel_id).await?;
+        while let Some(room) = current.filter(|room| room.channel_kind == Voice) {
+            let Some(parent_id) = room.parent_id else { break };
+            let parent = self.get_channel(&parent_id).await?
+                .ok_or_else(|| broken("Voice parent is unavailable"))?;
+            if parent.channel_kind != Voice { break; }
+            if lineage.contains(&parent_id) { return Err(broken("Cyclic voice parent policy")); }
+            if lineage.len() >= 32 { return Err(broken("Voice parent policy exceeds depth limit")); }
+            lineage.push(parent_id);
+            current = Some(parent);
+        }
+        Ok(lineage)
+    }
+
+    /// The voice rooms under `channel_id`, nearest first, without itself.
+    pub async fn voice_descendants(&self, channel_id: &str) -> Result<Vec<String>> {
+        let rooms = self.list_channels(None).await?;
+        let mut found = vec![channel_id.to_owned()];
+        let mut next = 0;
+        while let Some(parent) = found.get(next).cloned() {
+            next += 1;
+            for room in &rooms {
+                if room.channel_kind == wabidb::domain::ChannelKind::Voice
+                    && room.parent_id.as_deref() == Some(parent.as_str())
+                    && !found.contains(&room.channel_id)
+                {
+                    found.push(room.channel_id.clone());
+                }
+            }
+        }
+        found.remove(0);
+        Ok(found)
+    }
+
+    pub fn is_user_muted_in_lineage(&self, lineage: &[String], user_id: u64) -> Result<bool> {
+        Ok(!self.muted_in(lineage, user_id)?.is_empty())
+    }
+
+    pub fn is_user_deafened_in_lineage(&self, lineage: &[String], user_id: u64) -> Result<bool> {
+        Ok(!self.deafened_in(lineage, user_id)?.is_empty())
+    }
+
+    /// The rooms of `lineage` in which a mute of `user_id` is in force. Every
+    /// row is read, so a damaged one is an error even beside a good one.
+    pub fn muted_in(&self, lineage: &[String], user_id: u64) -> Result<Vec<String>> {
+        let (state, now) = (self.engine.projection_state(), now_micros());
+        Self::rooms_where(lineage, |room| {
+            wabidb::projections::voice_restrictions::is_muted(state, room, user_id, now)
+        })
+    }
+
+    pub fn deafened_in(&self, lineage: &[String], user_id: u64) -> Result<Vec<String>> {
+        let state = self.engine.projection_state();
+        Self::rooms_where(lineage, |room| {
+            wabidb::projections::voice_restrictions::is_deafened(state, room, user_id)
+        })
+    }
+
+    fn rooms_where(lineage: &[String], holds: impl Fn(&str) -> Result<bool>) -> Result<Vec<String>> {
+        let mut rooms = Vec::new();
+        for room in lineage {
+            if holds(room)? { rooms.push(room.clone()); }
+        }
+        Ok(rooms)
+    }
+
+    /// Whether anybody at all is muted or deafened in one of these rooms.
+    pub async fn voice_restrictions_live_on(&self, channel_ids: &[String]) -> Result<bool> {
+        use wabidb::projections::voice_restrictions::{decode_deafen, decode_mute, DEAFENS, MUTES};
+        let (state, now) = (self.engine.projection_state(), now_micros());
+        // The key starts with the room's length and id; the person's id follows.
+        let on_one_of_them = |key: &[u8]| channel_ids.iter().any(|room| {
+            let mut prefix = (room.len() as u64).to_be_bytes().to_vec();
+            prefix.extend_from_slice(room.as_bytes());
+            key.starts_with(&prefix)
+        });
+        let mut live = Ok(false);
+        for index in [MUTES, DEAFENS] {
+            state.for_each(index, |key, bytes| {
+                if !matches!(live, Ok(false)) || !on_one_of_them(key) { return; }
+                live = if index == MUTES {
+                    decode_mute(bytes).map(|row| row.until_micros == i64::MAX || row.until_micros > now)
+                } else {
+                    decode_deafen(bytes).map(|_| true)
+                };
+            });
+        }
+        live
     }
 }
 
