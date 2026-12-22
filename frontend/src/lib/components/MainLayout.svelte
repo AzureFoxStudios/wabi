@@ -599,7 +599,8 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		const openDesktopSettings = (event: Event) => {
 			openSettings();
 			const tab = (event as CustomEvent<{ tab?: string }>).detail?.tab;
-			if (tab === 'profile' || tab === 'audio' || tab === 'addons' || tab === 'admin') requestedSettingsTab = tab;
+			// Settings itself drops names it does not know (resolveSettingsRequest).
+			if (tab) requestedSettingsTab = tab;
 		};
 		// preventDefault() tells the titlebar this list is being shown here. Server Center replaces the
 		// whole shell (the overlay below is not rendered then), so it is left to the titlebar's own list.

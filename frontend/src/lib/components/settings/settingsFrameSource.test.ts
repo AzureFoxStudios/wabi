@@ -221,6 +221,17 @@ describe('Appearance', () => {
 	});
 });
 
+test('every place that opens Settings at a page names it the way the listener reads it', () => {
+	const callers = ['../../../routes/+page.svelte', '../CallControls.svelte', '../CallModal.svelte', '../UserPopoutImpl.svelte', '../../workspaces/ArtifactShell.svelte'];
+	for (const caller of callers) {
+		// A bare string was ignored, so the low-power notice's link opened Profile.
+		expect(read(caller)).not.toMatch(/'wabi:open-settings', \{ detail: '/);
+		expect(read(caller)).toMatch(/'wabi:open-settings', \{ detail: \{ tab: '/);
+	}
+	// The listener passes every page on; a list of four here sent "Keyboard" to Profile as well.
+	expect(read('../MainLayout.svelte')).toContain('if (tab) requestedSettingsTab = tab;');
+});
+
 describe('Layout & panels', () => {
 	test('each locality fact is said once: the header for the theme and image, this page for its account rows', () => {
 		expect(appearance).not.toContain('Synced to server');
