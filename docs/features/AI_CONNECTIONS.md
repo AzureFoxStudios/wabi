@@ -6,7 +6,7 @@ never turns into the other:
 
 - **For one Project:** the AI reads and changes that Project's cards and wiki.
 - **For the whole server:** the AI moves between the rooms the owner chose for it.
-  This kind is on the branch `claude/ai-invite-whole-server` only, not in `main` and
+  This kind is on the branch `claude/bold-pasteur-gfch5s` only, not in `main` and
   not in use on a live server.
 
 ## An invite for one Project

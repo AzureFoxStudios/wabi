@@ -225,7 +225,7 @@ credential for `GET /api/blobs/{hash}` and its `/meta` route, which since the
 same change need an account credential or a paired blob-cache helper's node
 credential (`x-wabi-node-id`, `x-wabi-node-secret`) and have no per-room
 check for people. The owner decides whether bots keep these two routes with the
-setting `bot_blob_downloads` (since 22 December 2026, on the branch only): on while nothing is saved, off when the settings
+setting `bot_blob_downloads` (since 22 December 2026, not in `main` yet): on while nothing is saved, off when the settings
 file or the saved value cannot be read, and turning it on needs the owner's
 password again. It covers these two routes only: not uploads, and not
 `/uploads` links, which open for anyone who has the link.
@@ -333,7 +333,7 @@ switch and not part of it.
 **AI connections.** A member can sign an AI app in to a connection the owner made
 (`/mcp/<id>`). It acts as that connection's bot. A connection is for one Project, and then
 works only while that member keeps access to the Project; or it is for the whole server
-(on the branch `claude/ai-invite-whole-server` only). For the whole server every call asks
+(on the branch `claude/bold-pasteur-gfch5s` only). For the whole server every call asks
 three things again: is the room open to the bot, can the member open it, and, for a write,
 may the member write there now. The AI gets the overlap. Any other room, private chats and
 human spaces included, answers like one that does not exist. A connection never changes
@@ -577,7 +577,7 @@ none, and the screen then shows what the server lists, not what was sent.
 
 ### Password guessing
 
-(Branch `claude/password-guessing`; not merged or deployed.) Repeated wrong
+(On the branch `claude/bold-pasteur-gfch5s` only; not live.) Repeated wrong
 passwords are slowed down in `login_guard.rs`; the design and the reasons are in
 `docs/plans/2026-12-22-password-guessing.md`. There is no account lock: a count
 belongs to whoever is guessing.

@@ -1,6 +1,6 @@
 # An AI invite for the whole server: design
 
-Written on 22 December 2026, before building. Branch `claude/ai-invite-whole-server`.
+Written on 22 December 2026, before building. Built on branch `claude/ai-invite-whole-server`, merged into `claude/bold-pasteur-gfch5s` the same day.
 What was really built is in [AI_CONNECTIONS.md](../features/AI_CONNECTIONS.md).
 
 ## What it is for
