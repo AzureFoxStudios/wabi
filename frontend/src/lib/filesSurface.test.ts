@@ -51,7 +51,7 @@ describe('Files: row A belongs to the masthead', () => {
 
 	test('a read-only mirror is the only scope tag, and it hides Upload', () => {
 		expect(files).toContain("label: 'Mirror of {host}'");
-		expect(rawFiles).toContain('canUpload = $derived(spacesLoaded && !spacesError && selectedChannelId !== null && !scopeAll && !isMirror)');
+		expect(rawFiles).toContain('canUpload = $derived(spacesLoaded && !spacesError && selectedChannelId !== null && !scopeAll && !isMirror && guestMayChangeLoreFiles($currentUser, guestFiles))');
 	});
 });
 

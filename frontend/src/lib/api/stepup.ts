@@ -1,3 +1,5 @@
+import { passwordWaitText } from '../passwordWait';
+
 /**
  * Re-prove the signed-in account's password and receive a short-lived step-up
  * token for the `X-Stepup-Token` header. Uses plain `fetch`: a wrong password
@@ -12,15 +14,19 @@ export async function requestStepupToken(server: string, accessToken: string, pa
 	});
 	if (!response.ok) {
 		let message = `Request failed (${response.status})`;
+		let passwordWait = false;
 		try {
 			const body = await response.json() as { error?: unknown; message?: unknown };
 			if (typeof body.error === 'string') message = body.error;
 			else if (typeof body.message === 'string') message = body.message;
+			const wait = passwordWaitText(response.status, body);
+			if (wait) { message = wait; passwordWait = true; }
 		} catch {
 			// Use the status when the server did not send JSON.
 		}
-		// The status lets callers tell a refused password from a lost connection.
-		throw Object.assign(new Error(message), { status: response.status, stage: 'stepup' });
+		// The status lets callers tell a refused password from a lost connection, and
+		// `passwordWait` marks a message that is the sentence to show (passwordWait.ts).
+		throw Object.assign(new Error(message), { status: response.status, stage: 'stepup', passwordWait });
 	}
 	const proof = await response.json() as { stepupToken?: unknown };
 	if (typeof proof.stepupToken !== 'string' || !proof.stepupToken) {

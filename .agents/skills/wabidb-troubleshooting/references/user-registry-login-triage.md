@@ -16,8 +16,9 @@ Probe: `curl -s -X POST https://wabi.chat/api/auth/login -H 'Content-Type: appli
 Login flow (core/crates/wabi-server/src/api/auth.rs `handle_login`):
 `get_user_by_username` (case-insensitive lowercase index) → missing ⇒ generic 401 →
 empty hash ⇒ guest-only 401 → `bcrypt::verify` → fail ⇒ generic 401 → blacklist check
-(needs `state.get_blacklist()` configured) → JWT. No login-lockout system exists
-server-side (the frontend `clear-login-lockout` call is a no-op endpoint).
+(needs `state.get_blacklist()` configured) → JWT. Since 22 December 2026 repeated wrong
+passwords are slowed down first (`login_guard.rs`, 429 `TooManyAttempts`), counted by address
+and name, never by account; `clear-login-lockout` forgets those counts.
 
 ## Existence check that settled it
 

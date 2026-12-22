@@ -260,8 +260,9 @@ revoke the target's credentials. `POST /admin/revoke/user`
 is step-up gated too, and only the owner may revoke another administrator's
 sessions; `revoke/token` and `revoke/all` are owner-only.
 The UI offers a permanent reset with confirmation, never a temporary/force-change
-promise. The old clear-login-lockout endpoint is a no-op, not a usable recovery
-action, and is no longer presented in Settings. Revocation file durability is
+promise. `POST /admin/users/clear-login-lockout` forgets the wrong passwords counted
+for an account (`login_guard.rs`), under the rank rule of the reset and never one's own;
+the terminal client offers it, Settings does not. Revocation file durability is
 separate from the WabiDB password write; do not infer atomicity across them.
 
 ### Administrative policy and health contracts (2026-09-08)

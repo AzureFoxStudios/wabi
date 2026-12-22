@@ -553,6 +553,7 @@ async fn delete_channel(
                 }
                 deleted_ids.truncate(1);
             }
+            let guests_saw = crate::socketio::guests_view(&state).await;
             // Innermost first: should one fail, no room is left without its parent.
             for channel_id in deleted_ids.iter().rev() {
                 state
@@ -594,6 +595,7 @@ async fn delete_channel(
                     )
                     .await;
             }
+            crate::socketio::announce_hidden_since(&state, guests_saw).await;
             Ok(Json(
                 serde_json::json!({ "deleted": id, "deletedIds": deleted_ids }),
             ))
@@ -657,6 +659,7 @@ async fn join_channel(
     }
     state.wdb.add_channel_member(&id, user_id as u64, wabidb::domain::MemberRole::Member).await
         .map_err(|e| AppError::Internal(format!("wdb add_channel_member: {e}")))?;
+    crate::socketio::announce_new_shared_members(&state, &id, user_id);
     Ok(Json(serde_json::json!({ "joined": true, "channelId": id })))
 }
 

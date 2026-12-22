@@ -3,6 +3,7 @@
  * SocketManager class: Socket connection lifecycle and state management
  */
 
+import { hideMembers, mergeVisibleMembers, nameMembers, onlineSubset } from './guestMemberVisibility';
 import { roomsAfterAnswer } from './channelListAnswer';
 import { io } from 'socket.io-client';
 import type { Socket } from 'socket.io-client';
@@ -758,7 +759,11 @@ export class SocketManager {
 			}
 
 			_setUsers(payload?.users || []);
+			// Names a guest was given for old posts outlive a reconnect; clearAccountRoster drops them
+			// with everything else when the server or the account changes.
+			const named = get(serverMembers).filter((user) => user.nameOnly);
 			_setServerMembers(payload?.serverMembers || []);
+			if (named.length) serverMembers.update((current) => nameMembers(current, { people: named }));
 			_setRoleDefinitions((payload?.roleDefinitions || []) as any[]);
 
 			// Re-assert the locally stored presence choice (away/busy/invisible
@@ -1413,6 +1418,18 @@ export class SocketManager {
 			));
 		});
 
+		// Sent to guests only: who they started or stopped sharing a room with, and bare names.
+		on('members-visible', (payload: unknown) => {
+			serverMembers.update((current) => mergeVisibleMembers(current, payload));
+			users.update((current) => mergeVisibleMembers(current, { members: onlineSubset(payload) }));
+		});
+		on('members-hidden', (payload: unknown) => {
+			const next = hideMembers(get(users), get(serverMembers), payload);
+			users.set(next.users);
+			serverMembers.set(next.serverMembers);
+		});
+		on('people-named', (payload: unknown) => serverMembers.update((current) => nameMembers(current, payload)));
+
 		on('voice-channel-state', (payload: { channelId?: string; members?: any[] }) => {
 			if (!payload?.channelId) return;
 			const members = Array.isArray(payload.members) ? payload.members : [];
@@ -1851,6 +1868,6 @@ function upsertUser(store: typeof users, user: User): void {
 	store.update((current) => {
 		const existingIndex = current.findIndex((candidate) => candidate.id === user.id);
 		if (existingIndex === -1) return [...current, user];
-		return current.map((candidate, index) => index === existingIndex ? { ...candidate, ...user } : candidate);
+		return current.map((candidate, index) => index === existingIndex ? { ...candidate, ...user, nameOnly: undefined } : candidate);
 	});
 	}

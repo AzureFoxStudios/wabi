@@ -207,6 +207,11 @@ impl AiConnections {
         self.data.read().await.connections.iter().find(|c| c.id == id).cloned()
     }
 
+    /// True for the bot account of a connection. Its key never leaves the server.
+    pub async fn speaks_as(&self, user_id: i64) -> bool {
+        self.data.read().await.connections.iter().any(|c| c.bot_user_id as i64 == user_id)
+    }
+
     pub async fn reaching(&self, reach: &Reach) -> Vec<(Connection, Vec<Session>)> {
         let data = self.data.read().await;
         let now = now();

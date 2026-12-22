@@ -306,6 +306,22 @@ async fn can_edit_lore(state: &AppState, user_id: i64) -> bool {
         || can_lore(state, user_id, "lore.manage-binding").await
 }
 
+/// A guest changes nothing a Lore repo holds, whatever the default access or
+/// the guest's role, unless "Guests may change files" is on (owner's answer 5).
+/// Called first by every route that changes which files a repo holds.
+fn refuse_guest_lore_file_change(state: &AppState, auth: &AuthUser) -> Result<()> {
+    if auth.is_guest && !state.lore_roles.guest_file_changes_allowed() {
+        return Err(AppError::Forbidden("Guests cannot change Lore files".into()));
+    }
+    Ok(())
+}
+
+/// Whether guests may change files here, so the app can leave out what the
+/// server would refuse.
+async fn guest_access(_auth: AuthUser, State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "guestFileChanges": state.lore_roles.guest_file_changes_allowed() }))
+}
+
 async fn can_asset_write_lore(state: &AppState, user_id: i64) -> bool {
     can_lore(state, user_id, "lore.stage").await
 }
@@ -474,6 +490,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
             axum::routing::get(promotes_for_message),
         )
         // Health
+        .route("/guest-access", axum::routing::get(guest_access))
         .route("/health", axum::routing::get(health_check))
         // Call recording upload (auto-resolves the configured Recordings channel)
         .route("/recordings", axum::routing::post(upload_recording))
@@ -635,6 +652,7 @@ async fn link_repo(
     Path(channel_id): Path<i64>,
     Json(payload): Json<serde_json::Value>,
 ) -> Result<Json<serde_json::Value>> {
+    refuse_guest_lore_file_change(&state, &auth)?;
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     let operation_state = state.clone();
@@ -795,6 +813,7 @@ async fn delete_repo(
     Path(channel_id): Path<i64>,
     Query(query): Query<DeleteRepoQuery>,
 ) -> Result<Json<serde_json::Value>> {
+    refuse_guest_lore_file_change(&state, &auth)?;
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     let operation_state = state.clone();
@@ -1115,6 +1134,7 @@ async fn promote_from_message(
             "Bots cannot promote chat attachments; use the Lore file API".into(),
         ));
     }
+    refuse_guest_lore_file_change(&state, &auth)?;
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     let operation_state = state.clone();
     admission.run(&operation_state, async move {
@@ -1477,6 +1497,7 @@ async fn register_external_mirror(
     Path(channel_id): Path<i64>,
     Json(payload): Json<ExternalMirrorPayload>,
 ) -> Result<Json<serde_json::Value>> {
+    refuse_guest_lore_file_change(&state, &auth)?;
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     let operation_state = state.clone();
@@ -1599,6 +1620,7 @@ async fn import_repo(
     auth: AuthUser,
     Json(payload): Json<ImportRepoPayload>,
 ) -> Result<axum::response::Response> {
+    refuse_guest_lore_file_change(&state, &auth)?;
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     let operation_state = state.clone();
     admission.run(&operation_state, async move {
@@ -1680,6 +1702,7 @@ async fn snapshot(
     Path(channel_id): Path<i64>,
     Json(payload): Json<SnapshotPayload>,
 ) -> Result<axum::response::Response> {
+    refuse_guest_lore_file_change(&state, &auth)?;
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     let operation_state = state.clone();
@@ -2179,6 +2202,7 @@ async fn admit_file_upload(
     channel_id: i64,
     repo_path: &str,
 ) -> Result<Option<Arc<wabi_lore::LoreService>>> {
+    refuse_guest_lore_file_change(state, auth)?;
     ensure_channel_participant(state, channel_id, auth.user_id).await?;
     // L8: asset writes = Owner/Admin/Developer/Artist
     if !can_asset_write_lore(state, auth.user_id).await {
@@ -2375,6 +2399,7 @@ async fn admit_recording_upload(
     auth: &AuthUser,
     filename: &str,
 ) -> Result<Option<(Arc<wabi_lore::LoreService>, i64)>> {
+    refuse_guest_lore_file_change(state, auth)?;
     // The filename is one path component under recordings/: no separators, so
     // the caller cannot pick subdirectories. The full path still goes through
     // the repo path validator.
@@ -2845,6 +2870,7 @@ async fn delete_file(
     headers: axum::http::HeaderMap,
     Json(payload): Json<DeleteFilePayload>,
 ) -> Result<axum::response::Response> {
+    refuse_guest_lore_file_change(&state, &auth)?;
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     let operation_state = state.clone();
@@ -2992,6 +3018,9 @@ async fn repo_history(
     // serialize as authorId: null / timestamp: "" and broke every consumer).
     if !repo_read_only(&lore, channel_id).await {
         let records = state.wdb.list_lore_commits(channel_id).await?;
+        if auth.is_guest {
+            crate::socketio::name_authors_for_guest(&state, auth.user_id, records.iter().map(|record| record.author_user_id as i64)).await;
+        }
         // Dedupe by commit hash: one lore commit can carry several file-path
         // records; a revision list should show each commit once.
         let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -3031,6 +3060,9 @@ async fn file_level_history(
     // be guesswork. Mirror repos keep the addon path (git filters natively).
     if !repo_read_only(&lore, channel_id).await {
         let records = state.wdb.list_lore_commits(channel_id).await?;
+        if auth.is_guest {
+            crate::socketio::name_authors_for_guest(&state, auth.user_id, records.iter().map(|record| record.author_user_id as i64)).await;
+        }
         let mut entries: Vec<serde_json::Value> = records
             .into_iter()
             .filter(|r| r.file_path == path)
@@ -3131,6 +3163,7 @@ async fn merge_branch(
     auth: AuthUser,
     Path((channel_id, branch_name)): Path<(i64, String)>,
 ) -> Result<axum::response::Response> {
+    refuse_guest_lore_file_change(&state, &auth)?;
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     let operation_state = state.clone();
@@ -3172,6 +3205,7 @@ async fn approve_review_branch(
     auth: AuthUser,
     Path((channel_id, branch_name)): Path<(i64, String)>,
 ) -> Result<axum::response::Response> {
+    refuse_guest_lore_file_change(&state, &auth)?;
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     let operation_state = state.clone();
@@ -3204,6 +3238,7 @@ async fn reject_review_branch(
     auth: AuthUser,
     Path((channel_id, branch_name)): Path<(i64, String)>,
 ) -> Result<axum::response::Response> {
+    refuse_guest_lore_file_change(&state, &auth)?;
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     let operation_state = state.clone();

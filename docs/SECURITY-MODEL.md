@@ -225,7 +225,7 @@ credential for `GET /api/blobs/{hash}` and its `/meta` route, which since the
 same change need an account credential or a paired blob-cache helper's node
 credential (`x-wabi-node-id`, `x-wabi-node-secret`) and have no per-room
 check for people. The owner decides whether bots keep these two routes with the
-setting `bot_blob_downloads` (since 22 December 2026, on the branch only): on while nothing is saved, off when the settings
+setting `bot_blob_downloads` (since 22 December 2026, not in `main` yet): on while nothing is saved, off when the settings
 file or the saved value cannot be read, and turning it on needs the owner's
 password again. It covers these two routes only: not uploads, and not
 `/uploads` links, which open for anyone who has the link.
@@ -333,7 +333,7 @@ switch and not part of it.
 **AI connections.** A member can sign an AI app in to a connection the owner made
 (`/mcp/<id>`). It acts as that connection's bot. A connection is for one Project, and then
 works only while that member keeps access to the Project; or it is for the whole server
-(on the branch `claude/ai-invite-whole-server` only). For the whole server every call asks
+(on the branch `claude/bold-pasteur-gfch5s` only). For the whole server every call asks
 three things again: is the room open to the bot, can the member open it, and, for a write,
 may the member write there now. The AI gets the overlap. Any other room, private chats and
 human spaces included, answers like one that does not exist. A connection never changes
@@ -575,6 +575,47 @@ none, and the screen then shows what the server lists, not what was sent.
 > require threading the token through the socket payload and is out of scope
 > for now.
 
+### Password guessing
+
+(On the branch `claude/bold-pasteur-gfch5s` only; not live.) Repeated wrong
+passwords are slowed down in `login_guard.rs`; the design and the reasons are in
+`docs/plans/2026-12-22-password-guessing.md`. There is no account lock: a count
+belongs to whoever is guessing.
+
+- Sign-in counts the network address together with the typed name. Step-up and
+  changing one's own password count the sign-in the request came with.
+- 5 wrong tries are free, then one try after each wait of 30 seconds, 1, 2, 4,
+  8 and at most 15 minutes. A right password clears that person's count; an hour
+  after the last wait it is forgotten. The answer is 429 with `Retry-After`,
+  `type: "TooManyAttempts"` and `retryAfter`, given before the lookup and the hash.
+- An IPv6 /64 is one address, here and in the general rate limiter. One IPv4 address
+  holds at most 1,024 counts, an IPv6 block between 64 (/64) and 1,024 (/48).
+- Password checks take turns: two at a time for one address or account, all
+  processors but one for strangers, and places of their own for signed-in and known
+  devices. Who waits longer than 8 seconds gets 429 with `type: "PasswordChecksBusy"`.
+- A device that signed in before sends a signed `x-wabi-device-proof`, and is
+  counted on its own, so strangers behind the same address do not hold it up.
+  The proof opens nothing. A password change, a staff reset or an account
+  sign-out makes older ones void.
+- Recovery codes are not counted (122 random bits), and that route has no general
+  rate limit, so nobody can keep a right one out. No screen in the apps sends a code yet.
+- On step-up and password change a signed-in session has its own share of the
+  general rate limit, so a flood from a shared address does not stop it.
+- An unknown name, a guest, a bot and a switched-off account get the same answer
+  as a wrong password, after the same hash work.
+- `POST /api/admin/users/clear-login-lockout` clears an account's counts under
+  the rank rule of a staff password reset, never one's own. A staff reset clears
+  them too.
+- In memory, at most 65,536 + 16,384 counts, no names. A restart forgets them.
+
+What it does not do: an attacker with many real addresses gets the allowance for
+each of them (about 100 to 200 tries a day for one name), so weak passwords stay weak.
+While every visitor shares one address (a proxy without `WABI_TRUSTED_PROXIES`)
+and somebody floods a name, its owner can be made to wait on a **new** device.
+Setting that variable ends it; a device used before is not affected. A flood of
+requests on the sign-in or refresh route behind such a proxy still holds up others,
+as before. The log warns when a proxy is in use that nobody configured.
+
 ---
 
 ## 7. Break-glass operator (loopback only)
@@ -720,10 +761,11 @@ and `has_role` O(1) and live, instead of a hardcoded constant.
 | Method | Path | Auth | Notes |
 |--------|------|------|-------|
 | POST | `/api/auth/register` | none | first registrant becomes owner |
-| POST | `/api/auth/login` | password | bcrypt verify |
+| POST | `/api/auth/login` | password | bcrypt verify; wrong ones are slowed (§6, Password guessing) |
 | POST | `/api/auth/logout` | bearer | ends the caller's sign-in (plain-`jti` tokens: revokes own `jti`) |
 | POST | `/api/auth/recover` | none | one-time recovery code → reassert owner |
-| POST | `/api/auth/stepup` | bearer | password → 10-min step-up token |
+| POST | `/api/auth/stepup` | bearer | password → 10-min step-up token; wrong ones are slowed for that sign-in |
+| POST | `/api/admin/users/clear-login-lockout` | admin | forgets wrong passwords counted for an account; same rank rule as `reset-password` |
 | POST | `/api/admin/revoke/user` | admin + **step-up** | cannot target the owner; only the owner can revoke another administrator's sessions |
 | POST | `/api/admin/revoke/token` | owner + **step-up** | by `jti`; ends the whole sign-in when the id carries one |
 | POST | `/api/admin/revoke/all` | owner + **step-up** | global epoch bump |
@@ -968,5 +1010,5 @@ A defensive security review of wabi-server/socket.io/addons/Tauri was conducted
 ### New environment variables
 | Variable | Purpose |
 |----------|---------|
-| `WABI_TRUSTED_PROXIES` | Comma-separated CIDRs of trusted proxies for rate limiting. Empty = no trusted proxies. |
+| `WABI_TRUSTED_PROXIES` | Comma-separated addresses or CIDRs of trusted proxies for rate limiting. Empty = no trusted proxies. An entry that cannot be read is ignored, with a warning at start. |
 | `WABI_SYNC_TOKEN` | Required for `/api/sync/*` endpoints. Unset = 503. |

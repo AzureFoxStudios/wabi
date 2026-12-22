@@ -346,7 +346,7 @@ Codex sign-ins for a while. That gives them no access to the Project.
 **Most people do not need this.** Since 22 December 2026 the app can make an invite for
 the whole server itself, without a key file or a program
 ([how](AI_CONNECTIONS.md#an-invite-for-the-whole-server); on the branch
-`claude/ai-invite-whole-server` only). The option here is for an AI that has to work
+`claude/bold-pasteur-gfch5s` only). The option here is for an AI that has to work
 without a person signing it in. Two differences: here the bot's rooms count, whoever
 uses it, while an invite also asks what the member who pressed Allow may open and write;
 and here the bot's key lies in a file. The tool texts are the same, and a test compares

@@ -501,6 +501,7 @@ for contract tests and verification limits. (The legacy membership snapshot repa
 
 | Method | Path | Description |
 |---|---|---|
+| `GET` | `/api/addons/lore/guest-access` | Returns `{ "guestFileChanges": true\|false }`: whether guests may change files here. Any signed-in caller. |
 | `GET` | `/api/addons/lore/health` | Returns `{ "status": "ok" }` when the Lore CLI is reachable. **The frontend calls this to decide whether Lore features should light up.** A 404 here means "Lore not built into this server." Needs a credential this server issued: an account sign-in (a guest login counts), a bot key, or a connect token. A caller with none, or with a made-up or expired one, gets 401 and no status. |
 
 A connect token has no repository in this path, so it is checked as a read of
@@ -763,6 +764,8 @@ Authorization is **channel-scoped**. Tests:
 - The `open` default policy does not grant `lore.admin` (test: `core/crates/wabi-server/tests/lore_capability_enforcement_contract.rs::open_policy_does_not_hand_out_lore_admin`).
 - Holders of `lore.approve` and `lore.admin`, and the server owner, pass those gates (test: `core/crates/wabi-server/tests/lore_capability_enforcement_contract.rs::holders_of_the_new_capabilities_are_allowed`).
 - Registering an external mirror requires channel membership plus the `lore.commit` or `lore.manage-binding` capability. This is read from `core/crates/wabi-server/src/api/lore.rs` (`register_external_mirror`, `can_edit_lore`); no test covers the capability rule. On a channel whose detached repo's files are still on disk it also needs `lore.admin` (test: `core/crates/wabi-server/tests/lore_capability_enforcement_contract.rs::recreating_a_detached_repo_needs_lore_admin`). Repo delete and detach go through `delete_repo` and need `lore.admin`, as above. Earlier text said "limited to channel admins", which the code does not say.
+
+**Guests.** A guest cannot change what a repo holds, whatever the default access or the guest's role: no upload, delete, call recording, promotion from chat, snapshot, branch merge, review approval or rejection, import, link to another repo, outside mirror or repo deletion (403 "Guests cannot change Lore files"). The switch "Guests may change files" in the role editor, under Default access, lifts this; the default access and the guest's role then decide as for anybody else. The owner and admins change it. It is stored in `lore_roles.json` as `guestFileChanges`, and it is off when the field is missing or the file cannot be read. Guests still read files, and can still create branches, locks and bindings where their access allows it.
 
 Roles are named bundles of capabilities (`lore_roles.json`), assigned through the role editor. The capabilities, and exactly what each one gates:
 

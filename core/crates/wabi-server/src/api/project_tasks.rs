@@ -233,8 +233,12 @@ pub(super) async fn list_tasks(
     let _authorization = auth.admit_current(&state).await?;
     crate::channel_access::require_access(&state, auth.user_id, &channel_id).await?;
     require_project(&state, &channel_id).await?;
+    let tasks = state.wdb.list_project_tasks(&channel_id)?;
+    if auth.is_guest {
+        crate::socketio::name_authors_for_guest(&state, auth.user_id, tasks.iter().filter_map(|task| task.assignee_user_id).map(|id| id as i64)).await;
+    }
     Ok(Json(
-        json!({ "tasks": state.wdb.list_project_tasks(&channel_id)?.into_iter().map(|v| task_json(v, auth.is_bot)).collect::<Vec<_>>() }),
+        json!({ "tasks": tasks.into_iter().map(|v| task_json(v, auth.is_bot)).collect::<Vec<_>>() }),
     ))
 }
 

@@ -282,6 +282,7 @@ async fn make(state: Arc<AppState>, auth: AuthUser, headers: HeaderMap, app: AiA
             let made = async {
                 if let Some(channel) = &project {
                     state.wdb.add_channel_member(&channel.channel_id, bot_user_id, wabidb::domain::MemberRole::Member).await?;
+                    crate::socketio::announce_new_shared_members(&state, &channel.channel_id, bot_user_id as i64);
                 }
                 state.ai_connections.insert(connection.clone()).await.map_err(internal)
             }.await;
@@ -485,7 +486,7 @@ async fn allow(State(state): State<Arc<AppState>>, auth: AuthUser, Path(id): Pat
         challenge: request.code_challenge.clone(),
         approved_at: now(),
     }).map_err(|_| AppError::TooManyRequests("Too many sign-ins are waiting. Try again in a minute".into()))?;
-    state.bot_policy.record(about(&checked.connection, "ai_allowed", auth.user_id)).await;
+    state.bot_policy.record_repeatable(about(&checked.connection, "ai_allowed", auth.user_id)).await;
     Ok(Json(json!({ "returnUrl": back(&request, &checked.connection.issuer(), ("code", &code)) })))
 }
 
@@ -503,15 +504,43 @@ async fn live_connection(state: &AppState, id: &str) -> Result<Option<Connection
     }
 }
 
+/// The person an AI works for in one call, and when they pressed Allow.
+#[derive(Clone, Copy)]
+pub(super) struct Member {
+    pub(super) id: i64,
+    approved_at: i64,
+}
+
+impl Member {
+    fn of(session: &Session) -> Self {
+        Self { id: session.user_id, approved_at: session.approved_at }
+    }
+
+    async fn is_allowed(&self, state: &AppState) -> bool {
+        !state.is_token_revoked("ai-session", self.id, self.approved_at).await
+            && ensure_human_principal(state, self.id).await.is_ok()
+            && match state.get_blacklist().await {
+                Some(list) => list.is_user_banned(self.id).await.is_none(),
+                None => false,
+            }
+    }
+
+    /// Asked once more after a call has waited for the membership gate: a ban,
+    /// or signing out everywhere, may have come meanwhile. Not to be called
+    /// while a bot credential is held: a sign-out takes the revocations first.
+    pub(super) async fn require_allowed(&self, state: &AppState) -> Result<()> {
+        if self.is_allowed(state).await {
+            Ok(())
+        } else {
+            Err(AppError::Unauthorized("This sign-in has ended".into()))
+        }
+    }
+}
+
 /// A session reaches no further than the member who allowed it does now. For the
 /// whole server the rooms are asked at each tool call instead (`ai_tools`).
 async fn member_still_allowed(state: &AppState, connection: &Connection, session: &Session) -> bool {
-    !state.is_token_revoked("ai-session", session.user_id, session.approved_at).await
-        && ensure_human_principal(state, session.user_id).await.is_ok()
-        && match state.get_blacklist().await {
-            Some(list) => list.is_user_banned(session.user_id).await.is_none(),
-            None => false,
-        }
+    Member::of(session).is_allowed(state).await
         && match &connection.reach {
             Reach::Project(channel) => crate::channel_access::require_access(state, session.user_id, channel).await.is_ok(),
             Reach::WholeServer => true,
@@ -654,7 +683,7 @@ pub(crate) async fn mcp(State(state): State<Arc<AppState>>, Path(id): Path<Strin
         None => None,
     };
     let member = match &session {
-        Some(session) if member_still_allowed(&state, &connection, session).await => Some(session.user_id),
+        Some(session) if member_still_allowed(&state, &connection, session).await => Some(Member::of(session)),
         _ => None,
     };
     let Some(member) = member else {

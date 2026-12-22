@@ -113,7 +113,7 @@ try {
 		await panel.screenshot({ path: `${shots}/2-rooms.png` });
 		await panel.getByRole('button', { name: 'Create invite' }).click();
 		await panel.getByText('Human spaces were left out.').waitFor();
-		await panel.getByText(/Rooms it may use: .*#Cellar.*#Garden club.*#Kitchen table.*#Recipes/).waitFor();
+		await panel.getByText(/Rooms you ticked: .*#Cellar.*#Garden club.*#Kitchen table.*#Recipes/).waitFor();
 		assert.doesNotMatch(await panel.innerText(), /#Diary/);
 		await panel.getByRole('button', { name: 'Copy invite' }).click();
 		await panel.getByRole('button', { name: 'Copied' }).waitFor();
@@ -210,7 +210,7 @@ try {
 		await page.screenshot({ path: `${shots}/6-change-rooms.png` });
 		await rooms.getByRole('button', { name: 'Save', exact: true }).click();
 		await rooms.getByText('Saved.').waitFor();
-		await panel.getByText(/Rooms it may use: .*#Cellar.*#Garden club.*#Recipes/).waitFor();
+		await panel.getByText(/Rooms you ticked: .*#Cellar.*#Garden club.*#Recipes/).waitFor();
 		assert.doesNotMatch(await panel.innerText(), /#Kitchen table/);
 	} catch (error) { await page.screenshot({ path: `${shots}/failed-rooms.png` }); throw error; }
 	assert.equal((await client.tool('read_chat', { roomId: room['Kitchen table'] })).refused, nowhere);

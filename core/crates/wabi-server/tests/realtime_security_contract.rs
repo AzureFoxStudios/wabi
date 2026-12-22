@@ -3136,6 +3136,11 @@ async fn recorder_disconnect_tells_only_the_call_audience_and_own_devices() {
     let state = server(dir.path()).await;
     let (member, owner, guest) = accounts(&state).await;
     let stranger = state.wdb.create_user("stranger", None, "registered-test-hash").await.unwrap();
+    // The guest is told that the recorder leaves only because they share a room.
+    let lobby = state.wdb.create_channel("lobby", ChannelKind::Text, member, false).await.unwrap();
+    for uid in [member, guest] {
+        state.wdb.add_channel_member(&lobby, uid, MemberRole::Member).await.unwrap();
+    }
     let app = app(&state);
     let member_token = jwt(&state, &claims(member, false));
     let mut recorder = SocketClient::connect(&app, &member_token).await;

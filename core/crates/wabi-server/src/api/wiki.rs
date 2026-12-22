@@ -13,7 +13,7 @@ pub fn routes(state: Arc<AppState>) -> axum::Router<Arc<AppState>> {
     axum::Router::new()
         .route(
             "/{channel_id}/pages",
-            axum::routing::get(list_pages).post(create_page),
+            axum::routing::get(list_pages_with_names).post(create_page),
         )
         .route(
             "/{channel_id}/pages/{page_id}",
@@ -34,6 +34,19 @@ pub fn routes(state: Arc<AppState>) -> axum::Router<Arc<AppState>> {
             crate::channel_access::require_channel_with_read_gate,
         ))
         .with_state(state)
+}
+
+/// `list_pages` for the app: a guest is also sent the authors' names.
+async fn list_pages_with_names(
+    State(state): State<Arc<AppState>>,
+    axum::Extension(auth): axum::Extension<AuthUser>,
+    Path(channel_id): Path<String>,
+) -> Result<Json<Value>, AppError> {
+    if auth.is_guest {
+        let pages = state.wdb.list_wiki_pages(&channel_id).await?;
+        crate::socketio::name_authors_for_guest(&state, auth.user_id, pages.iter().map(|page| page.author_user_id as i64)).await;
+    }
+    list_pages(State(state), Path(channel_id)).await
 }
 
 pub(super) async fn list_pages(
@@ -268,12 +281,16 @@ async fn delete_page(
 
 async fn list_revisions(
     State(state): State<Arc<AppState>>,
+    axum::Extension(auth): axum::Extension<AuthUser>,
     Path((channel_id, page_id)): Path<(String, String)>,
 ) -> Result<Json<Value>, AppError> {
     let revisions = match readable_page(&state, &channel_id, &page_id).await? {
         Some(_) => state.wdb.list_wiki_revisions(&channel_id, &page_id).await?,
         None => Vec::new(),
     };
+    if auth.is_guest {
+        crate::socketio::name_authors_for_guest(&state, auth.user_id, revisions.iter().map(|revision| revision.editor_user_id as i64)).await;
+    }
     Ok(Json(json!({ "revisions": revisions })))
 }
 

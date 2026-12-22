@@ -231,7 +231,7 @@ describe('DM conversations: truthful privacy, no raw errors, no jargon', () => {
 
 	test('a call that did not start says its cause; any direct or group call blocks a new one', () => {
 		const source = read('../lib/components/DmConversationView.svelte');
-		expect(source).toContain('showToast(dmCallStartError(error, withVideo), \'error\')');
+		expect(source).toContain('showToast(refused ? $_(refused) : dmCallStartError(error, withVideo), \'error\')');
 		expect(source).not.toContain('Check microphone permissions');
 		expect(source).toContain("$: callBlocked = callActive || Boolean($incomingCall) || ($isInCall && $callMode === 'group');");
 		expect(templateOf(source)).not.toMatch(/disabled=\{callActive\}/);

@@ -16,8 +16,11 @@
  */
 
 import { fetchWithTimeout } from './api/utils';
-import { loreUrl, checkLoreHealth } from './api/lore';
+import { get } from 'svelte/store';
+import { loreUrl, checkLoreHealth, fetchLoreGuestAccess } from './api/lore';
 import { getAuthToken } from './authSession';
+import { guestMayChangeLoreFiles } from './lore/guestLoreAccess';
+import { currentUser } from './presenceIdentity';
 
 export type LoreUploadOutcome =
 	| { status: 'done'; path: string }
@@ -60,6 +63,12 @@ export async function uploadRecordingToLoreServer(
 	}
 	const token = getAuthToken();
 	if (!token) {
+		return { status: 'unavailable' };
+	}
+
+	// A guest keeps the recording on this device unless guests may change files here.
+	const viewer = get(currentUser);
+	if (!guestMayChangeLoreFiles(viewer, false) && !(await fetchLoreGuestAccess(token))) {
 		return { status: 'unavailable' };
 	}
 

@@ -3,7 +3,7 @@
 //! Reports preserve explicitly submitted evidence, safety rules are literal and
 //! local, privacy choices are explicit, and destructive storage deletion is owner-only.
 
-use std::{collections::HashMap, path::{Path as FsPath, PathBuf}, sync::Arc};
+use std::{collections::{HashMap, HashSet}, path::{Path as FsPath, PathBuf}, sync::Arc};
 
 use axum::{
     extract::{Path, Query, State},
@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::RwLock;
 
-use crate::{auth_extractor::AuthUser, state::AppState};
+use crate::{auth_extractor::AuthUser, error::AppError, state::AppState};
 use wabidb::engine::wabi_store::WabiStore;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1089,6 +1089,8 @@ async fn get_reception(
     let room_roles = guard.data.channel_community_roles.clone();
     let staff_gates = guard.data.channel_min_roles.clone();
     drop(guard);
+    let can_pick = !auth.is_guest && !auth.is_bot;
+    let pickable: HashSet<&str> = roles.iter().filter(|role| role.self_assignable).map(|role| role.id.as_str()).collect();
     let blacklist = match state.get_blacklist().await {
         Some(value) => value, None => return json_error(StatusCode::SERVICE_UNAVAILABLE, "Room access unavailable"),
     };
@@ -1096,16 +1098,35 @@ async fn get_reception(
     for (channel_id, role_id) in room_roles {
         if matches!(staff_gates.get(&channel_id).map(String::as_str), Some("moderator" | "admin"))
             || blacklist.is_channel_banned(&channel_id, auth.user_id).await.is_some() { continue; }
-        if let Ok(Some(channel)) = state.wdb.get_channel(&channel_id).await {
-            // An AI account is not shown rooms it may not open.
-            if auth.is_bot && crate::ai_spaces::is_human_space(&state, &channel).await { continue; }
-            rooms.push(json!({ "id": channel_id, "name": channel.name, "description": channel.description,
-                "roleId": role_id, "position": channel.position }));
+        let channel = match state.wdb.get_channel(&channel_id).await {
+            Ok(Some(channel)) => channel,
+            // A deleted room keeps its role entry.
+            Ok(None) => continue,
+            Err(error) => {
+                tracing::error!(%error, "welcome: room could not be read");
+                return json_error(StatusCode::SERVICE_UNAVAILABLE, "Room access unavailable");
+            }
+        };
+        // An AI account is not shown rooms it may not open.
+        if auth.is_bot && crate::ai_spaces::is_human_space(&state, &channel).await { continue; }
+        // Owner's answer 41: a room behind a role is named to people who can open it, and to
+        // members who may pick that role here themselves.
+        if !(can_pick && pickable.contains(role_id.as_str())) {
+            match crate::channel_access::channel_role_allows(&state, auth.user_id, &channel_id).await {
+                Ok(true) => {}
+                Ok(false) | Err(AppError::NotFound(_) | AppError::Forbidden(_)) => continue,
+                Err(error) => {
+                    tracing::error!(%error, "welcome: room access could not be read");
+                    return json_error(StatusCode::SERVICE_UNAVAILABLE, "Room access unavailable");
+                }
+            }
         }
+        rooms.push(json!({ "id": channel_id, "name": channel.name, "description": channel.description,
+            "roleId": role_id, "position": channel.position }));
     }
     rooms.sort_by_key(|room| room.get("position").and_then(|value| value.as_i64()).unwrap_or(0));
     Json(json!({ "roles": roles, "myRoleIds": owned, "rooms": rooms, "welcomePending": welcome_pending,
-        "canChooseRoles": !auth.is_guest && !auth.is_bot })).into_response()
+        "canChooseRoles": can_pick })).into_response()
 }
 
 pub async fn mark_welcome_pending(state: &AppState, user_id: i64) -> anyhow::Result<()> {
@@ -1219,13 +1240,18 @@ async fn commit_member_roles(
         for channel_id in &affected {
             if !matches!(crate::channel_access::channel_role_allows(state, user_id, channel_id).await, Ok(true)) {
                 crate::socketio::evict_channel_user(&io, state, channel_id, user_id).await;
+            } else if matches!(crate::channel_access::is_member(state, user_id, channel_id).await, Ok(true)) {
+                // The new role may have opened a room this person joined before.
+                crate::socketio::announce_new_shared_members(state, channel_id, user_id);
             }
         }
         evict_inherited_voice_policy(&io, state, Some(user_id)).await;
     }
     drop(_message_commit);
     drop(_membership);
-    if let Some(io) = state.socket_io() { let _ = io.broadcast().emit("channel-access-policy-updated", &json!({ "roleChangedUserId": user_id })).await; }
+    if let Some(io) = state.socket_io() {
+        crate::socketio::emit_about_account(state, &io, user_id, "channel-access-policy-updated", &json!({ "roleChangedUserId": user_id })).await;
+    }
     Ok(next)
 }
 
@@ -1428,7 +1454,14 @@ async fn put_member_roles(
 }
 
 #[derive(Debug, Deserialize)]
-struct PutRaidModeInput { minutes: u32 }
+#[serde(rename_all = "camelCase")]
+struct PutRaidModeInput {
+    minutes: u32,
+    /// What happens to the guests inside: `{mode, graceMinutes}`. Kept as it
+    /// came, so a choice that makes no sense never holds up raid mode.
+    #[serde(default)]
+    guest_departure: Value,
+}
 
 async fn put_raid_mode(
     State(state): State<Arc<AppState>>, headers: HeaderMap,
@@ -1439,21 +1472,30 @@ async fn put_raid_mode(
     let until = if input.minutes == 0 { None } else {
         Some((chrono::Utc::now() + chrono::Duration::minutes(input.minutes as i64)).to_rfc3339())
     };
-    // Note whether guest access was open before raid mode (question 2).
-    crate::guest_departure::evaluate_at(&state, crate::guest_departure::now_micros()).await;
-    {
+    let departure = if input.minutes == 0 || input.guest_departure.is_null() { None } else {
+        crate::guest_departure::parse_departure(
+            Some(input.guest_departure.get("mode").unwrap_or(&Value::Null)), input.guest_departure.get("graceMinutes"))
+    };
+    // Note whether guest access was open before raid mode, and what the admin
+    // chose for the guests inside (question 2).
+    let closing = crate::guest_departure::before_closing(&state, departure).await;
+    let saved = {
         let mut guard = store.write().await;
         let before = guard.data.clone();
         guard.data.raid_mode.until = until.clone();
         if let Err(error) = guard.persist() {
             guard.data = before;
             tracing::error!(%error, "failed to persist raid posture");
-            return json_error(StatusCode::SERVICE_UNAVAILABLE, "Raid posture could not be saved");
-        }
-    }
-    // Raid mode closes guest access: sign out the guests already inside.
-    crate::guest_departure::enforce_guest_admission(&state).await;
-    Json(json!({ "active": until.is_some(), "until": until })).into_response()
+            false
+        } else { true }
+    };
+    // Raid mode closes guest access: sign out the guests already inside, now or
+    // after the notice chosen.
+    let applied = crate::guest_departure::after_closing(&state, closing, saved).await;
+    if !saved { return json_error(StatusCode::SERVICE_UNAVAILABLE, "Raid posture could not be saved"); }
+    let mut answer = json!({ "active": until.is_some(), "until": until });
+    if let Some(applied) = applied { answer["guestDeparture"] = applied.as_json(); }
+    Json(answer).into_response()
 }
 
 #[derive(Debug, Deserialize)]
@@ -1836,6 +1878,7 @@ async fn apply_report_action(
     }
     if result.is_ok() && matches!(action.kind, CaseActionKind::LiftChannelBan) {
         crate::api::livekit_removal::channel_ban_lifted(&state, target_user_id, &report.channel_id);
+        crate::socketio::announce_new_shared_members(&state, &report.channel_id, target_user_id);
     }
     // A timeout stops a member already speaking in the room's SFU call; a
     // lift is re-evaluated the same way rather than restored blindly.

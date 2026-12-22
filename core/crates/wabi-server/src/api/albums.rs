@@ -180,6 +180,9 @@ async fn list_albums(
         let items = state.wdb.list_items(&album.album_id).await?;
         result.push(album_json(album, items.len(), preview_items(&items)));
     }
+    if auth.is_guest {
+        crate::socketio::name_authors_for_guest(&state, auth.user_id, albums.iter().map(|album| album.owner_user_id as i64)).await;
+    }
     Ok(Json(json!({ "albums": result })))
 }
 

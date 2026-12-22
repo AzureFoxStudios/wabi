@@ -10,6 +10,7 @@
  * - Nothing is sent once the server, the account or the bot chosen in the panel has changed.
  * - DMs and groups never appear: the people in them decide who joins.
  */
+import { passwordWaitOf } from './passwordWait';
 
 export type BotRoomDeps = {
 	/** Renews the sign-in token when it is about to expire; false when it could not. */
@@ -56,7 +57,7 @@ export type BotRoomSave =
 	/** Read back from the server; `failed` names every room that is not as chosen. */
 	| { kind: 'done'; access: BotRoomAccess; failed: BotRoomFailure[] }
 	/** Nothing was changed. */
-	| { kind: 'notSent'; reason: NotSentReason }
+	| { kind: 'notSent'; reason: NotSentReason; wait?: string }
 	/** Changes were sent, but what is saved now could not be read. */
 	| { kind: 'unread'; reason: BotRoomReason }
 	/** The server, account or bot changed under the save; nothing more was sent. */
@@ -160,6 +161,9 @@ export async function saveBotRooms(
 		} catch (cause) {
 			if (!isCurrent()) return { kind: 'stopped' };
 			const status = (cause as { status?: unknown })?.status;
+			// Too many wrong passwords: the sentence with the wait, ready to show.
+			const wait = passwordWaitOf(cause);
+			if (wait) return { kind: 'notSent', reason: 'busy', wait };
 			if (status === 401) return { kind: 'notSent', reason: refreshed ? 'password' : 'signIn' };
 			return { kind: 'notSent', reason: status === 429 ? 'busy' : typeof status === 'number' ? 'refused' : 'network' };
 		}

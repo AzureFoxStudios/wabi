@@ -325,7 +325,10 @@ async fn require_rules_for_mutation(
                     "Server rules could not be checked; action refused: {error}"
                 ))
             })?;
-    if needs_ack {
+    // Nobody can accept them for the bot of an AI connection. The person it works
+    // for has to have accepted them, which every write of it asks (`ai_tools`).
+    // This holds until the connection is removed, also when only its key changed.
+    if needs_ack && !state.ai_connections.speaks_as(user_id).await {
         return Err(AppError::Forbidden(
             "Read and acknowledge this server's current rules before posting".into(),
         ));

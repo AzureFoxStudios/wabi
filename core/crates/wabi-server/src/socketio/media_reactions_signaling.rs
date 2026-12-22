@@ -355,6 +355,7 @@ async fn on_add_emoji_reaction_inner(socket: SocketRef, data: Value, state: SioS
         return None;
     }
 
+    name_author_in_room(&state.app, &io, &channel_id, user_id_num).await;
     // Broadcast reaction to channel
     let _ = io
         .to(channel_id.clone())

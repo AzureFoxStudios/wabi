@@ -7,11 +7,18 @@
 //! per-account revocation (`AppState::revoke_user`), its sockets are cut with
 //! the existing "auth-revoked" event, and its refresh is refused.
 //!
+//! Whoever closes guest access may give guests notice instead: with that one
+//! action they choose 1 to 60 minutes, guests are told when they will be signed
+//! out ("guest-access-closing"), and keep their session until then. The choice
+//! is not stored. A closing nobody chose for (a hand-edited file, a restart)
+//! signs out at once.
+//!
 //! The clock below lives in memory only. After a restart it is `Unknown`, so a
 //! server that comes back while closed signs its guests out at once.
 
 use std::sync::Arc;
 
+use serde_json::{json, Value};
 use wabidb::engine::wabi_store::WabiStore;
 
 use crate::state::AppState;
@@ -23,8 +30,12 @@ pub enum DepartureClock {
     Unknown,
     /// Guests admitted.
     Open,
+    /// Guests still admitted, and the closing being saved right now gives this
+    /// much notice. Set before the save, so that whoever sees the server closed
+    /// first (a refresh, the sweep) starts the notice instead of ending it.
+    Closing { minutes: u32 },
     /// Closed with a grace time: guests are told and keep their session until
-    /// `deadline_micros`. Nothing sets this yet; the closing choice does.
+    /// `deadline_micros`.
     Notice { deadline_micros: i64 },
     /// Closed and past any grace time. `rows_revoked` records that this
     /// process already revoked every guest account for this closing.
@@ -45,6 +56,118 @@ pub enum GuestStanding {
     Closed,
 }
 
+/// What the person closing guest access chose for the guests inside.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Departure {
+    SignOutNow,
+    Notice { minutes: u32 },
+}
+
+impl Departure {
+    pub(crate) fn as_json(self) -> Value {
+        match self {
+            Self::SignOutNow => json!({ "mode": "sign_out_now" }),
+            Self::Notice { minutes } => json!({ "mode": "notice", "graceMinutes": minutes }),
+        }
+    }
+}
+
+/// Read a choice as it arrived. `None` when none was sent. A choice that makes
+/// no sense never holds up the closing: guests are then signed out at once.
+pub(crate) fn parse_departure(mode: Option<&Value>, grace: Option<&Value>) -> Option<Departure> {
+    if mode.is_none() && grace.is_none() {
+        return None;
+    }
+    let minutes = grace.and_then(Value::as_u64).filter(|minutes| (1..=60).contains(minutes));
+    Some(match (mode.and_then(Value::as_str), minutes) {
+        (Some("notice"), Some(minutes)) => Departure::Notice { minutes: minutes as u32 },
+        (Some("sign_out_now"), _) => Departure::SignOutNow,
+        _ => {
+            tracing::warn!("[guest-departure] unusable choice for the guests inside; they are signed out at once");
+            Departure::SignOutNow
+        }
+    })
+}
+
+/// What `after_closing` needs to know about the moment before the save.
+#[derive(Clone, Copy)]
+pub(crate) struct BeforeClosing {
+    /// Guests were admitted until now.
+    was_open: bool,
+    /// This save put its notice on the clock, so it also takes it off.
+    armed: bool,
+    choice: Option<Departure>,
+}
+
+/// Call before saving a setting that may close guest access.
+pub(crate) async fn before_closing(app: &AppState, choice: Option<Departure>) -> BeforeClosing {
+    let was_open = evaluate_at(app, now_micros()).await == GuestStanding::Open;
+    let mut armed = false;
+    if let (true, Some(Departure::Notice { minutes })) = (was_open, choice) {
+        let mut clock = app.guest_departure_clock.lock().await;
+        if *clock == DepartureClock::Open {
+            *clock = DepartureClock::Closing { minutes };
+            armed = true;
+        }
+    }
+    BeforeClosing { was_open, armed, choice }
+}
+
+/// Call after that save, or after it failed: act on where guest access stands
+/// now. Returns what was applied to the guests inside, if this save closed
+/// guest access.
+pub(crate) async fn after_closing(app: &Arc<AppState>, before: BeforeClosing, saved: bool) -> Option<Departure> {
+    let BeforeClosing { was_open, armed, choice } = before;
+    let standing = evaluate_at(app, now_micros()).await;
+    {
+        let mut clock = app.guest_departure_clock.lock().await;
+        match *clock {
+            // Nothing closed after all: the choice ends with this action.
+            DepartureClock::Closing { .. } if armed => *clock = DepartureClock::Open,
+            // Somebody asks for "now" while a notice runs.
+            DepartureClock::Notice { .. } if saved && choice == Some(Departure::SignOutNow) => {
+                *clock = DepartureClock::Expired { rows_revoked: false };
+            }
+            _ => {}
+        }
+    }
+    enforce_guest_admission(app).await;
+    (was_open && standing != GuestStanding::Open).then(|| match (standing, choice) {
+        (GuestStanding::Notice { .. }, Some(notice @ Departure::Notice { .. })) => notice,
+        _ => Departure::SignOutNow,
+    })
+}
+
+fn notice_payload(app: &AppState, deadline_micros: i64) -> Value {
+    let sign_out_at = chrono::DateTime::from_timestamp_micros(deadline_micros).map(|at| at.to_rfc3339());
+    json!({ "signOutAt": sign_out_at, "registration": registration_now(app) })
+}
+
+/// The "guest-access-closing" event for a guest who connects while a notice
+/// runs, if one does.
+pub(crate) async fn running_notice(app: &AppState) -> Option<Value> {
+    let clock = *app.guest_departure_clock.lock().await;
+    match clock {
+        DepartureClock::Notice { deadline_micros } => Some(notice_payload(app, deadline_micros)),
+        _ => None,
+    }
+}
+
+/// Whether a guest who is told to leave can make an account instead, in the
+/// words of the "guest-access-closing" event.
+fn registration_now(app: &AppState) -> &'static str {
+    let Ok(policy) = crate::api::auth::load_auth_policy(app) else { return "closed" };
+    let mode = policy.get("mode").and_then(Value::as_str);
+    if mode == Some("closed") || policy.get("allowRegister").and_then(Value::as_bool) == Some(false) {
+        return "closed";
+    }
+    match crate::api::server_center::raid_mode_active(&app.config.data_dir) {
+        Err(_) => "closed",
+        Ok(raid) if raid || mode == Some("invite") || app.desktop_bootstrap_token.is_some() => "invite",
+        Ok(_) => "open",
+    }
+}
+
 pub fn now_micros() -> i64 {
     chrono::Utc::now().timestamp_micros()
 }
@@ -52,6 +175,8 @@ pub fn now_micros() -> i64 {
 /// Read the join setting and move the clock. An unreadable or damaged
 /// setting counts as closed.
 pub(crate) async fn evaluate_at(app: &AppState, now_micros: i64) -> GuestStanding {
+    // Read under the clock, so an older answer never overrules a newer one.
+    let mut clock = app.guest_departure_clock.lock().await;
     let closed = match crate::api::auth::guest_admission_refusal(app) {
         Ok(None) => false,
         Ok(Some(_)) => true,
@@ -60,9 +185,17 @@ pub(crate) async fn evaluate_at(app: &AppState, now_micros: i64) -> GuestStandin
             true
         }
     };
-    let mut clock = app.guest_departure_clock.lock().await;
     if !closed {
+        // A save that has not reached the disk yet keeps its choice.
+        if matches!(*clock, DepartureClock::Closing { .. }) {
+            return GuestStanding::Open;
+        }
+        let taken_back = matches!(*clock, DepartureClock::Notice { .. });
         *clock = DepartureClock::Open;
+        drop(clock);
+        if let Some(io) = app.socket_io().filter(|_| taken_back) {
+            crate::socketio::emit_to_guests(&io, "guest-access-closing", &json!({ "signOutAt": null })).await;
+        }
         return GuestStanding::Open;
     }
     match *clock {
@@ -70,6 +203,11 @@ pub(crate) async fn evaluate_at(app: &AppState, now_micros: i64) -> GuestStandin
             GuestStanding::Notice { deadline_micros }
         }
         DepartureClock::Expired { .. } => GuestStanding::Closed,
+        DepartureClock::Closing { minutes } => {
+            let deadline_micros = now_micros + i64::from(minutes) * 60_000_000;
+            *clock = DepartureClock::Notice { deadline_micros };
+            GuestStanding::Notice { deadline_micros }
+        }
         DepartureClock::Unknown | DepartureClock::Open | DepartureClock::Notice { .. } => {
             *clock = DepartureClock::Expired { rows_revoked: false };
             GuestStanding::Closed
@@ -121,8 +259,16 @@ fn is_guest_row(user: &wabidb::domain::User) -> bool {
 /// touched.
 #[doc(hidden)]
 pub async fn enforce_guest_admission_at(app: &Arc<AppState>, now_micros: i64) -> usize {
-    if evaluate_at(app, now_micros).await != GuestStanding::Closed {
-        return 0;
+    match evaluate_at(app, now_micros).await {
+        GuestStanding::Open => return 0,
+        GuestStanding::Notice { deadline_micros } => {
+            // Told again on every pass: what a guest can do next may change.
+            if let Some(io) = app.socket_io() {
+                crate::socketio::emit_to_guests(&io, "guest-access-closing", &notice_payload(app, deadline_micros)).await;
+            }
+            return 0;
+        }
+        GuestStanding::Closed => {}
     }
     let rows_revoked = matches!(
         *app.guest_departure_clock.lock().await,
@@ -163,7 +309,25 @@ pub async fn enforce_guest_admission_at(app: &Arc<AppState>, now_micros: i64) ->
     revoked
 }
 
-/// [`enforce_guest_admission_at`] with the wall clock.
+/// [`enforce_guest_admission_at`] with the wall clock. While a notice runs it
+/// also makes sure guests leave at the stated time, not at the next sweep.
 pub async fn enforce_guest_admission(app: &Arc<AppState>) -> usize {
-    enforce_guest_admission_at(app, now_micros()).await
+    let revoked = enforce_guest_admission_at(app, now_micros()).await;
+    let deadline = match *app.guest_departure_clock.lock().await {
+        DepartureClock::Notice { deadline_micros } => deadline_micros,
+        _ => return revoked,
+    };
+    // The sweep passes every minute; the last wait before the deadline is ours.
+    let wait = deadline - now_micros();
+    if wait <= 60_000_000 {
+        let app = Arc::downgrade(app);
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_micros(wait.max(0) as u64)).await;
+            if let Some(app) = app.upgrade() {
+                let operations = app.instance_operations.clone();
+                operations.run(async { enforce_guest_admission_at(&app, now_micros()).await; }).await;
+            }
+        });
+    }
+    revoked
 }
