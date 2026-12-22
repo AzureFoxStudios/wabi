@@ -264,6 +264,7 @@ describe('the dock More menu (kit)', () => {
 		const compiled = compileTo('ContextMenu.svelte', './components/context-menu/ContextMenu.svelte', [
 			[/from ['"]\$lib\/components\/ui\/icons['"]/g, icons],
 			[/from ['"]\$lib\/actions\/portal['"]/g, fileUrl('./actions/portal.ts')],
+			[/from ['"]\$lib\/pageTop['"]/g, fileUrl('./pageTop.ts')],
 			[/from ['"]\$lib\/components\/ui\/Icon\.svelte['"]/g, icon]
 		]);
 		({ anchorGap } = await import(compiled));
