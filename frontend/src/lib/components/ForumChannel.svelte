@@ -4,6 +4,7 @@
 	import { mediaUrl } from '$lib/mediaUrl';
 	import ForumBody from './ForumBody.svelte';
 	import { forumAuthors, canManageForumPost as canManagePostByRank } from '$lib/forumIdentity';
+	import { canVoteOnPosts } from '$lib/messagePermissions';
 	import { staffPeerActions } from '$lib/staffPeerActions';
 	import type { User } from '$lib/socket-types';
 	import { onDestroy, tick } from 'svelte';
@@ -366,6 +367,7 @@
 	// (ForumPost has no field for it), so a vote shows as pressed only where it was cast here. It
 	// cannot be switched or taken back either, so one vote locks both buttons (forumVoteState).
 	let myVotes: Record<string, 'up' | 'down'> = {};
+	$: votesOffered = canVoteOnPosts($currentUser);
 	let votingIds: Record<string, boolean> = {};
 	$: starterVote = threadStarter ? myVotes[threadStarter.post_id] : undefined;
 	$: starterVoting = threadStarter ? Boolean(votingIds[threadStarter.post_id]) : false;
@@ -479,7 +481,7 @@
 	}
 
 	async function handleVote(post: ForumPost, direction: 'up' | 'down') {
-		if (!effectiveChannel || !canCurrentUserPost || votingIds[post.post_id] || myVotes[post.post_id]) return;
+		if (!votesOffered || !effectiveChannel || !canCurrentUserPost || votingIds[post.post_id] || myVotes[post.post_id]) return;
 		const channel = effectiveChannel;
 		if (postNotice?.postId === post.post_id) postNotice = null;
 		votingIds = { ...votingIds, [post.post_id]: true };
@@ -766,30 +768,34 @@
 									{/if}
 								{/if}
 								<div class="forum-actions" bind:this={starterActionsEl}>
-									<div class="forum-vote" role="group" aria-label={$_('forum.votes_label')} aria-busy={starterVoting}>
-										<button
-											type="button"
-											class="forum-vote-btn"
-											aria-pressed={starterUp.pressed}
-											aria-label={forumVoteLabel('up', starterScore)}
-											aria-disabled={starterUp.locked ? 'true' : undefined}
-											aria-describedby={starterVote ? `forum-vote-note-${draftSurface}` : undefined}
-											disabled={!canCurrentUserPost}
-											on:click={() => threadStarter && void handleVote(threadStarter, 'up')}
-										><Icon name="chevUp" size={16} /></button>
-										<span class="forum-vote-score" aria-hidden="true">{starterScore}</span>
-										<button
-											type="button"
-											class="forum-vote-btn"
-											aria-pressed={starterDown.pressed}
-											aria-label={forumVoteLabel('down', starterScore)}
-											aria-disabled={starterDown.locked ? 'true' : undefined}
-											aria-describedby={starterVote ? `forum-vote-note-${draftSurface}` : undefined}
-											disabled={!canCurrentUserPost}
-											on:click={() => threadStarter && void handleVote(threadStarter, 'down')}
-										><Icon name="chevDown" size={16} /></button>
-										{#if starterVote}<span id="forum-vote-note-{draftSurface}" hidden>{$_('forum.vote_locked')}</span>{/if}
-									</div>
+									{#if votesOffered}
+										<div class="forum-vote" role="group" aria-label={$_('forum.votes_label')} aria-busy={starterVoting}>
+											<button
+												type="button"
+												class="forum-vote-btn"
+												aria-pressed={starterUp.pressed}
+												aria-label={forumVoteLabel('up', starterScore)}
+												aria-disabled={starterUp.locked ? 'true' : undefined}
+												aria-describedby={starterVote ? `forum-vote-note-${draftSurface}` : undefined}
+												disabled={!canCurrentUserPost}
+												on:click={() => threadStarter && void handleVote(threadStarter, 'up')}
+											><Icon name="chevUp" size={16} /></button>
+											<span class="forum-vote-score" aria-hidden="true">{starterScore}</span>
+											<button
+												type="button"
+												class="forum-vote-btn"
+												aria-pressed={starterDown.pressed}
+												aria-label={forumVoteLabel('down', starterScore)}
+												aria-disabled={starterDown.locked ? 'true' : undefined}
+												aria-describedby={starterVote ? `forum-vote-note-${draftSurface}` : undefined}
+												disabled={!canCurrentUserPost}
+												on:click={() => threadStarter && void handleVote(threadStarter, 'down')}
+											><Icon name="chevDown" size={16} /></button>
+											{#if starterVote}<span id="forum-vote-note-{draftSurface}" hidden>{$_('forum.vote_locked')}</span>{/if}
+										</div>
+									{:else}
+										<p class="forum-score">{$_('forum.score', { values: { count: starterScore } })}</p>
+									{/if}
 									<Menu class="w-ibtn forum-more" label={$_('forum_channel.thread_actions')} triggerLabel={$_('forum_channel.thread_actions')} align="end" items={threadMenuItems}>
 										<Icon name="more" />
 									</Menu>
@@ -815,6 +821,7 @@
 										myVote={myVotes[reply.post_id]}
 										voting={Boolean(votingIds[reply.post_id])}
 										canVote={canCurrentUserPost}
+										{votesOffered}
 										canMarkSolution={forumCanMarkSolution(canPickSolution, $currentUser?.dbUserId, reply.author_user_id)}
 										marking={markingId === reply.post_id}
 										notice={postNotice && postNotice.postId === reply.post_id ? postNotice : null}

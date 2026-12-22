@@ -10,6 +10,11 @@ export function canReactToMessages(user: { isRegistered?: boolean } | null | und
 	return user?.isRegistered !== false;
 }
 
+/** Guests cannot vote on forum posts: the server refuses and counts nothing. */
+export function canVoteOnPosts(user: { isRegistered?: boolean } | null | undefined): boolean {
+	return user?.isRegistered !== false;
+}
+
 /**
  * Who may pin or unpin a message (socketio/group_members_messages.rs, `on_toggle_pin`): only the
  * owner and admins. In a community channel an admin pins their own message, or one by someone they

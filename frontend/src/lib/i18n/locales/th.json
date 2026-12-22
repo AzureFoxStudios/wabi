@@ -1027,6 +1027,7 @@
     "choose_thread_title": "เลือกกระทู้",
     "choose_thread_text": "กระทู้จะเปิดที่นี่ข้างรายการ คำตอบและโหวตจะอยู่กับแต่ละกระทู้",
     "votes_label": "โหวตในกระทู้นี้",
+    "score": "คะแนน: {count}",
     "write_reply_placeholder": "เขียนคำตอบ"
   },
   "wiki": {

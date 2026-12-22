@@ -1027,6 +1027,7 @@
     "choose_thread_title": "Choose a thread",
     "choose_thread_text": "Threads open here, beside the list. Replies and votes stay with each thread.",
     "votes_label": "Votes on this thread",
+    "score": "Score: {count}",
     "write_reply_placeholder": "Write a reply"
   },
   "wiki": {

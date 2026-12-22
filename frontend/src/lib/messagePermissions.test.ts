@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { registerSvelteServerPlugin } from '../../test/svelteServerPlugin';
-import { canPinMessage, canReactToMessages } from './messagePermissions';
+import { canPinMessage, canReactToMessages, canVoteOnPosts } from './messagePermissions';
 
 registerSvelteServerPlugin();
 (await import('./i18n')).initI18n();
@@ -111,5 +111,25 @@ describe('who may pin a message (group_members_messages.rs, on_toggle_pin)', () 
 			onOpenReactionPicker: noop, onQuickReact: noop, onHandleUtilityPinToggle: noop, onHandleUtilityEdit: noop
 		} }).body;
 		expect(actions).not.toContain('Pin message');
+	});
+});
+
+describe('guests cannot vote on forum posts', () => {
+	test('only a guest is refused', () => {
+		expect(canVoteOnPosts({ isRegistered: false })).toBe(false);
+		expect(canVoteOnPosts({ isRegistered: true })).toBe(true);
+		expect(canVoteOnPosts(null)).toBe(true);
+	});
+
+	test('a guest sees the score without vote buttons, on the first post and on replies', () => {
+		const channel = read('./components/ForumChannel.svelte');
+		const reply = read('./components/ForumReply.svelte');
+		expect(channel).toContain('$: votesOffered = canVoteOnPosts($currentUser);');
+		expect(channel).toContain('{votesOffered}');
+		expect(channel).toMatch(/async function handleVote[^\n]*\n\t\tif \(!votesOffered \|\|/);
+		for (const source of [channel, reply]) {
+			expect(source).toMatch(/\{#if votesOffered\}\s*<div class="forum-vote"/);
+			expect(source).toMatch(/\{:else\}\s*<p class="forum-score">\{\$_\('forum\.score'/);
+		}
 	});
 });
