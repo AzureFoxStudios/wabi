@@ -514,7 +514,7 @@
             <Icon name="x" size={16} />
           </button>
         </div>
-        <PeoplePicker on:select={async (e) => handlePersonSelected(e.detail)} on:close={() => (showPeoplePicker = false)} />
+        <PeoplePicker onselect={(person) => void handlePersonSelected(person)} onclose={() => (showPeoplePicker = false)} />
         {#if pendingDmError}
           <div class="w-notice dm-hub-notice" role="alert">
             <Icon name="alert" size={16} />
