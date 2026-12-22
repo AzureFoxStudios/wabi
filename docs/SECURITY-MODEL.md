@@ -249,7 +249,8 @@ only logged: `addons.json` (counts as nothing saved) and `lore_roles.json` (the 
 is the only route that serves the desk. The owner or an admin can switch it off for people who
 are not signed in (`reference_desk_visibility`); every field starting with `desk` is then
 left out for them. It is shown while nothing is saved, and hidden when the setting or its file
-cannot be read. Everybody signed in, guests and bots included, gets it. On a server that lets
+cannot be read. Everybody signed in, guests and bots included, gets it; an app from before
+this change does not say who asks, so its people miss the desk until it is updated. On a server that lets
 guests in, anybody can therefore still read it by joining as one. Uploaded desk pictures open
 for anyone who has their link, and a browser keeps the last desk it was sent.
 

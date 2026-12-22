@@ -57,15 +57,19 @@
 		return data;
 	}
 
+	/** Only the newest read counts: an older one may still say who handled reports before a change. */
+	let newest = 0;
 	async function refresh() {
+		const mine = ++newest;
 		loading = true; error = '';
 		try {
 			const answer = await request('/reports');
+			if (mine !== newest) return;
 			reports = answer.reports ?? [];
 			mayHandle = typeof answer.youMayHandleReports === 'boolean' ? answer.youMayHandleReports : undefined;
 		}
-		catch (cause) { error = cause instanceof Error ? cause.message : $_('mod.load_failed'); }
-		finally { loading = false; }
+		catch (cause) { if (mine === newest) error = cause instanceof Error ? cause.message : $_('mod.load_failed'); }
+		finally { if (mine === newest) loading = false; }
 	}
 
 	async function setStatus(report: Report, status: ReportStatus, assignToMe = false) {

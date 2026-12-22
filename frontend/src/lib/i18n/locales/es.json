@@ -9153,6 +9153,16 @@
     "staff_deafened_lift": "Quitar el ensordecimiento puesto en {room}",
     "staff_deafened_where": "Ensordecimiento del equipo puesto en {room}"
   },
+  "policy_switch": {
+    "owner_only": "Solo el propietario del servidor cambia esto.",
+    "loading": "Cargando este ajuste…",
+    "load_failed": "No se pudo cargar este ajuste, así que aquí no se sabe qué rige ahora.",
+    "saving": "Guardando…",
+    "saved": "Guardado.",
+    "refused": "El servidor no lo aceptó. No se cambió nada.",
+    "unsure": "No está claro si se guardó. El interruptor muestra lo que dice ahora el servidor.",
+    "changed": "Último cambio: {name}, {when}"
+  },
   "rules_overview": {
     "intro": "Estas reglas deciden qué puede hacer y ver la gente en la aplicación. No ocultan nada a quien administra la máquina del servidor. Esta página solo las muestra; cada una se cambia en su propia página.",
     "loading": "Leyendo las reglas…",
@@ -9164,9 +9174,11 @@
     "stale": "No se pudieron volver a leer las reglas; estas pueden estar desactualizadas",
     "last_read": "Leído a las {time}",
     "file_unreadable": "El servidor no puede leer su archivo de ajustes {file}",
-    "file_unreadable_text": "Las reglas de ese archivo muestran lo que hace el servidor hasta que se repare. Quien administra la máquina del servidor tiene que repararlo o restaurar una copia.",
+    "file_fix": "Las reglas de ese archivo muestran lo que hace el servidor hasta que se repare. Quien administra la máquina del servidor tiene que repararlo o restaurar una copia.",
     "some_not_read": "Algunos ajustes guardados no se entendieron; están marcados abajo",
-    "state_malformed": "El valor guardado no se entendió. El servidor usa el ajuste estricto que se muestra aquí. Elegir un valor en la página de esta regla lo repara.",
+    "state_malformed": "El valor guardado no se entendió, así que el servidor hace lo que se muestra aquí. Volver a guardar este ajuste lo repara.",
+    "state_malformed_unknown": "El valor guardado no se entendió. Volver a guardar este ajuste lo repara.",
+    "state_unreadable_unknown": "No se puede leer el archivo de ajustes.",
     "state_unreadable": "No se puede leer el archivo de ajustes. Esto es lo que hace el servidor en ese caso.",
     "default": "Predeterminado: {value}",
     "changed": "Distinto del predeterminado",
@@ -9186,6 +9198,9 @@
     "group_safety": "Seguridad y privacidad",
     "group_ai": "IA y bots",
     "group_features": "Funciones y complementos",
+    "file_fix_server_center_json": "Hasta entonces, sus reglas muestran lo que hace el servidor. Guardar cualquier ajuste en Admin › Reglas de seguridad o Privacidad y retención vuelve a escribir el archivo con lo que el servidor aún recuerda; o restaura antes una copia.",
+    "file_fix_ai_spaces_json": "Hasta entonces, las cuentas de IA quedan fuera de las salas. El propietario puede restablecer estos ajustes en Admin › IA, o quien administra la máquina del servidor repara el archivo.",
+    "file_fix_admin_policies_json": "Hasta entonces, sus reglas muestran lo que hace el servidor y ninguna se puede cambiar. Quien administra la máquina del servidor tiene que reparar el archivo o restaurar una copia.",
     "home_admin_moderation": "Admin › Moderación",
     "home_admin_safety": "Admin › Reglas de seguridad",
     "home_admin_privacy": "Admin › Privacidad y retención",
@@ -9292,8 +9307,11 @@
     "value_lore_default_access_view": "Solo ver",
     "value_lore_default_access_open": "También trabajar con archivos",
     "rule_lore_guest_file_changes": "Los invitados pueden cambiar archivos en Lore",
-    "blocked_raid_mode": "El modo de incursión está activado: las cuentas nuevas necesitan invitación y los invitados no entran.",
-    "blocked_desktop_host": "Este servidor funciona desde la aplicación de escritorio: las cuentas nuevas necesitan invitación y los invitados no entran.",
+    "blocked_raid_mode": "El modo de incursión está activado, así que ahora una cuenta nueva necesita invitación.",
+    "blocked_guest_access_raid_mode": "Ahora no entra ningún invitado, porque el modo de incursión está activado.",
+    "blocked_word_filters_off": "Ahora no se revisa nada, porque los filtros de palabras están desactivados.",
+    "blocked_desktop_host": "Este servidor funciona desde la aplicación de escritorio, así que una cuenta nueva necesita invitación.",
+    "blocked_guest_access_desktop_host": "No entra ningún invitado, porque este servidor funciona desde la aplicación de escritorio.",
     "blocked_join_mode": "Ahora no entra ningún invitado, porque las cuentas nuevas no están abiertas a cualquiera.",
     "blocked_server_center_unreadable": "Ahora no entra nadie nuevo, porque el servidor no puede saber si el modo de incursión está activado.",
     "blocked_set_on_server_machine": "Fijado en la máquina del servidor. El interruptor de la aplicación no hace nada mientras siga así.",
@@ -9326,15 +9344,5 @@
     "other_runtime_tuning": "Ajuste de rendimiento",
     "other_filter_flag_room": "Una sala para los mensajes que marcan los filtros",
     "other_donations": "Donaciones"
-  },
-  "policy_switch": {
-    "owner_only": "Solo el propietario del servidor cambia esto.",
-    "loading": "Cargando este ajuste…",
-    "load_failed": "No se pudo cargar este ajuste, así que aquí no se sabe qué rige ahora.",
-    "saving": "Guardando…",
-    "saved": "Guardado.",
-    "refused": "El servidor no lo aceptó. No se cambió nada.",
-    "unsure": "No está claro si se guardó. El interruptor muestra lo que dice ahora el servidor.",
-    "changed": "Último cambio: {name}, {when}"
   }
 }

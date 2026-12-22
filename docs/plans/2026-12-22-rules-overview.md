@@ -38,7 +38,8 @@ The answer is 200 in all three cases, so the owner always gets the page.
 
 `blockedBy` holds what a reader must know beside the value: `raid_mode`, `desktop_host`, `join_mode`,
 `server_center_unreadable` (why "on" lets nobody in now), `set_on_server_machine`, `not_in_this_build`,
-`applies_after_restart` (add-ons), and `statement_only` (analytics and external processing: members are
+`applies_after_restart` (add-ons), `word_filters_off` (private chats are let in, but nothing is checked), and
+`statement_only` (analytics and external processing: members are
 told this, and nothing in the server acts on it).
 
 **What is not a row** is in `elsewhere`, with a reason: `not_enforced`, `content`, `per_item`,
@@ -89,6 +90,21 @@ answer says `youMayHandleReports`, so the screen never guesses from a role word.
 
 It stops nothing outside reports. Whether "admins only" should also stop moderators ending a timeout from
 a profile is an open question to the owner; until then the answer is no.
+
+Saving the setting takes the lock the reports are changed under, and each of those changes asks again once
+it holds the lock. So when the owner reads "Saved.", nothing a moderator sent earlier still lands.
+
+## What the independent review found
+
+No leak and no row that said something else than the server did. Eight smaller things, each proved with a
+test or in a browser and repaired: a moderator's waiting change could land after "admins only" was saved; a
+late answer from before the sign-in took the desk away in the app; the same in an open inbox; the overview
+showed the old value for up to half a minute after a change in Settings; the keyboard lost its place on the
+new switches; four sentences were not true in every case; "word filters in private chats: on" did not say
+that the filters themselves were off; and each switch asked the server twice.
+
+Left as it is: an admin cannot turn boosting off while a higher rank or another admin is boosting. The row
+says "the owner and admins change it"; the page of that switch explains the exception.
 
 ## Choices made without asking
 

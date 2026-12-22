@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { parseServerRules, ruleWordKeys } from './serverRulesView';
+import { fileFixKeys, parseServerRules, ruleWordKeys } from './serverRulesView';
 
 const read = (path: string) => readFileSync(join(import.meta.dir, path), 'utf8');
 const words = Object.fromEntries(['en', 'es', 'th'].map((code) => [code, JSON.parse(read(`i18n/locales/${code}.json`))]));
@@ -29,6 +29,12 @@ test('the page’s own words are translated', () => {
 	expect(say('en', 'rules_overview.intro')).toContain('whoever runs the server');
 	expect(say('en', 'rules_overview.rule_office_tools')).toContain('PREVIEW');
 	expect(say('en', 'rules_overview.value_desk_before_sign_in_before_sign_in')).toContain('Visible to anyone');
+});
+
+test('a file that cannot be read gets its own advice, and an unknown one the general advice', () => {
+	for (const file of ['admin_policies.json', 'server_center.json', 'ai_spaces.json']) expect(say('en', fileFixKeys(file)[0]), file).toBeTruthy();
+	expect(say('en', fileFixKeys('other.json')[1])).toBeTruthy();
+	for (const key of ['state_malformed', 'state_unreadable', 'state_malformed_unknown', 'state_unreadable_unknown']) expect(say('en', `rules_overview.${key}`)).toBeTruthy();
 });
 
 test('the page only reads', () => {

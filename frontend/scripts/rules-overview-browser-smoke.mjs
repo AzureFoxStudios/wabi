@@ -119,6 +119,14 @@ try {
 		await page.locator('.rules').waitFor();
 	}
 
+	// A change made there shows as soon as Settings closes, not at the next half minute.
+	await row(page, 'join_mode').getByRole('button').click();
+	await settings.getByText('Invite only', { exact: true }).click();
+	await settings.getByText('Saved. It applies to the next person who tries to join.').waitFor();
+	await page.keyboard.press('Escape');
+	await row(page, 'join_mode').locator('.value strong').getByText('Only with an invitation', { exact: true }).waitFor({ timeout: 5000 });
+	assert.equal((await api('/admin/policies/auth_policy', { method: 'POST', token: owner.token, body: { mode: 'open', allowGuest: false, allowRegister: true, emailVerifyRequired: false } })).status, 200);
+
 	// ── Every width and language ───────────────────────────────────────────
 	const languages = await page.evaluate(async () => (await import('/src/lib/i18n/index.ts')).getAvailableLocales().map(({ code }) => code));
 	const fits = async (selector, name) => {
@@ -136,6 +144,7 @@ try {
 				await adminPage(page, section);
 				await page.locator(selector).first().waitFor();
 				await page.locator(`${selector} [role=status]`).first().waitFor({ state: 'detached' }).catch(() => {});
+				await page.waitForTimeout(400); // the server limits how often one person may ask
 				await fits(selector, `${section} at ${width}px in ${language}`);
 				await picture(page.locator(selector).first(), `${section}-${width}-${language}`);
 			}
@@ -152,11 +161,30 @@ try {
 	await desk.getByRole('switch').click();
 	await desk.getByText('Saved.', { exact: true }).waitFor();
 	await desk.getByText('only to people signed in').waitFor();
+	assert.equal(await desk.getByRole('switch').evaluate((node) => node === document.activeElement), true, 'the keyboard stays on the switch');
 	assert.deepEqual(await deskFields(), [], 'a visitor gets nothing of the desk');
 	assert.ok((await deskFields(member.token)).includes('deskWelcomeText'));
 	// A member's own app still has it, because it now says who asks.
 	const asMember = await open(member);
 	await asMember.waitForFunction(() => Object.values(localStorage).some((value) => value.includes('Fixture welcome text')));
+	// An older answer, asked before the sign-in, comes in last: it does not take the desk away again.
+	let held = 0;
+	await asMember.route('**/api/public/frontend-app-metadata', async (route) => {
+		if (++held > 1) return route.continue();
+		const { authorization, ...headers } = route.request().headers();
+		const response = await route.fetch({ headers });
+		await new Promise((resolve) => setTimeout(resolve, 1500));
+		await route.fulfill({ response });
+	});
+	await asMember.evaluate(async () => {
+		const { recordSuccessfulServerConnection } = await import('/src/lib/savedServerActions.ts');
+		recordSuccessfulServerConnection();
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		recordSuccessfulServerConnection();
+	});
+	await asMember.waitForTimeout(2200);
+	assert.ok(held >= 2);
+	assert.ok(await asMember.evaluate(() => Object.values(localStorage).some((value) => value.includes('Fixture welcome text'))), 'the newer answer stays');
 	await adminPage(asMember, 'rules');
 	await asMember.waitForTimeout(500);
 	assert.equal(await asMember.locator('.rules').count(), 0, 'a member has no Rules overview');
@@ -167,11 +195,12 @@ try {
 	const channelId = (Array.isArray(rooms) ? rooms : rooms.channels)[0].id;
 	const asModerator = await open(moderator);
 	// One report for the inbox: what it says does not matter here, so it is added to the server's list.
-	let answered = null;
+	let answered = null, holdOne = false;
 	await asModerator.route('**/api/server-center/reports', async (route) => {
 		const response = await route.fetch();
 		const body = await response.json();
 		answered = body.youMayHandleReports;
+		if (holdOne) { holdOne = false; await new Promise((resolve) => setTimeout(resolve, 2000)); }
 		body.reports = [{ id: 'fixture', source: 'user_report', channelId, messageId: 'm', messageSnapshot: 'Fixture text', messageWasDeleted: false,
 			authorUserId: member.id, authorUsername: member.name, reporterUserId: owner.id, reporterUsername: owner.name, reason: 'spam', comment: null,
 			createdAt: '2026-12-01T00:00:00Z', status: 'open', assignedToUserId: null, assignedToUsername: null, resolution: null, staffComments: [] }];
@@ -192,11 +221,19 @@ try {
 
 	await adminPage(page, 'moderation');
 	const handling = page.locator('[data-setting=report-handling]');
+	await handling.getByRole('switch').and(page.locator(':enabled')).waitFor();
+	// One read is already on its way with the older answer when the owner switches.
+	holdOne = true;
+	await adminPage(asModerator, 'users');
+	await adminPage(asModerator, 'moderation');
+	await asModerator.waitForTimeout(400);
 	await handling.getByRole('switch').click();
 	await handling.getByText('Saved.', { exact: true }).waitFor();
 	// Nobody reloads: the moderator's inbox and the admin's switch follow by themselves.
 	await inbox.locator('[data-note=admins-handle]').waitFor();
 	assert.equal(answered, false);
+	await asModerator.waitForTimeout(2200);
+	assert.equal(await inbox.locator('[data-note=admins-handle]').count(), 1, 'the older answer does not bring the buttons back');
 	for (const name of ['Take case', 'Resolve', 'Dismiss', 'Take action']) assert.equal(await inbox.getByRole('button', { name, exact: true }).count(), 0, name);
 	await inbox.getByRole('button', { name: /Staff comments/ }).click();
 	await inbox.locator('textarea').waitFor();
@@ -223,6 +260,7 @@ try {
 		await writeFile(file, 'not json');
 		await refresh(page);
 		await page.locator('.rules [role=alert]').getByText('admin_policies.json').waitFor();
+		await page.locator('.rules [role=alert]').getByText('none of them can be changed').waitFor();
 		await says(page, 'join_mode', 'Nobody can make one');
 		await says(page, 'desk_before_sign_in', 'Only people signed in, guests included');
 		await says(page, 'bots_paused', 'All paused');

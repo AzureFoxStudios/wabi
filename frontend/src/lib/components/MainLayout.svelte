@@ -588,6 +588,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	$: if (!showSettings) {
 		requestedSettingsPaymentSurface = null;
 		requestedSettingsTab = null;
+		if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('wabi:settings-closed'));
 	}
 	$: if (accountSecurityOpenRequest > lastHandledAccountSecurityOpenRequest) {
 		lastHandledAccountSecurityOpenRequest = accountSecurityOpenRequest;

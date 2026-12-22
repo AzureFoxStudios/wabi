@@ -62,8 +62,9 @@ describe('what a row says', () => {
 		for (const state of ['malformed', 'unreadable']) {
 			expect(only({ state, default: 'on', value: 'off' })).toMatchObject({ stateKey: `rules_overview.state_${state}`, changed: false });
 		}
+		expect(only({ state: 'malformed', value: null }).stateKey).toBe('rules_overview.state_malformed_unknown');
 		expect(only({ state: 'unreadable', value: null }).value).toEqual({ keys: ['rules_overview.value_unknown'] });
-		expect(only({ blockedBy: ['raid_mode'] }).blockedByKeys).toEqual(['rules_overview.blocked_raid_mode']);
+		expect(only({ blockedBy: ['raid_mode'] }).blockedByKeys).toEqual([['rules_overview.blocked_a_rule_raid_mode', 'rules_overview.blocked_raid_mode']]);
 	});
 
 	test('a rule the app does not know keeps its place', () => {

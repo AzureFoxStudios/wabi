@@ -12,7 +12,7 @@
 	import { tryRefresh } from '$lib/api/authRefresh';
 	import { fetchServerRules } from '$lib/api/serverRules';
 	import type { AdminSection } from '$lib/adminNavigation';
-	import { createServerRulesLoader, EMPTY_SERVER_RULES, homeKeys, ruleLink, serverRuleGroups, type RuleLink } from '$lib/serverRulesView';
+	import { createServerRulesLoader, EMPTY_SERVER_RULES, fileFixKeys, homeKeys, ruleLink, serverRuleGroups, type RuleLink } from '$lib/serverRulesView';
 	import LoadLine from '../ui/LoadLine.svelte';
 	import Notice from '../ui/Notice.svelte';
 	import Skeleton from '../ui/Skeleton.svelte';
@@ -41,10 +41,13 @@
 		void loader.refresh();
 		const timer = setInterval(read, 30_000);
 		document.addEventListener('visibilitychange', read);
+		// A rule may have been changed in Settings, which opens on top of this page.
+		window.addEventListener('wabi:settings-closed', read);
 		return () => {
 			loader.dispose();
 			clearInterval(timer);
 			document.removeEventListener('visibilitychange', read);
+			window.removeEventListener('wabi:settings-closed', read);
 		};
 	});
 
@@ -75,7 +78,7 @@
 <section class="rules" aria-label={$_('admin_nav.rules')} aria-busy={page.busy}>
 	<div class="top">
 		<p>{$_('rules_overview.intro')}</p>
-		<button type="button" class="w-btn w-btn--sm" disabled={page.busy} onclick={() => void loader.refresh()}>{$_('yt.refresh')}</button>
+		<button type="button" class="w-btn w-btn--sm" onclick={() => void loader.refresh()}>{$_('yt.refresh')}</button>
 	</div>
 	<LoadLine active={page.busy} label={$_('rules_overview.loading')} />
 
@@ -97,7 +100,7 @@
 			{#if page.dropped}<p class="quiet">{$_('rules_overview.some_dropped', { values: { count: page.dropped } })}</p>{/if}
 		{/if}
 		{#each page.rules.unreadableFiles as file (file)}
-			<Notice title={$_('rules_overview.file_unreadable', { values: { file } })} text={$_('rules_overview.file_unreadable_text')} />
+			<Notice title={$_('rules_overview.file_unreadable', { values: { file } })} text={say(fileFixKeys(file))} />
 		{/each}
 		{#if problems && !page.rules.unreadableFiles.length}
 			<Notice tone="warn" title={$_('rules_overview.some_not_read')} />
@@ -118,7 +121,7 @@
 									{#if row.until}<span>{$_('rules_overview.until', { values: { time: new Date(row.until).toLocaleString() } })}</span>{/if}
 									{#if row.changed}<span class="w-tag">{$_('rules_overview.changed')}</span>{/if}
 								</p>
-								{#each row.blockedByKeys as key (key)}<p class="note">{$_(key)}</p>{/each}
+								{#each row.blockedByKeys as keys (keys[0])}<p class="note">{say(keys)}</p>{/each}
 								{#if row.stateKey}<p class="problem">{$_(row.stateKey)}</p>{/if}
 								<p class="w-srow__hint">{$_('rules_overview.default', { values: { value: told(row.default) } })} · {$_(row.whoKey)}{#if row.youKey}{' '}{$_(row.youKey)}{/if}</p>
 							</div>

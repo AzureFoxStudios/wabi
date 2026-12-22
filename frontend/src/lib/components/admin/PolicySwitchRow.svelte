@@ -3,7 +3,7 @@
 	 * One yes-or-no setting of the server as a row: switch, what it means now, who changed it last, and
 	 * loading, saving and failed states. `ReportHandlingRow` and `DeskVisibilityRow` give it its words.
 	 */
-	import { onMount } from 'svelte';
+	import { tick } from 'svelte';
 	import { _ } from '$lib/i18n';
 	import { currentUser, users, serverMembers } from '$lib/socket';
 	import type { createPolicySwitch, PolicySaveOutcome } from '$lib/policySwitch';
@@ -23,6 +23,7 @@
 	let outcome = $state<PolicySaveOutcome | null>(null);
 	/** Mounts the switch anew after a save, so it always shows the server's value. */
 	let switchKey = $state(0);
+	let row = $state<HTMLElement | null>(null);
 
 	const changedBy = $derived.by(() => {
 		const by = $store.changedBy;
@@ -34,19 +35,21 @@
 		return Number.isNaN(date.getTime()) ? '' : date.toLocaleString();
 	});
 
-	onMount(() => { void store.refresh(); });
-
 	async function save(on: boolean): Promise<void> {
 		if (saving || !canChange) return;
+		const hadFocus = row?.contains(document.activeElement);
 		saving = true;
 		outcome = null;
 		outcome = await store.save(on);
 		saving = false;
 		switchKey += 1;
+		// The switch was off limits while saving, which takes the keyboard away from it.
+		await tick();
+		if (hadFocus && document.activeElement === document.body) row?.querySelector<HTMLElement>('[role=switch]')?.focus();
 	}
 </script>
 
-<div class="policy-switch" data-setting={id} aria-busy={$store.state === 'loading' || saving}>
+<div bind:this={row} class="policy-switch" data-setting={id} aria-busy={$store.state === 'loading' || saving}>
 	<div class="w-srow">
 		<div class="w-srow__text">
 			<p class="w-srow__label" id={`${id}-label`}>{label}</p>

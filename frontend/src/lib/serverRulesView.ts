@@ -97,6 +97,11 @@ export function ruleLink(home: string, role: string | null | undefined): RuleLin
 	return null;
 }
 
+/** How a settings file that cannot be read is put right. */
+export function fileFixKeys(file: string): string[] {
+	return [`rules_overview.file_fix_${file.replace(/\W/g, '_')}`, 'rules_overview.file_fix'];
+}
+
 /** The words for where a rule is changed. */
 export function homeKeys(home: string): string[] {
 	return [`rules_overview.home_${home.replace(':', '_')}`, 'rules_overview.home_none'];
@@ -119,7 +124,8 @@ export type ServerRuleRow = {
 	/** Only when this person cannot change it: why. */
 	youKey: string | null;
 	stateKey: string | null;
-	blockedByKeys: string[];
+	/** For each code the keys to try. */
+	blockedByKeys: string[][];
 	home: string;
 	link: RuleLink;
 	count: number | null;
@@ -137,8 +143,8 @@ export function serverRuleRow(rule: ServerRule, role: string | null | undefined)
 		changed: rule.state === 'ok' && rule.value !== rule.default,
 		whoKey: `rules_overview.who_${rule.whoMayChange}`,
 		youKey: rule.youMayChange ? null : rule.blockedBy.includes('set_on_server_machine') ? 'rules_overview.you_fixed' : 'rules_overview.you_owner_only',
-		stateKey: rule.state === 'ok' ? null : `rules_overview.state_${rule.state}`,
-		blockedByKeys: rule.blockedBy.map((code) => `rules_overview.blocked_${code}`),
+		stateKey: rule.state === 'ok' ? null : `rules_overview.state_${rule.state}${rule.value === null ? '_unknown' : ''}`,
+		blockedByKeys: rule.blockedBy.map((code) => [`rules_overview.blocked_${rule.id}_${code}`, `rules_overview.blocked_${code}`]),
 		home: rule.home,
 		link: ruleLink(rule.home, role),
 		count: rule.count,

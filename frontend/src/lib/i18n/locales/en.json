@@ -9153,6 +9153,16 @@
     "staff_deafened_lift": "Lift the deafen put in {room}",
     "staff_deafened_where": "Deafened by staff in {room}"
   },
+  "policy_switch": {
+    "owner_only": "Only the server owner changes this.",
+    "loading": "Loading this setting…",
+    "load_failed": "This setting could not be loaded, so what holds now is not known here.",
+    "saving": "Saving…",
+    "saved": "Saved.",
+    "refused": "The server did not accept this. Nothing was changed.",
+    "unsure": "It is not clear whether this was saved. The switch shows what the server says now.",
+    "changed": "Last changed by {name}, {when}"
+  },
   "rules_overview": {
     "intro": "These rules decide what people can do and see in the app. They hide nothing from whoever runs the server machine. This page only shows them; each one is changed on its own page.",
     "loading": "Reading the rules…",
@@ -9164,9 +9174,11 @@
     "stale": "The rules could not be read again, so these may be out of date",
     "last_read": "Read at {time}",
     "file_unreadable": "The server cannot read its settings file {file}",
-    "file_unreadable_text": "The rules in it show what the server does until the file is repaired. Whoever runs the server machine has to repair it or put a backup back.",
+    "file_fix": "The rules in it show what the server does until the file is repaired. Whoever runs the server machine has to repair it or put a backup back.",
     "some_not_read": "Some saved settings were not understood; they are marked below",
-    "state_malformed": "The saved value was not understood. The server is using the strict setting shown here. Choosing a value on this rule's own page repairs it.",
+    "state_malformed": "The saved value was not understood, so the server does what is shown here. Saving this setting again repairs it.",
+    "state_malformed_unknown": "The saved value was not understood. Saving this setting again repairs it.",
+    "state_unreadable_unknown": "The settings file cannot be read.",
     "state_unreadable": "The settings file cannot be read. This is what the server does in that case.",
     "default": "Default: {value}",
     "changed": "Changed from the default",
@@ -9186,6 +9198,9 @@
     "group_safety": "Safety and privacy",
     "group_ai": "AI and bots",
     "group_features": "Features and add-ons",
+    "file_fix_server_center_json": "The rules in it show what the server does until then. Saving any setting on Admin › Safety rules or Privacy & retention writes the file again from what the server still remembers; or put a backup back first.",
+    "file_fix_ai_spaces_json": "AI accounts are kept out of rooms until then. The owner can reset these settings in Admin › AI, or whoever runs the server machine repairs the file.",
+    "file_fix_admin_policies_json": "The rules in it show what the server does until then, and none of them can be changed. Whoever runs the server machine has to repair the file or put a backup back.",
     "home_admin_moderation": "Admin › Moderation",
     "home_admin_safety": "Admin › Safety rules",
     "home_admin_privacy": "Admin › Privacy & retention",
@@ -9292,8 +9307,11 @@
     "value_lore_default_access_view": "Look only",
     "value_lore_default_access_open": "Work on files too",
     "rule_lore_guest_file_changes": "Guests may change files in Lore",
-    "blocked_raid_mode": "Raid mode is on: new accounts need an invitation and guests stay out.",
-    "blocked_desktop_host": "This server is hosted by the desktop app: new accounts need an invitation and guests stay out.",
+    "blocked_raid_mode": "Raid mode is on, so a new account needs an invitation now.",
+    "blocked_guest_access_raid_mode": "No guest gets in now, because raid mode is on.",
+    "blocked_word_filters_off": "Nothing is checked now, because the word filters themselves are off.",
+    "blocked_desktop_host": "This server is hosted by the desktop app, so a new account needs an invitation.",
+    "blocked_guest_access_desktop_host": "No guest gets in, because this server is hosted by the desktop app.",
     "blocked_join_mode": "No guest gets in now, because new accounts are not open to anybody.",
     "blocked_server_center_unreadable": "Nobody new gets in now, because the server cannot tell whether raid mode is on.",
     "blocked_set_on_server_machine": "Fixed on the server machine. The switch in the app does nothing until that is taken away.",
@@ -9326,15 +9344,5 @@
     "other_runtime_tuning": "Runtime tuning",
     "other_filter_flag_room": "A room for messages the word filters flag",
     "other_donations": "Donations"
-  },
-  "policy_switch": {
-    "owner_only": "Only the server owner changes this.",
-    "loading": "Loading this setting…",
-    "load_failed": "This setting could not be loaded, so what holds now is not known here.",
-    "saving": "Saving…",
-    "saved": "Saved.",
-    "refused": "The server did not accept this. Nothing was changed.",
-    "unsure": "It is not clear whether this was saved. The switch shows what the server says now.",
-    "changed": "Last changed by {name}, {when}"
   }
 }
