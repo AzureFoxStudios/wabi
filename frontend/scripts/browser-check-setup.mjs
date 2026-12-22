@@ -37,13 +37,16 @@ const appPagePlugin = {
 	}
 };
 
+/** Not the server.watch option: SvelteKit's own settings are merged over it and turn watching on again. */
+const noWatching = { name: 'wabi-no-watching', configResolved(config) { config.server.watch = null; } };
+
 /**
  * Vite's createServer for a browser check. Same options, plus:
  * - The app's aliases, behind any the check sets itself, and every package the app imports bundled
  *   before the first page load. Vite otherwise finds packages while the page runs, and then either
  *   reloads it in the middle of a check or leaves it blank ("504 Outdated Optimize Dep").
- * - No file watching. SvelteKit rewrites .svelte-kit/tsconfig.json whenever a full-app server starts,
- *   and a watching neighbour then reloads its page in the middle of a check.
+ * - No file watching. SvelteKit rewrites .svelte-kit whenever a full-app server starts, and a
+ *   watching neighbour then reloads its page in the middle of a check.
  * - A dependency cache of its own, because two servers must not rebuild one cache at the same time.
  *   run-browser-checks.mjs gives each lane a directory: scripts running the app's own
  *   vite.config.ts share the lane's copy, the others get one each. Run by hand, Vite's default
@@ -57,9 +60,8 @@ export function createServer(options) {
 		logLevel: 'error', // Svelte's compile warnings would bury the failure
 		...options,
 		...(ownPage && { resolve: { ...options.resolve, alias: [...aliasList(options.resolve?.alias), ...aliasList(appAliases)] } }),
-		...(ownPage && { plugins: [appPagePlugin, ...(options.plugins ?? [])] }),
+		plugins: [noWatching, ...(ownPage ? [appPagePlugin] : []), ...(options.plugins ?? [])],
 		optimizeDeps: options.optimizeDeps ?? (ownPage ? { entries: ['src/routes/**/+*.svelte'] } : undefined),
-		cacheDir: options.cacheDir ?? (lane ? join(lane, name) : undefined),
-		server: { ...options.server, watch: null }
+		cacheDir: options.cacheDir ?? (lane ? join(lane, name) : undefined)
 	});
 }
