@@ -4,38 +4,8 @@
 	import { accessibilityReducedMotion } from '$lib/accessibility';
 	import { browser } from '$app/environment';
 	import { effectsRegistry } from './registry';
-	import { ConstellationsEffect } from './built-in/constellations';
-	import { SynapseEffect } from './built-in/synapse';
-	import { StarsEffect } from './built-in/stars';
-	import { SakuraEffect } from './built-in/sakura';
-	import { EmbersEffect } from './built-in/embers';
-	import { FirefliesEffect } from './built-in/fireflies';
-	import { CyberpunkGridEffect } from './built-in/cyberpunk-grid';
-	import { StormEffect } from './built-in/storm';
-	import { JokerEffect } from './built-in/balatro';
-	import { SpireEffect } from './built-in/spire';
-	import { WarpEffect } from './built-in/warp';
-	import { MatrixRainEffect } from './built-in/matrix';
-	import { LongcatEffect } from './built-in/longcat';
-	import { ShimmerEffect } from './built-in/shimmer';
+	import './built-in';
 	import type { EffectConfig } from './types';
-
-	if (browser) {
-		effectsRegistry.register(new ConstellationsEffect());
-		effectsRegistry.register(new SynapseEffect());
-		effectsRegistry.register(new StarsEffect());
-		effectsRegistry.register(new SakuraEffect());
-		effectsRegistry.register(new EmbersEffect());
-		effectsRegistry.register(new FirefliesEffect());
-		effectsRegistry.register(new CyberpunkGridEffect());
-		effectsRegistry.register(new StormEffect());
-		effectsRegistry.register(new JokerEffect());
-		effectsRegistry.register(new SpireEffect());
-		effectsRegistry.register(new WarpEffect());
-		effectsRegistry.register(new MatrixRainEffect());
-		effectsRegistry.register(new LongcatEffect());
-		effectsRegistry.register(new ShimmerEffect());
-	}
 
 	let canvas: HTMLCanvasElement;
 
@@ -109,6 +79,11 @@
 		if (effect) effect.resize(w, h);
 	}
 
+	/** An effect leaves its last frame behind; without this it stays on screen after "None". */
+	function wipe() {
+		canvas?.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
+	}
+
 	function switchEffect() {
 		if (animId) {
 			cancelAnimationFrame(animId);
@@ -117,6 +92,7 @@
 
 		const prev = effectsRegistry.get(currentEffectId);
 		if (prev) prev.destroy();
+		wipe();
 
 		const { id, config } = readConfig();
 		currentEffectId = id;
@@ -229,7 +205,7 @@
 				const prev = effectsRegistry.get(currentEffectId);
 				if (prev) prev.destroy();
 				currentEffectId = '';
-				canvas?.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
+				wipe();
 			} else {
 				switchEffect();
 			}

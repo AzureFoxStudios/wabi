@@ -13,6 +13,7 @@
 	import { currentTheme, themeStore } from '$lib/theme/themeStore';
 	import type { ThemeAmbientOverride } from '../../types/theme';
 	import { effectsRegistry } from './registry';
+	import './built-in';
 	import { registerImportedEffect } from './importEffect';
 
 	type JokerState = 'title' | 'blind' | 'shop';

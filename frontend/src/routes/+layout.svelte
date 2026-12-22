@@ -30,7 +30,6 @@
 	import { initRelaySelector } from '$lib/relaySelector';
 	import { startupMark, startupMeasure } from '$lib/startupProfiler';
 	import { initEmojis } from '$lib/emoji-store';
-	import AmbientBackground from '$lib/effects/AmbientBackground.svelte';
 	import LocalVisualEffectsHost from '$lib/effects/LocalVisualEffectsHost.svelte';
 	import ConnectionBadge from '$lib/effects/ConnectionBadge.svelte';
 	import { startSocketErrorToasts } from '$lib/socketErrorToasts';
@@ -362,7 +361,6 @@ function isLocalPreviewHost(): boolean {
 <svelte:window on:keydown={handlePaletteShortcut} on:keydown|capture={bufferPaletteKey} />
 
 <DesktopTitlebar />
-<AmbientBackground />
 <div class="app-content-layer">
 	<ConnectionBadge />
 
