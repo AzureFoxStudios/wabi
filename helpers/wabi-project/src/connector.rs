@@ -40,19 +40,16 @@ struct Words {
     uncertain: &'static str,
     refused: &'static str,
     large: &'static str,
-    busy: Option<&'static str>,
 }
 const PROJECT_WORDS: Words = Words {
     uncertain: "Write outcome is uncertain. Read the affected card or wiki before retrying; no automatic retry was made.",
     refused: "Access refused. Check this bot’s token and Project grant.",
     large: "Project response too large. Narrow the Project before using this connector.",
-    busy: None,
 };
 const ROOM_WORDS: Words = Words {
     uncertain: "Write outcome is uncertain. Read the affected card, page, thread or chat before retrying; no automatic retry was made.",
     refused: "Access refused. Check this bot’s token, and that the server owner still lets it into this room.",
     large: "Response too large. This room holds more than this connector reads at once.",
-    busy: Some(SERVER_BUSY),
 };
 /// Gives one status its own sentence, where the general one would mislead.
 type Meaning = Option<(u16, &'static str)>;
@@ -574,6 +571,8 @@ async fn send_json(
     words: Option<&Words>,
     meaning: Meaning,
 ) -> Result<Value> {
+    // Wabi may have stored a write whose answer was lost, cut off or replaced by a proxy on the way.
+    let uncertain = words.filter(|_| method != "GET").map(|w| w.uncertain);
     let work = async {
         let mut req = http
             .request(method.parse().map_err(|_| "Invalid method.")?, url)
@@ -582,36 +581,35 @@ async fn send_json(
         if let Some(b) = body {
             req = req.json(&b)
         }
-        let mut response=req.send().await.map_err(|_|match words{Some(words)=>if method=="GET"{"Wabi is unavailable; no data was read."}else{words.uncertain},None=>"Request unavailable; check durable checkpoint"})?;
+        let mut response=req.send().await.map_err(|_|match words{Some(_)=>uncertain.unwrap_or("Wabi is unavailable; no data was read."),None=>"Request unavailable; check durable checkpoint"})?;
         if !response.status().is_success() {
             let status = response.status().as_u16();
             return Err(match (words, meaning) {
                 (Some(_), Some((own, text))) if own == status => text.into(),
-                (Some(words), _) => match (status, words.busy) {
+                (Some(words), _) => match (status, uncertain) {
                     (409, _) => "Conflict: reload the current revision before editing.".into(),
                     (401 | 403, _) => words.refused.into(),
-                    (429, Some(busy)) => busy.into(),
+                    (429, _) => SERVER_BUSY.into(),
+                    (..=399 | 408 | 500.., Some(uncertain)) => uncertain.into(),
                     _ => format!("Wabi request failed ({status})."),
                 },
                 (None, _) => format!("Request failed ({status})"),
             });
         }
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|_| "Invalid Wabi response. For a write, check its outcome before retrying.")?
-        {
-            if bytes.len() + chunk.len() > limit {
-                return Err(words
-                    .map_or("Response exceeded limit", |words| words.large)
-                    .into());
+        let answer = async {
+            let invalid = "Invalid Wabi response. For a write, check its outcome before retrying.";
+            let mut bytes = Vec::new();
+            while let Some(chunk) = response.chunk().await.map_err(|_| invalid)? {
+                if bytes.len() + chunk.len() > limit {
+                    return Err(words.map_or("Response exceeded limit", |words| words.large));
+                }
+                bytes.extend_from_slice(&chunk)
             }
-            bytes.extend_from_slice(&chunk)
-        }
-        serde_json::from_slice(&bytes).map_err(|_| {
-            "Invalid Wabi response. For a write, check its outcome before retrying.".into()
-        })
+            serde_json::from_slice(&bytes).map_err(|_| invalid)
+        };
+        answer
+            .await
+            .map_err(|error: &str| uncertain.unwrap_or(error).into())
     };
     tokio::select! {_=cancel.cancelled()=>Err("Request cancelled. For a write, check its outcome before retrying.".into()),r=tokio::time::timeout(timeout,work)=>r.unwrap_or_else(|_|Err(match words{Some(words) if method!="GET"=>words.uncertain,_=>"Wabi is unavailable; no data was read."}.into()))}
 }

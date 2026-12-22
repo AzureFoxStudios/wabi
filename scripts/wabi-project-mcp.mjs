@@ -67,9 +67,11 @@ const projectWords = {
 const roomWords = {
   uncertain: 'Write outcome is uncertain. Read the affected card, page, thread or chat before retrying; no automatic retry was made.',
   refused: 'Access refused. Check this bot’s token, and that the server owner still lets it into this room.',
-  large: 'Response too large. This room holds more than this connector reads at once.',
-  busy: 'Wabi limits how many requests it takes (429); nothing was done. Wait a few seconds, then try again.'
+  large: 'Response too large. This room holds more than this connector reads at once.'
 };
+const serverBusy = 'Wabi limits how many requests it takes (429); nothing was done. Wait a few seconds, then try again.';
+const badAnswer = 'Invalid Wabi response. For a write, check its outcome before retrying.';
+const unavailable = 'Wabi is unavailable; no data was read.';
 
 export function validateConfig(raw, { wholeServer = false } = {}) {
   const noRoom = wholeServer && raw?.channelId === undefined;
@@ -119,21 +121,27 @@ export function createConnector(raw, fetcher = fetch, { wholeServer = false } = 
   const config = validateConfig(raw, { wholeServer }), available = wholeServer ? wholeServerTools : tools, words = wholeServer ? roomWords : projectWords;
   // `meanings` gives one status its own sentence, where the general one would mislead.
   async function request(method, path, body, signal, meanings = {}) {
+    // Wabi may have stored a write whose answer was lost, cut off or replaced by a proxy on the way.
+    const uncertain = method === 'GET' ? null : words.uncertain, stop = signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000);
     let response;
     try {
       response = await fetcher(`${config.serverUrl}/api${path}`, { method, redirect: 'error',
         headers: { Authorization: `Bot ${config.botToken}`, 'Content-Type': 'application/json' },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000) });
-    } catch { throw new Error(method === 'GET' ? 'Wabi is unavailable; no data was read.' : words.uncertain); }
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: stop });
+    } catch { throw new Error(uncertain ?? unavailable); }
     // Do not return arbitrary error bodies, which could reflect credentials.
-    if (!response.ok) throw new Error(meanings[response.status] ?? (response.status === 409 ? 'Conflict: reload the current revision before editing.' : response.status === 401 || response.status === 403 ? words.refused : response.status === 429 && words.busy ? words.busy : `Wabi request failed (${response.status}).`));
-    const reader = response.body.getReader(); let bytes = 0, chunks = [];
+    const { ok, status } = response;
+    if (!ok) throw new Error(meanings[status] ?? (status === 409 ? 'Conflict: reload the current revision before editing.' : status === 401 || status === 403 ? words.refused : status === 429 ? serverBusy
+      : uncertain && (status < 400 || status === 408 || status >= 500) ? uncertain : `Wabi request failed (${status}).`));
+    let bytes = 0, chunks = [], tooLarge = false;
     try {
-      for (;;) { const { done, value } = await reader.read(); if (done) break; bytes += value.length;
-        if (bytes > 4 * 1024 * 1024) throw new Error(words.large); chunks.push(value); }
-    } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
-    try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw new Error('Invalid Wabi response. For a write, check its outcome before retrying.'); }
+      const reader = response.body.getReader();
+      try {
+        for (;;) { const { done, value } = await reader.read(); if (done) break; bytes += value.length;
+          if (bytes > 4 * 1024 * 1024) { tooLarge = true; throw new Error(); } chunks.push(value); }
+      } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
+      return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    } catch { throw new Error(uncertain ?? (tooLarge ? words.large : stop.aborted ? unavailable : badAnswer)); }
   }
   // Asked before every call, so a room the owner closed is refused at the next one. Private chats
   // are never in this list, so their ids are refused here even where the bot is a member. Every call
@@ -142,7 +150,7 @@ export function createConnector(raw, fetcher = fetch, { wholeServer = false } = 
     let found;
     try { found = await request('GET', '/bot/rooms', undefined, signal, { 404: serverTooOld }); }
     catch (error) {
-      if (error.message !== words.busy || tries === 1) throw error;
+      if (error.message !== serverBusy || tries === 1) throw error;
       await pause(1000); signal?.throwIfAborted(); return openRooms(signal, tries - 1);
     }
     return { botName: found?.bot?.username ?? null, rooms: rowsOf(found?.rooms) };

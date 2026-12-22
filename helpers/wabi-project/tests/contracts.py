@@ -586,7 +586,20 @@ class WholeServerTests(unittest.TestCase):
   m,mock=self.connector(lambda *a:(429,{}));self.assertEqual(m.call('list_rooms'),busy);self.assertEqual(len(used(mock)),3)
   m,mock=self.connector(Wabi(lambda method,path,body:None if path=='/bot/rooms' else (429,{})))
   for name,args in [CARD_TOOLS[3][:2],('read_chat',{})]:self.assertEqual(m.call(name,args),busy);self.assertEqual(len(used(mock)),2,name)
-  m,_=self.connector(lambda *a:(429,{}),flags=());self.assertEqual(m.call('list_cards'),'Wabi request failed (429).')
+  m,_=self.connector(lambda *a:(429,{}),flags=());self.assertEqual(m.call('list_cards'),busy)
+ def test_90_a_write_that_may_be_stored_is_reported_as_uncertain_in_both_modes(self):
+  # A proxy can pass a write on and answer 504 itself, and an answer can be cut off half-way: the write may be there.
+  unsure='Write outcome is uncertain. Read the affected card{} before retrying; no automatic retry was made.'
+  for flags,tools,said in [((),CARD_TOOLS,unsure.format(' or wiki')),(WHOLE,CARD_TOOLS+ROOM_TOOLS,unsure.format(', page, thread or chat'))]:
+   answer=[None];wabi=Wabi(lambda method,path,body:answer[0] if method!='GET' else None);m,mock=self.connector(wabi,flags)
+   for answer[0] in [(500,{'error':BOT}),(502,b'<html>'),(503,{}),(504,b'<html>'),(408,{}),(302,{},{'Location':'/elsewhere'}),(200,b'{"taskId":',{'Content-Length':'500'}),(200,b'{"taskId":'),(200,b''),(200,b'"'+b'x'*(4*1024*1024)+b'"')]:
+    for name,args,wanted in tools:
+     if wanted[-1].startswith('GET'):continue
+     self.assertEqual(m.call(name,args),said,(name,answer[0][0]));self.assertEqual(len([p for p in used(mock) if not p.startswith('GET')]),1,name)
+   # What Wabi itself refused was not stored, and a read stores nothing.
+   for status,words in [(404,'Wabi request failed (404).'),(413,'Wabi request failed (413).'),(409,'Conflict: reload the current revision before editing.')]:answer[0]=(status,{});self.assertEqual(m.call('create_wiki',{'title':'T','body':'B'}),words)
+   reads=[None];m,_=self.connector(Wabi(lambda method,path,body:None if path=='/bot/rooms' else reads[0]),flags)
+   for reads[0],words in [((504,{}),'Wabi request failed (504).'),((200,b'{"tasks":',{'Content-Length':'500'}),'Invalid Wabi response. For a write, check its outcome before retrying.')]:self.assertEqual(m.call('list_cards'),words)
  def test_89_the_instructions_ask_politely_give_reasons_and_keep_the_rule_about_content_plain(self):
   text=asset('whole-server-instructions.txt');asks=[line for line in re.split(r'(?<=[.])\s+',text) if 'please' in line.lower()]
   for topic in ['list_rooms','not on the list','talk among themselves','from one room into another','on cards','outcome of a write']:self.assertEqual(len([line for line in asks if topic in line]),1,topic)

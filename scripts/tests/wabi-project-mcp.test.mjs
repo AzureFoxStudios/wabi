@@ -264,7 +264,24 @@ test('whole server: a server that limits requests is given a pause for the room 
  const never = wabi({ answer: () => response({}, 429) }); await assert.rejects(never.call('list_rooms'), { message: busy }); assert.equal(never.used().length, 3);
  const later = wabi({ answer: (_, path) => path === '/bot/rooms' ? undefined : response({}, 429) });
  for (const [name, args] of [['create_card', cardTools[3][1]], ['read_chat', {}]]) { await assert.rejects(later.call(name, args), { message: busy }); assert.equal(later.used().length, 2, name); }
- await assert.rejects(wabi({ options: {}, answer: () => response({}, 429) }).call('list_cards'), { message: 'Wabi request failed (429).' });
+ await assert.rejects(wabi({ options: {}, answer: () => response({}, 429) }).call('list_cards'), { message: busy });
+});
+test('a write that may be stored is reported as uncertain, with and without the option', async () => {
+ // A proxy can pass a write on and answer 504 itself, and an answer can be cut off half-way: the write may be there.
+ const failing = error => new Response(new ReadableStream({ start: body => body.enqueue(Buffer.from('{"taskId":')), pull: body => body.error(error) }));
+ const cut = () => failing(new TypeError('terminated')), stalled = () => failing(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
+ const answers = [() => response({ error: config.botToken }, 500), () => new Response('<html>', { status: 502 }), () => response({}, 503), () => response({}, 504), () => response({}, 408), cut, stalled,
+  () => new Response('{"taskId":'), () => new Response(''), () => new Response(`"${'x'.repeat(4 * 1024 * 1024)}"`)];
+ for (const [options, offered, words] of [[{}, cardTools, 'card or wiki'], [{ wholeServer: true }, [...cardTools, ...roomTools], 'card, page, thread or chat']]) {
+  let answer; const { call, used } = wabi({ options, answer: method => method === 'GET' ? undefined : answer() });
+  for (answer of answers) for (const [name, args] of offered.filter(([, , wanted]) => !wanted.at(-1).startsWith('GET'))) {
+   await assert.rejects(call(name, args), { message: `Write outcome is uncertain. Read the affected ${words} before retrying; no automatic retry was made.` }, `${name} ${answer}`); assert.equal(used().filter(request => !request.startsWith('GET')).length, 1, name);
+  }
+  // What Wabi itself refused was not stored, and a read stores nothing.
+  for (const [status, message] of [[404, 'Wabi request failed (404).'], [413, 'Wabi request failed (413).'], [409, 'Conflict: reload the current revision before editing.']]) { answer = () => response({}, status); await assert.rejects(call('create_wiki', { title: 'T', body: 'B' }), { message }); }
+  let read; const reader = wabi({ options, answer: (_, path) => path === '/bot/rooms' ? undefined : read() });
+  for (const [found, message] of [[() => response({}, 504), 'Wabi request failed (504).'], [cut, 'Invalid Wabi response. For a write, check its outcome before retrying.']]) { read = found; await assert.rejects(reader.call('list_cards'), { message }); }
+ }
 });
 test('whole server: a room without cards says so', async () => {
  const { call } = wabi({ answer: (_, path) => path.endsWith('/tasks') ? response({ error: 'Tasks require a Planning or Project channel' }, 400) : undefined });
