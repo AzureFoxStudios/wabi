@@ -943,8 +943,11 @@ impl ReadModel {
     pub(crate) fn rollback(&self) {
         let mut writer = lock(&self.writer);
         if writer.in_transaction {
-            if let Err(error) = writer.conn.execute_batch("ROLLBACK") {
-                tracing::error!("projection read model rollback failed: {error}");
+            // SQLite has already rolled back by itself after a full disk.
+            if !writer.conn.is_autocommit() {
+                if let Err(error) = writer.conn.execute_batch("ROLLBACK") {
+                    tracing::error!("projection read model rollback failed: {error}");
+                }
             }
             writer.in_transaction = false;
         }

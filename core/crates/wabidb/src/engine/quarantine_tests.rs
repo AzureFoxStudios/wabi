@@ -167,10 +167,13 @@ async fn a_full_disk_at_startup_asks_for_space_and_never_for_quarantine() {
     let dir = tempfile::tempdir().unwrap();
     test_poison::DISK_FULL.store(true, Ordering::SeqCst);
     tree_with_poison_at_commit_2(dir.path(), test_poison::NEEDS_SPACE).await;
+    let (logs, guard) = capture_warnings();
     let error = match crate::tests::reopen_after_drop(config(dir.path()), None).await {
         Ok(_) => panic!("startup must refuse when the read model cannot be written"),
         Err(error) => error.to_string(),
     };
+    drop(guard);
+    assert!(!logs.text().contains("rollback failed"), "{}", logs.text());
     println!("startup error: {error}");
     assert!(error.contains("database or disk is full"), "{error}");
     assert!(error.contains("Free disk space"), "{error}");
