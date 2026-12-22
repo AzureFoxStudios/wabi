@@ -102,6 +102,7 @@ describe('the switch is where the owner looks, and its words are true', () => {
 		for (const part of ['Nothing is deleted', 'they wait', 'does not stop', 'resumes, cancels or takes it over']) expect(all).toContain(part);
 		expect(text.resume_waiting).toContain('can start');
 		expect(text.resume_waiting).not.toContain('will start');
+		expect(text.resume_waiting).toContain('paid with the provider key set up in that worker program');
 		expect(all).not.toMatch(/everywhere|own AI account|permanent/);
 	});
 
