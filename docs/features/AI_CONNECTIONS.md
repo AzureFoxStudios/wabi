@@ -6,8 +6,7 @@ never turns into the other:
 
 - **For one Project:** the AI reads and changes that Project's cards and wiki.
 - **For the whole server:** the AI moves between the rooms the owner chose for it.
-  This kind is on the branch `claude/bold-pasteur-gfch5s` only, not in `main` and
-  not in use on a live server.
+  This kind is live on the owner's server since 22 December 2026, but not in `main` yet.
 
 ## An invite for one Project
 
@@ -168,9 +167,9 @@ lasts a minute. Other sites cannot show the page in a frame.
 Codex 0.177.4 signed in for real against a disposable server on 2026-12-22. Claude
 and ChatGPT have not been tried: their return addresses are the ones the owner's
 separate connectors already use, and the sign-in steps are the same. Merged into `main` and
-live since 2026-12-22; no human security review has been done. The rules about human
-spaces and about the pause of all bots are newer: they are on the branch
-`claude/bold-pasteur-gfch5s` only.
+live since 2026-12-22; no human security review has been done. The invite for the whole
+server, the private chat with your own AI, and the rules about human spaces and about the
+pause of all bots are newer: they are live since the same day, but not in `main` yet.
 
 ## Tests
 

@@ -333,12 +333,13 @@ switch and not part of it.
 **AI connections.** A member can sign an AI app in to a connection the owner made
 (`/mcp/<id>`). It acts as that connection's bot. A connection is for one Project, and then
 works only while that member keeps access to the Project; or it is for the whole server
-(on the branch `claude/bold-pasteur-gfch5s` only). For the whole server every call asks
+(live since 22 December 2026, not in `main` yet). For the whole server every call asks
 three things again: is the room open to the bot, can the member open it, and, for a write,
 may the member write there now. The AI gets the overlap. Any other room, private chats and
-human spaces included, answers like one that does not exist. The one exception is the
-private chat of the AI with the member it works for (`api/ai_private_chat.rs`): its id follows from
-the session, no tool takes one, and it is readable by the server, which the Allow page says. The
+human spaces included, answers like one that does not exist.
+
+The one exception to that is the private chat of the AI with the member it works for
+(`api/ai_private_chat.rs`): its id follows from the session, no tool takes one, and it is readable by the server, which the Allow page says. The
 owner can also let these AIs into a channel while making it, without a second password; every other
 grant of a room to a bot still needs one. A connection never changes
 from one kind to the other. What this does not stop: an AI that is talked into something
