@@ -34,6 +34,7 @@
 	import { onMount, onDestroy, tick } from 'svelte';
 	import { _ } from '$lib/i18n';
 	import UserPopoutActions from './UserPopoutActions.svelte';
+	import MemberTimeoutCard from './MemberTimeoutCard.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import { confirmAction } from '$lib/confirm';
 	import { inkFor } from '$lib/theme/identity';
@@ -740,6 +741,7 @@
 				onSetLocalNickname={promptSetLocalNickname}
 				onClearLocalNickname={clearLocalNickname}
 			/>
+			{#if !isOwnProfile}<MemberTimeoutCard user={liveUser ?? user} />{/if}
 
 			{#if nicknameEditing}
 				<div class="pop-line">

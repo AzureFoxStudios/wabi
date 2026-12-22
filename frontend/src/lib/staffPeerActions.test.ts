@@ -159,7 +159,7 @@ describe('the switch is wired where the plan puts it', () => {
 	test('every locale has every rnp.peer_* key', () => {
 		const locales = ['en', 'es', 'th'].map((name) => JSON.parse(read(`i18n/locales/${name}.json`)) as { rnp: Record<string, unknown> });
 		const keys = Object.keys(locales[0].rnp).filter((key) => key.startsWith('peer_'));
-		expect(keys).toEqual(expect.arrayContaining(['peer_label', 'peer_hint', 'peer_warning', 'peer_owner_only', 'peer_changed', 'peer_password', 'peer_confirm', 'peer_error', 'peer_retry']));
+		expect(keys).toEqual(expect.arrayContaining(['peer_label', 'peer_hint', 'peer_hint_admin', 'peer_warning', 'peer_owner_only', 'peer_changed', 'peer_password', 'peer_confirm', 'peer_error', 'peer_retry']));
 		for (const locale of locales) {
 			for (const key of keys) expect(typeof locale.rnp[key]).toBe('string');
 		}
@@ -234,6 +234,13 @@ describe('the switch is wired where the plan puts it', () => {
 		for (const hint of [en.peer_hint, en.peer_hint_admin]) {
 			expect(hint).toContain('no recorded placer');
 			expect(hint).toContain('The apps do not yet offer');
+			// Answers 13 and 15: a mute stops posting too, and timeouts and channel bans
+			// between admins; server bans stay the owner's.
+			expect(hint).toContain('stops their posting');
+			expect(hint).toContain('time them out');
+			expect(hint).toContain("member's profile");
+			expect(hint).toContain('server bans');
+			expect(hint).not.toContain(', bans,');
 		}
 	});
 
@@ -242,7 +249,7 @@ describe('the switch is wired where the plan puts it', () => {
 		const en = load('en');
 		for (const name of ['es', 'th']) {
 			const locale = load(name);
-			for (const key of ['peer_label', 'peer_hint', 'peer_warning', 'peer_error', 'peer_owner_only']) {
+			for (const key of ['peer_label', 'peer_hint', 'peer_hint_admin', 'peer_warning', 'peer_error', 'peer_owner_only']) {
 				expect(locale.rnp[key].length).toBeGreaterThan(0);
 				expect(locale.rnp[key], `${name}.rnp.${key} is an untranslated English copy`).not.toBe(en.rnp[key]);
 			}

@@ -4,6 +4,7 @@
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { getAuthToken } from '$lib/authSession';
 	import { channels, currentUser } from '$lib/socket';
+	import { caseActionScopeKey, liftedMessage } from './timeoutScope';
 	import { caseActionChoices, reportRoomLabel, type CaseActionKind } from '$lib/moderationCase';
 
 	type ReportStatus = 'open' | 'reviewing' | 'resolved' | 'dismissed';
@@ -20,6 +21,7 @@
 	let reports: Report[] = $state([]);
 	let loading = $state(true);
 	let error = $state('');
+	let notice = $state('');
 	let busy = $state<string | null>(null);
 	let commentDrafts: Record<string, string> = $state({});
 	let expanded: Record<string, boolean> = $state({});
@@ -85,14 +87,16 @@
 	async function applyAction(report: Report) {
 		const kind = chosenKind(report);
 		if (!kind) return;
-		busy = report.id; error = '';
+		busy = report.id; error = ''; notice = '';
 		try {
-			await request(`/reports/${encodeURIComponent(report.id)}/action`, {
+			const answer = await request(`/reports/${encodeURIComponent(report.id)}/action`, {
 				method: 'POST',
 				body: JSON.stringify({ kind, reason: (actionReason[report.id] ?? '').trim() || report.reason, minutes: actionMinutes[report.id] ?? 10 })
 			});
 			actionOpen[report.id] = false;
 			await refresh();
+			const lifted = kind === 'lift_channel_timeout' ? liftedMessage(answer?.liftedCount) : null;
+			if (lifted) notice = $_(lifted.key, { values: lifted.values });
 		} catch (cause) {
 			// The reload shows the case as the server has it now; it clears the notice, so say why last.
 			await refresh();
@@ -136,6 +140,7 @@
 	</div>
 
 	{#if error}<div class="error" role="alert">{error}</div>{/if}
+	{#if notice}<p class="notice" role="status">{notice}</p>{/if}
 	{#if !loading && reports.length === 0}
 		<section class="empty"><strong>{$_('mod.queue_clear')}</strong><span>{$_('mod.queue_clear_desc')}</span></section>
 	{/if}
@@ -169,6 +174,7 @@
 						<label>{$_('ffxiv.kind_action')}<select bind:value={actionKind[report.id]}>
 							{#each choicesFor(report) as choice (choice.kind)}<option value={choice.kind}>{$_(choice.labelKey)}</option>{/each}
 						</select></label>
+						{#if caseActionScopeKey(chosenKind(report))}<p class="scope-hint">{$_(caseActionScopeKey(chosenKind(report))!)}</p>{/if}
 						{#if chosenKind(report) === 'channel_timeout'}<label>{$_('mod.minutes')}<input type="number" min="1" max="10080" bind:value={actionMinutes[report.id]} placeholder="10" /></label>{/if}
 						<label>{$_('mod.reason')}<input bind:value={actionReason[report.id]} placeholder={report.reason} maxlength="280" /></label>
 						<button onclick={() => applyAction(report)} disabled={busy === report.id}>{$_('mod.apply_action')}</button>
@@ -199,6 +205,6 @@
 </div>
 
 <style>
-	.mod-center{display:grid;gap:18px}.hero{display:flex;justify-content:space-between;gap:24px;align-items:flex-start;padding:24px;border:1px solid var(--w-line-strong);border-radius:18px;background:linear-gradient(135deg,var(--w-raise),var(--w-bg2))}.hero h2{margin:4px 0 6px;font-size:1.7rem}.hero p{margin:0;color:var(--w-mute);max-width:720px}.eyebrow{text-transform:uppercase;letter-spacing:.11em;font-size:.72rem;color:var(--w-mute)}button{font:inherit;cursor:pointer;border:1px solid var(--w-line-strong);border-radius:10px;background:var(--w-bg2);color:var(--w-text);padding:9px 13px}button:hover{background:var(--w-raise)}button:disabled{opacity:.5;cursor:not-allowed}.summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.summary div{padding:18px;border:1px solid var(--w-line-strong);border-radius:14px;background:var(--w-raise);display:grid;gap:3px}.summary strong{font-size:1.6rem}.summary span,.people,time{color:var(--w-mute);font-size:.86rem}.queue{display:grid;gap:12px}.queue article{padding:18px;border:1px solid var(--w-line-strong);border-radius:16px;background:var(--w-raise)}.queue article.closed{opacity:.78}.queue header{display:flex;justify-content:space-between;gap:16px}.report-title{display:flex;align-items:center;gap:9px;flex-wrap:wrap}.status{font-size:.72rem;text-transform:uppercase;letter-spacing:.06em;border:1px solid var(--w-line-strong);border-radius:999px;padding:3px 8px;color:var(--w-text)}.status.open,.status.reviewing{background:var(--w-raise)}.people{display:flex;gap:14px;flex-wrap:wrap;margin:10px 0}blockquote{margin:12px 0;padding:14px 16px;border-left:3px solid var(--w-accent);background:var(--w-bg2);border-radius:0 10px 10px 0;white-space:pre-wrap}.notice,.staff-note{padding:10px 12px;border:1px solid var(--w-line-strong);border-radius:10px;background:var(--w-bg2);color:var(--w-mute)}.reporter-comment{color:var(--w-mute)}.actions{display:flex;gap:8px;flex-wrap:wrap}.quiet{margin-left:auto}.staff-thread{margin-top:14px;padding-top:14px;border-top:1px solid var(--w-line-strong);display:grid;gap:10px}.comment{padding:10px 12px;background:var(--w-bg2);border-radius:10px}.comment div{display:flex;justify-content:space-between}.comment p{margin:5px 0 0;white-space:pre-wrap}.comment-box{display:flex;gap:8px}.comment-box textarea{flex:1;resize:vertical;background:var(--w-bg2);border:1px solid var(--w-line-strong);border-radius:10px;padding:10px;color:var(--w-text);font:inherit}.error{padding:12px;border:1px solid var(--w-danger);border-radius:10px}.empty{padding:28px;border:1px dashed var(--w-line-strong);border-radius:14px;display:grid;text-align:center;gap:4px;color:var(--w-mute)}.empty strong{color:var(--w-text)}@media(max-width:720px){.hero{display:grid}.summary{grid-template-columns:1fr}.queue header{display:grid}.quiet{margin-left:0}.comment-box{display:grid}}
+	.mod-center{display:grid;gap:18px}.hero{display:flex;justify-content:space-between;gap:24px;align-items:flex-start;padding:24px;border:1px solid var(--w-line-strong);border-radius:18px;background:linear-gradient(135deg,var(--w-raise),var(--w-bg2))}.hero h2{margin:4px 0 6px;font-size:1.7rem}.hero p{margin:0;color:var(--w-mute);max-width:720px}.eyebrow{text-transform:uppercase;letter-spacing:.11em;font-size:.72rem;color:var(--w-mute)}button{font:inherit;cursor:pointer;border:1px solid var(--w-line-strong);border-radius:10px;background:var(--w-bg2);color:var(--w-text);padding:9px 13px}button:hover{background:var(--w-raise)}button:disabled{opacity:.5;cursor:not-allowed}.summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.summary div{padding:18px;border:1px solid var(--w-line-strong);border-radius:14px;background:var(--w-raise);display:grid;gap:3px}.summary strong{font-size:1.6rem}.summary span,.people,time{color:var(--w-mute);font-size:.86rem}.queue{display:grid;gap:12px}.queue article{padding:18px;border:1px solid var(--w-line-strong);border-radius:16px;background:var(--w-raise)}.queue article.closed{opacity:.78}.queue header{display:flex;justify-content:space-between;gap:16px}.report-title{display:flex;align-items:center;gap:9px;flex-wrap:wrap}.status{font-size:.72rem;text-transform:uppercase;letter-spacing:.06em;border:1px solid var(--w-line-strong);border-radius:999px;padding:3px 8px;color:var(--w-text)}.status.open,.status.reviewing{background:var(--w-raise)}.people{display:flex;gap:14px;flex-wrap:wrap;margin:10px 0}blockquote{margin:12px 0;padding:14px 16px;border-left:3px solid var(--w-accent);background:var(--w-bg2);border-radius:0 10px 10px 0;white-space:pre-wrap}.notice,.staff-note{padding:10px 12px;border:1px solid var(--w-line-strong);border-radius:10px;background:var(--w-bg2);color:var(--w-mute)}.reporter-comment,.scope-hint{color:var(--w-mute)}.scope-hint{margin:0;font-size:.86rem;line-height:1.5}.actions{display:flex;gap:8px;flex-wrap:wrap}.quiet{margin-left:auto}.staff-thread{margin-top:14px;padding-top:14px;border-top:1px solid var(--w-line-strong);display:grid;gap:10px}.comment{padding:10px 12px;background:var(--w-bg2);border-radius:10px}.comment div{display:flex;justify-content:space-between}.comment p{margin:5px 0 0;white-space:pre-wrap}.comment-box{display:flex;gap:8px}.comment-box textarea{flex:1;resize:vertical;background:var(--w-bg2);border:1px solid var(--w-line-strong);border-radius:10px;padding:10px;color:var(--w-text);font:inherit}.error{padding:12px;border:1px solid var(--w-danger);border-radius:10px}.empty{padding:28px;border:1px dashed var(--w-line-strong);border-radius:14px;display:grid;text-align:center;gap:4px;color:var(--w-mute)}.empty strong{color:var(--w-text)}@media(max-width:720px){.hero{display:grid}.summary{grid-template-columns:1fr}.queue header{display:grid}.quiet{margin-left:0}.comment-box{display:grid}}
 	.case-action-form,.case-history{margin-top:14px;padding:14px;border:1px solid var(--w-line-strong);border-radius:12px;background:var(--w-bg2);display:grid;gap:10px}.case-action-form p{margin:0;color:var(--w-mute);font-size:.86rem}.case-action-form label{display:grid;gap:5px;font-size:.84rem}.case-action-form input,.case-action-form select{min-width:0;padding:9px 11px;border:1px solid var(--w-line-strong);border-radius:9px;background:var(--w-raise);color:var(--w-text);font:inherit}.case-action-form button{justify-self:start}.case-history div{display:grid;gap:3px}.case-history small{color:var(--w-mute)}
 </style>
