@@ -139,13 +139,13 @@
 </details>
 
 <style>
-	.community-roles { padding: 18px; border: var(--w-bw, 1px) solid var(--w-line); border-radius: calc(14px * var(--w-rs, 1)); background: var(--w-bg2); margin-bottom: 18px; }
+	.community-roles { padding: 24px 0; border-top: var(--w-bw) solid var(--w-line); }
 	summary { cursor: pointer; display: grid; gap: 4px; }
 	summary strong { font: 600 calc(16px * var(--w-fs, 1)) var(--w-sans); color: var(--w-text); }
 	summary span, p, small { color: var(--w-mute); font: 400 calc(13px * var(--w-fs, 1))/1.5 var(--w-sans); }
 	h3 { margin: 18px 0 4px; font: 600 calc(17px * var(--w-fs, 1)) var(--w-serif); color: var(--w-text); text-transform: none; letter-spacing: 0.01em; }
-	.role-list, .room-list { display: grid; gap: 10px; margin: 14px 0; }
-	.role-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) auto; gap: 10px; align-items: end; padding: 12px; border: var(--w-bw, 1px) solid var(--w-line); border-radius: calc(10px * var(--w-rs, 1)); background: var(--w-bg); }
+	.role-list, .room-list { display: grid; margin: 12px 0; }
+	.role-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) auto; gap: 10px; align-items: end; padding: 12px 0; border-top: var(--w-bw) solid var(--w-line); }
 	label { display: grid; gap: 5px; font: 600 calc(12px * var(--w-fs, 1)) var(--w-sans); color: var(--w-mute); }
 	input, select { min-width: 0; min-height: 36px; padding: 7px 10px; border: var(--w-bw, 1px) solid var(--w-line-strong); border-radius: calc(10px * var(--w-rs, 1)); background: var(--w-sink); color: var(--w-text); font: 400 calc(14px * var(--w-fs, 1)) var(--w-sans); }
 	input:focus, select:focus { outline: none; border-color: var(--w-accent); box-shadow: var(--w-ring); }

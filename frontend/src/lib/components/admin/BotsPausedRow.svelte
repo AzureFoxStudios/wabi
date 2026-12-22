@@ -221,7 +221,7 @@
 {/if}
 
 <style>
-	.bots-paused { display: grid; gap: 10px; padding: 20px; margin-bottom: 18px; border: var(--w-bw, 1px) solid var(--w-line); border-radius: calc(14px * var(--w-rs, 1)); background: var(--w-bg2); font: 400 calc(13.5px * var(--w-fs, 1))/1.5 var(--w-sans); color: var(--w-text); }
+	.bots-paused { display: grid; gap: 10px; padding: 24px 0; border-top: var(--w-bw) solid var(--w-line); font: 400 calc(13.5px * var(--w-fs, 1))/1.5 var(--w-sans); color: var(--w-text); }
 	.is-paused { border-color: color-mix(in srgb, var(--w-warn) 60%, transparent); }
 	.bots-paused > .w-srow { padding-top: 0; }
 	h3 { margin: 0; font: 600 calc(16px * var(--w-fs, 1))/1.4 var(--w-sans); color: var(--w-text); }
@@ -244,7 +244,7 @@
 	summary:focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; }
 	ul { display: grid; gap: 6px; margin: 8px 0 0; padding-inline-start: 18px; color: var(--w-mute); }
 	@media (max-width: 640px) {
-		.bots-paused { padding: 14px; }
+		.bots-paused { padding: 20px 0; }
 		input { max-width: none; min-height: 44px; }
 		.choices > button { flex: 1 1 auto; min-height: 44px; }
 	}

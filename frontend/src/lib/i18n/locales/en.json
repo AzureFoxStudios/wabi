@@ -6793,6 +6793,7 @@
     "silenced_value": "{volume}%, silenced"
   },
   "aul": {
+    "region": "People on this server",
     "search_aria": "Search server members",
     "updating_badges": "Updating badges for {username}…",
     "reconnect_badges": "Reconnect to change badges.",

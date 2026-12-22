@@ -6793,6 +6793,7 @@
     "silenced_value": "{volume} %, silenciado"
   },
   "aul": {
+    "region": "Personas de este servidor",
     "search_aria": "Buscar miembros del servidor",
     "updating_badges": "Actualizando insignias de {username}…",
     "reconnect_badges": "Vuelve a conectarte para cambiar las insignias.",

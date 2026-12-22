@@ -10,7 +10,6 @@
 	import '../styles/controls-kit.css';
 	import '../styles/stage-skin.css';
 	import '../styles/settings-skin.css';
-	import '../styles/admin-skin.css';
 	import '../styles/modal-skin.css';
 	import '../styles/panels-skin.css';
 	import '../styles/desktop-shell.css';

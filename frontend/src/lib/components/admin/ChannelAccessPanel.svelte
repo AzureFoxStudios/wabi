@@ -190,19 +190,19 @@
 {/if}
 
 <style>
-	.channels-center { padding: 20px; border: var(--w-bw, 1px) solid var(--w-line); border-radius: calc(14px * var(--w-rs, 1)); background: var(--w-bg2); margin-bottom: 18px; }
+	.channels-center { padding: 24px 0; border-top: var(--w-bw) solid var(--w-line); }
 	.cc-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 14px; }
 	h3 { margin: 0; font: 600 calc(22px * var(--w-fs, 1))/1.2 var(--w-serif); color: var(--w-text); }
 	.cc-head p { margin: 4px 0 0; font: 400 calc(13.5px * var(--w-fs, 1))/1.5 var(--w-sans); color: var(--w-mute); }
 	.cc-count { font: 500 calc(12px * var(--w-fs, 1)) var(--w-mono); color: var(--w-faint); white-space: nowrap; }
 	.cc-note { margin: 0 0 12px; padding: 8px 12px; border: var(--w-bw, 1px) solid var(--w-line); border-radius: calc(10px * var(--w-rs, 1)); background: var(--w-bg); font: 500 calc(13px * var(--w-fs, 1)) var(--w-sans); color: var(--w-mute); }
 	.cc-error { border-color: color-mix(in srgb, var(--w-danger) 60%, transparent); color: var(--w-danger); }
-	.cc-create { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; padding: 12px; margin-bottom: 14px; border: var(--w-bw, 1px) dashed var(--w-line-strong); border-radius: calc(12px * var(--w-rs, 1)); }
+	.cc-create { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; padding-bottom: 20px; }
 	.cc-field { display: grid; gap: 4px; flex: 1 1 200px; font: 600 calc(11.5px * var(--w-fs, 1)) var(--w-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--w-faint); }
 	.cc-field.cc-type { flex: 0 1 180px; }
 	.cc-empty { color: var(--w-mute); font: 400 calc(14px * var(--w-fs, 1)) var(--w-sans); }
 	.cc-table { overflow-x: auto; }
-	.cc-row { display: grid; grid-template-columns: minmax(160px, 2fr) 90px 110px 110px minmax(180px, 1.4fr) 130px; gap: 12px; align-items: center; padding: 10px 4px; border-top: var(--w-bw, 1px) solid var(--w-line); min-width: 840px; }
+	.cc-row { display: grid; grid-template-columns: minmax(160px, 2fr) 90px 110px 110px minmax(180px, 1.4fr) 130px; gap: 12px; align-items: center; padding: 10px 0; border-top: var(--w-bw, 1px) solid var(--w-line); min-width: 840px; }
 	.cc-row--head { border-top: 0; padding-top: 0; font: 600 calc(11px * var(--w-fs, 1)) var(--w-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--w-faint); }
 	.cc-name { display: grid; gap: 2px; min-width: 0; }
 	.cc-name b { font: 600 calc(14.5px * var(--w-fs, 1)) var(--w-sans); color: var(--w-text); }

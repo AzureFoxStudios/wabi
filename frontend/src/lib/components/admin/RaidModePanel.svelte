@@ -33,12 +33,49 @@
 	onMount(() => { void refresh(); });
 </script>
 
-<section class="join-controls">
+<section class="sc-panel join-controls">
 	<div><h2>Temporary join controls</h2><p>{$_('ast.raid_desc')}</p><strong>{loading ? 'Loading…' : active && until ? `Active until ${new Date(until).toLocaleString()}` : 'Normal joining'}</strong></div>
 	<div class="buttons"><button onclick={() => setMinutes(30)} disabled={busy || loading}>30 min</button><button onclick={() => setMinutes(60)} disabled={busy || loading}>1 hour</button><button onclick={() => setMinutes(240)} disabled={busy || loading}>4 hours</button>{#if active}<button onclick={() => setMinutes(0)} disabled={busy || loading}>Turn off</button>{/if}</div>
 	{#if error}<p class="error" role="alert">{error}</p>{/if}
 </section>
 
 <style>
-	.join-controls{display:grid;gap:12px;margin-bottom:18px;padding:18px;border:1px solid var(--w-line-strong);border-radius:16px;background:var(--w-raise)}h2{margin:0 0 5px;font-size:1.1rem}.join-controls p{margin:0 0 8px;color:var(--w-mute)}.join-controls strong{font-size:.87rem}.buttons{display:flex;flex-wrap:wrap;gap:8px}.buttons button{border:1px solid var(--w-line-strong);border-radius:9px;background:var(--w-bg2);color:var(--w-text);padding:8px 12px;font:inherit;cursor:pointer}.buttons button:disabled{opacity:.5}.error{color:var(--w-danger)}
+	.join-controls p {
+		max-width: 68ch;
+		margin: 4px 0 12px;
+		color: var(--w-mute);
+		font: var(--w-t-small);
+	}
+	.join-controls strong {
+		font: var(--w-t-label);
+	}
+	.buttons {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+	}
+	.buttons button {
+		min-height: 32px;
+		padding: 0 12px;
+		border: var(--w-bw) solid var(--w-line-strong);
+		border-radius: var(--radius-md);
+		background: transparent;
+		color: var(--w-text);
+		font: var(--w-t-label-sm);
+		cursor: pointer;
+	}
+	.buttons button:hover:not(:disabled) {
+		background: var(--w-raise);
+	}
+	.buttons button:disabled {
+		opacity: 0.5;
+	}
+	.join-controls .error {
+		color: var(--w-danger);
+	}
+	@media (pointer: coarse) {
+		.buttons button {
+			min-height: 44px;
+		}
+	}
 </style>

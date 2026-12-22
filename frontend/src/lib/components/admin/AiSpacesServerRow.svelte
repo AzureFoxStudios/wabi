@@ -149,7 +149,7 @@
 {/if}
 
 <style>
-	.ai-row { display: grid; gap: 10px; padding: 20px; margin-bottom: 18px; border: var(--w-bw, 1px) solid var(--w-line); border-radius: calc(14px * var(--w-rs, 1)); background: var(--w-bg2); }
+	.ai-row { display: grid; gap: 10px; padding: 24px 0; border-top: var(--w-bw) solid var(--w-line); }
 	.ai-row > .w-btn { justify-self: start; }
 	h3 { margin: 0; font: 600 calc(18px * var(--w-fs, 1))/1.2 var(--w-serif); color: var(--w-text); }
 	.ai-note { margin: 0; color: var(--w-mute); font: 400 calc(13px * var(--w-fs, 1))/1.5 var(--w-sans); }

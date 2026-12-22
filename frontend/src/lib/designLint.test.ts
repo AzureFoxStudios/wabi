@@ -43,8 +43,6 @@ const LEDGER: Record<string, Partial<Record<Rule, number>>> = {
 	'styles/animations.css': { legacy: 3 },
 	'styles/base.css': { legacy: 4 },
 	'styles/character.css': { rgb: 2 },
-	'styles/components/admin-tab.css': { hex: 5, rgb: 13, legacy: 56 },
-	'styles/components/admin-workbench.css': { legacy: 30 },
 	'styles/components/chat-core.css': { hex: 3, rgb: 2, legacy: 26 },
 	'styles/components/chat-mobile.css': { rgb: 2, legacy: 14, named: 2, frost: 2 },
 	'styles/components/controls.css': { legacy: 5 },
