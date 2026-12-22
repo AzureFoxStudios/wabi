@@ -2637,11 +2637,55 @@ async fn albums_in_an_encrypted_room_need_every_members_own_agreement() {
     .await;
     assert_ne!(status, StatusCode::OK, "album agreement must not admit plaintext messages");
 
+    // A picture for the album follows the album agreement; the same picture as
+    // a chat attachment stays refused, because messages stay encrypted.
+    let album_picture = |uid: u64, for_album: bool| {
+        let (app, auth, ch) = (app.clone(), bearer(&state, uid), ch.clone());
+        async move {
+            request(
+                &app,
+                Method::POST,
+                "/upload/resumable/init",
+                &auth,
+                json!({"fileName":"cat.png","fileSize":4,"mimeType":"image/png","channelId":ch,"forAlbum":for_album}),
+            )
+            .await
+        }
+    };
+    let (status, started) = album_picture(a, true).await;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    assert_eq!(album_picture(a, false).await.0, StatusCode::FORBIDDEN);
+    let (upload_id, upload_token) = (
+        started["uploadId"].as_str().unwrap().to_string(),
+        started["uploadToken"].as_str().unwrap().to_string(),
+    );
+    let (status, body) = raw_request(
+        &app,
+        Method::PUT,
+        &format!("/upload/resumable/chunk?uploadId={upload_id}&offset=0"),
+        &bearer(&state, a),
+        &[("x-upload-token", upload_token.clone()), ("content-type", "application/octet-stream".into())],
+        b"cat!".to_vec(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
     // a withdraws: closed again for both.
     let (status, body) = agree(a, false).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["albumsAgreed"], false);
     assert_eq!(create(b, "after-withdrawal").await.0, StatusCode::FORBIDDEN);
+    // The picture that was under way can no longer be published, and no new one starts.
+    let (status, body) = request(
+        &app,
+        Method::POST,
+        "/upload/resumable/complete",
+        &bearer(&state, a),
+        json!({"uploadId":upload_id,"uploadToken":upload_token}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(album_picture(b, true).await.0, StatusCode::FORBIDDEN);
 
     // A non-member cannot agree for the room.
     let outsider = user(&state, "album-agree-outsider").await;

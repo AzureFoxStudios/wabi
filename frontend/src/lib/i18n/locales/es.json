@@ -7405,7 +7405,6 @@
     "open_albums_latest": "Abre Álbumes para ver las últimas incorporaciones o añadir más archivos.",
     "upload_done": "La subida terminó. Abre Álbumes para ver lo añadido o haz clic de nuevo para añadir más.",
     "click_first": "Haz clic en cualquier parte de esta fila para añadir la primera imagen, o abre Álbumes para gestionarlo.",
-    "no_file_url": "La subida no devolvió una URL de archivo.",
     "login_upload_albums": "Debes iniciar sesión para subir a los álbumes compartidos.",
     "scope_unknown2": "No se puede determinar el ámbito del álbum activo.",
     "recreate_title": "¿Volver a crear “{name}”?",

@@ -7405,7 +7405,6 @@
     "open_albums_latest": "Open Albums to browse the latest additions or add more files.",
     "upload_done": "Upload finished. Open Albums to browse what was added or click again to add more.",
     "click_first": "Click anywhere on this row to add the first image, or open Albums to manage it.",
-    "no_file_url": "Upload did not return a file URL.",
     "login_upload_albums": "Login is required to upload into shared albums.",
     "scope_unknown2": "Cannot determine the active album scope.",
     "recreate_title": "Recreate “{name}”?",

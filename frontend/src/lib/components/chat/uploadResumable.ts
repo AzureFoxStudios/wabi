@@ -51,6 +51,13 @@ function getUploadAuthHeaders(includeJsonContentType = false): Record<string, st
 	return headers;
 }
 
+/** A refusal in the server's own words (guests, room rules); any other failure keeps its status. */
+async function uploadRefusal(response: Response, fallback: string): Promise<Error> {
+	if (response.status !== 403) return new Error(fallback);
+	const payload = await response.json().catch(() => null);
+	return new Error(typeof payload?.error === 'string' && payload.error.trim() ? payload.error : fallback);
+}
+
 function getResumeStorageKey(realm: string | null, channelId: string, file: File): string {
 	// Legacy unowned resume hints are left untouched, never adopted by a login.
 	return `upload-resume:v2:${JSON.stringify([realm, channelId, file.name, file.size, file.lastModified])}`;
@@ -67,7 +74,9 @@ export async function uploadFileResumable(
 	 * The member's Stop: aborting cancels the request in flight and ends the upload. The resume
 	 * hint is kept, so uploading the same file again continues from the bytes the server holds.
 	 */
-	signal?: AbortSignal
+	signal?: AbortSignal,
+	/** The file goes into an album of the room, so the room's album rule decides whether it may be stored readable. */
+	forAlbum = false
 ): Promise<UploadFileResumableResult> {
 	const serverUrl = getServerUrl();
 	const realm = composerDraftRealm();
@@ -98,7 +107,8 @@ export async function uploadFileResumable(
 			fileSize: file.size,
 			mimeType: file.type || 'application/octet-stream',
 			channelId,
-			videoCompression: videoCompression || null
+			videoCompression: videoCompression || null,
+			...(forAlbum ? { forAlbum: true } : {})
 		})
 	});
 	if (!initResponse.ok) {
@@ -119,19 +129,20 @@ export async function uploadFileResumable(
 						fileSize: file.size,
 						mimeType: file.type || 'application/octet-stream',
 						channelId,
-						videoCompression: videoCompression || null
+						videoCompression: videoCompression || null,
+						...(forAlbum ? { forAlbum: true } : {})
 					})
 				});
 				if (retry.ok) {
 					initResponse = retry;
 				} else {
-					throw new Error(`Resumable init failed (${retry.status})`);
+					throw await uploadRefusal(retry, `Resumable init failed (${retry.status})`);
 				}
 			} else {
-				throw new Error(`Resumable init failed (${initResponse.status}) — please sign in again`);
+				throw await uploadRefusal(initResponse, `Resumable init failed (${initResponse.status}) — please sign in again`);
 			}
 		} else {
-			throw new Error(`Resumable init failed (${initResponse.status})`);
+			throw await uploadRefusal(initResponse, `Resumable init failed (${initResponse.status})`);
 		}
 	}
 
@@ -188,7 +199,8 @@ export async function uploadFileResumable(
 							fileSize: file.size,
 							mimeType: file.type || 'application/octet-stream',
 							channelId,
-							videoCompression: videoCompression || null
+							videoCompression: videoCompression || null,
+							...(forAlbum ? { forAlbum: true } : {})
 						})
 					});
 					if (!refreshResponse.ok) {
@@ -247,7 +259,7 @@ export async function uploadFileResumable(
 		body: JSON.stringify({ uploadId, uploadToken })
 	});
 	if (!completeResponse.ok) {
-		throw new Error(`Resumable complete failed (${completeResponse.status})`);
+		throw await uploadRefusal(completeResponse, `Resumable complete failed (${completeResponse.status})`);
 	}
 
 	const completeResult = await completeResponse.json();

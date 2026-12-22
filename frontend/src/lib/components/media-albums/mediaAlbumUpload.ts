@@ -1,4 +1,4 @@
-import { getServerUrl } from '$lib/serverUrl';
+import { uploadFileResumable } from '$lib/components/chat/uploadResumable';
 
 export interface UploadedAlbumFile {
 	fileUrl: string;
@@ -7,42 +7,23 @@ export interface UploadedAlbumFile {
 	mimeType: string | null;
 }
 
-export async function uploadAlbumFile(token: string, file: File): Promise<UploadedAlbumFile> {
-	const formData = new FormData();
-	formData.append('file', file, file.name);
-
-	const response = await fetch(`${getServerUrl()}/api/upload`, {
-		method: 'POST',
-		headers: {
-			Authorization: `Bearer ${token}`
-		},
-		body: formData
-	});
-
-	if (!response.ok) {
-		let detail = '';
-		try {
-			const payload = await response.json();
-			detail = payload?.error || '';
-		} catch {
-			detail = await response.text();
-		}
-		throw new Error(detail || `Upload failed (${response.status})`);
-	}
-
-	const payload = await response.json();
-	const fileUrl = typeof payload?.fileUrl === 'string' ? payload.fileUrl : '';
-	if (!fileUrl) {
-		throw new Error('Upload did not return a file URL.');
-	}
-
+/**
+ * Upload a file that will become an album item of the given room. It is an ordinary attachment
+ * of that room, so the server checks that the person may take part there. The admins-only
+ * /api/upload route is for server branding and is never used here.
+ */
+export async function uploadAlbumFile(
+	channelId: string,
+	file: File,
+	isCurrent: () => boolean = () => true
+): Promise<UploadedAlbumFile> {
+	if (!channelId) throw new Error('Open a room first; files are uploaded to a room.');
+	const uploaded = await uploadFileResumable(file, channelId, () => {}, false, undefined, isCurrent, undefined, true);
+	if (!uploaded.fileUrl) throw new Error('Upload did not return a file URL.');
 	return {
-		fileUrl,
-		fileName: typeof payload?.fileName === 'string' ? payload.fileName : file.name,
-		fileSize:
-			typeof payload?.fileSize === 'number' && Number.isFinite(payload.fileSize)
-				? payload.fileSize
-				: file.size,
-		mimeType: typeof payload?.mimeType === 'string' ? payload.mimeType : file.type || null
+		fileUrl: uploaded.fileUrl,
+		fileName: uploaded.fileName,
+		fileSize: uploaded.fileSize,
+		mimeType: file.type || null
 	};
 }

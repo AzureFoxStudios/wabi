@@ -5,6 +5,7 @@ import { addMediaAlbumItem, type MediaAlbumScopeType, type MediaAlbumItem } from
 import { channels, currentChannel } from './socket';
 import { getAuthToken } from './authSession';
 import { getServerUrl } from './serverUrl';
+import { uploadAlbumFile } from './components/media-albums/mediaAlbumUpload';
 import { isDesktopTauri } from './tauri-platform';
 
 export interface GameScreenshotDirectoryCandidate {
@@ -207,55 +208,9 @@ function trimHashMapEntries(map: Record<string, FileHashEntry>, maxSize: number)
 	return trimmed;
 }
 
-async function uploadScreenshotAsset(token: string, file: File): Promise<{
-	fileUrl: string;
-	fileName: string;
-	fileSize: number;
-	mimeType: string;
-}> {
-	const formData = new FormData();
-	formData.append('file', file, file.name);
-
-	const response = await fetch(`${getServerUrl()}/api/upload`, {
-		method: 'POST',
-		headers: {
-			Authorization: `Bearer ${token}`
-		},
-		body: formData
-	});
-
-	if (!response.ok) {
-		let detail = '';
-		try {
-			const payload = await response.json();
-			detail = payload?.error || '';
-		} catch {
-			detail = await response.text();
-		}
-		throw new Error(detail || `Upload failed (${response.status})`);
-	}
-
-	const payload = await response.json();
-	const fileUrl = typeof payload?.fileUrl === 'string' ? payload.fileUrl : '';
-	if (!fileUrl) {
-		throw new Error('Upload did not return a file URL.');
-	}
-
-	return {
-		fileUrl,
-		fileName: typeof payload?.fileName === 'string' ? payload.fileName : file.name,
-		fileSize:
-			typeof payload?.fileSize === 'number' && Number.isFinite(payload.fileSize)
-				? payload.fileSize
-				: file.size,
-		// Finding 32: preserve MIME from the File (set from screenshot payload)
-		mimeType: file.type || 'application/octet-stream'
-	};
-}
-
 // Parallel upload with concurrency limit
 async function uploadMultipleAssets(
-	token: string,
+	channelId: string,
 	files: { file: File; path: string; hash: string }[]
 ): Promise<{
 	success: {
@@ -285,7 +240,9 @@ async function uploadMultipleAssets(
 		const results = await Promise.all(
 			batch.map(async ({ file, path, hash }) => {
 				try {
-					const result = await uploadScreenshotAsset(token, file);
+					const uploaded = await uploadAlbumFile(channelId, file);
+					// Finding 32: preserve MIME from the File (set from screenshot payload)
+					const result = { ...uploaded, mimeType: uploaded.mimeType || 'application/octet-stream' };
 					return { success: true, path, hash, ...result };
 				} catch (error) {
 					return { success: false, path, error: error instanceof Error ? error.message : 'Unknown error' };
@@ -471,7 +428,7 @@ async function importAvailableGameScreenshotsOnce(): Promise<GameScreenshotPipeR
 	}
 
 	// Upload in parallel batches
-	const uploadResult = await uploadMultipleAssets(token, uploadQueue);
+	const uploadResult = await uploadMultipleAssets(scope.scopeId, uploadQueue);
 
 	// Add to album
 	for (const uploaded of uploadResult.success) {

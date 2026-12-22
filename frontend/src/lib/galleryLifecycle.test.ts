@@ -81,6 +81,7 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 	mock.module('$app/environment', () => ({ browser: false, dev: false, building: false }));
 	mock.module('$lib/authSession', () => ({
 		getAuthToken: () => authToken,
+		getGuestSessionId: () => null,
 		authSessionGeneration: () => 0,
 		onAuthSessionCleared: (fn: (server: string) => void) => {
 			sessionClearListeners.add(fn);
@@ -110,7 +111,9 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 			return { id: addedItems.length, albumId, ...payload, uploadedBy: 7, uploadedAt: Date.now() };
 		}
 	}));
+	mock.module('$lib/composerDraftState', () => ({ composerDraftRealm: () => 'test-realm' }));
 	mock.module('./groupAccess', () => ({
+		captureGroupAccess: () => () => !membershipDenied,
 		groupMembership: {
 			realm: () => 'test-realm',
 			onContextChanged: (fn: () => void) => {
@@ -333,16 +336,18 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 			resetDeps();
 			const workspace = createGalleryWorkspace();
 			albumsResult = [album(1)];
-			let calls = 0;
-			(globalThis as Record<string, unknown>).fetch = async (url: unknown) => {
+			const inits: Array<Record<string, unknown>> = [];
+			(globalThis as Record<string, unknown>).fetch = async (url: unknown, init?: RequestInit) => {
 				uploadCalls.push(String(url));
-				calls += 1;
-				if (calls === 4) throw new Error('network blew up');
-				return {
-					ok: true,
-					status: 200,
-					json: async () => ({ fileUrl: `/uploads/ok-${calls}.png`, fileName: `ok-${calls}.png`, fileSize: 4 })
-				};
+				const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body });
+				if (String(url).endsWith('/init')) {
+					const body = JSON.parse(String(init?.body));
+					inits.push(body);
+					if (body.fileName === 'bad-clip.mp4') throw new Error('network blew up');
+					return ok({ uploadId: `u${inits.length}`, uploadToken: 't', uploadedBytes: 0 });
+				}
+				if (String(url).includes('/chunk')) return ok({ uploadedBytes: (init?.body as Blob).size });
+				return ok({ fileUrl: `/uploads/ok-${inits.length}.png` });
 			};
 			itemsImpl = async (albumId) => ({ album: album(albumId), items: [] });
 			const result = await workspace.uploadGalleryImages('channel-a', [
@@ -361,6 +366,10 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 			expect(mimes).toContain('image/png');
 			expect(mimes).toContain('image/jpeg');
 			expect(mimes).toContain('video/mp4');
+			// Pictures go in as attachments of this room, whose rules then apply. The bare
+			// /api/upload route is for server branding and turns members away.
+			expect(inits.every((init) => init['channelId'] === 'channel-a' && init['forAlbum'] === true)).toBe(true);
+			expect(uploadCalls.some((url) => url.endsWith('/api/upload'))).toBe(false);
 			workspace.dispose();
 		});
 

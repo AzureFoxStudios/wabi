@@ -403,7 +403,7 @@
 		isUploadingAlbumFile = true;
 		clearError();
 		try {
-			const uploaded = await uploadAlbumFile(token, draftUploadFile);
+			const uploaded = await uploadAlbumFile(scopeId, draftUploadFile);
 			await addMediaAlbumItem(token, selectedAlbumId, {
 				attachmentUrl: uploaded.fileUrl,
 				attachmentName: uploaded.fileName,
