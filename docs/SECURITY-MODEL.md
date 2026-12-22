@@ -346,7 +346,7 @@ with a new token pair that continues the caller's sign-in; every other session i
 still cut off. When guest access closes, every guest account gets the account
 cut-off and a guest refresh answers 401.
 
-Push (same change): a Web Push record in `web_push.json` remembers the session
+Push (same branch): a Web Push record in `web_push.json` remembers the session
 that registered it. Nothing is sent while the account is banned, switched off or
 missing, and a record whose session was cut off (account sign-out, staff reset,
 ban, sign-everyone-out, a password change elsewhere, or the end of its sign-in) is
@@ -360,10 +360,8 @@ HTTP endpoints:
   `/ws` call-state connections (closed at their next once-a-second check) and its
   push devices. A plain-`jti` token revokes only itself, as before. A valid bot key gets
   403. It does not end Lore connect tokens, bot keys or a media connection on the
-  experimental LiveKit relay by itself; the experimental LiveKit removal
-  (`docs/deployment/SHARED_MEDIA_NODE_SETUP.md`, section 4c), on the branch only
-  since 22 December 2026, asks for that. The web and desktop app do not call
-  this route yet; the terminal client does.
+  experimental LiveKit relay. On the branch the web and desktop app do not call
+  it yet; the terminal client does.
 - `POST /api/admin/revoke/user`  `{ "userId": <id> }` (admin + step-up; only the owner may target another administrator)
 - `POST /api/admin/revoke/token` `{ "jti": "<id>" }` (owner only: a `jti`
   names no account, so no rank comparison is possible)
