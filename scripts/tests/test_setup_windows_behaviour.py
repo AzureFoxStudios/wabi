@@ -76,6 +76,49 @@ $out = [ordered]@{
 Write-Output ("WABI-RESULT-JSON:" + ($out | ConvertTo-Json -Depth 5 -Compress))
 '''
 
+# Many cases in one PowerShell process, optionally under other regional settings.
+# A case either runs Write-WabiEnvFiles against a folder or calls one function.
+BATCH_RUNNER = r'''param(
+  [string]$ScriptPath,
+  [string]$CasesPath,
+  [string]$ResultPath,
+  [string]$Culture = ""
+)
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($ScriptPath, [ref]$null, [ref]$null)
+foreach ($function in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) {
+  . ([scriptblock]::Create($function.Extent.Text))
+}
+if ($Culture) {
+  [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::GetCultureInfo($Culture)
+  if ([System.Globalization.CultureInfo]::CurrentCulture.Name -cne $Culture) { throw "The regional settings are not $Culture" }
+}
+$results = foreach ($case in @([System.IO.File]::ReadAllText($CasesPath) | ConvertFrom-Json)) {
+  $arguments = @{}
+  foreach ($argument in $case.Arguments.PSObject.Properties) { $arguments[$argument.Name] = $argument.Value }
+  $said = [System.Collections.Generic.List[string]]::new()
+  $script:returned = $null
+  $steps = @()
+  $failure = ""
+  $stopped = $false
+  try {
+    & $case.Function @arguments 6>&1 | ForEach-Object {
+      if ($_ -is [System.Management.Automation.InformationRecord]) { $said.Add("$_") } else { $script:returned = $_ }
+    }
+    if ($case.Function -ceq 'Write-WabiEnvFiles') {
+      $steps = @(Get-WabiNextSteps -Result $script:returned -ComposeDisplay "docker compose" |
+        ForEach-Object { [ordered]@{ Text = $_.Text; Color = $_.Color } })
+    }
+  } catch {
+    $stopped = $true
+    $failure = $_.Exception.Message
+  }
+  [ordered]@{ Stopped = $stopped; Error = $failure; Said = $said.ToArray(); Result = $script:returned; NextSteps = $steps }
+}
+[System.IO.File]::WriteAllText($ResultPath, (ConvertTo-Json -InputObject @($results) -Depth 6))
+'''
+
 SYNTAX_RUNNER = r'''param([string]$ScriptPath)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
@@ -176,6 +219,29 @@ def run_env_files(env_text: str | None, public_ip: str, enable_turn: bool, giphy
         root = make_root(tmp_path, env_text, extra_files)
         return run_in_root(tmp_path, root, public_ip, enable_turn, giphy=giphy, script=script,
                            relative_root=relative_root)
+
+
+def run_functions(tmp_path: pathlib.Path, calls: list[tuple[str, dict]], culture: str = '',
+                  script: pathlib.Path | None = None) -> list[dict]:
+    """Call functions of the script in one PowerShell process, in order.
+
+    Each answer holds stopped, error, said (the lines printed), result and
+    next_steps. culture names the regional settings to run under.
+    """
+    runner = tmp_path / 'batch.ps1'
+    runner.write_text(BATCH_RUNNER)
+    cases = tmp_path / 'cases.json'
+    cases.write_text(json.dumps([{'Function': name, 'Arguments': arguments} for name, arguments in calls]))
+    results = tmp_path / 'results.json'
+    done = run_pwsh(runner, '-ScriptPath', str(script or WINDOWS), '-CasesPath', str(cases),
+                    '-ResultPath', str(results), *(['-Culture', culture] if culture else []))
+    if done.returncode != 0:
+        raise AssertionError(f'the batch runner failed: {done.stderr[-2000:]}')
+    answers = json.loads(results.read_text(encoding='utf-8'))
+    if len(answers) != len(calls):
+        raise AssertionError(f'{len(calls)} calls gave {len(answers)} answers')
+    return [{'stopped': a['Stopped'], 'error': a['Error'], 'said': a['Said'], 'result': a['Result'],
+             'next_steps': a['NextSteps']} for a in answers]
 
 
 def env_lines(raw: bytes | None) -> dict[str, list[str]]:
@@ -1076,6 +1142,159 @@ class WindowsRerunKeysTest(unittest.TestCase):
         self.assertEqual(out['code'], 0, out['stderr'][-2000:])
         self.assertFalse(env_lines(out['env'])['JWT_SECRET'] == [FAKE_JWT_SECRET], 'the mutant kept the key')
         self.assertIn('everyone signs in again', out['stdout'])
+
+
+ZERO_WIDTH_SPACE = '\u200b'
+
+
+@unittest.skipUnless(HAVE_PWSH, 'pwsh not installed')
+class WindowsEnvReadingTest(unittest.TestCase):
+    """What the script makes of .env lines, and what it leaves alone.
+
+    Fake values only. Each test runs all its cases in one PowerShell process.
+    What these cannot prove: how Windows PowerShell 5.1 reads or compares text,
+    or that a real server and coturn start with the files.
+    """
+    PUBLIC = '203.0.113.5'
+    URI = f'turn:{PUBLIC}:3478'
+    KEYS = f'JWT_SECRET={FAKE_JWT_SECRET}\nTURN_HMAC_KEY={FAKE_RELAY_KEY}\n'
+    # The relay as this script itself switched it on.
+    OWN_RELAY = (f'WABI_TURN_ENABLED=true\nWABI_TURN_URI={URI}\n'
+                 f'SETUP_WINDOWS_CALL_RELAY_SWITCH=true\nSETUP_WINDOWS_CALL_RELAY_URI={URI}\n')
+
+    def setUp(self):
+        if PWSH_ERROR:
+            self.fail(PWSH_ERROR)
+
+    def run_all(self, cases: dict[str, dict], culture: str = '', script: pathlib.Path | None = None) -> dict[str, dict]:
+        """Run the script once for each named case, each in a folder of its own.
+
+        A case holds env (the old .env text) and, when they differ from a run
+        at a public address with the relay chosen: files, public_ip,
+        enable_turn, and runs (how often it runs; the last run is returned).
+        """
+        with tempfile.TemporaryDirectory(prefix='wabi-win-reading-') as tmp:
+            tmp_path = pathlib.Path(tmp)
+            roots, calls = {}, []
+            for number, (name, case) in enumerate(cases.items()):
+                (tmp_path / str(number)).mkdir()
+                roots[name] = make_root(tmp_path / str(number), case.get('env'), case.get('files'))
+                arguments = {'Root': str(roots[name]), 'ResolvedDomain': '',
+                             'ResolvedPublicIp': case.get('public_ip', self.PUBLIC),
+                             'EnableTurn': case.get('enable_turn', True), 'ResolvedGiphyApiKey': ''}
+                calls += [(name, arguments)] * case.get('runs', 1)
+            answers = run_functions(tmp_path, [('Write-WabiEnvFiles', arguments) for _, arguments in calls],
+                                    culture=culture, script=script)
+            outs = {name: answer for (name, _), answer in zip(calls, answers)}
+            for name, out in outs.items():
+                root = roots[name]
+                out['env'] = (root / '.env').read_bytes() if (root / '.env').is_file() else None
+                out['old'] = (cases[name].get('env') or '').encode('utf-8')
+                out['copies'] = [p.name for p in root.glob('.env.bak-*')]
+                out['text'] = '\n'.join([*out['said'], *(step['Text'] for step in out['next_steps'])])
+            return outs
+
+    def ok(self, out: dict) -> dict:
+        # The script's own messages never hold a value of .env.
+        self.assertFalse(out['stopped'], f'the script stopped: {out["error"][:2000]}')
+        self.assertIsNotNone(out['env'], '.env was not written')
+        return out
+
+    def assert_stopped(self, out: dict, words: str):
+        self.assertTrue(out['stopped'], 'the script did not stop')
+        self.assertIn(words, out['error'])
+        self.assertTrue((out['env'] or b'') == out['old'], '.env changed although the script stopped')
+        self.assertEqual(out['copies'], [])
+
+    def assert_kept(self, out: dict):
+        """Every old line is still there, as written and in place. Never prints one."""
+        old = out['old'].decode('utf-8').splitlines()
+        self.assertTrue(out['env'].decode('utf-8').splitlines()[:len(old)] == old, 'a line that should be kept changed')
+
+    def assert_not_shown(self, out: dict, *values: str):
+        for value in values:
+            self.assertFalse(value in out['text'] + out['error'], 'the output holds a key or part of one')
+
+    # Regional settings and characters nobody sees
+
+    def test_thai_regional_settings_change_nothing(self):
+        # There a text search that follows the regional settings finds ' #' and
+        # '/' at the start of any text.
+        cases = {
+            'a sign-in key': {'env': self.KEYS, 'files': SEGMENT},
+            'the other sign-in key name': {'env': f'WABI_JWT_KEY={FAKE_WABI_JWT_KEY}\n', 'files': SEGMENT},
+            'a second run': {'runs': 2},
+            "the server's own key file": {'env': f'TURN_HMAC_KEY={FAKE_RELAY_KEY}\n', 'files': OWN_KEY},
+        }
+        outs = self.run_all(cases, culture='th-TH')
+        for name, out in outs.items():
+            with self.subTest(case=name):
+                self.ok(out)
+                self.assert_kept(out)
+                if name != 'a second run':
+                    self.assertNotIn('Made a new sign-in key', out['text'])
+                self.assertEqual(env_lines(out['env'])['WABI_TURN_ENABLED'], ['true'])
+        self.assertNotIn('Made a new TURN_HMAC_KEY', outs['a sign-in key']['text'])
+        self.assertNotIn('Made a new TURN_HMAC_KEY', outs["the server's own key file"]['text'])
+        self.assertIn('.env (unchanged)', outs['a second run']['text'])
+        # A $ is still noticed, and a comment is still a comment.
+        outs = self.run_all({
+            'a key with a $': {'env': 'JWT_SECRET=q7$test\n', 'files': SEGMENT},
+            'a $ in a comment': {'env': 'JWT_SECRET=' + 'b' * 32 + ' # costs $5\n', 'files': SEGMENT},
+        }, culture='th-TH')
+        for name, out in outs.items():
+            with self.subTest(case=name):
+                self.ok(out)
+                self.assert_kept(out)
+                self.assertEqual('cannot be sure how Compose reads the JWT_SECRET line' in out['text'],
+                                 name == 'a key with a $')
+
+    def test_a_domain_is_read_the_same_under_thai_settings(self):
+        values = {'chat.example.org': 'chat.example.org', 'https://chat.example.org/x': 'chat.example.org',
+                  'HTTP://Chat.Example.org': 'chat.example.org', 'https.example.org': 'https.example.org',
+                  'no': '', 'not a domain': None}
+        with tempfile.TemporaryDirectory(prefix='wabi-win-domain-') as tmp:
+            answers = run_functions(pathlib.Path(tmp), [('Normalize-DomainValue', {'Value': v}) for v in values],
+                                    culture='th-TH')
+        for (value, expected), answer in zip(values.items(), answers):
+            with self.subTest(value=value):
+                self.assertFalse(answer['stopped'], answer['error'])
+                self.assertEqual(answer['result'], expected)
+
+    def test_a_public_example_in_capitals_is_known_under_turkish_settings(self):
+        # There a capital I is not the capital of i.
+        out = self.ok(self.run_all({'example': {'env': 'JWT_SECRET=REPLACE_WITH_LONG_RANDOM_JWT_SECRET\n',
+                                                'files': SEGMENT}}, culture='tr-TR')['example'])
+        self.assertIn('JWT_SECRET in .env was a public example value. Made a new one', out['text'])
+
+    def test_a_character_nobody_sees_is_part_of_the_value(self):
+        # PowerShell's -eq and -ceq skip a zero-width space, a soft hyphen and a
+        # byte-order mark; Compose hands them to the server and to coturn.
+        for mark in (ZERO_WIDTH_SPACE, '\u00ad', '\ufeff'):
+            outs = self.run_all({
+                'secret': {'env': f'{self.KEYS}WABI_TURN_SECRET={FAKE_RELAY_KEY}{mark}\n'},
+                'switch': {'env': f'{self.KEYS}WABI_TURN_ENABLED=true{mark}\nWABI_TURN_URI={self.URI}\n'},
+                'own switch': {'env': self.KEYS + self.OWN_RELAY.replace('ENABLED=true', f'ENABLED=true{mark}')},
+                'answer': {'env': f'{self.KEYS}TURN_EXTERNAL_IP={self.PUBLIC}{mark}\n'},
+                'sign-in key': {'env': f'JWT_SECRET=dev-secret-change-in-production{mark}\n', 'files': SEGMENT},
+            })
+            with self.subTest(mark=ascii(mark), case='secret'):
+                # coturn would refuse the server's relay passwords.
+                out = self.ok(outs['secret'])
+                self.assertEqual(env_lines(out['env'])['WABI_TURN_ENABLED'], ['false'])
+                self.assertEqual(out['result']['RelayReason'], 'secret-differs')
+            for name in ('switch', 'own switch'):
+                with self.subTest(mark=ascii(mark), case=name):
+                    self.assert_stopped(outs[name], 'The server refuses to start unless it is true or false')
+                    self.assertIn('holds a character that may not show here', outs[name]['error'])
+            with self.subTest(mark=ascii(mark), case='answer'):
+                self.assertTrue(env_lines(self.ok(outs['answer'])['env'])['TURN_EXTERNAL_IP'] == [self.PUBLIC],
+                                'the old address is still there')
+            with self.subTest(mark=ascii(mark), case='sign-in key'):
+                # Not the development key, and long enough: the server accepts it.
+                out = self.ok(outs['sign-in key'])
+                self.assert_kept(out)
+                self.assertNotIn('everyone signs in again', out['text'])
 
 
 if __name__ == '__main__':

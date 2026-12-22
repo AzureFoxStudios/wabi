@@ -1729,9 +1729,10 @@ class WindowsSetupCallRelayTest(unittest.TestCase):
         self.assertIsNotNone(names, 'the list of answer names is missing')
         for name in ('JWT_SECRET', 'TURN_HMAC_KEY'):
             self.assertNotIn(name, names.group(1), f'{name} is still written on every run')
-        # The relay secret is compared with the key in force, letter case included.
-        self.assertIn('$secretText -cne $turnSecret', self.function_body())
-        self.assertNotIn('$secretText -ne $turnSecret', text)
+        # The relay secret is compared with the key in force character for
+        # character; -ne and -cne skip characters nobody sees.
+        self.assertIn('Test-WabiSameText $secretText $turnSecret', self.function_body())
+        self.assertNotRegex(text, r'\$secretText -c?ne \$turnSecret')
 
     def test_script_is_plain_ascii(self):
         # Windows PowerShell 5.1 reads a script without a byte-order mark in the

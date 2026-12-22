@@ -29,6 +29,16 @@ function Write-Bad {
   Write-Host "  [x]  $Message" -ForegroundColor Red
 }
 
+# True when two texts are the same, character for character. -eq, -ceq and -in
+# skip characters nobody sees (a zero-width space, a soft hyphen, a byte-order
+# mark), so a value from .env is compared with this, or with a pattern. In the
+# same way IndexOf, StartsWith and EndsWith follow the PC's regional settings
+# unless they are told Ordinal: under Thai settings IndexOf(' #') is always 0.
+function Test-WabiSameText {
+  param([AllowNull()][string]$One, [AllowNull()][string]$Other)
+  return [string]::Equals($One, $Other, [System.StringComparison]::Ordinal)
+}
+
 function Read-TrimmedLine {
   param([string]$Prompt)
   return (Read-Host $Prompt).Trim()
@@ -51,13 +61,13 @@ function Normalize-DomainValue {
     return ""
   }
 
-  if ($next.StartsWith("https://")) {
+  if ($next.StartsWith("https://", [System.StringComparison]::Ordinal)) {
     $next = $next.Substring(8)
-  } elseif ($next.StartsWith("http://")) {
+  } elseif ($next.StartsWith("http://", [System.StringComparison]::Ordinal)) {
     $next = $next.Substring(7)
   }
 
-  $slashIndex = $next.IndexOf("/")
+  $slashIndex = $next.IndexOf("/", [System.StringComparison]::Ordinal)
   if ($slashIndex -ge 0) {
     $next = $next.Substring(0, $slashIndex)
   }
@@ -211,7 +221,7 @@ function ConvertFrom-EnvValue {
     $close = $text.IndexOf($text[0], 1)
     if ($close -gt 0) { return $text.Substring(1, $close - 1) }
   }
-  $comment = $text.IndexOf(' #')
+  $comment = $text.IndexOf(' #', [System.StringComparison]::Ordinal)
   if ($comment -ge 0) { $text = $text.Substring(0, $comment) }
   return $text.Trim()
 }
@@ -349,7 +359,7 @@ function Get-WabiEnvKeysPlan {
       }
       $oldValue = ConvertFrom-EnvValue $entry.Value
       $newValue = $answerMap[$name]
-      if ($oldValue -ceq $newValue) {
+      if (Test-WabiSameText $oldValue $newValue) {
         $newLines.Add($entry.Raw)
       } else {
         # Keep what comes before the value: leading blanks, "export ", the name and '='.
@@ -375,7 +385,7 @@ function Get-WabiEnvKeysPlan {
     Differs = -not (Test-WabiSameLines $oldLines $newLines.ToArray())
     Lines = $newLines.ToArray()
     NewLine = $(if ($oldText.Contains("`r`n")) { "`r`n" } else { "`n" })
-    EndsWithNewLine = ($oldText.Length -eq 0) -or $oldText.EndsWith("`n") -or $oldText.EndsWith("`r")
+    EndsWithNewLine = ($oldText.Length -eq 0) -or $oldText.EndsWith("`n", [System.StringComparison]::Ordinal) -or $oldText.EndsWith("`r", [System.StringComparison]::Ordinal)
     Changes = $changes.ToArray(); Repeated = $repeated.ToArray(); Copy = $null
   }
 }
@@ -397,7 +407,7 @@ function Get-WabiWholeFilePlan {
     Differs = -not (Test-WabiSameLines ([System.IO.File]::ReadAllLines($Path)) $newLines)
     Lines = $newLines
     NewLine = $(if ($oldText.Contains("`r`n")) { "`r`n" } else { "`n" })
-    EndsWithNewLine = ($oldText.Length -eq 0) -or $oldText.EndsWith("`n") -or $oldText.EndsWith("`r")
+    EndsWithNewLine = ($oldText.Length -eq 0) -or $oldText.EndsWith("`n", [System.StringComparison]::Ordinal) -or $oldText.EndsWith("`r", [System.StringComparison]::Ordinal)
     Changes = @(); Repeated = @(); Copy = $null
   }
 }
@@ -498,7 +508,7 @@ function Test-WabiEnvValuePlain {
     if ($inner.Contains('\')) { return $false }
     return ($text[0] -eq [char]"'") -or (-not $inner.Contains('$'))
   }
-  $comment = $text.IndexOf(' #')
+  $comment = $text.IndexOf(' #', [System.StringComparison]::Ordinal)
   if ($comment -ge 0) { $text = $text.Substring(0, $comment) }
   return -not $text.Contains('$')
 }
@@ -539,7 +549,9 @@ function Get-WabiEnvKeyLines {
 function Test-WabiExampleValue {
   param([AllowNull()][string]$Value)
   if ([string]::IsNullOrEmpty($Value)) { return $false }
-  return [regex]::IsMatch($Value, '^(?:replace_me|replace_with|your_)', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+  # CultureInvariant: under Turkish settings a capital I is not the capital of i.
+  return [regex]::IsMatch($Value, '^(?:replace_me|replace_with|your_)',
+    ([System.Text.RegularExpressions.RegexOptions]::IgnoreCase -bor [System.Text.RegularExpressions.RegexOptions]::CultureInvariant))
 }
 
 # What the server makes of a sign-in key: validate_jwt_secret in
@@ -557,7 +569,7 @@ function Test-WabiJwtKey {
   $reason = ""
   if ($trimmed.Length -eq 0) {
     $reason = "it is empty"
-  } elseif ($trimmed -ceq 'dev-secret-change-in-production') {
+  } elseif (Test-WabiSameText $trimmed 'dev-secret-change-in-production') {
     $reason = "it is the known development key"
   } elseif ([System.Text.Encoding]::UTF8.GetByteCount($trimmed) -lt 32) {
     $reason = "it is shorter than 32 characters"
@@ -899,16 +911,20 @@ function Write-WabiEnvFiles {
   $uriText = ConvertFrom-EnvValue $existingRelay['WABI_TURN_URI']
   $secretText = ConvertFrom-EnvValue $existingRelay['WABI_TURN_SECRET']
   # A mark on more than one line is not this script's: what it marks counts as hand-written.
+  # A switch mark that is not exactly true or false is no mark.
   $markSwitch = if ($switchMarkRepeated) { "" } else { (ConvertFrom-EnvValue $existingRelay['SETUP_WINDOWS_CALL_RELAY_SWITCH']).ToLowerInvariant() }
+  if ($markSwitch -cnotmatch '^(?:true|false)\z') { $markSwitch = "" }
   $markUri = if ($uriMarkRepeated) { "" } else { ConvertFrom-EnvValue $existingRelay['SETUP_WINDOWS_CALL_RELAY_URI'] }
 
   # Values the server refuses to start with stop the script before anything is written.
-  if ($hasEnabled -and $enabledText -notin @('true', 'false', '1', '0')) {
-    throw "WABI_TURN_ENABLED in .env is '$($existingRelay['WABI_TURN_ENABLED'])'. The server refuses to start unless it is true or false. Fix or delete that line and run this script again."
+  if ($hasEnabled -and $enabledText -cnotmatch '^(?:true|false|1|0)\z') {
+    $hidden = if ($enabledText -cmatch '[^\x20-\x7E\t]') { " It holds a character that may not show here, so type the value again." } else { "" }
+    throw "WABI_TURN_ENABLED in .env is '$($existingRelay['WABI_TURN_ENABLED'])'. The server refuses to start unless it is true or false.$hidden Fix or delete that line and run this script again."
   }
 
-  $enabledByHand = $hasEnabled -and ($enabledRepeated -or -not (($markSwitch -in @('true', 'false')) -and ($enabledText -eq $markSwitch)))
-  $uriByHand = $hasUri -and ($uriRepeated -or [string]::IsNullOrEmpty($markUri) -or ($uriText -ne $markUri))
+  $enabledByHand = $hasEnabled -and ($enabledRepeated -or $markSwitch.Length -eq 0 -or -not ($enabledText -eq $markSwitch))
+  $uriByHand = $hasUri -and ($uriRepeated -or [string]::IsNullOrEmpty($markUri) -or
+    -not [string]::Equals($uriText, $markUri, [System.StringComparison]::OrdinalIgnoreCase))
   # Relay values this run sets ($relayAnswers, in the order a new file has them)
   # and the script's own relay lines it leaves out ($relayDrop). Every other
   # relay line, and every line of a name on more than one line, stays as written.
@@ -940,7 +956,7 @@ function Write-WabiEnvFiles {
     if ($relayOn -and $hasSecret -and [string]::IsNullOrWhiteSpace($secretText)) {
       $relayOn = $false
       $relayReason = "secret-empty"
-    } elseif ($relayOn -and $hasSecret -and $secretText -cne $turnSecret) {
+    } elseif ($relayOn -and $hasSecret -and -not (Test-WabiSameText $secretText $turnSecret)) {
       # Compared exactly, letter case included, with the TURN_HMAC_KEY in force.
       $relayOn = $false
       $relayReason = "secret-differs"
@@ -975,7 +991,7 @@ function Write-WabiEnvFiles {
     }
   }
   # The server signs with WABI_TURN_SECRET when it is set; coturn checks TURN_HMAC_KEY.
-  $relaySecretDiffers = $relayOn -and $hasSecret -and ($secretText -cne $turnSecret)
+  $relaySecretDiffers = $relayOn -and $hasSecret -and -not (Test-WabiSameText $secretText $turnSecret)
 
   $envContent = @"
 FRONTEND_URL=$baseUrl
