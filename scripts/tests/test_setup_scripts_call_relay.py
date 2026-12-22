@@ -1130,6 +1130,10 @@ class LaunchShEnvErrorTest(unittest.TestCase):
             ('an unset variable', first + b'TURN_HMAC_KEY=${ZQ_NOT_SET}' + secret + b'\n', 2, 1),
             ('a syntax error', first + b'TURN_HMAC_KEY=(' + secret + b')(x\n', 2, 2),
             ('a value over two lines', first + b'X=1\nTURN_HMAC_KEY= "zq\n' + secret + b'"\n', 3, 127),
+            # bash's messages about these two run over two lines themselves.
+            ('an export of two lines', first + b'export TURN_HMAC_KEY= "zq\n' + secret + b' x"\n', 2, 1),
+            ('an unset variable and words over two lines',
+             first + b'TURN_HMAC_KEY=${ZQ_NOT_SET:?zq\n' + secret + b' x}\n', 3, 1),
         ]
         for name, text, number, expected in cases:
             with self.subTest(case=name):
@@ -1166,6 +1170,29 @@ class LaunchShEnvErrorTest(unittest.TestCase):
         started = time.monotonic()
         code, _, stderr = self.run_launch(b'sleep 20 &\nB= x\n')
         self.assertLess(time.monotonic() - started, 15, 'launch.sh waited for the program to end')
+        self.assert_named_by_number_only(stderr, 2)
+        self.assertEqual(code, 127)
+
+    def test_a_line_that_ran_with_a_warning_is_not_said_to_stop_the_script(self):
+        # A locale this machine does not have only makes bash warn. The last line
+        # stops launch.sh just after .env is read.
+        said = '[launch] bash gave a warning about line {} of .env, but it ran the line.'
+        stop = 'Invalid WABI_RUNTIME: zq-runtime (expected rust)'
+        for name, line, number in (('one line', b'LC_ALL=zq_ZQ.UTF-8', 2),
+                                   ('two lines', b'LC_ALL="zq\n' + self.SECRET.encode() + b'"', 3)):
+            with self.subTest(value=name):
+                code, stdout, stderr = self.run_launch(b'X=1\n' + line + b'\nWABI_RUNTIME=zq-runtime\n')
+                before = stderr.split(stop)[0]
+                self.assertTrue(self.SECRET not in stdout + before, 'the output shows the value of a .env line')
+                self.assertNotIn('bash cannot run line', stderr)
+                self.assertNotIn('run again', before)
+                self.assertEqual(stderr.count(said.format(number)), 1, before)
+                self.assertIn(stop, stderr)
+                self.assertEqual(code, 1)
+
+    def test_a_warning_does_not_hide_an_error_on_the_same_line(self):
+        code, _, stderr = self.run_launch(b'X=1\nLC_ALL=zq_ZQ.UTF-8; B= ' + self.SECRET.encode() + b'\n')
+        self.assertIn('bash gave a warning about line 2 of .env', stderr)
         self.assert_named_by_number_only(stderr, 2)
         self.assertEqual(code, 127)
 

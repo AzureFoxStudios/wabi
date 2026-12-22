@@ -1264,17 +1264,25 @@ CLI_WABI_RUNTIME="${WABI_RUNTIME-}"
 # secret. Such a message is replaced by one that gives the line's number, once
 # for each line. After the first one, nothing without bash's prefix is passed on,
 # because a value over several lines makes a message over several lines.
+# A warning (in English) is about a line that did run, so it is said as one.
 hide_env_line_text() {
-  local LC_ALL=C message number name hint said=" "
+  local LC_ALL=C message number about name hint said=" " warned=" "
   while IFS= read -r message || [[ -n "$message" ]]; do
     if [[ "$message" != "$ENV_FILE: "* ]]; then
-      [[ "$said" != " " ]] || printf '%s\n' "$message"
+      [[ "$said$warned" != "  " ]] || printf '%s\n' "$message"
       continue
     fi
     # The first number after the prefix; bash translates the word "line".
-    number="${message#"$ENV_FILE: "}"
-    number="${number#"${number%%[0-9]*}"}"
-    number="${number%%[!0-9]*}"
+    about="${message#"$ENV_FILE: "}"
+    about="${about#"${about%%[0-9]*}"}"
+    number="${about%%[!0-9]*}"
+    if [[ "${about#"$number"}" == ": warning: "* ]]; then
+      if [[ "$warned" != *" $number "* ]]; then
+        warned+="$number "
+        echo "[launch] bash gave a warning about line $number of .env, but it ran the line. The line is not shown, because it may hold a secret."
+      fi
+      continue
+    fi
     [[ "$said" != *" $number "* ]] || continue
     said+="$number "
     hint=""
