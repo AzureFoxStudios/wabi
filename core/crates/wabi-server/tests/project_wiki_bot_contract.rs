@@ -2349,7 +2349,11 @@ async fn the_room_list_rechecks_the_key_after_a_wait_and_never_blocks_a_rotation
     let pending = send(format!("Bot {token}"));
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     assert!(!pending.is_finished(), "the list did not wait for the membership gate");
-    let token = state.bot_registry.rotate(bot).await.unwrap().unwrap();
+    let token = tokio::time::timeout(std::time::Duration::from_secs(5), state.bot_registry.rotate(bot))
+        .await
+        .expect("the list held its key while it waited for the membership gate")
+        .unwrap()
+        .unwrap();
     drop(membership);
     let (status, body) = pending.await.unwrap();
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
