@@ -1918,6 +1918,15 @@
 		enlargedImage = imageUrl;
 		currentImageGallery = gallery.length > 0 ? gallery : [imageUrl];
 	}
+	/** The name a file was shared under, for the viewer's title. */
+	function sharedFileName(url: string): string | null {
+		for (const message of messages) {
+			if (message.fileUrl && getFileUrl(message.fileUrl) === url) return message.fileName ?? null;
+			const file = message.files?.find((entry) => entry.fileUrl && getFileUrl(entry.fileUrl) === url);
+			if (file) return file.fileName;
+		}
+		return null;
+	}
 	function closeEnlargedImage() {
 		enlargedImage = null;
 		currentImageGallery = [];
@@ -2428,6 +2437,7 @@
 	{blendImportFileName}
 	{blendImportSubmitting}
 	{currentImageGallery}
+	{sharedFileName}
 	quickMentionEnabled={$displayEnhancementSettingsStore.quickMentionEnabled}
 	personalPinsEnabled={$displayEnhancementSettingsStore.personalPinsEnabled}
 	{isOwnMessage}

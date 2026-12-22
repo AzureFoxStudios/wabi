@@ -1,44 +1,42 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
+	import MediaViewer from './message/MediaViewer.svelte';
+	import Icon from './ui/Icon.svelte';
 
-	export let videoUrl: string | null = null;
-	export let onClose: () => void = () => {};
-
-	function closeEnlargedVideo() {
-		onClose();
+	interface Props {
+		videoUrl?: string | null;
+		nameOf?: (url: string) => string | null | undefined;
+		onClose?: () => void;
 	}
+	let { videoUrl = null, nameOf, onClose = () => {} }: Props = $props();
+
+	const name = $derived.by(() => {
+		if (!videoUrl) return '';
+		const shared = nameOf?.(videoUrl);
+		if (shared) return shared;
+		try {
+			return decodeURIComponent(new URL(videoUrl, window.location.origin).pathname.split('/').pop() || 'video');
+		} catch {
+			return 'video';
+		}
+	});
 </script>
 
 {#if videoUrl}
-	<!-- svelte-ignore a11y-click-events-have-key-events -->
-	<!-- svelte-ignore a11y-no-static-element-interactions -->
-	<div
-		class="video-modal"
-		role="button"
-		tabindex="0"
-		on:click={closeEnlargedVideo}
-		on:keydown={(event) => {
-			if (event.key === 'Enter' || event.key === ' ') {
-				event.preventDefault();
-				closeEnlargedVideo();
-			}
-		}}
-	>
-		<!-- svelte-ignore a11y-media-has-caption -->
-		<!-- svelte-ignore a11y-click-events-have-key-events -->
-		<!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
-		<video
-			controls
-			autoplay
-			class="enlarged-video"
-			on:click|stopPropagation
-		>
-			<source src={videoUrl} />
-			{$_('messages.viewer.video_not_supported')}
-		</video>
-		<button class="close-modal" on:click={closeEnlargedVideo}>X</button>
-		<a href={videoUrl} target="_blank" rel="noopener noreferrer" class="open-new-tab">
-			{$_('messages.viewer.open_new_tab')}
-		</a>
-	</div>
+	<MediaViewer {name} onclose={onClose}>
+		{#snippet actions()}
+			<a class="w-ibtn" href={videoUrl} target="_blank" rel="noopener noreferrer" aria-label={$_('messages.viewer.open_new_tab')} title={$_('messages.viewer.open_new_tab')}><Icon name="externalLink" /></a>
+		{/snippet}
+		<!-- svelte-ignore a11y_media_has_caption (people's own uploads carry no captions) -->
+		<video controls autoplay src={videoUrl}>{$_('messages.viewer.video_not_supported')}</video>
+	</MediaViewer>
 {/if}
+
+<style>
+	video {
+		display: block;
+		max-width: 100%;
+		max-height: 100%;
+		min-height: 0;
+	}
+</style>

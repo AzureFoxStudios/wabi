@@ -3656,6 +3656,11 @@
     "now_off": "{name} está desactivado."
   },
   "live": {
+    "promise": "Vive el momento. No se guarda nada.",
+    "join": "Entrar en la sala",
+    "now_one": "1 persona aquí",
+    "now_many": "{count} personas aquí",
+    "connected": "En la sala",
     "afk_line": "{name} está AFK",
     "back_line": "{name} ha vuelto",
     "welcome": "Bienvenido a #{name}",

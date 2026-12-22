@@ -60,6 +60,7 @@
   let batchBusy = false;
   let batchStatus = '';
   let hubQuery = '';
+  let friendQuery = '';
   let searchInput: HTMLInputElement | null = null;
 
 
@@ -487,7 +488,19 @@
         </div>
         {/if}
       {:else}
-        <p class="dm-hub-b-note">{$_('dm_hub.people_on_server')}{#if $friendships.outgoing.length > 0}<span class="w-count">{$_('dm_hub.sent_count', { values: { count: $friendships.outgoing.length } })}</span>{/if}</p>
+        <label class="w-field w-field--chrome dm-hub-find">
+          <Icon name="search" size={16} />
+          <input
+            id="friends-search"
+            type="search"
+            bind:value={friendQuery}
+            placeholder={$_('friends.search_label')}
+            aria-label={$_('friends.search_label')}
+            autocomplete="off"
+            spellcheck="false"
+            on:keydown={(event) => { if (event.key === 'Escape' && friendQuery) { event.preventDefault(); friendQuery = ''; } }}
+          />
+        </label>
       {/if}
     </div>
   </header>
@@ -608,7 +621,7 @@
       {/if}
     </div>
   {:else}
-    <FriendsPanel on:message={(event) => handlePersonSelected(event.detail)} />
+    <FriendsPanel search={friendQuery} onmessage={(person) => void handlePersonSelected(person)} />
   {/if}
 </div>
 
@@ -654,6 +667,19 @@
     height: var(--w-head-a);
     min-width: 0;
   }
+  /* As a stage of its own (the people directory) the hub keeps the stage's gutters. */
+  @container dm-hub (min-width: 600px) {
+    .dm-hub-mast {
+      padding-inline: var(--w-gutter);
+    }
+    .dm-hub-a {
+      justify-content: flex-start;
+      gap: 20px;
+    }
+    .dm-hub-find {
+      max-width: 880px;
+    }
+  }
   .dm-hub-title {
     flex: none;
     margin: 0;
@@ -698,15 +724,6 @@
   }
   .dm-hub-new {
     flex: none;
-  }
-  .dm-hub-b-note {
-    display: flex;
-    align-items: baseline;
-    gap: 10px;
-    margin: 0;
-    padding-top: 6px;
-    color: var(--w-mute);
-    font: var(--w-t-small);
   }
 
   /* ---------- new message, batch mode and quiet status lines ---------- */

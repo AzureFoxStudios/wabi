@@ -1895,16 +1895,9 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		min-height: 0;
 		overflow: hidden;
 	}
-	.center-dm-layout.friends-directory {
-		grid-template-columns: minmax(0, 1fr);
-	}
 	.center-dm-layout.friends-directory .center-dm-thread {
 		display: none;
 	}
-	.center-dm-layout.friends-directory .center-dm-list {
-		border-right: 0;
-	}
-
 	.center-dm-list {
 		flex: 0 0 300px;
 		min-width: 0;
@@ -1912,6 +1905,11 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		display: flex;
 		flex-direction: column;
 		border-right: var(--w-bw) solid var(--w-line);
+	}
+	/* The people directory has no conversation beside it, so it takes the stage. */
+	.center-dm-layout.friends-directory .center-dm-list {
+		flex: 1;
+		border-right: 0;
 	}
 
 	.center-dm-thread {

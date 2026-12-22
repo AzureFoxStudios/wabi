@@ -3656,6 +3656,11 @@
     "now_off": "{name} is off."
   },
   "live": {
+    "promise": "Be here now. Nothing is saved.",
+    "join": "Join the room",
+    "now_one": "1 person here",
+    "now_many": "{count} people here",
+    "connected": "In the room",
     "afk_line": "{name} is AFK",
     "back_line": "{name} is back",
     "welcome": "Welcome to #{name}",
