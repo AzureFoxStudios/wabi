@@ -337,6 +337,28 @@ impl WebPushStore {
             .unwrap_or(false)
     }
 
+    /// Accounts that switched message push on for this channel and have a
+    /// registered device: the only ones a channel message can wake. One pass
+    /// over the stored settings, so a sender in a large channel does not pay
+    /// for every member who never asked for push.
+    pub async fn accounts_with_push_channel(&self, channel_id: &str) -> BTreeSet<i64> {
+        let guard = self.inner.read().await;
+        if guard.push_channels.is_empty() {
+            return BTreeSet::new();
+        }
+        guard
+            .subscriptions
+            .values()
+            .map(|record| record.user_id)
+            .filter(|user_id| {
+                guard
+                    .push_channels
+                    .get(user_id)
+                    .is_some_and(|channels| channels.contains(channel_id))
+            })
+            .collect()
+    }
+
     /// Replace an account's opt-in list. An empty list drops the entry so an
     /// account that turned everything back off leaves no stored state behind.
     pub async fn set_push_channels(&self, user_id: i64, channels: BTreeSet<String>) -> anyhow::Result<()> {

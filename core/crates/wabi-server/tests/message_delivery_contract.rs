@@ -1274,6 +1274,86 @@ async fn a_member_channel_banned_during_a_group_call_is_removed_from_it() {
     );
 }
 
+/// Register one device for `user`.
+async fn register_push_device(state: &wabi_server::state::AppState, user: u64) {
+    state
+        .push_store
+        .upsert(
+            wabi_server::push_store::PushSubscriptionRecord {
+                user_id: user as i64,
+                device_id: format!("device-{user}"),
+                endpoint: format!("https://push.invalid/{user}"),
+                p256dh: "fixture".into(),
+                auth: "fixture".into(),
+                platform: "web".into(),
+                user_agent: None,
+                updated_at_ms: 1,
+                session_jti: "fixture".into(),
+                session_iat: 1,
+            },
+            4,
+        )
+        .await
+        .unwrap();
+}
+
+/// Register one device for `user` and switch message push on for `channel`.
+async fn wants_channel_push(state: &wabi_server::state::AppState, user: u64, channel: &str) {
+    register_push_device(state, user).await;
+    state
+        .push_store
+        .set_push_channels(user as i64, [channel.to_string()].into())
+        .await
+        .unwrap();
+}
+
+/// The access check runs per account, so it must run only for accounts a
+/// message can wake: in a large channel every send paid for all members.
+#[tokio::test]
+async fn channel_message_push_considers_only_members_who_switched_it_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let mut users = Vec::new();
+    for name in ["sender", "wants", "no_choice", "no_device", "other_channel", "outsider"] {
+        users.push(
+            state
+                .wdb
+                .create_user(name, None, "registered-test-hash")
+                .await
+                .unwrap(),
+        );
+    }
+    let [sender, wants, no_choice, no_device, other_channel, outsider] = users[..] else {
+        unreachable!()
+    };
+    let group = state
+        .wdb
+        .create_channel("Group", ChannelKind::GroupDm, sender, false)
+        .await
+        .unwrap();
+    for user in [sender, wants, no_choice, no_device, other_channel] {
+        state
+            .wdb
+            .add_channel_member(&group, user, MemberRole::Member)
+            .await
+            .unwrap();
+    }
+    wants_channel_push(&state, sender, &group).await;
+    wants_channel_push(&state, wants, &group).await;
+    // Switched on, but not a member: the stored switch alone entitles nobody.
+    wants_channel_push(&state, outsider, &group).await;
+    register_push_device(&state, no_choice).await;
+    state
+        .push_store
+        .set_push_channels(no_device as i64, [group.clone()].into())
+        .await
+        .unwrap();
+    wants_channel_push(&state, other_channel, "another-channel").await;
+
+    let woken = wabi_server::socketio::push_recipients(&state, &group, sender as i64).await;
+    assert_eq!(woken, vec![wants as i64]);
+}
+
 #[tokio::test]
 async fn a_channel_banned_group_member_gets_no_channel_message_push() {
     let dir = tempfile::tempdir().unwrap();
@@ -1304,6 +1384,10 @@ async fn a_channel_banned_group_member_gets_no_channel_message_push() {
             .add_channel_member(&group, user, MemberRole::Member)
             .await
             .unwrap();
+    }
+
+    for user in [sender_id, peer_id, banned_id] {
+        wants_channel_push(&state, user, &group).await;
     }
 
     let before = wabi_server::socketio::push_recipients(&state, &group, sender_id as i64).await;

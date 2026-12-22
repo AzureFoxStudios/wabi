@@ -67,11 +67,17 @@ async fn apply_safety_rules(
     }
 }
 
-/// Members to wake for a new channel message: everyone but the sender who can
-/// still open the channel. A channel ban (or a role gate) keeps the member row,
-/// so the row alone does not entitle an account to push. Fails closed per
-/// recipient when access cannot be checked.
+/// Members to wake for a new channel message: everyone but the sender who
+/// switched this channel on, has a device, and can still open the channel. A
+/// channel ban (or a role gate) keeps the member row, so the row alone does not
+/// entitle an account to push. Fails closed per recipient when access cannot be
+/// checked. The stored opt-in is read first: it is one lookup, while the access
+/// check runs per account.
 pub async fn push_recipients(state: &AppState, channel_id: &str, sender: i64) -> Vec<i64> {
+    let candidates = state.push_store.accounts_with_push_channel(channel_id).await;
+    if candidates.iter().all(|account| *account == sender) {
+        return Vec::new();
+    }
     let members = match state.wdb.list_channel_members(channel_id).await {
         Ok(members) => members,
         Err(error) => {
@@ -79,16 +85,31 @@ pub async fn push_recipients(state: &AppState, channel_id: &str, sender: i64) ->
             return Vec::new();
         }
     };
-    let mut recipients = Vec::with_capacity(members.len());
+    let mut recipients = Vec::with_capacity(candidates.len());
     for member in members {
         let recipient = member.user_id as i64;
         if recipient != sender
+            && candidates.contains(&recipient)
             && crate::channel_access::require_access(state, recipient, channel_id).await.is_ok()
         {
             recipients.push(recipient);
         }
     }
     recipients
+}
+
+/// Wake the devices of a channel's members without delaying the message
+/// itself: choosing the recipients runs on its own task.
+fn spawn_channel_push(state: Arc<AppState>, channel_id: String, sender: i64, from: String) {
+    tokio::spawn(async move {
+        for recipient in push_recipients(&state, &channel_id, sender).await {
+            crate::api::push::spawn_notify(
+                state.clone(), recipient,
+                crate::api::push::PushKind::ChannelMessage,
+                from.clone(), channel_id.clone(),
+            );
+        }
+    });
 }
 
 #[allow(dead_code)]
@@ -383,18 +404,15 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
         }
     } else {
         // Everything that is not a DM wakes devices: the per-channel list in
-        // settings is the switch, read per recipient inside notify_user, so
-        // members who did not switch this channel on never dispatch and the
-        // payload still carries no message text. Mentions / followed-channel
+        // settings is the switch, read before any access check and again per
+        // recipient inside notify_user, so members who did not switch this
+        // channel on never dispatch and the payload still carries no message
+        // text. Mentions / followed-channel
         // push remain separate, unwired work.
         if !e2ee || user_id_num > 0 {
-            for recipient in push_recipients(&state.app, &channel_id, user_id_num).await {
-                crate::api::push::spawn_notify(
-                    state.app.clone(), recipient,
-                    crate::api::push::PushKind::ChannelMessage,
-                    username.clone(), channel_id.clone(),
-                );
-            }
+            spawn_channel_push(
+                state.app.clone(), channel_id.clone(), user_id_num, username.clone(),
+            );
         }
         if let Err(error) = io.to(channel_id).emit("message", &payload).await {
             warn!("Failed to broadcast message: {}", error);
