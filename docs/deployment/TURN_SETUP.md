@@ -194,16 +194,20 @@ relay line would stop the server, and it leaves the relay off when a
 `WABI_TURN_SECRET` you set differs from `TURN_HMAC_KEY`. It does not switch the
 relay on when `TURN_HMAC_KEY` is on several lines and the last one is empty, a
 public example, a placeholder or one the bundled relay refuses. When it cannot
-be sure how Compose reads your `TURN_HMAC_KEY` or `WABI_TURN_SECRET`, or when a
-relay line or `TURN_EXTERNAL_IP` is written without `=`, it changes no relay
-line: a relay that is on stays on, one that is off stays off, and it names the
-line so that you can rewrite it (`-DisableTurn` still switches off the relay the
-script switched on). Put a key that has a `$` of its own in single quotes;
-otherwise Compose replaces the `$` and what follows, usually with nothing. It
-also keeps the relay off when `-PublicIp` is not written as a plain IP address
-(for example `8.8.8`, a single number, or an IPv6 address with a `%` zone).
-Unlike `launch.sh`, it does not check the shape of a `WABI_TURN_URI` you wrote
-by hand; a malformed one kept with the relay on stops the server.
+be sure how Compose reads `WABI_TURN_ENABLED`, `WABI_TURN_URI`,
+`WABI_TURN_SECRET` or `TURN_HMAC_KEY` (for the reasons named above for a sign-in
+key), or when `TURN_EXTERNAL_IP` has no `=`, it does not stop and changes no
+relay line: a relay that is on stays on, one that is off stays off, and it names
+the line so that you can rewrite it. `-DisableTurn` still switches off the relay
+the script switched on, as long as it can read `WABI_TURN_ENABLED`. With Podman,
+a line that Podman and Docker read differently counts as such a line too, for
+example one with a tab before a `#` comment. Put a key that has a `$` of its own
+in single quotes; otherwise Compose replaces the `$` and what follows, usually
+with nothing. It also keeps the relay off when `-PublicIp` is not written as a
+plain IP address (for example `8.8.8`, a single number, or an IPv6 address with
+a `%` zone). Unlike `launch.sh`, it does not check the shape of a
+`WABI_TURN_URI` you wrote by hand; a malformed one kept with the relay on stops
+the server.
 
 UDP and TCP port 3478 and UDP ports 49160-49200 must reach the machine from
 outside. A Cloudflare tunnel does not carry them.

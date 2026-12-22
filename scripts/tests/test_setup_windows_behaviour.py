@@ -8,8 +8,9 @@ WABI_TEST_PWSH names something that is not an executable file the tests fail.
 
 They cannot prove how Windows PowerShell 5.1 runs the script (the syntax guard
 only refuses forms 5.1 is known to reject), what Docker Compose reads from the
-files, or that the server or coturn starts with them. The prompts and the
-container check run at the script's top level and are not covered.
+files, or that the server or coturn starts with them. The prompts at the
+script's top level are not covered; one test runs the top level, with stand-ins
+for docker and podman.
 
 A failure message never prints the content of .env: it holds the sign-in key.
 """
@@ -91,6 +92,17 @@ $ast = [System.Management.Automation.Language.Parser]::ParseFile($ScriptPath, [r
 foreach ($function in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) {
   . ([scriptblock]::Create($function.Extent.Text))
 }
+# For a test only: what the script makes of the relay lines in one .env file.
+function Get-TestKeyReadings {
+  param([string]$Path)
+  $entries = @(Read-WabiEnvLines $Path)
+  $readings = [ordered]@{}
+  foreach ($name in @('WABI_TURN_ENABLED', 'WABI_TURN_URI', 'WABI_TURN_SECRET', 'TURN_HMAC_KEY', 'TURN_EXTERNAL_IP')) {
+    $lines = Get-WabiEnvKeyLines $entries $name
+    $readings[$name] = [ordered]@{ Count = $lines.Count; Value = $lines.Value; Sure = $lines.Sure }
+  }
+  return $readings
+}
 if ($Culture) {
   [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::GetCultureInfo($Culture)
   if ([System.Globalization.CultureInfo]::CurrentCulture.Name -cne $Culture) { throw "The regional settings are not $Culture" }
@@ -140,8 +152,9 @@ Write-Output ("WABI-SYNTAX-JSON:" + ($out | ConvertTo-Json -Depth 3 -Compress))
 '''
 
 
-def run_pwsh(script: pathlib.Path, *args: str, cwd: pathlib.Path | None = None) -> subprocess.CompletedProcess:
-    env = dict(os.environ, POWERSHELL_TELEMETRY_OPTOUT='1', POWERSHELL_UPDATECHECK='Off')
+def run_pwsh(script: pathlib.Path, *args: str, cwd: pathlib.Path | None = None,
+             **more_env: str) -> subprocess.CompletedProcess:
+    env = dict(os.environ, POWERSHELL_TELEMETRY_OPTOUT='1', POWERSHELL_UPDATECHECK='Off', **more_env)
     return subprocess.run([PWSH, '-NoProfile', '-NonInteractive', '-File', str(script), *args],
                           capture_output=True, text=True, timeout=120, env=env, cwd=cwd)
 
@@ -1145,6 +1158,7 @@ class WindowsRerunKeysTest(unittest.TestCase):
         self.assertIn('everyone signs in again', out['stdout'])
 
 
+RECORDED_SHAPES = ROOT / 'scripts' / 'tests' / 'fixtures' / 'call-relay-env-shapes.json'
 ZERO_WIDTH_SPACE = '\u200b'
 # How the next steps begin when they name a relay line the script cannot read for sure.
 NOT_CERTAIN = 'This script is not certain what Compose makes of the'
@@ -1176,7 +1190,8 @@ class WindowsEnvReadingTest(unittest.TestCase):
 
         A case holds env (the old .env text) and, when they differ from a run
         at a public address with the relay chosen: files, public_ip,
-        enable_turn, and runs (how often it runs; the last run is returned).
+        enable_turn, podman (Podman runs the stack), and runs (how often it runs;
+        the last run is returned).
         """
         with tempfile.TemporaryDirectory(prefix='wabi-win-reading-') as tmp:
             tmp_path = pathlib.Path(tmp)
@@ -1187,6 +1202,8 @@ class WindowsEnvReadingTest(unittest.TestCase):
                 arguments = {'Root': str(roots[name]), 'ResolvedDomain': '',
                              'ResolvedPublicIp': case.get('public_ip', self.PUBLIC),
                              'EnableTurn': case.get('enable_turn', True), 'ResolvedGiphyApiKey': ''}
+                if case.get('podman'):
+                    arguments['Podman'] = True
                 calls += [(name, arguments)] * case.get('runs', 1)
             answers = run_functions(tmp_path, [('Write-WabiEnvFiles', arguments) for _, arguments in calls],
                                     culture=culture, script=script)
@@ -1581,6 +1598,128 @@ class WindowsEnvReadingTest(unittest.TestCase):
                     self.ok(out)
         self.assertEqual(env_lines(outs['own relay']['env'])['WABI_TURN_ENABLED'], ['false'])
         self.assertEqual(outs['own relay']['result']['RelayReason'], 'key-empty')
+
+    # A relay switch or address this script cannot read for sure
+
+    def test_a_recorded_line_is_read_as_compose_reads_it_or_not_called_sure(self):
+        # Recorded from the real Docker Compose CLI; see the file.
+        shapes = json.loads(RECORDED_SHAPES.read_text())['shapes']
+        with tempfile.TemporaryDirectory(prefix='wabi-win-shapes-') as tmp:
+            files = []
+            for number, shape in enumerate(shapes):
+                files.append(pathlib.Path(tmp) / f'{number}.env')
+                files[-1].write_bytes(shape['env'].encode('latin-1'))
+            answers = run_functions(pathlib.Path(tmp), [('Get-TestKeyReadings', {'Path': str(f)}) for f in files])
+        sure = 0
+        for shape, answer in zip(shapes, answers):
+            self.assertFalse(answer['stopped'], answer['error'])
+            if 'server' not in shape['compose']:
+                continue   # Compose refuses the whole file.
+            for name, reading in answer['result'].items():
+                with self.subTest(shape=shape['name'], name=name):
+                    if reading['Sure']:
+                        sure += 1
+                        self.assertEqual(reading['Value'] if reading['Count'] else None,
+                                         shape['compose']['server'].get(name))
+        self.assertGreater(sure, 300)
+
+    def test_a_relay_switch_that_is_not_plain_never_stops_the_script(self):
+        # The server gets the value Compose puts there, and starts.
+        lines = ('WABI_TURN_ENABLED=${RELAY}', 'WABI_TURN_ENABLED="${RELAY}"', 'WABI_TURN_ENABLED=$RELAY',
+                 'WABI_TURN_ENABLED=${NOT_SET:-false}', 'WABI_TURN_ENABLED=maybe\nWABI_TURN_ENABLED=${RELAY}')
+        cases = {f'{line}, relay {"chosen" if turn else "not chosen"}': {
+            'env': f'{self.KEYS}RELAY=true\n{line}\nWABI_TURN_URI={self.URI}\n', 'enable_turn': turn}
+            for line in lines for turn in (True, False)}
+        for name, out in self.run_all(cases).items():
+            with self.subTest(case=name):
+                self.assert_left_to_the_server(out, 'WABI_TURN_ENABLED', relay_on=False)
+                self.assertNotRegex(out['text'], r'WABI_TURN_ENABLED is (?:on|off|not set)\.')
+                self.assert_not_shown(out, '{RELAY', '$RELAY', 'NOT_SET')
+
+    def test_a_relay_address_that_is_not_plain_is_left_to_the_server(self):
+        line = 'WABI_TURN_URI=turn:${RELAY_HOST}:3478'
+        env = f'{self.KEYS}RELAY_HOST={self.PUBLIC}\n'
+        outs = self.run_all({
+            'no switch': {'env': f'{env}{line}\n'},
+            'own switch on': {'env': f'{env}{self.OWN_RELAY}'.replace(f'WABI_TURN_URI={self.URI}', line)},
+            'switch by hand': {'env': f'{env}WABI_TURN_ENABLED=true\n{line}\n'},
+        })
+        for name in ('no switch', 'own switch on'):
+            with self.subTest(case=name):
+                self.assert_left_to_the_server(outs[name], 'WABI_TURN_URI', relay_on=name == 'own switch on')
+        out = self.ok(outs['switch by hand'])
+        self.assert_no_relay_line_changed(out)
+        self.assertIn('  Call relay: on. WABI_TURN_ENABLED in .env is on (set by you)', out['text'])
+        self.assertIn(f'{NOT_CERTAIN} WABI_TURN_URI line in .env', out['text'])
+        for out in outs.values():
+            self.assert_not_shown(out, 'RELAY_HOST')
+
+    def test_blanks_round_the_switch_word_do_not_stop_the_script(self):
+        # Inside quotes Compose keeps them; the server ignores them.
+        for word, on in (('"true "', True), ("' False'", False), ('"\u00a01"', True)):
+            with self.subTest(word=ascii(word)):
+                out = self.ok(self.run_all({'one': {
+                    'env': f'{self.KEYS}WABI_TURN_ENABLED={word}\nWABI_TURN_URI={self.URI}\n'}})['one'])
+                self.assert_no_relay_line_changed(out)
+                self.assertEqual(out['result']['RelayReason'], 'hand-on' if on else 'hand-off')
+
+    def test_a_line_podman_reads_differently_only_stops_the_script_under_docker(self):
+        # podman-compose reads a comment there and the server starts. 'podman
+        # compose' may hand over to either program, so it is never certain.
+        relay = f'WABI_TURN_ENABLED=false\t# off\nWABI_TURN_URI={self.URI}\n'
+        no_key = f'WABI_JWT_KEY=\t# not used\nJWT_SECRET={FAKE_JWT_SECRET}\nTURN_HMAC_KEY={FAKE_RELAY_KEY}\n'
+        outs = self.run_all({
+            'switch, docker': {'env': self.KEYS + relay},
+            'switch, podman': {'env': self.KEYS + relay, 'podman': True},
+            'name in single quotes, docker': {'env': f"{self.KEYS}RELAY=false\nWABI_TURN_ENABLED='${{RELAY}}'\n"},
+            'name in single quotes, podman': {'env': f"{self.KEYS}RELAY=false\nWABI_TURN_ENABLED='${{RELAY}}'\n",
+                                              'podman': True},
+            'sign-in key, docker': {'env': no_key, 'files': SEGMENT},
+            'sign-in key, podman': {'env': no_key, 'files': SEGMENT, 'podman': True},
+            'refused by both': {'env': f'{self.KEYS}WABI_TURN_ENABLED=maybe # x\n', 'podman': True},
+            'plain lines, podman': {'podman': True, 'env': f'{self.KEYS}WABI_TURN_SECRET="{FAKE_RELAY_KEY}" # same\n'
+                                                           + self.OWN_RELAY.replace('=true\nW', '=true # on\nW', 1)},
+        })
+        self.assert_stopped(outs['switch, docker'], 'The server refuses to start unless it is true or false')
+        self.assert_left_to_the_server(outs['switch, podman'], 'WABI_TURN_ENABLED', relay_on=False)
+        self.assertIn('Podman and Docker read it differently', outs['switch, podman']['text'])
+        # podman-compose replaces ${NAME} inside single quotes too.
+        self.assert_stopped(outs['name in single quotes, docker'], 'The server refuses to start unless it is')
+        self.assert_left_to_the_server(outs['name in single quotes, podman'], 'WABI_TURN_ENABLED', relay_on=False)
+        self.assert_stopped(outs['sign-in key, docker'], 'WABI_JWT_KEY in .env is not a sign-in key the server accepts')
+        out = self.ok(outs['sign-in key, podman'])
+        self.assert_kept(out)
+        self.assertIn('This script cannot be sure how Compose reads the WABI_JWT_KEY line in .env: '
+                      'Podman and Docker read it differently', out['text'])
+        self.assert_stopped(outs['refused by both'], 'The server refuses to start unless it is true or false')
+        out = self.ok(outs['plain lines, podman'])
+        self.assert_kept(out)
+        self.assertTrue(out['result']['RelayOn'])
+        self.assertNotIn(NOT_CERTAIN, out['text'])
+
+    def test_the_script_knows_which_program_runs_the_stack(self):
+        # The whole script, with a stand-in that answers 'compose version'.
+        env_text = f'{self.KEYS}WABI_TURN_ENABLED=false\t# off\n'
+        for program in ('podman', 'docker'):
+            with self.subTest(program=program), tempfile.TemporaryDirectory(prefix='wabi-win-top-') as tmp:
+                root = make_root(pathlib.Path(tmp), env_text, {'docker-compose.yml': 'services: {}\n'})
+                tools = pathlib.Path(tmp) / 'bin'
+                tools.mkdir()
+                (tools / program).write_text('#!/bin/sh\nexit 0\n')
+                (tools / program).chmod(0o755)
+                # A closed port: the address look-up must not leave this machine.
+                closed = 'http://127.0.0.1:9'
+                done = run_pwsh(WINDOWS, '-OutputRoot', str(root), '-PublicIp', self.PUBLIC, '-NonInteractive',
+                                PATH=str(tools), HTTPS_PROXY=closed, https_proxy=closed, NO_PROXY='', no_proxy='')
+                changed = (root / '.env').read_text() != env_text
+                if program == 'podman':
+                    self.assertEqual(done.returncode, 0, done.stderr[-2000:])
+                    self.assertIn(f'{NOT_CERTAIN} WABI_TURN_ENABLED line in .env', done.stdout)
+                    self.assertIn('podman compose --profile turn up -d --build', done.stdout)
+                else:
+                    self.assertNotEqual(done.returncode, 0, 'the script did not stop')
+                    self.assertIn('The server refuses to start unless it is true or false', done.stderr)
+                    self.assertFalse(changed, '.env changed although the script stopped')
 
 
 if __name__ == '__main__':

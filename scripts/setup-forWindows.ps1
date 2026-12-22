@@ -226,6 +226,24 @@ function ConvertFrom-EnvValue {
   return $text.Trim()
 }
 
+# False when podman-compose may read another value than ConvertFrom-EnvValue
+# gives (checked with python-dotenv 1.2.4, which it uses): there any blank before
+# '#' starts a comment, a tab and one right after '=' too, ${NAME} is replaced
+# inside single quotes too, and a line with other text after its closing quote is
+# not read at all.
+function Test-WabiPodmanReadsSame {
+  param([string]$Value)
+  $text = $Value.TrimStart()
+  if ($text.Length -ge 2 -and ($text[0] -eq [char]'"' -or $text[0] -eq [char]"'")) {
+    $close = $text.IndexOf($text[0], 1)
+    if ($close -gt 0) {
+      if ($text[0] -eq [char]"'" -and $text.Substring(0, $close).Contains('${')) { return $false }
+      return $text.Substring($close + 1) -cmatch '^\s*(?:#.*)?$'
+    }
+  }
+  return Test-WabiSameText (ConvertFrom-EnvValue $Value) ([regex]::Replace($Value, '\s+#.*$', '').Trim())
+}
+
 # Every line of a .env file as an object with Raw (the line exactly as
 # written), Name and Value (the text after the first '=', before
 # ConvertFrom-EnvValue). A line is named the way Compose names it: optional
@@ -234,18 +252,22 @@ function ConvertFrom-EnvValue {
 # written without '=': Compose also reads 'NAME: value', and takes the value of
 # a bare NAME from the environment it runs in, while podman-compose reads
 # neither. Such a line has no Name and no Value: it is noticed, never read.
+# PodmanDiffers is true for a value podman-compose may read differently; it is
+# looked at only when Podman runs the stack ($Podman).
 # ReadAllLines handles a byte-order mark under Windows PowerShell 5.1 and
 # PowerShell 7; it needs a full path.
 function Read-WabiEnvLines {
-  param([string]$Path)
+  param([string]$Path, [bool]$Podman = $false)
   foreach ($raw in [System.IO.File]::ReadAllLines($Path)) {
     $match = [regex]::Match($raw, '^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$')
     if ($match.Success) {
-      [pscustomobject]@{ Raw = $raw; Name = $match.Groups[1].Value; Value = $match.Groups[2].Value; OtherName = $null }
+      $value = $match.Groups[2].Value
+      $differs = $Podman -and -not (Test-WabiPodmanReadsSame $value)
+      [pscustomobject]@{ Raw = $raw; Name = $match.Groups[1].Value; Value = $value; OtherName = $null; PodmanDiffers = $differs }
     } else {
       $other = [regex]::Match($raw, '^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*(?::.*)?$')
       $otherName = if ($other.Success) { $other.Groups[1].Value } else { $null }
-      [pscustomobject]@{ Raw = $raw; Name = $null; Value = $null; OtherName = $otherName }
+      [pscustomobject]@{ Raw = $raw; Name = $null; Value = $null; OtherName = $otherName; PodmanDiffers = $false }
     }
   }
 }
@@ -533,7 +555,8 @@ function Test-WabiEnvValuePlain {
 
 # How many NAME= lines of .env carry one name, and the value of the last one as
 # Compose reads it ("" when there is none): Compose uses the last line of a
-# name. Plain is false when this script cannot be sure of that reading.
+# name. Plain is false when this script cannot be sure of that reading: see
+# Test-WabiEnvValuePlain, and PodmanDiffers in Read-WabiEnvLines.
 # OtherForm is true when the last line that names the key has no '=' (OtherName
 # in Read-WabiEnvLines), so Value may not be what Compose reads. Sure is true
 # when neither stands in the way; Why says what does, for a message.
@@ -541,6 +564,7 @@ function Get-WabiEnvKeyLines {
   param([object[]]$Entries, [string]$Name)
   $count = 0
   $last = $null
+  $differs = $false
   $otherForm = $false
   foreach ($entry in @($Entries)) {
     if ($null -eq $entry) { continue }
@@ -549,12 +573,14 @@ function Get-WabiEnvKeyLines {
     } elseif ($null -ne $entry.Name -and $entry.Name -ceq $Name) {
       $count += 1
       $last = $entry.Value
+      $differs = $entry.PodmanDiffers
       $otherForm = $false
     }
   }
-  $plain = Test-WabiEnvValuePlain $last
+  $plain = (Test-WabiEnvValuePlain $last) -and -not $differs
   $why = ""
   if ($otherForm) { $why = "it has no '=' (Compose also reads 'NAME: value', and a bare NAME from its own environment)" }
+  elseif ($differs) { $why = "Podman and Docker read it differently (a tab before '#', a '#' right after the blank behind '=', a `${NAME} inside single quotes, or text after a closing quote)" }
   elseif (-not $plain) { $why = "it has a `$, a backslash inside quotes or a quote that is not closed (Compose may replace `$NAME or read the backslash as an escape)" }
   return [pscustomobject]@{
     Name = $Name
@@ -707,12 +733,12 @@ function Get-WabiKeyPlan {
   # set, as for the server, and stays as written.
   $wabiCheck = Test-WabiJwtKey $wabiLines.Value
   $jwtCheck = Test-WabiJwtKey $jwtLines.Value
-  $unsure = ""
-  if ($wabiLines.OtherForm -or -not $wabiLines.Plain) { $unsure = 'WABI_JWT_KEY' }
-  elseif ($wabiCheck.Empty -and ($jwtLines.OtherForm -or -not $jwtLines.Plain)) { $unsure = 'JWT_SECRET' }
-  if ($unsure.Length -gt 0) {
+  $unsure = $null
+  if (-not $wabiLines.Sure) { $unsure = $wabiLines }
+  elseif ($wabiCheck.Empty -and -not $jwtLines.Sure) { $unsure = $jwtLines }
+  if ($null -ne $unsure) {
     # Never stop, replace or add a key on a reading this script cannot be sure of.
-    $notes.Add([pscustomobject]@{ Kind = 'warn'; Text = "This script cannot be sure how Compose reads the $unsure line in .env: it has a `$, a backslash inside quotes or a quote that is not closed (Compose may replace `$NAME or read the backslash as an escape), or it has no '=' (Compose also reads 'NAME: value', and a bare NAME from its own environment). So it did not check the sign-in key and left WABI_JWT_KEY and JWT_SECRET as they are. The server checks the key when it starts." })
+    $notes.Add([pscustomobject]@{ Kind = 'warn'; Text = "This script cannot be sure how Compose reads the $($unsure.Name) line in .env: $($unsure.Why). So it did not check the sign-in key and left WABI_JWT_KEY and JWT_SECRET as they are. The server checks the key when it starts." })
   } elseif (-not $wabiCheck.Empty) {
     if (-not $wabiCheck.Accepted) {
       $where = ""
@@ -827,7 +853,8 @@ function Write-WabiEnvFiles {
     [string]$ResolvedDomain,
     [string]$ResolvedPublicIp,
     [bool]$EnableTurn,
-    [string]$ResolvedGiphyApiKey
+    [string]$ResolvedGiphyApiKey,
+    [bool]$Podman = $false
   )
 
   # A full path, so [System.IO.File] calls do not resolve against the process's
@@ -839,7 +866,7 @@ function Write-WabiEnvFiles {
 
   # The lines .env has now; the key rules and the relay rules both read them here.
   $envEntries = @()
-  if (Test-Path -LiteralPath $envPath) { $envEntries = @(Read-WabiEnvLines $envPath) }
+  if (Test-Path -LiteralPath $envPath) { $envEntries = @(Read-WabiEnvLines $envPath $Podman) }
 
   # A usable sign-in key and relay key are kept. $jwtSecret is a new JWT_SECRET
   # or "" when this run writes none; $turnSecret is the TURN_HMAC_KEY in force.
@@ -923,7 +950,7 @@ function Write-WabiEnvFiles {
   # run changes only those values. WABI_TURN_SECRET is never written by this script.
   # A relay name on more than one line counts as written by hand: none of those
   # lines is changed, and the checks below use the last value. So does a line
-  # written without '=', whose value this script does not know.
+  # this script cannot read with certainty.
   $relayNames = @('WABI_TURN_ENABLED', 'WABI_TURN_URI', 'WABI_TURN_SECRET',
     'SETUP_WINDOWS_CALL_RELAY_SWITCH', 'SETUP_WINDOWS_CALL_RELAY_URI')
   $relayLines = @{}
@@ -943,7 +970,8 @@ function Write-WabiEnvFiles {
   $hasEnabled = $enabledLines.Count -gt 0
   $hasUri = $uriLines.Count -gt 0
   $hasSecret = $secretLines.Count -gt 0
-  $enabledText = $enabledLines.Value.ToLowerInvariant()
+  # The server ignores blanks round the word too (inside quotes, say).
+  $enabledText = $enabledLines.Value.Trim().ToLowerInvariant()
   $uriText = $uriLines.Value
   $secretText = $secretLines.Value
   # A mark on more than one line, or without '=', is not this script's: what it
@@ -958,21 +986,20 @@ function Write-WabiEnvFiles {
   # no relay line: it names the line and leaves the decision to the server.
   $relayUnsure = @()
   $externalIpLines = Get-WabiEnvKeyLines $envEntries 'TURN_EXTERNAL_IP'
-  foreach ($lines in @($enabledLines, $uriLines, $externalIpLines)) {
-    if ($lines.OtherForm) { $relayUnsure += $lines }
-  }
-  foreach ($lines in @($secretLines, $keyPlan.TurnKeyLines)) {
+  foreach ($lines in @($enabledLines, $uriLines, $secretLines, $keyPlan.TurnKeyLines)) {
     if (-not $lines.Sure) { $relayUnsure += $lines }
   }
+  # Any other TURN_EXTERNAL_IP line is replaced by this run's plain address.
+  if ($externalIpLines.OtherForm) { $relayUnsure += $externalIpLines }
 
   # Values the server refuses to start with stop the script before anything is written.
-  if ($hasEnabled -and (-not $enabledLines.OtherForm) -and $enabledText -cnotmatch '^(?:true|false|1|0)\z') {
+  if ($hasEnabled -and $enabledLines.Sure -and $enabledText -cnotmatch '^(?:true|false|1|0)\z') {
     $hidden = if ($enabledText -cmatch '[^\x20-\x7E\t]') { " It holds a character that may not show here, so type the value again." } else { "" }
     throw "WABI_TURN_ENABLED in .env is '$($enabledLines.Value)'. The server refuses to start unless it is true or false.$hidden Fix or delete that line and run this script again."
   }
 
   $enabledByHand = $hasEnabled -and ($enabledLines.Count -gt 1 -or $markSwitch.Length -eq 0 -or -not ($enabledText -eq $markSwitch))
-  $uriByHand = $uriLines.OtherForm -or ($hasUri -and ($uriLines.Count -gt 1 -or [string]::IsNullOrEmpty($markUri) -or
+  $uriByHand = (-not $uriLines.Sure) -or ($hasUri -and ($uriLines.Count -gt 1 -or [string]::IsNullOrEmpty($markUri) -or
     -not [string]::Equals($uriText, $markUri, [System.StringComparison]::OrdinalIgnoreCase)))
   # Relay values this run sets ($relayAnswers, in the order a new file has them)
   # and the script's own relay lines it leaves out ($relayDrop). Every other
@@ -983,22 +1010,22 @@ function Write-WabiEnvFiles {
   if ($hasSecret -or $secretLines.OtherForm) { $relayKept += 'WABI_TURN_SECRET' }
   $relayReason = ""
 
-  if ($enabledLines.OtherForm -or ($EnableTurn -and (-not $enabledByHand) -and $relayUnsure.Count -gt 0)) {
+  if ((-not $enabledLines.Sure) -or ($EnableTurn -and (-not $enabledByHand) -and $relayUnsure.Count -gt 0)) {
     # Change no relay line. A relay this script switched on earlier stays on, and
     # one that is off stays off. Not for -DisableTurn with a switch it can read:
     # that is the operator's own answer, and switching off needs no other line.
     $relayReason = "unsure"
-    $relayOn = (-not $enabledLines.OtherForm) -and $hasEnabled -and ($enabledText -in @('true', '1'))
+    $relayOn = $enabledLines.Sure -and $hasEnabled -and ($enabledText -in @('true', '1'))
     $turnUri = ""
     if ($uriByHand) { $relayKept = @('WABI_TURN_URI') + $relayKept }
-    if ($enabledLines.OtherForm) { $relayKept = @('WABI_TURN_ENABLED') + $relayKept }
+    if (-not $enabledLines.Sure) { $relayKept = @('WABI_TURN_ENABLED') + $relayKept }
   } elseif ($enabledByHand) {
     # The operator's switch, URI and secret stay exactly as written.
     $handLines = @('WABI_TURN_ENABLED')
     if ($uriByHand) { $handLines += 'WABI_TURN_URI' }
     $relayKept = $handLines + $relayKept
     $relayOn = $enabledText -in @('true', '1')
-    $turnUri = if ($hasUri -and -not $uriLines.OtherForm) { $uriText } else { "" }
+    $turnUri = if ($hasUri -and $uriLines.Sure) { $uriText } else { "" }
     # The URI mark stays while it still names the URI in .env.
     if (-not ($hasUri -and -not $uriByHand)) { $relayDrop += 'SETUP_WINDOWS_CALL_RELAY_URI' }
     $relayReason = if ($relayOn) { "hand-on" } else { "hand-off" }
@@ -1050,7 +1077,7 @@ function Write-WabiEnvFiles {
   # A switch that is on and stays as written, beside a line that certainly holds
   # nothing: the server refuses that, so stop before anything is written.
   if ($relayOn -and ($relayReason -eq "hand-on" -or $relayReason -eq "unsure")) {
-    if ((-not $uriLines.OtherForm) -and [string]::IsNullOrWhiteSpace($uriText)) {
+    if ($uriLines.Sure -and [string]::IsNullOrWhiteSpace($uriText)) {
       throw "WABI_TURN_ENABLED is true in .env but WABI_TURN_URI is empty or missing, and the server refuses to start like that. Set WABI_TURN_URI (for example turn:<public IP>:3478) or set WABI_TURN_ENABLED=false, and run this script again."
     }
     if ($hasSecret -and $secretLines.Sure -and [string]::IsNullOrWhiteSpace($secretText)) {
@@ -1253,7 +1280,7 @@ gateway.$ResolvedDomain {
     RelayUnsure = @($relayUnsure | ForEach-Object { [pscustomobject]@{ Name = $_.Name; Why = $_.Why } })
     # The script's own address, left behind by a run that changed no relay line.
     RelayOldUri = $(if ($relayReason -eq "unsure" -and $relayOn -and (-not $uriByHand) -and -not (Test-WabiSameText $uriText $generatedTurnUri)) { $uriText } else { "" })
-    RelaySwitch = $(if ($enabledLines.OtherForm) { "" } elseif (-not $hasEnabled) { "not set" } elseif ($relayOn) { "on" } else { "off" })
+    RelaySwitch = $(if (-not $enabledLines.Sure) { "" } elseif (-not $hasEnabled) { "not set" } elseif ($relayOn) { "on" } else { "off" })
   }
 }
 
@@ -1407,7 +1434,8 @@ $result = Write-WabiEnvFiles `
   -ResolvedDomain $(if ($null -eq $resolvedDomain) { "" } else { $resolvedDomain }) `
   -ResolvedPublicIp $PublicIp `
   -EnableTurn (-not $DisableTurn.IsPresent) `
-  -ResolvedGiphyApiKey $(if ($null -eq $GiphyApiKey) { "" } else { $GiphyApiKey })
+  -ResolvedGiphyApiKey $(if ($null -eq $GiphyApiKey) { "" } else { $GiphyApiKey }) `
+  -Podman ($runtimeInfo.EngineCommand -eq "podman")
 
 foreach ($nextStep in @(Get-WabiNextSteps -Result $result -ComposeDisplay $runtimeInfo.ComposeDisplay)) {
   if ($null -eq $nextStep.Color) {
