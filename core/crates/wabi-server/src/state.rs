@@ -1251,6 +1251,18 @@ impl AppState {
         self.owner_switch_on_when_unset("call_helper_machines", "adminsMayAdd").await
     }
 
+    /// The owner's `report_handling` setting ("Moderators can handle reports").
+    /// Never ask it about the owner or an admin: they always may.
+    pub async fn moderators_handle_reports(&self) -> bool {
+        self.owner_switch_on_when_unset("report_handling", "moderatorsHandle").await
+    }
+
+    /// `reference_desk_visibility`: may somebody who is not signed in read the
+    /// Reference Desk? Off when the setting or its file cannot be read.
+    pub async fn desk_shown_before_sign_in(&self) -> bool {
+        self.owner_switch_on_when_unset("reference_desk_visibility", "beforeSignIn").await
+    }
+
     /// The owner's `bot_blob_downloads` setting ("Bots can download files by
     /// fingerprint").
     pub async fn bot_blob_downloads_allowed(&self) -> bool {
@@ -1313,6 +1325,12 @@ impl AppState {
         self.owner_relaxed_to("channel_deletion", "adminsMayDelete", true).await
     }
 
+    /// The owner's `account_names` setting ("Refuse names that look like
+    /// another account's name"), only read: `sync_name_rule` applies it.
+    pub async fn look_alike_names_refused(&self) -> bool {
+        !self.owner_relaxed_to("account_names", "refuseLookAlikes", false).await
+    }
+
     /// Read the owner's `account_names` setting and apply it to the names
     /// WabiDB admits. True when look-alike names are refused. Call before
     /// every write that gives an account a name; a hand edit or a restored
@@ -1321,7 +1339,7 @@ impl AppState {
         // Read and applied as one step, so an older answer never lands last.
         static ORDER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
         let _order = ORDER.lock().await;
-        let refuse = !self.owner_relaxed_to("account_names", "refuseLookAlikes", false).await;
+        let refuse = self.look_alike_names_refused().await;
         self.wdb.set_lookalike_names_refused(refuse);
         refuse
     }

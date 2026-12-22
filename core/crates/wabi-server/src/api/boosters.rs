@@ -184,8 +184,11 @@ fn member(auth: &AuthUser) -> Result<()> {
     }
     Ok(())
 }
+pub(crate) async fn is_on(state: &AppState) -> bool {
+    state.boosters.inner.lock().await.enabled
+}
 async fn enabled(state: &AppState) -> Result<()> {
-    if !state.boosters.inner.lock().await.enabled {
+    if !is_on(state).await {
         return Err(denied());
     }
     Ok(())

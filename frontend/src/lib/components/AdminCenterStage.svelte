@@ -14,6 +14,8 @@
 	import type { WorkspacePanelIcon as IconName } from '$lib/workspacePanels';
 	import WorkspacePanelIcon from './WorkspacePanelIcon.svelte';
 	import OverviewSection from './admin/OverviewSection.svelte';
+	import ServerRulesOverview from './admin/ServerRulesOverview.svelte';
+	import ReportHandlingRow from './admin/ReportHandlingRow.svelte';
 	import ServerHealthSection from './admin/ServerHealthSection.svelte';
 	import ModerationCenter from './admin/ModerationCenter.svelte';
 	import CommunityRulesPanel from './admin/CommunityRulesPanel.svelte';
@@ -27,7 +29,7 @@
 	import AdminWorkspace from './AdminWorkspace.svelte';
 
 	const icons: Partial<Record<AdminSection, IconName>> = {
-		overview: 'activity', moderation: 'admin', safety: 'admin', privacy: 'settings', runtime: 'activity', users: 'users', roles: 'admin',
+		overview: 'activity', rules: 'admin', moderation: 'admin', safety: 'admin', privacy: 'settings', runtime: 'activity', users: 'users', roles: 'admin',
 		channels: 'messages', ai: 'users', storage: 'box', infrastructure: 'activity', branding: 'media', settings: 'settings', payments: 'box',
 	};
 	let snapshot = $state.raw(emptyAdminSnapshot());
@@ -138,11 +140,14 @@
 			<div class="admin-content-inner">
 				{#if section === 'overview'}
 					<OverviewSection stats={snapshot.stats} loading={snapshot.loading} {stale} onNavigate={navigate} />
+				{:else if section === 'rules'}
+					{#key JSON.stringify([$activeServerUrl, accountId, role])}<ServerRulesOverview {role} onNavigate={navigate} />{/key}
 				{:else if section === 'moderation'}
 					{#key JSON.stringify([$activeServerUrl, accountId, role])}
 						{#if canManageServer(role)}<CommunityRulesPanel />{/if}
 						{#if canManageServer(role)}<RaidModePanel />{/if}
 						{#if canManageServer(role)}<ChannelAccessPanel />{/if}
+						{#if canManageServer(role)}<ReportHandlingRow />{/if}
 						<ModerationCenter />
 					{/key}
 				{:else if section === 'safety'}
