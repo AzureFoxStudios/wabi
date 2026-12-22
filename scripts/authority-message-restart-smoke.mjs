@@ -7,7 +7,7 @@
 // and --binary opens it: a rehearsal of an upgrade. Things the older build
 // never stored are then reported, not asserted.
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, chmod } from 'node:fs/promises';
+import { cp, mkdtemp, mkdir, chmod } from 'node:fs/promises';
 import { createWriteStream } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -25,14 +25,14 @@ await chmod(root, 0o700);
 const pause = ms => new Promise(done => setTimeout(done, ms));
 let running;
 
-async function start(program) {
+async function start(program, home = root) {
 	const listener = net.createServer();
 	await new Promise(done => listener.listen(0, '127.0.0.1', done));
 	const port = listener.address().port;
 	await new Promise(done => listener.close(done));
-	await mkdir(root, { recursive: true });
-	const child = spawn(program, ['--data-dir', `${root}/data`, '--host', '127.0.0.1', '--port', String(port)], {
-		cwd: root, env: { PATH: process.env.PATH, WABI_UPLOADS_DIR: `${root}/uploads`, WABI_LOG_DIR: `${root}/logs` }, stdio: ['ignore', 'pipe', 'pipe']
+	await mkdir(home, { recursive: true });
+	const child = spawn(program, ['--data-dir', `${home}/data`, '--host', '127.0.0.1', '--port', String(port)], {
+		cwd: home, env: { PATH: process.env.PATH, WABI_UPLOADS_DIR: `${home}/uploads`, WABI_LOG_DIR: `${home}/logs` }, stdio: ['ignore', 'pipe', 'pipe']
 	});
 	const log = createWriteStream(`${root}/process-${Date.now()}.log`, { mode: 0o600 });
 	child.stdout.pipe(log); child.stderr.pipe(log);
@@ -157,7 +157,17 @@ try {
 	const last = (await room(socket, channelId)).joined.find(message => message.id === ids.one);
 	assert.equal(last.isPinned, true);
 	assert.equal(last.fileUrl, '/uploads/one.png', 'pinning keeps the file');
-	assert.equal(await pin(ids.one), false);
+	const beforeBackup = (await room(socket, channelId)).joined.map(seen);
+	socket.disconnect();
+	await stop(instance);
+
+	// A stopped backup of data that mixes both message layouts, restored
+	// elsewhere, opens and shows the same room.
+	const restored = `${root}/restored`;
+	for (const part of ['data', 'uploads']) await cp(`${root}/${part}`, `${restored}/${part}`, { recursive: true }).catch(error => { if (error.code !== 'ENOENT') throw error; });
+	instance = await start(binary, restored);
+	socket = await connect(instance, token);
+	assert.deepEqual((await room(socket, channelId)).joined.map(seen), beforeBackup, 'the restored backup shows the same messages');
 	socket.disconnect();
 	await stop(instance);
 	console.log(`Message restart smoke passed (${root}).`);
