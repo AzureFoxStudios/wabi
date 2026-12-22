@@ -4,6 +4,7 @@
  * is in is decided by layoutStoreRightPanel (floatPanel, dockPanel). Positions belong to this
  * screen, so they are kept on this device and never travel with the account's layout.
  */
+import { pageTop } from '$lib/pageTop';
 import { browser } from '$app/environment';
 import { derived, get, writable, type Readable } from 'svelte/store';
 import { clampRectToViewport, createDefaultRect, fitRect, getSnapRect } from './snapMath';
@@ -29,11 +30,7 @@ export const focusRequest = writable<{ id: string; turn: number } | null>(null);
 /** The window below the desktop titlebar. */
 export function getViewportRect(): Rect {
 	if (!browser) return { x: 0, y: 0, width: 1280, height: 800 };
-	const root = document.documentElement;
-	const chromeHeight = root.dataset.desktopShell === 'true'
-		? parseFloat(getComputedStyle(root).getPropertyValue('--desktop-titlebar-height')) || 0
-		: 0;
-	const top = Math.min(window.innerHeight, Math.max(0, chromeHeight));
+	const top = Math.min(window.innerHeight, pageTop());
 	return { x: 0, y: top, width: window.innerWidth, height: window.innerHeight - top };
 }
 

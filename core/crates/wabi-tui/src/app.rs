@@ -2671,10 +2671,8 @@ pub(crate) mod tests {
     pub(crate) static CONFIG_DIR_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     pub(crate) async fn signed_in_app(tag: &str) -> (App, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!(
-            "wabi-tui-test-{}-{tag}",
-            std::process::id()
-        ));
+        // Beside the test program, wiped by the next test: nothing piles up in the temp folder.
+        let dir = std::env::current_exe().expect("test program").with_file_name("tui-test-config").join(tag);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp config dir");
         std::env::set_var("XDG_CONFIG_HOME", &dir);

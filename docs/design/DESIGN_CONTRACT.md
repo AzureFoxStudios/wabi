@@ -279,6 +279,7 @@ Identity colors are user data (any hex). They are never used raw.
 | Note page | Notes, Scratchpad | Two sheets | Documents |
 | Grid | Sheets | Easel | Present |
 | Headphones | Listening | Mic-off | Muted |
+| Branch | A line of code history | Card | Payment |
 
 - **Ensō:** `frontend/static/wabi-mark.webp` (up to 28px) or `wabi-mark-lg.webp` (44px and up) as a CSS mask: a larger picture turns ragged when the desktop web engine shrinks it. It is filled with `--w-sig` (26px sidebar, 22px phone, 48px empty states in `--w-deco`). Never redrawn, outlined or filled with `--w-text`.
 
@@ -370,6 +371,7 @@ Sizes 20 / 24 / 28 / 32 / 36 / 88. Fill `--disc`, initial `--on`. ≥28px: one i
 - **Confirm:** dialog sm. Title states the action as a question ("Delete this message?"); one sentence of consequence; quiet "Cancel" + danger "Delete message" (verb + object). Replaces `window.confirm/alert/prompt`, which on the desktop never wait: the webview answers before the person does. Ask through `confirmAction` (`lib/confirm`), or `askText` / `askChoice` (`lib/ask`) when the question needs words or a pick. `lib/ask.test.ts` fails on any new native question.
 
 ### 7.14 Popover, tooltip, toast
+- **Room:** anything placed against the window counts from `pageTop()` (`lib/pageTop.ts`), which is the foot of the desktop's own title bar and 0 in a browser.
 - **Popover `.w-pop`:** padding 16 18; `--w-t-subhead` title with its glyph; `--w-t-small` `--w-mute` body; optional `dl` of facts (`--w-faint` terms, `--w-text` values, gap 6 14); footer link in `--w-accent` over a hairline.
 - **Tooltip:** inverse (`--w-text` fill, `--w-bg` text), `--w-t-caption`, `--radius-inner`, padding 5 9, optional shortcut in `--w-t-micro` at 70% opacity. Portaled `position: fixed` (never clipped by a scroller). 400ms delay; also on `:focus-visible`; Esc dismisses.
 - **Toast:** inverse, 360 wide, `--radius-lg`, `--w-shadow`, bottom-center 16px above the composer or phone nav. One line plus at most one action ("Undo"). 5s, paused on hover/focus, `role=status`.
