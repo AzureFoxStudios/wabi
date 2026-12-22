@@ -36,6 +36,18 @@ Include `server_center.json` in the stopped Authority data-directory backup. It 
 
 `admin_policies.json` in the data directory holds the owner's "Admins can act on other admins" switch under the key `staff_peer_actions`, with who last changed it (`changedBy`) and when (`changedAt`). Restoring an older copy of this file, or promoting an experimental standby whose data directory received a sidecar copy of it, can bring the switch back ON with a stale `changedBy`/`changedAt`. After any restore or promotion, check Admin › Roles and turn the switch off if you did not mean it to be on. The server logs `staff_peer_actions: admins can act on other admins (owner switch is ON)` at startup when the switch is on. A missing or unreadable file reads as off.
 
+## Who may add a call helper machine
+
+On the branch `claude/private-access-bans` only (22 December 2026), not in `main` yet. `admin_policies.json` also holds `call_helper_machines` (`adminsMayAdd`, `changedBy`, `changedAt`): whether admins may add a machine that carries calls. The owner and admins may while the file or the setting is missing. Only the owner may while the file or the saved value cannot be read. A value the server cannot read is replaced at the owner's next save; a whole file it cannot read is never written over, so repair it first. Restoring an older copy, or promoting an experimental standby, can bring "the owner and admins" back. No startup log line exists for it: check Admin › Infrastructure after a restore.
+
+`node_registry.json` holds the paired machines and the pairing codes, and since then also who made each code. Restoring an older copy can bring back machines you removed and codes that were used or cancelled. Check the list of machines after a restore. A code from an old copy works for a day at most after it was made.
+
+**Going back to an older version:** nothing has to be changed first. The older server ignores the setting, so any admin can add a call helper again. It keeps the setting in the file, and it counts again after the next upgrade. It drops who made a code or added a machine when it next saves `node_registry.json`. After the upgrade those machines keep working and show "not recorded", and a call helper code without a maker is refused under "the owner alone".
+
+## Private access devices
+
+`tailcat/keys.json` in the data directory holds the devices registered for private access and which of them are blocked. Without the file nobody has a device registered, and every block is gone. Restoring an older copy can bring back a device you forgot and lose a newer block. Since the branch `claude/private-access-bans` (22 December 2026, not in `main` yet) a damaged file is left as it is: only the owner's devices stay on while the server runs, no key can be changed, and after a start with the damaged file no device gets in until it is repaired. An older version reads a damaged file as an empty list and writes over it at the next change.
+
 ## Bot download and room marking settings
 
 This part and the next are for a build with human spaces (22 December 2026, on the branch `claude/bold-pasteur-gfch5s`, not in `main` yet).

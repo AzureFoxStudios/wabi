@@ -471,3 +471,18 @@ fn the_change_signal_carries_nothing() {
     let source = include_str!("../src/api/admin.rs");
     assert!(source.contains(r#"emit("call-helper-machines-updated", &json!({}))"#));
 }
+
+#[test]
+fn operator_docs_describe_the_call_helper_setting() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    for (file, words) in [
+        ("docs/NETWORKING.md", &["call_helper_machines", "adminsMayAdd", "media_relay"][..]),
+        ("docs/deployment/SHARED_MEDIA_NODE_SETUP.md", &["/api/nodes/pairing-tokens", "/revoke"][..]),
+        ("docs/deployment/BACKUP_AND_RECOVERY.md", &["call_helper_machines", "node_registry.json"][..]),
+    ] {
+        let text = std::fs::read_to_string(root.join(file)).unwrap();
+        for word in words {
+            assert!(text.contains(word), "{file} does not mention {word}");
+        }
+    }
+}

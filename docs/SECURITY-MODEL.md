@@ -220,7 +220,12 @@ files built with `VITE_TURN_SERVER` set carry it to anyone, and whoever runs
 the machine has it in the server's configuration. Guests are
 refused the two `/api/lan` routes too. `/api/lan/route` for a media room
 names only a helper paired with the media relay power, and answers 204 when
-none is online. A bot key still counts as an account
+none is online. Who may add such a machine is the owner's choice (setting
+`call_helper_machines`; on the branch `claude/private-access-bans` only): the
+owner and admins while nothing is saved, the owner alone when the owner says so
+or the settings file cannot be read. The machine is sent the id of each chat
+whose call it carries, which for a direct message contains both account
+numbers. `docs/NETWORKING.md` says what the setting covers. A bot key still counts as an account
 credential for `GET /api/blobs/{hash}` and its `/meta` route, which since the
 same change need an account credential or a paired blob-cache helper's node
 credential (`x-wabi-node-id`, `x-wabi-node-secret`) and have no per-room
@@ -401,6 +406,24 @@ used by both REST handlers (`api/payments/mod.rs:215` `is_admin_user`) and the
 live socketio handlers (`wiring_handlers.rs`, `dm_moderation.rs`).
 
 ---
+
+### Private access and bans
+
+On the branch `claude/private-access-bans` only (22 December 2026). Private access (Tailcat) is a
+way to reach the server, not a membership: every sign-in and permission check applies to it as to
+any other way in, and an address on the private network proves nothing about who is there.
+
+- Registered members' devices only. Guests, bots, banned, switched-off and missing accounts are
+  left off the listener's list.
+- A server ban and its lift take effect as soon as they are saved, also when the sign-out after the
+  ban fails. The listener restarts, which drops every open tunnel for a moment. A channel ban, a
+  timeout or an IP ban does not count.
+- An account that cannot be read is left off and checked again. While `tailcat/keys.json` cannot be
+  read, everybody but the owner is left off.
+- The owner's devices stay on in all of these cases, except after a start with an unreadable
+  `keys.json`: then no device is known. The public or local address still works.
+- A ban does not lift or place a block on a device, and does not hide anything from whoever runs
+  the machine.
 
 ## 4. Token model & revocation
 

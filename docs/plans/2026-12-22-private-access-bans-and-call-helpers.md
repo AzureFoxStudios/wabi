@@ -78,6 +78,13 @@ version ignores them. The helper machine itself is not told.
 4. If the cancelled codes cannot be saved, the switch answers 503 and stays where it was.
 5. Making a code, joining and switching share one lock (the records had a gap of a moment there).
 
+6. The Private access panel moved to Admin › Infrastructure. The admin page that used to hold it no
+   longer opens it, so nobody could turn private access on or see a device key in the app.
+
+## Commits
+
+`0071936` private access, `641a114` call helper setting, `c24e053` screens.
+
 ## Tests first
 
 Records' tests, plus: ban and lift in quick succession; ban while the listener restarts; several

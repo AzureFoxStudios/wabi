@@ -58,6 +58,8 @@ Reserved caller `x-wabi-pipe-auth` and `x-wabi-pipe-client` headers are still di
 
 ## Device enrollment policy — unchanged
 
+*Note of 2026-12-22: this section describes September. Since 2026-12-11 only registered members can register a device (owner's answer 13), and a key that another account holds is refused until the owner or an admin forgets it (answer P2). The current rules are in [PRIVATE_ACCESS_GUIDE.md](../features/PRIVATE_ACCESS_GUIDE.md).*
+
 Current `POST /api/addons/tailcat/keys` accepts `AuthUser`, with no role, guest, bot or service-grant check. New valid keys are persisted with `allowed=true`:
 
 - Ordinary members and admins can self-enroll.

@@ -59,6 +59,27 @@ Set the public SFU endpoint, region/capacity hints, and the Authorities you want
 to serve. Every Authority entry needs its own one-time pairing token the first
 time it joins.
 
+### Make the pairing code
+
+No screen makes the code. It takes one signed-in request to that Wabi server, by its owner, or by an
+admin while the owner allows it (see "Who may add a call helper machine" in
+[NETWORKING.md](../NETWORKING.md); that choice is on the branch `claude/private-access-bans` only).
+Use an access token of that account, and do not share the answer: whoever has the code can pair a
+machine with it.
+
+```bash
+curl -X POST https://chat.example.org/api/nodes/pairing-tokens \
+  -H "Authorization: Bearer $ACCESS_TOKEN" -H "Content-Type: application/json" \
+  -d '{"label": "call helper", "capabilities": ["media_relay"], "ttlSeconds": 900}'
+```
+
+`ttlSeconds` is how long the code works: 30 seconds to 24 hours, 15 minutes when left out. The code
+works once. A code made before the server recorded who made it is refused for a call helper while the
+setting is "the owner alone": make a new one.
+
+To remove a machine, any admin sends `POST /api/nodes/{id}/revoke` in the same way, with an empty
+body. The id is in Admin › Infrastructure, under the machine's diagnostics.
+
 Validate the file without making network requests:
 
 ```bash
@@ -285,7 +306,8 @@ take the server out of `wabi.media-node.json` and stop here.
 
 To pair again:
 
-1. Let an admin of that Wabi server make a new `MediaRelay` pairing token. It
+1. Let the owner of that Wabi server, or an admin if the owner allows it, make a
+   new `MediaRelay` pairing token (see "Make the pairing code" in section 1). It
    works once and for 15 minutes, unless a longer time was asked for (at most 24
    hours).
 2. Write it into that server's entry in `wabi.media-node.json` as `pairingToken`.
