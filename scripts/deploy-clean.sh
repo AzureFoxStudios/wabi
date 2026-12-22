@@ -10,6 +10,12 @@ if [[ ! -f "$ROOT_DIR/scripts/lib/call-relay.sh" ]]; then
 fi
 # shellcheck disable=SC1091
 source "$ROOT_DIR/scripts/lib/call-relay.sh"
+if [[ ! -f "$ROOT_DIR/scripts/lib/front-door.sh" ]]; then
+  echo "[deploy] scripts/lib/front-door.sh is missing. Update the whole scripts folder (for example git pull) and run again." >&2
+  exit 1
+fi
+# shellcheck disable=SC1091
+source "$ROOT_DIR/scripts/lib/front-door.sh"
 
 # Clean Docker Compose deployment without full downtime.
 # - Rebuilds and recreates only app services.
@@ -163,6 +169,28 @@ for compose_file in "${COMPOSE_FILES[@]}"; do
   fi
 done
 
+# The .env beside the first compose file is the one Compose reads.
+env_dir="$(cd "$(dirname "${COMPOSE_FILES[0]}")" && pwd)"
+ENV_FILE="$env_dir/.env"
+
+# The set-up in front of the server, if .env names one. Updating the server from
+# the base file alone would open its port to everybody and cut the proxy off.
+front_door_from_env "$ENV_FILE"
+if [[ -n "$FRONT_DOOR_PROBLEM" ]]; then
+  echo "[deploy] $FRONT_DOOR_PROBLEM" >&2
+  echo "[deploy] Nothing was changed or started. The server keeps running as it is." >&2
+  exit 1
+fi
+front_door_file=""
+if [[ "$FRONT_DOOR_SAVED" == "proxy" ]]; then
+  front_door_file="$FRONT_DOOR_PROXY_FILE"
+elif [[ "$FRONT_DOOR_TUNNEL_EDGE" == "true" ]]; then
+  front_door_file="$FRONT_DOOR_TUNNEL_FILE"
+fi
+if [[ -n "$front_door_file" && " ${COMPOSE_FILES[*]##*/} " != *" $front_door_file "* ]]; then
+  append_unique_file "$(front_door_beside "${COMPOSE_FILES[0]}" "$front_door_file")"
+fi
+
 if ! detect_compose_runtime; then
   exit 1
 fi
@@ -186,10 +214,6 @@ if [[ "$COMPOSE_RUNTIME_KIND" == podman-* || "$(get_container_engine_version)" =
 fi
 
 app_services=(wabi-server)
-
-# The .env beside the first compose file is the one Compose reads.
-env_dir="$(cd "$(dirname "${COMPOSE_FILES[0]}")" && pwd)"
-ENV_FILE="$env_dir/.env"
 
 # What the server will do with the relay lines in .env, read with the same
 # rules scripts/launch.sh uses, and whether the coturn of this machine serves it.
@@ -231,6 +255,9 @@ echo "[deploy] Mode: $WABI_MODE"
 echo "[deploy] Runtime: $WABI_RUNTIME"
 echo "[deploy] Container runtime: $CONTAINER_RUNTIME_LABEL ($COMPOSE_DISPLAY)"
 echo "[deploy] Compose files: ${COMPOSE_FILES[*]}"
+if [[ -n "$front_door_file" ]]; then
+  echo "[deploy] Front door: $front_door_file, as .env says. Wabi's own port stays open on this machine only."
+fi
 
 case "$relay_state" in
   on)
@@ -263,6 +290,11 @@ fi
 
 echo "[deploy] Validating compose config..."
 "${compose[@]}" config >/dev/null
+if [[ -n "$front_door_file" ]] && ! "${compose[@]}" config 2>/dev/null | front_door_port_is_shut; then
+  echo "[deploy] With these compose files Wabi's own port would be open to everybody, not only to this machine, so nothing was started." >&2
+  echo "[deploy] This happens with Docker Compose older than 2.24.4. Update it, or write WABI_PORT_OUT=127.0.0.1:3001 in .env, and run again." >&2
+  exit 1
+fi
 
 if [[ "$on_podman" == "true" ]]; then
   echo "[deploy] Podman: a container of a service that is no longer in the compose file is left as it is. Remove it by hand if you have one."

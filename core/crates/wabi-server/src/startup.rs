@@ -440,6 +440,9 @@ pub async fn run_with_modules(
     let jwt_secret = resolve_jwt_secret(&args.data_dir)?;
 
     let turn = TurnStartupConfig::from_env().map_err(anyhow::Error::msg)?;
+    if let Some(notice) = turn.startup_notice() {
+        info!("{notice}");
+    }
 
     let config = ServerConfig {
         host: args.host,

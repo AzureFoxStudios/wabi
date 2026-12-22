@@ -85,6 +85,9 @@ turn-server/turnserver.conf
 
 # Data files (per-instance, never commit)
 data/wabi-server/
+# Caddy's certificates and their private keys (docker-compose.proxy.yml)
+data/caddy/
+data/caddy-config/
 data/business/
 data/chat.db
 data/wabidb/

@@ -100,7 +100,12 @@ services:
     restart: unless-stopped
 
   # ---------------------------------------------------------- tunnels ----
-  # Profile: tunnel
+  # Cloudflare: optional, and the last choice. Your own Caddy comes first
+  # (docker-compose.proxy.yml); see docs/NETWORKING.md.
+  # The quick tunnel puts this server on a public address anybody can open, and is
+  # for testing only. Since 22 December 2026 it starts only when it is named:
+  #   docker compose --profile tunnel --profile tunnel-quick up -d caddy-tunnel cloudflared-quick
+  # `--profile tunnel` alone starts Caddy and the named tunnel, not the quick one.
   caddy-tunnel:
     image: docker.io/library/caddy:2
     container_name: wabi-tunnel-caddy
@@ -120,7 +125,6 @@ services:
     image: docker.io/cloudflare/cloudflared:2026.2.0
     container_name: wabi-cloudflared-quick
     profiles:
-      - tunnel
       - tunnel-quick
     command: tunnel --no-autoupdate --url http://caddy-tunnel:8088
     depends_on:

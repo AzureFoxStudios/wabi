@@ -2017,12 +2017,13 @@ class CallRelayDocsTest(unittest.TestCase):
     def test_docs_name_the_rewrite_from_scratch(self):
         # configure_defaults runs on --reconfigure or when .env or
         # frontend/.env is missing or empty, and writes .env again with
-        # `cat >` and no copy: relay lines go, TURN_HMAC_KEY and JWT_SECRET are
-        # new. The "never changes" sentences hold only for ordinary runs.
+        # `cat >`: relay lines go, TURN_HMAC_KEY and JWT_SECRET are new. Since 22
+        # December it saves the old file first (test_launch_proxy_switch.py). The "never changes" sentences hold only for ordinary runs.
         doc = ' '.join(self.doc().split())
         self.assertIn('--reconfigure', doc)
         self.assertIn('`frontend/.env` is missing or empty', doc)
-        self.assertIn('keeps no copy', doc)
+        self.assertIn('it first saves the old file as `.env.bak-<UTC time>`', doc)
+        self.assertIn('earlier versions keep no copy', doc)
         self.assertIn('new `JWT_SECRET`', doc)
         self.assertIn('Copy `.env` first', doc)
         self.assertNotIn('It never changes `WABI_TURN_SECRET`; it adds', doc)

@@ -1,7 +1,7 @@
 # Wabi Networking Model
 
 **Status:** living operator document  
-**Updated:** 2026-09-14
+**Updated:** 2026-12-22
 
 Wabi is a self-hosted tool, not a required SaaS. Keep three separate questions separate:
 
@@ -30,29 +30,88 @@ A user may save/switch among multiple independent Wabi servers in the client. Th
 
 Start with localhost/LAN. Add only what the deployment needs.
 
-| Mode | Public home IP? | Third-party/control dependency | Good for |
+For a home server that people reach from the internet, in this order:
+
+1. **Your own address and a reverse proxy.** The simplest, and nobody stands between you
+   and your visitors. `Caddyfile.proxy` with `docker-compose.proxy.yml` puts a Caddy in
+   front of Wabi, which gets the HTTPS certificate. It needs a domain and ports 80 and 443
+   forwarded on your router, and your home address is then public.
+   See [Public HTTPS](deployment/FRESH_INSTALL.md#public-https).
+2. **A small rented relay.** A rented machine takes the visitors and passes them home
+   through WireGuard. It works behind CGNAT, needs no forwarded port and keeps your home
+   address out of DNS. It costs money every month.
+   See [A home server behind a small rented relay](deployment/RELAY_VPS_WIREGUARD.md).
+3. **Private access**, for a closed group: Wabi's own Tailcat for supported desktop
+   clients (inviting somebody new through it is not finished, see
+   [PROJECT_STATUS.md](PROJECT_STATUS.md)), or a private VPN such as WireGuard, Headscale or
+   Tailscale. Nothing is open to the internet.
+4. **Cloudflare tunnel**, last and optional. It works behind CGNAT and costs nothing, but
+   Cloudflare then stands between you and your visitors.
+
+| Mode | Public home IP? | Who else is involved | Good for |
 |---|---:|---|---|
-| Localhost / LAN | No | None | Same machine / house / local studio |
-| Private overlay VPN (Tailscale/Headscale/WireGuard) | No | Depends on control/relay choice | Trusted team/friends |
-| Wabi Tailcat private access | No inbound port | Tailcat + DERP path unless self-hosted | Supported desktop clients behind CGNAT |
-| Domain + reverse proxy at home | Usually yes | DNS/CA | Public self-host with routable home internet |
-| VPS reverse proxy + private tunnel home | Home hidden | VPS + DNS/CA | Public host behind CGNAT without putting origin on the internet |
-| Cloudflare Tunnel | Home hidden | Cloudflare | Convenient public ingress |
+| Localhost / LAN | No | Nobody | Same machine / house / local studio |
+| Reverse proxy at home | Yes | DNS, certificate authority | Public server, own internet line |
+| Rented relay + WireGuard | Not in DNS | The relay's host, DNS, certificate authority | Public server behind CGNAT |
+| Private overlay VPN (WireGuard/Headscale/Tailscale) | No | Depends on the control server | Trusted team/friends |
+| Wabi Tailcat private access | No open port | Tailcat + DERP path unless self-hosted | Supported desktop clients behind CGNAT |
+| Cloudflare tunnel | Not in DNS | Cloudflare | Public address without a router change |
 
-Cloudflare is optional. Tailscale is optional. Tailcat is optional. Wabi's core chat/server model should not require one particular edge vendor.
+Wabi's core chat and server never require one of these companies.
 
-### Recommended public pattern without exposing home
+### What Cloudflare was doing for free, and what replaces it
 
-```text
-Internet
-   │
-   ▼
-small VPS / reverse proxy / TLS
-   │
-   └── private WireGuard/Tailscale link ──► Wabi Authority at home
-```
+- **Soaking up floods.** Nothing in Wabi or Caddy replaces this. Wabi's own limit stops one
+  address from hammering the server, not a flood that fills your internet line. With a
+  relay, the flood hits the relay's provider, and what they do about it is up to them.
+- **Hiding your home address.** A relay keeps it out of DNS and away from people who only
+  open the site. The server's own outgoing requests, such as a link preview or the image
+  proxy, still come from your home address, with Cloudflare as well as with a relay. A web
+  app built with `VITE_TURN_SERVER` set to the home address shows it to everybody. A reverse
+  proxy at home hides nothing.
+- **HTTPS certificates.** Caddy gets and renews them by itself, for free.
+- **No port forwarding, and working behind CGNAT.** The relay or private access.
+- **Telling visitors apart.** Cloudflare's tunnel never gave you this: behind the plain
+  tunnel Wabi sees every visitor as one address, so its limits and address bans cannot tell
+  them apart. Both new set-ups can. Somebody who keeps the tunnel can add
+  `docker-compose.tunnel-edge.yml`.
+- **Who can read the traffic.** Cloudflare ended HTTPS, so it could read what browsers
+  sent, except what the app itself encrypts. A relay you rent can read the same, and so can
+  its hosting company. With a proxy at home only your own machine can. Wabi's message
+  encryption is experimental, not independently verified and not proof against the people
+  who run the server.
 
-The public sees the VPS, not the home origin. This still has an intermediary; the difference is that the operator chooses and controls it.
+### Moving a server off the Cloudflare tunnel by hand
+
+No Wabi script does this for you.
+
+1. Make a backup: [BACKUP_AND_RECOVERY.md](deployment/BACKUP_AND_RECOVERY.md).
+2. Remove an old `WABI_TRUSTED_PROXIES` from `.env`. The proxy set-up fills it in itself; for
+   the relay, set it to the relay's one address with `/32`, as its guide says.
+3. Set up the proxy or the relay under a **second name**, such as `new.wabi.example`, while
+   the tunnel keeps running. This makes the server's container again, so people are
+   disconnected for a moment. Docker stops the old one before it starts the new one; never
+   delete the WabiDB lock file.
+   The proxy set-up shuts port 3001 except on this machine. The plain tunnel's own Caddy
+   still reaches Wabi. If your tunnel points somewhere else, look first at where it points.
+   - If you use `docker-compose.tunnel-edge.yml`, go back to the plain tunnel first, or the
+     site goes down here: remove its `COMPOSE_FILE` and `COMPOSE_PROFILES` lines and run
+     `docker compose --profile tunnel --profile tunnel-named up -d`.
+   - If you use `launch.sh` with `DOMAIN` in `wabi.config`, write the second name there too
+     while you test. It stops when the two names differ.
+4. Test the second name from another network: sign in, send a message, upload a file, call.
+5. Choose a quiet hour: people get errors for some minutes. Change the DNS record of the
+   real name from the tunnel to your address or the relay's. When Cloudflare keeps your DNS,
+   set the record to "DNS only". With their proxy left on, their servers stand in the middle
+   again, and every visitor seems to come from them. When `nslookup wabi.example` shows the
+   new address, set the real name in `WABI_PROXY_DOMAIN` (and in `DOMAIN`, or on the relay) and start it
+   again, so that Caddy gets the certificate.
+6. Give DNS a day. Then stop the tunnel and remove its token:
+   `docker compose stop cloudflared-named caddy-tunnel`, delete the
+   `CLOUDFLARE_TUNNEL_TOKEN` line in `.env` and in `wabi.config`, set
+   `USE_TUNNEL_PROFILE=false` where that name stands, and delete the tunnel in Cloudflare.
+
+People stay signed in, because the name they open does not change.
 
 ## 3. HTTPS and browser media permissions
 
@@ -168,7 +227,8 @@ An ingress outage is not necessarily an Authority outage. A DERP/TURN/SFU failur
 
 - [Alternative communications transports](COMMUNICATIONS_TRANSPORTS.md) — research inventory of mesh, radio, through-the-earth, acoustic, satellite, and telecom integration paths
 - `docker-compose.yml` — canonical minimal Authority plus optional profiles
-- `Caddyfile.example` / `Caddyfile.tunnel` — reverse-proxy examples
+- `Caddyfile.proxy` + `docker-compose.proxy.yml` — Wabi behind its own Caddy; `Caddyfile.example` for a Caddy installed on the machine; `Caddyfile.tunnel` and `docker-compose.tunnel-edge.yml` for the Cloudflare tunnel
+- [deployment/RELAY_VPS_WIREGUARD.md](deployment/RELAY_VPS_WIREGUARD.md) — a rented relay in front of a home server
 - [deployment/FRESH_INSTALL.md](deployment/FRESH_INSTALL.md) — first install
 - [deployment/BACKUP_AND_RECOVERY.md](deployment/BACKUP_AND_RECOVERY.md) — recovery
 - [architecture/WABI_MULTI_SERVER_ARCHITECTURE.md](architecture/WABI_MULTI_SERVER_ARCHITECTURE.md) — independent servers in one client

@@ -632,6 +632,18 @@ class WindowsRerunKeepsLinesTest(unittest.TestCase):
         given = self.run_ok(root, self.PUBLIC, giphy='test-giphy-2')
         self.assertEqual(env_lines(given['frontend_env'])['VITE_GIPHY_API_KEY'], ['test-giphy-2'])
 
+    def test_google_stun_stays_as_it_is_and_is_said_when_on(self):
+        notice = 'Google STUN is on in frontend/.env.'
+        root = make_root(self.tmp, None, {'frontend/.env': 'VITE_ENABLE_GOOGLE_STUN=true\n'})
+        out = self.run_ok(root, self.PUBLIC)
+        self.assertEqual(env_lines(out['frontend_env'])['VITE_ENABLE_GOOGLE_STUN'], ['true'])
+        self.assertIn(notice, json.dumps(out['json']))
+        shutil.rmtree(root)
+        fresh = self.run_ok(make_root(self.tmp, None), self.PUBLIC)
+        self.assertEqual(env_lines(fresh['frontend_env'])['VITE_ENABLE_GOOGLE_STUN'], ['false'])
+        self.assertEqual(env_lines(fresh['env'])['VITE_ENABLE_GOOGLE_STUN'], ['false'])
+        self.assertNotIn(notice, json.dumps(fresh['json']))
+
     def test_a_replaced_giphy_key_is_named_but_not_shown(self):
         root = make_root(self.tmp, None, {'frontend/.env': 'VITE_GIPHY_API_KEY=test-giphy-old\n'})
         out = self.run_ok(root, self.PUBLIC, giphy='test-giphy-new')

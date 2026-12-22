@@ -1,0 +1,49 @@
+# Wabi behind your own Caddy: the first choice for a server on the internet.
+#
+# Used in two places, unchanged:
+#  - by docker-compose.proxy.yml, with Wabi and Caddy on the same machine;
+#  - on a small rented relay (docs/deployment/RELAY_VPS_WIREGUARD.md), where
+#    WABI_UPSTREAM is the home server's WireGuard address and port.
+#
+# WABI_PROXY_DOMAIN is your domain, for example wabi.example. Caddy gets the
+# HTTPS certificate for it by itself; the domain must point at this machine and
+# ports 80 and 443 must reach it.
+#
+# Visitor addresses: Caddy throws away an X-Forwarded-For header a visitor sends
+# and writes the address the connection came from. That is what Wabi's limits and
+# address bans count, so do not add a trusted-proxy line or set that header here.
+{$WABI_PROXY_DOMAIN} {
+    # ------------------------------------------------------------------
+    # Security headers
+    # ------------------------------------------------------------------
+    header {
+        Strict-Transport-Security "max-age=31536000"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        X-XSS-Protection "1; mode=block"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        # Voice/calling needs WebRTC + LiveKit: STUN/TURN ICE servers, the
+        # dynamic SFU websocket (any wss host), media blob streams, and workers.
+        # cf. docs/CALLING_CSP_DEBUG_2026-07-15.md
+        # Camera/mic/geolocation and frame/script/img-src below cover calling,
+        # OpenStreetMap embeds, and media embeds (audit finding 3).
+        # img-src uses broad https: for media previews (e.g. Giphy) because
+        # preview URLs come from multiple hosts; script/frame are pinned to
+        # the specific vendors used by the shipped integrations.
+        Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.youtube.com https://www.youtube-nocookie.com https://esm.sh; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self' wss: stun: turn: https:; media-src 'self' blob: data: mediastream:; worker-src 'self' blob:; font-src 'self' data:; frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com https://open.spotify.com https://www.openstreetmap.org; object-src 'none'; frame-ancestors 'none'"
+        # Feature permissions — allow self for calling (camera/mic) and maps (geolocation)
+        Permissions-Policy "camera=(self), microphone=(self), geolocation=(self)"
+    }
+
+    # ------------------------------------------------------------------
+    # Request body size limit for uploads (50 GB max)
+    # ------------------------------------------------------------------
+    request_body /api/upload* {
+        max_size 53687091200
+    }
+
+    # ------------------------------------------------------------------
+    # Everything goes to the one Wabi server, WebSockets included
+    # ------------------------------------------------------------------
+    reverse_proxy {$WABI_UPSTREAM:wabi-server:3000}
+}

@@ -17,7 +17,7 @@
 **Where it stands.**
 
 - The audit, its fixes and its report are finished.
-- Building the owner's answers is about a third done: **168 tasks built, 219 queued, 24 held.** Eight more are partly built and stay queued with a note.
+- Building the owner's answers is about a third done: **178 tasks built, 209 queued, 24 held.** Eight more are partly built and stay queued with a note.
 - Build parts 8c7, 8c8 and 8d, parts 1 to 3 (twelve tasks), were built without an independent review: the pause came in the middle of 8c7, and the session that went on had no second reader. AI reviewers read them afterwards, 8c8 and 8d in the review of pull request 435 (13 December) and 8c7 on 22 December, and what they confirmed was repaired. See [What is built](#4-what-is-built).
 - Some answers from 12 December are recorded but not yet turned into tasks. They are listed under [Answered, not yet turned into tasks](#6-answered-not-yet-turned-into-tasks).
 - Every decision made so far is listed by topic in [`2026-12-12-authorization-build-decisions.md`](2026-12-12-authorization-build-decisions.md); [section 2](#2-every-decision-by-topic) has the summary.
@@ -86,7 +86,7 @@ Six readers drew these out of the working record. A second reader corrected the 
 | Moderation, safety and reports | 13 | 1 | 1 | 10 | 0 | 0 | 0 | 1 |
 | Voice and calls | 13 | 8 | 1 | 3 | 0 | 0 | 0 | 1 |
 | LiveKit (experimental) | 3 | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
-| The call relay | 14 | 7 | 2 | 2 | 0 | 0 | 2 | 1 |
+| The call relay | 14 | 8 | 2 | 1 | 0 | 0 | 2 | 1 |
 | DMs and groups | 6 | 2 | 2 | 2 | 0 | 0 | 0 | 0 |
 | The owner's reach into private chats | 12 | 11 | 1 | 0 | 0 | 0 | 0 | 0 |
 | Content and files | 16 | 3 | 2 | 7 | 1 | 0 | 1 | 2 |
@@ -98,10 +98,10 @@ Six readers drew these out of the working record. A second reader corrected the 
 | The emergency commands | 14 | 10 | 0 | 0 | 0 | 2 | 2 | 0 |
 | Private access and the desktop tunnel | 8 | 1 | 4 | 3 | 0 | 0 | 0 | 0 |
 | Set-up walkthrough and admin dashboard | 10 | 0 | 0 | 9 | 1 | 0 | 0 | 0 |
-| Hosting without Cloudflare | 8 | 0 | 0 | 6 | 0 | 1 | 1 | 0 |
+| Hosting without Cloudflare | 8 | 4 | 2 | 0 | 0 | 0 | 2 | 0 |
 | How the work is run | 21 | 4 | 0 | 2 | 2 | 1 | 12 | 0 |
 | Other | 6 | 0 | 2 | 2 | 0 | 0 | 1 | 1 |
-| **All** | **289** | **108** | **34** | **79** | **4** | **23** | **28** | **13** |
+| **All** | **289** | **113** | **36** | **72** | **4** | **22** | **29** | **13** |
 
 "Built" and "queued" here count decisions, not tasks: one decision can need several tasks, and "partly built" means some of its tasks are built and some wait. "Other" covers entries the record gives no later status for, mostly choices from the first days that were left unchanged and reported.
 
@@ -357,6 +357,7 @@ Each build part ended with one full run of the server's tests in the sandbox. "1
 | What guests see and do (22 December) | 23 | A guest is told only about people in rooms it has joined; guests' own pictures can be switched off; closing to guests can give notice first; guests do not change Lore files unless an admin allows it (answers 2, 3, 5, 7, 41 and fifth reply 7). Merged into the branch at `16c85fa`. On the branch only. | Full server run on the merged branch: 1717 passed, only the 3 known sandbox failures. Read by three AI reviewers; what the last one found is repaired in `72f5e25` (1736 passed, the same 3). Not tried on a real phone or with a second person. |
 | Password guessing (22 December) | 0 | Repeated wrong passwords are slowed down, and a stranger's guesses cannot keep the real person out. It was not in the queue. Merged into the branch at `f4bb3ec`, repaired after a second review in `23dbe31`. On the branch only. | Full server run on `72f5e25`: 1736 passed, only the 3 known sandbox failures. Read by two AI reviewers. Not tried behind a real proxy or in the desktop app; no human security review. |
 | One AI invite for the whole server (22 December) | 0 | The owner makes one invite and chooses its rooms; a member's AI then moves between the rooms both of them may use. It was not in the queue. Merged into the branch at `9bf3bfb`, repaired after a second review in `8b4c81e`. On the branch only. | Full server run on `72f5e25`: 1736 passed, only the 3 known sandbox failures. Read by two AI reviewers. Not tried with Claude or ChatGPT on the web. |
+| Hosting without Cloudflare (22 December) | 10 | Wabi behind its own Caddy with one compose command, a guide for a small rented relay, `launch.sh` and `deploy-clean.sh` keep the server's port shut, a public quick tunnel only when it is named, and Google STUN off in new set-ups (C1 to C4, F1). On the branch only. | Its 67 script tests pass after the merge. A second reviewer ran the start-up scripts on 25 `.env` files of its own, with a real Compose reading the result. Tried with real containers in a sandbox, not with a real domain, a rented machine, a real tunnel, Windows, Mac or IPv6. |
 
 For the eight tasks of 8c8 and 8d there are no entries of their own in `fix-results.json` and `round8-reviews.json`, and none for the tasks of 22 December: they were built outside the recorded workflow. The evidence is the commits, their tests, the review of pull request 435 and the notes in the working record.
 
@@ -366,7 +367,7 @@ None of it has been checked by a person on a phone, on a real desktop, in Docker
 
 ## 5. What is left to build
 
-219 queued tasks in eleven rounds, built in this order. The order puts refusals first and screens last, so stopping after any round leaves the branch consistent.
+209 queued tasks in eleven rounds, built in this order. The order puts refusals first and screens last, so stopping after any round leaves the branch consistent.
 
 | Round | Tasks | Need a browser look | Change stored records | What is in it |
 |---|---|---|---|---|
@@ -375,7 +376,7 @@ None of it has been checked by a person on a phone, on a real desktop, in Docker
 | 8e: Settings on the server | 33 | 6 | 0 | Every decision that became a setting, on the server side: guest notice and sign-out, who may delete a channel, word filters and admins, who sees reports, listen-only rooms, bots (pause all), call ringing, Lore rights. |
 | 8f: Controls on the screens | 68 | 57 | 0 | The controls for those settings, the admin dashboard, the set-up walkthrough, and the wording people see. Most need a look in a real browser. |
 | 8g: Stored-record changes, each alone | 3 | 1 | 2 | Changes to records the database keeps (for example who added an album item). Each is built alone, on the versioned path. |
-| 8h: Hosting without Cloudflare and the setup scripts | 13 | 0 | 0 | Running well without Cloudflare: the front door, the tunnel, STUN defaults, and the docs. |
+| 8h: Hosting without Cloudflare and the setup scripts | 3 | 0 | 0 | Running well without Cloudflare: the front door, the tunnel, STUN defaults, and the docs. |
 | 8i: Signed file links (W1) | 12 | 4 | 0 | File links that are signed and expire (W1), with the lifetime as a setting. |
 | 8j: Members' own AIs: request, approval and the refusals that bound them | 12 | 1 | 0 | A member can ask to connect their own AI; the owner approves once; the refusals that bound it. |
 | 8k: Who is an AI, and where: labels, human and AI space notices and controls, the owner's request panel | 6 | 5 | 0 | Labels that say who is an AI, what is left of the human-space and AI-space notices, and the owner's request panel. |
@@ -506,7 +507,7 @@ Everything needed is in the repository. The session that did this work kept its 
 
 These are estimates of 12 December, from the pace measured until then. Only the number of queued tasks was corrected since.
 
-- **What is left:** 219 queued tasks, plus an estimated 25 to 45 more from the paused planning, plus the final review and report.
+- **What is left:** 209 queued tasks, plus an estimated 25 to 45 more from the paused planning, plus the final review and report.
 - **At the pace of 9 to 12 December** (about 45 tasks a day): about eight days of work.
 - **At the pace measured on 12 December after the change of model** (about 16 tasks a day, from one measurement): about three weeks.
 - Either estimate slips whenever a usage limit pauses the work.

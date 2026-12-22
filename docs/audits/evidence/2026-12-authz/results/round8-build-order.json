@@ -195,19 +195,9 @@
    "name": "8h",
    "title": "Hosting without Cloudflare and the setup scripts",
    "ids": [
-    "cf-proxy-compose-caddy",
-    "cf-launch-proxy-switch",
-    "cf-relay-vps-guide",
-    "cf-tunnel-quick-needs-its-own-profile",
-    "cf-caddyfile-example-current-layout",
-    "cf-tunnel-trusted-address",
-    "cf-google-stun-off-by-default",
     "p3-launch-sh-app-env-without-relay-address",
     "p3-windows-setup-app-env-without-relay-address",
-    "p3-docs-build-time-values-are-public",
-    "cf-server-says-when-call-relay-off",
-    "cf-docs-front-door-order",
-    "cf-docs-scaling-guide-cleanup"
+    "p3-docs-build-time-values-are-public"
    ]
   },
   {
@@ -481,7 +471,17 @@
   "f7-guest-voice-rosters-joined-rooms-only": "built on 22 December (1293bda), read by two AI reviewers the same day",
   "f7-docs-record-answer-7": "built on 22 December (fe448e6), read by two AI reviewers the same day",
   "f7-ui-guest-member-merge": "built on 22 December (9efb902), read by two AI reviewers the same day",
-  "f7-ui-guest-people-scope-note": "built on 22 December (4706fd2), read by two AI reviewers the same day"
+  "f7-ui-guest-people-scope-note": "built on 22 December (4706fd2), read by two AI reviewers the same day",
+  "cf-proxy-compose-caddy": "built on 22 December (9918251), reviewed by other AI agents the same day",
+  "cf-launch-proxy-switch": "built on 22 December (663099e, repaired in 79a3a58 and 0f58de9), reviewed by other AI agents the same day",
+  "cf-relay-vps-guide": "built on 22 December (503168f, repaired in 0f58de9), reviewed by other AI agents the same day",
+  "cf-tunnel-quick-needs-its-own-profile": "built on 22 December (e0e9dd2), reviewed by other AI agents the same day",
+  "cf-tunnel-trusted-address": "built on 22 December (e0e9dd2; not tried with a real Cloudflare tunnel), reviewed by other AI agents the same day",
+  "cf-caddyfile-example-current-layout": "built on 22 December (0f7e2f7), reviewed by other AI agents the same day",
+  "cf-google-stun-off-by-default": "built on 22 December (6259298 and 663099e), reviewed by other AI agents the same day",
+  "cf-server-says-when-call-relay-off": "built on 22 December (5bffe44), reviewed by other AI agents the same day",
+  "cf-docs-front-door-order": "built on 22 December (503168f, repaired in 0f58de9), reviewed by other AI agents the same day",
+  "cf-docs-scaling-guide-cleanup": "built on 22 December (503168f), reviewed by other AI agents the same day"
  },
  "tasks": {
   "q28-media-room-assign-refuses-staff-outside-private-chats": {

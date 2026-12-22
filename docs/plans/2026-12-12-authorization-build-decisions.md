@@ -493,7 +493,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Stands: Nothing to build. A note in the plan; no change recommended.
 - **Google STUN.** What happens on installs that already have Google STUN on?
   - Decided (the agent's choice, open to your correction): Taken as recommended, open to correction: installs that already have Google STUN on keep it, with a printed notice.
-  - Stands: Queued. Part of the cf- tasks in round 8h. Not built.
+  - Stands: Built on 22 December (`6259298`, `663099e`), on the branch only: installs that have it on keep it, and the set-up scripts say so.
 - **No relay note.** Does the app show a note when no call relay is set?
   - Decided (the agent's choice, open to your correction): No. Taken as recommended, open to correction: no note inside the app when no relay is set.
   - Stands: Nothing to build. Choice taken as recommended.
@@ -1134,7 +1134,7 @@ Six readers drew these out of the working record. A second reader corrected the 
 - **Cloudflare.** How can Wabi run without leaning on Cloudflare?
   - You said: "how to de-cloudflare wabi"
   - Decided (your decision): Agent's reading: find every place Wabi leans on Cloudflare and what a self-hosted server needs to run well without it. Outside this audit; nothing is built for it. A read-only round mapped it and the owner was given the findings with questions (answered as C1 to C4).
-  - Stands: Planned, not queued. Nothing built. A read-only round plans the Cloudflare tasks.
+  - Stands: Partly built: the ten `cf-` tasks, on 22 December, on the branch only (see C1 to C4 and F1). Bundling the 3D viewer code is left for later.
 - **C1.** What happens to the Cloudflare tunnel?
   - You said: "C1a"
   - Decided (your decision): (a): kept as an opt-in listed last, and fixed so a public quick tunnel cannot start by accident.
@@ -1144,30 +1144,30 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Then (your decision): No setup script turns Google STUN on.
   - Then (the agent's choice, open to your correction): The server says so once at startup when it issues no call-relay passwords.
   - Then (your decision): No. Bundling the 3D viewer code stays for later.
-  - Stands: Queued: 9 tasks; 9 queued (8h). Left for later; these lines name no task.
+  - Stands: Built: 9 tasks; 9 built on 22 December (`9918251` to `0f58de9`), on the branch only. Reviewed by AI agents. Not tried with a real domain, a rented machine or a real tunnel. Bundling the 3D viewer code is left for later.
 - **C2.** What about Google STUN and the outside code hosts?
   - You said: "c2a"
   - Decided (your decision): (a): Google STUN is off by default now. Bundling the 3D viewer code comes later.
-  - Stands: Queued: 9 tasks; 9 queued (8h). A read-only round plans the Cloudflare tasks. Nothing built is named.
+  - Stands: Partly built: Google STUN is off in new set-ups since 22 December (`6259298`, `663099e`), on the branch only. Bundling the 3D viewer code is left for later and has no task.
 - **C3.** Which set-up do the guides show first for home servers?
   - You said: "c3b"
   - Decided (your decision): (b): a public address with a reverse proxy first; the rented relay second.
-  - Stands: Queued: 9 tasks; 9 queued (8h). A read-only round plans the Cloudflare tasks. Nothing built is named.
+  - Stands: Built: 2 tasks; 2 built on 22 December (`503168f`, `0f58de9`), on the branch only.
 - **C4.** What happens to the live server?
   - You said: "c4b"
   - Decided (your decision): (b): left as it is for now. Nothing here deploys or moves it.
   - Then (your decision): No. Nothing touches the live server or Caddyfile.tunnel.
-  - Stands: Queued: 9 tasks; 9 queued (8h). A limit on the cf- tasks.
+  - Stands: Nothing to build. The limit was kept: the ten tasks did not touch the live server, and `Caddyfile.tunnel` is unchanged.
 - **Caddyfile.example.** What happens to the security line in Caddyfile.example?
   - Decided (the agent's choice, open to your correction): Taken as recommended, open to correction: Caddyfile.example keeps its security line and gets a warning comment.
-  - Stands: Queued. A choice inside the seventh-reply plans; these lines name no single task for it.
+  - Stands: Built on 22 December (`0f7e2f7`), on the branch only: the security line stays, with a warning comment.
 - **Cloudflare helper folders.** Do the Cloudflare helper folders for coding agents stay in the repository?
   - Decided (the agent's choice, open to your correction): Yes. Taken as recommended, open to correction: the Cloudflare helper folders for coding agents stay.
   - Stands: Nothing to build. Choice taken as recommended.
 - **F1.** Build an optional extra set-up that lets a server behind the tunnel see each visitor's real address, trusting only the tunnel's own Caddy?
   - You said: "F1a"
   - Decided (your decision): (a): build it. It leaves Caddyfile.tunnel and the live server untouched.
-  - Stands: Queued: 1 task; 1 queued (8h). cf-tunnel-trusted-address moves from held into round 8h. Not built.
+  - Stands: Built: 1 task; 1 built on 22 December (`e0e9dd2`), on the branch only. Not tried with a real Cloudflare tunnel.
 
 ### How the work is run
 

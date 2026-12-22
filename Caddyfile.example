@@ -1,19 +1,39 @@
-# Wabi Caddyfile — Reverse proxy for Docker Compose deployment
+# Wabi Caddyfile for a Caddy that is installed on the machine itself.
+#
+# The recommended way needs no Caddy on the machine: Caddyfile.proxy with
+# docker-compose.proxy.yml (docs/deployment/FRESH_INSTALL.md, "Public HTTPS").
+# Use this file when this machine already runs a Caddy, for other sites perhaps.
+#
+# 1. Put WABI_PORT_OUT=127.0.0.1:3001 in .env and run `docker compose up -d`, so
+#    that nobody can go around Caddy to Wabi's own port.
+# 2. Wabi must know your Caddy, or every visitor has the same address for it. With
+#    Docker, that address is not 127.0.0.1 but one of Docker's own. After somebody
+#    has signed in through Caddy, Wabi's log names it ("Sign-ins arrive through a
+#    proxy or tunnel at ..."). Set WABI_TRUSTED_PROXIES in .env to that address
+#    with /32 behind it, and run `docker compose up -d` again. Do this only
+#    together with step 1. Docker may choose another address when its network is
+#    made again; then the same line comes back in the log.
+#    When Wabi runs without Docker, the address is 127.0.0.1/32. Do not set that
+#    while Tailcat private access is on: its forwarder also connects from there and
+#    passes on the X-Forwarded-For a caller sent.
 #
 # Replace YOUR_DOMAIN with your actual domain (e.g. wabi.example.com).
 # Caddy will automatically obtain and renew an SSL certificate via
 # Let's Encrypt / ACME — no manual cert management needed.
 #
 # If you don't have a domain, use ":80" instead of the domain name
-# to listen on plain HTTP (no TLS is possible without a domain).
+# to listen on plain HTTP (no TLS is possible without a domain). Then also take
+# "; upgrade-insecure-requests" out of the Content-Security-Policy line: with it,
+# browsers ask for the app's files over https and get nothing.
 #
 # Usage:
-#   sudo cp Caddyfile /etc/caddy/Caddyfile
+#   sudo cp Caddyfile.example /etc/caddy/Caddyfile   (this replaces what is there)
 #   sudo systemctl reload caddy
 #
 # Security notes:
-# - HSTS is enabled (1 year, includeSubDomains, preload-ready)
-# - rate_limit protects against abuse (100 req/min per remote host)
+# - HSTS is enabled (1 year, includeSubDomains, preload-ready): browsers then
+#   refuse plain http for this name AND all names under it for a year
+# - Wabi limits requests per visitor address itself, if step 2 is done
 # - security.txt is served for researcher disclosure
 # - Request body limited to 50 GB for uploads
 
@@ -41,22 +61,27 @@ YOUR_DOMAIN {
         # img-src uses broad https: for media previews (e.g. Giphy) because
         # preview URLs come from multiple hosts; script/frame are pinned to
         # the specific vendors used by the shipped integrations.
-        Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com https://www.youtube.com https://www.youtube-nocookie.com https://esm.sh; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self' wss: stun: turn: https: blob:; media-src 'self' blob: data: mediastream:; worker-src 'self' blob:; font-src 'self' data:; frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com https://open.spotify.com https://www.openstreetmap.org; object-src 'none'; frame-ancestors 'none'; upgrade-insecure-requests"
+        # WARNING: a deploy note says the app stays on "Starting Wabi" when
+        # script-src has no 'unsafe-eval', and this line has none. If that
+        # happens, take the line from Caddyfile.proxy, which has it.
+        Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' https://www.youtube.com https://www.youtube-nocookie.com https://esm.sh; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self' wss: stun: turn: https: blob:; media-src 'self' blob: data: mediastream:; worker-src 'self' blob:; font-src 'self' data:; frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com https://open.spotify.com https://www.openstreetmap.org; object-src 'none'; frame-ancestors 'none'; upgrade-insecure-requests"
         # Feature permissions — allow self for calling (camera/mic) and maps (geolocation)
         Permissions-Policy "camera=(self), microphone=(self), geolocation=(self)"
     }
 
     # ------------------------------------------------------------------
-    # Rate limiting (available in Caddy 2.6+)
-    # 100 requests per minute per remote host — adjust as needed
+    # Rate limiting: off here. The Caddy you download has no rate_limit
+    # directive and would refuse to start; it needs a build with a plugin.
+    # Wabi's own limit per visitor address still applies (WABI_RATE_LIMIT_RPS
+    # and WABI_RATE_LIMIT_BURST, docs/deployment/INSTALL.md).
     # ------------------------------------------------------------------
-    rate_limit {
-        zone wabi_api {
-            key {http.request.remote.host}
-            events 100
-            window 1m
-        }
-    }
+    # rate_limit {
+    #     zone wabi_api {
+    #         key {http.request.remote.host}
+    #         events 100
+    #         window 1m
+    #     }
+    # }
 
     # ------------------------------------------------------------------
     # Request body size limit for uploads (50 GB max)
@@ -82,26 +107,10 @@ Disallow:
 ` 200
 
     # ------------------------------------------------------------------
-    # API, WebSocket, uploads, and health checks -> backend container
+    # Everything goes to the one Wabi server, WebSockets included. Caddy
+    # writes X-Forwarded-For itself and throws away one a visitor sent.
     # ------------------------------------------------------------------
-    @backend {
-        # /ws = the wabidb media-relay WebSocket (wabidbCallConnection dials
-        # wss://<host>/ws). Without this route it falls through to the
-        # frontend container and the ENTIRE wabidb call transport dies with
-        # "Firefox can't establish a connection" (wabi.chat, 2026-08-27).
-        path /socket.io/* /api/* /uploads/* /health /health/* /ws /ws/*
-    }
-    reverse_proxy @backend localhost:8080 {
-        # Forward client IP for logging
-        header_up X-Forwarded-For {http.request.remote.host}
-    }
-
-    # ------------------------------------------------------------------
-    # Everything else -> frontend container
-    # ------------------------------------------------------------------
-    reverse_proxy localhost:3000 {
-        header_up X-Forwarded-For {http.request.remote.host}
-    }
+    reverse_proxy 127.0.0.1:3001
 
     # ------------------------------------------------------------------
     # Access logging (optional — uncomment to enable)
@@ -114,7 +123,7 @@ Disallow:
     # ------------------------------------------------------------------
     # Bot Fight Mode — Caddy does not ship a built-in equivalent of
     # Cloudflare's Bot Fight Mode. For self-hosted bot mitigation:
-    #   rate_limit (above) covers basic rate-based abuse.
+    #   Wabi's own limiter covers basic rate-based abuse.
     #   For advanced protection, consider deploying a WAF in front :
     #   or using Caddy's `replacer` / `header` to drop known bad UAs.
     # ------------------------------------------------------------------
