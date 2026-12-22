@@ -35,6 +35,10 @@ impl WdbAdapter {
     pub fn project_runs(&self, channel: &str) -> wabidb::error::Result<Vec<ProjectRun>> {
         ProjectRunProjection::list(&self.engine.projection_state(), channel)
     }
+    /// The runs of every Project, including deleted ones.
+    pub fn project_runs_all(&self) -> wabidb::error::Result<Vec<ProjectRun>> {
+        ProjectRunProjection::list_all(&self.engine.projection_state())
+    }
     pub fn project_run(
         &self,
         channel: &str,

@@ -905,6 +905,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
 
     Router::new()
         .route("/policies/{key}", get(get_policy).post(save_policy))
+        .route("/bots-paused/waiting", get(bots_paused_waiting))
         .route("/compression-config", get(get_compression_config))
         .route("/compression-metrics", get(get_compression_metrics))
         .route(
@@ -1592,6 +1593,102 @@ async fn save_policy(
 }
 
 // ─── Compression Handlers ───────────────────────────────────────────────────
+
+/// Whether this bot could take a request in this Project if bots were running:
+/// its account and key are on, it is not banned, and it may open the room.
+async fn bot_can_work_in(state: &AppState, bot: u64, channel: &str) -> bool {
+    let active = matches!(state.wdb.get_user(bot).await, Ok(Some(user)) if user.is_active);
+    let banned = match state.get_blacklist().await {
+        Some(blacklist) => blacklist.is_user_banned(bot as i64).await.is_some(),
+        None => true,
+    };
+    active
+        && !banned
+        && state.bot_registry.is_enabled(bot).await
+        && crate::channel_access::require_access(state, bot as i64, channel).await.is_ok()
+}
+
+/// GET /api/admin/bots-paused/waiting: how much Project Assistant work waits
+/// for the bots. Owner only, and totals only: never a prompt, a person, a bot
+/// or a Project. Runs of deleted Projects are left out.
+async fn bots_paused_waiting(
+    State(state): State<Arc<AppState>>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    let actor = match admin_auth(&headers, &state).await {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
+    if !state.is_owner(actor).await {
+        return json_error(StatusCode::FORBIDDEN, "Only the server owner can see waiting requests");
+    }
+    let uncounted = |error: &dyn std::fmt::Display| {
+        tracing::error!(%error, "waiting Project Assistant requests could not be counted");
+        json_error(StatusCode::SERVICE_UNAVAILABLE, "Waiting requests could not be counted")
+    };
+    let runs = match state.wdb.project_runs_all() {
+        Ok(runs) => runs,
+        Err(error) => return uncounted(&error),
+    };
+    let mut projects: HashMap<String, bool> = HashMap::new();
+    let mut bots: HashMap<(u64, String), bool> = HashMap::new();
+    let mut open = Vec::new();
+    for run in runs {
+        if !matches!(run.status.as_str(), "queued" | "running") {
+            continue;
+        }
+        if !projects.contains_key(&run.channel_id) {
+            let exists = match state.wdb.get_channel(&run.channel_id).await {
+                Ok(channel) => channel.is_some_and(|channel| {
+                    matches!(channel.channel_kind, wabidb::domain::ChannelKind::Planning | wabidb::domain::ChannelKind::Lore)
+                }),
+                Err(error) => return uncounted(&error),
+            };
+            projects.insert(run.channel_id.clone(), exists);
+        }
+        if projects[&run.channel_id] {
+            open.push(run);
+        }
+    }
+    let busy: std::collections::HashSet<&str> = open.iter()
+        .filter(|run| run.status == "running").map(|run| run.channel_id.as_str()).collect();
+    let (mut queued, mut blocked, mut cannot_start, mut oldest) = (0u64, 0u64, 0u64, None::<i64>);
+    let mut waiting_projects = std::collections::HashSet::new();
+    let mut blocked_projects = std::collections::HashSet::new();
+    for run in open.iter().filter(|run| run.status == "queued") {
+        let key = (run.bot_user_id, run.channel_id.clone());
+        let can_work = match bots.get(&key) {
+            Some(known) => *known,
+            None => {
+                let known = bot_can_work_in(&state, run.bot_user_id, &run.channel_id).await;
+                bots.insert(key, known);
+                known
+            }
+        };
+        if !can_work {
+            cannot_start += 1;
+            continue;
+        }
+        queued += 1;
+        waiting_projects.insert(run.channel_id.as_str());
+        oldest = Some(oldest.map_or(run.created_at_micros, |oldest| oldest.min(run.created_at_micros)));
+        if busy.contains(run.channel_id.as_str()) {
+            blocked += 1;
+            blocked_projects.insert(run.channel_id.as_str());
+        }
+    }
+    Json(json!({
+        "queued": queued,
+        "projects": waiting_projects.len(),
+        "blockedQueued": blocked,
+        "blockedProjects": blocked_projects.len(),
+        "running": open.iter().filter(|run| run.status == "running").count(),
+        "cannotStart": cannot_start,
+        "oldestQueuedAtMicros": oldest,
+        "botsPaused": state.bots_paused().await,
+    }))
+    .into_response()
+}
 
 async fn get_compression_config(
     State(state): State<Arc<AppState>>,

@@ -215,6 +215,12 @@ impl BotRegistry {
             .contains(&bot_user_id)
     }
 
+    /// Whether the owner has this bot's key switched on. Waits on the registry
+    /// lock: never call it under a held `BotCredentialGuard`.
+    pub(crate) async fn is_enabled(&self, bot_user_id: u64) -> bool {
+        self.inner.read().await.bots.get(&bot_user_id).is_some_and(|record| record.enabled)
+    }
+
     /// Resolve an opaque `Bot <token>` credential to its bot user_id.
     /// Returns None for unknown, rotated-out, or disabled tokens. Waits on the
     /// registry lock: never call it under a held `BotCredentialGuard`.
