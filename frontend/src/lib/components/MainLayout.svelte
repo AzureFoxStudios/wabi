@@ -891,16 +891,24 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		const token = getAuthToken(server);
 		if (!token) return;
 		const entryView = activeView;
+		// Somebody who clicked or typed before the answer came is already doing something: do not
+		// take the screen away. The Welcome page is offered again on their next visit.
+		let busy = false;
+		const inputs = ['pointerdown', 'keydown'] as const;
+		const noticeInput = () => { busy = true; };
+		const stopNoticing = () => inputs.forEach(name => window.removeEventListener(name, noticeInput, true));
+		inputs.forEach(name => window.addEventListener(name, noticeInput, true));
 		void fetch(`${server}/api/server-center/reception`, {
 			headers: { Authorization: `Bearer ${token}` }, credentials: 'include'
 		}).then(async response => {
 			if (!response.ok) return;
 			const guide = await response.json();
-			if (guide.welcomePending && getServerUrl() === server && getAuthToken(server) === token && activeView === entryView) {
+			if (guide.welcomePending && !busy && getServerUrl() === server && getAuthToken(server) === token && activeView === entryView) {
 				serverHubWelcome = true;
 				activeView = 'server';
 			}
-		}).catch(() => { /* Desk remains manually reachable when offline. */ });
+		}).catch(() => { /* Desk remains manually reachable when offline. */ }).finally(stopNoticing);
+		return stopNoticing;
 	});
 
 	onMount(() => {

@@ -44,6 +44,15 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   // Configure only the server destination; authentication happens through the UI.
   await page.addInitScript(origin => sessionStorage.setItem('wabi.serverUrlSession', origin), origin);
+  // Whether to offer the Welcome page is asked after sign-in. Hold that answer back until somebody
+  // is already writing: arriving late, it must not take the screen away from them.
+  let answerWelcome;
+  const writing = new Promise(resolve => { answerWelcome = resolve; });
+  const reception = '**/api/server-center/reception';
+  await page.route(reception, async route => {
+    if (route.request().headers().authorization) await writing;
+    await route.continue();
+  });
   await page.goto(origin, { waitUntil: 'networkidle' });
   await page.locator('input[autocomplete="username"]').fill(credentials.username);
   await page.locator('input[autocomplete="current-password"]').fill(credentials.password);
@@ -51,6 +60,11 @@ try {
   await openWorkspace(page, WORKSPACES.chat);
   const text = page.locator('.chat-container textarea[rows="1"]');
   await text.fill('Embedded candidate draft');
+  const welcome = page.waitForResponse(reception);
+  answerWelcome();
+  assert.equal((await (await welcome).json()).welcomePending, true, 'a first sign-in is offered the Welcome page');
+  await page.waitForTimeout(500);
+  assert.equal(await text.isVisible() && await text.inputValue(), 'Embedded candidate draft', 'a late Welcome page leaves the open chat alone');
   for (const name of ['notes', 'planner', 'files', 'project', 'whiteboard', 'calls', 'chat']) {
     await openWorkspace(page, WORKSPACES[name]);
   }
