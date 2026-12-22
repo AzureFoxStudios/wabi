@@ -846,17 +846,21 @@ async fn switching_bots_off_waits_for_a_write_that_was_let_in() {
     s.state.wdb.create_group(group, "g", s.anna, &[s.anna, s.bot]).await.unwrap();
     let switch = format!("/conversation-bot-workspace/{group}");
     let notes = format!("/conversation-notes/{group}");
-    for _ in 0..10 {
-        assert_eq!(s.call("PUT", &switch, s.anna, json!({"allowed": true})).await.0, StatusCode::OK);
-        let count = || async { s.get(&notes, s.anna).await.1["notes"].as_array().unwrap().len() };
-        let off = async {
-            assert_eq!(s.call("PUT", &switch, s.anna, json!({"allowed": false})).await.0, StatusCode::OK);
-            count().await
-        };
-        let write = |n: u32| { let (s, notes) = (&s, &notes); async move { s.call("POST", notes, s.bot, note(&n.to_string())).await.0 } };
-        let (at_off, ..) = tokio::join!(off, write(1), write(2), write(3), write(4));
-        assert_eq!(count().await, at_off, "a bot wrote after the switch was off");
-    }
+    assert_eq!(s.call("PUT", &switch, s.anna, json!({"allowed": true})).await.0, StatusCode::OK);
+    // A note is let in first and saved under this lock: held here, the bot's
+    // write stands exactly between the two.
+    let saving = s.state.retention_policy_lock.lock().await;
+    let off = async {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let mut off = std::pin::pin!(s.call("PUT", &switch, s.anna, json!({"allowed": false})));
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(400), &mut off).await.is_err(), "off was answered while a bot was still writing");
+        drop(saving);
+        assert_eq!(off.await.0, StatusCode::OK);
+        s.get(&notes, s.anna).await.1["notes"].as_array().unwrap().len()
+    };
+    let (write, at_off) = tokio::join!(s.call("POST", &notes, s.bot, note("let in")), off);
+    assert_eq!((write.0, at_off), (StatusCode::OK, 1));
+    assert_eq!(s.call("POST", &notes, s.bot, note("too late")).await.0, StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]
