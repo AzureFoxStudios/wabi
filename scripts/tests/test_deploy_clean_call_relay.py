@@ -564,14 +564,16 @@ class DeployCleanCallRelayTest(unittest.TestCase):
 
 class TurnSetupRelayWordsTest(unittest.TestCase):
     def test_the_guide_says_what_deploy_clean_does_with_the_relay(self):
-        text = TURN_SETUP.read_text()
+        # Where a line is broken in the guide does not matter.
+        text = ' '.join(TURN_SETUP.read_text().split())
         self.assertIn('deploy-clean.sh', text)
         # The paragraph is read with its backticks stripped, so the words the
         # guide shows a reader are what is checked.
         paragraph = text[text.index('deploy-clean.sh'):].replace('`', '')
         self.assertIn('does not change .env', paragraph)
         for phrase in ('--turn-profile', '--no-turn-profile', 'says so at start',
-                       'only when', 'stop coturn'):
+                       'only when', 'stop coturn', 'cannot be sure',
+                       '-f docker-compose.yml --profile turn stop coturn', 'has not been run on a real Podman'):
             self.assertIn(phrase, paragraph, phrase)
 
 

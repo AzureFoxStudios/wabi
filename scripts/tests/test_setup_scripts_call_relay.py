@@ -2002,6 +2002,8 @@ class CallRelayDocsTest(unittest.TestCase):
         self.assertNotIn('may show part of that line', doc)
         # The coturn warning is only for a relay on this machine.
         self.assertIn('only when `WABI_TURN_URI` names this machine', doc)
+        self.assertNotIn('names another IP address, the script says', doc)
+        self.assertIn('names another public IP address of the same kind (IPv4 or IPv6), the script says', doc)
         # TURN_HMAC_KEY is added only on a run that starts coturn.
         self.assertNotIn('Running the new `launch.sh` once adds `TURN_HMAC_KEY`', doc)
         self.assertIn('Running the new `launch.sh` once with coturn', doc)
@@ -2042,7 +2044,10 @@ class CallRelayDocsTest(unittest.TestCase):
         self.assertIn('`scripts/deploy-clean.sh` does not change `.env`', doc)
         self.assertIn('rebuilds and recreates the `wabi-server` service', doc)
         self.assertIn('only when', doc)
-        self.assertIn('`--turn-profile` starts coturn regardless', doc)
+        self.assertNotIn('starts coturn regardless', doc)
+        self.assertIn('`--turn-profile` starts coturn even when the relay will not use it', doc)
+        self.assertIn('With an empty `TURN_HMAC_KEY`, in `.env` or in the shell, it starts no coturn either way', doc)
+        self.assertIn("It never stops a coturn itself", doc)
         self.assertNotIn('does not switch the server\'s call relay on', doc)
         # It named services the compose file does not define; that is repaired.
         self.assertNotIn('names services that `docker-compose.yml` does not define', doc)
