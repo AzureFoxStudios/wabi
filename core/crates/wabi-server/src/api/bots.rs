@@ -315,8 +315,11 @@ async fn rooms_open_to(state: &AppState, bot: i64) -> Result<Vec<(String, String
 /// Says nothing about the bot's key or a pause; `rooms_shared_with` does.
 pub(super) async fn rooms_shared_by(state: &AppState, bot: i64, member: i64) -> Result<Vec<serde_json::Value>> {
     let _membership = state.membership_gate.read().await;
+    let mut rooms = rooms_open_to(state, bot).await?;
+    // A fixed order: people read this list, and an AI reads it in pages.
+    rooms.sort_by_cached_key(|(id, name, _)| (name.to_lowercase(), id.clone()));
     let mut shared = Vec::new();
-    for (id, name, kind) in rooms_open_to(state, bot).await? {
+    for (id, name, kind) in rooms {
         match crate::channel_access::require_access(state, member, &id).await {
             Ok(_) => shared.push(json!({ "id": id, "name": name, "kind": kind })),
             Err(AppError::Forbidden(_) | AppError::NotFound(_)) => {}

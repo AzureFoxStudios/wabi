@@ -111,6 +111,6 @@
 	.connect-ai { max-width: 560px; }
 	.connect-ai .actions + p { margin-top: var(--space-5); }
 	.connect-ai h1, .connect-ai .rooms { overflow-wrap: anywhere; }
-	.connect-ai .rooms { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); max-height: 11rem; overflow-y: auto; margin: 0; padding: 0; list-style: none; color: var(--text-heading); font-weight: 600; }
+	.connect-ai .rooms { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); max-height: 11rem; overflow-y: auto; margin: 0 0 var(--space-4); padding: 0; list-style: none; color: var(--text-heading); font-weight: 600; }
 	.connect-ai button.link { min-height: 0; padding: 0; border: 0; background: none; color: var(--accent-secondary); font-weight: 400; text-decoration: underline; }
 </style>

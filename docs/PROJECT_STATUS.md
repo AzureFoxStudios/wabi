@@ -180,7 +180,15 @@ The owner picks Codex, Claude or ChatGPT in a Project and gets an invite to send
 person who receives it signs in to Wabi and presses Allow. Wabi serves the connection
 itself, so there is no helper, credential file or code. Codex signed in for real against
 a disposable server; Claude and ChatGPT are untested. This replaces the connection-file
-screen. See [Connecting an AI to a Project](features/AI_CONNECTIONS.md).
+screen. See [Connecting an AI to Wabi](features/AI_CONNECTIONS.md).
+
+**An invite for the whole server (22 December, on the branch
+`claude/ai-invite-whole-server` only, not in `main` and not live):** the owner makes one
+invite in Server Center and ticks its rooms. A member's AI then moves between the rooms
+that both the owner gave it and the member can open, with cards, wiki pages, forum threads
+and answers in chat. Tried on two local servers with different owners, with a small MCP
+client and with Codex's own sign-in. Not tried: Claude and ChatGPT, which need a public
+address, an AI model that really uses the tools, and a real phone.
 
 ## Direct assistant Project plugin — in `main`, sign-in review open
 
