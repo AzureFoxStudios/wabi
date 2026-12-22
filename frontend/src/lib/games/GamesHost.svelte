@@ -2,9 +2,10 @@
   import { currentUser } from '$lib/socket';
   import { getServerUrl } from '$lib/serverUrl';
   import { authSessionGeneration } from '$lib/authSession';
+  import { _ } from '$lib/i18n';
+  import { showToast } from '$lib/toast';
   import { gamesDialog } from './navigation';
   let Workspace = $state<typeof import('./GamesWorkspace.svelte').default | null>(null);
-  let loadError = $state('');
   $effect(() => {
     const request=$gamesDialog;
     const id=$currentUser?.dbUserId;
@@ -12,8 +13,8 @@
       gamesDialog.set(null); return;
     }
     if (request && !Workspace) {
-      let alive=true; loadError='';
-      import('./GamesWorkspace.svelte').then(m=>{if(alive) Workspace=m.default;}).catch(()=>{if(alive) loadError='Could not open Games. Reload the app and try again.';});
+      let alive=true;
+      import('./GamesWorkspace.svelte').then(m=>{if(alive) Workspace=m.default;}).catch(()=>{if(alive) {gamesDialog.set(null);showToast($_('games_ws.open_failed'),'error');}});
       return ()=>{alive=false;};
     }
   });
@@ -22,6 +23,4 @@
   {#key $gamesDialog}
     <Workspace request={$gamesDialog} onclose={() => gamesDialog.set(null)} />
   {/key}
-{:else if $gamesDialog && loadError}
-  <div role="alert">{loadError}<button onclick={() => gamesDialog.set(null)}>Close</button></div>
 {/if}
