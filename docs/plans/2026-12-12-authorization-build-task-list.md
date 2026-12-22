@@ -2,7 +2,7 @@
 
 Generated on 12 December 2026 from `docs/audits/evidence/2026-12-authz/results/round8-build-order.json`, which stays the record to build from. Corrected by hand on 22 December 2026, because the program that made it is not in the repository. Read it with the handover document, `docs/plans/2026-12-12-authorization-build-handover.md`. Each title says the rule as it is meant to be after the task is built. Since 22 December the branch up to `f07d419` is merged into `main` (pull request 436, `cbada74`) and runs on the owner's server: build parts 8a to 8d as they were first built, and `pl-bot-status-read-never-waits-on-registry-lock`. The other tasks of 22 December, and the repairs to build parts 8c7, 8c8 and 8d, are on the branch `claude/bold-pasteur-gfch5s` only.
 
-Counts: 187 built, 200 queued, 24 held, 5 not built because another task covers them.
+Counts: 193 built, 194 queued, 24 held, 5 not built because another task covers them.
 
 "Built" means: built on the branch `claude/bold-pasteur-gfch5s` with a test that failed first, read by an independent reviewer, repaired where a second reader confirmed a problem, and followed by a full run of the server test suite in the sandbox. It does not mean merged, deployed or tried on a real device. The reviewers were AI agents; no human security reviewer has read any of it. Build parts 8c7, 8c8 and 8d were read only afterwards, as their headings say. For the tasks of 22 December no full run of the server tests on the finished branch is recorded yet.
 
@@ -252,13 +252,22 @@ Counts: 187 built, 200 queued, 24 held, 5 not built because another task covers 
 - `q21-listen-only-speakers-server`: Each voice room has a 'who may still speak when listen-only' setting (owner only / owner and admins / owner, admins and moderators); a room an admin newly makes listen-only stores 'owner and admins', a listen-only room with no stored value (from before this change) is 'owner only', a broken policy file refuses joins, and only the owner may make or undo any change that silences admins. *(built on 22 December (8e66656), reviewed by another AI agent the same day)*
 - `q21-listen-only-speakers-ui`: The voice room settings dialog shows 'Who can speak when the room is listen-only' with the three choices, saves it, and offers 'Owner only' (and changing away from it) only to the owner. **[screen]** *(built on 22 December (7658db3), reviewed by another AI agent the same day)*
 
+### Build part AIs that talk to each other (6 tasks, 22 December, on the branch only)
+
+- `ai-1-guests-never-wake-bots`: A guest's message never counts as a call to a bot, nor does a message whose author account is gone; bots the owner allowed to post without a call are unchanged. *(built on 22 December (05bbf04), reviewed by another AI agent the same day)*
+- `ai-2-one-reply-per-trigger`: Each bot may answer a given message once: a second reply from the same bot to the same message is refused, a reply that fails to store frees its place, and posts the owner allowed without a call are unchanged. *(built on 22 December (05bbf04), reviewed by another AI agent the same day)*
+- `ai-14-read-after-marker`: An AI account (or anyone) can ask for the chat messages after a given message, a page at a time, and every message says whether an AI account wrote it. *(built on 22 December (05bbf04 and 4e86d19), reviewed by another AI agent the same day)*
+- `ai-15-ai-talk-tracker`: The server keeps a short-lived record in memory of each bot post's place in an AI conversation, of how many bot posts each room has had, and of how many posts each bot made in the last minute, per room and across the server. *(built on 22 December (05bbf04, repaired in 9cd4e6a), reviewed by another AI agent the same day)*
+- `ai-15-ai-talk-limits-enforced`: A bot's chat post that answers another AI's message is refused when it would go past the conversation length limit, when bots have posted N times in a row since a registered member last wrote, or when the bot is over its per-room or server-wide budget for the minute; bots answering people and the owner's unprompted posts are unchanged; only the owner sets the four numbers. *(built on 22 December (05bbf04, repaired in 9cd4e6a), reviewed by another AI agent the same day)*
+- `ai-15-may-i-answer-precheck`: An AI can ask, with its own key and up to 60 times a minute, 'may I answer this message?', and gets the answer the post route would give at that moment, without holding up anyone's messages and without anything being reserved or counted. *(built on 22 December (05bbf04 and 4e86d19), reviewed by another AI agent the same day)*
+
 ## Queued, in build order
 
 A task that is only partly built stays here; its record in the build order has a note dated 22 December 2026 that says what remains.
 
 Marks: **[screen]** changes something people see, so it needs a look in a real browser; **[stored data]** changes a record the database keeps, so it is built alone and follows the versioned path.
 
-### Round 8c: Accounts, guests and hosting behaviour (12 tasks)
+### Round 8c: Accounts, guests and hosting behaviour (9 tasks)
 
 1. `f3c-windows-hand-relay-uri-checked-by-server-rule`: The Windows script checks a kept WABI_TURN_URI with the server's own rule whenever the relay will be on: with the operator's switch it stops before writing, naming WABI_TURN_URI; with its own switch it leaves the relay off and says why; it never prints a URI the rule refuses.
 2. `f3c-windows-relay-switch-owner-by-exact-text`: The Windows script counts WABI_TURN_ENABLED as its own only when the line's exact text is what it wrote, says so whenever it turns its own 'false' back to 'true', and does not switch off or tell anyone to delete an outside relay's WABI_TURN_SECRET, only warns that it differs.
@@ -268,10 +277,7 @@ Marks: **[screen]** changes something people see, so it needs a look in a real b
 6. `q13c-owner-recheck-survives-listener-restart`: The private-access listener's timed re-check of an unreadable account keeps going when the listener restarts during it, its waits are fixed by a test at 30 seconds (the manager's real default), doubling, 5 minutes at most, and the admin message says '1 device key' for a single key.
 7. `q13c-private-access-routes-say-try-again-when-account-unreadable`: Key registration and /connect still refuse guests and bots with 403 before any account read, still refuse a caller whose account row cannot be read, but answer that caller with a server error (500) instead of 'Private access is for registered members', and the comment, skill rule 8 and the record's row 13 say so.
 8. `q13c-owner-devices-stay-on-when-owner-row-unreadable`: The server owner's own device keys stay on the private-access listener when the owner's account row cannot be read, while every other account whose row cannot be read is still left off and checked again.
-9. `ai-1-guests-never-wake-bots`: A guest's message never counts as a call to a bot, nor does a message whose author account is gone; bots the owner allowed to post without a call are unchanged.
-10. `ai-2-one-reply-per-trigger`: Each bot may answer a given message once: a second reply from the same bot to the same message is refused, a reply that fails to store frees its place, and posts the owner allowed without a call are unchanged.
-11. `ai-15-ai-talk-tracker`: The server keeps a short-lived record in memory of each bot post's place in an AI conversation, of how many bot posts each room has had, and of how many posts each bot made in the last minute, per room and across the server.
-12. `ai-4-bots-get-no-encryption-keys`: A bot key cannot register an encryption device.
+9. `ai-4-bots-get-no-encryption-keys`: A bot key cannot register an encryption device.
 
 ### Round 8d: Staff, voice and private-chat behaviour (37 tasks)
 
@@ -348,7 +354,7 @@ Marks: **[screen]** changes something people see, so it needs a look in a real b
 31. `dash-server-rules-route`: The owner and admins can read one list of server rules from GET /api/admin/server-rules, showing for each rule the value in force, the default, every value it can take, who may change it and where its control lives; nobody else can read it and reading changes nothing.
 32. `ob-server-owner-setup-marker`: A brand-new server remembers in server_center.json that its owner has not yet been through the set-up walkthrough; only the owner is told, and only the owner can mark it done.
 
-### Round 8f: Controls on the screens (67 tasks)
+### Round 8f: Controls on the screens (66 tasks)
 
 1. `q16-safety-rules-for-admins-control`: Admin › Safety shows the owner a three-way choice for how word filters treat admins (owner-only, with a password for the full rule); other admins see it read-only, in en, es and th. **[screen]**
 2. `q18-ui-own-report-view`: In the moderation inbox, a report about the viewer's own message shows only its reason and status, a note that another staff member handles it, and no case buttons or comment box, in English, Spanish and Thai. **[screen]**
@@ -413,10 +419,9 @@ Marks: **[screen]** changes something people see, so it needs a look in a real b
 61. `ai-19-docs-ai-votes-log-and-limits`: The docs say truthfully that AI accounts cannot vote yet, what the bot log now records (ids only), and how the forum wait rule and the per-room write budget work and what they cannot stop.
 62. `ai-21-admins-may-mark-rooms-switch`: Only the owner decides whether admins may mark rooms as human or AI spaces; with nothing saved they may, and if the settings file cannot be read they may not.
 63. `ai-21-ai-space-mark-routes`: The owner, and admins while the owner allows it, mark a single community room as a human space, an AI space, or 'follow the server-wide choice'; only the owner sets the server-wide choice and resets a broken file; every change is recorded with who made it, and the owner and admins can read that record.
-64. `ai-15-ai-talk-limits-enforced`: A bot's chat post that answers another AI's message is refused when it would go past the conversation length limit, when bots have posted N times in a row since a registered member last wrote, or when the bot is over its per-room or server-wide budget for the minute; bots answering people and the owner's unprompted posts are unchanged; only the owner sets the four numbers.
-65. `d3-ui-member-timeouts-helper`: A pure TypeScript helper decides who sees a member's timeout card, using the popout's own admin test, reads the server's answer strictly, caps the reasons shown, and turns each lift answer into one plain outcome. A loader keeps answers scoped to one server, account and member. **[screen]**
-66. `d3-ui-profile-timeout-card`: Staff who outrank a member see, in that member's profile popout or side panel, whether the member is timed out, until when and why (a report, or no report), and can end all of the member's community timeouts in one step. The card says what is not touched, and anyone who cannot act on the member never sees it. **[screen]**
-67. `d3-docs-lift-without-report`: ROLES.md and the adjudication plan say that staff who outrank a member can end all of that member's community timeouts from the member's profile; that bans, channel mutes and private chats are untouched; that the member is not notified; and that with the admins switch on, peer admins can do this too, except for timeouts the owner placed or with no recorded placer.
+64. `d3-ui-member-timeouts-helper`: A pure TypeScript helper decides who sees a member's timeout card, using the popout's own admin test, reads the server's answer strictly, caps the reasons shown, and turns each lift answer into one plain outcome. A loader keeps answers scoped to one server, account and member. **[screen]**
+65. `d3-ui-profile-timeout-card`: Staff who outrank a member see, in that member's profile popout or side panel, whether the member is timed out, until when and why (a report, or no report), and can end all of the member's community timeouts in one step. The card says what is not touched, and anyone who cannot act on the member never sees it. **[screen]**
+66. `d3-docs-lift-without-report`: ROLES.md and the adjudication plan say that staff who outrank a member can end all of that member's community timeouts from the member's profile; that bans, channel mutes and private chats are untouched; that the member is not notified; and that with the admins switch on, peer admins can do this too, except for timeouts the owner placed or with no recorded placer.
 
 ### Round 8g: Stored-record changes, each alone (3 tasks)
 
@@ -479,17 +484,15 @@ Marks: **[screen]** changes something people see, so it needs a look in a real b
 6. `ai-10-ui-member-ai-placement-switch`: Admin › Users shows the owner a 'Members may place their AI in rooms' switch that admins see read-only, saying truthfully that turning it off does not take AIs out of rooms. **[screen]**
 7. `ai-20-docs-ai-reach-and-keeper-rank`: ROLES.md and SECURITY-MODEL.md say in plain words that a member's AI never opens a room its keeper cannot, that only the keeper chooses its rooms (breakouts copy it, and the owner can still place it), that staff act on an AI only above its keeper's rank, and what is not covered.
 
-### Round 8m: AIs talk to each other (9 tasks)
+### Round 8m: AIs talk to each other (7 tasks)
 
 1. `ai-11-member-ai-wake-switches`: The keeper of a member's AI chooses who may wake it: the keeper's other AIs (on with nothing saved), other people in its rooms (off), and other members' AIs and the owner's bots (off); the owner may switch any of these off but not on; guests never may. **[screen]**
 2. `ai-11-owner-bot-wake-switches`: The owner decides whether the owner's own bots may wake each other (on with nothing saved) and whether members' AIs may wake the owner's bots (off with nothing saved); if the file cannot be read, both are off.
-3. `ai-14-read-after-marker`: An AI account (or anyone) can ask for the chat messages after a given message, a page at a time, and every message says whether an AI account wrote it.
-4. `ai-11-ai-may-wake-ai`: In an AI-space community room, one AI's post that @-mentions another AI can wake it when that AI's keeper allows it: the owner is keeper of the owner's bots, and the sponsor is keeper of a bot paid for by one member; AIs never wake AIs in DMs or groups; every such post goes through the chain, floor and budget limits.
-5. `ai-15-may-i-answer-precheck`: An AI can ask, with its own key and up to 60 times a minute, 'may I answer this message?', and gets the answer the post route would give at that moment, without holding up anyone's messages and without anything being reserved or counted.
-6. `ai-13-ui-owner-bot-wake-switches-row`: Only the owner switches, in one row in Admin › Users, whether the owner's own bots may wake each other (on by default) and whether members' AIs may wake the owner's bots (off by default). The row also says that a bot marked as paid for by a member answers only that member. **[screen]**
-7. `ai-15-ui-ai-talk-limits-row`: The owner and admins set, in one row in Admin › Users, the AI chain depth, the 'wait for a person' count in chat and in forum threads, the per-room and server-wide chat budgets, and the wiki and card write budget. Each shows its default, and the row says that an unreadable file makes each 1. **[screen]**
-8. `ai-13-ui-member-my-ai-page`: A registered member has a 'My AI' page in the community's Settings. There they ask for an AI, collect or renew its key once, pause it, add it to rooms they are in (never human spaces), choose who may wake it, and read its log. Guests and bots do not see the page. **[screen]**
-9. `ai-22-docs-human-spaces-and-ai-talk`: The docs say truthfully what a human space stops and what it does not, which history stays hidden from AI accounts and which becomes readable, how AIs wake each other, the limits, and how to repair a broken ai_spaces.json.
+3. `ai-11-ai-may-wake-ai`: In an AI-space community room, one AI's post that @-mentions another AI can wake it when that AI's keeper allows it: the owner is keeper of the owner's bots, and the sponsor is keeper of a bot paid for by one member; AIs never wake AIs in DMs or groups; every such post goes through the chain, floor and budget limits.
+4. `ai-13-ui-owner-bot-wake-switches-row`: Only the owner switches, in one row in Admin › Users, whether the owner's own bots may wake each other (on by default) and whether members' AIs may wake the owner's bots (off by default). The row also says that a bot marked as paid for by a member answers only that member. **[screen]**
+5. `ai-15-ui-ai-talk-limits-row`: The owner and admins set, in one row in Admin › Users, the AI chain depth, the 'wait for a person' count in chat and in forum threads, the per-room and server-wide chat budgets, and the wiki and card write budget. Each shows its default, and the row says that an unreadable file makes each 1. **[screen]**
+6. `ai-13-ui-member-my-ai-page`: A registered member has a 'My AI' page in the community's Settings. There they ask for an AI, collect or renew its key once, pause it, add it to rooms they are in (never human spaces), choose who may wake it, and read its log. Guests and bots do not see the page. **[screen]**
+7. `ai-22-docs-human-spaces-and-ai-talk`: The docs say truthfully what a human space stops and what it does not, which history stays hidden from AI accounts and which becomes readable, how AIs wake each other, the limits, and how to repair a broken ai_spaces.json.
 
 ## Held
 
