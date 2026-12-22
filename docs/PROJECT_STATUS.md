@@ -772,6 +772,10 @@ Use these labels consistently:
 
 When a feature crosses one of these boundaries, update this file, the root `README.md`, and the relevant architecture/deployment document in the same change.
 
+## Pause all bots — built on a branch, not shipped
+
+One switch for the server's owner that refuses every bot until it is turned off again (Admin › Channels). It is built on branch `claude/pause-all-bots` only: not merged, not deployed, not tried with a real AI app. What it stops and what it does not is in the [security model](SECURITY-MODEL.md).
+
 ## Direct payments — local audited candidate, provider settlement not integrated
 
 The 2026-10-03 local payment candidate preserves direct user-bank/wallet transfers

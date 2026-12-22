@@ -82,3 +82,15 @@ operator action.
 ## Human spaces (branch `claude/human-spaces`, not merged)
 
 A Project that is marked a human space refuses the assistant: a new request for a bot is refused with the reason, and a run that was waiting or already going is refused at its next claim or step. People still see the Project, its cards, its wiki and the run. When the Project is an AI space again, a waiting request can be picked up. A run that had already started usually needs a person to press resume. Rules and limits: [security model](../SECURITY-MODEL.md).
+
+## While all bots are paused (branch `claude/pause-all-bots`, not merged)
+
+The server's owner can pause every bot at once ([security model](../SECURITY-MODEL.md)).
+
+- **Requests wait.** Members can still send requests. They are saved as queued and do not expire. A request for one chosen computer waits too, although no computer can report during a pause. The run list carries `botsPaused`, so an app can say why nothing happens; the Assistant panel does not show that yet.
+- **Requests can be cancelled**, as at any time: by the requester or any other registered member who takes part in the Project and is not timed out there. Staff who can only see the Project because they are staff must outrank the requester.
+- **At the resume the server starts nothing itself.** A request can start once a worker program for its bot is running and connected. That program takes the oldest queued request of its Project, one at a time. Different Projects can work at the same time. Each AI call uses the provider key set in that worker program.
+- **Workers wait.** The helper and the JavaScript worker ask again every 30 seconds during a pause and go on by themselves after it. A worker that was stopped, or an older version that quit at the refusal, has to be started again by whoever runs it.
+- **A run that was in progress** when the pause began is not marked failed and stays shown as running. While it does, nothing else in that Project starts. The worker that had it does not pick it up again by itself. A member has to cancel it, take it over, or resume it. Resuming works once its lease has run out (about two minutes after its last step), when no edit is uncertain and fewer than 12 steps were made. A backup worker under an automatic recovery rule may also take it. A run with an uncertain edit needs a takeover or a cancel, and a look at what was done.
+- **An AI call that was going** when the pause began may already be paid for, and its answer may be thrown away.
+- **The owner sees totals** next to the switch and before resuming: how many requests wait, how many are held back by a run that still shows as running, and how many wait for a bot that can no longer do them.

@@ -354,6 +354,13 @@
   },
   {
    "method": "GET",
+   "path": "/admin/bots-paused/waiting",
+   "handler": "bots_paused_waiting",
+   "source": "core/crates/wabi-server/src/api/admin.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
    "path": "/admin/compression-config",
    "handler": "get_compression_config",
    "source": "core/crates/wabi-server/src/api/admin.rs",
