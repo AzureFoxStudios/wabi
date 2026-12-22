@@ -43,6 +43,7 @@
 	export let filteredMessage: ChatFilterResult;
 	export let shouldAnimateMessage: boolean;
 	export let quickReactionEmojis: Emoji[];
+	export let canReact = true;
 	export let isPersonalPinned: boolean;
 	export let messageAnimation: { enabled: boolean; preset: AnimationPassPreset; duration: number; distance: number };
 	export let gifCaptionStyleClass: string;
@@ -245,6 +246,7 @@
 			{message}
 			{ownMessage}
 			{quickReactionEmojis}
+			{canReact}
 			{mobileActionsMessageId}
 			{displayEnhancementSettingsStore}
 			{onReply}
@@ -382,7 +384,7 @@
 				persistenceError={message.persistenceError}
 			/>
 		{/if}
-		<MessageReactions {message} {currentUser} {users} {emojis} {onToggleReaction} />
+		<MessageReactions {message} {currentUser} {users} {emojis} {canReact} {onToggleReaction} />
 	</div>
 </div>
 {/if}

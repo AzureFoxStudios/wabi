@@ -64,7 +64,8 @@
 	export let handleCopyQuote: () => void;
 	export let handleCopyMessageLink: () => void;
 	export let handleForward: () => void;
-	export let handleAddReaction: () => void;
+	/** Absent for a guest, who cannot react. */
+	export let handleAddReaction: (() => void) | undefined = undefined;
 	export let handleTranslate: () => void;
 	export let confirmDeleteMessage: () => void;
 	export let queueBlendImport: (event: CustomEvent<any>) => void | Promise<void>;

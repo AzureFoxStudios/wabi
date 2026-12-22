@@ -7,6 +7,7 @@
 	import { themeStore } from '$lib/theme/themeStore';
 	import { deletionModeEnabled as deletionModeStore } from '$lib/moderationDeleteMode';
 	import { voiceMemberRole, voiceModeratorOutranks } from '$lib/voiceModerationRank';
+	import { canReactToMessages } from '$lib/messagePermissions';
 	import { staffPeerActions } from '$lib/staffPeerActions';
 	import MessageItem from './MessageItem.svelte';
 	import MessageListOverlays from './message/MessageListOverlays.svelte';
@@ -1450,6 +1451,7 @@
 	}
 
 	function openReactionPicker(event: MouseEvent, messageId: string) {
+		if (!canReact) return;
 		event.stopPropagation();
 		recordQuickReactionTelemetry('picker_open');
 		reactionPickerMessageId = messageId;
@@ -1492,6 +1494,8 @@
 	}
 
 	$: currentUserModeratorTools = userHasModeratorTools($currentUser);
+	// Guests see reactions but the server refuses theirs.
+	$: canReact = canReactToMessages($currentUser);
 	$: canUseDeletionMode = currentUserModeratorTools && !activeChannelIsPrivateConversation;
 	$: if (!canUseDeletionMode && deletionModeEnabled) deletionModeEnabled = false;
 
@@ -1562,6 +1566,7 @@
 		return userIds.map(getReactionUsername).filter(Boolean).join(', ');
 	}
 	function toggleReaction(messageId: string, emojiId: string, channelId: string = activeChannelId) {
+		if (!canReact) return;
 		const message = messages.find(m => m.id === messageId);
 		if (!message || !message.reactions) {
 			addReaction(channelId, messageId, emojiId);
@@ -2344,6 +2349,7 @@
 			{filteredMessage}
 			{shouldAnimateMessage}
 			{quickReactionEmojis}
+			{canReact}
 			isPersonalPinned={isPersonalPinnedMessage(message.id)}
 			{messageAnimation}
 			{gifCaptionStyleClass}
@@ -2491,7 +2497,7 @@
 	{handleCopyQuote}
 	{handleCopyMessageLink}
 	{handleForward}
-	{handleAddReaction}
+	handleAddReaction={canReact ? handleAddReaction : undefined}
 	{handleTranslate}
 	{confirmDeleteMessage}
 	{queueBlendImport}
