@@ -34,8 +34,11 @@ fn env_connection() -> Value {
 }
 #[tokio::main]
 async fn main() {
-    let mut args = env::args().skip(1).collect::<Vec<_>>();
-    let executable = env::args().next().unwrap_or_default();
+    // Text that is not UTF-8 is read with replacement characters, as the Node scripts read it.
+    // It then meets the ordinary refusals; `env::args` would stop with a crash that repeats it.
+    let mut typed = env::args_os().map(|s| s.to_string_lossy().into_owned());
+    let executable = typed.next().unwrap_or_default();
+    let mut args = typed.collect::<Vec<_>>();
     let name = Path::new(&executable)
         .file_name()
         .and_then(|s| s.to_str())

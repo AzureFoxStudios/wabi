@@ -1297,6 +1297,7 @@ mod tests {
             "http://evil.example/cb",
             "http://127.0.0.1.evil.example/cb",
             "http://localhost.evil.example/cb",
+            "http://127-0-0-1/cb",
             "HTTP://127.0.0.1/cb",
             "https://user@example.org/cb",
             "not a url",
@@ -1377,8 +1378,16 @@ mod tests {
         // Each client is held to the addresses it registered itself.
         assert_eq!(page(&g, &web, BACK).await.0, 400);
         assert_eq!(page(&g, &client, WEB).await.0, 400);
+        // A refused page keeps the fixed header, whatever address it asked for.
         let other = "http://127.0.0.1:36086/callback";
-        assert_eq!(page(&g, &client, other).await.0, 400);
+        let (status, headers, _) = page(&g, &client, other).await;
+        assert_eq!(status, 400);
+        assert_eq!(headers["content-security-policy"], TODAY);
+        let mut wrong = params(&g, &client, BACK);
+        wrong["resource"] = json!("wrong");
+        let (status, headers, _) = get(&g, &format!("/authorize?{}", encode(&wrong))).await;
+        assert_eq!(status, 400);
+        assert_eq!(headers["content-security-policy"], TODAY);
         // A registration that mixes both kinds gets the loopback page only for its loopback return.
         let both = registered(&g, json!({"redirect_uris":[WEB,BACK]})).await;
         assert_eq!(page(&g, &both, WEB).await.1["content-security-policy"], TODAY);
@@ -1453,6 +1462,10 @@ mod tests {
         }
         assert_eq!(register(&g, web.clone()).await, full());
         assert_eq!(register(&g, mixed.clone()).await, full());
+        // A full web table does not stop a loopback registration that has a place of its own.
+        let spare = g.vault.lock().unwrap().native.keys().next().cloned();
+        g.vault.lock().unwrap().native.remove(&spare.unwrap());
+        assert_eq!(register(&g, codex(BACK)).await.0, 201);
         g.vault.lock().unwrap().clients.get_mut("web2").unwrap()["expires"] = json!(now() - 1);
         assert_eq!(register(&g, mixed).await.0, 201);
         let v = g.vault.lock().unwrap();
@@ -1501,6 +1514,9 @@ mod tests {
             assert_eq!(register(&g, codex(&port_address(n))).await.0, 201, "{n}");
         }
         assert_eq!(register(&g, codex(&port_address(31))).await, full());
+        assert!(g.vault.lock().unwrap().native.contains_key(&client));
+        // A web registration prunes its own table only.
+        registered(&g, json!({"redirect_uris":[WEB]})).await;
         assert!(g.vault.lock().unwrap().native.contains_key(&client));
         let (status, renewed) = refreshed(&g, &client, &tokens).await;
         assert_eq!(status, 200);

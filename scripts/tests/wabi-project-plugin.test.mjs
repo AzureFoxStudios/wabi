@@ -364,7 +364,9 @@ test('shared redirect list at the authorize endpoint', async t => {
     clients.push(await f.registered(codex(uri))); const page = await f.start(clients.at(-1), { redirect_uri: uri }); assert.equal(page.status, 200, uri);
     assert.equal(header(page), policy(` http://127.0.0.1:${uri.split(':')[2].split('/')[0]}`), uri); assert((await page.text()).includes(notice(uri)), uri);
   }
-  for (const uri of refuse) assert.deepEqual(await answer(await f.start(clients[0], { redirect_uri: uri })), unregistered, JSON.stringify(uri));
+  for (const uri of refuse) {
+    const response = await f.start(clients[0], { redirect_uri: uri }); assert.equal(header(response), policy(), JSON.stringify(uri)); assert.deepEqual(await answer(response), unregistered, JSON.stringify(uri));
+  }
   assert.deepEqual(await answer(await f.start(clients[0], { redirect_uri: good[1] })), unregistered);
 });
 test('shared option list decides the start, with one fixed hint line or one line per entry', async t => {
@@ -390,10 +392,28 @@ test('start-up hints are two constants printed before the generic sentence', asy
   // A bad option value is named first.
   assert.deepEqual(await run(['--callback', back, ...option([back])]), [1, optionHint + generic]);
   // Every other refusal keeps the one generic line, with the option as without it.
-  for (const extra of [['--loopback-callback'], ['--port', 'nope'], ['--listen', 'nowhere'], ['--callback', 'http://evil.example/cb'], ['--callback', 'http://127.0.0.1.evil.example/cb'], ['--callback', 'HTTP://127.0.0.1/cb'], ['--callback', 'https://user@example.org/cb'], ['--name', '']]) assert.deepEqual(await run([...option([loop]), ...extra]), [1, generic], String(extra));
+  for (const extra of [['--loopback-callback'], ['--port', 'nope'], ['--listen', 'nowhere'], ['--callback', 'http://evil.example/cb'], ['--callback', 'http://127.0.0.1.evil.example/cb'], ['--callback', 'http://127-0-0-1/cb'], ['--callback', 'HTTP://127.0.0.1/cb'], ['--callback', 'https://user@example.org/cb'], ['--name', '']]) assert.deepEqual(await run([...option([loop]), ...extra]), [1, generic], String(extra));
   const broken = await file('broken.json', `{"botToken":"${connection.botToken}"`);
   for (const value of [loop, 'bad']) assert.deepEqual(await run(option([value]), { file: broken }), [1, generic], value);
   assert.deepEqual(await run([...option(['bad']), '--port', 'nope']), [1, generic]);
+});
+test('an empty value of another option does not hide a hint', async t => {
+  const { run } = await commandLine(t);
+  for (const name of ['--auth-path', '--port', '--listen', '--control-socket', '--registered-clients', '--callback']) {
+    for (const extra of [[...option(['bad']), name, ''], [name, '', ...option(['bad'])]]) assert.deepEqual(await run(extra), [1, optionHint + generic], String(extra));
+    // Without a loopback mistake the empty value refuses the start with the generic line, as before.
+    assert.deepEqual(await run([...option([loop]), name, '']), [1, generic], name);
+  }
+  assert.deepEqual(await run(['--callback', back, '--auth-path', '']), [1, callbackHint + generic]);
+  for (const name of ['--connection', '--public-url', '--name', '--unknown']) assert.deepEqual(await run([...option(['bad']), name, '']), [1, generic], name);
+});
+test('a refused loopback page keeps the fixed policy header', async t => {
+  const f = await native(t), client = await f.registered(codex(back));
+  for (const changes of [{ state: '' }, { resource: 'wrong' }, { scope: 'project:read' }, { code_challenge_method: 'plain' }, { client_id: 'A'.repeat(43) }]) {
+    const response = await f.start(client, { redirect_uri: back, ...changes }); assert.equal(response.status, 400, JSON.stringify(changes)); assert.equal(header(response), policy(), JSON.stringify(changes));
+  }
+  for (let n = 0; n < 128; n++) assert.equal((await f.start(client, { redirect_uri: back })).status, 200, String(n));
+  const response = await f.start(client, { redirect_uri: back }); assert.equal(header(response), policy()); assert.deepEqual(await answer(response), full);
 });
 test('a gateway for native clients only needs no web callback', async t => {
   const f = await native(t, { callbackUrls: [], loopbackCallbackUrls: [loop] }), { run, listening } = await commandLine(t);
@@ -437,6 +457,11 @@ test('loopback registrations have their own places and never take a web place', 
   f.advance(1); for (const id of [first, second]) assert.deepEqual(await answer(await f.start(id)), unregistered);
   assert.equal((await f.add(mixed))[0], 201);
 });
+test('a full web table leaves room for loopback registrations', async t => {
+  const f = await native(t), web = { redirect_uris: [callback] };
+  for (let n = 0; n < 128; n++) assert.equal((await f.add(web))[0], 201, String(n));
+  assert.deepEqual(await f.add(web), full); const tokens = await f.signIn(back); assert.equal((await f.refresh(tokens.clientId, tokens)).status, 200);
+});
 // P4: a loopback-only registration that never completes a sign-in frees its place within fifteen minutes.
 test('a loopback registration without a sign-in frees its place after fifteen minutes', async t => {
   const f = await native(t), ids = []; for (let n = 0; n < 32; n++) ids.push(await f.registered(codex(portAddress(n))));
@@ -449,9 +474,9 @@ test('a loopback registration without a sign-in frees its place after fifteen mi
 test('a signed-in loopback client keeps its place while it can refresh', async t => {
   const f = await native(t), fill = async count => { for (let n = 0; n < count; n++) assert.equal((await f.add(codex(portAddress(n))))[0], 201, String(n)); assert.deepEqual(await f.add(codex(back)), full); };
   let tokens = await f.signIn(back); const client = tokens.clientId;
-  // Three days, renewed every twenty hours, with the table filled again each time.
+  // Three days, renewed every twenty hours, with the table filled again and a web client registered each time.
   for (let round = 0; round < 4; round++) {
-    f.advance(20 * 3600000); await fill(31);
+    f.advance(20 * 3600000); await fill(31); await f.register();
     const renewed = await f.refresh(client, tokens); assert.equal(renewed.status, 200); tokens = await renewed.json();
   }
   assert.equal((await f.rpc(tokens.access_token, 'ping')).status, 200);

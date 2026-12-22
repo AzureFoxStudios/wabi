@@ -334,13 +334,17 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       else if (result.revoked) process.stdout.write('All gateway links revoked.\n');
       else if (args[2] === 'status') process.stdout.write(JSON.stringify(result) + '\n'); else throw Error();
     } else {
+    // An empty value of any option but --loopback-callback refuses the start, after the loopback hints
+    // had their turn: the same mistake then gets the same hint line from the Rust gateway.
+    let empty = false;
     for (let i = 0; i < args.length; i += 2) {
       const value = args[i + 1];
-      // An empty value of this one option is a bad value and gets its hint; a missing value does not.
-      if (args[i] === '--loopback-callback' && value !== undefined) { options.loopbackCallbackUrls.push(value); continue; }
-      if (!value) throw Error();
+      if (value === undefined) throw Error();
+      // An empty value of this one option is a bad value and gets its hint.
+      if (args[i] === '--loopback-callback') { options.loopbackCallbackUrls.push(value); continue; }
+      if (!value) empty = true;
       if (args[i] === '--callback') options.callbackUrls.push(value);
-      else if (['--connection', '--public-url', '--name', '--port', '--auth-path', '--control-socket', '--listen', '--registered-clients'].includes(args[i])) options[args[i].slice(2)] = value;
+      else if (['--connection', '--public-url', '--name', '--port', '--auth-path', '--control-socket', '--listen', '--registered-clients'].includes(args[i])) options[args[i].slice(2)] = value || undefined;
       else throw Error();
     }
     const info = await stat(options.connection);
@@ -355,6 +359,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const port = Number(options.port ?? 4319); if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error();
     const listen = options.listen ?? '127.0.0.1'; if (!['127.0.0.1', '0.0.0.0'].includes(listen)) throw Error();
     const plugin = createProjectPlugin({ connection, publicUrl: options['public-url'], callbackUrls: options.callbackUrls, loopbackCallbackUrls: options.loopbackCallbackUrls, connectionName: options.name, authPath: options['auth-path'] ?? '', registeredClients });
+    if (empty) throw Error();
     const control = options['control-socket'] ? await startControl(plugin, options['control-socket']) : null;
     plugin.server.listen(port, listen, () => {
       process.stderr.write(`Wabi Project plugin listening on ${listen}:${port}. Connect ${plugin.resource}\n`);

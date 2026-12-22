@@ -325,7 +325,7 @@ class LoopbackTests(unittest.TestCase):
    status,d=self.post(f,codex(uri));self.assertEqual(status,201,uri);clients.append(d['client_id']);s=f.start(d['client_id'],redirect_uri=uri);self.assertEqual(s[0],200,uri)
    self.assertEqual(self.policy(s),POLICY%(' http://127.0.0.1:'+uri.split(':')[2].split('/')[0]),uri);self.assertIn(NOTICE%uri,s[2].decode())
   for uri in v['refuse']:
-   r=f.start(clients[0],redirect_uri=uri);self.assertEqual((r[0],json.loads(r[2])),(400,{'error':'Unregistered client or callback.'}),uri)
+   r=f.start(clients[0],redirect_uri=uri);self.assertEqual((r[0],json.loads(r[2])),(400,{'error':'Unregistered client or callback.'}),uri);self.assertEqual(self.policy(r),POLICY%' https://chatgpt.com',uri)
   self.assertEqual(f.start(clients[0],redirect_uri=v['accept'][1])[0],400)
  def test_49_shared_vectors_for_the_option(self):
   v=VECTORS['option'];line='Native loopback sign-in is on: any port at '
@@ -340,7 +340,7 @@ class LoopbackTests(unittest.TestCase):
    self.assertEqual(refused_start(['--callback',value]),(1,CALLBACK_HINT+GENERIC),value);self.assertEqual(refused_start(['--callback',value,'--loopback-callback',self.LOOP]),(1,CALLBACK_HINT+GENERIC),value)
   self.assertEqual(refused_start(['--loopback-callback','http://127.0.0.1/callback?TYPED-TEXT']),(1,OPTION_HINT+GENERIC))
   self.assertEqual(refused_start(['--callback','http://127.0.0.1:36085/callback','--loopback-callback','http://127.0.0.1:36085/callback']),(1,OPTION_HINT+GENERIC))
-  for extra in [['--loopback-callback'],['--port','nope'],['--callback','http://evil.example/cb'],['--callback','http://127.0.0.1.evil.example/cb'],['--callback','https://user@example.org/cb'],['--name','']]:
+  for extra in [['--loopback-callback'],['--port','nope'],['--callback','http://evil.example/cb'],['--callback','http://127.0.0.1.evil.example/cb'],['--callback','http://127-0-0-1/cb'],['--callback','https://user@example.org/cb'],['--name','']]:
    self.assertEqual(refused_start(['--loopback-callback',self.LOOP]+extra),(1,GENERIC),extra)
   for value in [self.LOOP,'bad']:self.assertEqual(refused_start(['--loopback-callback',value],connection='{"botToken":"'+BOT+'"'),(1,GENERIC),value)
  def test_51_gateway_for_native_clients_only(self):
@@ -363,6 +363,24 @@ class LoopbackTests(unittest.TestCase):
   # Only under an http public URL can an address be an exact --callback and match an entry: it is then a loopback return.
   f=self.fixture(loopback=[self.LOOP]);c,t=f.link();self.assertEqual(f.rpc(t['access_token'])[0],200);s=f.start(c);self.assertEqual(s[0],200)
   self.assertEqual(self.policy(s),POLICY%' http://127.0.0.1:8999');self.assertIn(NOTICE%f.callback,s[2].decode());self.assertEqual(self.policy(f.request('/health')),POLICY%' http://127.0.0.1:8999')
+ def test_55_an_empty_value_does_not_hide_a_hint(self):
+  for name in ['--auth-path','--port','--listen','--control-socket','--registered-clients','--callback']:
+   self.assertEqual(refused_start(['--loopback-callback','bad',name,'']),(1,OPTION_HINT+GENERIC),name);self.assertEqual(refused_start([name,'','--loopback-callback','bad']),(1,OPTION_HINT+GENERIC),name)
+  self.assertEqual(refused_start(['--callback',self.BACK,'--auth-path','']),(1,CALLBACK_HINT+GENERIC))
+  for name in ['--connection','--public-url','--name']:self.assertEqual(refused_start(['--loopback-callback','bad',name,'']),(1,GENERIC),name)
+ def test_56_typed_text_that_is_not_utf8_is_never_repeated(self):
+  self.assertEqual(refused_start(['--loopback-callback',b'http://127.0.0.1/TYPED-TEXT\xff']),(1,OPTION_HINT+GENERIC))
+  for name,value in [('--callback',b'https://a.example/TYPED-TEXT\xff'),('--public-url',b'https://a.example/TYPED-TEXT\xff'),('--connection',b'/TYPED-TEXT\xff'),(b'--TYPED-TEXT\xff','x')]:self.assertEqual(refused_start([name,value]),(1,GENERIC),name)
+ def test_57_a_refused_loopback_page_keeps_the_fixed_policy(self):
+  f=self.hosted(loopback=[self.LOOP]);status,d=self.post(f,codex(self.BACK));self.assertEqual(status,201);c=d['client_id'];web=POLICY%' https://chatgpt.com'
+  for patch in [{'state':''},{'resource':'wrong'},{'scope':'project:read'},{'code_challenge_method':'plain'},{'client_id':'A'*43}]:
+   r=f.start(c,**{'redirect_uri':self.BACK,**patch});self.assertEqual(r[0],400,patch);self.assertEqual(self.policy(r),web,patch)
+  for n in range(128):self.assertEqual(f.start(c,redirect_uri=self.BACK)[0],200,n)
+  r=f.start(c,redirect_uri=self.BACK);self.assertEqual((r[0],json.loads(r[2])),(429,FULL));self.assertEqual(self.policy(r),web)
+ def test_58_a_full_web_table_leaves_room_for_loopback_registrations(self):
+  f=self.hosted(loopback=[self.LOOP]);web={'redirect_uris':[self.WEB]}
+  for n in range(128):self.assertEqual(self.post(f,web)[0],201,n)
+  self.assertEqual(self.post(f,web),(429,FULL));c,s,a,tokens=self.sign_in(f,self.BACK);self.assertEqual(self.refresh(f,c,tokens),200)
 class StopTests(unittest.TestCase):
  def test_59_a_stop_always_removes_the_control_socket(self):
   # A socket left behind makes the next start fail. Both ways it could happen were races, so many gateways are
