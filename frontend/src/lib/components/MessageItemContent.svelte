@@ -81,7 +81,6 @@
 	export let onImageContextMenu: (event: MouseEvent, message: Message) => void;
 	export let onDownloadAttachment: (fileUrl: string, fileName: string, encryption?: any) => void;
 	export let onOpenBlendImportSettings: (sourcePath: string, fileName: string, message?: Message) => void;
-	export let onOpenModelInDedicatedTab: (src: string, fileName: string) => void;
 	export let onOpenMapPanel: (placeId: string, options: any) => void;
 	export let onOpenFullMapTab: (placeId: string, options: any) => void;
 	export let onOpenPreferredMapSurface: (placeId: string, options: any) => void;
@@ -332,7 +331,6 @@
 				{onImageContextMenu}
 				{onDownloadAttachment}
 				{onOpenBlendImportSettings}
-				{onOpenModelInDedicatedTab}
 					{onHandleMarkdownContentClick}
 					{LinkPreviewComponent}
 					{ensureLinkPreviewLoaded}

@@ -16,7 +16,6 @@
 	export let displayEnhancementSettingsStore: any;
 	export let LinkPreviewComponent: any;
 	export let ensureLinkPreviewLoaded: () => void;
-	export let onOpenModelInDedicatedTab: (src: string, fileName: string) => void;
 
 	// Kept content (privacy/contentEgress.ts), derived here from the message and the room so no
 	// parent can switch it off: no server-side link preview, and media from other hosts waits for
@@ -126,12 +125,6 @@
 		{:else if plan.direct === 'model'}
 			<div class="embedded-model-container">
 				<MessageModelViewer src={url} fileName={modelName(url)} height={280} />
-				<button
-					class="open-viewport-btn"
-					on:click={() => onOpenModelInDedicatedTab(url, modelName(url))}
-				>
-					{$_('messages.media.open_3d_tab')}
-				</button>
 			</div>
 		{/if}
 	{/if}

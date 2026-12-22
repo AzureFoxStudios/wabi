@@ -371,8 +371,7 @@
       "click_enlarge_with_options": "Clic para ampliar, clic derecho para opciones",
       "audio_not_supported": "Tu navegador no admite el elemento de audio.",
       "embedded_image_alt": "Imagen incrustada",
-      "model_fallback_name": "modelo 3D",
-      "open_3d_tab": "Abrir en el visor 3D"
+      "model_fallback_name": "modelo 3D"
     },
     "zip_preview": {
       "show": "Previsualizar contenido ZIP",
@@ -4325,7 +4324,6 @@
     "shaded": "Sombreado",
     "normals": "Normales",
     "wireframe": "Alámbrico",
-    "read_only": "Solo lectura",
     "appearance_label": "Apariencia del modelo",
     "view_controls": "Controles de vista",
     "frame_title": "Encuadrar selección o modelo (F)",
@@ -4339,7 +4337,6 @@
     "preview_unavailable": "Vista previa no disponible",
     "unchanged": "El archivo original no se ha modificado.",
     "try_again": "Intentar de nuevo",
-    "closer_look": "Mira más de cerca.",
     "inspect_desc": "Inspecciona la geometría, aísla piezas y comprueba las dimensiones de la malla sin cambiar el archivo.",
     "load_preview": "Cargar vista previa",
     "opening": "Abriendo modelo…",
@@ -4362,8 +4359,7 @@
     "mesh_preview": "Vista previa de malla",
     "ready_open": "Listo para abrir",
     "nav_hint": "Arrastra para orbitar · desplázate o pellizca para acercar · arrastra con el botón derecho para desplazar",
-    "source_unchanged": "Origen sin cambios",
-    "model_workspace_eyebrow": "Espacio de modelos"
+    "source_unchanged": "Origen sin cambios"
   },
   "three_mf": {
     "no_glb": "La conversión 3MF no generó una vista previa glTF binaria.",
@@ -5259,17 +5255,6 @@
     "waiting": "Esperando una instantánea nueva del estado del servidor.",
     "no_measure": "Este servidor no ha proporcionado mediciones de estado. Una conexión correcta por sí sola no confirma el estado de la base de datos."
   },
-  "image_viewer": {
-    "default_alt": "Imagen",
-    "overlay_label": "Cerrar el visor de imágenes",
-    "controls_label": "controles del visor de imágenes",
-    "zoom_out": "Alejar",
-    "zoom_in": "Acercar",
-    "zoom_level": "Zoom {level}x",
-    "reset_zoom": "Restablecer zoom",
-    "reset": "Restablecer",
-    "close": "Cerrar"
-  },
   "lore_compare": {
     "label": "Comparación de versiones de la obra",
     "split": "Dividir",
@@ -5282,7 +5267,7 @@
   "model_inspect": {
     "heading": "Inspeccionar modelo",
     "mesh_tools": "Herramientas de malla",
-    "summary": "{meshes} mallas · ~{triangles} triángulos",
+    "summary": "{count, plural, one {# malla} other {# mallas}} · ~{triangles} triángulos",
     "dimensions": "Dimensiones",
     "refresh_pose": "Actualizar pose",
     "whole": "Modelo completo",
@@ -5367,19 +5352,11 @@
     "file_action_error": "No se pudo completar la acción del archivo.",
     "cad_actions": "Acciones CAD",
     "model_actions": "Acciones del modelo",
-    "cad_workspace_actions": "Acciones del espacio de trabajo CAD",
-    "model_workspace_actions": "Acciones del espacio de trabajo del modelo",
-    "cad_small": "ACCIONES CAD",
-    "model_small": "ACCIONES DEL MODELO",
-    "close_cad": "Cerrar acciones CAD",
-    "close_model": "Cerrar acciones del modelo",
-    "inspect_main": "Inspeccionar en el área principal",
     "dock": "Acoplar junto al chat",
     "dock_hint": "Mantén la conversación visible",
     "stop_preview": "Detener vista previa",
     "download_original": "Descargar original",
-    "view_source": "Ver archivo de origen",
-    "side_hidden": "El acoplamiento lateral está oculto en esta pantalla. El espacio de trabajo CAD/modelo completo está disponible."
+    "view_source": "Ver archivo de origen"
   },
   "payment_ref": {
     "title": "Payment reference",
@@ -6207,13 +6184,10 @@
   },
   "cad2d": {
     "tools_label": "Herramientas del dibujo CAD 2D",
-    "title_fallback": "CAD 2D",
     "entities_layers": "{entities} entidades · {layers} capas",
     "fit": "Ajustar",
     "measure": "Medir",
-    "measuring": "Midiendo",
     "review_btn": "Revisar",
-    "reviewing": "Revisando",
     "show_all_layers_btn": "Mostrar todas las capas",
     "review_tools_label": "Herramientas de anotación de revisión CAD",
     "tool_hand": "Mover",
@@ -6254,13 +6228,11 @@
     "units": "Unidades",
     "not_declared": "No declarada",
     "section_layers": "Capas",
-    "all_on": "Todas activas",
     "show_layer": "Mostrar capa {name}",
     "hide_layer": "Ocultar capa {name}",
     "unisolate_layer": "Dejar de aislar la capa {name}",
     "isolate_layer": "Aislar capa {name}",
     "isolate_layer_title": "Aislar esta capa",
-    "solo_short": "S",
     "section_review": "Revisión",
     "review_info": "Las anotaciones se guardan por separado del archivo CAD y se anclan en las coordenadas del dibujo.",
     "review_channel_members": "Los miembros del canal que ven este adjunto comparten la misma revisión.",
@@ -6268,7 +6240,8 @@
     "section_coverage": "Cobertura del lector",
     "coverage_supported": "Vista previa DXF integrada: LINE, POLYLINE/LWPOLYLINE, CIRCLE, ARC, POINT, TEXT, MTEXT y DIMENSION.",
     "skipped": "Se omitieron {count} entidades no compatibles. El archivo original no ha cambiado.",
-    "inspector_label": "Inspector del dibujo CAD 2D"
+    "inspector_label": "Inspector del dibujo CAD 2D",
+    "solo": "Solo"
   },
   "forum_channel": {
     "this_forum": "este foro",
@@ -8991,5 +8964,12 @@
     "deletion_mode_body": "El modo de eliminación borra mensajes al instante para todos.",
     "payments_sign_in": "Inicia sesión con una cuenta registrada para crear pagos.",
     "import": "Importar"
+  },
+  "occt": {
+    "activate": "Activar vista previa de {format}",
+    "activate_hint": "se convierte en este dispositivo y se abre en el visor 3D",
+    "unavailable": "Vista previa de {format} no disponible",
+    "preparing": "Preparando vista previa de {format}…",
+    "reading": "Convirtiendo la geometría sólida en una malla. Las piezas grandes tardan."
   }
 }

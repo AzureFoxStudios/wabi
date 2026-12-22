@@ -371,8 +371,7 @@
       "click_enlarge_with_options": "คลิกเพื่อขยาย คลิกขวาเพื่อดูตัวเลือก",
       "audio_not_supported": "เบราว์เซอร์ของคุณไม่รองรับการเล่นเสียง",
       "embedded_image_alt": "รูปภาพที่ฝังมา",
-      "model_fallback_name": "โมเดล 3 มิติ",
-      "open_3d_tab": "เปิดในตัวดู 3D"
+      "model_fallback_name": "โมเดล 3 มิติ"
     },
     "zip_preview": {
       "show": "ดูตัวอย่างเนื้อหา ZIP",
@@ -4325,7 +4324,6 @@
     "shaded": "เงาทึบ",
     "normals": "เส้นปกติ",
     "wireframe": "โครงลวด",
-    "read_only": "อ่านอย่างเดียว",
     "appearance_label": "รูปลักษณ์ของโมเดล",
     "view_controls": "ตัวควบคุมมุมมอง",
     "frame_title": "จัดกรอบที่เลือกหรือทั้งโมเดล (F)",
@@ -4339,7 +4337,6 @@
     "preview_unavailable": "ไม่สามารถแสดงตัวอย่างได้",
     "unchanged": "ไฟล์ต้นฉบับยังไม่ถูกเปลี่ยนแปลง",
     "try_again": "ลองอีกครั้ง",
-    "closer_look": "ลองดูให้ละเอียดขึ้น",
     "inspect_desc": "ตรวจสอบรูปทรง แยกชิ้นส่วน และตรวจขนาดของเมชโดยไม่เปลี่ยนแปลงไฟล์",
     "load_preview": "โหลดตัวอย่าง",
     "opening": "กำลังเปิดโมเดล…",
@@ -4362,8 +4359,7 @@
     "mesh_preview": "ตัวอย่างเมช",
     "ready_open": "พร้อมเปิด",
     "nav_hint": "ลากเพื่อหมุนมุมมอง · เลื่อนหรือบีบเพื่อซูม · ลากด้วยปุ่มขวาเพื่อเลื่อนภาพ",
-    "source_unchanged": "ต้นฉบับไม่เปลี่ยนแปลง",
-    "model_workspace_eyebrow": "พื้นที่งานโมเดล"
+    "source_unchanged": "ต้นฉบับไม่เปลี่ยนแปลง"
   },
   "three_mf": {
     "no_glb": "การแปลง 3MF ไม่ได้สร้างตัวอย่าง glTF แบบไบนารี",
@@ -5259,17 +5255,6 @@
     "waiting": "กำลังรอข้อมูลสถานะเซิร์ฟเวอร์ชุดใหม่",
     "no_measure": "เซิร์ฟเวอร์นี้ยังไม่ได้ส่งค่าการวัดสถานะ การเชื่อมต่อที่สำเร็จเพียงอย่างเดียวไม่ยืนยันสถานะของฐานข้อมูล"
   },
-  "image_viewer": {
-    "default_alt": "รูปภาพ",
-    "overlay_label": "ปิดตัวดูรูปภาพ",
-    "controls_label": "ตัวควบคุมตัวดูรูปภาพ",
-    "zoom_out": "ซูมออก",
-    "zoom_in": "ซูมเข้า",
-    "zoom_level": "ซูม {level}x",
-    "reset_zoom": "รีเซ็ตการซูม",
-    "reset": "รีเซ็ต",
-    "close": "ปิด"
-  },
   "lore_compare": {
     "label": "เปรียบเทียบเวอร์ชันของงานศิลป์",
     "split": "แบ่งกลาง",
@@ -5282,7 +5267,7 @@
   "model_inspect": {
     "heading": "ตรวจสอบโมเดล",
     "mesh_tools": "เครื่องมือเมช",
-    "summary": "{meshes} เมช · ~{triangles} ทรงสามเหลี่ยม",
+    "summary": "{count} เมช · ~{triangles} ทรงสามเหลี่ยม",
     "dimensions": "ขนาด",
     "refresh_pose": "รีเฟรชท่าทาง",
     "whole": "โมเดลทั้งหมด",
@@ -5367,19 +5352,11 @@
     "file_action_error": "ไม่สามารถดำเนินการกับไฟล์ให้เสร็จได้",
     "cad_actions": "การดำเนินการ CAD",
     "model_actions": "การดำเนินการกับโมเดล",
-    "cad_workspace_actions": "การดำเนินการในพื้นที่ทำงาน CAD",
-    "model_workspace_actions": "การดำเนินการในพื้นที่ทำงานของโมเดล",
-    "cad_small": "การดำเนินการ CAD",
-    "model_small": "การดำเนินการกับโมเดล",
-    "close_cad": "ปิดการดำเนินการ CAD",
-    "close_model": "ปิดการดำเนินการกับโมเดล",
-    "inspect_main": "ตรวจสอบในพื้นที่หลัก",
     "dock": "วางแผงข้างแชต",
     "dock_hint": "คงการสนทนาให้มองเห็นได้",
     "stop_preview": "หยุดการแสดงตัวอย่าง",
     "download_original": "ดาวน์โหลดต้นฉบับ",
-    "view_source": "ดูไฟล์ต้นทาง",
-    "side_hidden": "การวางแผงด้านข้างถูกซ่อนในหน้าจอนี้ พื้นที่ทำงาน CAD/โมเดลแบบเต็มยังใช้งานได้"
+    "view_source": "ดูไฟล์ต้นทาง"
   },
   "payment_ref": {
     "title": "ข้อมูลอ้างอิงการชำระเงิน",
@@ -6207,13 +6184,10 @@
   },
   "cad2d": {
     "tools_label": "เครื่องมือแบบ CAD 2D",
-    "title_fallback": "2D CAD",
     "entities_layers": "{entities} เอนทิตี · {layers} เลเยอร์",
     "fit": "พอดี",
     "measure": "วัด",
-    "measuring": "กำลังวัด",
     "review_btn": "ตรวจทาน",
-    "reviewing": "กำลังตรวจทาน",
     "show_all_layers_btn": "แสดงเลเยอร์ทั้งหมด",
     "review_tools_label": "เครื่องมือทำเครื่องหมายการตรวจทาน CAD",
     "tool_hand": "เลื่อน",
@@ -6254,13 +6228,11 @@
     "units": "หน่วย",
     "not_declared": "ไม่ได้ระบุ",
     "section_layers": "เลเยอร์",
-    "all_on": "เปิดทั้งหมด",
     "show_layer": "แสดงเลเยอร์ {name}",
     "hide_layer": "ซ่อนเลเยอร์ {name}",
     "unisolate_layer": "เลิกแยกเลเยอร์ {name}",
     "isolate_layer": "แยกเลเยอร์ {name}",
     "isolate_layer_title": "แยกเลเยอร์นี้",
-    "solo_short": "แยก",
     "section_review": "การตรวจทาน",
     "review_info": "เครื่องหมายถูกเก็บแยกจากไฟล์ CAD และผูกกับพิกัดของแบบ",
     "review_channel_members": "สมาชิกในช่องที่เปิดดูไฟล์แนบนี้จะใช้การตรวจทานเดียวกัน",
@@ -6268,7 +6240,8 @@
     "section_coverage": "ขอบเขตการรองรับของตัวอ่าน",
     "coverage_supported": "ตัวอย่าง DXF ในตัวรองรับ: LINE, POLYLINE/LWPOLYLINE, CIRCLE, ARC, POINT, TEXT, MTEXT และ DIMENSION",
     "skipped": "ข้าม {count} เอนทิตีที่ไม่รองรับ ไฟล์ต้นฉบับไม่มีการเปลี่ยนแปลง",
-    "inspector_label": "ตัวตรวจสอบแบบ CAD 2D"
+    "inspector_label": "ตัวตรวจสอบแบบ CAD 2D",
+    "solo": "เฉพาะ"
   },
   "forum_channel": {
     "this_forum": "ฟอรัมนี้",
@@ -8991,5 +8964,12 @@
     "deletion_mode_body": "โหมดลบจะลบข้อความทันทีสำหรับทุกคน",
     "payments_sign_in": "เข้าสู่ระบบด้วยบัญชีที่ลงทะเบียนเพื่อสร้างการชำระเงิน",
     "import": "นำเข้า"
+  },
+  "occt": {
+    "activate": "เปิดตัวอย่าง {format}",
+    "activate_hint": "แปลงในอุปกรณ์นี้ แล้วเปิดในตัวดู 3D",
+    "unavailable": "ไม่สามารถแสดงตัวอย่าง {format}",
+    "preparing": "กำลังเตรียมตัวอย่าง {format}…",
+    "reading": "กำลังแปลงรูปทรงตันเป็นเมช ชิ้นงานใหญ่อาจใช้เวลาสักครู่"
   }
 }

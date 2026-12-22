@@ -327,10 +327,6 @@
 		reactionPickerChannelId = null;
 	}
 
-	function openModelInDedicatedTab(src: string, fileName: string): void {
-		openModelViewport(src, fileName);
-		mobileTabQueue.setActiveTab(MODEL_VIEWPORT_TAB_TOKEN);
-	}
 	function formatTime(timestamp: number): string {
 		const t = Number(timestamp);
 		if (!Number.isFinite(t) || Number.isNaN(new Date(t).getTime())) return '—';
@@ -2334,7 +2330,6 @@
 			onImageContextMenu={handleImageContextMenu}
 			onDownloadAttachment={downloadAttachment}
 			onOpenBlendImportSettings={openBlendImportSettings}
-			onOpenModelInDedicatedTab={openModelInDedicatedTab}
 			onOpenMapPanel={openMapPanel}
 			onOpenFullMapTab={openFullMapTab}
 			onOpenPreferredMapSurface={openPreferredMapSurface}

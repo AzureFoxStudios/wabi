@@ -371,8 +371,7 @@
       "click_enlarge_with_options": "Click to enlarge, right-click for options",
       "audio_not_supported": "Your browser does not support the audio element.",
       "embedded_image_alt": "Embedded image",
-      "model_fallback_name": "3D model",
-      "open_3d_tab": "Open in 3D viewer"
+      "model_fallback_name": "3D model"
     },
     "zip_preview": {
       "show": "Preview ZIP contents",
@@ -4325,7 +4324,6 @@
     "shaded": "Shaded",
     "normals": "Normals",
     "wireframe": "Wireframe",
-    "read_only": "Read-only",
     "appearance_label": "Model appearance",
     "view_controls": "View controls",
     "frame_title": "Frame selection or model (F)",
@@ -4339,7 +4337,6 @@
     "preview_unavailable": "Preview unavailable",
     "unchanged": "The original file has not been changed.",
     "try_again": "Try again",
-    "closer_look": "Take a closer look.",
     "inspect_desc": "Inspect geometry, isolate parts, and check mesh dimensions without changing the file.",
     "load_preview": "Load preview",
     "opening": "Opening model…",
@@ -4362,8 +4359,7 @@
     "mesh_preview": "Mesh preview",
     "ready_open": "Ready to open",
     "nav_hint": "Drag to orbit · Scroll / pinch to zoom · Right-drag to pan",
-    "source_unchanged": "Source unchanged",
-    "model_workspace_eyebrow": "Model workspace"
+    "source_unchanged": "Source unchanged"
   },
   "three_mf": {
     "no_glb": "3MF conversion did not produce a binary glTF preview.",
@@ -5259,17 +5255,6 @@
     "waiting": "Waiting for a fresh server health snapshot.",
     "no_measure": "This server has not supplied health measurements. A successful connection alone does not confirm database health."
   },
-  "image_viewer": {
-    "default_alt": "Image",
-    "overlay_label": "Close image viewer",
-    "controls_label": "image viewer controls",
-    "zoom_out": "Zoom out",
-    "zoom_in": "Zoom in",
-    "zoom_level": "Zoom {level}x",
-    "reset_zoom": "Reset zoom",
-    "reset": "Reset",
-    "close": "Close"
-  },
   "lore_compare": {
     "label": "Artwork version comparison",
     "split": "Split",
@@ -5282,7 +5267,7 @@
   "model_inspect": {
     "heading": "Inspect model",
     "mesh_tools": "Mesh tools",
-    "summary": "{meshes} meshes · ~{triangles} triangles",
+    "summary": "{count, plural, one {# mesh} other {# meshes}} · ~{triangles} triangles",
     "dimensions": "Dimensions",
     "refresh_pose": "Refresh pose",
     "whole": "Whole model",
@@ -5367,19 +5352,11 @@
     "file_action_error": "The file action could not be completed.",
     "cad_actions": "CAD actions",
     "model_actions": "Model actions",
-    "cad_workspace_actions": "CAD workspace actions",
-    "model_workspace_actions": "Model workspace actions",
-    "cad_small": "CAD ACTIONS",
-    "model_small": "MODEL ACTIONS",
-    "close_cad": "Close CAD actions",
-    "close_model": "Close model actions",
-    "inspect_main": "Inspect in the main area",
     "dock": "Dock beside chat",
     "dock_hint": "Keep the conversation visible",
     "stop_preview": "Stop preview",
     "download_original": "Download original",
-    "view_source": "View source file",
-    "side_hidden": "Side docking is hidden on this screen. The full CAD/model workspace is available."
+    "view_source": "View source file"
   },
   "payment_ref": {
     "title": "Payment reference",
@@ -6207,13 +6184,10 @@
   },
   "cad2d": {
     "tools_label": "2D CAD drawing tools",
-    "title_fallback": "2D CAD",
     "entities_layers": "{entities} entities · {layers} layers",
     "fit": "Fit",
     "measure": "Measure",
-    "measuring": "Measuring",
     "review_btn": "Review",
-    "reviewing": "Reviewing",
     "show_all_layers_btn": "Show all layers",
     "review_tools_label": "CAD review markup tools",
     "tool_hand": "Hand",
@@ -6254,13 +6228,11 @@
     "units": "Units",
     "not_declared": "Not declared",
     "section_layers": "Layers",
-    "all_on": "All on",
     "show_layer": "Show layer {name}",
     "hide_layer": "Hide layer {name}",
     "unisolate_layer": "Unisolate layer {name}",
     "isolate_layer": "Isolate layer {name}",
     "isolate_layer_title": "Isolate this layer",
-    "solo_short": "S",
     "section_review": "Review",
     "review_info": "Markup is stored separately from the CAD file and anchored in drawing coordinates.",
     "review_channel_members": "Channel members viewing this attachment share the same review.",
@@ -6268,7 +6240,8 @@
     "section_coverage": "Reader coverage",
     "coverage_supported": "Built-in DXF preview: LINE, POLYLINE/LWPOLYLINE, CIRCLE, ARC, POINT, TEXT, MTEXT and DIMENSION.",
     "skipped": "{count} unsupported entities were skipped. The original file is unchanged.",
-    "inspector_label": "2D CAD drawing inspector"
+    "inspector_label": "2D CAD drawing inspector",
+    "solo": "Solo"
   },
   "forum_channel": {
     "this_forum": "this forum",
@@ -8991,5 +8964,12 @@
     "deletion_mode_body": "Deletion mode removes messages immediately for everyone.",
     "payments_sign_in": "Sign in with a registered account to create payments.",
     "import": "Import"
+  },
+  "occt": {
+    "activate": "Activate {format} preview",
+    "activate_hint": "converted on this device, then opened in the 3D viewer",
+    "unavailable": "{format} preview unavailable",
+    "preparing": "Preparing {format} preview…",
+    "reading": "Turning the solid geometry into a mesh. Large parts take a while."
   }
 }
