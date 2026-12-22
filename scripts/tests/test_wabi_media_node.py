@@ -288,14 +288,19 @@ class MediaNodeControllerTests(unittest.TestCase):
             profile,
             __import__("threading").Event(),
         )
-        with self.assertRaises(media_node.ControllerError):
-            session.activate_room(
-                {
-                    "roomId": "room-local",
-                    "externalRoomName": "opaque",
-                    "assignedNodeId": "node-b",
-                }
-            )
+        # Only the node is wrong: the room is one this pairing may act in.
+        job = {
+            "roomId": "room-local",
+            "tenantNamespace": "tenant-a",
+            "externalRoomName": "wabi-tenant-a-room-local",
+            "assignedNodeId": "node-b",
+            "identity": "user:42:device:a",
+        }
+        for run in (session.activate_room, session.mint_token):
+            with self.subTest(job=run.__name__), mock.patch.object(media_node, "http_json") as request:
+                with self.assertRaisesRegex(media_node.ControllerError, "targeted at a different node"):
+                    run(job)
+                request.assert_not_called()
 
     def test_livekit_token_is_scoped_to_exact_room_identity_and_grants(self):
         with mock.patch.dict(
@@ -1832,7 +1837,8 @@ class MediaNodeRoomRemovalTests(unittest.TestCase):
 
     DEVICE = "user:42:device:a"
     # Identities of accounts whose number only looks like 42.
-    OTHERS = ("user:4:device:x", "user:420:device:y", "user:42x:device:z", "recorder:user:42:")
+    OTHERS = ("user:4:device:x", "user:420:device:y", "user:42x:device:z", "recorder:user:42:",
+              "guest:42:device:w")
 
     @contextmanager
     def clock(self, at):
@@ -2830,6 +2836,22 @@ class MediaNodeRoomRemovalTests(unittest.TestCase):
                                  [self.DEVICE])
             self.assertEqual(self.returns(session, now, people, attempts, cutoff + 4100, self.DEVICE), [])
 
+    def test_a_second_job_starts_a_new_hour(self):
+        """The same account is kicked, banned or signed out again just before the
+        first hour ends."""
+        first = 1_000_600
+        for kind in ("sign-out", "kick", "ban"):
+            people = {self.A: []}
+            with self.subTest(job=kind), self.clock(1_000_000) as now, \
+                    permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+                session = self.session(endpoint)
+                for cutoff in (first, first + 3500):
+                    now.at = cutoff + 1
+                    self.run_job(session, kind, **self.cut(kind, cutoff))
+                for later in (3700, 7000):
+                    self.assertEqual(self.returns(session, now, people, attempts, first + later,
+                                                  f"user:42:device:{later}"), [f"user:42:device:{later}"])
+
     def test_a_kick_beside_a_ban_or_a_sign_out_does_not_shorten_it(self):
         """All of them are due at once; the ones that may go on longer must."""
         cutoff = 1_000_600
@@ -2970,6 +2992,23 @@ class MediaNodeRoomRemovalTests(unittest.TestCase):
                     session.mint_token(self.token(device))
                 self.assertEqual(self.returns(session, now, people, attempts, cutoff + 31, self.DEVICE, named),
                                  [self.DEVICE, named])
+
+    def test_after_a_token_without_an_admission_time_the_join_time_decides_for_five_minutes(self):
+        """The clocks may differ by that much, so a cut-off this soon after the token
+        may be from before it."""
+        signed = 1_000_600
+        for kind in ("kick", "sign-out"):
+            for later, spared in ((0, True), (299, True), (300, False)):
+                people = {self.A: []}
+                with self.subTest(job=kind, later=later), self.clock(1_000_000) as now, \
+                        permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+                    session = self.session(endpoint)
+                    now.at = signed
+                    session.mint_token(self.token(self.DEVICE))
+                    now.at = signed + later
+                    self.run_job(session, kind, **self.cut(kind, now.at))
+                    self.assertEqual(self.returns(session, now, people, attempts, now.at + 30, self.DEVICE),
+                                     [] if spared else [self.DEVICE])
 
     def test_a_release_leaves_the_sign_out_of_the_same_account_alone(self):
         cutoff = 1_000_600

@@ -1672,9 +1672,9 @@ class AuthoritySession:
     def watch_pass(self) -> None:
         """Remove watched people who are back, and drop expired watching.
 
-        Runs every WATCH_LEAST_SECONDS to WATCH_PERIOD_SECONDS. Failures are logged and never
-        stop the worker: a missed pass only means someone is removed later. It
-        asks LiveKit nothing while nothing is watched.
+        Runs every WATCH_LEAST_SECONDS to WATCH_PERIOD_SECONDS. Failures are logged
+        and never stop the worker: a missed pass only means someone is removed
+        later. It asks LiveKit nothing while nothing is watched.
         """
         with self._room_lock:
             now = int(time.time())
