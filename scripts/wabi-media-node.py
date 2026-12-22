@@ -64,6 +64,10 @@ WATCH_SECONDS = 3600
 # the first hour, so after that a device that has stayed away for twelve minutes
 # holds none that still works.
 RETURN_WATCH_SECONDS = 720
+# The time between two looks is random, from the first to the second. Being removed
+# tells an app when a look was. With a fixed time it could step out for each look and
+# back in after it, and would never be seen again.
+WATCH_LEAST_SECONDS = 10
 WATCH_PERIOD_SECONDS = 30
 WATCH_MAX_PER_ROOM = 1024
 # How old a kick, a ban or a sign-out may be for the node to rely on what it saw
@@ -1668,7 +1672,7 @@ class AuthoritySession:
     def watch_pass(self) -> None:
         """Remove watched people who are back, and drop expired watching.
 
-        Runs at most every WATCH_PERIOD_SECONDS. Failures are logged and never
+        Runs every WATCH_LEAST_SECONDS to WATCH_PERIOD_SECONDS. Failures are logged and never
         stop the worker: a missed pass only means someone is removed later. It
         asks LiveKit nothing while nothing is watched.
         """
@@ -1708,7 +1712,8 @@ class AuthoritySession:
                         break  # a room can hold 1024 names a kind, at ten seconds each
 
     def _watch_forever(self) -> None:
-        while not self.stop.wait(WATCH_PERIOD_SECONDS):
+        while not self.stop.wait(WATCH_LEAST_SECONDS + secrets.randbelow(
+                WATCH_PERIOD_SECONDS - WATCH_LEAST_SECONDS + 1)):
             try:
                 self.watch_pass()
             except Exception as exc:  # never let the watch stop the worker

@@ -3218,10 +3218,13 @@ class MediaNodeRoomRemovalTests(unittest.TestCase):
             for part in ("user:", self.A, "room-1"):
                 self.assertNotIn(part, text)
 
-    def test_the_watch_looks_every_30_seconds_and_survives_a_fault(self):
+    def test_the_watch_looks_when_nobody_can_guess_and_survives_a_fault(self):
+        """At most 30 seconds apart, and never at a time that an app can work out
+        from the last look. At a fixed 30 seconds a banned app that stepped out for
+        each look was never seen, and its ban ended after the hour."""
         lines, waits, passes = self.log_lines(), [], []
         session = self.session("http://127.0.0.1:9")
-        session.stop = SimpleNamespace(wait=lambda seconds: waits.append(seconds) or len(waits) > 3)
+        session.stop = SimpleNamespace(wait=lambda seconds: waits.append(seconds) or len(waits) > 300)
 
         def fail():
             passes.append(len(waits))
@@ -3229,9 +3232,11 @@ class MediaNodeRoomRemovalTests(unittest.TestCase):
 
         session.watch_pass = fail
         session._watch_forever()
-        self.assertEqual(waits, [30] * 4)
-        self.assertEqual(passes, [1, 2, 3])
-        self.assertEqual(lines, [f"{session.label}: watch pass failed: RuntimeError"] * 3)
+        self.assertGreaterEqual(min(waits), 10)
+        self.assertLessEqual(max(waits), 30)
+        self.assertGreater(len(set(waits)), 10, "the times between two looks can be guessed")
+        self.assertEqual(passes, list(range(1, 301)))
+        self.assertEqual(lines, [f"{session.label}: watch pass failed: RuntimeError"] * 300)
 
 
 class WabiJobQueue:
