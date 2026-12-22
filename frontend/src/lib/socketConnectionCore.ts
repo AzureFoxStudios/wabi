@@ -24,7 +24,7 @@ import { getWabiDB } from '$lib/wabidb';
 import { groupMembership, captureGroupAccess } from './groupAccess';
 import { membershipRevision } from './groupMembership';
 import { cancelGroupOperations } from './groupOperations';
-import { updateGroupPanels } from './groupClientState';
+import { removeConversationView, updateGroupPanels } from './groupClientState';
 import { applyRemoteRecordingPresence } from './callRecordingPresence';
 import { applyServerRoleUpdate, parseServerRoleUpdate } from './serverRoleUpdates';
 import { isCurrentUserProfile } from './profileIdentity';
@@ -977,32 +977,10 @@ export class SocketManager {
 
 		/** Drop a DM this account deleted: from the lists, from memory and from the screen. */
 		const dropDm = (channelId: string) => {
-			channels.update((list) => list.filter((channel) => channel.id !== channelId));
-			channelMessages.update((state) => {
-				if (!(channelId in state)) return state;
-				const next = { ...state };
-				delete next[channelId];
-				return next;
-			});
-			if (get(selectedDmChannelId) === channelId) {
-				selectedDmChannelId.set(null);
-				dmOtherUser.set(null);
-				selectedGroupChannel.set(null);
-			}
-			if (get(centerDmChannelId) === channelId) {
-				centerDmChannelId.set(null);
-				centerDmOtherUser.set(null);
-				centerGroupChannel.set(null);
-			}
-			_updatePinnedChannels();
-			if (get(currentChannel) === channelId) {
-				const remaining = get(channels);
-				const fallback = remaining.find((channel) => channel.type !== 'dm' && channel.type !== 'group') || remaining[0];
-				if (fallback?.id) {
-					currentChannel.set(fallback.id);
-					joinChannel(fallback.id);
-				}
-			}
+			const wasOpen = get(currentChannel) === channelId;
+			removeConversationView(channelId);
+			const next = get(currentChannel);
+			if (wasOpen && next) joinChannel(next);
 		};
 		on('dm-deleted', (payload: { channelId?: string }) => {
 			if (payload?.channelId) dropDm(payload.channelId);
