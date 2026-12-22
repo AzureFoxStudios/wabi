@@ -1848,6 +1848,41 @@ class WindowsEnvReadingTest(unittest.TestCase):
         self.assertTrue(out['env'] == done.encode('utf-8'), '.env is not the same text in UTF-8')
         self.assertEqual(len(out['copies']), 1)
 
+    # A note after a value this script changes
+
+    def test_a_note_after_a_changed_value_stays(self):
+        # What follows the name and '=', before and after; Compose starts a
+        # comment only at a space and '#'.
+        cases = {
+            b'192.0.2.9 # behind nginx, ask Bob': b'203.0.113.5 # behind nginx, ask Bob',
+            b'192.0.2.9\t  # note # two': b'203.0.113.5\t  # note # two',
+            b'"192.0.2.9" # note': b'203.0.113.5 # note',
+            b"'192.0.2.9'# note": b'203.0.113.5 # note',
+            b'"a # \\" b"\t# note': b'203.0.113.5\t # note',
+            b' # fill this in': b'203.0.113.5 # fill this in',
+            b'caf\xc3\xa0 # caf\xe9 \xc3\xa0': b'203.0.113.5 # caf\xe9 \xc3\xa0',
+            # Part of the value, so not a note.
+            b'192.0.2.9#x': b'203.0.113.5', b'"a # b"': b'203.0.113.5',
+        }
+        for start in (b'TURN_EXTERNAL_IP=', b'  export TURN_EXTERNAL_IP ='):
+            outs = self.run_all({ascii(old): {'env': self.KEYS.encode() + start + old + b'\nFOO=bar\n'} for old in cases})
+            for old, new in cases.items():
+                with self.subTest(start=start, old=old):
+                    out = self.ok(outs[ascii(old)])
+                    self.assertEqual(out['env'].splitlines()[2:4], [start + new, b'FOO=bar'])
+                    self.assertTrue(out['result']['RelayOn'])
+
+    def test_a_note_after_a_replaced_key_stays(self):
+        env = ('JWT_SECRET=replace_with_a_long_random_value_of_32_or_more # q7 change me\n'
+               'TURN_HMAC_KEY="REPLACE_ME" # q7 this one too\n')
+        out = self.ok(self.run_all({'one': {'env': env, 'runs': 2}})['one'])
+        for line, new in zip(out['env'].splitlines(), (rb'JWT_SECRET=[A-Za-z0-9+/=]{40,} # q7 change me',
+                                                       rb'TURN_HMAC_KEY=[A-Za-z0-9+/=]{40,} # q7 this one too')):
+            self.assertTrue(re.fullmatch(new, line), f'not a new key with the old note: {new!r}')
+        # The second run reads both keys and keeps them.
+        self.assertIn('.env (unchanged)', out['text'])
+        self.assert_not_shown(out, 'q7')
+
     # The relay key of an operator's own relay
 
     OUTSIDE = 'turn:relay.example:3478'

@@ -294,6 +294,21 @@ function Get-WabiEnvEntryLength {
   }
 }
 
+# The operator's note after a value, "# ..." with the blanks before it, or "" when
+# there is none. $Value is the byte text after the first '='. After a closing
+# quote any '#' starts a note; without quotes Compose starts one at the first
+# " #". The note can follow an unquoted value: there is a space before its '#'.
+function Get-WabiEnvNote {
+  param([string]$Value)
+  $quoted = [regex]::Match($Value, '^\s*(["''])(?:\\.|(?!\1)[^\\])*\1(?<rest>.*)$')
+  if ($quoted.Success) {
+    $note = [regex]::Match($quoted.Groups['rest'].Value, '^([ \t]*?) ?(#.*)$')
+    if ($note.Success) { return $note.Groups[1].Value + ' ' + $note.Groups[2].Value }
+    return ""
+  }
+  return [regex]::Match($Value, '[ \t]* #.*$').Value
+}
+
 # Every line of a .env file as an object with Raw (the line as byte text), End
 # (its own line end, or "" at the end of the file), Name and Value (the text after
 # the first '=', before ConvertFrom-EnvValue). As for Compose, a line ends at an
@@ -367,7 +382,8 @@ function New-WabiOrdinalMap {
 # Works out the new text of one .env-style file (Text, as byte text); writes
 # nothing.
 #  Answers:  values that follow this run. An existing line gets the new value in
-#            place (everything before its '=' stays); a missing key is appended.
+#            place (everything before its '=' stays, and so does a note after
+#            the value); a missing key is appended.
 #            A key on more than one line: none of its lines changes (Repeated).
 #  Defaults: appended only when no line has that name; never changes a value.
 #  Drop:     names the relay logic leaves out this run; the line goes only when
@@ -481,8 +497,9 @@ function Get-WabiEnvKeysPlan {
         [void]$newText.Append($entry.Raw + $entry.End)
       } else {
         # Keep what comes before the value: leading blanks, "export ", the name and '='.
-        $prefix = $entry.Raw.Substring(0, $entry.Raw.IndexOf('=', [System.StringComparison]::Ordinal) + 1)
-        [void]$newText.Append($prefix + (ConvertTo-WabiByteText $newValue) + $entry.End)
+        $start = $entry.Raw.IndexOf('=', [System.StringComparison]::Ordinal) + 1
+        [void]$newText.Append($entry.Raw.Substring(0, $start) + (ConvertTo-WabiByteText $newValue) +
+          (Get-WabiEnvNote $entry.Raw.Substring($start)) + $entry.End)
         $changes.Add([pscustomobject]@{ Name = $name; Old = $oldValue; New = $newValue })
       }
       continue
