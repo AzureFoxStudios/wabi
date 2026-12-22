@@ -227,7 +227,7 @@ pub async fn require_access(state: &AppState, user_id: i64, channel_id: &str) ->
         .await
         .is_some()
     {
-        return Err(AppError::Forbidden("Banned from this channel".into()));
+        return Err(AppError::Forbidden(BANNED_TEXT.into()));
     }
     if !is_conversation(channel.channel_kind)
         && !channel_role_allows(state, user_id, channel_id).await?
@@ -434,6 +434,9 @@ pub async fn community_timeout(state: &AppState, user_id: i64) -> Result<Option<
     active_timeout(state, "", user_id).await
 }
 
+const BANNED_TEXT: &str = "Banned from this channel";
+const OTHER_CANNOT_TAKE_PART: &str = "An account this request needs cannot take part in this channel";
+
 /// What a muted person is told. A mute has no end time.
 pub const MUTED_TEXT: &str = "You are muted in this channel. It has no end time: it lasts until an admin lifts it.";
 
@@ -467,9 +470,11 @@ pub async fn require_unrestricted(state: &AppState, user_id: i64, channel_id: &s
 /// account's business, so the caller learns only that it does not work.
 pub async fn require_participation_of_other(state: &AppState, user_id: i64, channel_id: &str) -> Result<Channel> {
     require_participation(state, user_id, channel_id).await.map_err(|error| match error {
-        // A ban or an unread rule too: a sentence of its own would give a timeout away.
-        AppError::Restricted { .. } | AppError::Forbidden(_) => {
-            AppError::Forbidden("An account this request needs cannot take part in this channel".into())
+        AppError::Restricted { .. } => AppError::Forbidden(OTHER_CANNOT_TAKE_PART.into()),
+        // A ban reads the same, or the difference would tell them apart. Reasons
+        // about the room, such as a human space, stay.
+        AppError::Forbidden(reason) if reason == BANNED_TEXT => {
+            AppError::Forbidden(OTHER_CANNOT_TAKE_PART.into())
         }
         other => other,
     })

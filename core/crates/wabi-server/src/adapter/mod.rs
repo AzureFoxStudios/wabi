@@ -4057,7 +4057,7 @@ impl WdbAdapter {
             use wabidb::projections::voice_restrictions::{decode_mute, encode_key, is_muted, MUTES};
             if Self::is_owner_account(state, user_id) {
                 let own = state.get(MUTES, &encode_key(room, user_id)).and_then(|bytes| decode_mute(&bytes).ok());
-                if own.is_none_or(|row| row.muted_by_user_id != user_id) { return Ok(false); }
+                if own.is_some_and(|row| Self::by_somebody_else(row.muted_by_user_id, user_id)) { return Ok(false); }
             }
             is_muted(state, room, user_id, now)
         })
@@ -4069,14 +4069,20 @@ impl WdbAdapter {
             use wabidb::projections::voice_restrictions::{decode_deafen, encode_key, is_deafened, DEAFENS};
             if Self::is_owner_account(state, user_id) {
                 let own = state.get(DEAFENS, &encode_key(room, user_id)).and_then(|bytes| decode_deafen(&bytes).ok());
-                if own.is_none_or(|row| row.deafened_by_user_id != user_id) { return Ok(false); }
+                if own.is_some_and(|row| Self::by_somebody_else(row.deafened_by_user_id, user_id)) { return Ok(false); }
             }
             is_deafened(state, room, user_id)
         })
     }
 
-    /// Only the owner themself mutes or deafens the owner. What somebody put on
-    /// them before they became the owner, or a damaged record, holds nothing.
+    /// The record names another account (0 is an old record without a name).
+    fn by_somebody_else(placed_by: u64, user_id: u64) -> bool {
+        placed_by != 0 && placed_by != user_id
+    }
+
+    /// What somebody else put on the owner before they became the owner holds
+    /// nothing. A record without a name, or a damaged one, still counts: the owner
+    /// lifts it.
     fn is_owner_account(state: &wabidb::engine::locks::ProjectionState, user_id: u64) -> bool {
         wabidb::projections::owner::OwnerProjection::get_owner(state) == Some(user_id)
     }
