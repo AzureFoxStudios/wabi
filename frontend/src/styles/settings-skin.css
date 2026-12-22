@@ -151,9 +151,31 @@
 	padding: 10px var(--settings-nav-pad) 0;
 	border-top: var(--w-bw) solid var(--w-line);
 }
-/* Short dialogs (under ~650px of nav, e.g. a 900×700 window): the groups tighten before the nav
-   has to scroll for a few pixels. */
-@media (max-height: 760px) {
+/* The groups scroll; the title, About and Sign out stay. (Phones scroll the whole list.) */
+@media (min-width: 768.02px) {
+	.settings-nav {
+		overflow: hidden;
+	}
+	.settings-nav__list {
+		flex: 1 1 auto;
+		min-height: 0;
+		margin-inline: calc(-1 * var(--settings-nav-pad));
+		padding-inline: var(--settings-nav-pad);
+		overflow-x: hidden;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+	}
+	.settings-nav__section {
+		flex: none;
+	}
+	.settings-nav__foot {
+		position: sticky;
+		bottom: 0;
+		background: var(--w-bg2);
+	}
+}
+/* Short windows: the groups tighten before they have to scroll for a few pixels. */
+@media (max-height: 880px) {
 	.settings-nav__kicker {
 		padding-bottom: 4px;
 	}
@@ -165,6 +187,11 @@
 	}
 	.settings-nav__foot {
 		padding-top: 6px;
+	}
+}
+@media (max-height: 830px) and (min-width: 768.02px) {
+	.wabi-settings-modal :is(.settings-nav__item, .settings-signout) {
+		height: 30px;
 	}
 }
 /* Sign out is a quiet item with a confirm, never a danger colour (§8.9). */
