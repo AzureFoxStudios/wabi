@@ -6,7 +6,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -99,6 +99,9 @@ fn default_max_retries() -> u32 {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct JobQueueData {
     jobs: Vec<Job>,
+    /// How many join-token jobs each node was handed in a row.
+    #[serde(skip)]
+    tokens_in_a_row: HashMap<String, u32>,
 }
 
 #[derive(Clone, Debug)]
@@ -131,6 +134,13 @@ pub const REMOVE_ROOM_PARTICIPANTS: &str = "remove_room_participants";
 /// refuses more, and three refusals set a job aside. So it is handed no more than
 /// this many at once; the rest wait here.
 const MAX_REMOVALS_AT_NODE: usize = 256;
+/// Of those, removals that end single sign-ins. Anybody can make many by signing in
+/// and out, and the node works through them in order: a ban must not wait for that.
+const MAX_SIGN_OUTS_AT_NODE: usize = 32;
+/// After this many join tokens in a row, a node gets the oldest other job. One
+/// member can ask for tokens as fast as a node may claim jobs, and would otherwise
+/// hold back every removal and every mute.
+const TOKENS_IN_A_ROW: u32 = 4;
 /// A removal still running after this long was lost with a node that was killed.
 /// It must not count against the limit for good.
 const REMOVAL_LOST_AFTER_MINUTES: i64 = 10;
@@ -200,36 +210,38 @@ impl JobQueue {
         self.persist_locked(&data).await
     }
 
-    /// Call back the channel-ban removals of one account that are older than its
-    /// lifted ban and still wait here. A job that also names a room where a ban
-    /// still holds stays: the node leaves the released rooms in it alone.
-    pub async fn cancel_pending_room_bans(
+    /// Take the released rooms out of one account's channel-ban removals that are
+    /// older than its lifted ban. A waiting job with no room left is cancelled. One a
+    /// node already holds runs there or not, but is not handed out a second time.
+    /// Returns how many jobs were cancelled.
+    pub async fn release_room_bans(
         &self,
         account_prefix: &str,
         released_rooms: &HashSet<String>,
         lifted_at_ms: i64,
     ) -> usize {
         let mut data = self.inner.write().await;
-        let mut cancelled = 0;
+        let (mut cancelled, mut changed) = (0, false);
         for job in data.jobs.iter_mut() {
-            let rooms = job.payload["rooms"].as_array();
-            if job.status == JobStatus::Pending
-                && media_operation(job) == REMOVE_ROOM_PARTICIPANTS
-                && job.payload["mode"] == "ban"
-                && job.payload["accountPrefix"] == account_prefix
-                && job.payload["cutoffAtMs"].as_i64().is_some_and(|at| at < lifted_at_ms)
-                && rooms.is_some_and(|rooms| {
-                    rooms.iter().all(|room| {
-                        room["roomId"].as_str().is_some_and(|id| released_rooms.contains(id))
-                    })
-                })
+            if !matches!(job.status, JobStatus::Pending | JobStatus::Running)
+                || media_operation(job) != REMOVE_ROOM_PARTICIPANTS
+                || job.payload["mode"] != "ban"
+                || job.payload["accountPrefix"] != account_prefix
+                || job.payload["cutoffAtMs"].as_i64().is_none_or(|at| at >= lifted_at_ms)
             {
+                continue;
+            }
+            let Some(rooms) = job.payload["rooms"].as_array_mut() else { continue };
+            let before = rooms.len();
+            rooms.retain(|room| !room["roomId"].as_str().is_some_and(|id| released_rooms.contains(id)));
+            changed |= rooms.len() != before;
+            if rooms.is_empty() && job.status == JobStatus::Pending {
                 job.status = JobStatus::Cancelled;
                 job.completed_at = Some(Utc::now());
                 cancelled += 1;
             }
         }
-        if cancelled > 0 {
+        if changed {
             self.persist_locked(&data).await.ok();
         }
         cancelled
@@ -256,7 +268,7 @@ impl JobQueue {
         // behind a row of removals it would let the node throw out somebody who is
         // allowed back in. `min_by_key` keeps the oldest-first order among equals.
         let now = Utc::now();
-        let removals_at_node = data
+        let at_node: Vec<&Job> = data
             .jobs
             .iter()
             .filter(|j| {
@@ -268,7 +280,11 @@ impl JobQueue {
                         now - at < chrono::Duration::minutes(REMOVAL_LOST_AFTER_MINUTES)
                     })
             })
-            .count();
+            .collect();
+        let node_is_full = at_node.len() >= MAX_REMOVALS_AT_NODE;
+        let sign_outs_wait =
+            at_node.iter().filter(|j| is_single_sign_out(j)).count() >= MAX_SIGN_OUTS_AT_NODE;
+        let token_turn = data.tokens_in_a_row.get(&node.node_id).copied().unwrap_or(0) < TOKENS_IN_A_ROW;
         let idx = data
             .jobs
             .iter()
@@ -277,13 +293,24 @@ impl JobQueue {
                 j.status == JobStatus::Pending
                     && job_targets_node(j, &node.node_id)
                     && job_kind_matches_capabilities(&j.kind, &node.capabilities)
-                    && (removals_at_node < MAX_REMOVALS_AT_NODE || !is_removal(j) || is_release(j))
+                    && (!node_is_full || !is_removal(j) || is_release(j))
+                    && !(sign_outs_wait && is_single_sign_out(j))
             })
-            .min_by_key(|(_, j)| (!somebody_waits_for(j, now), !is_release(j)))
+            .min_by_key(|(_, j)| match () {
+                () if somebody_waits_for(j, now) => if token_turn { 0 } else { 4 },
+                () if is_release(j) => 1,
+                () if is_single_sign_out(j) => 3,
+                () => 2,
+            })
             .map(|(idx, _)| idx);
         let Some(idx) = idx else {
             return Err(JobQueueError::NoMatchingJob);
         };
+        if somebody_waits_for(&data.jobs[idx], now) {
+            *data.tokens_in_a_row.entry(node.node_id.clone()).or_default() += 1;
+        } else {
+            data.tokens_in_a_row.remove(&node.node_id);
+        }
         let job = &mut data.jobs[idx];
         job.status = JobStatus::Running;
         job.assigned_node_id = Some(node.node_id);
@@ -327,7 +354,9 @@ impl JobQueue {
             job.error_message = None;
         } else {
             job.retry_count += 1;
-            if job.retry_count > job.max_retries {
+            if was_lifted(job) {
+                job.status = JobStatus::Cancelled;
+            } else if job.retry_count > job.max_retries {
                 // Retry cap exceeded — quarantine instead of terminal-fail.
                 // Dead-letter preserves payload + error for admin inspection.
                 job.status = JobStatus::DeadLettered;
@@ -433,7 +462,9 @@ impl JobQueue {
             job.assigned_node_id = None;
             job.claimed_at = None;
             job.retry_count += 1;
-            if job.retry_count > job.max_retries {
+            if was_lifted(job) {
+                job.status = JobStatus::Cancelled;
+            } else if job.retry_count > job.max_retries {
                 job.status = JobStatus::DeadLettered;
             } else {
                 job.status = JobStatus::Pending;
@@ -559,6 +590,20 @@ fn new_job(req: SubmitJobRequest) -> Job {
 /// out at once, without asking LiveKit.
 fn is_release(job: &Job) -> bool {
     media_operation(job) == REMOVE_ROOM_PARTICIPANTS && job.payload["mode"] == "release"
+}
+
+/// Whether this removal ends single sign-ins only, not an account or everybody.
+fn is_single_sign_out(job: &Job) -> bool {
+    media_operation(job) == REMOVE_PARTICIPANTS
+        && job.payload["signInTags"].as_array().is_some_and(|tags| !tags.is_empty())
+}
+
+/// Whether every room of this channel-ban removal was released since it was handed
+/// to a node. If the node gives it back, it must not go out again: a restarted node
+/// has forgotten that the ban was lifted.
+fn was_lifted(job: &Job) -> bool {
+    media_operation(job) == REMOVE_ROOM_PARTICIPANTS
+        && job.payload["rooms"].as_array().is_some_and(Vec::is_empty)
 }
 
 /// Whether this job takes people out of a LiveKit call, or lifts such a removal.
@@ -870,6 +915,42 @@ mod tests {
         claim(&q, &reg, &node).await.unwrap();
     }
 
+    #[tokio::test]
+    async fn join_tokens_cannot_hold_back_other_jobs_for_good() {
+        let q = test_queue();
+        let reg = test_registry("ignored");
+        let node = pair_node(&reg, "media", vec![NodeCapability::MediaRelay]).await;
+        q.submit_removals(vec![serde_json::json!({"operation": REMOVE_PARTICIPANTS}); 2]).await.unwrap();
+        for _ in 0..12 {
+            q.submit(media_job(&node.node.node_id, "mint_token", serde_json::json!({}))).await;
+        }
+        let mut order = String::new();
+        while let Ok(job) = claim(&q, &reg, &node).await {
+            order.push(if media_operation(&job) == "mint_token" { 't' } else { 'r' });
+        }
+        assert_eq!(order, "ttttrttttrtttt");
+    }
+
+    /// Anybody can sign in and out all day. A ban goes first, and the node never
+    /// holds a long row of those.
+    #[tokio::test]
+    async fn single_sign_outs_wait_behind_a_ban() {
+        let q = test_queue();
+        let reg = test_registry("ignored");
+        let node = pair_node(&reg, "media", vec![NodeCapability::MediaRelay]).await;
+        let sign_out = serde_json::json!({"operation": REMOVE_PARTICIPANTS, "signInTags": ["aa"]});
+        q.submit_removals(vec![sign_out; MAX_SIGN_OUTS_AT_NODE + 1]).await.unwrap();
+        let ban = serde_json::json!({"operation": REMOVE_PARTICIPANTS, "signInTags": [], "accountPrefixes": ["user:7:"]});
+        q.submit_removals(vec![ban.clone()]).await.unwrap();
+        assert_eq!(claim(&q, &reg, &node).await.unwrap().payload, ban);
+        for _ in 0..MAX_SIGN_OUTS_AT_NODE {
+            claim(&q, &reg, &node).await.unwrap();
+        }
+        assert!(claim(&q, &reg, &node).await.is_err());
+        q.submit_removals(vec![ban.clone()]).await.unwrap();
+        assert_eq!(claim(&q, &reg, &node).await.unwrap().payload, ban);
+    }
+
     fn room_job(mode: &str, account: &str, at_ms: i64, rooms: &[&str]) -> serde_json::Value {
         serde_json::json!({
             "operation": REMOVE_ROOM_PARTICIPANTS, "mode": mode, "accountPrefix": account, "cutoffAtMs": at_ms,
@@ -919,7 +1000,7 @@ mod tests {
             data.jobs[8].status = JobStatus::Completed;
         }
         let released = ["a", "b"].map(String::from).into();
-        assert_eq!(q.cancel_pending_room_bans("user:7:", &released, 5).await, 1);
+        assert_eq!(q.release_room_bans("user:7:", &released, 5).await, 1);
         let status: Vec<_> = q.list_jobs(None).await.into_iter().map(|job| job.status).collect();
         use JobStatus::*;
         assert_eq!(status, [Cancelled, Pending, Pending, Pending, Pending, Pending, Pending, Running, Completed]);

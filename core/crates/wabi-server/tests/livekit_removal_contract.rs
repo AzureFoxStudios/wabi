@@ -1025,6 +1025,108 @@ async fn lifting_one_ban_leaves_rooms_alone_where_another_still_holds() {
     assert_eq!(named_rooms(&release), rooms_of(&f, &[&f.channels[0]]).await);
 }
 
+async fn own_node(f: &Fixture) -> (String, String) {
+    use wabi_server::nodes::{JoinNodeRequest, NodeCapability, NodeReachability};
+    let pairing = f.state.node_registry
+        .create_pairing_token("own".into(), vec![NodeCapability::MediaRelay], Duration::from_secs(60))
+        .await.unwrap();
+    let node = f.state.node_registry
+        .join_with_token(JoinNodeRequest {
+            token: pairing.token, display_name: "own".into(), public_key: "k".into(),
+            reachability: NodeReachability::OutboundOnly, endpoint: None,
+        })
+        .await.unwrap();
+    let advertisement = Request::builder()
+        .method("POST")
+        .uri(format!("/nodes/{}/media-advertisement", node.node.node_id))
+        .header("x-wabi-node-secret", &node.node_secret)
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"provider":"livekit", "sfuEndpoint":"wss://own.example", "acceptingNewRooms":true}).to_string()))
+        .unwrap();
+    assert_eq!(f.app.clone().oneshot(advertisement).await.unwrap().status(), StatusCode::OK);
+    (node.node.node_id, node.node_secret)
+}
+
+async fn claim(f: &Fixture, node: &(String, String)) -> Option<wabi_server::jobs::Job> {
+    f.state.job_queue.claim_next(&f.state.node_registry, wabi_server::jobs::ClaimJobRequest {
+        node_id: node.0.clone(), node_secret: node.1.clone(), capabilities: vec![],
+    }).await.ok()
+}
+
+async fn report(f: &Fixture, node: &(String, String), job: &str, success: bool) {
+    f.state.job_queue.report_result(&f.state.node_registry, job, wabi_server::jobs::JobResultRequest {
+        node_id: node.0.clone(), node_secret: node.1.clone(), success, result_payload: None,
+        error_message: (!success).then(|| "the Media Node stopped before this removal ran".into()),
+    }).await.unwrap();
+}
+
+/// A guest whose app closed its connection to Wabi but stayed in the LiveKit call is
+/// deleted at once, and the device is asked to leave the call as well.
+#[tokio::test]
+async fn a_guest_whose_account_ended_leaves_the_call_too() {
+    let f = Fixture::new().await;
+    let policy = |mode: &str| {
+        let policy = json!({"auth_policy": {"mode": mode, "allowGuest": true, "allowRegister": true}});
+        std::fs::write(Path::new(&f.state.config.data_dir).join("admin_policies.json"), policy.to_string()).unwrap();
+        wabi_server::guest_departure::enforce_guest_admission(&f.state)
+    };
+    policy("open").await;
+    let guest = f.state.wdb.create_user("guest", None, "").await.unwrap();
+    f.state.wdb.add_channel_member(&f.channels[0], guest, MemberRole::Member).await.unwrap();
+    let sign_in = new_sign_in();
+    let client = SocketClient::connect(&f.app, &token(&f.state, guest, &sign_in)).await;
+    let device = f.joined(guest, &sign_in, &f.channels[0], 1).await;
+    SocketClient::transport(&f.app, Method::POST, &client.path(), "41".into()).await;
+    let mut deleted = false;
+    for _ in 0..100 {
+        let users = f.state.wdb.list_users().await.unwrap();
+        if !users.iter().any(|user| user.user_id == guest) { deleted = true; break; }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(deleted, "SETUP: the guest account was not deleted");
+    let jobs = f.removals().await;
+    assert!(jobs.iter().any(|job| names(job).contains(&device)), "no job names the guest's device: {jobs:#?}");
+}
+
+/// Somebody in the call of a closed room, who then takes 64 join tokens elsewhere.
+#[tokio::test]
+async fn many_later_tokens_do_not_hide_a_closed_rooms_call() {
+    let f = Fixture::new().await;
+    let sign_in = new_sign_in();
+    f.joined(f.member, &sign_in, &f.channels[0], 1000).await;
+    let closed = f.state.media_registry.find_by_channel(&f.channels[0]).await.unwrap();
+    f.state.media_registry.close_room(&closed.room_id).await.unwrap();
+    for number in 0..64 {
+        f.joined(f.member, &sign_in, &f.channels[1], 900 - number).await;
+    }
+    f.state.revoke_user(f.member as i64).await.unwrap();
+    let job = f.only_removal().await;
+    assert!(named_rooms(&job).contains(&closed.room_id), "the closed room is in no job");
+}
+
+/// A restarted node has forgotten that the ban was lifted, and would carry it out.
+#[tokio::test]
+async fn a_lifted_ban_the_node_gives_back_is_not_handed_out_again() {
+    let f = Fixture::new().await;
+    let node = own_node(&f).await;
+    let room = f.state.media_registry.find_by_channel(&f.channels[0]).await.unwrap();
+    f.state.media_registry.assign_room(&room.room_id, &node.0, None).await.unwrap();
+    let action = report_action(&f, &f.channels[0], f.member).await;
+    act(&f, &action, "channel_ban").await;
+    f.removals().await;
+    let ban = claim(&f, &node).await.unwrap();
+    assert_eq!(ban.payload["mode"], "ban");
+    act(&f, &action, "lift_channel_ban").await;
+    f.removals().await;
+    let release = claim(&f, &node).await.unwrap();
+    assert_eq!(release.payload["mode"], "release");
+    report(&f, &node, &release.job_id, true).await;
+    // The node is stopped and hands back what it had not run.
+    report(&f, &node, &ban.job_id, false).await;
+    let again = claim(&f, &node).await;
+    assert!(again.is_none(), "handed out again: {}", again.unwrap().payload);
+}
+
 /// Who is in which room of a stand-in for LiveKit's room service, by room name.
 /// It answers the three calls the Media Node makes, in the shapes that
 /// scripts/tests/test_wabi_media_node.py wrote down from LiveKit's own code. It is
@@ -1189,8 +1291,6 @@ async fn a_sign_out_reaches_the_room_service_through_the_real_media_node() {
     let (phone, laptop) = (new_sign_in(), new_sign_in());
     let on_phone = f.joined(f.member, &phone, &f.channels[0], 60).await;
     let on_laptop = f.joined(f.member, &laptop, &f.channels[1], 60).await;
-    // The server was restarted since this one joined, and does not remember it.
-    let forgotten = livekit_device_identity(f.member as i64, Some(&laptop), "forgotten");
     let owner = f.joined(f.owner, &new_sign_in(), &f.channels[0], 60).await;
     livekit.enter(first, &on_phone);
     livekit.enter(first, &owner);
@@ -1202,19 +1302,28 @@ async fn a_sign_out_reaches_the_room_service_through_the_real_media_node() {
     livekit.gone(first, &on_phone, Duration::from_secs(10)).await;
     assert!(livekit.has(second, &on_laptop));
 
-    // A ban takes the rest. Both devices joined "just now", so this also shows that
-    // the exact name reaches a device that the join time would spare.
-    livekit.enter(second, &forgotten);
+    // A ban takes the rest. The stand-in says it joined "just now", so this also shows
+    // that the exact name reaches a device that the join time would spare.
     f.state.revoke_user(f.member as i64).await.unwrap();
     livekit.gone(second, &on_laptop, Duration::from_secs(10)).await;
     assert!(livekit.has(first, &owner), "somebody who was not signed out was removed");
     assert!(livekit.has(foreign, &on_phone), "another community's room was touched");
-    let jobs = f.state.job_queue.list_jobs(None).await;
-    for job in jobs.iter().filter(|job| job.payload["operation"] == "remove_participants") {
-        // The third room is on another node, which claims nothing here.
-        if job.payload["assignedNodeId"] == node_id {
-            assert_eq!(job.status, wabi_server::jobs::JobStatus::Completed, "{job:?}\n{}", node.log());
+    // The node reports a moment later. The third room is on another node, which
+    // claims nothing here.
+    let mut ours = Vec::new();
+    for _ in 0..100 {
+        ours = f.state.job_queue.list_jobs(None).await;
+        ours.retain(|job| {
+            job.payload["operation"] == "remove_participants" && job.payload["assignedNodeId"] == node_id
+        });
+        if ours.iter().all(|job| job.status == wabi_server::jobs::JobStatus::Completed) {
+            break;
         }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(ours.len(), 2);
+    for job in ours {
+        assert_eq!(job.status, wabi_server::jobs::JobStatus::Completed, "{job:?}\n{}", node.log());
     }
 }
 

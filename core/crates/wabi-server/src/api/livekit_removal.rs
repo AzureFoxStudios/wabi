@@ -252,7 +252,13 @@ pub fn remember_device_at(data_dir: &str, identity: &str, room: &MediaRoom, now:
     });
     let own = known.iter().filter(|old| old.account() == device.account()).count();
     if own >= DEVICES_KNOWN_PER_ACCOUNT {
-        if let Some(oldest) = known.iter().position(|old| old.account() == device.account()) {
+        // Rather one of several in the same room: a room that was closed is named in a
+        // job only because of the devices remembered for it.
+        let of_account = |old: &&Device| old.account() == device.account();
+        let spare = known.iter().position(|old| {
+            of_account(&old) && known.iter().filter(of_account).filter(|other| other.room.is(&old.room)).count() > 1
+        });
+        if let Some(oldest) = spare.or_else(|| known.iter().position(|old| of_account(&old))) {
             known.remove(oldest);
         }
     }
@@ -411,7 +417,7 @@ impl LivekitRemovals {
         let release = mode == "release";
         if release {
             let released = reachable.values().flatten().map(|room| room.room_id.clone()).collect();
-            self.jobs.cancel_pending_room_bans(&account, &released, cutoff_at_ms).await;
+            self.jobs.release_room_bans(&account, &released, cutoff_at_ms).await;
             devices.clear(); // a lifted ban is about the account, and names no device
         } else {
             warn_about(lost);
@@ -465,6 +471,13 @@ impl LivekitRemovals {
         });
     }
 
+    /// Queue the removal of a guest whose account is deleted. A guest account ends with
+    /// its last connection to Wabi, but its LiveKit call can go on, and closing guest
+    /// access later no longer finds the account.
+    pub fn guest_deleted(&self, user_id: i64) {
+        self.signed_out(RemovalScope::Account { user_id, keep_tags: vec![] }, chrono::Utc::now().timestamp());
+    }
+
     async fn queue(&self, people: Vec<People>) {
         let devices = known_devices(&self.data_dir);
         let open = self.open_rooms().await;
@@ -503,8 +516,9 @@ impl LivekitRemovals {
             let status = nodes.iter().find(|node| node.node_id == room.node_id).map(|node| &node.status);
             let provider = catalog.get(&room.node_id).await.map(|record| record.advertisement.provider);
             match (status, provider.as_deref()) {
-                // Revoking a node also forgets what kind of node it was.
-                (Some(NodeStatus::Revoked), Some("livekit") | None) => lost += 1,
+                // Revoking a node also forgets what kind of node it was, and so does
+                // a damaged media_nodes.json. It may have been a LiveKit node.
+                (_, None) | (Some(NodeStatus::Revoked) | None, Some("livekit")) => lost += 1,
                 (Some(_), Some("livekit")) if room.acceptable() => {
                     by_node.entry(room.node_id.clone()).or_default().push(room);
                 }
@@ -544,8 +558,8 @@ fn with_known_rooms(mut rooms: Vec<Room>, devices: &[&Device]) -> Vec<Room> {
 fn warn_about(unreachable_rooms: usize) {
     if unreachable_rooms > 0 {
         tracing::warn!(
-            "{unreachable_rooms} media room(s) are on a Media Node that was revoked, or have an old \
-             name that the node refuses; no LiveKit removal could be queued for them, and \
+            "{unreachable_rooms} media room(s) are on a Media Node that was revoked or is not known, or \
+             have an old name that the node refuses; no LiveKit removal could be queued for them, and \
              {MAY_STILL_BE_IN_CALL}"
         );
     }

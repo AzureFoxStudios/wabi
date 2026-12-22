@@ -1341,8 +1341,9 @@ class AuthoritySession:
         that one leaves alone, and the later end. So after a sign-out that keeps
         one sign-in, a device whose identity names none is spared here, also when
         an earlier sign-out kept nobody: it may be the one to keep. Over the limit
-        exact names go first, the one that ends first before the others: one
-        account key covers every device of that account.
+        exact names go first, then single sign-ins, the one that ends first before
+        the others: one account key covers every device of that account, and
+        anybody can end many sign-ins by signing in and out.
         """
         watch = self._watches[kind]
         with self._room_lock:
@@ -1357,7 +1358,8 @@ class AuthoritySession:
                     newer = old if old.cutoff_ms > target.cutoff_ms else target
                     watched[key] = newer._replace(until=max(old.until, target.until))
                 while len(watched) > WATCH_MAX_PER_ROOM:
-                    del watched[min(watched, key=lambda key: (isinstance(key, tuple), watched[key].until))]
+                    del watched[min(watched, key=lambda key: (
+                        0 if isinstance(key, str) else 1 if key[0] == "sign-in" else 2, watched[key].until))]
                 if watched:
                     watch[room] = watched
 

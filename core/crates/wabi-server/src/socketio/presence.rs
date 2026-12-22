@@ -654,6 +654,7 @@ async fn on_disconnect(socket: SocketRef, state: SioState, io: SocketIo) {
                 Ok(Some(row)) if row.password_hash.is_empty() => {
                     match delete_user_announcing_groups(&state, &io, db_user_id as u64).await {
                         Ok(()) => {
+                            state.app.livekit_removals().guest_deleted(db_user_id);
                             info!(
                                 "[sio] reaped guest {} ({}) on final disconnect",
                                 db_user_id, username

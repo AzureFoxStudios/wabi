@@ -348,8 +348,8 @@ LiveKit removal job when it ends a sign-in:
 - **One sign-in ends** (a sign-out that reaches the server, or a refresh token that
   was used twice): the devices of that sign-in are asked to leave.
 - **A whole account is signed out** (a server ban, a password reset by staff, "sign
-  out this account", handing over the ownership, or closing guest access for each
-  guest): all its devices are asked to leave.
+  out this account", handing over the ownership, closing guest access for each
+  guest, or a guest account that ends with its last connection): all its devices are asked to leave.
 - **A person changes their own password:** their other devices are asked to leave,
   and the one they used stays.
 - **Everyone is signed out**, also when an owner recovers the server: everybody is
@@ -384,12 +384,16 @@ call never uses LiveKit.
   devices it gave one to, and names them in the job. So a device whose connection
   had just dropped, or that had not used its token yet, is covered too.
 - Both lists are only in memory. After a restart of the Wabi server it can name no
-  devices; the node still finds them by their account. After a restart of the Media
+  devices; the node still finds them by their account, except in the call of a room
+  that Wabi has closed or moved since. After a restart of the Media
   Node nobody is looked for any more, and a device with a token that still works can
   reconnect without showing in Wabi's room list.
-- A join token always goes before waiting removals, so joining a call does not get
-  slower. When many people are signed out at once, up to eight share one job, and
-  this node gets at most 256 of these jobs at a time.
+- Join tokens go before waiting removals, so joining a call does not get slower. After
+  four in a row the node gets one other job, so removals are never held back for good.
+  Bans go before single sign-outs. When many people are signed out at once, up to
+  eight share one job, and this node gets at most 256 of these jobs at a time.
+- The node watches at most 1024 devices, sign-ins and accounts in one room. Over that
+  it forgets single devices first, then single sign-ins, and accounts last.
 - While the node is offline the jobs wait. Somebody Wabi has let back in since then
   is left alone.
 
@@ -403,7 +407,12 @@ The ban, kick or sign-out itself has worked. Only the LiveKit call may go on:
    end every call on it.
 3. If a removal could not be saved, check that the Wabi server's disk is not full.
 
-Not covered: a timeout (the person can still listen), a voice room that is deleted, a
+A join token is refused when the browser tab and its live connection belong to
+different sign-ins of one account. That can happen to a second tab after signing out
+and in again in the first one. Reload that tab.
+
+Not covered: a password changed from a sign-in made before the server knew sign-in
+ids (nobody is asked to leave, and the log says so), a timeout (the person can still listen), a voice room that is deleted, a
 role change that hides a room, somebody who leaves the room in Wabi with an altered
 app, and the sign-out of everybody after a backup is restored. Somebody who was in a
 call before the Wabi server was updated has an older device name; a ban or an

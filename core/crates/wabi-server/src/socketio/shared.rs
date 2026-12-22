@@ -761,7 +761,10 @@ pub async fn reap_disconnected_guests_at(state: &SioState, now_micros: i64) -> u
             None => state.app.wdb.delete_user(user.user_id).await,
         };
         match deleted {
-            Ok(()) => reaped += 1,
+            Ok(()) => {
+                state.app.livekit_removals().guest_deleted(user.user_id as i64);
+                reaped += 1;
+            }
             Err(e) => {
                 tracing::warn!("[guest-reap] delete_user {} failed: {}", user.user_id, e)
             }
