@@ -362,7 +362,7 @@ settle_call_relay_env() {
   _relay_line_number() {
     LC_ALL=C grep -anE "^$1=" "$ENV_FILE" 2>/dev/null | tail -n 1 | cut -d: -f1 || true
   }
-  # The report for a relay address that certainly names another machine.
+  # The report for an address call_relay_where takes to be another machine's.
   _relay_elsewhere_line() {
     echo "[launch] Call relay: on, using WABI_TURN_URI from .env (set by you), which names $CALL_RELAY_URI_HOST, while TURN_EXTERNAL_IP gives $host. The coturn this run started is not that relay; that relay must use the same secret as the server. If WABI_TURN_URI should name this machine, fix it."
   }

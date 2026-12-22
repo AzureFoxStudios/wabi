@@ -260,11 +260,47 @@ call_relay_uri_reason() {
   fi
 }
 
+# Prints an IPv6 address _call_relay_ipv6_ok accepts (no brackets) as eight
+# lower-case groups without leading zeros, so that two spellings of one address
+# are the same text.
+_call_relay_ipv6_full() {
+  local LC_ALL=C address="${1,,}" head tail="" part out="" missing a b c d
+  local -a head_parts=() tail_parts=()
+  if [[ "$address" == *.* ]]; then
+    # A dotted IPv4 tail is the last two groups.
+    IFS=. read -r a b c d <<< "${address##*:}"
+    printf -v part '%x:%x' "$((10#$a * 256 + 10#$b))" "$((10#$c * 256 + 10#$d))"
+    address="${address%:*}:$part"
+  fi
+  head="${address%%::*}"
+  [[ "$address" != *::* ]] || tail="${address#*::}"
+  IFS=: read -r -a head_parts <<< "$head"
+  IFS=: read -r -a tail_parts <<< "$tail"
+  missing=$((8 - ${#head_parts[@]} - ${#tail_parts[@]}))
+  for part in ${head_parts[@]+"${head_parts[@]}"}; do
+    printf -v out '%s:%x' "$out" "$((16#$part))"
+  done
+  while (( missing > 0 )); do
+    out+=":0"
+    missing=$((missing - 1))
+  done
+  for part in ${tail_parts[@]+"${tail_parts[@]}"}; do
+    printf -v out '%s:%x' "$out" "$((16#$part))"
+  done
+  printf '%s\n' "${out#:}"
+}
+
 # Where the relay address $1 points, compared with $2, the relay host
-# TURN_EXTERNAL_IP gives: sets CALL_RELAY_URI_HOST and CALL_RELAY_WHERE (here,
-# elsewhere or unknown). Host names are not resolved, so they stay unknown.
+# TURN_EXTERNAL_IP gives: sets CALL_RELAY_URI_HOST and CALL_RELAY_WHERE:
+#   here       the same address, however it is spelled
+#   elsewhere  another public address of the same kind (IPv4 or IPv6), and for
+#              IPv6 in another /64. This machine may still have both; .env does
+#              not say.
+#   unknown    anything else: a host name (not resolved), no TURN_EXTERNAL_IP to
+#              compare with, a private, tailnet, loopback or link-local address,
+#              the other kind of address, or a neighbour in the same IPv6 /64
 call_relay_where() {
-  local LC_ALL=C uri_host="${1#*:}" host="$2"
+  local LC_ALL=C uri_host="${1#*:}" host="$2" uri_full="" host_full=""
   [[ "${1,,}" == turn:* || "${1,,}" == turns:* ]] || uri_host="$1"
   uri_host="${uri_host#//}"
   if [[ "$uri_host" == \[* ]]; then
@@ -276,10 +312,24 @@ call_relay_where() {
   while [[ "$uri_host" == *. ]]; do uri_host="${uri_host%.}"; done
   CALL_RELAY_URI_HOST="$uri_host"
   CALL_RELAY_WHERE=unknown
-  if [[ -n "$host" && "$uri_host" == "$host" ]]; then
+  if [[ -z "$host" ]]; then
+    return 0
+  fi
+  if [[ "$uri_host" == "$host" ]]; then
     CALL_RELAY_WHERE=here
-  elif [[ -n "$host" && ( "$uri_host" =~ ^[0-9.]+$ || "$uri_host" == \[* ) ]]; then
-    CALL_RELAY_WHERE=elsewhere
+  elif [[ "$uri_host" =~ ^[0-9.]+$ && "$host" =~ ^[0-9.]+$ ]]; then
+    if [[ "$(turn_relay_host_from_external_ip "$uri_host" reason)" == "public" ]]; then
+      CALL_RELAY_WHERE=elsewhere
+    fi
+  elif [[ "$uri_host" == \[*\] && "$host" == \[*\] ]] && _call_relay_ipv6_ok "${uri_host:1:-1}"; then
+    uri_full="$(_call_relay_ipv6_full "${uri_host:1:-1}")"
+    host_full="$(_call_relay_ipv6_full "${host:1:-1}")"
+    if [[ "$uri_full" == "$host_full" ]]; then
+      CALL_RELAY_WHERE=here
+    elif [[ "${uri_full%:*:*:*:*}" != "${host_full%:*:*:*:*}" \
+      && "$(turn_relay_host_from_external_ip "${uri_host:1:-1}" reason)" == "public" ]]; then
+      CALL_RELAY_WHERE=elsewhere
+    fi
   fi
 }
 

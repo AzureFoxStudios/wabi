@@ -10,11 +10,13 @@ that coturn accepts the server's relay passwords, that the ports are reachable
 from outside, or that a real call between two networks connects.
 """
 
+import ipaddress
 import json
 import os
 import pathlib
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 import time
@@ -394,6 +396,25 @@ class LaunchShCallRelayTest(unittest.TestCase):
         self.assertIn('which names 198.51.100.4, while TURN_EXTERNAL_IP gives 203.0.113.7', output)
         self.assertNotIn('points at', output)
         self.assertNotIn('share TURN_HMAC_KEY', output)
+
+    def test_an_address_that_may_be_this_machine_is_not_called_another_relay(self):
+        # A LAN or tailnet address, the other IP family and the same IPv6 network
+        # can all belong to the machine TURN_EXTERNAL_IP names.
+        for external, relay in (('203.0.113.7', '192.168.1.10'), ('203.0.113.7', '100.64.0.1'),
+                                ('203.0.113.7', '[2001:db8::7]'), ('2001:db8::7', '203.0.113.7'),
+                                ('2001:db8::7', '[2001:db8::8]')):
+            for secret_line, says in (('', f'If turn:{relay}:3478 points at this machine'),
+                                      ('WABI_TURN_SECRET=zq-outside\n',
+                                       'If WABI_TURN_URI names the coturn this run started'),
+                                      ('export WABI_TURN_SECRET=zq-outside\n', 'as far as launch.sh can tell')):
+                with self.subTest(external=external, relay=relay, secret_line=secret_line.split('=')[0]):
+                    text = (f'TURN_HMAC_KEY=k1\nTURN_EXTERNAL_IP={external}\nWABI_TURN_ENABLED=true\n'
+                            f'WABI_TURN_URI=turn:{relay}:3478\n{secret_line}')
+                    env_file, code, output, _ = self.run_settle(text, profile=True)
+                    self.assertEqual(code, 0, output)
+                    self.assertEqual(env_file.read_text(), text)
+                    self.assertNotIn('not that relay', output)
+                    self.assertIn(says, output)
 
     def test_outside_relay_with_its_own_secret_is_not_told_to_change_it(self):
         base = ('TURN_HMAC_KEY=k1\nTURN_EXTERNAL_IP=203.0.113.7\nWABI_TURN_ENABLED=true\n'
@@ -1253,6 +1274,54 @@ class CallRelayLibraryTest(unittest.TestCase):
                 answers = self.verdict(text)
                 for key, value in expected.items():
                     self.assertEqual(answers[key], value, (name, answers))
+
+    def test_the_relay_place_compares_addresses(self):
+        # (relay address, TURN_EXTERNAL_IP, where the relay is)
+        for relay, external, where in (
+                # One address in two spellings.
+                ('[2001:DB8:0:0:0:0:0:7]', '2001:db8::7', 'here'),
+                ('[2001:db8::7]', '2001:0DB8:0000:0000:0000:0000:0000:0007', 'here'),
+                ('[2001:db8::7]', '2001:db8::7', 'here'),
+                ('203.0.113.7', '203.0.113.7/172.17.0.2', 'here'),
+                # Addresses one machine can have together.
+                ('[2001:db8::8]', '2001:db8::7', 'unknown'),
+                ('[2001:db8:0:0:1::7]', '2001:db8::7', 'unknown'),
+                ('[2001:db8::7]', '203.0.113.7', 'unknown'),
+                ('[::ffff:203.0.113.7]', '203.0.113.7', 'unknown'),
+                ('203.0.113.7', '2001:db8::7', 'unknown'),
+                ('100.64.0.1', '203.0.113.7', 'unknown'),
+                ('192.168.1.10', '203.0.113.7', 'unknown'),
+                ('172.17.0.2', '203.0.113.7/172.17.0.2', 'unknown'),
+                ('127.0.0.1', '203.0.113.7', 'unknown'),
+                ('[::1]', '2001:db8::7', 'unknown'),
+                ('[fe80::7]', '2001:db8::7', 'unknown'),
+                ('relay.example.org', '203.0.113.7', 'unknown'),
+                # Nothing to compare with.
+                ('198.51.100.4', '192.168.1.10', 'unknown'),
+                ('[2001:db8:1::7]', '', 'unknown'),
+                # Two public addresses of one kind: taken to be two machines.
+                ('198.51.100.4', '203.0.113.7', 'elsewhere'),
+                ('[2001:db8:1::7]', '2001:db8:2::7', 'elsewhere'),
+                ('[2001:db8:0:1::7]', '2001:db8::7', 'elsewhere')):
+            with self.subTest(relay=relay, external=external):
+                answers = self.verdict(f'WABI_TURN_ENABLED=true\nWABI_TURN_URI=turn:{relay}:3478\n'
+                                       f'TURN_HMAC_KEY=k1\nTURN_EXTERNAL_IP={external}\n')
+                self.assertEqual((answers['STATE'], answers['WHERE']), ('on', where), answers)
+                # Only an address taken to be another machine's leaves coturn out.
+                self.assertEqual(answers['COTURN'] == 'skip', where == 'elsewhere', answers)
+
+    def test_ipv6_addresses_are_written_out_in_full(self):
+        addresses = ('2001:db8::7', '2001:DB8::ABCD', '2001:db8:0:0:0:0:0:7', '2001:db8::', '::1',
+                     '2001:0db8:0000:0000:0000:0000:0000:0007', '2001:db8:1:2:3:4:5::', '2001:db8::3:4:5:6:7',
+                     '2001:db8:0:1::7', '2001:db8:0:0:1::', '::ffff:203.0.113.7', '2001:db8::203.0.113.255',
+                     '2001:db8:1:2:3:4:192.0.2.1')
+        script = '\n'.join(['set -euo pipefail', f'source {str(CALL_RELAY_LIB)!r}',
+                            *(f'_call_relay_ipv6_ok {a}; _call_relay_ipv6_full {a}' for a in addresses)])
+        result = subprocess.run(['bash', '-c', script], capture_output=True, text=True, env=shell_environment())
+        self.assertEqual((result.returncode, result.stderr), (0, ''))
+        self.assertEqual(result.stdout.splitlines(),
+                         [':'.join(f'{group:x}' for group in struct.unpack('!8H', ipaddress.IPv6Address(a).packed))
+                          for a in addresses])
 
     def test_verdict_never_repeats_a_relay_value(self):
         answers = self.verdict(
