@@ -4,6 +4,7 @@
 	import type { User, UserBadge } from '$lib/socket';
 	import RoleBadge from '$lib/components/RoleBadge.svelte';
 	import { getDmDirectoryKey } from '$lib/dmUserDirectory';
+	import { rolesOfferedTo } from '$lib/adminRankAffordances';
 	import type { AdminBadgeMutationState } from '$lib/adminBadgeMutation';
 
 	type ManagedUserRole = 'member' | 'mod' | 'admin';
@@ -69,6 +70,7 @@
 	{#if canManageRoles && !badgeControlsOnline}<p class="admin-badge-status">{$_('aul.reconnect_badges')}</p>{/if}
 	<div class="admin-user-list">
 		{#each sortedUsers as user (user.id)}
+			{@const offeredRoles = rolesOfferedTo(user, manageableUserRoleOptions)}
 			<div class="admin-user-item">
 				<div class="admin-user-meta">
 					<span class="admin-user-name">{user.username}</span>
@@ -94,7 +96,7 @@
 							<select
 								class="admin-select admin-user-role-select"
 								value={user.highestRole === 'owner' ? 'owner' : user.isRegistered === false ? 'guest' : getManagedUserRole(user)}
-								disabled={!canChangeTargetRole(user) || roleBusyUserIds.includes(user.dbUserId ?? 0)}
+								disabled={!canChangeTargetRole(user) || (user.isBot === true && offeredRoles.length < 2) || roleBusyUserIds.includes(user.dbUserId ?? 0)}
 								aria-label={$_('aul.role_for', { values: { username: user.username } })}
 								onchange={(event) => {
 									const select = event.currentTarget;
@@ -106,7 +108,7 @@
 								{#if user.highestRole === 'owner'}<option value="owner">{getRoleLabel('owner')}</option>{/if}
 								{#if user.isRegistered === false}<option value="guest">{getRoleLabel('guest')}</option>{/if}
 								{#if user.highestRole !== 'owner' && user.isRegistered !== false && getManagedUserRole(user) === 'admin' && !manageableUserRoleOptions.includes('admin')}<option value="admin">{getRoleLabel('admin')}</option>{/if}
-								{#each manageableUserRoleOptions as roleName (roleName)}
+								{#each offeredRoles as roleName (roleName)}
 									<option value={roleName}>{getRoleLabel(roleName)}</option>
 								{/each}
 							</select>
