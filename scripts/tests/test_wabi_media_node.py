@@ -2367,6 +2367,332 @@ class MediaNodeRoomRemovalTests(unittest.TestCase):
             self.session(endpoint).remove_room_participants(self.job(mode="release"))
         self.assertEqual(attempts, [])
 
+    # rr-sign-out-watch-follows-job: a sign-out and a ban from the server use the
+    # same watch as a kick, and name devices, ended sign-ins, accounts or everyone.
+    TAG = "0123456789abcdef"
+    OTHER_TAG = "fedcba9876543210"
+
+    def signed_in(self, tag, account=42, device="a"):
+        return f"user:{account}:signin:{tag}:device:{device}"
+
+    def cut(self, kind, cutoff):
+        """The cut-off field of one kind of job, from unix seconds."""
+        return {"cutoffAt": cutoff} if kind == "sign-out" else {"cutoffAtMs": cutoff * 1000}
+
+    def returns(self, session, now, people, attempts, at, *identities):
+        """These devices joined just before `at`; who does the watch remove then?"""
+        people[self.A] = self.joined(*identities, at=at - 5)
+        now.at = at
+        del attempts[:]
+        session.watch_pass()
+        return self.removed(attempts)
+
+    def test_a_named_device_that_joins_after_a_sign_out_is_removed(self):
+        """The job names a token that was not used yet. The session has only just
+        started, so nothing but the name or the ended sign-in can be used."""
+        ended, named = self.signed_in(self.TAG), self.DEVICE
+        other = self.signed_in(self.OTHER_TAG)
+        for name, change, gone in (("device", {"identities": [named]}, named),
+                                   ("sign-in", {"signInTags": [self.TAG]}, ended)):
+            for state, rooms in (("live", [self.A]), ("not listed", [])):
+                people = {self.A: []}
+                with self.subTest(named=name, room=state), self.clock(1_000_000) as now, \
+                        permission_server(rooms=rooms, participants=people) as (endpoint, attempts):
+                    session = self.session(endpoint)
+                    result = self.run_job(session, "sign-out", cutoffAt=now.at, accountPrefixes=[], **change)
+                    self.assertEqual(result, {"removed": 0, "notPresent": 0, "roomsChecked": len(rooms)})
+                    rooms[:] = [self.A]
+                    self.assertEqual(self.returns(session, now, people, attempts, 1_000_031,
+                                                  named, ended, other, *self.OTHERS), [gone])
+
+    def test_a_device_that_reconnected_after_the_cut_off_without_wabi_is_removed(self):
+        """LiveKit gives a client that reconnects by itself a new join time. This
+        process has seen every admission since the cut-off, so it knows better."""
+        cutoff = 1_000_600
+        for name, change, also in (("account", {}, []),
+                                   ("everyone", {"accountPrefixes": [], "everyone": True}, ["user:7:device:q"])):
+            people = {self.A: self.joined(self.DEVICE, "user:7:device:q", at=cutoff + 1)}
+            with self.subTest(rule=name), self.clock(1_000_000) as now, \
+                    permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+                session = self.session(endpoint)
+                now.at = cutoff + 2
+                self.run_job(session, "sign-out", cutoffAt=cutoff, **change)
+                self.assertEqual(self.removed(attempts), [self.DEVICE, *also])
+                # One that was away comes back by itself.
+                self.assertEqual(self.returns(session, now, people, attempts, cutoff + 31, "user:42:device:b"),
+                                 ["user:42:device:b"])
+
+    def test_wabi_letting_a_device_back_in_ends_its_sign_out_watch(self):
+        """The cut-off names a whole second: a token of that same second may be
+        older than the sign-out, so only a later second counts."""
+        cutoff = 1_000_600
+        for name, change in (("account", {}), ("everyone", {"accountPrefixes": [], "everyone": True}),
+                             ("name", {"accountPrefixes": [], "identities": [self.DEVICE]})):
+            for admitted, stays in ((cutoff * 1000 + 999, False), (cutoff * 1000 + 1000, True)):
+                people = {self.A: self.joined(self.DEVICE, at=cutoff - 100)}
+                with self.subTest(rule=name, stays=stays), self.clock(1_000_000) as now, \
+                        permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+                    session = self.session(endpoint)
+                    now.at = cutoff + 1
+                    self.run_job(session, "sign-out", cutoffAt=cutoff, **change)
+                    self.assertEqual(self.removed(attempts), [self.DEVICE])
+                    session.mint_token(self.token(self.DEVICE, admitted))
+                    self.assertEqual(self.returns(session, now, people, attempts, cutoff + 31, self.DEVICE),
+                                     [] if stays else [self.DEVICE])
+                    # The same job, run late, finds the device where Wabi let it in.
+                    del attempts[:]
+                    self.run_job(session, "sign-out", cutoffAt=cutoff, **change)
+                    self.assertEqual(self.removed(attempts), [] if stays else [self.DEVICE])
+
+    def test_an_admission_ends_a_sign_out_for_good_also_when_it_is_forgotten(self):
+        """The node keeps 1024 admissions a room. A device whose own is forgotten
+        must not be removed again by its name."""
+        cutoff = 1_000_600
+        people = {self.A: self.joined(self.DEVICE, at=cutoff - 100)}
+        with self.clock(1_000_000) as now, \
+                permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+            session = self.session(endpoint)
+            now.at = cutoff + 5
+            self.run_job(session, "sign-out", cutoffAt=cutoff, identities=[self.DEVICE])
+            self.assertEqual(self.removed(attempts), [self.DEVICE])
+            session.mint_token(self.token(self.DEVICE, cutoff * 1000 + 4_000))
+            for number in range(media_node.WATCH_MAX_PER_ROOM):
+                session.note_admitted(self.token(f"user:7:device:{number}", cutoff * 1000 + 5_000))
+            self.assertEqual(self.returns(session, now, people, attempts, cutoff + 31, self.DEVICE), [])
+
+    def test_a_sign_out_uses_the_join_time_for_a_server_that_sends_no_admission_time(self):
+        """Today's server sends no admittedAtMs, so the node cannot tell whether
+        Wabi let the device back in; LiveKit's join time decides instead."""
+        cutoff = 1_000_600
+        back = "user:42:device:b"
+        people = {self.A: self.joined(self.DEVICE, at=cutoff - 100)}
+        with self.clock(1_000_000) as now, \
+                permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+            session = self.session(endpoint)
+            now.at = cutoff + 20
+            session.mint_token(self.token(back))
+            people[self.A] += self.joined(back, at=cutoff + 21)
+            now.at = cutoff + 22
+            self.run_job(session, "sign-out", cutoffAt=cutoff)
+            self.assertEqual(self.removed(attempts), [self.DEVICE])
+            self.assertEqual(self.returns(session, now, people, attempts, cutoff + 60, back), [])
+
+    def test_an_ended_sign_in_stays_out_whatever_wabi_admitted(self):
+        """A token job that was waiting when the sign-in ended is still signed."""
+        cutoff = 1_000_600
+        people = {self.A: []}
+        with self.clock(1_000_000) as now, \
+                permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+            session = self.session(endpoint)
+            now.at = cutoff + 1
+            self.run_job(session, "sign-out", cutoffAt=cutoff, accountPrefixes=[], signInTags=[self.TAG])
+            session.mint_token(self.token(self.signed_in(self.TAG), cutoff * 1000 + 5_000))
+            for later in (31, 3000):
+                self.assertEqual(self.returns(session, now, people, attempts, cutoff + later,
+                                              self.signed_in(self.TAG), self.signed_in(self.OTHER_TAG)),
+                                 [self.signed_in(self.TAG)])
+            self.assertEqual(self.returns(session, now, people, attempts, cutoff + 3602,
+                                          self.signed_in(self.TAG)), [])
+
+    def test_a_kept_sign_in_is_not_guessed(self):
+        """'Sign out everywhere else' keeps one sign-in. A device whose identity
+        names no sign-in may be that one, so it stays and is counted."""
+        cutoff = 1_000_600
+        kept, ended = self.signed_in(self.TAG), self.signed_in(self.OTHER_TAG)
+        unknown = [self.DEVICE, "user:42:device:b"]
+        everybody = [*unknown, kept, ended, "user:42"]
+        lines = self.log_lines()
+        for name, change in (("account", {}), ("everyone", {"accountPrefixes": [], "everyone": True}),
+                             ("all rules", {"everyone": True, "signInTags": [self.TAG, self.OTHER_TAG],
+                                            "identities": [kept]})):
+            people = {self.A: self.joined(*everybody, at=cutoff - 100)}
+            with self.subTest(rule=name), self.clock(1_000_000) as now, \
+                    permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+                session = self.session(endpoint)
+                now.at = cutoff + 1
+                del lines[:]
+                self.run_job(session, "sign-out", cutoffAt=cutoff, keepSignInTags=[self.TAG], **change)
+                self.assertEqual(self.removed(attempts), [ended])
+                self.assertEqual(len([line for line in lines if "removal pass skipped 3 participants "
+                                      "whose identity names no sign-in" in line]), 1)
+                self.assertFalse([line for line in lines if "user:" in line or self.A in line],
+                                 "a log line names a person or a room")
+                self.assertEqual(self.returns(session, now, people, attempts, cutoff + 31, *everybody), [ended])
+
+    def test_a_newer_sign_out_that_keeps_nobody_is_not_weakened_by_an_older_one(self):
+        """The older job kept one sign-in and runs last. The newer one ended it."""
+        older, newer = 1_000_600, 1_000_620
+        for first, second in ((older, newer), (newer, older)):
+            people = {self.A: []}
+            with self.subTest(order=(first, second)), self.clock(1_000_000) as now, \
+                    permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+                session = self.session(endpoint)
+                now.at = newer + 1
+                for cutoff in (first, second):
+                    self.run_job(session, "sign-out", cutoffAt=cutoff,
+                                 keepSignInTags=[self.TAG] if cutoff == older else [])
+                self.assertEqual(self.returns(session, now, people, attempts, newer + 31,
+                                              self.signed_in(self.TAG), self.DEVICE),
+                                 [self.signed_in(self.TAG), self.DEVICE])
+
+    def test_a_device_that_keeps_coming_back_is_still_removed_after_the_hour(self):
+        """LiveKit hands every connected device a token for the next ten minutes,
+        so a device that joins again in time can always join once more."""
+        cutoff = 1_000_600
+        for kind in ("sign-out", "ban"):
+            people = {self.A: []}
+            with self.subTest(job=kind), self.clock(1_000_000) as now, \
+                    permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+                session = self.session(endpoint)
+                now.at = cutoff + 1
+                self.run_job(session, kind, **self.cut(kind, cutoff))
+                for later in range(600, 4 * 3600 + 1, 600):
+                    self.assertEqual(self.returns(session, now, people, attempts, cutoff + later, self.DEVICE),
+                                     [self.DEVICE], f"left in the call {later} seconds after the {kind}")
+                self.assertEqual(self.returns(session, now, people, attempts, now.at + 721, self.DEVICE), [])
+                self.assertEqual(attempts, [], "a watch that ended still asks LiveKit")
+
+    def test_a_return_never_shortens_the_hour_and_goes_on_for_the_whole_account(self):
+        """One early return does not end the watch twelve minutes later. A late one
+        keeps it going for the account's other devices too."""
+        cutoff = 1_000_600
+        for kind in ("sign-out", "ban"):
+            people = {self.A: []}
+            with self.subTest(job=kind), self.clock(1_000_000) as now, \
+                    permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+                session = self.session(endpoint)
+                now.at = cutoff + 1
+                self.run_job(session, kind, **self.cut(kind, cutoff))
+                for later, device in ((31, self.DEVICE), (3000, self.DEVICE), (3500, "user:42:device:b"),
+                                      (4100, "user:42:device:c")):
+                    self.assertEqual(self.returns(session, now, people, attempts, cutoff + later, device),
+                                     [device], f"left in the call {later} seconds after the {kind}")
+
+    def test_a_kick_still_ends_after_one_hour(self):
+        """L1 (a): a kick is about one hour at most, also for a device that keeps
+        coming back."""
+        cutoff = 1_000_600
+        people = {self.A: []}
+        with self.clock(1_000_000) as now, \
+                permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+            session = self.session(endpoint)
+            now.at = cutoff + 1
+            self.run_job(session, "kick", **self.cut("kick", cutoff))
+            for later in range(500, 3600, 600):
+                self.assertEqual(self.returns(session, now, people, attempts, cutoff + later, self.DEVICE),
+                                 [self.DEVICE])
+            self.assertEqual(self.returns(session, now, people, attempts, cutoff + 4100, self.DEVICE), [])
+
+    def test_a_kick_beside_a_ban_or_a_sign_out_does_not_shorten_it(self):
+        """All of them are due at once; the ones that may go on longer must."""
+        cutoff = 1_000_600
+        for kind in ("sign-out", "ban"):
+            people = {self.A: []}
+            with self.subTest(job=kind), self.clock(1_000_000) as now, \
+                    permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+                session = self.session(endpoint)
+                now.at = cutoff + 1
+                for one in ("kick", kind, "kick"):
+                    self.run_job(session, one, **self.cut(one, cutoff))
+                for later in range(600, 2 * 3600 + 1, 600):
+                    self.assertEqual(self.returns(session, now, people, attempts, cutoff + later, self.DEVICE),
+                                     [self.DEVICE], f"left in the call {later} seconds after the {kind}")
+
+    def test_a_lifted_ban_whose_release_is_lost_ends_after_an_hour(self):
+        """Wabi lets the person in again and again, and the node still has the ban."""
+        cutoff = 1_000_600
+        people = {self.A: []}
+        with self.clock(1_000_000) as now, \
+                permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+            session = self.session(endpoint)
+            now.at = started = cutoff + 1
+            self.run_job(session, "ban", **self.cut("ban", cutoff))
+            for later in range(300, 3 * 3600, 300):
+                now.at = started + later - 6
+                session.mint_token(self.token(self.DEVICE, int(now.at) * 1000))
+                gone = self.returns(session, now, people, attempts, started + later, self.DEVICE)
+                self.assertEqual(gone, [self.DEVICE] if later < 3600 else [], f"{later} seconds after the ban")
+
+    def test_people_who_signed_in_again_stay_while_another_device_is_kept_out(self):
+        """'Sign out everyone', and then most come back through Wabi, the owner
+        too. A device that returns without Wabi keeps the watch alive for hours.
+        The owner's client also reconnects by itself, with a new join time."""
+        cutoff = 1_000_600
+        owner, member = "user:1:device:a", self.signed_in(self.TAG, account=7)
+        people = {self.A: self.joined(owner, self.DEVICE, at=cutoff - 100)}
+        with self.clock(1_000_000) as now, \
+                permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+            session = self.session(endpoint)
+            now.at = cutoff + 1
+            self.run_job(session, "sign-out", cutoffAt=cutoff, accountPrefixes=[], everyone=True)
+            self.assertEqual(self.removed(attempts), [owner, self.DEVICE])
+            now.at = cutoff + 60
+            for identity in (owner, member):
+                session.mint_token(self.token(identity, int(now.at) * 1000))
+            for later in range(600, 5 * 3600, 600):
+                self.assertEqual(
+                    self.returns(session, now, people, attempts, cutoff + later, owner, member, self.DEVICE),
+                    [self.DEVICE], f"{later} seconds after the sign-out")
+                # Tokens for others are signed meanwhile, which sweeps old notes.
+                session.mint_token(self.token("user:9:device:q", int(now.at) * 1000))
+
+    def test_a_name_that_is_only_a_prefix_removes_nobody_else(self):
+        """A name in the job is one exact identity, never a rule."""
+        cutoff = 1_000_600
+        people = {self.A: self.joined(self.DEVICE, "user:7:device:q", "user:4:device:x", at=cutoff - 100)}
+        with self.clock(1_000_000) as now, \
+                permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+            session = self.session(endpoint)
+            now.at = cutoff + 1
+            self.run_job(session, "sign-out", cutoffAt=cutoff, accountPrefixes=[],
+                         identities=["user:", "user:42:", f"user:42:signin:{self.TAG}:"])
+            now.at = cutoff + 31
+            session.watch_pass()
+            self.assertEqual(self.removed(attempts), [])
+
+    def test_a_failed_sign_out_still_leaves_every_room_watched(self):
+        """The job stops at the first room that fails; the watch reaches the others."""
+        cutoff = 1_000_600
+        people = {self.A: [], self.B: self.joined(self.DEVICE, at=cutoff - 100)}
+        broken = {self.A: (500, b"{}")}
+        with self.clock(1_000_000) as now, permission_server(
+                rooms=[self.A, self.B], participants=people,
+                answers={"ListParticipants": lambda body: broken.get(body["room"])}) as (endpoint, attempts):
+            session = self.session(endpoint)
+            now.at = cutoff + 1
+            with self.assertRaises(media_node.ControllerError):
+                self.run_job(session, "sign-out", cutoffAt=cutoff, rooms=[self.room(self.A), self.room(self.B)])
+            self.assertEqual(self.removed(attempts), [])
+            now.at = cutoff + 31
+            session.watch_pass()
+            self.assertEqual(self.removed(attempts), [self.DEVICE])
+
+    def test_the_watch_asks_only_about_rooms_that_are_live(self):
+        """One room list a pass, and no request at all when nothing is watched."""
+        cutoff = 1_000_600
+        rooms, answers = [self.A, self.B], {}
+        with self.clock(1_000_000) as now, \
+                permission_server(rooms=rooms, participants={}, answers=answers) as (endpoint, attempts):
+            session = self.session(endpoint)
+            session.watch_pass()
+            self.assertEqual(attempts, [], "nothing is watched")
+            now.at = cutoff + 1
+            for kind in ("sign-out", "kick", "ban"):
+                self.run_job(session, kind, rooms=[self.room(self.A), self.room(self.B)], **self.cut(kind, cutoff))
+            for name, live, answer, asked in (
+                    ("one", [self.B], None, [self.B]), ("none", [], None, []),
+                    ("LiveKit does not say", [self.B], (500, b"{}"), [self.A, self.B])):
+                with self.subTest(live=name):
+                    rooms[:], answers["ListRooms"] = live, answer
+                    del attempts[:]
+                    session.watch_pass()
+                    self.assertEqual(self.listed(attempts), asked)
+                    self.assertEqual(len([path for path, _h, _b in attempts if path.endswith("ListRooms")]), 1)
+            now.at = cutoff + 3602
+            del attempts[:]
+            session.watch_pass()
+            self.assertEqual(attempts, [], "nothing is watched any more")
+
 
 
 if __name__ == "__main__":
