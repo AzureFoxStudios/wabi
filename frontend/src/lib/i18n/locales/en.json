@@ -7479,6 +7479,8 @@
     "opt_lift_channel_timeout": "Lift channel timeout",
     "opt_lift_channel_ban": "Lift channel ban",
     "opt_lift_server_ban": "Lift server ban (admin)",
+    "room_private": "Private conversation",
+    "room_unknown": "A room you cannot see",
     "minutes": "Minutes",
     "reason": "Reason",
     "apply_action": "Apply action",

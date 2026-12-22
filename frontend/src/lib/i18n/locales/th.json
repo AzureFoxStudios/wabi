@@ -7479,6 +7479,8 @@
     "opt_lift_channel_timeout": "ยกเลิกการพักการใช้งานในช่อง",
     "opt_lift_channel_ban": "ยกเลิกการแบนในช่อง",
     "opt_lift_server_ban": "ยกเลิกการแบนจากเซิร์ฟเวอร์ (แอดมิน)",
+    "room_private": "การสนทนาส่วนตัว",
+    "room_unknown": "ห้องที่คุณมองไม่เห็น",
     "minutes": "นาที",
     "reason": "เหตุผล",
     "apply_action": "ดำเนินการ",

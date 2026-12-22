@@ -7479,6 +7479,8 @@
     "opt_lift_channel_timeout": "Levantar silencio en el canal",
     "opt_lift_channel_ban": "Levantar expulsión del canal",
     "opt_lift_server_ban": "Levantar expulsión del servidor (admin)",
+    "room_private": "Conversación privada",
+    "room_unknown": "Una sala que no puedes ver",
     "minutes": "Minutos",
     "reason": "Motivo",
     "apply_action": "Aplicar acción",
