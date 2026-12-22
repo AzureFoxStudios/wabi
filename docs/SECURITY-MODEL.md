@@ -493,6 +493,41 @@ none, and the screen then shows what the server lists, not what was sent.
 > require threading the token through the socket payload and is out of scope
 > for now.
 
+### Password guessing
+
+(Branch `claude/password-guessing`; not merged or deployed.) Repeated wrong
+passwords are slowed down in `login_guard.rs`; the design and the reasons are in
+`docs/plans/2026-12-22-password-guessing.md`. There is no account lock: a count
+belongs to whoever is guessing.
+
+- Sign-in counts the network address together with the typed name. Step-up and
+  changing one's own password count the sign-in the request came with.
+- 5 wrong tries are free, then one try after each wait of 30 seconds, 1, 2, 4,
+  8 and at most 15 minutes. A right password clears that person's count; an hour
+  after the last wait it is forgotten. The answer is 429 with `Retry-After`,
+  `type: "TooManyAttempts"` and `retryAfter`, given before the lookup and the hash.
+- An IPv6 /64 is one address, here and in the general rate limiter. A /48 as a
+  whole gets 25 tries for one name, then waits of at most a minute.
+- A device that signed in before sends a signed `x-wabi-device-proof`, and is
+  counted on its own, so strangers behind the same address do not hold it up.
+  The proof opens nothing. A password change, a staff reset or an account
+  sign-out makes older ones void.
+- Only wrong recovery codes are counted. A right one always works, and that route
+  has no general rate limit.
+- An unknown name, a guest, a bot and a switched-off account get the same answer
+  as a wrong password, after the same hash work.
+- `POST /api/admin/users/clear-login-lockout` clears an account's counts under
+  the rank rule of a staff password reset, never one's own. A staff reset clears
+  them too.
+- In memory, at most 65,536 + 16,384 counts, no names. A restart forgets them.
+
+What it does not do: an attacker with many real addresses gets the allowance for
+each of them (about 100 to 200 tries a day for one name), so weak passwords stay weak.
+While every visitor shares one address (a proxy without `WABI_TRUSTED_PROXIES`)
+and somebody floods a name, its owner can be made to wait on a **new** device; a
+known device, a recovery code, the console, or setting that variable gets
+them in.
+
 ---
 
 ## 7. Break-glass operator (loopback only)
@@ -638,10 +673,11 @@ and `has_role` O(1) and live, instead of a hardcoded constant.
 | Method | Path | Auth | Notes |
 |--------|------|------|-------|
 | POST | `/api/auth/register` | none | first registrant becomes owner |
-| POST | `/api/auth/login` | password | bcrypt verify |
+| POST | `/api/auth/login` | password | bcrypt verify; wrong ones are slowed (§6, Password guessing) |
 | POST | `/api/auth/logout` | bearer | ends the caller's sign-in (plain-`jti` tokens: revokes own `jti`) |
 | POST | `/api/auth/recover` | none | one-time recovery code → reassert owner |
-| POST | `/api/auth/stepup` | bearer | password → 10-min step-up token |
+| POST | `/api/auth/stepup` | bearer | password → 10-min step-up token; wrong ones are slowed for that sign-in |
+| POST | `/api/admin/users/clear-login-lockout` | admin | forgets wrong passwords counted for an account; same rank rule as `reset-password` |
 | POST | `/api/admin/revoke/user` | admin + **step-up** | cannot target the owner; only the owner can revoke another administrator's sessions |
 | POST | `/api/admin/revoke/token` | owner + **step-up** | by `jti`; ends the whole sign-in when the id carries one |
 | POST | `/api/admin/revoke/all` | owner + **step-up** | global epoch bump |
