@@ -199,7 +199,10 @@ impl World {
     }
     /// The owner connects one app to the whole server. Returns the address id and the bot.
     async fn server_connection(&self) -> (String, u64) {
-        let (status, made) = self.proven(Method::POST, "/api/ai-connections/server", json!({"app": "codex", "origin": ORIGIN})).await;
+        self.server_connection_of("codex").await
+    }
+    async fn server_connection_of(&self, app: &str) -> (String, u64) {
+        let (status, made) = self.proven(Method::POST, "/api/ai-connections/server", json!({"app": app, "origin": ORIGIN})).await;
         assert_eq!(status, StatusCode::OK, "{made}");
         (made["id"].as_str().unwrap().to_owned(), made["botUserId"].as_u64().unwrap())
     }
@@ -666,6 +669,7 @@ impl Rooms {
         }
         calls.extend([
             ("read_chat", json!({"roomId": self.chat})),
+            ("may_i_answer", json!({"roomId": self.chat, "messageId": self.called})),
             ("reply_in_chat", json!({"roomId": self.chat, "messageId": self.called, "text": "Soup"})),
             ("list_threads", json!({"roomId": self.forum})),
             ("read_thread", json!({"roomId": self.forum, "threadId": self.thread["threadId"]})),
@@ -679,7 +683,7 @@ impl Rooms {
         let calls = self.calls();
         let listed = self.w.rpc(&self.id, &self.access, "tools/list", json!({})).await.1;
         let tools = listed["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 19);
+        assert_eq!(tools.len(), 20);
         for tool in tools {
             assert!(["list_rooms", "message_my_person", "read_my_private_chat"].contains(&tool["name"].as_str().unwrap()) || calls.iter().any(|(name, _)| tool["name"] == *name), "a tool this test does not call: {}", tool["name"]);
         }
@@ -893,7 +897,7 @@ async fn a_whole_server_ai_writes_only_where_its_member_may_write_now() {
     let list = w.state.get_blacklist().await.unwrap();
     let later = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + 600;
     let writes: Vec<_> = r.covered().await.into_iter()
-        .filter(|(name, _)| !(name.starts_with("read_") || name.starts_with("list_") || *name == "project_brief")).collect();
+        .filter(|(name, _)| !(name.starts_with("read_") || name.starts_with("list_") || *name == "project_brief" || *name == "may_i_answer")).collect();
     assert_eq!(writes.len(), 8);
     let all = [&w.project, &r.chat, &r.forum];
 
@@ -917,6 +921,8 @@ async fn a_whole_server_ai_writes_only_where_its_member_may_write_now() {
             assert!(r.refused(name, args).await.contains("muted"), "{name}");
         }
     }
+    let told = r.tool("may_i_answer", json!({"roomId": r.chat, "messageId": r.called})).await;
+    assert!(told["allowed"] == false && told["reason"].as_str().unwrap().contains("muted"), "{told}");
     for room in [&r.chat, &r.forum] {
         w.state.wdb.unmute_user(room, w.owner, w.member).await.unwrap();
     }
@@ -1125,16 +1131,69 @@ async fn a_page_that_outranks_the_member_stays_as_it_is() {
 async fn a_word_filter_stops_the_answer_of_a_members_ai() {
     let r = rooms().await;
     let owner = token(&r.w.state, r.w.owner, false, false);
-    let say = |text: &str| json!({"roomId": r.chat, "messageId": r.called, "text": text});
     for action in ["delete", "warn", "timeout", "ban"] {
         let rule = json!({"id": "r1", "enabled": true, "name": "No turnips", "pattern": "turnip", "match": "contains", "caseSensitive": false, "action": action});
         let (status, saved) = r.w.json(Method::PUT, "/api/server-center/safety", &owner, json!({"enabled": true, "rules": [rule]})).await;
         assert_eq!(status, StatusCode::OK, "{saved}");
+        let called = r.w.say(&r.chat, r.w.member, "@codex which soup?").await;
+        let say = |text: &str| json!({"roomId": r.chat, "messageId": called, "text": text});
+        // What stops a member does not depend on who called: a person, or an AI.
         assert!(r.refused("reply_in_chat", &say("Turnip soup")).await.contains("No turnips"), "{action}");
         r.tool("reply_in_chat", say("Bean soup")).await;
     }
     let log = r.w.json(Method::GET, &format!("/api/bot/audit?botUserId={}", r.bot), &owner, json!(null)).await.1;
     assert!(log.to_string().contains("No turnips"), "{log}");
+}
+
+/// Two AI apps of different members, each through its own invite, in one room the owner marked.
+#[tokio::test]
+async fn two_invited_ais_talk_to_each_other_until_wabi_ends_it() {
+    let r = rooms().await;
+    let w = &r.w;
+    let (other, other_bot) = w.server_connection_of("claude").await;
+    w.room_access(other_bot, &r.chat, true).await;
+    let (_, tokens) = w.sign_in_as(&other, w.owner).await;
+    let theirs = tokens["access_token"].as_str().unwrap();
+    let owner = token(&w.state, w.owner, false, false);
+
+    let first = r.tool("reply_in_chat", json!({"roomId": r.chat, "messageId": r.called, "text": "Soup. @claude, any ideas?"})).await["messageId"].clone();
+    let ask = |message: &Value| json!({"roomId": r.chat, "messageId": message});
+    // The room follows the server until the owner marks it.
+    let told = w.tool(&other, theirs, "may_i_answer", ask(&first)).await;
+    assert!(told["allowed"] == false && told["reason"].as_str().unwrap().contains("marked as an AI space"), "{told}");
+    let refusal = w.refused(&other, theirs, "reply_in_chat", json!({"roomId": r.chat, "messageId": first, "text": "Hi"})).await;
+    assert_eq!(refusal, format!("Access refused. {}", told["reason"].as_str().unwrap()));
+    assert_eq!(w.json(Method::PUT, &format!("/api/server-center/ai-spaces/{}", r.chat), &owner, json!({"mode": "ai"})).await.0, StatusCode::OK);
+
+    // A word filter holds the same when an AI calls. The owner's own AI is not filtered, as the owner is not.
+    let rule = json!({"id": "r1", "enabled": true, "name": "No turnips", "pattern": "turnip", "match": "contains", "caseSensitive": false, "action": "ban"});
+    assert_eq!(w.json(Method::PUT, "/api/server-center/safety", &owner, json!({"enabled": true, "rules": [rule]})).await.0, StatusCode::OK);
+    let mut last = w.tool(&other, theirs, "reply_in_chat", json!({"roomId": r.chat, "messageId": first, "text": "Beans. @codex?"})).await["messageId"].clone();
+    assert!(r.refused("reply_in_chat", &json!({"roomId": r.chat, "messageId": last, "text": "Turnips"})).await.contains("No turnips"));
+
+    // Each reads on from what it knows, sees who is an AI, asks first and answers.
+    let (mut posts, mut known) = (2, [r.called.clone(), r.called.clone()]);
+    let why = loop {
+        let (id, access, name) = if posts % 2 == 0 { (&r.id, r.access.as_str(), "claude") } else { (&other, theirs, "codex") };
+        let seen = w.tool(id, access, "read_chat", json!({"roomId": r.chat, "afterMessageId": known[posts % 2]})).await;
+        let rows = seen["items"].as_array().unwrap();
+        assert!(rows.iter().all(|row| row["authorIsAi"] == true) && seen["moreAfter"] == false, "{seen}");
+        assert_eq!(rows.last().unwrap()["messageId"], last);
+        known[posts % 2] = last.as_str().unwrap().to_owned();
+        let told = w.tool(id, access, "may_i_answer", ask(&last)).await;
+        let answer = json!({"roomId": r.chat, "messageId": last, "text": format!("@{name} and then?")});
+        if told["allowed"] != true {
+            assert!(w.refused(id, access, "reply_in_chat", answer).await.contains(told["reason"].as_str().unwrap()));
+            break told["reason"].as_str().unwrap().to_owned();
+        }
+        last = w.tool(id, access, "reply_in_chat", answer).await["messageId"].clone();
+        posts += 1;
+    };
+    assert_eq!(posts, 10);
+    assert!(why.contains("gone on long enough"), "{why}");
+    // Neither AI can wake the other in the private chat with its own person.
+    r.tool("message_my_person", json!({"text": "@claude hello"})).await;
+    assert_eq!(w.refused(&other, theirs, "may_i_answer", json!({"roomId": format!("dm-user-{}-user-{}", w.member, r.bot), "messageId": last})).await, NOT_OPEN);
 }
 
 /// The rules are for people: once the member has accepted them, their AI works.

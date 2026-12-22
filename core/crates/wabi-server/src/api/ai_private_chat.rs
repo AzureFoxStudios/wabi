@@ -134,7 +134,7 @@ pub(super) async fn read(state: Arc<AppState>, bot: AuthUser, member: Member) ->
     if !exists(&state, &chat).await? {
         return Ok(None);
     }
-    let Json(found) = messages::get_messages(State(state), bot, Path(chat)).await?;
+    let Json(found) = messages::get_messages(State(state), bot, Path(chat), Default::default()).await?;
     let mut found = serde_json::to_value(found).map_err(|error| AppError::Internal(error.to_string()))?;
     let mut rows = found["messages"].as_array_mut().map(std::mem::take).unwrap_or_default();
     rows.reverse();
