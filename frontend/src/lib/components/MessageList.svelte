@@ -7,6 +7,7 @@
 	import { themeStore } from '$lib/theme/themeStore';
 	import { deletionModeEnabled as deletionModeStore } from '$lib/moderationDeleteMode';
 	import { voiceMemberRole, voiceModeratorOutranks } from '$lib/voiceModerationRank';
+	import { canPinIn } from '$lib/messagePinAccess';
 	import { canReactToMessages } from '$lib/messagePermissions';
 	import { staffPeerActions } from '$lib/staffPeerActions';
 	import MessageItem from './MessageItem.svelte';
@@ -2350,6 +2351,7 @@
 			{shouldAnimateMessage}
 			{quickReactionEmojis}
 			{canReact}
+			canPin={$canPinIn(activeChannelId, message)}
 			isPersonalPinned={isPersonalPinnedMessage(message.id)}
 			{messageAnimation}
 			{gifCaptionStyleClass}
@@ -2486,7 +2488,7 @@
 	handleRoleReactions={canSetRoleReactions ? handleRoleReactions : undefined}
 	{handleEdit}
 	{handleDelete}
-	{handlePin}
+	handlePin={contextMenuMessage && $canPinIn(activeChannelId, contextMenuMessage) ? handlePin : undefined}
 	{handleReply}
 	{handleQuickMention}
 	{handleTogglePersonalPin}

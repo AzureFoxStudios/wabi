@@ -122,6 +122,7 @@
 		userLookup,
 		type Message
 	} from '$lib/socket';
+	import { canPinIn } from '$lib/messagePinAccess';
 	import { showToast } from '$lib/toast';
 	import { communityRulesAvailable, communityRulesOpen } from '$lib/communityRulesUi';
 	import { callMode, isInCall, outgoingCall } from '$lib/callingStateStores';
@@ -798,9 +799,11 @@
 								<span class="stage-pop__meta"><span class="stage-pop__who">{message.user}</span><span class="w-count">{timeOf(message.timestamp)}</span></span>
 								<span class="stage-pop__text">{excerpt(message.text)}</span>
 							</button>
-							<button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('chat_header.unpin_aria', { values: { user: message.user } })} onclick={() => void togglePinMessage(channelId, message.id)}>
-								<Icon name="x" />
-							</button>
+							{#if $canPinIn(channelId, message)}
+								<button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('chat_header.unpin_aria', { values: { user: message.user } })} onclick={() => void togglePinMessage(channelId, message.id)}>
+									<Icon name="x" />
+								</button>
+							{/if}
 						</li>
 					{/each}
 				</ul>

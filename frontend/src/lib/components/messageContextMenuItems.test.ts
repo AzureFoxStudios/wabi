@@ -135,6 +135,12 @@ describe('message menu (§8.9)', () => {
 		expect(groups(menu)).toEqual([['reply'], ['copy', 'copy-quote', 'copy-link'], ['pin', 'delete']]);
 	});
 
+	test('Pin is left out when this person may not pin the message', () => {
+		const ids = buildMessageMenu(input({ onPin: undefined })).map((entry) => entry.id);
+		expect(ids).not.toContain('pin');
+		expect(ids).toContain('personal-pin');
+	});
+
 	test('the component builds its rows through this helper', () => {
 		const source = readFileSync(new URL('./MessageContextMenu.svelte', import.meta.url), 'utf8');
 		expect(source).toContain('buildMessageMenu(');

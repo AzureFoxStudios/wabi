@@ -7,6 +7,7 @@
 <script lang="ts">
 	import type { User } from '$lib/socket';
 	import { users, channels, channelMessages, togglePinMessage } from '$lib/socket';
+	import { canPinIn } from '$lib/messagePinAccess';
 	import { inkFor } from '$lib/theme/identity';
 	import { _ } from '$lib/i18n';
 	import BaseModal from './BaseModal.svelte';
@@ -81,9 +82,11 @@
 						<button type="button" class="w-btn w-btn--sm" title={$_('pinned.actions.jump_title')} on:click={() => jumpToMessage(message.id)}>
 							<Icon name="arrowUpRight" size={14} />{$_('pinned.actions.jump')}
 						</button>
-						<button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-label="{$_('pinned.actions.unpin_title')} from {message.user}" on:click={() => handleUnpin(message.id)}>
-							<Icon name="pin" size={14} />{$_('pinned.actions.unpin')}
-						</button>
+						{#if $canPinIn(channelId, message)}
+							<button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-label="{$_('pinned.actions.unpin_title')} from {message.user}" on:click={() => handleUnpin(message.id)}>
+								<Icon name="pin" size={14} />{$_('pinned.actions.unpin')}
+							</button>
+						{/if}
 					</div>
 				</li>
 			{/each}

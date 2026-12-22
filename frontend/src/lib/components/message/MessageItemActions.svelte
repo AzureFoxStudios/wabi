@@ -85,6 +85,8 @@
 	export let quickReactionEmojis: Emoji[];
 	/** False for a guest: the server refuses guest reactions, so none are offered. */
 	export let canReact = true;
+	/** False when the server would refuse this person's pin or unpin of this message. */
+	export let canPin = true;
 	export let mobileActionsMessageId: string | null;
 	export let displayEnhancementSettingsStore: any;
 	export let onReply: (message: Message) => void;
@@ -290,15 +292,17 @@
 				<Icon name="at" size={16} />
 			</button>
 		{/if}
-		<button
-			type="button"
-			class="action-btn utility-btn w-ibtn"
-			title={message.isPinned ? $_('context_menu.unpin_message') : $_('context_menu.pin_message')}
-			aria-label={message.isPinned ? $_('context_menu.unpin_message') : $_('context_menu.pin_message')}
-			on:click={() => onHandleUtilityPinToggle(message)}
-		>
-			<Icon name="pin" size={16} />
-		</button>
+		{#if canPin}
+			<button
+				type="button"
+				class="action-btn utility-btn w-ibtn"
+				title={message.isPinned ? $_('context_menu.unpin_message') : $_('context_menu.pin_message')}
+				aria-label={message.isPinned ? $_('context_menu.unpin_message') : $_('context_menu.pin_message')}
+				on:click={() => onHandleUtilityPinToggle(message)}
+			>
+				<Icon name="pin" size={16} />
+			</button>
+		{/if}
 		{#if ownMessage}
 			<button type="button" class="action-btn utility-btn w-ibtn" title={$_('context_menu.edit_message')} aria-label={$_('context_menu.edit_message')} on:click={() => onHandleUtilityEdit(message)}>
 				<Icon name="pencil" size={16} />

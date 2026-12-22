@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { registerSvelteServerPlugin } from '../../test/svelteServerPlugin';
-import { canReactToMessages } from './messagePermissions';
+import { canPinMessage, canReactToMessages } from './messagePermissions';
 
 registerSvelteServerPlugin();
 (await import('./i18n')).initI18n();
@@ -55,5 +55,61 @@ describe('guests cannot react', () => {
 		expect(list).toContain('handleAddReaction={canReact ? handleAddReaction : undefined}');
 		expect(list).toMatch(/function toggleReaction\([^)]*\) \{\s*if \(!canReact\) return;/);
 		expect(list).toMatch(/function openReactionPicker\([^)]*\) \{\s*if \(!canReact\) return;/);
+	});
+});
+
+describe('who may pin a message (group_members_messages.rs, on_toggle_pin)', () => {
+	const base = { actorRole: 'admin', ownMessage: false, authorRole: 'member', privateConversation: false, peerSwitch: 'off' as const };
+
+	test('only the owner and admins pin, anywhere', () => {
+		for (const actorRole of ['member', 'mod', 'guest']) {
+			for (const privateConversation of [false, true]) {
+				expect(canPinMessage({ ...base, actorRole, privateConversation })).toBe(false);
+				expect(canPinMessage({ ...base, actorRole, privateConversation, ownMessage: true })).toBe(false);
+			}
+		}
+	});
+
+	test('the owner pins anyone’s message', () => {
+		for (const authorRole of ['owner', 'admin', 'mod', 'member', undefined]) expect(canPinMessage({ ...base, actorRole: 'owner', authorRole })).toBe(true);
+	});
+
+	test('an admin pins their own, and those of people they strictly outrank', () => {
+		expect(canPinMessage({ ...base, ownMessage: true, authorRole: 'admin' })).toBe(true);
+		for (const authorRole of ['mod', 'member', 'guest']) expect(canPinMessage({ ...base, authorRole })).toBe(true);
+		expect(canPinMessage({ ...base, authorRole: 'admin' })).toBe(false);
+		expect(canPinMessage({ ...base, authorRole: 'owner' })).toBe(false);
+	});
+
+	test('the owner’s switch lets an admin pin another admin’s, never the owner’s', () => {
+		expect(canPinMessage({ ...base, authorRole: 'admin', peerSwitch: 'on' })).toBe(true);
+		expect(canPinMessage({ ...base, authorRole: 'owner', peerSwitch: 'on' })).toBe(false);
+		expect(canPinMessage({ ...base, actorRole: 'mod', authorRole: 'mod', peerSwitch: 'on' })).toBe(false);
+	});
+
+	test('in a DM or group the rank rule does not apply', () => {
+		expect(canPinMessage({ ...base, authorRole: 'owner', privateConversation: true })).toBe(true);
+		expect(canPinMessage({ ...base, authorRole: 'admin', privateConversation: true })).toBe(true);
+	});
+
+	test('what the client cannot know is offered', () => {
+		expect(canPinMessage({ ...base, actorRole: undefined })).toBe(true);
+		expect(canPinMessage({ ...base, authorRole: undefined })).toBe(true);
+		expect(canPinMessage({ ...base, authorRole: 'admin', peerSwitch: 'unknown' })).toBe(true);
+	});
+
+	test('every pin and unpin control asks the rule', () => {
+		const list = read('./components/MessageList.svelte');
+		expect(list).toContain('canPin={$canPinIn(activeChannelId, message)}');
+		expect(list).toContain('handlePin={contextMenuMessage && $canPinIn(activeChannelId, contextMenuMessage) ? handlePin : undefined}');
+		expect(read('./components/chat/ChatHeader.svelte')).toContain('{#if $canPinIn(channelId, message)}');
+		expect(read('./components/PinnedMessagesModal.svelte')).toContain('{#if $canPinIn(channelId, message)}');
+		expect(read('./components/PinnedMessages.svelte')).toContain('{#if $canPinIn($currentChannel, message)}');
+		const actions = render(MessageItemActions as any, { props: {
+			message, ownMessage: false, quickReactionEmojis: [], mobileActionsMessageId: null, canPin: false,
+			displayEnhancementSettingsStore: { messageUtilitiesEnabled: true }, onReply: noop, onQuickMention: noop, onContextMenu: noop,
+			onOpenReactionPicker: noop, onQuickReact: noop, onHandleUtilityPinToggle: noop, onHandleUtilityEdit: noop
+		} }).body;
+		expect(actions).not.toContain('Pin message');
 	});
 });

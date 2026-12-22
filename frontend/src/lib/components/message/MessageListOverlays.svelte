@@ -51,7 +51,8 @@
 	export let closeReactionPicker: () => void;
 	export let handleEdit: () => void;
 	export let handleDelete: () => void;
-	export let handlePin: () => void;
+	/** Absent when this person may not pin the menu's message. */
+	export let handlePin: (() => void) | undefined = undefined;
 	export let handleReply: (message?: Message) => void;
 	export let handleQuickMention: (message?: Message) => void;
 	export let handleTogglePersonalPin: (message?: Message) => void;
