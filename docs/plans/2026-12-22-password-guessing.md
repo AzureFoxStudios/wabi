@@ -1,6 +1,6 @@
 # Slowing down password guessing without locking anyone out
 
-Status: built. Written before the code and corrected after the review (22 December
+Status: built. Written before the code and corrected after two reviews (22 December
 2026; section 8). Audit note
 `unauthenticated#8`, backlog row B-24. No task in the round 8 build order
 covers it.
@@ -22,9 +22,8 @@ is guessing**, never to the account.
 | `POST /api/auth/login` | the network address together with the typed name, or the known device (section 4) |
 | `POST /api/auth/stepup` | the sign-in the request came with |
 | `POST /api/auth/change-password` (current password) | the same sign-in, same count as step-up |
-| `POST /api/auth/recover` (owner's recovery code) | the network address, for wrong codes only; a right code is always accepted |
 
-Checked and left out: invites, helper pairing tokens, bot keys, Lore tokens and
+Checked and left out: the owner's recovery codes (`POST /api/auth/recover`), invites, helper pairing tokens, bot keys, Lore tokens and
 the operator secret are long random values made by the server or the operator's
 own tool, not things a person thinks up. Guessing them is hopeless at any speed.
 
@@ -35,15 +34,21 @@ own tool, not things a person thinks up. Guessing them is hopeless at any speed.
 - One hour after the last wait ends, the count is forgotten.
 - A right password clears that person's own count at once.
 - IPv6: a whole /64 is one address.
-- One network (an IPv4 address, or an IPv6 /48, which one customer may own) may
-  hold 1,024 counts. Its further tries share 256 counts with waits of at most 30
-  seconds, so whoever floods made-up names uses up only their own network's room.
+- One network may hold a limited number of counts: 1,024 for an IPv4 address. An IPv6
+  customer may own anything from a /64 to a /48, so each size has a limit: 64 for a /64,
+  128 for a /60, 256 for a /56, 512 for a /52 and 1,024 for a /48. Each block has sixteen
+  times the addresses of the one before but only twice the room, so nobody can use up more
+  than half of the next bigger one, where their neighbours are.
+- Further tries from a full network share 256 counts with waits of at most 30 seconds, so
+  whoever floods made-up names uses up only their own network's room.
+- One address, or one account, gets two password checks at a time (section 7).
 - Memory: at most 65,536 counts for strangers and 16,384 for signed-in and known
-  devices, under 10 MB together.
+  devices, about 25 MB together when an attack has filled everything.
 
 So one address gets about 100 to 200 tries a day at one name instead of
-864,000. An attacker with more real addresses gets that much for each: a whole /48
-about 100,000 a day. A tighter cap for the account, or for the /48, would be a
+864,000. By filling its own room with made-up names first, it can get one try every 30
+seconds, 2,880 a day. An attacker with more real addresses gets that much for each: a whole
+/48 up to about 200,000 a day. A tighter cap for the account, or for the /48, would be a
 button that keeps the owner out, so there is none. What stops a large botnet is a
 password that is not on a list. There is also no limit across names: one address
 can still try one common password on many names at the general limit of 10 a second.
@@ -75,10 +80,12 @@ server's key. It opens nothing. It only says "count this device on its own".
 
 The general request limit (10 a second for each address and route) has the same
 weakness: behind a shared address one flood on a route uses up everyone's share. So a
-request with a genuine proof has its own share on the sign-in route, a signed-in
+request with a genuine proof has its own share on the sign-in route, one for each
+account at each address. (It was one for each proof at first. A proof is handed out at every
+sign-in, so a member could collect as many shares as they liked.) A signed-in
 session has its own on step-up and password change, and the address share still
-serves when a copy has used that up. The recovery route has no general limit: the
-code is 122 random bits and checking one costs next to nothing.
+serves when a copy has used that up. The recovery route has no general limit and no
+count: the code is 122 random bits and checking one costs next to nothing.
 
 ## 5. What the real owner notices while somebody floods their name
 
@@ -87,11 +94,12 @@ code is 122 random bits and checking one costs next to nothing.
 | Already signed in | nothing from guessing at the name |
 | Signing in on a device used before | nothing |
 | New device, server sees real addresses | nothing; the owner's address has its own 5 tries |
+| New device, and hundreds of addresses send passwords at once | may be told "the server is checking a lot of passwords right now" and has to press again. A device used before is not affected |
 | New device, everyone shares one address, flood running | may be told to wait each time, because the stranger takes the turns. See below |
 | The same, after the flood stops | at most 15 minutes |
 | Somebody guesses at step-up with a stolen session of the owner | that sign-in has to wait; signing in again starts a new count |
 
-The fourth row is the honest limit of this design. The request is the same in every
+The fifth row is the honest limit of this design. The request is the same in every
 respect as the stranger's, so whatever lets one through lets the other through.
 What gets the owner in, surest first:
 
@@ -105,12 +113,15 @@ What gets the owner in, surest first:
    It is a request made by hand, it signs everybody out, and the proof it returns has
    to be sent by hand as well.
 
-Two more limits behind a shared address, both older than this work:
+More limits behind a shared address:
 - A stranger who sends more than 10 requests a second to the sign-in route, naming
   nobody, stops sign-in for every member without a proof. Right after the upgrade
   nobody has one; each device gets one at its next refresh, within 15 minutes of use.
 - The same on the refresh route stops sessions from being renewed while it lasts.
-Setting `WABI_TRUSTED_PROXIES` ends both.
+- Somebody there who also has a copy of the owner's device proof can use up that device's
+  own tries and requests as well. Changing the password makes the copy void. A used recovery
+  code does not.
+Setting `WABI_TRUSTED_PROXIES` ends all of them. The first two are older than this work.
 
 ## 6. Not telling strangers which names exist
 
@@ -129,13 +140,19 @@ Setting `WABI_TRUSTED_PROXIES` ends both.
 
 - A try is counted before the hash and taken back if the password was right, so
   many tries sent at once do not get past the limit. More than five right sign-ins to one
-  account from one address at the same moment are asked to try again in a second. A request that is
-  cut off stays counted.
+  account from one address at the same moment are asked to try again in a second. A request whose
+  sender hangs up is finished and counted all the same.
+- One check keeps a processor busy for about a quarter of a second. So strangers get all
+  processors but one, and signed-in and known devices have half of them to themselves
+  besides. One address or account gets two at a time and its others wait behind those. Who
+  waits longer than 8 seconds is told so (429, `type: "PasswordChecksBusy"`), and that is not
+  a wrong try. Signing up and choosing a new password wait in the same lines.
 - Names are never stored, only a keyed fingerprint with a key made at start.
 - Nothing running is ever thrown out to make room. Filling the table takes at least
-  64 networks. Then new tries are counted in 4,096 overflow counts, chosen by address
+  64 networks, and every count in it costs a password check. Then new tries are counted in 4,096 overflow counts, chosen by address
   and name, with waits of at most 30 seconds. Signed-in and known devices have their
   own table, which only genuine sign-ins can fill.
+- The Greek letter sigma has two small forms; both count as one name.
 - A typed name over 1,024 bytes is treated as unknown without comparing it.
 - A restart forgets everything.
 - The lock is a plain mutex held for a table lookup, never across a hash and
@@ -158,4 +175,14 @@ hold up the owner (that count is gone); a copied proof held up step-up; a second
 in one browser pushed out the first one's proof; a name of megabytes cost seconds; some
 spellings of `@name` had counts of their own. Its attacks are now tests in
 `tests/password_guessing_contract.rs`. What it proved and is not fixed is written
-above as a limit. No person has reviewed this, and nobody has tried it behind a real proxy.
+above as a limit.
+
+A third agent did the same with the second version, and these are fixed as well: one host
+could use up the room of its whole IPv6 /48 and so hold up an owner who lived in it; twenty
+proofs of one member were worth twenty-one times the general limit; a flood of passwords took
+every processor, also from known devices; wrong recovery codes filled the table without costing
+the sender anything (they are no longer counted); the web app sent a wrong current password
+twice when changing it; the desktop app's host page sent no proof; and a plain address in
+`WABI_TRUSTED_PROXIES`, as the log advised, was ignored without a word.
+
+No person has reviewed this, and nobody has tried it behind a real proxy.

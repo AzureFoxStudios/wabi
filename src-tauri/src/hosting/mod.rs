@@ -132,6 +132,17 @@ async fn local_request(
     body: Option<Value>,
     token: Option<&str>,
 ) -> Result<Value> {
+    local_request_from(host, path, body, token, None).await
+}
+/// `device_proof` tells the Authority that this window signed in before, so it
+/// counts this window's wrong passwords apart from everybody else's.
+async fn local_request_from(
+    host: &Host,
+    path: &str,
+    body: Option<Value>,
+    token: Option<&str>,
+    device_proof: Option<&str>,
+) -> Result<Value> {
     let address = host.address.ok_or("Start the community first")?;
     let url = format!("http://127.0.0.1:{}{path}", address.port());
     let client = client()?;
@@ -142,6 +153,13 @@ async fn local_request(
     };
     if let Some(token) = token {
         request = request.bearer_auth(token);
+    }
+    if let Some(proof) = device_proof {
+        request = request.header("X-Wabi-Device-Proof", proof);
+    }
+    if path.starts_with("/api/auth/") {
+        // A password check may have to wait its turn.
+        request = request.timeout(Duration::from_secs(15));
     }
     if path == "/api/auth/register" {
         request = request.header(
@@ -570,6 +588,7 @@ pub async fn host_account(
     register: bool,
     community_name: Option<String>,
     starter_channels: Option<Vec<Value>>,
+    device_proof: Option<String>,
 ) -> Result<Value> {
     authorize(&window)?;
     let host = state.0.lock().await;
@@ -580,7 +599,7 @@ pub async fn host_account(
     {
         return Err("Owner setup is allowed only for an unclaimed local community".into());
     }
-    local_request(
+    local_request_from(
         &host,
         if register {
             "/api/auth/register"
@@ -589,6 +608,7 @@ pub async fn host_account(
         },
         Some(json!({"username":username,"password":password,"communityName":community_name,"starterChannels":starter_channels})),
         None,
+        device_proof.as_deref().filter(|_| !register),
     )
     .await
 }

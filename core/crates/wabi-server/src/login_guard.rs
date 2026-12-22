@@ -17,6 +17,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 /// Wrong tries before the first wait.
 pub const FREE_TRIES: u32 = 5;
@@ -27,6 +28,11 @@ pub const FORGET_AFTER: u64 = 3600;
 /// The most counts one network (an IPv4 address or an IPv6 /48) may hold. Its
 /// further tries share 256 counts, with waits of at most `SHARED_MAX_WAIT`.
 pub const MAX_PER_NETWORK: u32 = 1024;
+/// The same for each size of IPv6 block, because nobody can tell whether a
+/// customer owns a /64 or a whole /48. Each block has sixteen times the
+/// addresses of the one before and twice the room, so nobody can use up more
+/// than half of the next bigger one, where their neighbours are.
+const V6_BLOCKS: [(u32, u32); 5] = [(64, 64), (60, 128), (56, 256), (52, 512), (48, MAX_PER_NETWORK)];
 pub const SHARED_MAX_WAIT: u64 = 30;
 /// The most counts kept for strangers, and for signed-in or known devices.
 pub const MAX_STRANGERS: usize = 65_536;
@@ -37,6 +43,12 @@ const OVERFLOW_SLOTS: usize = 4096;
 /// most one line per ten minutes.
 const ATTACK_NOTICE: u32 = 50;
 const NOTICE_EVERY: u64 = 600;
+
+/// The most password checks at once for one address or one account. Everybody
+/// else's stand in between, so one flood holds others up for a moment only.
+const CHECKS_EACH: usize = 2;
+/// How long a try waits for its turn before it is told to come back.
+const TURN_WAIT: Duration = Duration::from_secs(8);
 
 type Fingerprint = [u8; 16];
 
@@ -53,24 +65,26 @@ pub struct Lane {
     key: Fingerprint,
     /// Whose account or typed name this is, so an admin can clear it.
     about: Fingerprint,
-    crowded: Option<Crowded>,
+    /// The networks whose room a new count here takes, smallest first.
+    networks: Vec<Network>,
+    /// Whose checks wait behind one another.
+    line: u64,
     max_wait: u64,
     /// A right password forgets this count, not just its own try.
     own: bool,
 }
 
-/// The network a stranger's count belongs to, and the shared count it falls
-/// back to when that network holds too many.
-#[derive(Clone)]
-struct Crowded {
-    holder: Fingerprint,
-    key: Fingerprint,
+#[derive(Clone, Copy)]
+struct Network {
+    id: u64,
+    room: u32,
 }
 
 #[derive(Clone, Copy, Default)]
 struct Count {
     about: Fingerprint,
-    holder: Option<Fingerprint>,
+    /// The networks it takes room of; 0 is none.
+    networks: [u64; V6_BLOCKS.len()],
     /// Wrong tries, including tries still being checked.
     tries: u32,
     checking: u32,
@@ -83,7 +97,7 @@ struct Counts {
     sign_ins: HashMap<Fingerprint, Count>,
     overflow: Vec<Count>,
     /// How many counts each network holds.
-    held: HashMap<Fingerprint, u32>,
+    held: HashMap<u64, u32>,
     /// Wrong passwords per name: (count, start of the hour).
     noise: Vec<(u32, u64)>,
     noticed_at: Option<u64>,
@@ -97,8 +111,33 @@ enum Place {
     Overflow(usize),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Outcome {
+    Right,
+    Wrong,
+    /// The server was too busy to look at the password.
+    Unchecked,
+}
+
+/// A password check keeps a processor busy for a quarter of a second. These
+/// keep a flood of them from taking every processor.
+struct Checks {
+    strangers: Arc<Semaphore>,
+    /// Signed-in and known devices, so strangers cannot hold them up.
+    known: Arc<Semaphore>,
+    lines: Mutex<HashMap<u64, Arc<Semaphore>>>,
+    for_strangers: usize,
+}
+
+/// Held while a password is being checked.
+pub struct Turn {
+    _all: OwnedSemaphorePermit,
+    _line: OwnedSemaphorePermit,
+}
+
 pub struct LoginGuard {
     counts: Mutex<Counts>,
+    checks: Checks,
     salt: [u8; 32],
     started: Instant,
     skipped_ms: AtomicU64,
@@ -138,45 +177,83 @@ impl Counts {
             return;
         }
         self.swept_at = now;
-        let running = |_: &Fingerprint, count: &mut Count| count.checking > 0 || count.forget_at > now;
-        self.strangers.retain(running);
-        self.sign_ins.retain(running);
-        self.recount();
+        self.forget(|count| count.checking == 0 && count.forget_at <= now);
     }
 
-    fn recount(&mut self) {
-        self.held.clear();
-        for holder in self.strangers.values().filter_map(|count| count.holder) {
-            *self.held.entry(holder).or_default() += 1;
+    fn forget(&mut self, gone: impl Fn(&Count) -> bool) {
+        let mut freed = vec![];
+        for table in [&mut self.strangers, &mut self.sign_ins] {
+            table.retain(|_, count| {
+                let keep = !gone(count);
+                if !keep {
+                    freed.push(count.networks);
+                }
+                keep
+            });
+        }
+        for networks in freed {
+            self.let_go(networks);
         }
     }
 
-    fn let_go(&mut self, holder: Fingerprint) {
-        if let Some(held) = self.held.get_mut(&holder) {
-            *held -= 1;
-            if *held == 0 {
-                self.held.remove(&holder);
+    fn remove(&mut self, table: Table, key: &Fingerprint) {
+        let gone = match table {
+            Table::Strangers => self.strangers.remove(key),
+            Table::SignIns => self.sign_ins.remove(key),
+        };
+        if let Some(count) = gone {
+            self.let_go(count.networks);
+        }
+    }
+
+    fn let_go(&mut self, networks: [u64; V6_BLOCKS.len()]) {
+        for id in networks.into_iter().filter(|id| *id != 0) {
+            if let Some(held) = self.held.get_mut(&id) {
+                *held -= 1;
+                if *held == 0 {
+                    self.held.remove(&id);
+                }
             }
         }
     }
 
-    /// Whether this count exists already or may still be added.
-    fn has_room(&self, lane: &Lane, room: usize) -> bool {
+    /// Where a try is counted: on its own, or, without room for one more
+    /// count, on one it shares with others.
+    fn place(&self, lane: &Lane, room: usize) -> Place {
         let table = match lane.table {
             Table::Strangers => &self.strangers,
             Table::SignIns => &self.sign_ins,
         };
-        table.contains_key(&lane.key)
-            || (table.len() < room
-                && lane.crowded.as_ref().is_none_or(|crowded| {
-                    self.held.get(&crowded.holder).is_none_or(|held| *held < MAX_PER_NETWORK)
-                }))
+        let own = Place::Table(lane.table, lane.key);
+        if table.contains_key(&lane.key) {
+            return own;
+        }
+        let full = |network: &&Network| self.held.get(&network.id).is_some_and(|held| *held >= network.room);
+        match lane.networks.iter().find(full) {
+            // 256 shared counts for each full network, chosen by name. The
+            // smallest full one, so whoever filled it shares with themselves.
+            Some(network) => Place::Overflow(
+                network.id.wrapping_add(lane.about[0].into()) as usize % OVERFLOW_SLOTS,
+            ),
+            None if table.len() >= room => Place::Overflow(
+                u16::from_le_bytes([lane.key[0], lane.key[1]]) as usize % OVERFLOW_SLOTS,
+            ),
+            None => own,
+        }
     }
 }
 
 impl LoginGuard {
     pub fn with_room_for(max_strangers: usize, max_sign_ins: usize) -> Self {
+        let processors = std::thread::available_parallelism().map_or(1, usize::from);
+        let for_strangers = (processors - 1).max(1);
         Self {
+            checks: Checks {
+                strangers: Arc::new(Semaphore::new(for_strangers)),
+                known: Arc::new(Semaphore::new((processors / 2).max(1))),
+                lines: Mutex::default(),
+                for_strangers,
+            },
             counts: Mutex::new(Counts {
                 strangers: HashMap::new(),
                 sign_ins: HashMap::new(),
@@ -210,6 +287,11 @@ impl LoginGuard {
         self.len() == (0, 0)
     }
 
+    /// How many strangers' passwords are being checked at this moment.
+    pub fn checks_running(&self) -> usize {
+        self.checks.for_strangers - self.checks.strangers.available_permits()
+    }
+
     fn now(&self) -> u64 {
         // Milliseconds, so a wait never ends early by rounding.
         self.started.elapsed().as_millis() as u64 + self.skipped_ms.load(Ordering::SeqCst)
@@ -232,6 +314,12 @@ impl LoginGuard {
         out
     }
 
+    /// Shorter, never 0.
+    fn id(&self, parts: &[&[u8]]) -> u64 {
+        let [a, b, c, d, e, f, g, h, ..] = self.fingerprint(parts);
+        u64::from_le_bytes([a, b, c, d, e, f, g, h]) | 1
+    }
+
     fn about_name(&self, typed: &str) -> Fingerprint {
         let key = wabidb::projections::users::login_name_key(typed);
         self.fingerprint(&[b"name", key.as_bytes()])
@@ -241,31 +329,23 @@ impl LoginGuard {
         self.fingerprint(&[b"account", &user_id.to_le_bytes()])
     }
 
-    fn from_address(&self, kind: &[u8], source: &Source, about: Fingerprint) -> Lane {
-        let holder = self.fingerprint(&[b"holder", source.holder.as_bytes()]);
-        Lane {
-            table: Table::Strangers,
-            key: self.fingerprint(&[kind, source.near.as_bytes(), &about]),
-            about,
-            crowded: Some(Crowded {
-                holder,
-                // 256 shared counts for each network, chosen by name.
-                key: self.fingerprint(&[b"crowded", &holder, &about[..1]]),
-            }),
-            max_wait: u64::MAX,
-            own: true,
-        }
-    }
-
     /// Somebody at `source` typing the name `typed`. Whether that name exists
     /// plays no part.
     pub fn stranger(&self, source: &Source, typed: &str) -> Lane {
-        self.from_address(b"sign-in", source, self.about_name(typed))
-    }
-
-    /// Somebody at `source` trying recovery codes.
-    pub fn recovery(&self, source: &Source) -> Lane {
-        self.from_address(b"recovery", source, self.fingerprint(&[b"recovery"]))
+        let about = self.about_name(typed);
+        Lane {
+            table: Table::Strangers,
+            key: self.fingerprint(&[b"sign-in", source.near.as_bytes(), &about]),
+            about,
+            networks: source
+                .networks
+                .iter()
+                .map(|(name, room)| Network { id: self.id(&[b"network", name.as_bytes()]), room: *room })
+                .collect(),
+            line: self.id(&[b"line", source.near.as_bytes()]),
+            max_wait: u64::MAX,
+            own: true,
+        }
     }
 
     fn for_account(&self, kind: &[u8], user_id: i64, sign_in: &str) -> Lane {
@@ -274,7 +354,8 @@ impl LoginGuard {
             table: Table::SignIns,
             key: self.fingerprint(&[kind, &about, sign_in.as_bytes()]),
             about,
-            crowded: None,
+            networks: vec![],
+            line: self.id(&[b"line", &about]),
             max_wait: u64::MAX,
             own: true,
         }
@@ -313,24 +394,18 @@ impl LoginGuard {
             Table::Strangers => self.max_strangers,
             Table::SignIns => self.max_sign_ins,
         };
-        if !counts.has_room(&lane, room) {
+        let mut place = counts.place(&lane, room);
+        if matches!(place, Place::Overflow(_)) {
             counts.sweep(now, 1_000);
+            place = counts.place(&lane, room);
         }
-        let mut place = Place::Table(lane.table, lane.key);
-        if !counts.has_room(&lane, room) {
+        if matches!(place, Place::Overflow(_)) {
             // Nothing running is thrown out. A network that already holds its
             // share of counts gets shared ones, so a flood of made-up names
             // hurts only its own network.
-            if let Some(crowded) = lane.crowded.take() {
-                lane.key = crowded.key;
-                place = Place::Table(lane.table, lane.key);
-            }
+            lane.networks.clear();
             lane.max_wait = SHARED_MAX_WAIT;
             lane.own = false;
-            if !counts.has_room(&lane, room) {
-                let slot = u16::from_le_bytes([lane.key[0], lane.key[1]]) as usize;
-                place = Place::Overflow(slot % OVERFLOW_SLOTS);
-            }
         }
         if let Some(count) = counts.count(place) {
             if count.checking == 0 && count.forget_at <= now {
@@ -346,8 +421,10 @@ impl LoginGuard {
                 };
                 return Err(Wait(wait.div_ceil(1000)));
             }
-        } else if let Some(crowded) = &lane.crowded {
-            *counts.held.entry(crowded.holder).or_default() += 1;
+        } else {
+            for network in &lane.networks {
+                *counts.held.entry(network.id).or_default() += 1;
+            }
         }
         let count = match place {
             Place::Table(Table::Strangers, key) => counts.strangers.entry(key).or_default(),
@@ -355,12 +432,39 @@ impl LoginGuard {
             Place::Overflow(slot) => &mut counts.overflow[slot],
         };
         count.about = lane.about;
-        count.holder = lane.crowded.as_ref().map(|crowded| crowded.holder);
+        for (id, network) in count.networks.iter_mut().zip(&lane.networks) {
+            *id = network.id;
+        }
         count.tries = count.tries.saturating_add(1);
         count.checking += 1;
         charge(count, &lane, now);
         drop(counts);
-        Ok(Attempt { guard: Arc::clone(self), charged: Some((lane, place)) })
+        Ok(Attempt { guard: Arc::clone(self), charged: Some((lane, place)), checked: false })
+    }
+
+    /// Wait until this caller's password may take a processor. `None` when
+    /// that takes too long. Never call it while holding a lock.
+    pub async fn turn(&self, lane: &Lane) -> Option<Turn> {
+        let line = {
+            let mut lines = self.checks.lines.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            if lines.len() >= 1_000 {
+                lines.retain(|_, line| Arc::strong_count(line) > 1);
+            }
+            Arc::clone(lines.entry(lane.line).or_insert_with(|| Arc::new(Semaphore::new(CHECKS_EACH))))
+        };
+        let all = match lane.table {
+            Table::Strangers => &self.checks.strangers,
+            Table::SignIns => &self.checks.known,
+        };
+        tokio::time::timeout(TURN_WAIT, async {
+            // Its own line first: whoever floods waits there, not in front of others.
+            let line = line.acquire_owned().await.ok()?;
+            let all = Arc::clone(all).acquire_owned().await.ok()?;
+            Some(Turn { _all: all, _line: line })
+        })
+        .await
+        .ok()
+        .flatten()
     }
 
     /// Forget every count about this account. `names` are what people type for
@@ -369,9 +473,7 @@ impl LoginGuard {
         let mut about: Vec<_> = names.iter().map(|name| self.about_name(name)).collect();
         about.push(self.about_account(user_id));
         let mut counts = self.lock();
-        counts.strangers.retain(|_, count| !about.contains(&count.about));
-        counts.sign_ins.retain(|_, count| !about.contains(&count.about));
-        counts.recount();
+        counts.forget(|count| about.contains(&count.about));
         for count in &mut counts.overflow {
             if about.contains(&count.about) {
                 *count = Count::default();
@@ -379,31 +481,28 @@ impl LoginGuard {
         }
     }
 
-    fn settle(&self, lane: &Lane, place: Place, right: bool) {
+    fn settle(&self, lane: &Lane, place: Place, outcome: Outcome) {
         let now = self.now();
         let mut counts = self.lock();
-        if let (true, true, Place::Table(table, key)) = (right, lane.own, place) {
-            let gone = match table {
-                Table::Strangers => counts.strangers.remove(&key),
-                Table::SignIns => counts.sign_ins.remove(&key),
-            };
-            if let Some(holder) = gone.and_then(|count| count.holder) {
-                counts.let_go(holder);
-            }
-            return;
-        }
-        // Missing when it was cleared meanwhile: then this try is forgotten
-        // as well.
-        if let Some(count) = counts.count(place).filter(|count| count.checking > 0) {
-            count.checking -= 1;
-            if right {
-                count.tries = count.tries.saturating_sub(1);
-                count.ready_at = now;
-            } else {
-                charge(count, lane, now);
+        let mut done = outcome == Outcome::Right && lane.own;
+        if !done {
+            // Missing when it was cleared meanwhile: then this try is
+            // forgotten as well.
+            if let Some(count) = counts.count(place).filter(|count| count.checking > 0) {
+                count.checking -= 1;
+                if outcome == Outcome::Wrong {
+                    charge(count, lane, now);
+                } else {
+                    count.tries = count.tries.saturating_sub(1);
+                    count.ready_at = now;
+                    done = count.tries == 0;
+                }
             }
         }
-        if right || lane.table != Table::Strangers {
+        if let (true, Place::Table(table, key)) = (done, place) {
+            counts.remove(table, &key);
+        }
+        if outcome != Outcome::Wrong || lane.table != Table::Strangers {
             return;
         }
         let slot = u16::from_le_bytes([lane.about[0], lane.about[1]]) as usize % OVERFLOW_SLOTS;
@@ -428,52 +527,68 @@ fn charge(count: &mut Count, lane: &Lane, now: u64) {
     count.forget_at = count.ready_at + FORGET_AFTER * 1000;
 }
 
-/// A password that may be checked now. Dropping it (the caller hung up) leaves
-/// the try counted.
+/// A password that may be checked once it is its turn. Dropping it before that
+/// takes the try back; afterwards it stays counted.
 pub struct Attempt {
     guard: Arc<LoginGuard>,
     charged: Option<(Lane, Place)>,
+    checked: bool,
 }
 
 impl Attempt {
-    pub fn right(mut self) {
-        if let Some((lane, place)) = self.charged.take() {
-            self.guard.settle(&lane, place, true);
-        }
+    /// Wait for this try's turn. From then on it counts, whatever happens.
+    pub async fn turn(&mut self) -> Option<Turn> {
+        let turn = match &self.charged {
+            Some((lane, _)) => self.guard.turn(lane).await,
+            None => None,
+        };
+        self.checked |= turn.is_some();
+        turn
     }
 
-    pub fn wrong(self) {
-        drop(self);
+    pub fn right(mut self) {
+        self.settle(Outcome::Right);
+    }
+
+    pub fn wrong(mut self) {
+        self.settle(Outcome::Wrong);
+    }
+
+    fn settle(&mut self, outcome: Outcome) {
+        if let Some((lane, place)) = self.charged.take() {
+            self.guard.settle(&lane, place, outcome);
+        }
     }
 }
 
 impl Drop for Attempt {
     fn drop(&mut self) {
-        if let Some((lane, place)) = self.charged.take() {
-            self.guard.settle(&lane, place, false);
-        }
+        self.settle(if self.checked { Outcome::Wrong } else { Outcome::Unchecked });
     }
 }
 
 /// Where a request comes from, as far as counting goes.
 pub struct Source {
     near: String,
-    /// The network whose share of the table a count here uses: one customer
-    /// may own a whole IPv6 /48.
-    holder: String,
+    /// The networks it is part of, smallest first, and how many counts each
+    /// may hold.
+    networks: Vec<(String, u32)>,
 }
 
 impl Source {
     pub fn from_ip(ip: IpAddr) -> Self {
         let near = address_group(ip);
-        let holder = match near {
-            IpAddr::V6(v6) => {
-                let [a, b, c, ..] = v6.segments();
-                format!("{a:x}:{b:x}:{c:x}")
-            }
-            IpAddr::V4(v4) => v4.to_string(),
+        let networks = match near {
+            IpAddr::V6(v6) => V6_BLOCKS
+                .iter()
+                .map(|(bits, room)| {
+                    let block = u128::from(v6) >> (128 - bits) << (128 - bits);
+                    (format!("{}/{bits}", std::net::Ipv6Addr::from(block)), *room)
+                })
+                .collect(),
+            IpAddr::V4(v4) => vec![(v4.to_string(), MAX_PER_NETWORK)],
         };
-        Self { near: near.to_string(), holder }
+        Self { near: near.to_string(), networks }
     }
 
     /// Private access arrives through the server's own forwarder and is kept
@@ -481,7 +596,7 @@ impl Source {
     pub fn of(state: &crate::state::AppState, headers: &axum::http::HeaderMap, peer: SocketAddr) -> Self {
         let pipe = state.tailcat.rate_limit_key(headers, &peer);
         if pipe.starts_with("pipe:") {
-            return Self { near: pipe.clone(), holder: pipe };
+            return Self { near: pipe.clone(), networks: vec![(pipe, MAX_PER_NETWORK)] };
         }
         Self::from_ip(crate::rate_limit::trusted_client_address(headers, peer))
     }
@@ -555,8 +670,26 @@ mod tests {
         let lanes = guard.stranger(&at("192.0.2.1"), "iris");
         let held: Vec<_> = (0..FREE_TRIES).map(|_| guard.admit(lanes.clone()).ok().unwrap()).collect();
         assert_eq!(wrong(&guard, lanes.clone()), Err(Wait(1)), "the running tries may still be right");
-        drop(held);
+        drop(held.into_iter().map(|mut attempt| { attempt.checked = true; attempt }).collect::<Vec<_>>());
         assert_eq!(wrong(&guard, lanes), Err(Wait(30)));
+    }
+
+    #[test]
+    fn a_try_dropped_before_its_turn_is_taken_back() {
+        let guard = guard();
+        let lane = guard.stranger(&at("192.0.2.1"), "iris");
+        for _ in 0..3 * FREE_TRIES {
+            drop(guard.admit(lane.clone()).ok().unwrap());
+        }
+        assert_eq!(guard.len().0, 0);
+        assert!(guard.lock().held.is_empty());
+        for _ in 0..FREE_TRIES {
+            wrong(&guard, lane.clone()).unwrap();
+        }
+        guard.skip_time_for_tests(Duration::from_secs(30));
+        drop(guard.admit(lane.clone()).ok().unwrap());
+        assert_eq!(wrong(&guard, lane.clone()), Ok(()), "the turn after the wait was not used up");
+        assert_eq!(wrong(&guard, lane), Err(Wait(60)));
     }
 
     #[test]
@@ -576,9 +709,29 @@ mod tests {
         for net in 0..=0xffff_u32 {
             passed += wrong(&guard, guard.stranger(&at(&format!("2001:db8:1:{net:x}::1")), "iris")).is_ok() as u32;
         }
-        // The networks with a count of their own, then one shared count.
-        assert_eq!(passed, MAX_PER_NETWORK + FREE_TRIES);
+        // The networks with a count of their own, then one shared count for
+        // each block that is full: two /52s and the /48 itself.
+        assert_eq!(guard.len().0 as u32, MAX_PER_NETWORK);
+        assert!((MAX_PER_NETWORK + FREE_TRIES..=MAX_PER_NETWORK + 3 * FREE_TRIES).contains(&passed), "{passed}");
         assert_eq!(wrong(&guard, guard.stranger(&at("2001:db8:2:1::1"), "iris")), Ok(()));
+    }
+
+    #[test]
+    fn whoever_owns_an_ipv6_block_leaves_room_in_every_bigger_one() {
+        // For each size of block: somebody floods it, and the nearest
+        // neighbour outside it still gets a count of their own.
+        for (bits, neighbour) in [(64, 0x0001), (60, 0x0010), (56, 0x0100), (52, 0x1000), (48, 0)] {
+            let guard = guard();
+            for n in 0..5_000_u32 {
+                let part = n.wrapping_mul(0x9e37) & ((1 << (64 - bits)) - 1) & 0xffff;
+                let _ = wrong(&guard, guard.stranger(&at(&format!("2001:db8:1:{part:x}::1")), &format!("made-up-{n}")));
+            }
+            let room = V6_BLOCKS.iter().find(|block| block.0 == bits).unwrap().1;
+            assert_eq!(guard.len().0 as u32, room, "/{bits}");
+            let near = if bits == 48 { "2001:db8:2::1".into() } else { format!("2001:db8:1:{neighbour:x}::1") };
+            wrong(&guard, guard.stranger(&at(&near), "iris")).unwrap();
+            assert_eq!(guard.len().0 as u32, room + 1, "/{bits}");
+        }
     }
 
     #[test]

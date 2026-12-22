@@ -64,7 +64,7 @@ Caddy is the repository's boring reverse-proxy/TLS option, not a mandatory compo
 
 When using a reverse proxy, preserve the HTTP and realtime upgrade behavior Wabi requires and keep the origin private where practical.
 
-For rate limiting and address bans to see the real client, the proxy must set `X-Forwarded-For` (`X-Real-IP` is not used for this) and `WABI_TRUSTED_PROXIES` must name the proxy with the part after the slash, such as `127.0.0.1/32`. See [Public HTTPS](deployment/FRESH_INSTALL.md#public-https). The break-glass `/api/operator` routes do not depend on it: the main port answers 403 to every `/api/operator` request whatever the proxy sends, and those routes are served only on the separate operator port on `127.0.0.1` (`WABI_OPERATOR_PORT`, default 3091). Never forward that port (`docs/SECURITY-MODEL.md` §7).
+For rate limiting and address bans to see the real client, the proxy must set `X-Forwarded-For` (`X-Real-IP` is not used for this) and `WABI_TRUSTED_PROXIES` must name the proxy: an address such as `127.0.0.1`, or a range such as `172.18.0.0/16`. (Versions before 22 December 2026 need the part after the slash, `127.0.0.1/32`, and ignore a plain address without saying so; writing it always works.) The server log names an entry it cannot read. See [Public HTTPS](deployment/FRESH_INSTALL.md#public-https). The break-glass `/api/operator` routes do not depend on it: the main port answers 403 to every `/api/operator` request whatever the proxy sends, and those routes are served only on the separate operator port on `127.0.0.1` (`WABI_OPERATOR_PORT`, default 3091). Never forward that port (`docs/SECURITY-MODEL.md` §7).
 
 ## 4. Calls and media
 

@@ -8884,6 +8884,7 @@
     "action_deleted": "Eliminado"
   },
   "password_wait": {
+    "busy": "El servidor está comprobando muchas contraseñas ahora mismo. Espera un momento y vuelve a intentarlo.",
     "moment": "Se han probado demasiadas contraseñas incorrectas aquí. Espera un momento y vuelve a intentarlo.",
     "seconds": "Se han probado demasiadas contraseñas incorrectas aquí. Espera {count} segundos y vuelve a intentarlo.",
     "minutes": "Se han probado demasiadas contraseñas incorrectas aquí. Espera {count} minutos y vuelve a intentarlo."

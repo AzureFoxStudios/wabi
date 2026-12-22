@@ -335,7 +335,9 @@ async fn handle_register(
     // or reverse proxy. Account bans and bounded creation attempts are the
     // current admission controls until trusted client-address semantics exist.
 
-    let password_hash = bcrypt::hash(&req.password, bcrypt::DEFAULT_COST)?;
+    let source = crate::login_guard::Source::of(&state, &headers, peer);
+    let password_hash =
+        hash_password(&state, &state.login_guard.stranger(&source, &username), req.password).await?;
 
     // Every registration, invited or not, holds GRANTS from the name checks
     // through account creation. Guest joins and bot creation take GRANTS
@@ -526,9 +528,17 @@ async fn can_sign_in(state: &AppState, account: &wabidb::domain::User) -> bool {
 
 /// Check a password off the async threads. With no stored password, or a
 /// weaker or damaged one, a wrong answer still costs one normal hash, so the
-/// time says nothing about the account.
-async fn password_matches(password: String, stored: Option<String>) -> Result<bool> {
+/// time says nothing about the account. The try counts from the moment its
+/// turn comes; when that takes too long, nobody has learned anything.
+async fn password_matches(
+    attempt: &mut crate::login_guard::Attempt,
+    password: String,
+    stored: Option<String>,
+) -> Result<bool> {
+    let turn = attempt.turn().await.ok_or(AppError::PasswordChecksBusy)?;
     tokio::task::spawn_blocking(move || {
+        // Kept until the work is done, also when the caller has left.
+        let _turn = turn;
         let checked = stored.as_deref().and_then(|hash| {
             let cost = hash.split('$').nth(2)?.parse::<u32>().ok()?;
             Some((bcrypt::verify(&password, hash).ok()?, cost))
@@ -546,6 +556,22 @@ async fn password_matches(password: String, stored: Option<String>) -> Result<bo
     })
     .await
     .map_err(|_| AppError::Internal("Password check failed".into()))
+}
+
+/// Hash a new password, waiting for a turn like every password check.
+async fn hash_password(
+    state: &AppState,
+    lane: &crate::login_guard::Lane,
+    password: String,
+) -> Result<String> {
+    let turn = state.login_guard.turn(lane).await.ok_or(AppError::PasswordChecksBusy)?;
+    tokio::task::spawn_blocking(move || {
+        let _turn = turn;
+        bcrypt::hash(password, bcrypt::DEFAULT_COST)
+    })
+    .await
+    .map_err(|_| AppError::Internal("Password hashing failed".into()))?
+    .map_err(AppError::from)
 }
 
 /// Who is asking, for the counts in `login_guard`. A request without a peer
@@ -577,16 +603,17 @@ impl Caller {
 }
 
 fn wait_for_password(wait: crate::login_guard::Wait) -> AppError {
-    AppError::TooManyAttempts { what: "passwords", seconds: wait.0 }
+    AppError::TooManyAttempts { seconds: wait.0 }
+}
+
+fn own_lane(state: &AppState, auth: &AuthUser) -> crate::login_guard::Lane {
+    let sign_in = crate::state::RevocationStore::sign_in_of(&auth.jti);
+    state.login_guard.sign_in(auth.user_id, sign_in)
 }
 
 /// Charge one try at the caller's own password to the sign-in it came with.
 fn admit_own_password(state: &AppState, auth: &AuthUser) -> Result<crate::login_guard::Attempt> {
-    let sign_in = crate::state::RevocationStore::sign_in_of(&auth.jti);
-    state
-        .login_guard
-        .admit(state.login_guard.sign_in(auth.user_id, sign_in))
-        .map_err(wait_for_password)
+    state.login_guard.admit(own_lane(state, auth)).map_err(wait_for_password)
 }
 
 /// Login user
@@ -618,7 +645,7 @@ async fn handle_login(
         });
         (account, watermark, known_device)
     };
-    let attempt = match counted {
+    let mut attempt = match counted {
         Some(attempt) => attempt,
         // A known device has its own count. When that is used up (somebody
         // else may hold a copy of the proof) the address count still serves.
@@ -637,7 +664,7 @@ async fn handle_login(
         _ => None,
     };
     let stored = account.as_ref().map(|account| account.password_hash.clone());
-    let matches = password_matches(req.password, stored).await?;
+    let matches = password_matches(&mut attempt, req.password, stored).await?;
     let Some(user_row) = account.filter(|_| matches) else {
         attempt.wrong();
         return Err(AppError::Unauthorized("Invalid username or password".into()));
@@ -884,23 +911,17 @@ async fn handle_refresh(
 /// presenting a valid code bound to `userId` reasserts ownership and forces
 /// a global token revocation. No JWT required.
 ///
-/// A right code is always accepted: it is 122 random bits, so only wrong codes
-/// are counted and nobody's flood can keep the owner from using one. The answer
+/// Tries are not counted: a code is 122 random bits, so guessing is hopeless at
+/// any speed, and nobody's flood can keep the owner from using one. The answer
 /// carries a device proof, so signing in next is not held up either.
 async fn handle_recover(
     State(state): State<Arc<AppState>>,
-    caller: Caller,
     Json(payload): Json<RecoverRequest>,
 ) -> Result<Json<Value>> {
     if !state
         .recover_owner_with_code(&payload.code, payload.user_id)
         .await?
     {
-        let guard = &state.login_guard;
-        guard
-            .admit(guard.recovery(&caller.source(&state)))
-            .map_err(|wait| AppError::TooManyAttempts { what: "recovery codes", seconds: wait.0 })?
-            .wrong();
         return Err(AppError::Unauthorized(
             "invalid or already-used recovery code".into(),
         ));
@@ -1039,8 +1060,8 @@ async fn handle_change_password(
     validate_new_password(&req.new_password)?;
 
     let proof = state.password_proof(&auth, auth.user_id).await?;
-    let attempt = admit_own_password(&state, &auth)?;
-    if !password_matches(req.current_password, Some(proof.hash.clone())).await? {
+    let mut attempt = admit_own_password(&state, &auth)?;
+    if !password_matches(&mut attempt, req.current_password, Some(proof.hash.clone())).await? {
         attempt.wrong();
         return Err(AppError::Unauthorized(
             "Current password is incorrect".into(),
@@ -1049,7 +1070,7 @@ async fn handle_change_password(
 
     attempt.right();
 
-    let password_hash = bcrypt::hash(&req.new_password, bcrypt::DEFAULT_COST)?;
+    let password_hash = hash_password(&state, &own_lane(&state, &auth), req.new_password).await?;
     let target = auth.user_id;
     // The new pair continues the sign-in that made the change.
     let sign_in = crate::state::RevocationStore::sign_in_of(&auth.jti).map(str::to_owned);
@@ -1250,8 +1271,8 @@ async fn handle_stepup(
         ));
     }
 
-    let attempt = admit_own_password(&state, &auth)?;
-    if !password_matches(req.password, Some(user_row.password_hash)).await? {
+    let mut attempt = admit_own_password(&state, &auth)?;
+    if !password_matches(&mut attempt, req.password, Some(user_row.password_hash)).await? {
         attempt.wrong();
         return Err(AppError::Unauthorized("invalid password".into()));
     }

@@ -48,9 +48,9 @@ pub struct RateLimitState {
 const SIGN_IN_ROUTE: &str = "/api/auth/login";
 const STEP_UP_ROUTE: &str = "/api/auth/stepup";
 const CHANGE_PASSWORD_ROUTE: &str = "/api/auth/change-password";
-/// Never limited here: the owner's way back in. A code is 122 random bits,
-/// checking one costs next to nothing, and wrong ones are slowed by
-/// `login_guard`.
+/// Never limited: the owner's way back in. A code is 122 random bits, so
+/// guessing one is hopeless at any speed, and checking one costs next to
+/// nothing.
 const RECOVERY_ROUTE: &str = "/api/auth/recover";
 
 #[derive(Clone, Debug, Default)]
@@ -65,9 +65,32 @@ impl TrustedProxyConfig {
             proxies: std::env::var("WABI_TRUSTED_PROXIES")
                 .unwrap_or_default()
                 .split(',')
-                .filter_map(|value| value.trim().parse().ok())
+                .filter_map(|value| Self::entry(value).ok())
                 .collect(),
         }
+    }
+
+    /// `192.0.2.0/24`, or one plain address.
+    fn entry(value: &str) -> Result<ipnet::IpNet, ipnet::AddrParseError> {
+        let value = value.trim();
+        value.parse().or_else(|error| value.parse::<IpAddr>().map(Into::into).map_err(|_| error))
+    }
+
+    /// Entries of the setting that name nothing. A proxy that is misspelled
+    /// here is not trusted, and then everybody has its address.
+    fn unreadable(setting: &str) -> Vec<&str> {
+        setting
+            .split(',')
+            .map(str::trim)
+            .filter(|value| !value.is_empty() && Self::entry(value).is_err())
+            .collect()
+    }
+
+    /// An IPv4 address may arrive as IPv6 (`::ffff:127.0.0.1`) where one
+    /// socket serves both.
+    fn trusts(&self, ip: IpAddr) -> bool {
+        let same = ip.to_canonical();
+        self.proxies.iter().any(|net| net.contains(&ip) || net.contains(&same))
     }
 
     #[cfg(test)]
@@ -83,7 +106,7 @@ impl TrustedProxyConfig {
             IpAddr::V6(ip) => ip.is_loopback() || ip.is_unique_local(),
         };
         near && (headers.contains_key("x-forwarded-for") || headers.contains_key(FORWARDED))
-            && !self.proxies.iter().any(|net| net.contains(&peer.ip()))
+            && !self.trusts(peer.ip())
     }
 
     /// Extract the client IP, respecting trusted proxies.
@@ -98,8 +121,7 @@ impl TrustedProxyConfig {
         }
 
         // Check if the peer is a trusted proxy.
-        let peer_trusted = self.proxies.iter().any(|net| net.contains(&peer_ip));
-        if !peer_trusted {
+        if !self.trusts(peer_ip) {
             return peer_ip;
         }
 
@@ -114,7 +136,7 @@ impl TrustedProxyConfig {
                     let Ok(ip) = entry.trim().parse::<IpAddr>() else {
                         return peer_ip;
                     };
-                    if !self.proxies.iter().any(|net| net.contains(&ip)) {
+                    if !self.trusts(ip) {
                         return ip;
                     }
                 }
@@ -142,7 +164,7 @@ impl TrustedProxyConfig {
                 let Some(ip) = forwarded_ip(value) else {
                     return peer_ip;
                 };
-                if !self.proxies.iter().any(|net| net.contains(&ip)) {
+                if !self.trusts(ip) {
                     return ip;
                 }
             }
@@ -192,6 +214,10 @@ impl RateLimitState {
     }
 
     pub fn with_trusted_proxies(mut self) -> Self {
+        let setting = std::env::var("WABI_TRUSTED_PROXIES").unwrap_or_default();
+        for value in TrustedProxyConfig::unreadable(&setting) {
+            tracing::warn!("WABI_TRUSTED_PROXIES: `{value}` is not an address or a range such as 127.0.0.1/32, so it is ignored.");
+        }
         self.trusted_proxies = TrustedProxyConfig::from_env();
         self
     }
@@ -204,22 +230,22 @@ impl RateLimitState {
 
     /// Where a password is typed, strangers behind a shared address must not
     /// use up the requests of a known device or a signed-in person.
-    fn own_shares(&self, headers: &HeaderMap, route: &str) -> Vec<RateLimitKey> {
+    fn own_shares(&self, headers: &HeaderMap, address: IpAddr, route: &str) -> Vec<RateLimitKey> {
         let Some(secret) = self.signing_key.as_deref() else { return vec![] };
-        let share = |user_id: &str, sign_in: &str| {
-            (
-                IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
-                format!("{route}#{user_id}#{sign_in}"),
-            )
-        };
         match route {
+            // One for each account at each address. A proof is handed out at
+            // every sign-in, so a share for each proof would grow for ever, and
+            // one without the address would be used up by whoever copied it.
             SIGN_IN_ROUTE => crate::device_proof::read(secret, headers)
                 .iter()
-                .map(|proof| share(&proof.user_id.to_string(), &proof.sign_in))
+                .map(|proof| (address, format!("{route}#{}", proof.user_id)))
                 .collect(),
             STEP_UP_ROUTE | CHANGE_PASSWORD_ROUTE => {
                 crate::device_proof::session_of(secret, headers)
-                    .map(|(user_id, sign_in)| share(&user_id, &sign_in))
+                    .map(|(user_id, sign_in)| {
+                        let nowhere = IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED);
+                        (nowhere, format!("{route}#{user_id}#{sign_in}"))
+                    })
                     .into_iter()
                     .collect()
             }
@@ -241,17 +267,15 @@ impl RateLimitState {
             return Ok(());
         }
         self.cleanup_if_due();
+        let address = address_group(self.trusted_proxies.client_ip(headers, peer));
         // Its own share first. When that is used up, by a copied proof or token
         // perhaps, the address share still serves.
-        for own in self.own_shares(headers, route) {
+        for own in self.own_shares(headers, address, route) {
             if self.limiter.check_key(&own).is_ok() {
                 return Ok(());
             }
         }
-        let key = (
-            address_group(self.trusted_proxies.client_ip(headers, peer)),
-            route.to_owned(),
-        );
+        let key = (address, route.to_owned());
 
         if self.limiter.check_key(&key).is_err() {
             return Err((
@@ -517,6 +541,26 @@ mod tests {
         assert!(!none.is_hidden_proxy(&headers, "198.51.100.1:1234".parse().unwrap()));
         let set = TrustedProxyConfig::from_trusted_proxies(vec!["172.16.0.0/12".parse().unwrap()]);
         assert!(!set.is_hidden_proxy(&headers, near));
+    }
+
+    #[test]
+    fn a_plain_address_or_an_ipv4_one_inside_ipv6_names_a_proxy_too() {
+        assert!(TrustedProxyConfig::unreadable("127.0.0.1, ::1, 172.16.0.0/12,, ").is_empty());
+        assert_eq!(TrustedProxyConfig::unreadable("127.0.0.1/99, caddy,10.0.0.1"), ["127.0.0.1/99", "caddy"]);
+        let entry = |value| TrustedProxyConfig::entry(value).unwrap();
+        assert_eq!(entry("127.0.0.1").to_string(), "127.0.0.1/32");
+        assert_eq!(entry("::1").to_string(), "::1/128");
+        let policy = TrustedProxyConfig::from_trusted_proxies(vec![entry("127.0.0.1")]);
+        let mut headers = HeaderMap::new();
+        headers.insert("x-forwarded-for", "198.51.100.20".parse().unwrap());
+        for (peer, seen) in [
+            ("127.0.0.1:1234", "198.51.100.20"),
+            ("[::ffff:127.0.0.1]:1234", "198.51.100.20"),
+            ("127.0.0.2:1234", "127.0.0.2"),
+            ("[::ffff:192.0.2.1]:1234", "::ffff:192.0.2.1"),
+        ] {
+            assert_eq!(policy.client_ip(&headers, peer.parse().unwrap()).to_string(), seen);
+        }
     }
 
     #[test]

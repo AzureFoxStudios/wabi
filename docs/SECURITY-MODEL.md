@@ -588,14 +588,17 @@ belongs to whoever is guessing.
   8 and at most 15 minutes. A right password clears that person's count; an hour
   after the last wait it is forgotten. The answer is 429 with `Retry-After`,
   `type: "TooManyAttempts"` and `retryAfter`, given before the lookup and the hash.
-- An IPv6 /64 is one address, here and in the general rate limiter. One network (an
-  IPv4 address or an IPv6 /48) holds at most 1,024 counts.
+- An IPv6 /64 is one address, here and in the general rate limiter. One IPv4 address
+  holds at most 1,024 counts, an IPv6 block between 64 (/64) and 1,024 (/48).
+- Password checks take turns: two at a time for one address or account, all
+  processors but one for strangers, and places of their own for signed-in and known
+  devices. Who waits longer than 8 seconds gets 429 with `type: "PasswordChecksBusy"`.
 - A device that signed in before sends a signed `x-wabi-device-proof`, and is
   counted on its own, so strangers behind the same address do not hold it up.
   The proof opens nothing. A password change, a staff reset or an account
   sign-out makes older ones void.
-- Only wrong recovery codes are counted. A right one always works, and that route
-  has no general rate limit. No screen in the apps sends a code yet.
+- Recovery codes are not counted (122 random bits), and that route has no general
+  rate limit, so nobody can keep a right one out. No screen in the apps sends a code yet.
 - On step-up and password change a signed-in session has its own share of the
   general rate limit, so a flood from a shared address does not stop it.
 - An unknown name, a guest, a bot and a switched-off account get the same answer
@@ -1007,5 +1010,5 @@ A defensive security review of wabi-server/socket.io/addons/Tauri was conducted
 ### New environment variables
 | Variable | Purpose |
 |----------|---------|
-| `WABI_TRUSTED_PROXIES` | Comma-separated CIDRs of trusted proxies for rate limiting. Empty = no trusted proxies. |
+| `WABI_TRUSTED_PROXIES` | Comma-separated addresses or CIDRs of trusted proxies for rate limiting. Empty = no trusted proxies. An entry that cannot be read is ignored, with a warning at start. |
 | `WABI_SYNC_TOKEN` | Required for `/api/sync/*` endpoints. Unset = 503. |

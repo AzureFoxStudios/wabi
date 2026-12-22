@@ -20,9 +20,13 @@ pub enum AppError {
     #[allow(dead_code)]
     TooManyRequests(String),
 
-    /// Too many wrong passwords (or codes); seconds until the next try.
-    #[error("Too many wrong {what}; {seconds}s to wait")]
-    TooManyAttempts { what: &'static str, seconds: u64 },
+    /// Too many wrong passwords; seconds until the next try.
+    #[error("Too many wrong passwords; {seconds}s to wait")]
+    TooManyAttempts { seconds: u64 },
+
+    /// The server has more passwords to check than it can. Nobody's mistake.
+    #[error("Too many password checks at once")]
+    PasswordChecksBusy,
 
     #[error("Forbidden: {0}")]
     Forbidden(String),
@@ -100,17 +104,29 @@ impl IntoResponse for AppError {
                     .into_response();
             }
         }
-        if let Self::TooManyAttempts { what, seconds } = self {
+        if let Self::TooManyAttempts { seconds } = self {
             return (
                 StatusCode::TOO_MANY_REQUESTS,
                 [(axum::http::header::RETRY_AFTER, seconds.to_string())],
                 Json(json!({
                     "error": format!(
-                        "Too many wrong {what} were tried here. Wait {}, then try again.",
+                        "Too many wrong passwords were tried here. Wait {}, then try again.",
                         plain_wait(seconds)
                     ),
                     "type": "TooManyAttempts",
                     "retryAfter": seconds,
+                })),
+            )
+                .into_response();
+        }
+        if let Self::PasswordChecksBusy = self {
+            return (
+                StatusCode::TOO_MANY_REQUESTS,
+                [(axum::http::header::RETRY_AFTER, "5")],
+                Json(json!({
+                    "error": "The server is checking a lot of passwords right now. Wait a moment, then try again.",
+                    "type": "PasswordChecksBusy",
+                    "retryAfter": 5,
                 })),
             )
                 .into_response();
@@ -120,6 +136,7 @@ impl IntoResponse for AppError {
             Self::Unauthorized(_) => "Unauthorized",
             Self::TooManyRequests(_) => "TooManyRequests",
             Self::TooManyAttempts { .. } => "TooManyAttempts",
+            Self::PasswordChecksBusy => "PasswordChecksBusy",
             Self::Forbidden(_) => "Forbidden",
             Self::NotFound(_) => "NotFound",
             Self::Conflict(_) => "Conflict",

@@ -26,6 +26,7 @@ test('the wait is shown in the reader’s language, rounded up, and only for wro
 	expect(passwordWaitText(429, wait(30))).toBe('Too many wrong passwords were tried here. Wait 30 seconds, then try again.');
 	expect(passwordWaitText(429, wait(241))).toContain('Wait 5 minutes');
 	expect(passwordWaitText(429, wait(1))).toContain('Wait a moment');
+	expect(passwordWaitText(429, { type: 'PasswordChecksBusy', retryAfter: 5, error: 'x' })).toContain('checking a lot of passwords');
 	locale.set('es');
 	expect(passwordWaitText(429, wait(30))).toContain('Espera 30 segundos');
 	expect(passwordWaitText(429, { type: 'RateLimitExceeded', error: 'x' })).toBeNull();

@@ -8,7 +8,11 @@ use axum::{
     Router,
 };
 use serde_json::{json, Value};
-use std::{net::SocketAddr, sync::Arc, time::Duration};
+use std::{
+    net::SocketAddr,
+    sync::{atomic::{AtomicUsize, Ordering}, Arc},
+    time::Duration,
+};
 use tower::ServiceExt;
 use wabi_server::{
     config::{LoreAddonConfig, ServerConfig, ServerRole},
@@ -312,12 +316,13 @@ async fn a_right_recovery_code_always_works_and_lets_the_owner_sign_in() {
     let codes = server.state.generate_recovery_codes(server.owner, 1).await.unwrap();
     server.use_up("127.0.0.1", "Ronin").await;
     let recover = |code: String| send(&server.app, "127.0.0.1", "/auth/recover", &[], json!({"userId": server.owner, "code": code}));
-    for _ in 0..FREE_TRIES {
+    // Wrong codes are not counted: guessing one is hopeless at any speed, and a
+    // count would let anybody fill the table without a single password check.
+    let before = server.state.login_guard.len();
+    for _ in 0..3 * FREE_TRIES {
         assert_eq!(recover("wrong".into()).await.status, StatusCode::UNAUTHORIZED);
     }
-    let refused = recover("wrong".into()).await;
-    assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS);
-    assert_eq!(refused.retry_after, Some(30));
+    assert_eq!(server.state.login_guard.len(), before);
     let used = recover(codes[0].clone()).await;
     assert_eq!(used.status, StatusCode::OK, "{}", used.body);
     let proof = text(&used, "deviceProof");
@@ -410,8 +415,10 @@ fn fill_table(state: &AppState) -> u32 {
         if guard.len().0 >= MAX_STRANGERS {
             return network;
         }
-        let from = source(&format!("2001:db8:{network:x}:1::1"));
         for n in 0..MAX_PER_NETWORK {
+            // Spread out, because every smaller block has a limit of its own.
+            let part = (n & 1) | (n & 2) << 3 | (n & 4) << 6 | (n & 8) << 9;
+            let from = source(&format!("2001:db8:{network:x}:{part:x}::1"));
             let _ = guard.admit(guard.stranger(&from, &format!("made-up-{n}"))).map(|attempt| attempt.wrong());
         }
     }
@@ -477,6 +484,117 @@ async fn a_stranger_in_the_same_48_must_not_keep_the_owner_out() {
     assert!(seen.iter().all(|(status, _)| *status == StatusCode::OK), "{seen:?}");
 }
 
+/// Whoever has one address must not use up the room of a whole block of them.
+#[tokio::test]
+async fn one_host_in_the_same_48_must_not_use_up_the_owners_room() {
+    let server = server().await;
+    let guard = &server.state.login_guard;
+    for n in 0..MAX_PER_NETWORK {
+        let _ = guard.admit(guard.stranger(&source("2001:db8:7:1::1"), &format!("made-up-{n}"))).map(|attempt| attempt.wrong());
+    }
+    for _ in 0..FREE_TRIES {
+        server.login("2001:db8:7:1::1", "Ronin", "guess").await;
+    }
+    // Next door, in the same /60, and at the far end of the /48.
+    for home in ["2001:db8:7:2::1", "2001:db8:7:ffff::1"] {
+        for _ in 0..3 {
+            assert_eq!(server.login(home, "Ronin", "owner-pw").await.status, StatusCode::OK, "{home}");
+            server.skip(30);
+            server.login("2001:db8:7:1::1", "Ronin", "guess").await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn many_proofs_of_one_member_buy_one_extra_share_of_requests() {
+    let server = server().await;
+    let app = wabi_server::app_router::build_app_router(server.state.clone());
+    let mut proofs = vec![];
+    for _ in 0..20 {
+        proofs.push(text(&server.login(HOME, "member", "member-pw").await, "deviceProof").to_owned());
+    }
+    let mut passed = [0, 0];
+    for n in 0..400 {
+        for (at, from, headers) in [
+            (0, "198.51.100.1", vec![]),
+            (1, "198.51.100.2", vec![(PROOF, proofs[n % proofs.len()].as_str())]),
+        ] {
+            let answer = send(&app, from, "/api/auth/login", &headers, json!({})).await;
+            passed[at] += (answer.status != StatusCode::TOO_MANY_REQUESTS) as u32;
+        }
+    }
+    assert!(passed[1] <= passed[0] * 5 / 2, "without proofs {}, with 20 proofs {}", passed[0], passed[1]);
+}
+
+/// Somebody whose password costs a normal check; the others' are weak ones, to
+/// keep the tests quick.
+async fn with_a_strong_password(server: &Server) {
+    let hash = bcrypt::hash("strong-pw", bcrypt::DEFAULT_COST).unwrap();
+    server.state.wdb.create_user("strong", None, &hash).await.unwrap();
+}
+
+/// Sends `count` sign-ins at once, each with its own made-up name, and counts
+/// the ones that were answered.
+fn flood(server: &Server, count: usize, from: impl Fn(usize) -> String) -> (Arc<AtomicUsize>, Vec<tokio::task::JoinHandle<Answer>>) {
+    let answered = Arc::new(AtomicUsize::new(0));
+    let running = (0..count)
+        .map(|n| {
+            let (app, answered, from) = (server.app.clone(), answered.clone(), from(n));
+            tokio::spawn(async move {
+                let answer = send(&app, &from, "/auth/login", &[], json!({"username": format!("made-up-{n}"), "password": "x"})).await;
+                answered.fetch_add(1, Ordering::SeqCst);
+                answer
+            })
+        })
+        .collect();
+    (answered, running)
+}
+
+/// A password check takes a processor for a quarter of a second. A flood of
+/// them must leave room for people who signed in here before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_flood_of_password_checks_does_not_hold_up_a_known_device() {
+    let server = server().await;
+    with_a_strong_password(&server).await;
+    let known = server.login("192.0.2.9", "strong", "strong-pw").await;
+    let (answered, running) = flood(&server, 60, |n| format!("198.51.100.{n}"));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let again = server.login_with("192.0.2.9", Some(text(&known, "deviceProof")), "strong", "strong-pw").await;
+    assert_eq!(again.status, StatusCode::OK, "{}", again.body);
+    let stepup = server.bearer("192.0.2.9", text(&known, "accessToken"), "/auth/stepup", json!({"password": "strong-pw"})).await;
+    assert_eq!(stepup.status, StatusCode::OK, "{}", stepup.body);
+    let answered = answered.load(Ordering::SeqCst);
+    assert!(answered < 40, "{answered} of 60 strangers were served first");
+    for task in &running {
+        task.abort();
+    }
+}
+
+/// One address gets two checks at a time, so others wait for at most those.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_flood_from_one_address_does_not_hold_up_a_new_device_elsewhere() {
+    let server = server().await;
+    with_a_strong_password(&server).await;
+    let (answered, running) = flood(&server, 60, |_| "198.51.100.1".into());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let owner = server.login("192.0.2.9", "strong", "strong-pw").await;
+    assert_eq!(owner.status, StatusCode::OK, "{}", owner.body);
+    let answered = answered.load(Ordering::SeqCst);
+    assert!(answered < 20, "{answered} of 60 were served first");
+    // Who waited too long is told so in plain words, and it is not a wrong try.
+    let mut busy = 0;
+    for task in running {
+        let answer = task.await.unwrap();
+        if answer.status == StatusCode::TOO_MANY_REQUESTS {
+            assert_eq!(answer.body["type"], "PasswordChecksBusy", "{}", answer.body);
+            assert!(answer.retry_after.is_some());
+            busy += 1;
+        }
+    }
+    assert!(busy > 0, "60 checks at two a time take longer than anybody should wait");
+    assert_eq!(server.state.login_guard.len().0, 60 - busy);
+}
+
 #[tokio::test]
 async fn a_copied_and_void_proof_must_not_use_up_the_owners_sign_in_requests() {
     let server = server().await;
@@ -535,7 +653,12 @@ fn every_spelling_that_reaches_one_name_must_share_one_count() {
             }
         }
     }
-    println!("letters: {bad:?}");
+    // A Greek sigma has two small forms.
+    for (account, typed) in [("ΝΙΚΟΣ", "νικοσ"), ("νικος", "ΝΙΚΟΣ"), ("αΣ㎏", "ας㎏"), ("α\u{3a3}\u{338f}", "α\u{3c3}kg")] {
+        if reaches(account, typed) && login_name_key(account) != login_name_key(typed) {
+            bad.push((account.into(), typed.into()));
+        }
+    }
     for typed in ["@iris", "\u{FF20}iris", "\u{200D}@iris", "@Iris", "\u{FE6B}iris"] {
         if reaches("@iris", typed) && login_name_key("@iris") != login_name_key(typed) {
             bad.push(("@iris".into(), typed.into()));
@@ -556,12 +679,17 @@ async fn a_huge_typed_name_costs_no_more_than_a_short_one() {
     assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
 }
 
+/// The server finishes a request whose sender has hung up.
 #[tokio::test]
-async fn a_cut_off_request_stays_counted() {
+async fn a_request_cut_off_during_the_check_stays_counted() {
     let server = server().await;
     for _ in 0..FREE_TRIES {
         let cut = tokio::time::timeout(Duration::from_millis(30), server.login(HOME, "nobody", "guess")).await;
         assert!(cut.is_err(), "the hash takes longer than that");
+        // The check itself runs on; let it end, so the next one starts at once.
+        while server.state.login_guard.checks_running() > 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
     }
     assert_eq!(server.login(HOME, "nobody", "guess").await.status, StatusCode::TOO_MANY_REQUESTS);
 }
@@ -576,7 +704,7 @@ fn racing_threads_neither_panic_nor_free_tries() {
             for n in 0..40_000u64 {
                 let lanes = match (n * 31 + t) % 4 {
                     0 => guard.sign_in((n % 7) as i64, Some("a")),
-                    1 => guard.recovery(&source("2001:db8::1")),
+                    1 => guard.known_device((n % 3) as i64, "b"),
                     2 => guard.clearing(1, (n % 5) as i64),
                     _ => guard.stranger(&source(&format!("2001:db8:{}::1", n % 5)), &format!("n{}", n % 9)),
                 };

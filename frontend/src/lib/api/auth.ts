@@ -100,8 +100,8 @@ export async function changePassword(
 ): Promise<void> {
 	const base = normalizeServerUrl(getServerUrl());
 	// Renew an expired or expiring access token first and send the stored one.
-	// Otherwise the request layer refreshes on the 401 and resends with a
-	// token this function never saw, and the pair below would be dropped.
+	// A 401 below then means the current password was wrong, and the request
+	// is not sent again: the server would count the same mistake twice.
 	if (token) await ensureFreshAccessToken(base);
 	const bearer = token ? getAuthToken(base) || token : token;
 	const generation = authSessionGeneration(base);
@@ -111,7 +111,8 @@ export async function changePassword(
 			...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
 			'Content-Type': 'application/json'
 		},
-		body: JSON.stringify({ currentPassword, newPassword })
+		body: JSON.stringify({ currentPassword, newPassword }),
+		refreshOn401: false
 	});
 
 	if (!res.ok) {

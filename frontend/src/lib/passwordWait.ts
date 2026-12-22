@@ -5,13 +5,16 @@ import { _ } from './i18n';
  * The sentence for "too many wrong passwords": how long to wait, in the reader's language.
  * Null for any other refusal. The server answers 429 with `type: "TooManyAttempts"` and
  * `retryAfter` in seconds; its general request limit is also a 429 but is not about passwords.
+ * `PasswordChecksBusy` is no mistake of this person: the server has too many passwords to check.
  */
 export function passwordWaitText(status: number, body: unknown): string | null {
 	const { type, retryAfter, error } = (body ?? {}) as { type?: unknown; retryAfter?: unknown; error?: unknown };
-	if (status !== 429 || type !== 'TooManyAttempts') return null;
+	const busy = type === 'PasswordChecksBusy';
+	if (status !== 429 || !(busy || type === 'TooManyAttempts')) return null;
 	const seconds = typeof retryAfter === 'number' && retryAfter > 0 ? Math.ceil(retryAfter) : 30;
 	try {
 		const t = get(_);
+		if (busy) return t('password_wait.busy');
 		if (seconds < 5) return t('password_wait.moment');
 		return seconds > 90
 			? t('password_wait.minutes', { values: { count: Math.ceil(seconds / 60) } })

@@ -4,7 +4,13 @@ export interface ApiRequestSession {
 	token: string | null;
 }
 
-export type RequestWithTimeout = RequestInit & { timeoutMs?: number; retries?: number };
+export type RequestWithTimeout = RequestInit & {
+	timeoutMs?: number;
+	retries?: number;
+	/** False where a 401 is about a password typed into this request: sending it again would
+	 * count one mistake twice (docs/plans/2026-12-22-password-guessing.md). */
+	refreshOn401?: boolean;
+};
 
 export class ApiRequestSessionChangedError extends Error {
 	constructor() { super('Your session changed before the request completed.'); this.name = 'ApiRequestSessionChangedError'; }
@@ -82,7 +88,7 @@ export function createApiRequester(dependencies: {
 	retryDelays?: number[];
 }) {
 	return async function request(url: string, options: RequestWithTimeout = {}): Promise<Response> {
-		const { timeoutMs: requestedTimeout, retries: requestedRetries = 0, signal: external, ...init } = options;
+		const { timeoutMs: requestedTimeout, retries: requestedRetries = 0, refreshOn401 = true, signal: external, ...init } = options;
 		const timeoutMs = typeof requestedTimeout === 'number' && Number.isFinite(requestedTimeout) && requestedTimeout > 0 ? requestedTimeout : API_TIMEOUT_MS;
 		let retries = Number.isSafeInteger(requestedRetries) && requestedRetries > 0 ? requestedRetries : 0;
 		const destination = apiRequestScope(url, dependencies.base());
@@ -129,7 +135,7 @@ export function createApiRequester(dependencies: {
 					}), attempt.signal);
 					check();
 					if (attempt.signal.aborted) throw aborted(attempt.signal);
-					if (response.status !== 401 || !/\bjson\b/i.test(response.headers.get('Content-Type') ?? '') ||
+					if (!refreshOn401 || response.status !== 401 || !/\bjson\b/i.test(response.headers.get('Content-Type') ?? '') ||
 						!destination.refreshablePath || !destination.server || !ownsCredential || refreshed || !replayable) return response;
 					refreshed = true;
 					// A sibling request may already have rotated the same account's

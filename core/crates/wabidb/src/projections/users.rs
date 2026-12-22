@@ -211,7 +211,9 @@ pub fn login_name_key(typed: &str) -> String {
         return String::new();
     }
     let key = exact_key(&typed.to_lowercase());
-    exact_key(key.strip_prefix('@').unwrap_or(&key))
+    // A capital sigma becomes one small form or the other, by its place in the
+    // word, so both count as one.
+    exact_key(key.strip_prefix('@').unwrap_or(&key)).replace('ς', "σ")
 }
 
 /// Two TR39 skeleton keys of a name. Both are needed: the skeleton of the
