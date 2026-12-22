@@ -13,11 +13,11 @@ export interface TailcatMemberKey {
 	publicKey: string;
 	label: string | null;
 	createdAt: string;
-	/** Whether the key's holder may use private access; only "member" keys reach the listener. */
-	ownerAccess: TailcatKeyOwnerAccess;
+	/** Whether the key's holder may use private access; only "member" keys reach the listener. Older servers send none. */
+	ownerAccess?: TailcatKeyOwnerAccess;
 }
 
-export type TailcatKeyOwnerAccess = 'member' | 'guest' | 'bot' | 'no_account' | 'unknown';
+export type TailcatKeyOwnerAccess = 'member' | 'guest' | 'bot' | 'no_account' | 'banned' | 'inactive' | 'unknown';
 
 export interface TailcatStatus {
 	enabled: boolean;
@@ -47,6 +47,14 @@ export interface TailcatConnectInfo {
 	pipePort: number;
 }
 
+/** A refused request; `status` is the HTTP status. */
+export class TailcatApiError extends Error {
+	constructor(message: string, readonly status: number) {
+		super(message);
+		this.name = 'TailcatApiError';
+	}
+}
+
 async function request<T>(
 	token: string | null | undefined,
 	path: string,
@@ -62,7 +70,7 @@ async function request<T>(
 	});
 	if (!res.ok) {
 		const error = (await safeJsonParse(res)) as Record<string, any>;
-		throw new Error(error.error || `Tailcat API ${path} failed (${res.status})`);
+		throw new TailcatApiError(error.error || `Tailcat API ${path} failed (${res.status})`, res.status);
 	}
 	return (await res.json()) as T;
 }

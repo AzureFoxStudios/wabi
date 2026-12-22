@@ -1576,7 +1576,7 @@
     "title": "Family & friends server?",
     "body": "Enable private access — members connect with one code, no port forwarding, nothing public.",
     "find_in": "Find it in",
-    "runtime_path": "Runtime → Private access"
+    "runtime_path": "Infrastructure → Private access"
   },
   "payment_access_panel": {
     "title": "Payments Access",
@@ -4003,7 +4003,11 @@
     "notice_registered": "Device registered. You can connect once private access is on.",
     "err_register": "This device wasn't registered. Try again, or ask an admin of this server.",
     "err_connect": "The private tunnel didn't connect. You're still on your usual address.",
-    "err_disconnect": "The tunnel didn't close. Quit and reopen the app to use your usual address."
+    "err_disconnect": "The tunnel didn't close. Quit and reopen the app to use your usual address.",
+    "state_members_only": "Private access is for registered members",
+    "hint_members_only": "Guests and bots can't use it. Keep using the usual server address.",
+    "state_unknown": "Private access is unknown right now",
+    "err_key_held": "This computer's key is already registered to another account on this server. Ask the server owner or an admin to forget the old key, then register again."
   },
   "lmp": {
     "aria": "Long message preview",
@@ -6591,7 +6595,23 @@
     "reading_roster": "Reading helper roster…",
     "health_no_heartbeat": "No heartbeat",
     "health_fresh": "Fresh heartbeat",
-    "health_stale": "Stale / offline"
+    "health_stale": "Stale / offline",
+    "call_helper_label": "Admins can add call helper machines",
+    "call_helper_hint": "On unless you turn it off. A call helper machine is paired to carry voice and video (experimental; off in default builds). On: you and admins can make a pairing code for one. Off: only you can, a call helper joins only with a code you made, admins no longer see the text of call helper codes, and every unused call helper code is cancelled at the moment you switch off, so make a fresh one afterwards. Pairing codes that do not include the call power are not affected. The built-in helper program always asks for the call power, so while this is off only your codes bring one online. Machines that are already paired keep working.",
+    "call_helper_hint_admin": "On unless the server owner turns it off. On: the owner and admins can make a pairing code for a call helper machine. Off: only the owner can. Pairing codes that do not include the call power are not affected; the built-in helper program always asks for the call power.",
+    "call_helper_warning": "A call helper machine is sent the id of each chat whose call it carries. A direct message's id contains both people's account numbers, so whoever runs that machine can tell who is in that call. Private calls are hidden from staff inside the app; they are not hidden from a helper machine that carries them, or from whoever runs this server. Pair only machines run by people you trust.",
+    "call_helper_how": "No screen makes a pairing code or removes a machine. Both are done with a signed-in request to this server.",
+    "call_helper_owner_only": "Only the server owner can change this.",
+    "call_helper_changed": "Last changed by {name} on {date}.",
+    "call_helper_loading": "Loading this setting…",
+    "call_helper_load_failed": "Could not load this setting, so it is not known who may add a call helper. The owner always can.",
+    "call_helper_retry": "Retry",
+    "call_helper_saving": "Saving…",
+    "call_helper_saved": "Saved.",
+    "call_helper_refused": "The server refused the change.",
+    "call_helper_error": "It is not known whether the change was saved. The switch shows what the server says now.",
+    "helper_added_by": "Added with a code made by {name}",
+    "helper_added_by_unknown": "Who added this machine was not recorded."
   },
   "ulp": {
     "title": "Upload Limits (MB)",
@@ -8598,7 +8618,15 @@
     "enable_1": "Members with a Wabi account can reach this server through an encrypted tunnel.",
     "enable_2": "This enables private access to Wabi. Existing public access, if configured separately, stays unchanged.",
     "enable_3": "Turning it off later is instant — one click, no restart.",
-    "yes_enable": "Yes, turn it on"
+    "yes_enable": "Yes, turn it on",
+    "not_accepted": "Not accepted",
+    "access_unknown": "Unknown",
+    "not_accepted_guest": "This is a guest account. Guests and bots cannot use private access. Forget this key so a member can register this device.",
+    "not_accepted_bot": "This is a bot account. Guests and bots cannot use private access. Forget this key so a member can register this device.",
+    "not_accepted_no_account": "This account no longer exists. Forget this key so a member can register this device.",
+    "not_accepted_banned": "Not accepted while this account is banned. The key is kept and works again when the ban is lifted, unless it is blocked or forgotten.",
+    "not_accepted_inactive": "Not accepted while this account is switched off. The key is kept and works again when the account is switched back on, unless it is blocked or forgotten.",
+    "owner_check_failed": "The account behind this key could not be read. It stays out until it can be; the server checks again by itself."
   },
   "feeler": {
     "texture": "Texture / effect strength",

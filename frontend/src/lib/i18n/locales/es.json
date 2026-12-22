@@ -1576,7 +1576,7 @@
     "title": "¿Servidor de familia y amigos?",
     "body": "Activa el acceso privado: los miembros se conectan con un solo código, sin reenvío de puertos y sin nada público.",
     "find_in": "Encuéntralo en",
-    "runtime_path": "Runtime → Acceso privado"
+    "runtime_path": "Infraestructura → Acceso privado"
   },
   "payment_access_panel": {
     "title": "Acceso a pagos",
@@ -4003,7 +4003,11 @@
     "notice_registered": "Dispositivo registrado. Podrás conectarte cuando el acceso privado esté activado.",
     "err_register": "Este dispositivo no se registró. Inténtalo de nuevo o pide a un administrador de este servidor.",
     "err_connect": "El túnel privado no se conectó. Sigues usando tu dirección habitual.",
-    "err_disconnect": "El túnel no se cerró. Cierra y vuelve a abrir la app para usar tu dirección habitual."
+    "err_disconnect": "El túnel no se cerró. Cierra y vuelve a abrir la app para usar tu dirección habitual.",
+    "state_members_only": "El acceso privado es para miembros registrados",
+    "hint_members_only": "Los invitados y los bots no pueden usarlo. Sigue usando la dirección habitual del servidor.",
+    "state_unknown": "Ahora mismo no se sabe el estado del acceso privado",
+    "err_key_held": "La clave de este ordenador ya está registrada en otra cuenta de este servidor. Pide al propietario del servidor o a un administrador que olvide la clave antigua y vuelve a registrarlo."
   },
   "lmp": {
     "aria": "Vista previa de mensaje largo",
@@ -6591,7 +6595,23 @@
     "reading_roster": "Leyendo la lista de asistentes…",
     "health_no_heartbeat": "Sin latido",
     "health_fresh": "Latido reciente",
-    "health_stale": "Desactualizado / sin conexión"
+    "health_stale": "Desactualizado / sin conexión",
+    "call_helper_label": "Los administradores pueden añadir máquinas de llamadas",
+    "call_helper_hint": "Activado salvo que lo desactives. Una máquina de llamadas se empareja para transportar voz y vídeo (experimental; desactivado en las versiones normales). Activado: tú y los administradores podéis crear un código de emparejamiento para una. Desactivado: solo tú puedes, una máquina de llamadas solo se une con un código creado por ti, los administradores dejan de ver el texto de esos códigos y todos los códigos de llamadas sin usar se cancelan en el momento de desactivarlo, así que crea uno nuevo después. Los códigos que no incluyen el permiso de llamadas no cambian. El programa asistente incluido siempre pide el permiso de llamadas, así que mientras esté desactivado solo tus códigos lo ponen en marcha. Las máquinas ya emparejadas siguen funcionando.",
+    "call_helper_hint_admin": "Activado salvo que el propietario del servidor lo desactive. Activado: el propietario y los administradores pueden crear un código de emparejamiento para una máquina de llamadas. Desactivado: solo el propietario. Los códigos que no incluyen el permiso de llamadas no cambian; el programa asistente incluido siempre pide el permiso de llamadas.",
+    "call_helper_warning": "Una máquina de llamadas recibe el identificador de cada chat cuya llamada transporta. El identificador de un mensaje directo contiene los números de cuenta de las dos personas, así que quien maneja esa máquina puede saber quién está en esa llamada. Las llamadas privadas están ocultas para el equipo dentro de la app; no están ocultas para la máquina que las transporta ni para quien administra este servidor. Empareja solo máquinas de personas en las que confíes.",
+    "call_helper_how": "Ninguna pantalla crea un código de emparejamiento ni quita una máquina. Ambas cosas se hacen con una petición autenticada a este servidor.",
+    "call_helper_owner_only": "Solo el propietario del servidor puede cambiar esto.",
+    "call_helper_changed": "Último cambio por {name} el {date}.",
+    "call_helper_loading": "Cargando este ajuste…",
+    "call_helper_load_failed": "No se pudo cargar este ajuste, así que no se sabe quién puede añadir una máquina de llamadas. El propietario siempre puede.",
+    "call_helper_retry": "Reintentar",
+    "call_helper_saving": "Guardando…",
+    "call_helper_saved": "Guardado.",
+    "call_helper_refused": "El servidor rechazó el cambio.",
+    "call_helper_error": "No se sabe si el cambio se guardó. El interruptor muestra lo que dice el servidor ahora.",
+    "helper_added_by": "Añadida con un código creado por {name}",
+    "helper_added_by_unknown": "No se registró quién añadió esta máquina."
   },
   "ulp": {
     "title": "Límites de subida (MB)",
@@ -8598,7 +8618,15 @@
     "enable_1": "Los miembros con una cuenta de Wabi pueden acceder a este servidor a través de un túnel cifrado.",
     "enable_2": "Esto activa el acceso privado a Wabi. El acceso público existente, si se ha configurado por separado, no cambia.",
     "enable_3": "Desactivarlo después es inmediato: un clic, sin reiniciar.",
-    "yes_enable": "Sí, activarlo"
+    "yes_enable": "Sí, activarlo",
+    "not_accepted": "No se acepta",
+    "access_unknown": "Desconocido",
+    "not_accepted_guest": "Es una cuenta de invitado. Los invitados y los bots no pueden usar el acceso privado. Olvida esta clave para que un miembro pueda registrar este dispositivo.",
+    "not_accepted_bot": "Es una cuenta de bot. Los invitados y los bots no pueden usar el acceso privado. Olvida esta clave para que un miembro pueda registrar este dispositivo.",
+    "not_accepted_no_account": "Esta cuenta ya no existe. Olvida esta clave para que un miembro pueda registrar este dispositivo.",
+    "not_accepted_banned": "No se acepta mientras esta cuenta esté vetada. La clave se conserva y vuelve a funcionar cuando se levante el veto, salvo que esté bloqueada u olvidada.",
+    "not_accepted_inactive": "No se acepta mientras esta cuenta esté desactivada. La clave se conserva y vuelve a funcionar cuando se reactive la cuenta, salvo que esté bloqueada u olvidada.",
+    "owner_check_failed": "No se pudo leer la cuenta de esta clave. Queda fuera hasta que se pueda; el servidor lo comprueba de nuevo por sí solo."
   },
   "feeler": {
     "texture": "Intensidad de la textura / efecto",

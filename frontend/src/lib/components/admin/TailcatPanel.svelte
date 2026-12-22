@@ -22,6 +22,7 @@
 		type TailcatStatus,
 		type TailcatAuditEntry
 	} from '$lib/api/tailcat';
+	import { TAILCAT_REASON_KEYS, tailcatKeyAccess } from './tailcatKeyAccess';
 
 	let { canManageAdmin = false } = $props();
 
@@ -122,8 +123,8 @@
 	onMount(() => () => { requestEpoch++; });
 </script>
 
-<div class="tailcat-panel">
-	<h3>{$_('tailcat.title')}</h3>
+<section class="tailcat-panel" aria-labelledby="tailcat-panel-title">
+	<h3 id="tailcat-panel-title">{$_('tailcat.title')}</h3>
 	<p class="muted">
 		{$_('tailcat.intro')}
 		
@@ -145,7 +146,7 @@
 			<span class={`dot ${status.running ? 'on' : status.enabled ? 'warn' : 'off'}`}></span>
 			<span>
 				{#if status.running}
-					{$_('tailcat.running')}
+					{$_('tailcat.running')}{status.lastError ? $_('tailcat.last_error', { values: { error: status.lastError } }) : ''}
 				{:else if status.enabled}
 					{$_('tailcat.enabled_not_running')}{status.lastError ? $_('tailcat.last_error', { values: { error: status.lastError } }) : ''}.
 				{:else}
@@ -211,14 +212,19 @@
 				</thead>
 				<tbody>
 					{#each status.keys as key (key.id)}
+						{@const access = tailcatKeyAccess(key)}
 						<tr>
-							<td>{key.userId}</td>
-							<td><code title={key.publicKey}>{shortKey(key.publicKey)}</code></td>
-							<td>{key.label ?? '—'}</td>
-							<td>{new Date(key.createdAt).toLocaleString()}</td>
-							<td>{key.allowed === false ? $_('tailcat.blocked') : $_('tailcat.allowed')}</td>
+							<td data-label={$_('upop.role_member')}>{key.userId}</td>
+							<td data-label={$_('tailcat.th_key')}><code title={key.publicKey}>{shortKey(key.publicKey)}</code></td>
+							<td data-label={$_('map.label')}>{key.label ?? '—'}</td>
+							<td data-label={$_('tailcat.th_added')}>{new Date(key.createdAt).toLocaleString()}</td>
+							<td data-label={$_('tailcat.th_access')} class="access">
+								{access.state === 'blocked' ? $_('tailcat.blocked') : access.state === 'allowed' ? $_('tailcat.allowed') : access.state === 'unknown' ? $_('tailcat.access_unknown') : $_('tailcat.not_accepted')}
+								{#if access.reason}<p class="muted">{$_(TAILCAT_REASON_KEYS[access.reason])}</p>
+								{:else if access.state === 'unknown'}<p class="muted">{$_('tailcat.owner_check_failed')}</p>{/if}
+							</td>
 							{#if canManageAdmin}
-								<td>
+								<td class="key-actions">
 									<button disabled={busy} onclick={() => setAccess(key.id, key.allowed === false)}>{key.allowed === false ? $_('tailcat.allow') : $_('tailcat.block')}</button>
 									<button disabled={busy} onclick={() => doRevoke(key.id)}>{$_('tailcat.forget_key')}</button>
 								</td>
@@ -264,7 +270,7 @@
 			</div>
 		</div>
 	{/if}
-</div>
+</section>
 
 <style>
     .service-access { display: grid; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--w-line-strong); border-radius: calc(10px * var(--w-rs, 1)); }
@@ -274,7 +280,7 @@
 		flex-direction: column;
 		gap: 12px;
 		padding: 16px;
-		border: 1px solid var(--wabi-border, #2a2a35);
+		border: 1px solid var(--w-line-strong);
 		border-radius: 10px;
 	}
 	h3,
@@ -282,14 +288,16 @@
 		margin: 0;
 	}
 	.muted {
-		opacity: 0.7;
+		margin: 0;
+		color: var(--w-mute);
 		font-size: 0.9em;
+		overflow-wrap: anywhere;
 	}
 	.error {
-		color: #ff6b6b;
+		color: var(--w-danger);
 	}
 	.notice {
-		color: #6bcb77;
+		color: var(--w-text);
 	}
 	.status-row {
 		display: flex;
@@ -320,7 +328,7 @@
 	.address-box {
 		padding: 10px;
 		border-radius: 8px;
-		background: rgba(255, 255, 255, 0.04);
+		background: var(--w-sink);
 		display: flex;
 		flex-direction: column;
 		gap: 6px;
@@ -334,7 +342,59 @@
 	td {
 		text-align: left;
 		padding: 6px 10px;
-		border-bottom: 1px solid var(--wabi-border, #2a2a35);
+		border-bottom: 1px solid var(--w-line-strong);
+	}
+	button {
+		min-height: 34px;
+		padding: 6px 13px;
+		border: 1px solid var(--w-line-strong);
+		border-radius: calc(10px * var(--w-rs, 1));
+		background: var(--w-raise);
+		color: var(--w-text);
+		cursor: pointer;
+	}
+	button:disabled {
+		opacity: 0.45;
+		cursor: not-allowed;
+	}
+	button:focus-visible {
+		outline: 2px solid var(--w-accent);
+		outline-offset: 2px;
+	}
+	.service-access button {
+		justify-self: start;
+	}
+	.key-actions button {
+		margin: 2px;
+	}
+	/* The key list as blocks where six columns do not fit. */
+	@media (max-width: 900px) {
+		thead {
+			display: none;
+		}
+		table,
+		tbody,
+		tr,
+		td {
+			display: block;
+		}
+		tr {
+			padding: 8px 0;
+			border-bottom: 1px solid var(--w-line-strong);
+		}
+		td {
+			padding: 3px 0;
+			border: 0;
+			overflow-wrap: anywhere;
+		}
+		td[data-label]::before {
+			content: attr(data-label) ': ';
+			color: var(--w-mute);
+		}
+	}
+	.access p {
+		margin: 4px 0 0;
+		max-width: 26rem;
 	}
 	.audit {
 		list-style: none;
@@ -355,8 +415,8 @@
 		z-index: 100;
 	}
 	.modal {
-		background: var(--wabi-panel-bg, #1c1c24);
-		border: 1px solid var(--wabi-border, #2a2a35);
+		background: var(--w-bg2);
+		border: 1px solid var(--w-line-strong);
 		border-radius: 12px;
 		padding: 20px;
 		max-width: 460px;
