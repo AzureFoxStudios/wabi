@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { confirmAction, splitQuestion } from '$lib/confirm';
 	import { onMount, onDestroy, tick, createEventDispatcher } from 'svelte';
 	import { get } from 'svelte/store';
 	import { showToast } from '$lib/toast';
@@ -149,7 +150,7 @@
 	type PaymentSheetPrefill = { amountInput?: string | null; description?: string | null; customerRef?: string | null };
 
 	function openPaymentSheet(prefill: PaymentSheetPrefill = {}): void {
-		if (!paymentButtonEnabled) { alert('Sign in with a registered account to create payments.'); return; }
+		if (!paymentButtonEnabled) { showToast($_('ask.payments_sign_in'), 'info'); return; }
 		paymentSheetPrefillAmountInput = typeof prefill.amountInput === 'string' && prefill.amountInput.trim().length > 0 ? prefill.amountInput.trim() : null;
 		paymentSheetPrefillDescription = typeof prefill.description === 'string' ? prefill.description.trim() : '';
 		paymentSheetPrefillCustomerRef = typeof prefill.customerRef === 'string' ? prefill.customerRef.trim() : '';
@@ -292,11 +293,10 @@
 			setSearchInput: setChatSearchQuery,
 			openReaderSurface, openModelViewportSurface, openFullMapTab,
 			openPaymentSheet, dispatchLogout: () => dispatch('logout'),
-			onToggleDeletionMode: () => {
+			onToggleDeletionMode: async () => {
 				const next = !get(deletionModeStore);
 				if (next) {
-					const confirmed = window.confirm('Deletion mode removes messages immediately for everyone. Turn it on?');
-					if (!confirmed) return;
+					if (!(await confirmAction({ title: $_('ask.deletion_mode'), body: $_('ask.deletion_mode_body'), confirm: $_('ask.turn_on'), cancel: $_('common.cancel'), danger: true }))) return;
 				}
 				deletionModeStore.set(next);
 				if (next) showToast?.('Deletion mode on — click a message to remove it. Esc exits.', 'info');

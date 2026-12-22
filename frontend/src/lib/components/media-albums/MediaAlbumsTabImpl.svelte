@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { confirmAction, splitQuestion } from '$lib/confirm';
 	import { _ } from '$lib/i18n';
 	import './MediaAlbumsTabImpl.css';
 	import EmptyState from '../ui/EmptyState.svelte';
@@ -676,7 +677,7 @@
 			return;
 		}
 		const label = album?.name || `#${albumId}`;
-		if (!confirm($_('media_albums.confirm_delete_album', { values: { name: label } }))) return;
+		if (!(await confirmAction({ ...splitQuestion($_('media_albums.confirm_delete_album', { values: { name: label } })), confirm: $_('ask.delete'), cancel: $_('common.cancel'), danger: true })) || isDeletingAlbum) return;
 
 		isDeletingAlbum = true;
 		clearSuccess();
@@ -726,7 +727,7 @@
 			return;
 		}
 		const label = item?.attachmentName || $_('media_albums.item_fallback', { values: { id: itemId } });
-		if (!confirm($_('media_albums.confirm_delete_item', { values: { name: label } }))) return;
+		if (!(await confirmAction({ ...splitQuestion($_('media_albums.confirm_delete_item', { values: { name: label } })), confirm: $_('ask.delete'), cancel: $_('common.cancel'), danger: true }))) return;
 
 		deletingItemId = itemId;
 		clearSuccess();

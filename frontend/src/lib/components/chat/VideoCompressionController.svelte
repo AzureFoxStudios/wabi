@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { showToast } from '$lib/toast';
 	import { onDestroy } from 'svelte';
 	import { getTauriPlatform, isTauriRuntime } from '$lib/tauri-platform';
 	import {
@@ -91,8 +92,9 @@
 				inputBytes: file.size,
 				failureCode: 'input_above_runtime_limit'
 			});
-			alert(
-				`"${file.name}" is ${formatFileMb(file.size)} MB. ${runtimeProfile.label} runtime keeps very large videos uncompressed to reduce device heat and instability.`
+			showToast(
+				`"${file.name}" is ${formatFileMb(file.size)} MB. ${runtimeProfile.label} runtime keeps very large videos uncompressed to reduce device heat and instability.`,
+				'info'
 			);
 			return file;
 		}

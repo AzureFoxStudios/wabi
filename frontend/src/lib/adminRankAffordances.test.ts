@@ -41,7 +41,7 @@ function fakeSend(answers: Answer[]) {
 }
 function fakeAsk(answer: boolean) {
 	const asked: string[] = [];
-	return { asked, ask: (name: string) => { asked.push(name); return answer; } };
+	return { asked, ask: async (name: string) => { asked.push(name); return answer; } };
 }
 
 test('a private chat removal is resent once with the chat id after the owner accepts', async () => {

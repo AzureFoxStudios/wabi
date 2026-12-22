@@ -44,7 +44,7 @@ type RemovalAnswer = { status: number; body: unknown };
  */
 export async function removeWithPrivateChatConfirm(
 	send: (confirmId?: string) => Promise<RemovalAnswer>,
-	ask: (name: string) => boolean,
+	ask: (name: string) => Promise<boolean>,
 ): Promise<'done' | 'declined' | RemovalAnswer> {
 	let answer = await send();
 	const body = answer.body as { code?: unknown; conversationId?: unknown; conversationName?: unknown } | null;
@@ -54,7 +54,7 @@ export async function removeWithPrivateChatConfirm(
 		typeof body.conversationId === 'string' &&
 		typeof body.conversationName === 'string'
 	) {
-		if (!ask(body.conversationName)) return 'declined';
+		if (!(await ask(body.conversationName))) return 'declined';
 		answer = await send(body.conversationId);
 	}
 	return answer.status >= 200 && answer.status < 300 ? 'done' : answer;

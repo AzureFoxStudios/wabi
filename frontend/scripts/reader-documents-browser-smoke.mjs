@@ -19,7 +19,7 @@ try {
     for(const relative of [
         'src/lib/components/ReaderTab.svelte','src/lib/components/ReaderDocumentWorkbench.svelte',
         'src/lib/components/ReaderTabImpl.svelte','src/lib/components/ReaderImportSheet.svelte',
-        'src/lib/components/ReaderIcon.svelte','src/lib/components/ReaderImageAnnotator.svelte','src/lib/components/readerTabHelpers.ts',
+        'src/lib/components/ReaderIcon.svelte','src/lib/components/ReaderImageAnnotator.svelte', 'src/lib/ask.ts', 'src/lib/components/AskDialog.svelte', 'src/lib/components/BaseModal.svelte', 'src/lib/components/ui/Icon.svelte', 'src/lib/components/ui/icons.ts', 'src/lib/actions/modalFocus.ts', 'src/lib/actions/portal.ts','src/lib/components/readerTabHelpers.ts',
         'src/lib/components/readerDocumentTools.ts','src/lib/components/readerCode.css',
         'src/lib/readerWorkspace.ts','src/lib/readerDocuments.ts','src/lib/readerDocumentScope.ts',
         'src/lib/readerLibrary.ts','src/lib/readerCode.ts','src/lib/prism.ts','src/lib/privacy/remoteMedia.ts',

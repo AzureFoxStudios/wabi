@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { askText } from '$lib/ask';
 	import { _ } from '$lib/i18n';
 	import { createEventDispatcher } from 'svelte';
 	import { activeServerUrl } from '$lib/serverUrl';
@@ -54,11 +55,11 @@
 		const bounds = svg!.getBoundingClientRect();
 		return { x: Math.max(0, Math.min(naturalWidth, (event.clientX - bounds.left) * naturalWidth / bounds.width)), y: Math.max(0, Math.min(naturalHeight, (event.clientY - bounds.top) * naturalHeight / bounds.height)), pressure: event.pressure || 0.5 };
 	}
-	function pointerDown(event: PointerEvent): void {
+	async function pointerDown(event: PointerEvent): Promise<void> {
 		if (!naturalWidth || !naturalHeight || mode === 'read' || mode === 'erase') return;
 		const p = point(event);
 		if (mode === 'note') {
-			const text = window.prompt($_('rann.note_prompt'))?.trim();
+			const text = await askText({ title: $_('rann.note_prompt'), multiline: true, maxLength: 500, confirm: $_('common.save'), cancel: $_('common.cancel') });
 			if (text) { remember(); marks = [...marks, { id: makeId(), kind: 'note', color, x: p.x, y: p.y, text: text.slice(0, 500) }]; save(); }
 			return;
 		}
