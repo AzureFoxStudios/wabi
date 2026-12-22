@@ -930,7 +930,7 @@
 							<div class="w-srow__text">
 								<p class="w-srow__label">{$_('chset.entry_mode_label')}</p>
 								<p class="w-srow__hint">
-									{$_('chset.entry_mode_hint')}{#if !canManageVoiceSettings} {$_('chset_model.managers_only_hint')}{/if}
+									{$_('chset.entry_mode_hint')}{#if !canManageVoiceSettings}{' '}{$_('chset_model.managers_only_hint')}{/if}
 								</p>
 							</div>
 							<div class="w-srow__control">
@@ -941,7 +941,7 @@
 							<div class="w-srow__text">
 								<p class="w-srow__label">{$_('chset.listen_only_speakers_label')}</p>
 								<p class="w-srow__hint">
-									{$_('chset.listen_only_speakers_hint')}{#if !canManageVoiceSettings} {$_('chset_model.managers_only_hint')}{:else if !canSetOwnerOnlySpeakers} {$_('chset.listen_only_owner_hint')}{/if}
+									{$_('chset.listen_only_speakers_hint')}{#if !canManageVoiceSettings}{' '}{$_('chset_model.managers_only_hint')}{:else if !canSetOwnerOnlySpeakers}{' '}{$_('chset.listen_only_owner_hint')}{/if}
 								</p>
 							</div>
 							<div class="w-srow__control">

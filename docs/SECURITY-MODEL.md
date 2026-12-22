@@ -391,6 +391,31 @@ feedback and albums, and ending presentations in community channels
 (`AppState::outranks_or_peer`). The DM and group fences are unchanged: the switch
 gives no power inside a DM or group.
 
+**Who may speak in a voice room** (branch `claude/voice-room-rules` only). Every
+path asks the same questions: the built-in relay on each packet, LiveKit when it
+gives out or refreshes a permission, and browser-to-browser shares when one is
+started or offered.
+
+- A staff mute or deafen is read for the room and every voice room above it
+  (`WdbAdapter::voice_lineage`). A missing room, a loop or an unreadable row above
+  it refuses.
+- A lift from a room below is refused, and only the owner may unlink a voice room
+  while a restriction above it is in force. So a restriction is not shed by
+  moving, unlinking, joining again or restarting the server.
+- Every move is admitted under the destination's rules, a move by staff and the
+  closing of breakout rooms included. Before, those two let an altered app speak
+  in a listen-only room.
+- `voice-self-restrictions` goes only to the devices of the person concerned that
+  are in the room. `GET /api/voice-policy/{room}/restrictions/{person}` answers
+  staff who can open the room. Neither names a room its reader cannot open.
+
+Limits: the listen-only rule and a person's role are read when they join, so a
+demoted admin keeps speaking until they leave the room. A browser-to-browser share
+that is already running ends because the other people's apps close it; an altered
+app could keep it open. The same goes for somebody deafened while they watch one.
+LiveKit is experimental, off by default, and was tested against a stand-in, not a
+real LiveKit server.
+
 The legacy always-true stub has been removed — `is_admin` is now a genuine gate
 used by both REST handlers (`api/payments/mod.rs:215` `is_admin_user`) and the
 live socketio handlers (`wiring_handlers.rs`, `dm_moderation.rs`).

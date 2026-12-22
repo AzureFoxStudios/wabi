@@ -66,6 +66,25 @@ The same `admin_policies.json` can hold `bot_activity_log`, on the audit branch 
 
 `ai_spaces.json` in the data directory says which rooms AI accounts may not open, when each room last opened to them again, and who made the last 500 changes. Keep it with the rest of the data. Without the file every room is open to AI accounts that were let in, and old human-space chat becomes readable to them. Restoring an older copy can bring back old marks and lose those times, with the same effect: after a restore, check the rooms in Admin › Channels before you switch bots on. While the file cannot be read, AI accounts are kept out of every community room; people are not affected. Repair the file, or let the owner use "Reset AI settings" in Admin › Channels, which keeps the unreadable file under another name. Either way, chat, forum posts and reactions written before that moment stay hidden from AI accounts. A repair is recognised by the empty file `ai_spaces.json.damaged` next to it, which the server removes itself; replacing the whole data directory from a backup takes that file away too, and then the times in the backup hold.
 
+## Voice room rules
+
+Two files in the data directory hold the rules of voice rooms. Keep them together.
+
+- `voice_policies.json`: capacity, focused audio, and how people come in (open, start muted, listen only).
+- `voice_listen_only_speakers.json`: who may still speak in a room while it is listen-only (`owner`, `admins` or `moderators`). On the branch `claude/voice-room-rules` only.
+
+What happens when something is missing or broken:
+
+| Situation | What Wabi does |
+|---|---|
+| The second file, or a room in it, is missing | A listen-only room lets only the owner speak. Any other room counts as "the owner and admins". |
+| Either file cannot be read, or holds a word Wabi does not know | Nobody can join or be moved into any voice room, and the room settings cannot be saved. |
+| Repair | Stop the server. Correct the file, or move it away. Start the server. Without the second file listen-only rooms are at their strictest. Without the first file every room is open. |
+
+**Going back to the previous version.** It does not know the second file. It leaves the file alone, and a listen-only room then silences everybody, the owner included. Nothing opens. When you return to the newer version, the choices are there again, also when rooms were saved in between. Two things to know: a room that was made listen-only by the previous version and has no saved choice lets only the owner speak afterwards; and a backup or an experimental standby copy made by the previous version does not carry the second file.
+
+Mutes and deafens that staff put on somebody are stored as before, and still per room. The newer version also applies them in the rooms under that room. The previous version does not: after going back, somebody muted in the main room can speak in its breakout rooms again. The mute itself is not lost.
+
 ## Voice moderation upgrade recovery
 
 Older server builds committed mute/deafen events without projecting them into

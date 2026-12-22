@@ -1,6 +1,6 @@
 # Voice rooms follow the owner's rules about who may speak
 
-Status: design, written before the code. On branch `claude/voice-room-rules` only.
+Status: built. Written before the code. On branch `claude/voice-room-rules` only.
 Owner's answers: questions 19, 20 and 21 in
 `2026-12-12-authorization-build-decisions.md`. Tasks: the nine `q19-`, `q20-` and
 `q21-` records in `docs/audits/evidence/2026-12-authz/results/round8-build-order.json`.
@@ -80,8 +80,8 @@ rule in place.
 
 A mute sends `screen-share-stopped` to the others in the room and in the rooms
 below it, if they can open that room. Starting a share or sending its offer is also
-refused for somebody who only listens there or is timed out, so this path follows
-the relay and LiveKit.
+refused for somebody who only listens there or is timed out, and no share is set up
+towards somebody staff deafened, so this path follows the relay and LiveKit.
 
 ## Saying why
 

@@ -640,6 +640,21 @@ async fn voice_share_refusal(state: &SioState, user_id: i64, socket_id: &str, da
     listens.then_some("You can only listen in this voice room, so you cannot share your screen here")
 }
 
+/// Whether staff deafened this account in the Voice room `data` names (or that
+/// cannot be read). As on the relay and LiveKit, nothing from the room reaches
+/// it then, so no new browser-to-browser share is set up towards it.
+async fn voice_share_receiver_deafened(state: &SioState, stable_id: &str, data: &Value) -> bool {
+    let Some(channel_id) = data.get("channelId").and_then(Value::as_str).filter(|id| !id.is_empty()) else { return false; };
+    match state.app.wdb.get_channel(channel_id).await {
+        Ok(Some(channel)) if channel.channel_kind == wabidb::domain::ChannelKind::Voice => {}
+        _ => return false,
+    }
+    match stable_id.strip_prefix("user-").and_then(|id| id.parse::<u64>().ok()) {
+        Some(user_id) => !matches!(state.app.wdb.is_user_deafened(channel_id, user_id).await, Ok(false)),
+        None => true,
+    }
+}
+
 async fn scoped_screen_share_audience(socket: &SocketRef, state: &SioState, data: &Value) -> Option<(String, Vec<(String, String)>)> {
     let direct_target = data.get("targetUserId").and_then(Value::as_str);
     if !scoped_signaling_consent(state, socket, direct_target, data).await { return None; }
@@ -921,6 +936,11 @@ async fn on_webrtc_offer(socket: SocketRef, data: Value, state: SioState, io: So
         warn!("[sio] webrtc-offer refused: socket {} ({}): {}", socket.id, sender_id, reason);
         return;
     }
+    let receiver = state.connected_users.read().await.get(&target_id).map(|u| u.stable_id.clone()).unwrap_or_else(|| target_id.clone());
+    if voice_share_receiver_deafened(&state, &receiver, &data).await {
+        warn!("[sio] webrtc-offer dropped: {} is deafened by staff in the voice room", receiver);
+        return;
+    }
 
     let _ = io
         .to(target_id)
@@ -955,6 +975,11 @@ async fn on_webrtc_answer(socket: SocketRef, data: Value, state: SioState, io: S
             "[sio] webrtc-answer consent denied: socket {} ({}) -> {}",
             socket.id, sender_id, target_id
         );
+        return;
+    }
+
+    if voice_share_receiver_deafened(&state, &sender_id, &data).await {
+        warn!("[sio] webrtc-answer refused: {} is deafened by staff in the voice room", sender_id);
         return;
     }
 

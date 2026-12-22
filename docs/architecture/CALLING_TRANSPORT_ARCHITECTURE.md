@@ -315,9 +315,13 @@ contract.
 Open item: P2P screen share in a voice channel (webviews without WebCodecs) can
 carry screen audio directly between browsers, where relay deafen and
 listen-only publish rules do not apply. A server-muted sender's
-`start-screen-share` and `webrtc-offer` are refused in voice rooms (Q20);
-deafen, timeout and listen-only on that path remain open, and a share
-connected before the mute is not yet ended by it.
+`start-screen-share` and `webrtc-offer` are refused in voice rooms (Q20). On the
+branch `claude/voice-room-rules` only: the same goes for somebody who is timed out
+or only listens there, no share is set up towards somebody staff deafened, and a
+mute sends `screen-share-stopped` to the other people in the room and in the
+rooms under it, so a share connected before the mute ends. That last part relies
+on the viewers' apps closing the connection; a modified app could ignore it. A
+share that already runs towards somebody who is deafened later is not ended.
 
 ## Group media ownership and signaling scope (2026-09-08)
 

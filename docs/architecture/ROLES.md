@@ -23,6 +23,25 @@ Rules:
 
 Staff ranks follow a strict ladder: an account uses a staff power only on an account it strictly outranks, so by default an admin cannot act on another admin. The owner has one switch under Admin, Roles, "Admins can act on other admins" (in `main` since 22 December 2026; not tried on real devices). It is off by default, only the owner can change it, and turning it on asks for the owner's password. While it is on, an admin can do these things to a different admin who is not the owner: give them the Moderator or Member role (which takes their admin role away); mute, deafen, kick or move them in voice channels and close breakout rooms they are in (not while the owner is in one or created one); lift a voice mute or deafen whose record names someone other than the current owner as the one who placed it; delete or pin their messages and delete their forum posts, gallery works, feedback on gallery works and albums in community channels (deleting their album or gallery work also removes what others, the owner included, added to it); and end their presentation in a community channel (not one the owner created or is presenting). Nobody but the owner makes anyone an admin, and an admin listed in the server configuration cannot be moved off Admin in the app. The switch gives no power inside DMs or groups, and nothing over the owner. Listed roles are not affected: the statements above about who gives or takes them stay as they are, switch or not. The full list of what stays the owner's is in the [authorization adjudication plan](../plans/2026-12-08-authorization-adjudication.md#the-admins-on-admins-switch-as-built-branch-2026-12-09).
 
+## Voice rooms
+
+On the branch `claude/voice-room-rules` only.
+
+| Action | Who |
+|---|---|
+| Mute, deafen, or lift either | The owner and admins, on somebody of lower rank |
+| See in which room a mute or deafen was put | The owner, admins and moderators who can open the room |
+| Choose how people come in (open, start muted, listen only) | The owner and admins |
+| Choose who speaks in a listen-only room: "the owner and admins" or "the owner, admins and moderators" | The owner and admins |
+| Choose "only the owner", change away from it, or start or end listen-only while it is chosen | The owner |
+
+- The owner can always speak in a listen-only room. No setting an admin can change silences the owner.
+- A mute or deafen holds in the room where it was put and in every voice room under it, its breakout rooms included. It is lifted where it was put. A voice room that is placed under another one takes on the mutes of the room above.
+- While anybody is muted or deafened in the room above, only the owner can take a voice room out from under it.
+- A person's own mute and deafen come along when they are moved. A mute that only the room caused does not.
+- A timeout or a staff mute wins over the listen-only choice.
+- A changed choice or a changed role counts from the next time that person joins.
+
 ## Role reactions
 
 Staff can link emoji on a message to listed roles (message menu, "Role reactions…"). The linked emoji are shown under the message with the role's name. They do so only on their own messages or on messages by an account they strictly outrank; that holds for clearing the links too.

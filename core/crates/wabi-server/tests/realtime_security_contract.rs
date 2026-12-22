@@ -6744,6 +6744,20 @@ async fn a_listener_or_timed_out_person_cannot_start_a_peer_screen_share() {
     mallory_c.emit("webrtc-offer", offer("timeout", &carol)).await;
     mallory_c.barrier().await;
     assert!(!saw(&mut carol, "webrtc-offer").await, "{:?}", carol.events);
+
+    // Deafened by staff: no share is set up towards that person either.
+    let carol_uid = state.wdb.get_user_by_username("stage share carol").await.unwrap().unwrap().user_id;
+    enter_voice(&mut bob, &room).await;
+    enter_voice(&mut carol, &room).await;
+    bob.emit("webrtc-offer", offer("hears it", &carol)).await;
+    assert_eq!(carol.event("webrtc-offer").await["offer"]["sdp"], "hears it");
+    state.wdb.deafen_user(&room, owner, carol_uid).await.unwrap();
+    bob.emit("webrtc-offer", offer("deafened", &carol)).await;
+    bob.barrier().await;
+    carol.emit("webrtc-answer", json!({"channelId": room, "targetId": bob.socket_id, "answer": {"type": "answer", "sdp": "deafened"}})).await;
+    carol.barrier().await;
+    assert!(!saw(&mut carol, "webrtc-offer").await, "{:?}", carol.events);
+    assert!(!saw(&mut bob, "webrtc-answer").await, "{:?}", bob.events);
 }
 
 #[tokio::test(flavor = "current_thread")]
