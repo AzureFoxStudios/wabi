@@ -1024,3 +1024,262 @@ async fn lifting_one_ban_leaves_rooms_alone_where_another_still_holds() {
     assert_eq!(release["mode"], "release");
     assert_eq!(named_rooms(&release), rooms_of(&f, &[&f.channels[0]]).await);
 }
+
+/// Who is in which room of a stand-in for LiveKit's room service, by room name.
+/// It answers the three calls the Media Node makes, in the shapes that
+/// scripts/tests/test_wabi_media_node.py wrote down from LiveKit's own code. It is
+/// not LiveKit: it says who was asked to leave, not that a call really ended.
+#[derive(Clone, Default)]
+struct StandIn(Arc<std::sync::Mutex<std::collections::BTreeMap<String, Vec<String>>>>);
+
+impl StandIn {
+    fn enter(&self, room: &str, identity: &str) {
+        self.0.lock().unwrap().entry(room.into()).or_default().push(identity.into());
+    }
+
+    fn has(&self, room: &str, identity: &str) -> bool {
+        self.0.lock().unwrap().get(room).is_some_and(|people| people.iter().any(|one| one == identity))
+    }
+
+    async fn gone(&self, room: &str, identity: &str, within: Duration) {
+        let left = async {
+            while self.has(room, identity) {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        if tokio::time::timeout(within, left).await.is_err() {
+            panic!("{identity} is still in the call after {within:?}");
+        }
+    }
+
+    async fn serve(&self) -> String {
+        async fn answer(
+            axum::extract::State(this): axum::extract::State<StandIn>,
+            axum::extract::Path(method): axum::extract::Path<String>,
+            axum::Json(body): axum::Json<Value>,
+        ) -> (StatusCode, axum::Json<Value>) {
+            let mut rooms = this.0.lock().unwrap();
+            let room = body["room"].as_str().unwrap_or("");
+            let answer = match method.as_str() {
+                "ListRooms" => {
+                    json!({"rooms": rooms.keys().map(|name| json!({"name": name})).collect::<Vec<_>>()})
+                }
+                // Everybody has joined just now, so the join time alone removes nobody.
+                "ListParticipants" => json!({"participants": rooms.get(room).into_iter().flatten()
+                    .map(|identity| json!({"identity": identity,
+                        "joined_at": chrono::Utc::now().timestamp().to_string()}))
+                    .collect::<Vec<_>>()}),
+                "RemoveParticipant" => {
+                    let people = rooms.entry(room.into()).or_default();
+                    let before = people.len();
+                    people.retain(|identity| *identity != body["identity"]);
+                    if people.len() == before {
+                        return (StatusCode::NOT_FOUND, axum::Json(json!({"code": "not_found"})));
+                    }
+                    json!({})
+                }
+                _ => return (StatusCode::NOT_FOUND, axum::Json(json!({"code": "bad_route"}))),
+            };
+            (StatusCode::OK, axum::Json(answer))
+        }
+        let routes = Router::new()
+            .route("/twirp/livekit.RoomService/{method}", axum::routing::post(answer))
+            .with_state(self.clone());
+        serve(routes).await
+    }
+}
+
+/// Serve on a free local port and return `127.0.0.1:<port>`.
+async fn serve(routes: Router) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    tokio::spawn(async move {
+        let routes = routes.into_make_service_with_connect_info::<std::net::SocketAddr>();
+        axum::serve(listener, routes).await.unwrap();
+    });
+    address
+}
+
+/// The real scripts/wabi-media-node.py as its own process, stopped when dropped.
+struct MediaNode {
+    process: std::process::Child,
+    log: std::path::PathBuf,
+}
+
+impl MediaNode {
+    /// Start it, pair it with this server, and wait until the server lists it.
+    async fn start(f: &Fixture, livekit: &str) -> (Self, String) {
+        use wabi_server::nodes::NodeCapability;
+        let pairing = f
+            .state
+            .node_registry
+            .create_pairing_token("real node".into(), vec![NodeCapability::MediaRelay], Duration::from_secs(60))
+            .await
+            .unwrap();
+        let server = serve(Router::new().nest("/api", f.app.clone())).await;
+        let dir = Path::new(&f.state.config.data_dir).join("media-node");
+        std::fs::create_dir(&dir).unwrap();
+        let config = dir.join("config.json");
+        std::fs::write(
+            &config,
+            json!({
+                "name": "test", "provider": "livekit", "sfuEndpoint": format!("ws://{livekit}"),
+                "sharing": "private", "pollSeconds": 1, "heartbeatSeconds": 5,
+                "authorities": [{"url": format!("http://{server}"), "name": "ours", "pairingToken": pairing.token}],
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let log = dir.join("log");
+        let out = std::fs::File::create(&log).unwrap();
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../scripts/wabi-media-node.py");
+        let process = std::process::Command::new("python3")
+            .arg(script)
+            .arg("--config")
+            .arg(&config)
+            .arg("--state-dir")
+            .arg(dir.join("state"))
+            .env("LIVEKIT_API_KEY", "test-key")
+            .env("LIVEKIT_API_SECRET", "test-secret-of-at-least-32-characters")
+            .env("NO_PROXY", "127.0.0.1")
+            .stdout(out.try_clone().unwrap())
+            .stderr(out)
+            .spawn()
+            .expect("this test runs scripts/wabi-media-node.py and needs python3");
+        let this = Self { process, log };
+        let owner = token(&f.state, f.owner, &new_sign_in());
+        for _ in 0..200 {
+            let (_, listed) = request(&f.app, "GET", "/nodes/media-advertisements", Some(&owner), Value::Null).await;
+            let nodes = f.state.node_registry.list_nodes().await;
+            let ours = nodes.iter().find(|node| node.display_name == "ours");
+            if let Some(node) = ours.filter(|node| listed.to_string().contains(&node.node_id)) {
+                return (this, node.node_id.clone());
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the Media Node did not pair: {}", this.log());
+    }
+
+    fn log(&self) -> String {
+        std::fs::read_to_string(&self.log).unwrap_or_default()
+    }
+}
+
+impl Drop for MediaNode {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
+}
+
+/// From a ban in the server to the request the Media Node makes, with both real
+/// programs and only LiveKit played by a stand-in.
+#[tokio::test]
+async fn a_sign_out_reaches_the_room_service_through_the_real_media_node() {
+    let f = Fixture::new().await;
+    let livekit = StandIn::default();
+    let (node, node_id) = MediaNode::start(&f, &livekit.serve().await).await;
+    let mut rooms = Vec::new();
+    for channel in &f.channels[..2] {
+        let room = f.state.media_registry.find_by_channel(channel).await.unwrap();
+        rooms.push(f.state.media_registry.assign_room(&room.room_id, &node_id, None).await.unwrap());
+    }
+    let (first, second) = (&rooms[0].external_room_name, &rooms[1].external_room_name);
+    let foreign = "wabi-tenant-of-somebody-else-room-1";
+    let (phone, laptop) = (new_sign_in(), new_sign_in());
+    let on_phone = f.joined(f.member, &phone, &f.channels[0], 60).await;
+    let on_laptop = f.joined(f.member, &laptop, &f.channels[1], 60).await;
+    // The server was restarted since this one joined, and does not remember it.
+    let forgotten = livekit_device_identity(f.member as i64, Some(&laptop), "forgotten");
+    let owner = f.joined(f.owner, &new_sign_in(), &f.channels[0], 60).await;
+    livekit.enter(first, &on_phone);
+    livekit.enter(first, &owner);
+    livekit.enter(second, &on_laptop);
+    livekit.enter(foreign, &on_phone);
+
+    // One device signs out: only that one leaves.
+    f.state.end_sign_in(phone).await.unwrap();
+    livekit.gone(first, &on_phone, Duration::from_secs(10)).await;
+    assert!(livekit.has(second, &on_laptop));
+
+    // A ban takes the rest. Both devices joined "just now", so this also shows that
+    // the exact name reaches a device that the join time would spare.
+    livekit.enter(second, &forgotten);
+    f.state.revoke_user(f.member as i64).await.unwrap();
+    livekit.gone(second, &on_laptop, Duration::from_secs(10)).await;
+    assert!(livekit.has(first, &owner), "somebody who was not signed out was removed");
+    assert!(livekit.has(foreign, &on_phone), "another community's room was touched");
+    let jobs = f.state.job_queue.list_jobs(None).await;
+    for job in jobs.iter().filter(|job| job.payload["operation"] == "remove_participants") {
+        // The third room is on another node, which claims nothing here.
+        if job.payload["assignedNodeId"] == node_id {
+            assert_eq!(job.status, wabi_server::jobs::JobStatus::Completed, "{job:?}\n{}", node.log());
+        }
+    }
+}
+
+/// The member's app: it joins through Wabi and gets a join token that the real
+/// Media Node signed, then enters the stand-in under the name in that token.
+#[cfg(feature = "experimental-livekit-broker")]
+async fn join_call(f: &Fixture, client: &mut SocketClient, access: &str, livekit: &StandIn) -> (String, String) {
+    client.emit("voice-channel-join", json!({"channelId": f.channels[0]})).await;
+    client.event("voice-channel-admitted").await;
+    let body = json!({"channelId": f.channels[0], "socketId": client.socket_id});
+    let (status, token) = request(&f.app, "POST", "/media/livekit/token", Some(access), body).await;
+    assert_eq!(status, StatusCode::OK, "{token}");
+    let (room, identity) = (token["roomName"].as_str().unwrap(), token["identity"].as_str().unwrap());
+    livekit.enter(room, identity);
+    (room.to_owned(), identity.to_owned())
+}
+
+/// The node looks for people who came back at random times, at most 30 seconds apart.
+#[cfg(feature = "experimental-livekit-broker")]
+const NEXT_LOOK: Duration = Duration::from_secs(33);
+
+#[cfg(feature = "experimental-livekit-broker")]
+async fn call_on_the_real_node() -> (Fixture, StandIn, MediaNode) {
+    let f = Fixture::new().await;
+    let livekit = StandIn::default();
+    let (node, node_id) = MediaNode::start(&f, &livekit.serve().await).await;
+    let room = f.state.media_registry.find_by_channel(&f.channels[0]).await.unwrap();
+    f.state.media_registry.assign_room(&room.room_id, &node_id, None).await.unwrap();
+    (f, livekit, node)
+}
+
+#[tokio::test]
+#[cfg(feature = "experimental-livekit-broker")]
+async fn after_a_kick_only_wabi_lets_the_person_back_into_the_call() {
+    let (f, livekit, node) = call_on_the_real_node().await;
+    let (_, moderator) = staff(&f, "moderator", "Moderator").await;
+    let access = token(&f.state, f.member, &new_sign_in());
+    let mut member = SocketClient::connect(&f.app, &access).await;
+    let (room, device) = join_call(&f, &mut member, &access, &livekit).await;
+    kick(&moderator, &f.channels[0], f.member).await;
+    livekit.gone(&room, &device, Duration::from_secs(10)).await;
+    // An altered app comes back with the token it still has.
+    livekit.enter(&room, &device);
+    livekit.gone(&room, &device, NEXT_LOOK).await;
+    // The person joins again in Wabi and stays.
+    join_call(&f, &mut member, &access, &livekit).await;
+    tokio::time::sleep(NEXT_LOOK).await;
+    assert!(livekit.has(&room, &device), "thrown out after joining again: {}", node.log());
+}
+
+#[tokio::test]
+#[cfg(feature = "experimental-livekit-broker")]
+async fn a_channel_ban_holds_in_the_call_until_it_is_lifted() {
+    let (f, livekit, node) = call_on_the_real_node().await;
+    let access = token(&f.state, f.member, &new_sign_in());
+    let mut member = SocketClient::connect(&f.app, &access).await;
+    let (room, device) = join_call(&f, &mut member, &access, &livekit).await;
+    let action = report_action(&f, &f.channels[0], f.member).await;
+    act(&f, &action, "channel_ban").await;
+    livekit.gone(&room, &device, Duration::from_secs(10)).await;
+    livekit.enter(&room, &device);
+    livekit.gone(&room, &device, NEXT_LOOK).await;
+    act(&f, &action, "lift_channel_ban").await;
+    f.removals().await;
+    join_call(&f, &mut member, &access, &livekit).await;
+    tokio::time::sleep(NEXT_LOOK).await;
+    assert!(livekit.has(&room, &device), "thrown out after the ban was lifted: {}", node.log());
+}
