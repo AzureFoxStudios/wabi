@@ -451,6 +451,34 @@ struct LoginRequest {
     password: String,
 }
 
+/// The account whose permanent handle was typed, for a sign-in that matches no
+/// name. A handle that is also another account's name signs nobody in: the
+/// person typing it may mean that name. New accounts cannot clash like this,
+/// older ones can.
+async fn account_by_handle(state: &AppState, typed: &str) -> Result<Option<wabidb::domain::User>> {
+    use wabidb::projections::users::{names_clash, Clash};
+    let Ok(handle) = account_handle(typed) else { return Ok(None) };
+    let accounts = state.wdb.list_users().await
+        .map_err(|e| AppError::Internal(format!("wdb list_users: {e}")))?;
+    let mut found = None;
+    for account in &accounts {
+        if account.handle.as_deref() != Some(handle.as_str())
+            || !account.is_active || account.password_hash.is_empty()
+            || state.bot_registry.is_bot(account.user_id).await
+        {
+            continue;
+        }
+        if found.is_some() {
+            return Ok(None);
+        }
+        found = Some(account);
+    }
+    let Some(found) = found else { return Ok(None) };
+    let named_like_it = accounts.iter().any(|other| other.user_id != found.user_id
+        && names_clash(&other.username, &handle, false) == Some(Clash::Exact));
+    Ok((!named_like_it).then(|| found.clone()))
+}
+
 /// Login user
 async fn handle_login(
     State(state): State<Arc<AppState>>,
@@ -493,6 +521,9 @@ async fn handle_login(
             if same.next().is_some() {
                 user = None;
             }
+        }
+        if user.is_none() {
+            user = account_by_handle(&state, trimmed).await?;
         }
         let user = user
             .ok_or_else(|| AppError::Unauthorized("Invalid username or password".into()))?;
