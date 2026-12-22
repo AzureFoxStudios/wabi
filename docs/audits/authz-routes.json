@@ -528,6 +528,41 @@
    "gate": null
   },
   {
+   "method": "POST",
+   "path": "/ai-connections",
+   "handler": "create",
+   "source": "core/crates/wabi-server/src/api/ai_connect.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/ai-connections/project/{channel_id}",
+   "handler": "list",
+   "source": "core/crates/wabi-server/src/api/ai_connect.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/ai-connections/{id}/allow",
+   "handler": "allow",
+   "source": "core/crates/wabi-server/src/api/ai_connect.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/ai-connections/{id}/remove",
+   "handler": "remove",
+   "source": "core/crates/wabi-server/src/api/ai_connect.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/ai-connections/{id}/review",
+   "handler": "review",
+   "source": "core/crates/wabi-server/src/api/ai_connect.rs",
+   "gate": null
+  },
+  {
    "method": "GET",
    "path": "/albums",
    "handler": "list_albums",

@@ -270,8 +270,10 @@ export function createConnector(raw, fetcher = fetch, { wholeServer = false } = 
   }
 }
 
-export function serve(call, input = process.stdin, output = process.stdout, { wholeServer = false } = {}) {
-  const offered = wholeServer ? { tools: wholeServerTools, instructions: wholeServerInstructions } : { tools, instructions };
+/** `profile` can offer other tools, another guide or another name. Without it: one Project's tools, or every room's with `wholeServer`. */
+export function serve(call, input = process.stdin, output = process.stdout, profile = {}) {
+  const { wholeServer = false, name: serverName = 'wabi-project' } = profile;
+  const { tools: catalog = wholeServer ? wholeServerTools : tools, instructions: guide = wholeServer ? wholeServerInstructions : instructions } = profile;
   let buffer = '', initialized = false;
   const pending = new Map();
   const send = value => output.write(`${JSON.stringify(value)}\n`);
@@ -288,10 +290,10 @@ export function serve(call, input = process.stdin, output = process.stdout, { wh
         if (initialized) throw new Error('Already initialized.');
         initialized = true;
         const supported = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
-        result = { protocolVersion: supported.includes(params.protocolVersion) ? params.protocolVersion : supported[0], capabilities: { tools: {} }, serverInfo: { name: 'wabi-project', version: '1.0.0' }, instructions: offered.instructions };
+        result = { protocolVersion: supported.includes(params.protocolVersion) ? params.protocolVersion : supported[0], capabilities: { tools: {} }, serverInfo: { name: serverName, version: '1.0.0' }, instructions: guide };
       } else if (!initialized) throw new Error('Initialize the connection first.');
       else if (method === 'ping') result = {};
-      else if (method === 'tools/list') result = { tools: offered.tools };
+      else if (method === 'tools/list') result = { tools: catalog };
       else if (method === 'tools/call') {
         try { const value = await call(params.name, params.arguments ?? {}, controller.signal);
           result = { content: [{ type: 'text', text: JSON.stringify(value) }] };

@@ -30,7 +30,6 @@ mock.module('$lib/calling', () => ({ startCall: () => {} }));
 const { requestServerRoleChange, adminRoleStepup } = await import('./serverRoleCommands');
 const { requestLiveRoleChange } = await import('./components/userListHelpers');
 const { assignRole } = await import('./presenceStore');
-const { projectBotHeaders } = await import('./projectAIConnectionHeaders');
 
 const options = { isCurrent: () => true, onInvalidated: () => () => {}, requestId: 'command-1' };
 
@@ -123,15 +122,5 @@ describe('asking for the password before making an administrator', () => {
 		expect(error.message).toBe('That password is not correct');
 		const offline = new Error('Failed to fetch');
 		expect(await adminRoleStepup('admin', { ask: async () => 'pw', mint: async () => { throw offline; }, wrongPassword: 'x' }).catch((e) => e)).toBe(offline);
-	});
-});
-
-describe('Project AI connection headers', () => {
-	test('create and project-access carry X-Stepup-Token, disable does not', () => {
-		for (const path of ['create', 'project-access']) {
-			expect(projectBotHeaders(path, 'account', 'proof')).toEqual({ 'Content-Type': 'application/json', Authorization: 'Bearer account', 'X-Stepup-Token': 'proof' });
-		}
-		expect(projectBotHeaders('disable', 'account', 'proof')).toEqual({ 'Content-Type': 'application/json', Authorization: 'Bearer account' });
-		expect(projectBotHeaders('create', 'account')).toEqual({ 'Content-Type': 'application/json', Authorization: 'Bearer account' });
 	});
 });

@@ -1,123 +1,117 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
- import { getAuthToken, onAuthSessionCleared } from '$lib/authSession';
- import { getServerUrl } from '$lib/serverUrl';
- import { currentUser } from '$lib/presenceIdentity';
- import { onMount } from 'svelte';
- import { requestStepupToken } from '$lib/api/stepup';
- import { projectBotHeaders } from '$lib/projectAIConnectionHeaders';
- import { createProjectAIConnection } from '$lib/projectAIConnectionSetup';
- import { ensureFreshAccessToken } from '$lib/api/authRefresh';
- let { channelId, onConnected = () => {} }: { channelId: string; onConnected?: () => void } = $props();
- type Connection = { version: number; serverUrl: string; channelId: string; botUserId: number; botToken: string; runtime: { harness: 'codex'; mode: 'existing_harness'; name: string; computer: string; workspace: string } };
- let expanded = $state(false), busy = $state(false), consent = $state(false), name = $state('codex-project');
- let connection: Connection | null = $state(null), error = $state(''), checked = $state(false);
- let computer = $state(''), workspace = $state('');
- // The owner's password, spent on one step-up just before create (question 11) and never kept.
- let password = $state('');
- let epoch = 0;
- let setupProject = '', setupToken: string | null = null;
- const setupCommand = 'codex mcp add wabi-project -- wabi-project-helper mcp --connection /path/to/wabi-project-connection.json';
- function retire() { epoch++; connection = null; setupToken = null; consent = false; password = ''; checked = false; busy = false; error = ''; }
- $effect(() => { if (channelId !== setupProject) { setupProject = channelId; retire(); } });
- onMount(() => onAuthSessionCleared(retire));
- function currentConnection() {
-  if (!connection || connection.channelId !== channelId || connection.serverUrl !== getServerUrl() || setupToken !== getAuthToken()) {
-   retire(); error = $_('pai.err_changed'); return null;
-  }
-  return connection;
- }
- async function connect() {
-  if (busy || !consent || !password) return;
-  const spent = password; password = '';
-  busy = true; error = ''; const ticket = ++epoch, origin = getServerUrl(), project = channelId, username = name.trim();
-  try {
-   const url = new URL(origin);
-   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) throw new Error($_('pai.err_https'));
-   // The sign-in token is renewed before the step-up and read after it (question 11 review).
-   const created = await createProjectAIConnection(
-    { origin, project, username, password: spent, isCurrent: (token) => ticket === epoch && origin === getServerUrl() && token === getAuthToken() && project === channelId },
-    { refresh: (server) => ensureFreshAccessToken(server), token: (server) => getAuthToken(server), stepup: requestStepupToken, fetch: (url, init) => fetch(url, init) },
-    { password: $_('pai.err_password'), signIn: $_('pai.err_signin'), owner: $_('pai.err_owner'), setup: $_('pai.err_setup'), changed: $_('pai.err_changed2') }
-   );
-   if (!created) return;
-   connection = { version: 1, serverUrl: origin, channelId: project, botUserId: created.botUserId, botToken: created.botToken,
-    runtime: { harness: 'codex', mode: 'existing_harness', name: username, computer: computer.trim(), workspace: workspace.trim() } };
-   setupToken = created.token;
-   checked = false; onConnected();
-  } catch (cause) {
-   if (ticket === epoch && origin === getServerUrl() && project === channelId) error = cause instanceof Error ? cause.message : $_('pai.err_setup');
-  } finally { if (ticket === epoch) busy = false; }
- }
- function download() {
-  const captured = currentConnection(); if (!captured) return;
-  const url = URL.createObjectURL(new Blob([JSON.stringify(captured, null, 2)], { type: 'application/json' }));
-  const link = document.createElement('a'); link.href = url; link.download = 'wabi-project-connection.json'; link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
- }
- async function testAccess() {
-  if (busy) return;
-  const captured = currentConnection(); if (!captured) return;
-  busy = true; error = ''; const ticket = epoch;
-  try {
-   for (const path of [`projects/${encodeURIComponent(captured.channelId)}/tasks`, `wiki/${encodeURIComponent(captured.channelId)}/pages`]) {
-    const response = await fetch(`${captured.serverUrl}/api/${path}`, { headers: { Authorization: `Bot ${captured.botToken}` } });
-    if (!response.ok) throw new Error($_('pai.err_refused'));
-    await response.body?.cancel();
-   }
-   if (ticket === epoch && captured === connection && captured.serverUrl === getServerUrl() && setupToken === getAuthToken()) checked = true;
-  } catch (cause) { if (ticket === epoch) { checked = false; error = cause instanceof Error ? cause.message : $_('pai.err_check'); } }
-  finally { if (ticket === epoch) busy = false; }
- }
- async function disconnect() {
-  if (busy) return;
-  const captured = currentConnection(); if (!captured) return;
-  busy = true; error = ''; const ticket = epoch, token = getAuthToken();
-  try {
-   const response = await fetch(`${captured.serverUrl}/api/bot/disable`, { method: 'POST', headers: projectBotHeaders('disable', token), body: JSON.stringify({ botUserId: captured.botUserId }) });
-   if (!response.ok) throw new Error($_('pai.err_revoke'));
-   if (ticket === epoch) { connection = null; checked = false; consent = false; onConnected(); }
-  } catch (cause) { if (ticket === epoch) error = cause instanceof Error ? cause.message : $_('pai.err_disconnect'); }
-  finally { if (ticket === epoch) busy = false; }
- }
+	import { onMount } from 'svelte';
+	import { getAuthToken, onAuthSessionCleared } from '$lib/authSession';
+	import { getServerUrl } from '$lib/serverUrl';
+	import { requestStepupToken } from '$lib/api/stepup';
+	import { ensureFreshAccessToken } from '$lib/api/authRefresh';
+	import { isCurrentTailcatProxy } from '$lib/tailcatConnection';
+	import { AI_APPS, aiAppName, createAiConnection, reachableFromTheWeb, setupLine, type AiApp, type AiConnection } from '$lib/aiConnections';
+
+	let { channelId, onConnected = () => {} }: { channelId: string; onConnected?: () => void } = $props();
+	let connections: AiConnection[] = $state([]);
+	let canManage = $state(false), loaded = $state(false), project = $state('');
+	let app: AiApp = $state('codex');
+	let password = $state(''), busy = $state(false), error = $state(''), copied = $state(false), confirming = $state(false);
+	let epoch = 0;
+
+	const connection = $derived(connections.find((entry) => entry.app === app) ?? null);
+	const name = $derived(aiAppName(app));
+	const line = $derived(connection ? setupLine(app, project, connection.url) : '');
+	const invite = $derived(connection ? `${$_(`pai.invite_${app}`, { values: { project } })}\n\n${line}\n\n${$_('pai.invite_allow')}` : '');
+
+	function reset() { epoch++; connections = []; canManage = false; loaded = false; password = ''; error = ''; copied = false; confirming = false; busy = false; }
+	function choose(next: AiApp) { app = next; password = ''; error = ''; copied = false; confirming = false; }
+
+	async function load() {
+		const ticket = ++epoch, origin = getServerUrl();
+		try {
+			const response = await fetch(`${origin}/api/ai-connections/project/${encodeURIComponent(channelId)}`, { headers: { Authorization: `Bearer ${getAuthToken()}` } });
+			const data = await response.json().catch(() => null);
+			if (ticket !== epoch) return;
+			// Guests and older servers have nothing to show here.
+			if (!response.ok || !Array.isArray(data?.connections)) return;
+			connections = data.connections; canManage = data.canManage; project = data.project; loaded = true;
+		} catch { /* The Project view already reports a lost connection. */ }
+	}
+	$effect(() => { void channelId; reset(); void load(); });
+	onMount(() => onAuthSessionCleared(reset));
+
+	async function create() {
+		if (busy || !password) return;
+		// Over the desktop app's private tunnel the address is this computer's own; no invite could use it.
+		if (isCurrentTailcatProxy()) { password = ''; error = $_('pai.err_tunnel'); return; }
+		const spent = password, ticket = epoch; password = ''; busy = true; error = '';
+		try {
+			await createAiConnection(
+				{ origin: getServerUrl(), channelId, app, password: spent },
+				{ refresh: (server) => ensureFreshAccessToken(server), token: (server) => getAuthToken(server), stepup: requestStepupToken, fetch: (url, init) => fetch(url, init) },
+				{ password: $_('pai.err_password'), signIn: $_('pai.err_signin'), setup: $_('pai.err_setup') }
+			);
+			if (ticket !== epoch) return;
+			await load(); onConnected();
+		} catch (cause) { if (ticket === epoch) error = cause instanceof Error ? cause.message : $_('pai.err_setup'); }
+		finally { busy = false; }
+	}
+	async function copy() {
+		try { await navigator.clipboard.writeText(invite); copied = true; error = ''; }
+		catch { error = $_('pai.err_copy'); }
+	}
+	async function remove() {
+		if (busy || !connection) return;
+		if (!confirming) { confirming = true; return; }
+		busy = true; error = '';
+		try {
+			const response = await fetch(`${getServerUrl()}/api/ai-connections/${connection.id}/remove`, { method: 'POST', headers: { Authorization: `Bearer ${getAuthToken()}` } });
+			if (!response.ok) throw new Error();
+			confirming = false; copied = false; await load(); onConnected();
+		} catch { error = $_('pai.err_remove'); }
+		finally { busy = false; }
+	}
 </script>
 
-<section class="ai-connection" aria-label={$_('pai.aria')}>
- <button type="button" class="connection-toggle" aria-expanded={expanded} onclick={() => expanded = !expanded}>{$_('pai.toggle')} <span>{$_('pai.toggle_sub')}</span></button>
- {#if expanded}
- <div class="connection-body">
-  <p>{$_('pai.intro')}</p>
-  <dl class="connection-facts"><div><dt>{$_('pai.ai_app')}</dt><dd>Codex</dd></div><div><dt>{$_('pai.conn_type')}</dt><dd>{$_('pai.conn_type_val')}</dd></div><div><dt>{$_('pai.billing')}</dt><dd>{$_('pai.billing_val')}</dd></div></dl>
-  <p class="connection-note">{$_('pai.native_note')}</p>
-  {#if error}<p role="alert">{error}</p>{/if}
-  {#if connection}
-   <p role="status"><strong>{connection.runtime.name}</strong> · {$_('pai.access_granted')}{checked ? $_('pai.read_checked') : ''}</p>
-   <dl class="connection-facts"><div><dt>{$_('pai.computer_named')}</dt><dd>{connection.runtime.computer || $_('pai.not_specified')}</dd></div><div><dt>{$_('pai.workspace_named')}</dt><dd>{connection.runtime.workspace || $_('pai.not_specified')}</dd></div><div><dt>{$_('pai.service_id')}</dt><dd>#{connection.botUserId}</dd></div></dl>
-   <ol>
-    <li><button type="button" onclick={download}>{$_('pai.download')}</button> {$_('pai.keep_private')}</li>
-    <li>{$_('pai.add_mcp')}<details><summary>{$_('pai.cli_setup')}</summary>{$_('pai.replace_path')}<pre>{setupCommand}</pre></details></li>
-    <li>{$_('pai.restart_ask')} <blockquote>{$_('pai.sample_prompt')}</blockquote></li>
-   </ol>
-   <div class="connection-actions"><button type="button" disabled={busy} onclick={() => void testAccess()}>{$_('pai.check_access')}</button><button type="button" disabled={busy} onclick={() => void disconnect()}>{$_('pai.revoke')}</button></div>
-   <p class="connection-note">{$_('pai.access_note')}</p>
-  {:else if $currentUser?.highestRole === 'owner'}
-   <label>{$_('pai.conn_name')}<input bind:value={name} maxlength="80" placeholder="codex-my-project" /></label>
-   <details><summary>{$_('pai.computer_opt')}</summary><label>{$_('project_assistant.computer')}<input bind:value={computer} maxlength="120" placeholder="My laptop" /></label><label>{$_('pai.local_ws')}<input bind:value={workspace} maxlength="500" placeholder="/home/operator/wabi" /></label></details>
-   <label class="grant"><input type="checkbox" bind:checked={consent} />{$_('pai.consent')}</label>
-   <label>{$_('pai.password')}<input type="password" bind:value={password} autocomplete="current-password" disabled={busy} /></label>
-   <button type="button" disabled={busy || !consent || !password || !name.trim()} onclick={() => void connect()}>{busy ? $_('tail.connecting') : $_('pai.create')}</button>
-  {:else}<p>{$_('pai.owner_only')}</p>{/if}
- </div>
- {/if}
+{#if loaded}
+<section class="ai-connection" aria-labelledby="ai-connection-title">
+	<h3 id="ai-connection-title">{$_('pai.title')}</h3>
+	<div class="apps" role="group" aria-label={$_('pai.which')}>
+		{#each AI_APPS as entry (entry.id)}<button type="button" aria-pressed={app === entry.id} disabled={busy} onclick={() => choose(entry.id)}>{entry.name}</button>{/each}
+		<!-- Hermes, Claude Code and anything else that can add an MCP server by its address. -->
+		<button type="button" aria-pressed={app === 'other'} disabled={busy} onclick={() => choose('other')}>{$_('pai.other')}</button>
+	</div>
+	{#if connection}
+		{#if (app === 'claude' || app === 'chatgpt') && !reachableFromTheWeb(connection.url)}<p role="note">{$_('pai.private_address', { values: { app: name } })}</p>{/if}
+		<pre>{invite}</pre>
+		<div class="row"><button type="button" class="primary" onclick={copy}>{copied ? $_('pai.copied') : $_('pai.copy')}</button><span>{$_('pai.safe')}</span></div>
+		{#if connection.people?.length}
+			<p class="people">{$_('pai.connected')} {connection.people.map((person) => person.name).filter((person, at, all) => all.indexOf(person) === at).join(', ')}</p>
+		{/if}
+		{#if canManage}<div class="row"><button type="button" disabled={busy} onclick={remove}>{confirming ? $_('pai.remove_sure', { values: { app: name } }) : $_('pai.remove')}</button>{#if confirming}<button type="button" disabled={busy} onclick={() => (confirming = false)}>{$_('pai.keep')}</button>{/if}</div>{/if}
+	{:else if canManage}
+		<p>{$_('pai.what', { values: { app: name } })}</p>
+		<form onsubmit={(event) => { event.preventDefault(); void create(); }}>
+			<label>{$_('pai.password')}<input type="password" bind:value={password} autocomplete="current-password" disabled={busy} /></label>
+			<button type="submit" class="primary" disabled={busy || !password}>{busy ? $_('tail.connecting') : $_('pai.create')}</button>
+		</form>
+	{:else}<p>{$_('pai.ask_owner', { values: { app: name } })}</p>{/if}
+	{#if error}<p class="error" role="alert">{error}</p>{/if}
 </section>
+{/if}
 
 <style>
- .ai-connection {border:1px solid var(--border-default);border-radius:var(--radius-lg);background:var(--surface-raised);max-width:62rem;margin:1rem 0;}
- button,input {font:inherit;color:var(--text-primary);background:var(--surface-base);border:1px solid var(--border-default);border-radius:var(--radius-md);padding:.6rem .8rem;} button {cursor:pointer;} button:disabled {opacity:.5;cursor:default;}
- .connection-toggle {width:100%;text-align:left;border:0;background:transparent;font-weight:650;display:flex;justify-content:space-between;gap:.7rem;flex-wrap:wrap;}
- .connection-toggle span,.connection-note {font-size:.75rem;color:var(--text-secondary);font-weight:400;}
- .connection-body {padding:0 1rem 1rem;font-size:.82rem;line-height:1.6;} label {display:grid;gap:.35rem;margin:.7rem 0;} .grant {display:flex;align-items:flex-start;gap:.5rem;} .grant input {margin-top:.3rem;}
- pre {white-space:pre-wrap;overflow-wrap:anywhere;padding:.7rem;background:var(--surface-base);border-radius:var(--radius-md);font-size:.72rem;} li {margin:.8rem 0;} ol {padding-left:1.3rem;} blockquote {margin:.4rem 0;padding-left:.7rem;border-left:2px solid var(--accent-primary);color:var(--text-secondary);}
- .connection-actions {display:flex;flex-wrap:wrap;gap:.5rem;} [role=alert] {color:var(--text-danger);}
- .connection-facts {display:grid;grid-template-columns:repeat(auto-fit,minmax(10rem,1fr));gap:.7rem;margin:1rem 0;} .connection-facts div {min-width:0;} dt {font-size:.7rem;color:var(--text-secondary);} dd {margin:.15rem 0 0;overflow-wrap:anywhere;} details {margin:.7rem 0;} summary {cursor:pointer;}
+	.ai-connection { margin: 1rem 0 0; padding: 1rem; border: 1px solid var(--w-line); border-radius: calc(14px * var(--w-rs, 1)); background: var(--w-raise); color: var(--w-text); font-size: .85rem; }
+	h3 { margin: 0 0 .75rem; font-size: 1rem; }
+	p { margin: .75rem 0; line-height: 1.55; color: var(--w-mute); }
+	.apps, .row, form { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+	form { align-items: end; }
+	.row { margin-top: .75rem; }
+	.row span { color: var(--w-mute); font-size: .78rem; }
+	button, input { font: inherit; color: var(--w-text); background: var(--w-bg2); border: 1px solid var(--w-line-strong); border-radius: calc(10px * var(--w-rs, 1)); padding: .55rem .8rem; min-height: 40px; box-sizing: border-box; }
+	button { cursor: pointer; }
+	button:disabled { opacity: .5; cursor: default; }
+	button[aria-pressed='true'], .primary { border-color: var(--w-accent); }
+	.primary { font-weight: 600; }
+	label { display: grid; gap: .35rem; flex: 1 1 14rem; max-width: 22rem; }
+	pre { margin: .9rem 0 0; padding: .9rem; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; line-height: 1.55; background: var(--w-bg2); border-radius: calc(10px * var(--w-rs, 1)); user-select: all; }
+	.people { margin-bottom: 0; }
+	.error { color: var(--color-danger); }
 </style>

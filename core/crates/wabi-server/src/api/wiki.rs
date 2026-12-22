@@ -36,7 +36,7 @@ pub fn routes(state: Arc<AppState>) -> axum::Router<Arc<AppState>> {
         .with_state(state)
 }
 
-async fn list_pages(
+pub(super) async fn list_pages(
     State(state): State<Arc<AppState>>,
     Path(channel_id): Path<String>,
 ) -> Result<Json<Value>, AppError> {
@@ -56,7 +56,7 @@ async fn readable_page(
     Ok(page.filter(|page| !page.is_deleted))
 }
 
-async fn get_page(
+pub(super) async fn get_page(
     State(state): State<Arc<AppState>>,
     Path((channel_id, page_id)): Path<(String, String)>,
 ) -> Result<Json<Value>, AppError> {
@@ -68,7 +68,7 @@ async fn get_page(
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct CreatePagePayload {
+pub(super) struct CreatePagePayload {
     title: String,
     body: String,
     #[serde(default)]
@@ -79,7 +79,7 @@ struct CreatePagePayload {
     order_index: Option<i64>,
 }
 
-async fn create_page(
+pub(super) async fn create_page(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
     Path(channel_id): Path<String>,
@@ -118,7 +118,7 @@ async fn create_page(
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct UpdatePagePayload {
+pub(super) struct UpdatePagePayload {
     expected_updated_at_micros: i64,
     title: String,
     body: String,
@@ -155,7 +155,7 @@ pub(crate) async fn require_bypass_rank(
     Ok(())
 }
 
-async fn update_page(
+pub(super) async fn update_page(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
     Path((channel_id, page_id)): Path<(String, String)>,

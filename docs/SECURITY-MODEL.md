@@ -245,7 +245,7 @@ Bots cannot open Socket.IO sessions (handshakes accept only account JWTs, and
 bot accounts cannot log in). Other workspace writes (wiki, cards, forum) are
 bounded by channel grants only.
 
-**Human spaces (branch `claude/human-spaces`, not merged).** A community room can
+**Human spaces.** A community room can
 be marked a human space. An AI account there (any bot key: the owner's own bots
 and the Project assistant's bot included) cannot read, write, vote, answer a
 call, or run or continue Project assistant steps; it cannot be let into the
@@ -279,6 +279,11 @@ A human space keeps AI accounts out and nothing more. It does not stop:
 
 Contracts: `tests/ai_space_mark_contract.rs`, `tests/ai_space_closes_room_contract.rs`,
 `tests/ai_space_history_contract.rs`, `tests/ai_space_lore_contract.rs`.
+
+**AI connections.** A Project member can sign an AI app in to a connection the owner
+made (`/mcp/<id>`). It acts as that connection's bot and only while that member keeps
+access to the Project. Rules and the phishing case: `docs/features/AI_CONNECTIONS.md`.
+Contract: `tests/ai_connections_contract.rs`.
 
 **Bot audit log.** `<data_dir>/bot_audit.jsonl` records every bot post, every
 refused post with its reason, and owner grant/revoke/unprompted/rotate/disable

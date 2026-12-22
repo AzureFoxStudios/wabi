@@ -1,0 +1,623 @@
+//! AI connections over HTTP: the owner's setup, a member's Allow, the sign-in
+//! an AI app performs, and the tools it then has. See `crate::ai_connections`.
+//!
+//! Two routers:
+//! - `routes()` under `/api/ai-connections`, for people signed in to Wabi;
+//! - `ai_app_routes` in `app_router.rs`, at the root, for the AI app: OAuth discovery,
+//!   registration, tokens, and MCP itself at `/mcp/<connection>`.
+//!
+//! Allow gives access to the program that started the sign-in, not to the
+//! person pressing it. The page therefore names where the browser returns to,
+//! and only two kinds of return exist: a program on that person's own
+//! computer, or one of the fixed `WEB_RETURNS`.
+
+use super::ai_tools;
+use crate::{
+    ai_connections::{now, AiApp, AiConnections, Approval, Connection, Session, Tokens, ACCESS_SECONDS},
+    auth_extractor::{ensure_human_principal, AuthUser, STEPUP_HEADER},
+    bot_policy::AuditEvent,
+    error::{AppError, Result},
+    state::AppState,
+};
+use axum::{
+    extract::{DefaultBodyLimit, Form, Path, State},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use hmac::{Hmac, KeyInit, Mac};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{collections::HashMap, sync::Arc};
+use wabidb::{domain::ChannelKind, engine::wabi_store::WabiStore};
+
+pub const SCOPE: &str = "project:read project:write";
+/// Web apps an invitation can be opened in. Exact addresses, no patterns.
+const WEB_RETURNS: [(&str, &str); 2] = [
+    ("https://claude.ai/api/mcp/auth_callback", "claude.ai"),
+    ("https://chatgpt.com/connector_platform_oauth_redirect", "chatgpt.com"),
+];
+pub(crate) const MAX_BODY: usize = 256 * 1024;
+
+pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
+    Router::new()
+        .route("/", post(create))
+        .route("/project/{channel_id}", get(list))
+        .route("/{id}/review", post(review))
+        .route("/{id}/allow", post(allow))
+        .route("/{id}/remove", post(remove))
+        .layer(DefaultBodyLimit::max(MAX_BODY))
+        .with_state(state)
+}
+
+pub(crate) async fn no_store(mut response: Response) -> Response {
+    let headers = response.headers_mut();
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    response
+}
+
+fn internal(error: anyhow::Error) -> AppError {
+    AppError::Internal(format!("AI connection: {error}"))
+}
+
+/// The address the owner's browser is using. HTTPS, or plain HTTP only where
+/// it stays on this machine or a private network, as sign-in itself does.
+fn checked_origin(raw: &str) -> Result<String> {
+    let bad = || AppError::BadRequest("Open Wabi at its own https address, then connect the AI".into());
+    let url = reqwest::Url::parse(raw).map_err(|_| bad())?;
+    let host = url.host_str().ok_or_else(bad)?;
+    let private = host == "localhost"
+        || host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_ok_and(|ip| match ip {
+            std::net::IpAddr::V4(ip) => {
+                ip.is_loopback() || ip.is_private() || (ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1]))
+            }
+            std::net::IpAddr::V6(ip) => ip.is_loopback() || ip.is_unique_local(),
+        });
+    if !url.username().is_empty() || url.password().is_some() || url.query().is_some() || url.fragment().is_some()
+        || url.path() != "/"
+        || !(url.scheme() == "https" || (url.scheme() == "http" && private))
+    {
+        return Err(bad());
+    }
+    Ok(url.origin().ascii_serialization())
+}
+
+/// Where a finished sign-in goes, in words for the Allow page. `None` refuses.
+/// A string rule, so no other spelling of an address can match.
+fn return_place(uri: &str) -> Option<&'static str> {
+    if let Some((_, site)) = WEB_RETURNS.iter().find(|(address, _)| *address == uri) {
+        return Some(site);
+    }
+    let rest = ["http://127.0.0.1:", "http://localhost:"].iter().find_map(|start| uri.strip_prefix(start))?;
+    let (port, path) = rest.split_at(rest.find('/')?);
+    let port_ok = !port.starts_with('0')
+        && port.len() <= 5
+        && port.bytes().all(|c| c.is_ascii_digit())
+        && port.parse::<u32>().is_ok_and(|n| (1024..=65535).contains(&n));
+    let path_ok = path.len() <= 128
+        && path[1..].split('/').all(|part| {
+            !part.is_empty() && part.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+        });
+    (port_ok && path_ok).then_some("this_computer")
+}
+
+fn mac(state: &AppState, connection: &str, body: &str) -> Hmac<Sha256> {
+    let mut mac = Hmac::<Sha256>::new_from_slice(state.config.jwt_secret.as_bytes()).expect("any key length");
+    mac.update(format!("wabi-ai-client\n{connection}\n{body}").as_bytes());
+    mac
+}
+
+/// A client id carries its own return addresses and Wabi's seal. Registration
+/// is open to anyone by design, so it must not fill memory or disk.
+fn seal_client(state: &AppState, connection: &str, name: &str, uris: &[String]) -> String {
+    let body = URL_SAFE_NO_PAD.encode(json!([name, uris]).to_string());
+    let seal = URL_SAFE_NO_PAD.encode(mac(state, connection, &body).finalize().into_bytes());
+    format!("{body}.{seal}")
+}
+
+fn open_client(state: &AppState, connection: &str, id: &str) -> Option<(String, Vec<String>)> {
+    if id.len() > 4096 {
+        return None;
+    }
+    let (body, seal) = id.split_once('.')?;
+    mac(state, connection, body).verify_slice(&URL_SAFE_NO_PAD.decode(seal).ok()?).ok()?;
+    serde_json::from_slice(&URL_SAFE_NO_PAD.decode(body).ok()?).ok()
+}
+
+// ── For people signed in to Wabi ────────────────────────────────────────────
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CreateRequest {
+    channel_id: String,
+    app: AiApp,
+    /// The address in the owner's address bar.
+    origin: String,
+}
+
+fn view(connection: &Connection) -> Value {
+    json!({
+        "id": connection.id,
+        "app": connection.app,
+        "url": connection.issuer(),
+        "botUserId": connection.bot_user_id,
+        "createdAt": connection.created_at,
+    })
+}
+
+fn owner_only() -> AppError {
+    AppError::Forbidden("Only the server owner can connect an AI".into())
+}
+
+/// "Garden club" with Codex becomes "codex-garden-club".
+fn bot_name(app: AiApp, project: &str, attempt: usize) -> String {
+    let mut slug = String::new();
+    for c in project.to_lowercase().chars() {
+        if c.is_ascii_alphanumeric() {
+            slug.push(c);
+        } else if !slug.is_empty() && !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    slug.truncate(20);
+    let slug = slug.trim_matches('-');
+    let slug = if slug.is_empty() { "project" } else { slug };
+    if attempt == 0 { format!("{}-{slug}", app.slug()) } else { format!("{}-{slug}-{}", app.slug(), attempt + 1) }
+}
+
+/// Make the connection for one app in one Project, or return the one it has.
+/// Making it needs the owner's password step-up (question 11): it creates a
+/// bot and lets it into the Project. Nobody is given the bot's key.
+async fn create(
+    State(state): State<Arc<AppState>>,
+    auth: AuthUser,
+    headers: HeaderMap,
+    Json(request): Json<CreateRequest>,
+) -> Result<Json<Value>> {
+    if auth.is_bot || !state.is_owner(auth.user_id).await {
+        return Err(owner_only());
+    }
+    let origin = checked_origin(&request.origin)?;
+    let stepup = headers.get(STEPUP_HEADER).and_then(|v| v.to_str().ok()).map(str::to_owned)
+        .ok_or_else(|| AppError::Unauthorized("Step-up authentication required: present an X-Stepup-Token from POST /api/auth/stepup".into()))?;
+    let dummy = bcrypt::hash(uuid::Uuid::new_v4().to_string(), bcrypt::DEFAULT_COST)?;
+    let actor = auth.user_id;
+    // The lock order of bot creation and of a room grant: names, then
+    // membership, then the owner's credentials. Holding both also makes two
+    // clicks at once give one connection.
+    let grants = super::invites::GRANTS.lock().await;
+    let membership = state.membership_gate.clone().write_owned().await;
+    let connection = state
+        .owner_bot_operation_stepped_up(auth, stepup, move |state| async move {
+            let _membership = membership;
+            let channel = state.wdb.get_channel(&request.channel_id).await?
+                .ok_or_else(|| AppError::NotFound("Project not found".into()))?;
+            if !matches!(channel.channel_kind, ChannelKind::Planning | ChannelKind::Lore) {
+                return Err(AppError::BadRequest("Connect an AI from a Project".into()));
+            }
+            for (old, _) in state.ai_connections.in_channel(&request.channel_id).await {
+                if old.app != request.app {
+                    continue;
+                }
+                if old.origin == origin && bot_works(&state, &old).await?
+                    && crate::channel_access::is_member(&state, old.bot_user_id as i64, &old.channel_id).await?
+                {
+                    return Ok(old);
+                }
+                // Its bot was disabled, taken out or the address changed: start again.
+                state.bot_registry.disable(old.bot_user_id).await?;
+                state.ai_connections.remove(&old.id).await.map_err(internal)?;
+            }
+            let mut name = None;
+            for attempt in 0..50 {
+                let candidate = bot_name(request.app, &channel.name, attempt);
+                if state.wdb.get_user_by_username(&candidate).await?.is_none() {
+                    name = Some(candidate);
+                    break;
+                }
+            }
+            let name = name.ok_or_else(|| AppError::Conflict("Too many AIs with this Project's name".into()))?;
+            let bot_user_id = state.wdb.create_user(&name, Some(&name), &dummy).await?;
+            // The key itself is dropped here. Only its fingerprint is used.
+            let (_, record) = state.bot_registry.create(bot_user_id).await?;
+            let connection = Connection {
+                id: AiConnections::new_id(),
+                app: request.app,
+                channel_id: request.channel_id.clone(),
+                bot_user_id,
+                bot_key: record.token_hash,
+                origin,
+                created_by: actor,
+                created_at: now(),
+            };
+            let made = async {
+                state.wdb.add_channel_member(&request.channel_id, bot_user_id, wabidb::domain::MemberRole::Member).await?;
+                state.ai_connections.insert(connection.clone()).await.map_err(internal)
+            }.await;
+            if let Err(error) = made {
+                let _ = state.bot_registry.disable(bot_user_id).await;
+                return Err(error);
+            }
+            state.bot_policy.record(AuditEvent::new(bot_user_id, "channel_granted").channel(&request.channel_id).actor(actor)).await;
+            Ok(connection)
+        })
+        .await;
+    drop(grants);
+    Ok(Json(view(&connection?)))
+}
+
+/// The connections of one Project, for its members: an invitation holds no
+/// secret. Who is signed in is shown to the owner, and to each member for
+/// themselves.
+async fn list(State(state): State<Arc<AppState>>, auth: AuthUser, Path(channel_id): Path<String>) -> Result<Json<Value>> {
+    if auth.is_bot || auth.is_guest {
+        return Err(AppError::Forbidden("AI connections are for members".into()));
+    }
+    let project = crate::channel_access::require_access(&state, auth.user_id, &channel_id).await?.name;
+    let owner = state.is_owner(auth.user_id).await;
+    let mut out = vec![];
+    for (connection, sessions) in state.ai_connections.in_channel(&channel_id).await {
+        if !bot_works(&state, &connection).await? {
+            continue;
+        }
+        let mut people = vec![];
+        for session in sessions.iter().filter(|s| owner || s.user_id == auth.user_id) {
+            let name = state.wdb.get_user(session.user_id as u64).await?.map(|u| u.username).unwrap_or_default();
+            people.push(json!({ "name": name, "app": session.client, "since": session.approved_at }));
+        }
+        let mut row = view(&connection);
+        row["people"] = json!(people);
+        out.push(row);
+    }
+    Ok(Json(json!({ "connections": out, "canManage": owner, "project": project })))
+}
+
+async fn remove(State(state): State<Arc<AppState>>, auth: AuthUser, Path(id): Path<String>) -> Result<Json<Value>> {
+    if auth.is_bot || !state.is_owner(auth.user_id).await {
+        return Err(owner_only());
+    }
+    let actor = auth.user_id;
+    let removed = state.owner_bot_operation(auth, move |state| async move {
+        let connection = state.ai_connections.connection(&id).await
+            .ok_or_else(|| AppError::NotFound("AI connection not found".into()))?;
+        // The bot first: if the second write fails, access has still ended.
+        state.bot_registry.disable(connection.bot_user_id).await?;
+        state.ai_connections.remove(&id).await.map_err(internal)?;
+        Ok(connection)
+    }).await?;
+    state.bot_policy.record(AuditEvent::new(removed.bot_user_id, "disabled").channel(&removed.channel_id).actor(actor)).await;
+    Ok(Json(json!({ "removed": true })))
+}
+
+/// What the AI app put in the address of the Allow page.
+#[derive(Deserialize)]
+struct SignIn {
+    client_id: String,
+    redirect_uri: String,
+    #[serde(default)]
+    response_type: String,
+    #[serde(default)]
+    code_challenge: String,
+    #[serde(default)]
+    code_challenge_method: String,
+    #[serde(default)]
+    state: String,
+    #[serde(default)]
+    resource: Option<String>,
+}
+
+struct Checked {
+    connection: Connection,
+    client: String,
+    place: &'static str,
+    project: String,
+}
+
+/// Every rule for one sign-in. The page asks before it shows anything, and
+/// Allow asks again.
+async fn check(state: &AppState, auth: &AuthUser, id: &str, request: &SignIn) -> Result<Checked> {
+    if auth.is_bot || auth.is_guest {
+        return Err(AppError::Forbidden("Sign in with your member account to connect an AI".into()));
+    }
+    let connection = live_connection(state, id).await?
+        .ok_or_else(|| AppError::NotFound("This AI connection was removed. Ask for a new invitation".into()))?;
+    let stale = || AppError::BadRequest("This sign-in is not complete. Start it again in your AI app".into());
+    let (client, uris) = open_client(state, id, &request.client_id).ok_or_else(stale)?;
+    let place = return_place(&request.redirect_uri).ok_or_else(stale)?;
+    let challenge_ok = request.code_challenge.len() == 43
+        && request.code_challenge.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_');
+    if !uris.contains(&request.redirect_uri)
+        || request.response_type != "code"
+        || request.code_challenge_method != "S256"
+        || !challenge_ok
+        || request.state.len() > 2048
+        || request.resource.as_ref().is_some_and(|r| *r != connection.issuer())
+    {
+        return Err(stale());
+    }
+    let channel = crate::channel_access::require_access(state, auth.user_id, &connection.channel_id).await
+        .map_err(|_| AppError::Forbidden("You are not in this Project. Ask to be added, then try again".into()))?;
+    Ok(Checked { connection, client, place, project: channel.name })
+}
+
+fn back(request: &SignIn, issuer: &str, answer: (&str, &str)) -> String {
+    let mut url = reqwest::Url::parse(&request.redirect_uri).expect("checked return address");
+    url.query_pairs_mut().append_pair(answer.0, answer.1).append_pair("iss", issuer);
+    if !request.state.is_empty() {
+        url.query_pairs_mut().append_pair("state", &request.state);
+    }
+    url.into()
+}
+
+async fn review(State(state): State<Arc<AppState>>, auth: AuthUser, Path(id): Path<String>, Json(request): Json<SignIn>) -> Result<Json<Value>> {
+    let checked = check(&state, &auth, &id, &request).await?;
+    Ok(Json(json!({
+        "project": checked.project,
+        "app": checked.connection.app,
+        "place": checked.place,
+        "returnAddress": request.redirect_uri,
+        "account": auth.username,
+        "refuseUrl": back(&request, &checked.connection.issuer(), ("error", "access_denied")),
+    })))
+}
+
+async fn allow(State(state): State<Arc<AppState>>, auth: AuthUser, Path(id): Path<String>, Json(request): Json<SignIn>) -> Result<Json<Value>> {
+    // The sign-in was checked before the body arrived. Check it again and hold it
+    // until the approval has its time, or a sign-out in between would look older
+    // than the approval and leave it alive.
+    let _credential = auth.admit_current(&state).await?;
+    let checked = check(&state, &auth, &id, &request).await?;
+    let code = state.ai_connections.approve(Approval {
+        connection_id: id,
+        user_id: auth.user_id,
+        client: checked.client,
+        redirect_uri: request.redirect_uri.clone(),
+        challenge: request.code_challenge.clone(),
+        approved_at: now(),
+    }).map_err(|_| AppError::TooManyRequests("Too many sign-ins are waiting. Try again in a minute".into()))?;
+    state.bot_policy.record(AuditEvent::new(checked.connection.bot_user_id, "ai_allowed")
+        .channel(&checked.connection.channel_id).actor(auth.user_id)).await;
+    Ok(Json(json!({ "returnUrl": back(&request, &checked.connection.issuer(), ("code", &code)) })))
+}
+
+// ── For the AI app ──────────────────────────────────────────────────────────
+
+/// The bot exists, is enabled and still has the key the connection began with.
+async fn bot_works(state: &AppState, connection: &Connection) -> Result<bool> {
+    Ok(state.bot_registry.admit_fingerprint(connection.bot_user_id, &connection.bot_key).await.is_some())
+}
+
+async fn live_connection(state: &AppState, id: &str) -> Result<Option<Connection>> {
+    match state.ai_connections.connection(id).await {
+        Some(connection) if bot_works(state, &connection).await? => Ok(Some(connection)),
+        _ => Ok(None),
+    }
+}
+
+/// A session reaches no further than the member who allowed it does now.
+async fn member_still_allowed(state: &AppState, connection: &Connection, session: &Session) -> bool {
+    !state.is_token_revoked("ai-session", session.user_id, session.approved_at).await
+        && ensure_human_principal(state, session.user_id).await.is_ok()
+        && match state.get_blacklist().await {
+            Some(list) => list.is_user_banned(session.user_id).await.is_none(),
+            None => false,
+        }
+        && crate::channel_access::require_access(state, session.user_id, &connection.channel_id).await.is_ok()
+}
+
+fn oauth_error(status: StatusCode, error: &str, words: &str) -> Response {
+    (status, Json(json!({ "error": error, "error_description": words }))).into_response()
+}
+
+fn gone() -> Response {
+    oauth_error(StatusCode::NOT_FOUND, "not_found", "This AI connection does not exist")
+}
+
+pub(crate) async fn resource_metadata(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> Result<Response> {
+    let Some(connection) = live_connection(&state, &id).await? else { return Ok(gone()) };
+    let issuer = connection.issuer();
+    Ok(Json(json!({
+        "resource": issuer,
+        "authorization_servers": [issuer],
+        "scopes_supported": SCOPE.split(' ').collect::<Vec<_>>(),
+        "bearer_methods_supported": ["header"],
+        "resource_name": "Wabi",
+    })).into_response())
+}
+
+pub(crate) async fn server_metadata(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> Result<Response> {
+    let Some(connection) = live_connection(&state, &id).await? else { return Ok(gone()) };
+    let issuer = connection.issuer();
+    Ok(Json(json!({
+        "issuer": issuer,
+        "authorization_endpoint": format!("{}/connect-ai/{id}", connection.origin),
+        "token_endpoint": format!("{issuer}/token"),
+        "registration_endpoint": format!("{issuer}/register"),
+        "revocation_endpoint": format!("{issuer}/revoke"),
+        "response_types_supported": ["code"],
+        "grant_types_supported": ["authorization_code", "refresh_token"],
+        "token_endpoint_auth_methods_supported": ["none"],
+        "revocation_endpoint_auth_methods_supported": ["none"],
+        "code_challenge_methods_supported": ["S256"],
+        "scopes_supported": SCOPE.split(' ').collect::<Vec<_>>(),
+        "authorization_response_iss_parameter_supported": true,
+    })).into_response())
+}
+
+pub(crate) async fn register(State(state): State<Arc<AppState>>, Path(id): Path<String>, Json(request): Json<Value>) -> Result<Response> {
+    if live_connection(&state, &id).await?.is_none() {
+        return Ok(gone());
+    }
+    let uris: Vec<String> = request["redirect_uris"].as_array().into_iter().flatten()
+        .filter_map(|v| v.as_str().map(str::to_owned)).collect();
+    let all_known = request["redirect_uris"].as_array().is_some_and(|given| given.len() == uris.len());
+    if uris.is_empty() || uris.len() > 8 || !all_known || uris.iter().any(|uri| return_place(uri).is_none()) {
+        return Ok(oauth_error(StatusCode::BAD_REQUEST, "invalid_redirect_uri",
+            "Only an app on your own computer, claude.ai or chatgpt.com can connect"));
+    }
+    if request.get("token_endpoint_auth_method").is_some_and(|v| v != "none") {
+        return Ok(oauth_error(StatusCode::BAD_REQUEST, "invalid_client_metadata", "Use a public client with PKCE"));
+    }
+    let name: String = request["client_name"].as_str().unwrap_or("AI app").chars()
+        .filter(|c| c.is_ascii_graphic() || *c == ' ').take(60).collect();
+    let client = seal_client(&state, &id, name.trim(), &uris);
+    Ok((StatusCode::CREATED, Json(json!({
+        "client_id": client,
+        "client_id_issued_at": now(),
+        "client_name": name.trim(),
+        "redirect_uris": uris,
+        "token_endpoint_auth_method": "none",
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
+        "scope": SCOPE,
+    }))).into_response())
+}
+
+fn token_reply(tokens: Tokens) -> Response {
+    Json(json!({
+        "access_token": tokens.access,
+        "refresh_token": tokens.refresh,
+        "token_type": "Bearer",
+        "expires_in": ACCESS_SECONDS,
+        "scope": SCOPE,
+    })).into_response()
+}
+
+pub(crate) async fn token(State(state): State<Arc<AppState>>, Path(id): Path<String>, Form(form): Form<HashMap<String, String>>) -> Result<Response> {
+    let Some(connection) = live_connection(&state, &id).await? else { return Ok(gone()) };
+    let field = |name: &str| form.get(name).map(String::as_str).unwrap_or("");
+    let refused = || oauth_error(StatusCode::BAD_REQUEST, "invalid_grant", "Sign in again");
+    if form.get("resource").is_some_and(|r| *r != connection.issuer()) {
+        return Ok(oauth_error(StatusCode::BAD_REQUEST, "invalid_target", "Wrong connection"));
+    }
+    match field("grant_type") {
+        "authorization_code" => {
+            let Some(approval) = state.ai_connections.take(field("code")) else { return Ok(refused()) };
+            let verifier = field("code_verifier");
+            let proof = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+            let same_client = open_client(&state, &id, field("client_id"))
+                .is_some_and(|(_, uris)| uris.contains(&approval.redirect_uri));
+            if approval.connection_id != id || !same_client
+                || approval.redirect_uri != field("redirect_uri")
+                || !(43..=128).contains(&verifier.len())
+                || approval.challenge != proof
+            {
+                return Ok(refused());
+            }
+            let probe = Session {
+                connection_id: id.clone(), user_id: approval.user_id, client: String::new(), approved_at: approval.approved_at,
+                access_hash: String::new(), access_expires: 0, refresh_hash: String::new(), refresh_expires: 0,
+            };
+            if !member_still_allowed(&state, &connection, &probe).await {
+                return Ok(refused());
+            }
+            Ok(token_reply(state.ai_connections.open(approval).await.map_err(internal)?))
+        }
+        "refresh_token" => {
+            let old = field("refresh_token");
+            let Some(session) = state.ai_connections.by_refresh(&id, old).await else { return Ok(refused()) };
+            if !member_still_allowed(&state, &connection, &session).await {
+                return Ok(refused());
+            }
+            Ok(match state.ai_connections.renew(&id, old).await.map_err(internal)? {
+                Some(tokens) => token_reply(tokens),
+                None => refused(),
+            })
+        }
+        _ => Ok(oauth_error(StatusCode::BAD_REQUEST, "unsupported_grant_type", "Use authorization_code or refresh_token")),
+    }
+}
+
+pub(crate) async fn revoke(State(state): State<Arc<AppState>>, Path(id): Path<String>, Form(form): Form<HashMap<String, String>>) -> Result<Response> {
+    if let Some(token) = form.get("token") {
+        state.ai_connections.close(&id, token).await.map_err(internal)?;
+    }
+    Ok(Json(json!({})).into_response())
+}
+
+pub(crate) async fn mcp(State(state): State<Arc<AppState>>, Path(id): Path<String>, headers: HeaderMap, body: axum::body::Bytes) -> Result<Response> {
+    let Some(connection) = live_connection(&state, &id).await? else { return Ok(gone()) };
+    let token = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer "));
+    let session = match token {
+        Some(token) => state.ai_connections.by_access(&id, token).await,
+        None => None,
+    };
+    let member = match &session {
+        Some(session) if member_still_allowed(&state, &connection, session).await => Some(session.user_id),
+        _ => None,
+    };
+    let Some(member) = member else {
+        let mut response = oauth_error(StatusCode::UNAUTHORIZED, "invalid_token", "Sign in to Wabi");
+        let challenge = format!("Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource/mcp/{id}\", scope=\"{SCOPE}\"", connection.origin);
+        response.headers_mut().insert(header::WWW_AUTHENTICATE, challenge.parse().map_err(|_| AppError::Internal("invalid connection address".into()))?);
+        return Ok(response);
+    };
+    let Ok(message) = serde_json::from_slice::<Value>(&body) else {
+        return Ok(oauth_error(StatusCode::BAD_REQUEST, "invalid_request", "Send one JSON-RPC message"));
+    };
+    // The tools act as the connection's bot, never as the member.
+    let bot = AuthUser {
+        user_id: connection.bot_user_id as i64,
+        username: String::new(),
+        is_guest: false,
+        jti: connection.bot_key.clone(),
+        exp: i64::MAX,
+        iat: 0,
+        is_bot: true,
+    };
+    Ok(match ai_tools::answer(state, bot, member, &connection, message).await {
+        Some(reply) => Json(reply).into_response(),
+        None => StatusCode::ACCEPTED.into_response(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_this_computer_and_two_named_sites_can_receive_a_sign_in() {
+        for (uri, place) in [
+            ("http://127.0.0.1:36085/callback", "this_computer"),
+            ("http://localhost:54545/callback", "this_computer"),
+            ("http://127.0.0.1:1455/auth/callback", "this_computer"),
+            ("https://claude.ai/api/mcp/auth_callback", "claude.ai"),
+            ("https://chatgpt.com/connector_platform_oauth_redirect", "chatgpt.com"),
+        ] {
+            assert_eq!(return_place(uri), Some(place), "{uri}");
+        }
+        for uri in [
+            "", "https://evil.example/callback", "http://127.0.0.1/callback", "http://127.0.0.1:80/callback",
+            "http://127.0.0.1:036085/callback", "http://127.0.0.1:99999/callback", "http://127.0.0.1:36085",
+            "http://127.0.0.1:36085/", "http://127.0.0.1:36085/a?b=c", "http://127.0.0.1:36085/a#b",
+            "http://127.0.0.1:36085/../a", "http://127.0.0.1:36085@evil.example/callback",
+            "http://127.0.0.1.evil.example:36085/callback", "http://localhost.evil.example:36085/callback",
+            "https://127.0.0.1:36085/callback", "HTTP://127.0.0.1:36085/callback", "http://0.0.0.0:36085/callback",
+            "https://claude.ai/api/mcp/auth_callback/", "https://claude.ai.evil.example/api/mcp/auth_callback",
+            "javascript:alert(1)",
+        ] {
+            assert_eq!(return_place(uri), None, "{uri}");
+        }
+    }
+
+    #[test]
+    fn origins_are_https_or_private() {
+        for good in ["https://wabi.example", "http://localhost:3001", "http://192.168.1.4:3001", "http://100.80.1.2:3001"] {
+            assert_eq!(checked_origin(good).unwrap(), good);
+        }
+        for bad in ["http://wabi.example", "https://a@wabi.example", "https://wabi.example/x", "https://wabi.example?x", "ftp://wabi.example", "", "http://8.8.8.8"] {
+            assert!(checked_origin(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_bot_is_named_after_its_project() {
+        assert_eq!(bot_name(AiApp::Codex, "Garden club!", 0), "codex-garden-club");
+        assert_eq!(bot_name(AiApp::Claude, "Garden club", 1), "claude-garden-club-2");
+        assert_eq!(bot_name(AiApp::Other, "สวน", 0), "ai-project");
+    }
+}

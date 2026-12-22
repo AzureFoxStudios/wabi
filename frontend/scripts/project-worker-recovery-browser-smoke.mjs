@@ -16,7 +16,7 @@ const ids=['aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa','bbbbbbbb-bbbb-4bbb-bbbb-bbbbb
 // ProjectAssistant includes ProjectAIConnection, which imports $lib/api/authRefresh, and that module links
 // against the names below as well. Nothing here connects an AI app, so none of them is called.
 const renewalAuth='export const authSessionGeneration=()=>0;export const getPersistedRefreshToken=()=>null;export const getRememberedWebAuthPair=()=>null;export const setAuthToken=()=>{};export const clearAuthToken=()=>{};export const persistRememberedAuthAfterRefresh=()=>{};';
-const renewalServer='export const normalizeServerUrl=value=>{const text=String(value||"").trim();if(!text)return null;try{const url=new URL(/^https?:[/][/]/i.test(text)?text:"https://"+text);if(url.protocol!=="http:"&&url.protocol!=="https:")return null;return url.origin+(url.pathname==="/"?"":url.pathname.replace(/[/]+$/,""));}catch{return null;}};';
+const renewalServer='export const getConfiguredServerUrl=()=>null;export const setConfiguredServerUrl=()=>{};export const getConfiguredServerRememberPreference=()=>false;export const normalizeServerUrl=value=>{const text=String(value||"").trim();if(!text)return null;try{const url=new URL(/^https?:[/][/]/i.test(text)?text:"https://"+text);if(url.protocol!=="http:"&&url.protocol!=="https:")return null;return url.origin+(url.pathname==="/"?"":url.pathname.replace(/[/]+$/,""));}catch{return null;}};';
 const server=await createServer({root,configFile:false,resolve:{alias:{$lib:root+'src/lib'}},server:{host:'127.0.0.1',port:0,fs:{allow:[root]}},plugins:[svelte({configFile:false}),{
  name:'recovery-fixtures',enforce:'pre',resolveId(id,importer){
   if(id==='$app/environment')return '\0recovery-environment';

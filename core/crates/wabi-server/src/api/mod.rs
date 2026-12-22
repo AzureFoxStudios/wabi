@@ -5,6 +5,8 @@ pub mod admin;
 pub mod albums;
 pub mod auth;
 pub mod blobs;
+pub mod ai_connect;
+mod ai_tools;
 pub mod bots;
 pub mod cad;
 pub mod calls;

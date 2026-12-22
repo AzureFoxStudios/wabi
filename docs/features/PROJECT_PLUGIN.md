@@ -1,5 +1,8 @@
 # Wabi Project plugin — personal development candidate
 
+> To connect Codex, Claude or ChatGPT, use the invite in the Project's Assistant view:
+> [Connecting an AI to a Project](AI_CONNECTIONS.md). This page is about the separate helper.
+
 The plugin connects an assistant directly to a shared Wabi Project’s cards and
 wiki. It reuses the permission-checked Project API rather than asking Codex to
 perform bookkeeping. It adds no model, provider call or terminal execution.
@@ -48,8 +51,11 @@ reload/redeployment to reach an existing connection.
 ## Operator setup
 
 Use Node 22, matching the repository CI runtime. No additional runtime package
-is required. Give this connection a **distinct bot** through the existing
-owner-only bot setup, and admit it to the selected Project. Sharing a token
+is required. Give this connection a **distinct bot** and admit it to the selected
+Project. The app has no screen for this since 2026-12-22. The owner makes two calls,
+each with a fresh `X-Stepup-Token` from `POST /api/auth/stepup`:
+`POST /api/bot/create`, then `POST /api/bot/project-access` with `botUserId`,
+`channelId` and `"allow": true`. Sharing a token
 with Codex shares its service identity and permissions. Do not use an owner
 login token as the connection credential.
 

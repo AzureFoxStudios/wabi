@@ -87,7 +87,7 @@ file loader can fall back to default admission when the file is unreadable or
 malformed. The payment fail-closed guarantees above must not be generalized to
 every historical policy loader.
 
-## Human spaces and AI spaces (branch `claude/human-spaces`, not merged)
+## Human spaces and AI spaces
 
 `<data_dir>/ai_spaces.json` says which community rooms AI accounts may open. An
 AI account is an account in the bot registry, the owner's own bots and the
