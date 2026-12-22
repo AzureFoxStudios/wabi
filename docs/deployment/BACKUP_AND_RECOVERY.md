@@ -295,6 +295,26 @@ Stored records carry a version header since 2026-11-11 (PR 320, and PR 325 for f
 
 Startup replay is stricter since 2026-11-10 (PR 299). It merges the stream directories in commit order instead of loading every event and sorting. If any one stream directory holds its indexed records out of commit order, the Authority now refuses to start with a `Corrupt` error that names the directory ("indexed records out of commit order") or the commit ("not all indexed events could be recovered"). Earlier builds started on such a tree. No normal write path produces one, so treat the error as real damage: keep the data tree as it is and restore the last good stopped backup. For the first upgrade across this change, start the new build against a **stopped copy** of the data directory before touching the live one.
 
+### Going back from the December 2026 permission release
+
+The build before this release can still open data this release has written. In a rehearsal with made-up data (22 December 2026), a server built from `main` at `827ba24` opened a data directory after the newer build had written to it, and nothing was missing. Going back is still a step down in safety, because the older build does not understand some of what the newer one stored:
+
+- **Devices that signed out are signed in again.** The newer build records a sign-out for the whole sign-in; the older one looks up only the single token. A signed-out device, or a stolen one you signed out, works again until its sign-in runs out. The sign-outs count again once the newer build is back.
+- **Guests may be let in again.** If nobody ever saved the "who can join" setting, the older build uses its old default and accepts guests. Save the setting before you go back.
+- **A pending "sign everyone out" is not carried out.** A restore, or `wabi-instance-snapshot rotate-signing-key`, leaves the file `data/signed-out-on-restore` for the next start. The older build ignores it, so old sign-ins keep working if the key comes from `WABI_JWT_KEY`. The file stays, and the next start of the newer build signs everyone out.
+- **Newer switches are ignored, not removed.** "Admins can act on other admins" and the record of staff password resets have no effect on the older build. A switch that was on is on again after the next upgrade.
+- **Every permission hole this release closed is open again.**
+
+The clean way back is the stopped backup you took before the upgrade. If you must keep what was written since, start the older build on a copy of the data and sign everyone out at once, before you let anyone in. There is no button for it. With `WABI_OPERATOR_SECRET` set, run this on the machine itself; the older build takes it on its normal port, not on 3091:
+
+```bash
+curl -X POST -H "x-operator-secret: $WABI_OPERATOR_SECRET" http://127.0.0.1:3001/api/operator/revoke-all
+# Docker: inside the container, where the server listens on port 3000.
+docker exec wabi-server sh -c 'wget -qO- --post-data= --header "x-operator-secret: $WABI_OPERATOR_SECRET" http://127.0.0.1:3000/api/operator/revoke-all'
+```
+
+The answer is `{"success":true}`, and everyone, you included, signs in again. If you cannot run it, use the backup. The rehearsal did not cover a real community's data, Docker, or versions older than `827ba24`.
+
 Before upgrading a server that matters:
 
 1. take a stopped-server backup;
