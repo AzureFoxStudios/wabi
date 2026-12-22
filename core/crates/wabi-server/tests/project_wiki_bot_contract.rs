@@ -2321,9 +2321,9 @@ async fn a_bot_key_lists_exactly_the_community_rooms_it_can_open() {
 }
 
 /// The key is checked again after the wait for the membership gate, so a key
-/// the owner replaced meanwhile gets no list. The room decision may read the
-/// bot registry, so it must not run while the key is held: a rotation queued
-/// on the held key would stop both for ever.
+/// the owner replaced meanwhile gets no list. Once it holds the key, the list
+/// must not take the bot registry lock again: a rotation queued on the held
+/// key would stop both for ever.
 #[tokio::test]
 async fn the_room_list_rechecks_the_key_after_a_wait_and_never_blocks_a_rotation() {
     let dir = tempfile::tempdir().unwrap();
@@ -2336,7 +2336,7 @@ async fn the_room_list_rechecks_the_key_after_a_wait_and_never_blocks_a_rotation
     let room = state.wdb.create_channel("gated", ChannelKind::Text, owner, false).await.unwrap();
     state.wdb.add_channel_member(&room, bot, MemberRole::Member).await.unwrap();
     let app = create_api_router(state.clone()).with_state(state.clone());
-    // A role rule makes the room decision read the bot registry.
+    // A role rule makes the room decision ask whether the account is a bot.
     let (status, body) = request(&app, Method::PUT, &format!("/server-center/channel-gates/{room}"),
         &jwt(&state, owner), json!({"minRole": "member"})).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -2359,8 +2359,9 @@ async fn the_room_list_rechecks_the_key_after_a_wait_and_never_blocks_a_rotation
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
 
     // Let the list take one blacklist read per step until it waits there while
-    // it holds the key, queue a rotation behind that key, then let go. A room
-    // decision made from here on would wait for the rotation, which waits for it.
+    // it holds the key, queue a rotation behind that key, then let go. If the list
+    // took the registry lock again from here on, it would wait for the rotation,
+    // which waits for it.
     let mut parked = state.blacklist.write().await;
     let pending = send(format!("Bot {token}"));
     let mut steps = 0;
@@ -2385,7 +2386,7 @@ async fn the_room_list_rechecks_the_key_after_a_wait_and_never_blocks_a_rotation
     // A new reader queues only once the rotation waits behind the held key.
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
-            let reader = state.bot_registry.is_bot(bot);
+            let reader = state.bot_registry.authenticate("wbt_queue_probe");
             tokio::pin!(reader);
             if futures::poll!(reader.as_mut()).is_pending() {
                 break;

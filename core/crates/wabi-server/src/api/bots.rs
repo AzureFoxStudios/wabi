@@ -314,8 +314,8 @@ async fn handle_list_own_rooms(
             Err(error) => return Err(error),
         }
     }
-    // Last, because the room decisions above can read the bot registry, which
-    // must not happen while this credential is held: see `handle_send_message`.
+    // Last, so a key the owner replaced meanwhile gets no list, and a rotation
+    // waits for none of the room decisions above.
     let _current = auth.admit_current(&state).await?;
     Ok(Json(json!({
         "bot": { "id": auth.user_id, "username": auth.username },
