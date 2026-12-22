@@ -244,6 +244,26 @@ class DeployCleanCallRelayTest(unittest.TestCase):
         self.assertIn('Container runtime: Podman (podman compose)', output)
         self.assertEqual(len([c for c in calls if ' up ' in c and 'wabi-server' in c]), 1, calls)
 
+    def test_podman_runs_leave_other_containers_alone(self):
+        # podman-compose can remove every container of the project with
+        # --remove-orphans. The docker command can also be Podman's stand-in.
+        said = '[deploy] Podman: a container of a service that is no longer in the compose file is left as it is.'
+        for runtime, version, podman in (
+                ('podman', 'podman version 5.2.0', True), ('docker', 'podman version 5.2.0', True),
+                ('docker', 'Docker version 27.3.1, build made-up', False)):
+            with self.subTest(runtime=runtime, version=version):
+                code, output, calls, _ = self.run_deploy(
+                    self.BASE + self.ON, runtime=runtime, runtime_version=version,
+                    shell_env={'USE_SFU_PROFILE': 'true'})
+                self.assertEqual(code, 0, output)
+                ups = [call.split() for call in calls if ' up ' in call]
+                self.assertEqual([words[-1] for words in ups], ['wabi-server', 'coturn', 'livekit'], calls)
+                for words in ups:
+                    self.assertEqual('--remove-orphans' in words, not podman, words)
+                    self.assertIn('-d', words)
+                    self.assertIn('--build', words)
+                self.assertEqual(output.count(said), 1 if podman else 0, output)
+
     def test_the_server_is_updated_when_the_relay_is_on(self):
         code, output, calls, _ = self.run_deploy(self.BASE + self.ON)
         self.assertEqual(code, 0, output)

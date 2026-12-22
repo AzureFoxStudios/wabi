@@ -13,7 +13,7 @@ source "$ROOT_DIR/scripts/lib/call-relay.sh"
 
 # Clean Docker Compose deployment without full downtime.
 # - Rebuilds and recreates only app services.
-# - Removes orphaned compose containers.
+# - Removes orphaned compose containers (Docker only).
 # - Prunes dangling images to avoid buildup.
 
 COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.yml}"
@@ -172,6 +172,19 @@ for compose_file in "${COMPOSE_FILES[@]}"; do
   compose+=(-f "$compose_file")
 done
 
+# With --remove-orphans Docker Compose removes only containers whose service is
+# gone from the compose file. podman-compose (read in the source of 1.2.0 and
+# 1.5.0) stops and removes every container of the project, coturn, the tunnel and
+# LiveKit too, when the compose settings have changed since they were made. So
+# Podman runs go without it. The docker command can be Podman's own stand-in,
+# which its version tells. This has not been run on a real Podman.
+on_podman=false
+up_options=(-d --build --remove-orphans)
+if [[ "$COMPOSE_RUNTIME_KIND" == podman-* || "$(get_container_engine_version)" == podman* ]]; then
+  on_podman=true
+  up_options=(-d --build)
+fi
+
 app_services=(wabi-server)
 
 # The .env beside the first compose file is the one Compose reads.
@@ -251,12 +264,15 @@ fi
 echo "[deploy] Validating compose config..."
 "${compose[@]}" config >/dev/null
 
+if [[ "$on_podman" == "true" ]]; then
+  echo "[deploy] Podman: a container of a service that is no longer in the compose file is left as it is. Remove it by hand if you have one."
+fi
 echo "[deploy] Building and updating app services (no full down)..."
-"${compose[@]}" up -d --build --remove-orphans "${app_services[@]}"
+"${compose[@]}" up "${up_options[@]}" "${app_services[@]}"
 
 if [[ "$start_coturn" == "true" ]]; then
   echo "[deploy] Updating coturn profile service..."
-  "${compose[@]}" --profile turn up -d --build --remove-orphans coturn
+  "${compose[@]}" --profile turn up "${up_options[@]}" coturn
 elif [[ "$USE_TURN_PROFILE" == "false" ]]; then
   : # The operator asked for no coturn.
 elif [[ -n "$no_secret" ]]; then
@@ -277,7 +293,7 @@ fi
 
 if [[ "$effective_sfu_profile" == "true" ]]; then
   echo "[deploy] Updating livekit SFU profile service..."
-  "${compose[@]}" --profile sfu up -d --build --remove-orphans livekit
+  "${compose[@]}" --profile sfu up "${up_options[@]}" livekit
 fi
 
 if [[ "$PRUNE_DANGLING_IMAGES" == "true" ]]; then
