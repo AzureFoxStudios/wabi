@@ -247,6 +247,8 @@ try {
 
 	// A new channel: one box in the form it is made with.
 	try {
+		await admin.getByRole('button', { name: 'Back to workspace' }).click();
+		await page.locator('.messages-hub-btn:visible').first().waitFor();
 		await page.evaluate(() => window.dispatchEvent(new CustomEvent('wabi:create-channel', { detail: { type: 'forum' } })));
 		const form = page.locator('.create-channel-dialog');
 		await form.locator('#create-channel-name').fill('greenhouse');
@@ -256,6 +258,8 @@ try {
 		await page.screenshot({ path: `${shots}/6b-new-channel.png` });
 		await form.getByRole('button', { name: 'Create channel' }).click();
 		await form.waitFor({ state: 'detached' });
+		await openChannels();
+		await panel.getByText(/Rooms you ticked: .*#greenhouse/).waitFor();
 	} catch (error) { await page.screenshot({ path: `${shots}/failed-new-channel.png` }); throw error; }
 	const greenhouse = (await api('/api/channels', member.accessToken)).channels.find((entry) => entry.name === 'greenhouse');
 	await api(`/api/channels/${greenhouse.id}/join`, member.accessToken, {});
