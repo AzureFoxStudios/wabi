@@ -176,7 +176,8 @@ spaces and about the pause of all bots are newer: they are on the branch
 
 `core/crates/wabi-server/tests/ai_connections_contract.rs` walks the whole sign-in and
 its refusals, for both kinds. `frontend/scripts/project-ai-connection-browser-smoke.mjs` does it in a
-real browser against an empty server, with Codex itself when `WABI_E2E_CODEX` is set.
+real browser against an empty server that it starts itself, with Codex itself when
+`WABI_E2E_CODEX` is set.
 `frontend/scripts/server-ai-connection-browser-smoke.mjs` does the same for the whole
 server, with a small MCP client that works in three rooms. The design is in
 [the plan of 22 December 2026](../plans/2026-12-22-ai-invite-whole-server.md).

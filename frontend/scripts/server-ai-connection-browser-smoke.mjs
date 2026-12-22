@@ -2,9 +2,10 @@
 // (disposable) server, a small MCP client that signs in and uses the rooms and, when WABI_E2E_CODEX
 // names the Codex command, Codex itself.
 //
-//   WABI_E2E_URL=http://127.0.0.1:3977 WABI_E2E_CODEX=codex node scripts/server-ai-connection-browser-smoke.mjs
+//   WABI_E2E_CODEX=codex node scripts/server-ai-connection-browser-smoke.mjs
 //
-// The server must be empty: this makes its owner account. Never point it at a server in use.
+// It starts an empty server of its own (disposable-server.mjs). WABI_E2E_URL names another one, which
+// must be empty too: this makes its owner account. Never point it at a server in use.
 // WABI_E2E_OWNER names that account, so that two servers can have different owners.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -12,9 +13,11 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { chromium } from 'playwright';
+import { emptyServer } from './disposable-server.mjs';
 import { openDmConversation } from './smoke-shell.mjs';
 
-const base = new URL(process.env.WABI_E2E_URL ?? '').origin;
+const server = await emptyServer();
+const base = server.origin;
 const ownerName = process.env.WABI_E2E_OWNER ?? 'gardener';
 const shots = await mkdtemp(`${process.env.WABI_E2E_SHOTS ?? tmpdir()}/wabi-server-ai-shots-`);
 const home = await mkdtemp(`${tmpdir()}/wabi-server-ai-codex-`);
@@ -285,5 +288,6 @@ try {
 } finally {
 	codex?.kill();
 	await browser.close();
+	await server.stop();
 	await rm(home, { recursive: true, force: true });
 }
