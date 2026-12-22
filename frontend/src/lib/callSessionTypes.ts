@@ -308,3 +308,8 @@ export interface RegisterCallSessionInput {
 export function directCallSessionId(peerStableUserId: string): string {
 	return `direct:${peerStableUserId}`;
 }
+
+/** The caller's name from the ringing call, for a direct call being answered. Undefined when unknown. */
+export function directCallName(ringing: { userId: string; username?: string | null } | null | undefined, callerId: string): string | undefined {
+	return ringing?.userId === callerId ? ringing.username?.trim() || undefined : undefined;
+}

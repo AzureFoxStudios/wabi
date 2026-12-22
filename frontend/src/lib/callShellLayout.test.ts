@@ -361,3 +361,16 @@ describe('the recording note follows the state', () => {
 		expect(callModal.split('Recording is starting').length - 1).toBe(0);
 	});
 });
+
+describe('the call foot beside a panel the app opened', () => {
+	test('its buttons keep clear of the Calls panel that peeks when a call starts', () => {
+		expect(mainLayout).toContain('$: peekCover = dockPeeking && !stageScrim ? dock.width : 0;');
+		const stage = openingTag(mainLayout, '<div class="chat-stack"');
+		expect(stage).toContain("style:--w-cover-right={peekCover && $layoutStore.stubSide !== 'left' ? `${peekCover}px` : null}");
+		expect(stage).toContain("style:--w-cover-left={peekCover && $layoutStore.stubSide === 'left' ? `${peekCover}px` : null}");
+		const css = readFileSync(join(import.meta.dir, '../styles/components/call-modal-part1.css'), 'utf8');
+		const foot = block(css, '.docked-bar {');
+		expect(foot).toContain('var(--w-cover-right, 0px)');
+		expect(foot).toContain('var(--w-cover-left, 0px)');
+	});
+});

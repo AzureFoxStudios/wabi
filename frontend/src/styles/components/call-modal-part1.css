@@ -265,7 +265,8 @@
 	height: var(--w-foot);
 	min-width: 0;
 	/* The live dot hangs in the gutter so the call's name lines up with the masthead title. */
-	padding: 0 calc(var(--w-gutter) - 8px) 0 calc(var(--w-gutter) - 16px);
+	/* --w-cover-*: a panel the app opened over this side of the stage (MainLayout). */
+	padding: 0 calc(var(--w-gutter) - 8px + var(--w-cover-right, 0px)) 0 calc(var(--w-gutter) - 16px + var(--w-cover-left, 0px));
 	border-top: var(--w-bw) solid var(--w-line);
 	background: var(--w-bg);
 	color: var(--w-text);

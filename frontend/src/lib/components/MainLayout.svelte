@@ -239,6 +239,9 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	// on purpose also takes the covered stage out of keyboard reach; a hover glance never touches focus.
 	$: stageScrim = dockPeeking && ($peekHeld || $peekRequested);
 	$: stageInert = dockPeeking && $peekHeld;
+	// That app-opened peek still lies over one side of the stage: the call foot below the stage keeps
+	// its buttons (Open, mute, Leave) clear of it.
+	$: peekCover = dockPeeking && !stageScrim ? dock.width : 0;
 	// A closing peek keeps its place, edge and shadow while it leaves.
 	let zoneWasPeek = false;
 	$: if (zoneOpen) zoneWasPeek = dockPeeking;
@@ -1633,7 +1636,9 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	     so switching workspaces never moves or unmounts the folio. Server home and the DM hub have
 	     their own headers. -->
 	<div class="main-content">
-		<div class="chat-stack" bind:this={chatStack} use:coverStage={stageInert || compactDrawerOpen}>
+		<div class="chat-stack" bind:this={chatStack} use:coverStage={stageInert || compactDrawerOpen}
+			style:--w-cover-right={peekCover && $layoutStore.stubSide !== 'left' ? `${peekCover}px` : null}
+			style:--w-cover-left={peekCover && $layoutStore.stubSide === 'left' ? `${peekCover}px` : null}>
 			{#if !youPageShown && activeView !== 'server' && ((!$layoutStore.centerDmChannelId && activeView !== 'dm' && activeView !== 'following') || $activeWorkspaceView !== 'messages')}
 				<StageBar {activityBadge} onSelectView={handleWorkspaceViewSelect} />
 			{/if}
