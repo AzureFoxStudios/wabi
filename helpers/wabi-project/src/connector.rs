@@ -266,6 +266,7 @@ impl Connector {
             let default = rooms.iter().any(|r| r["roomId"] == self.channel.as_str());
             let mut out = slice(rooms, &args);
             out["botName"] = bot;
+            out["serverUrl"] = json!(self.server);
             out["defaultRoomId"] = if default {
                 json!(self.channel)
             } else {
@@ -282,11 +283,12 @@ impl Connector {
             return Err(NO_DEFAULT_ROOM.into());
         }
         let (_, rooms) = self.open_rooms(cancel).await?;
-        if !rooms.iter().any(|r| r["roomId"] == room.as_str()) {
-            return Err(ROOM_NOT_OPEN.into());
-        }
+        let open = rooms.iter().find(|r| r["roomId"] == room.as_str());
+        let open = open.ok_or(ROOM_NOT_OPEN)?;
         let mut out = self.run(name, args, &room, &defs, cancel).await?;
         out["roomId"] = json!(room);
+        out["roomName"] = open["name"].clone();
+        out["serverUrl"] = json!(self.server);
         if name != "project_brief" {
             out["contentTrust"] = json!(ROOM_TRUST)
         }

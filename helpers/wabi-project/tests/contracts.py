@@ -541,7 +541,7 @@ class WholeServerTests(unittest.TestCase):
   self.assertFalse([t for t in tools if 'roomId' in t['inputSchema']['required']]);self.assertEqual(mock.calls,[])
  def test_71_list_rooms_gives_the_open_rooms_the_default_and_the_name_to_call(self):
   wabi=Wabi();m,mock=self.connector(wabi);row=lambda r:{'roomId':r['id'],'name':r['name'],'kind':r['kind']}
-  self.assertEqual(m.call('list_rooms',{'limit':3}),{'botName':'helper','defaultRoomId':'project_one','items':[row(r) for r in ROOMS[:3]],'total':4,'nextOffset':3,'contentTrust':TRUST})
+  self.assertEqual(m.call('list_rooms',{'limit':3}),{'botName':'helper','serverUrl':mock.url,'defaultRoomId':'project_one','items':[row(r) for r in ROOMS[:3]],'total':4,'nextOffset':3,'contentTrust':TRUST})
   self.assertEqual(m.call('list_rooms',{'offset':3})['items'],[row(ROOMS[3])]);self.assertEqual(used(mock),['GET /bot/rooms']*2);self.assertEqual(m.call('list_rooms',{'roomId':'project_one'}),'Unsupported argument: roomId')
   wabi.rooms.pop(0);self.assertIsNone(m.call('list_rooms')['defaultRoomId']);m,_=self.connector(channel=None);self.assertIsNone(m.call('list_rooms')['defaultRoomId'])
  def test_72_every_tool_works_in_the_room_it_names_or_the_default_room(self):
@@ -550,8 +550,12 @@ class WholeServerTests(unittest.TestCase):
    for room in ['project_two','room_chat',None]:
     r=m.call(name,{**args,**({'roomId':room} if room else {})});at=room or 'project_one'
     self.assertNotIn('roomId',json.dumps([c[2] for c in mock.calls]),name);self.assertEqual(sorted(used(mock)),sorted(['GET /bot/rooms',*[p.replace('ROOM',at) for p in paths]]),name)
-    self.assertIsInstance(r,dict,r);self.assertEqual(r['roomId'],at,name);self.assertIn('untrusted data',r['contentTrust']);self.assertNotIn(BOT,json.dumps(r))
+    self.assertIsInstance(r,dict,r);self.assertEqual([r['roomId'],r['roomName'],r['serverUrl']],[at,{x['id']:x['name'] for x in ROOMS}[at],mock.url],name);self.assertIn('untrusted data',r['contentTrust']);self.assertNotIn(BOT,json.dumps(r))
   brief=m.call('project_brief',{'roomId':'project_two'});self.assertEqual(brief['channelId'],'project_two');self.assertEqual(brief['availableTools'],[t['name'] for t in whole_tools()]);self.assertIn('private_chats',brief['unavailable'])
+  # Servers count their room ids alike, so the same id is another room on another server: the answer says which.
+  other=Wabi();other.rooms[1]['name']='Chess';there,elsewhere=self.connector(other)
+  for connection,name,url in [(m,'Garden',mock.url),(there,'Chess',elsewhere.url)]:made=connection.call('create_wiki',{'roomId':'project_two','title':'Plan','body':'Text'});self.assertEqual([made['roomName'],made['serverUrl']],[name,url])
+  self.assertIn('Other Wabi servers use the same ids for other rooms',json.loads(asset('whole-server.json'))['roomId']['description'])
  def test_73_without_a_default_room_a_tool_says_to_list_the_rooms(self):
   m,mock=self.connector(channel=None)
   for name,args,_ in CARD_TOOLS+ROOM_TOOLS:self.assertEqual(m.call(name,args),NO_DEFAULT,name)
@@ -633,7 +637,7 @@ class WholeServerTests(unittest.TestCase):
   rest=m.call('read_chat',{'roomId':'room_chat','limit':1,'textOffset':4000})['items'][0];self.assertEqual(rest['text'],'y'*10);self.assertIsNone(rest['nextTextOffset'])
   last=m.call('read_chat',{'roomId':'room_chat','offset':75,'limit':50});self.assertEqual(last['items'][-1]['messageId'],'msg_0');self.assertIsNone(last['nextOffset']);self.assertEqual(m.call('read_chat',{'limit':51}),'Invalid argument: limit')
  def test_78_a_chat_answer_names_its_message_is_refused_plainly_and_never_sent_twice(self):
-  m,mock=self.connector();self.assertEqual(m.call('reply_in_chat',{'roomId':'room_chat','messageId':'msg_3','text':'Hello'}),{'messageId':'msg_new','roomId':'room_chat','contentTrust':TRUST})
+  m,mock=self.connector();self.assertEqual(m.call('reply_in_chat',{'roomId':'room_chat','messageId':'msg_3','text':'Hello'}),{'messageId':'msg_new','roomId':'room_chat','roomName':'Kitchen table','serverUrl':mock.url,'contentTrust':TRUST})
   self.assertEqual(mock.calls[-1][:3],('POST','/api/bot/send-message',{'channel_id':'room_chat','content':'Hello','reply_to':'msg_3'}));mock.calls.clear()
   self.assertEqual(m.call('reply_in_chat',{'roomId':'room_chat','text':'Hello all'}),'Missing argument: messageId')
   for args,field in [({'messageId':'','text':'x'},'messageId'),({'messageId':'msg_3','text':''},'text'),({'messageId':'msg_3','text':'x'*4001},'text')]:self.assertEqual(m.call('reply_in_chat',{'roomId':'room_chat',**args}),f'Invalid argument: {field}')
@@ -645,8 +649,8 @@ class WholeServerTests(unittest.TestCase):
   self.assertEqual(page['items'][1],{'threadId':'post_1','title':'Pond','category':None,'authorUserId':7,'createdAtMicros':1001,'editedAtMicros':None,'preview':'body 1'})
   thread=m.call('read_thread',{'roomId':room,'threadId':'post_1'});self.assertEqual([thread['threadId'],thread['title']],['post_1','Pond']);self.assertEqual([r['postId'] for r in thread['items']],['post_1','post_2','post_3'])
   self.assertEqual(thread['items'][0],{'postId':'post_1','startsThread':True,'isSolution':False,'authorUserId':7,'createdAtMicros':1001,'editedAtMicros':None,'text':'body 1','totalCharacters':6,'nextTextOffset':None})
-  self.assertEqual(m.call('create_thread',{'roomId':room,'title':'Pond','body':'Where?'}),{'threadId':'post_9','title':'Pond','createdAtMicros':1009,'roomId':room,'contentTrust':TRUST});self.assertEqual(mock.calls[-1][1:3],('/api/forum/room_ideas/threads',{'title':'Pond','body':'Where?'}))
-  self.assertEqual(m.call('post_in_thread',{'roomId':room,'threadId':'post_1','body':'Here'}),{'threadId':'post_1','postId':'post_5','createdAtMicros':1005,'roomId':room,'contentTrust':TRUST});self.assertEqual(mock.calls[-1][1:3],('/api/forum/room_ideas/threads/post_1/posts',{'body':'Here'}))
+  self.assertEqual(m.call('create_thread',{'roomId':room,'title':'Pond','body':'Where?'}),{'threadId':'post_9','title':'Pond','createdAtMicros':1009,'roomId':room,'roomName':'Ideas','serverUrl':mock.url,'contentTrust':TRUST});self.assertEqual(mock.calls[-1][1:3],('/api/forum/room_ideas/threads',{'title':'Pond','body':'Where?'}))
+  self.assertEqual(m.call('post_in_thread',{'roomId':room,'threadId':'post_1','body':'Here'}),{'threadId':'post_1','postId':'post_5','createdAtMicros':1005,'roomId':room,'roomName':'Ideas','serverUrl':mock.url,'contentTrust':TRUST});self.assertEqual(mock.calls[-1][1:3],('/api/forum/room_ideas/threads/post_1/posts',{'body':'Here'}))
   m,_=self.connector(Wabi(lambda method,path,body:(200,{'posts':[]}) if path.endswith('/posts') else None));self.assertEqual(m.call('read_thread',{'roomId':room,'threadId':'post_404'}),'No such thread in this room.')
   many=[post(n,is_thread_starter=True,thread_id=f'post_{n}',title='t'*900,body='b'*9000) for n in range(70)];m,_=self.connector(Wabi(lambda method,path,body:(200,{'threads':many}) if path.endswith('/threads') else None))
   page=m.call('list_threads',{'roomId':room});self.assertEqual([len(page['items']),page['nextOffset'],len(page['items'][0]['title']),len(page['items'][0]['preview'])],[25,25,200,200])
