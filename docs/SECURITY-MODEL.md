@@ -367,9 +367,11 @@ HTTP endpoints:
 - `POST /api/admin/revoke/token` `{ "jti": "<id>" }` (owner + step-up: a `jti`
   names no account, so no rank comparison is possible). An id that carries a sign-in
   id ends that whole sign-in exactly as `logout` does, the LiveKit request included;
-  an older plain `jti` ends that one token. The answer's `ended` says which
-  (`"sign-in"` or `"token"`). It writes no account cut-off, so the person can sign in
-  again, and it does not end Lore connect tokens or bot keys.
+  an older plain `jti` ends that one token. If that is an older refresh token's, the
+  device's next refresh counts as a token used twice and signs that account out
+  everywhere. The answer's `ended` says which path ran (`"sign-in"` or `"token"`).
+  The person can always sign in again, and it does not end Lore connect tokens or bot
+  keys. An empty id, or one that starts with `signin:`, is refused with 400.
 - `POST /api/admin/revoke/all`    (owner only; global re-auth; see step-up, §6)
 
 Tokens are signed with `jwt_secret` (§8) using HS256.

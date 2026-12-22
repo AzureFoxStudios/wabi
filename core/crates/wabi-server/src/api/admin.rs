@@ -2204,8 +2204,9 @@ async fn revoke_all(
 /// A token id that carries a sign-in id ends that whole sign-in, through the same
 /// code as the person's own sign-out; ending the token alone would let the device
 /// trade its refresh token for a new one at once. An older token id ends that token
-/// only. `ended` in the answer says which. Neither writes an account cut-off, so the
-/// person, the owner included, can sign in again.
+/// only; when it is a refresh token's, the device's next refresh looks like a stolen
+/// token used twice and signs that account out everywhere. `ended` in the answer says
+/// which. The person, the owner included, can always sign in again.
 async fn revoke_token(
     State(state): State<Arc<AppState>>,
     headers: axum::http::HeaderMap,
@@ -2222,6 +2223,12 @@ async fn revoke_token(
             StatusCode::FORBIDDEN,
             "Only the server owner can revoke a session by its id",
         );
+    }
+    // No token has such an id. `signin:` names the entry an ended sign-in leaves
+    // behind: writing it here, with the caller's expiry, could make a later real
+    // ending store nothing and let the sign-in come back.
+    if input.jti.trim().is_empty() || input.jti.starts_with("signin:") {
+        return json_error(StatusCode::BAD_REQUEST, "That is not a token id");
     }
     let sign_in = crate::state::RevocationStore::sign_in_of(&input.jti);
     let revoked = match sign_in {

@@ -360,7 +360,8 @@ LiveKit removal job when it ends a sign-in:
 
 The job covers all rooms of that Wabi server on this node. Two sign-outs do not send
 one: "Sign out" in the web and desktop app, which does not tell the Wabi server yet,
-and the owner ending a token from before sign-ins had an id.
+and one that ends a token from before sign-ins had an id, whether the person or the
+owner does it.
 
 ### After a voice kick (`remove_room_participants`, mode `kick`)
 

@@ -369,8 +369,8 @@ impl RevocationStore {
     /// Applies the global epoch, whole-user and per-user floor (with the
     /// exempted session) arms of `is_revoked`. The explicit-jti arm is left
     /// out because its entries are pruned after expiry; the owner revoking
-    /// one access token by id removes only the devices that exact token
-    /// registered (it does not end the sign-in). An ended
+    /// a token from before sign-ins had an id removes only the devices that
+    /// exact token registered. An ended
     /// sign-in (owner's fifth reply, answer 8) does count: its devices are
     /// also deleted at sign-out, so the pruning of that entry later does
     /// not bring them back.

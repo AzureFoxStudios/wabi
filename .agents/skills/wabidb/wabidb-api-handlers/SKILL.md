@@ -237,9 +237,9 @@ Admin handlers use admin_auth for shared account-access authentication, revocati
 and the owner/admin check; admin_auth_stepup additionally requires X-Stepup-Token.
 Do not introduce a signature-only JWT decoder: refresh, pre-auth, scoped Lore
 and step-up tokens are not account access credentials. Payments handlers share
-this account boundary. Revoke-user, revoke-all, transfer-ownership, recovery-code
-and password-reset operations require step-up; revoke-token is owner-only without
-step-up. The web admin reset dialog and the terminal client ask for the acting
+this account boundary. Revoke-user, revoke-all, revoke-token, transfer-ownership,
+recovery-code and password-reset operations require step-up; revoke-token is also
+owner-only. The web admin reset dialog and the terminal client ask for the acting
 admin's own password and send `X-Stepup-Token` (since December 2026).
 Since the same change, the owner's bot routes need the owner's own step-up, at most
 120 seconds old and not revoked (`owner_bot_operation_stepped_up` in
