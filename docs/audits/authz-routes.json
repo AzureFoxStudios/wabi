@@ -2566,6 +2566,13 @@
   },
   {
    "method": "GET",
+   "path": "/voice-policy/{channel_id}/restrictions/{user_id}",
+   "handler": "get_restrictions_route",
+   "source": "core/crates/wabi-server/src/api/voice_policy.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
    "path": "/whiteboard/boards/{board_id}/document",
    "handler": "get_board_document",
    "source": "core/crates/wabi-server/src/api/whiteboard.rs",

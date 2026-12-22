@@ -156,6 +156,7 @@ fn channel_view_serializes_current_channel_payload_shape() {
             user_limit: Some(8),
             force_solo: Some(true),
             entry_mode: Some(VoiceEntryMode::Muted),
+            listen_only_speakers: None,
         }),
         topic: None,
     };
@@ -250,6 +251,7 @@ fn channel_updated_event_serializes_current_settings_update_payload_shape() {
             user_limit: Some(12),
             force_solo: Some(false),
             entry_mode: Some(VoiceEntryMode::Open),
+            listen_only_speakers: None,
         }),
         topic: None,
     };

@@ -118,6 +118,45 @@ export function canManageChannel(role: string | null | undefined): boolean {
 	return role === 'owner' || role === 'admin';
 }
 
+export type VoiceEntryMode = 'open' | 'muted' | 'listen_only';
+export type ListenOnlySpeakers = 'owner' | 'admins' | 'moderators';
+type StoredVoiceRules = { entryMode?: string | null; listenOnlySpeakers?: string | null } | null | undefined;
+
+export function effectiveEntryMode(settings: StoredVoiceRules): VoiceEntryMode {
+	const mode = settings?.entryMode;
+	return mode === 'muted' || mode === 'listen_only' ? mode : 'open';
+}
+
+/**
+ * Who speaks in a listen-only room, as the server reads it. A listen-only room with no saved
+ * choice was made before the setting existed and stays strict.
+ */
+export function effectiveListenOnlySpeakers(settings: StoredVoiceRules): ListenOnlySpeakers {
+	const chosen = settings?.listenOnlySpeakers;
+	if (chosen === 'owner' || chosen === 'admins' || chosen === 'moderators') return chosen;
+	return effectiveEntryMode(settings) === 'listen_only' ? 'owner' : 'admins';
+}
+
+/** "Only the owner" is the owner's to choose and to leave. */
+export function listenOnlySpeakerChoices(t: Translate, isOwner: boolean, current: ListenOnlySpeakers): SelectOption[] {
+	return (['owner', 'admins', 'moderators'] as const).map((value) => ({
+		value,
+		label: t(`chset_model.speakers_${value}`),
+		disabled: !isOwner && (value === 'owner' || current === 'owner')
+	}));
+}
+
+/** With "only the owner" saved, starting or ending listen-only is the owner's too. */
+export function entryModeChoices(t: Translate, isOwner: boolean, stored: StoredVoiceRules): SelectOption[] {
+	const held = !isOwner && effectiveListenOnlySpeakers(stored) === 'owner';
+	const listening = effectiveEntryMode(stored) === 'listen_only';
+	return (['open', 'muted', 'listen_only'] as const).map((value) => ({
+		value,
+		label: t(`chset_model.entry_${value}`),
+		disabled: held && (listening || value === 'listen_only')
+	}));
+}
+
 export interface ChannelDraftBaseline {
 	name: string;
 	description: string;
@@ -126,6 +165,8 @@ export interface ChannelDraftBaseline {
 	persistMessages: boolean;
 	voiceUserLimit: string;
 	voiceForceSolo: boolean;
+	voiceEntryMode: string;
+	voiceListenOnlySpeakers: string;
 	renderWindow: number;
 	gate: string | null;
 	/** Human space or AI space; null until the server has said what it is. */
@@ -155,6 +196,8 @@ export function channelDraftDirty(draft: ChannelDraft, base: ChannelDraftBaselin
 		draft.persistMessages !== base.persistMessages ||
 		draft.voiceUserLimit.trim() !== base.voiceUserLimit ||
 		draft.voiceForceSolo !== base.voiceForceSolo ||
+		draft.voiceEntryMode !== base.voiceEntryMode ||
+		draft.voiceListenOnlySpeakers !== base.voiceListenOnlySpeakers ||
 		draft.renderWindow !== base.renderWindow ||
 		draft.afkAnnounce !== base.afkAnnounce
 	);

@@ -36,8 +36,12 @@
 		channelSettingsNote,
 		channelSettingsTabs,
 		channelSettingsTitle,
+		effectiveEntryMode,
+		effectiveListenOnlySpeakers,
+		entryModeChoices,
 		hasChannelGate,
 		isChatLikeKind,
+		listenOnlySpeakerChoices,
 		nextTab,
 		persistToggleTab,
 		retentionChoiceFor,
@@ -55,6 +59,8 @@
 	export let canTogglePersistMessages = false;
 	export let canManageWatchQueue = false;
 	export let canManageVoiceSettings = false;
+	/** The owner: only they choose "only the owner speaks", or leave it. */
+	export let canSetOwnerOnlySpeakers = false;
 
 	const dispatch = createEventDispatcher<{
 		close: void;
@@ -426,6 +432,8 @@
 	let tempForceSpoiler = false;
 	let tempVoiceUserLimit = '';
 	let tempVoiceForceSolo = false;
+	let tempEntryMode = 'open';
+	let tempSpeakers = 'admins';
 	let tempLiveTtl = '';
 	let tempLiveCap = '';
 	let tempLiveGrace = '';
@@ -444,6 +452,8 @@
 		tempForceSpoiler = channel.forceSpoiler || false;
 		tempVoiceUserLimit = channel.voiceSettings?.userLimit ? String(channel.voiceSettings.userLimit) : '';
 		tempVoiceForceSolo = channel.voiceSettings?.forceSolo === true;
+		tempEntryMode = effectiveEntryMode(channel.voiceSettings);
+		tempSpeakers = effectiveListenOnlySpeakers(channel.voiceSettings);
 		tempLiveTtl = '';
 		tempLiveCap = '';
 		tempLiveGrace = '';
@@ -475,6 +485,8 @@
 		persistMessages: channel.persistMessages || false,
 		voiceUserLimit: channel.voiceSettings?.userLimit ? String(channel.voiceSettings.userLimit) : '',
 		voiceForceSolo: channel.voiceSettings?.forceSolo === true,
+		voiceEntryMode: effectiveEntryMode(channel.voiceSettings),
+		voiceListenOnlySpeakers: effectiveListenOnlySpeakers(channel.voiceSettings),
 		renderWindow: baseRenderWindow,
 		gate: gateBase,
 		aiSpace: aiBase,
@@ -490,6 +502,8 @@
 			persistMessages: tempPersistMessages,
 			voiceUserLimit: tempVoiceUserLimit,
 			voiceForceSolo: tempVoiceForceSolo,
+			voiceEntryMode: tempEntryMode,
+			voiceListenOnlySpeakers: tempSpeakers,
 			renderWindow: tempLiveRenderWindow,
 			gate: gateStatus === 'ready' ? tempGate : null,
 			aiSpace: aiEditable ? tempAi : null,
@@ -564,6 +578,14 @@
 		}
 		if (channel.voiceSettings?.bitrateMode) {
 			next.bitrateMode = channel.voiceSettings.bitrateMode;
+		}
+		// Sent only when changed: the server keeps what a save leaves out, and an older listen-only
+		// room keeps its stricter rule until somebody really chooses another.
+		if (tempEntryMode !== effectiveEntryMode(channel.voiceSettings)) {
+			next.entryMode = tempEntryMode as VoiceChannelSettings['entryMode'];
+		}
+		if (tempSpeakers !== effectiveListenOnlySpeakers(channel.voiceSettings)) {
+			next.listenOnlySpeakers = tempSpeakers as VoiceChannelSettings['listenOnlySpeakers'];
 		}
 		return Object.keys(next).length > 0 ? next : undefined;
 	}
@@ -902,6 +924,28 @@
 							</div>
 							<div class="w-srow__control">
 								<Switch labelledby="{uid}-solo-label" describedby="{uid}-solo-hint" bind:checked={tempVoiceForceSolo} disabled={!canManageVoiceSettings} />
+							</div>
+						</div>
+						<div class="w-srow cs-ai-row">
+							<div class="w-srow__text">
+								<p class="w-srow__label">{$_('chset.entry_mode_label')}</p>
+								<p class="w-srow__hint">
+									{$_('chset.entry_mode_hint')}{#if !canManageVoiceSettings} {$_('chset_model.managers_only_hint')}{/if}
+								</p>
+							</div>
+							<div class="w-srow__control">
+								<Select ariaLabel={$_('chset.entry_mode_label')} options={entryModeChoices($_, canSetOwnerOnlySpeakers, channel.voiceSettings)} bind:value={tempEntryMode} align="end" disabled={!canManageVoiceSettings} />
+							</div>
+						</div>
+						<div class="w-srow cs-ai-row">
+							<div class="w-srow__text">
+								<p class="w-srow__label">{$_('chset.listen_only_speakers_label')}</p>
+								<p class="w-srow__hint">
+									{$_('chset.listen_only_speakers_hint')}{#if !canManageVoiceSettings} {$_('chset_model.managers_only_hint')}{:else if !canSetOwnerOnlySpeakers} {$_('chset.listen_only_owner_hint')}{/if}
+								</p>
+							</div>
+							<div class="w-srow__control">
+								<Select ariaLabel={$_('chset.listen_only_speakers_label')} options={listenOnlySpeakerChoices($_, canSetOwnerOnlySpeakers, effectiveListenOnlySpeakers(channel.voiceSettings))} bind:value={tempSpeakers} align="end" disabled={!canManageVoiceSettings} />
 							</div>
 						</div>
 					{/if}

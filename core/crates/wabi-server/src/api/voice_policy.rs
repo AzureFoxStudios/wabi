@@ -413,7 +413,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
             "/{channel_id}",
             route_get(get_policy_route).put(put_policy_route),
         )
-        .route("/{channel_id}/restrictions/{user_id}", route_get(get_restrictions_route))
+        .route("/{channel_id}/restrictions/{user_id}", axum::routing::get(get_restrictions_route))
         .with_state(state)
 }
 

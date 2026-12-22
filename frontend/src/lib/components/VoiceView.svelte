@@ -77,6 +77,7 @@
 	import { inkFor } from '$lib/theme/identity';
 	import { mediaUrl } from '$lib/mediaUrl';
 	import VideoSink from './VideoSink.svelte';
+	import VoiceRestrictionLine from './VoiceRestrictionLine.svelte';
 	import Icon from './ui/Icon.svelte';
 	import Notice from './ui/Notice.svelte';
 	import Menu from './ui/Menu.svelte';
@@ -518,6 +519,8 @@
 								<Icon name={state.icon} size={14} />{callStateWord(state, t)}
 							</span>
 						</header>
+
+						{#if session.channelId}<VoiceRestrictionLine channelId={session.channelId} />{/if}
 
 						{#if recorders.length > 0}
 							<p class="call-card__rec"><span class="w-dot w-dot--danger" aria-hidden="true"></span>Recording · {recorders.join(', ')}</p>

@@ -15,6 +15,9 @@ import {
 	sfuMediaActive
 } from './callingStateStores';
 import { getLivekitRoom, getLivekitChannelId } from './callingLivekit';
+import { _ } from './i18n';
+import { getVoiceAdmission } from './voiceAdmissionState';
+import { voiceRestrictionText } from './voiceRestrictionText';
 import { getScreenShareQualityProfile } from './mediaRuntime';
 import { prefetchTurnCredentials } from './turnConfig';
 // Keep transport selection before the display picker, within user activation.
@@ -208,8 +211,10 @@ export function screenShareTargetsCurrent(requestId?: string): boolean {
 
 export function rejectScreenShare(requestId: string): void {
 	if (shareOwner?.id === requestId) {
+		const channelId = shareOwner.scope.channelId;
 		stopOwnedShare(shareOwner, false);
-		showToast('Screen sharing was refused because this call is no longer available.', 'warning');
+		const why = channelId ? voiceRestrictionText(channelId, getVoiceAdmission(channelId), get(_)) : '';
+		showToast(why || 'Screen sharing was refused because this call is no longer available.', 'warning');
 	}
 }
 
