@@ -147,9 +147,11 @@ async fn validate_content(state: &AppState, user_id: i64, channel_id: &str, cont
     Ok(encrypted)
 }
 
-async fn announce(state: &AppState, channel_id: &str, note_id: &str, change: &str) {
+/// `created_at` is the note's date in milliseconds; see `notes_since`.
+async fn announce(state: &AppState, channel_id: &str, note_id: &str, created_at: i64, change: &str) {
     if let Some(io) = state.socket_io() {
-        let _ = io.to(channel_id.to_string()).emit("conversation-note-updated", &json!({
+        let written = created_at.saturating_mul(1000).saturating_sub(1);
+        crate::socketio::emit_to_who_sees(&io, state, channel_id, written, "conversation-note-updated", &json!({
             "channelId": channel_id, "noteId": note_id, "change": change,
         })).await;
     }
@@ -170,7 +172,7 @@ async fn create_note(State(state): State<Arc<AppState>>, auth: AuthUser, Path(ch
     require_conversation_write(&state, auth.user_id, &channel_id, "note_create").await?;
     let _policy = state.retention_policy_lock.lock().await;
     let encrypted = validate_content(&state, auth.user_id, &channel_id, &input.content).await?;
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = state.wdb.now_in(&channel_id) / 1000;
     let note = ConversationNote {
         id: format!("note-{}", uuid::Uuid::new_v4()), channel_id: channel_id.clone(),
         author_user_id: auth.user_id, content: input.content, encrypted,
@@ -184,7 +186,7 @@ async fn create_note(State(state): State<Arc<AppState>>, auth: AuthUser, Path(ch
         Ok(())
     })?;
     drop(_policy);
-    announce(&state, &channel_id, &note.id, "created").await;
+    announce(&state, &channel_id, &note.id, note.created_at, "created").await;
     Ok(Json(note))
 }
 
@@ -207,7 +209,7 @@ async fn update_note(State(state): State<Arc<AppState>>, auth: AuthUser, Path((c
         Ok(note.clone())
     })?;
     drop(_policy);
-    announce(&state, &channel_id, &note.id, "updated").await;
+    announce(&state, &channel_id, &note.id, note.created_at, "updated").await;
     Ok(Json(note))
 }
 
@@ -215,16 +217,15 @@ async fn delete_note(State(state): State<Arc<AppState>>, auth: AuthUser, Path((c
     let _membership = state.membership_gate.read().await;
     require_conversation_write(&state, auth.user_id, &channel_id, "note_delete").await?;
     let since = notes_since(&state, auth.user_id, &channel_id).await?;
-    mutate_store(&state.config.data_dir, |data| {
+    let created_at = mutate_store(&state.config.data_dir, |data| {
         let index = data.notes.iter().position(|item| item.channel_id == channel_id && item.id == note_id && item.created_at >= since)
             .ok_or_else(|| AppError::NotFound("Shared note not found".into()))?;
         let note = &data.notes[index];
         if note.author_user_id != auth.user_id { return Err(AppError::Forbidden("Only the author can remove this shared note".into())); }
         if note.revision != input.revision { return Err(AppError::Conflict("This note changed on another device. Reload it before removing.".into())); }
-        data.notes.remove(index);
-        Ok(())
+        Ok(data.notes.remove(index).created_at)
     })?;
-    announce(&state, &channel_id, &note_id, "deleted").await;
+    announce(&state, &channel_id, &note_id, created_at, "deleted").await;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -237,13 +238,16 @@ pub(crate) fn remove_channel_notes(data_dir: &str, channel_id: &str) -> Result<(
     })
 }
 
+/// Is there a note for `remove_notes_before`? Ask before taking a lock.
+pub(crate) fn has_notes_before(data_dir: &str, channel_id: &str, before_micros: i64) -> Result<bool> {
+    Ok(read_store(data_dir)?.notes.iter()
+        .any(|note| note.channel_id == channel_id && note.created_at <= before_micros.div_euclid(1000)))
+}
+
 /// Remove what nobody in a DM can see any more: notes from before a moment
 /// (microseconds) that lies after every participant's own start.
 pub(crate) fn remove_notes_before(data_dir: &str, channel_id: &str, before_micros: i64) -> Result<()> {
     let gone = |note: &ConversationNote| note.channel_id == channel_id && note.created_at <= before_micros.div_euclid(1000);
-    if !read_store(data_dir)?.notes.iter().any(gone) {
-        return Ok(());
-    }
     mutate_store(data_dir, |data| {
         data.notes.retain(|note| !gone(note));
         Ok(())

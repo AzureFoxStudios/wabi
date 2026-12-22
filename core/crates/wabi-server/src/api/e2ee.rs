@@ -259,6 +259,17 @@ fn mutate_data<T>(data_dir: &str, f: impl FnOnce(&mut E2eeData) -> Result<T>) ->
     Ok(out)
 }
 
+/// The agreement to readable albums ends with an erased DM.
+pub(crate) fn forget_albums_agreement(data_dir: &str, channel_id: &str) -> Result<()> {
+    if !read_data(data_dir)?.album_agreements.contains_key(channel_id) {
+        return Ok(());
+    }
+    mutate_data(data_dir, |data| {
+        data.album_agreements.remove(channel_id);
+        Ok(())
+    })
+}
+
 fn valid_device_id(value: &str) -> bool {
     let len = value.len();
     (8..=128).contains(&len)

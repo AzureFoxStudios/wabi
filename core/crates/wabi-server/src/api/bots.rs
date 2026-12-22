@@ -643,10 +643,7 @@ pub(super) async fn post_as_bot(
     // Held until the people in the room have been told, as a person's message
     // does: a DM deleted at this moment is deleted after they were, not between.
     let publication = crate::channel_access::publication_gate(&state, &req.channel_id).lock().await;
-    let created_at_micros = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_micros() as i64)
-        .unwrap_or(0);
+    let created_at_micros = state.wdb.now_in(&req.channel_id);
 
     let channel_force_spoiler = state
         .wdb

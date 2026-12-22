@@ -105,8 +105,8 @@ async fn close_channel_for_user(io: &SocketIo, state: &AppState, channel_id: &st
             crate::api::voice_policy::remove_admission(&state.config.data_dir, channel_id, &device.id.to_string());
             crate::api::voice_self_state::remove(channel_id, &device.id.to_string());
             evict_channel_whiteboards(&device, channel_id);
-            evict_channel_games(channel_id);
             if revoked {
+                evict_channel_games(channel_id);
                 let _ = device.emit("channel-access-revoked", &json!({ "channelId": channel_id }));
             }
         }
@@ -254,7 +254,22 @@ pub async fn emit_voice_roster(
 async fn emit_about_message(
     io: &SocketIo, state: &SioState, channel_id: &str, message_id: &str, event: &'static str, payload: &Value,
 ) {
-    let marks = match state.app.conversation_hidden.marks(channel_id) {
+    let written = message_written(state, channel_id, message_id).await;
+    emit_to_who_sees(io, &state.app, channel_id, written, event, payload).await;
+}
+
+/// When a message was written; 0 (before every delete) when that cannot be
+/// told. Ask before the message is deleted.
+async fn message_written(state: &SioState, channel_id: &str, message_id: &str) -> i64 {
+    crate::message_content::message_time(&state.app, channel_id, message_id).await.ok().flatten().unwrap_or(0)
+}
+
+/// Tell a room about something made at `written` (microseconds): in a DM that
+/// somebody deleted once, only the people for whom it is there.
+pub async fn emit_to_who_sees(
+    io: &SocketIo, app: &AppState, channel_id: &str, written: i64, event: &'static str, payload: &Value,
+) {
+    let marks = match app.conversation_hidden.marks(channel_id) {
         Ok(marks) if marks.is_empty() => {
             let _ = io.to(channel_id.to_string()).emit(event, payload).await;
             return;
@@ -265,11 +280,7 @@ async fn emit_about_message(
             return;
         }
     };
-    let written = match crate::message_content::message_time(&state.app, channel_id, message_id).await {
-        Ok(Some(written)) => written,
-        _ => 0,
-    };
-    let Ok(members) = state.app.wdb.list_channel_members(channel_id).await else { return; };
+    let Ok(members) = app.wdb.list_channel_members(channel_id).await else { return; };
     let rooms = members.iter()
         .filter(|member| marks.get(&member.user_id).is_none_or(|mark| !mark.deleted && written >= mark.hidden_before_micros))
         .map(|member| format!("user-{}", member.user_id))

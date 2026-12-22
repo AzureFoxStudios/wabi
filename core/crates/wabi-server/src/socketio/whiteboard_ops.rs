@@ -90,6 +90,25 @@ fn evict_channel_whiteboards(socket: &SocketRef, channel_id: &str) {
     }
 }
 
+/// The boards of a channel that somebody other than `user_id` has open. What
+/// is drawn there may not be saved yet.
+fn boards_open_for_others(io: &SocketIo, channel_id: &str, user_id: i64) -> std::collections::BTreeSet<String> {
+    let mut boards = std::collections::BTreeSet::new();
+    for socket in io.sockets() {
+        if socket.extensions.get::<SioIdentity>().is_some_and(|identity| identity.user_id == user_id) { continue; }
+        for room in socket.rooms() {
+            if let Some(board) = room.strip_prefix("wb:").filter(|board| board_to_channel_id(board) == channel_id) {
+                boards.insert(board.to_owned());
+            }
+        }
+    }
+    let own = [format!("channel:{channel_id}"), channel_id.to_owned()];
+    if own.iter().any(|board| boards.contains(board)) {
+        boards.extend(own);
+    }
+    boards
+}
+
 /// Whiteboard access check. Routes DM channels to `can_access_dm` like
 /// messages.rs/presence.rs do — `can_access_channel` alone only tests
 /// regular channel membership lists, so DM/group boards falsely rejected

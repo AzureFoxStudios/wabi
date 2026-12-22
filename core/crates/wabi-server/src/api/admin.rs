@@ -2753,6 +2753,7 @@ async fn list_uploads(
                 is_owner,
                 Some(&ch),
                 false,
+                i64::MAX,
                 &mut hidden_cache,
             )
             .await
@@ -2766,12 +2767,18 @@ async fn list_uploads(
     };
     let mut files = Vec::with_capacity(rows.len());
     for row in rows {
+        match crate::private_file_removal::went_with_its_dm(&state, &row).await {
+            Ok(false) => {}
+            Ok(true) => continue,
+            Err(error) => return unavailable(error),
+        }
         match crate::private_file_removal::storage_row_hidden_from(
             &state,
             caller,
             is_owner,
             row.channel_id.as_deref(),
             row.uploader_id == Some(caller),
+            row.created_at.timestamp_micros(),
             &mut hidden_cache,
         )
         .await

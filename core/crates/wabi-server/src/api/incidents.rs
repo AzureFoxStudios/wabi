@@ -24,9 +24,20 @@ pub fn routes(state: Arc<AppState>) -> axum::Router<Arc<AppState>> {
         .with_state(state)
 }
 
+/// The status of an incident whose DM was erased. There is no delete for one;
+/// it is emptied and counts as gone.
+pub(crate) const ERASED: &str = "erased";
+
+pub(crate) fn erased(incident: &wabidb::domain::Incident) -> bool {
+    incident.status == ERASED && incident.title.is_empty() && incident.description.is_empty()
+}
+
 /// The incident, unless it is from before this person deleted the DM.
 async fn incident_for(state: &AppState, user_id: i64, channel_id: &str, incident_id: &str) -> Result<Option<wabidb::domain::Incident>, AppError> {
     let Some(incident) = state.wdb.get_incident(channel_id, incident_id).await? else { return Ok(None) };
+    if erased(&incident) {
+        return Ok(None);
+    }
     let hidden = crate::channel_access::made_before_delete(state, user_id, channel_id, incident.created_at_micros).await?;
     Ok((!hidden).then_some(incident))
 }
@@ -38,7 +49,7 @@ async fn list_incidents(
 ) -> Result<Json<Value>, AppError> {
     let cutoff = crate::channel_access::dm_cutoff_of(&state, auth.user_id, &channel_id).await?;
     let mut incidents = state.wdb.list_incidents(&channel_id).await?;
-    incidents.retain(|incident| !crate::ai_spaces::is_hidden(cutoff, incident.created_at_micros));
+    incidents.retain(|incident| !erased(incident) && !crate::ai_spaces::is_hidden(cutoff, incident.created_at_micros));
     Ok(Json(json!({ "incidents": incidents })))
 }
 

@@ -311,7 +311,10 @@ where
                         != Some(message.message_id.as_str())
                 });
             if let Some(io) = state.socket_io() {
-                let _ = io.to(channel_id.to_string()).emit("message-deleted", &serde_json::json!({"channelId": channel_id, "messageId": message.message_id})).await;
+                crate::socketio::emit_to_who_sees(
+                    &io, state, channel_id, message.created_at_micros, "message-deleted",
+                    &serde_json::json!({"channelId": channel_id, "messageId": message.message_id}),
+                ).await;
             }
         }
         drop(policy_guard);

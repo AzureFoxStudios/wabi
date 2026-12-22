@@ -58,6 +58,16 @@ impl ConversationHidden {
         Ok(self.0.get()?.channels.get(channel_id).cloned().unwrap_or_default())
     }
 
+    /// The first moment that is after every mark of this DM, on a whole
+    /// millisecond; 0 without marks. It lies in the future only when the clock
+    /// was ahead at a delete and was put back since. What is written then must
+    /// not be dated before it, or it would count as deleted.
+    pub fn first_free_micros(&self, channel_id: &str) -> i64 {
+        let Ok(hidden) = self.0.get() else { return 0 };
+        hidden.channels.get(channel_id).and_then(|marks| marks.values().map(|mark| mark.hidden_before_micros).max())
+            .map_or(0, |micros| micros.div_euclid(1000).saturating_add(1).saturating_mul(1000))
+    }
+
     pub fn channel_ids(&self) -> Result<Vec<String>, SidecarError> {
         Ok(self.0.get()?.channels.keys().cloned().collect())
     }

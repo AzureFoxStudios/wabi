@@ -179,7 +179,7 @@ pub struct AppState {
     /// Helpers called inside either boundary must not acquire it recursively.
     pub membership_gate: Arc<RwLock<()>>,
     /// Who deleted which DM (`crate::conversation_hidden`). Read from memory.
-    pub conversation_hidden: crate::conversation_hidden::ConversationHidden,
+    pub conversation_hidden: Arc<crate::conversation_hidden::ConversationHidden>,
     /// DMs and groups that let bots change notes, whiteboards and albums.
     pub conversation_bots: crate::api::conversation_bots::ConversationBots,
     /// Who may send a person direct file offers.
@@ -567,7 +567,7 @@ impl AppState {
         let bot_registry = BotRegistry::new_persistent_with_operations(
             PathBuf::from(&config.data_dir), instance_operations.clone(),
         )?;
-        let conversation_hidden = crate::conversation_hidden::ConversationHidden::open(&config.data_dir);
+        let conversation_hidden = Arc::new(crate::conversation_hidden::ConversationHidden::open(&config.data_dir));
         let conversation_bots = crate::api::conversation_bots::ConversationBots::open(&config.data_dir);
         let file_offers = crate::api::file_offers::FileOffers::open(&config.data_dir);
         let bot_policy = crate::bot_policy::BotPolicy::load(PathBuf::from(&config.data_dir))?;
@@ -647,6 +647,10 @@ impl AppState {
                 .await?,
             )
         };
+        wdb.set_clock_floor({
+            let hidden = conversation_hidden.clone();
+            Box::new(move |channel_id| hidden.first_free_micros(channel_id))
+        });
         // Also cover a marker created while the engine was opening.
         anyhow::ensure!(
             !wdb.engine().local_writer_fenced().await,

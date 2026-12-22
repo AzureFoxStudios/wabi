@@ -22,12 +22,19 @@ impl WdbAdapter {
         // Using only commit_seq caused client keyed {#each} collapses when
         // ids collided ("new message eats old").
         let message_id = format!("msg_{}", uuid::Uuid::new_v4().simple());
+        // Ahead of the clock only in a DM deleted while the clock was wrong
+        // (`now_in`); there each message still comes after the last.
+        let mut created_at_micros = self.now_in(channel_id);
+        if created_at_micros > now_micros() {
+            let newest = self.list_messages_typed(channel_id, 1).await?.last().map_or(0, |last| last.created_at_micros);
+            created_at_micros = created_at_micros.max(newest.saturating_add(1000));
+        }
         let record = MessageRecord {
             message_id: message_id.clone(),
             channel_id: channel_id.to_string(),
             author_user_id: user_id,
             author_device_id: String::new(),
-            created_at_micros: now_micros(),
+            created_at_micros,
             encrypted_body_ref: content.to_string(),
             idempotency_key: Some(idem.clone()),
             edit_history: vec![],

@@ -249,7 +249,7 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
     let message_id;
     // Policy transitions and message commits share one ordering boundary.
     // Otherwise a message can select an old mode but land in a new epoch.
-    let timestamp = now_ms();
+    let timestamp = state.app.wdb.now_in(&channel_id) / 1000;
     let is_live = channel_is_live(&state.app, &channel_id).await;
     let requested_spoiler = cmd.get("isSpoiler").and_then(|v| v.as_bool()).unwrap_or(false);
     let channel_force_spoiler = state.app.wdb.get_channel(&channel_id).await.ok().flatten().map(|c| c.force_spoiler).unwrap_or(false);
@@ -608,6 +608,7 @@ async fn on_delete_message(socket: SocketRef, cmd: Value, state: SioState, io: S
     // Live messages are session-only and use the reserved live_ ID prefix.
     // Durable messages must commit their tombstone before any visible removal
     // or success event, even when an in-memory copy is also present.
+    let written = message_written(&state, &channel_id, &message_id).await;
     if !message_id.starts_with("live_") {
         if let Err(error) = state.app.wdb.delete_message(&message_id, user_id as u64).await {
             warn!("Failed to confirm deletion of message {}: {}", message_id, error);
@@ -627,7 +628,7 @@ async fn on_delete_message(socket: SocketRef, cmd: Value, state: SioState, io: S
     }
     let payload = json!({"channelId": channel_id, "messageId": message_id});
     let _ = socket.emit("message-deleted", &payload);
-    let _ = io.to(channel_id.clone()).emit("message-deleted", &payload).await;
+    emit_to_who_sees(&io, &state.app, &channel_id, written, "message-deleted", &payload).await;
 }
 
 #[allow(dead_code)]

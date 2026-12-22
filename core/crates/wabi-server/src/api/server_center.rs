@@ -1950,7 +1950,17 @@ async fn delete_report_evidence(
 async fn list_storage(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     let caller = match crate::api::admin::admin_auth(&headers, &state).await { Ok(caller) => caller, Err(resp) => return resp };
     let is_owner = state.is_owner(caller).await;
-    let uploads = state.upload_registry.list().await;
+    let mut uploads = Vec::new();
+    for upload in state.upload_registry.list().await {
+        match crate::private_file_removal::went_with_its_dm(&state, &upload).await {
+            Ok(true) => {}
+            Ok(false) => uploads.push(upload),
+            Err(error) => {
+                tracing::error!(%error, "failed to check storage rows against private chats");
+                return json_error(StatusCode::SERVICE_UNAVAILABLE, "Storage could not be checked");
+            }
+        }
+    }
     let file_count = uploads.len();
     let mut total_bytes = 0u64;
     let mut hidden_private_files = 0usize;
@@ -1962,7 +1972,8 @@ async fn list_storage(State(state): State<Arc<AppState>>, headers: HeaderMap) ->
         let kind = upload.kind.as_str().to_string();
         let entry = by_kind.entry(kind.clone()).or_insert((0, 0)); entry.0 += 1; entry.1 = entry.1.saturating_add(upload.size);
         match crate::private_file_removal::storage_row_hidden_from(
-            &state, caller, is_owner, upload.channel_id.as_deref(), upload.uploader_id == Some(caller), &mut hidden_cache,
+            &state, caller, is_owner, upload.channel_id.as_deref(), upload.uploader_id == Some(caller),
+            upload.created_at.timestamp_micros(), &mut hidden_cache,
         ).await {
             Ok(false) => {}
             Ok(true) => { hidden_private_files += 1; continue; }
