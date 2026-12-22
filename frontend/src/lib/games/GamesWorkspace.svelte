@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { confirmAction, splitQuestion } from '$lib/confirm';
 	import { _ } from '$lib/i18n';
   import { onMount, untrack } from 'svelte';
   import { get } from 'svelte/store';
@@ -37,7 +38,7 @@
   function fail(e: unknown) { if(alive && client.active()) error=e instanceof Error?e.message:$_('games_ws.could_not_complete'); }
   function apply(next: GameBoard) {saved=next;draft=structuredClone($state.snapshot(next.entries));showLink=next.showSteamLink;}
   async function reload() {
-    if(busy || (dirty && !window.confirm($_('games_ws.confirm_discard_reload')))) return;
+    if(busy || (dirty && !(await confirmAction({ ...splitQuestion($_('games_ws.confirm_discard_reload')), confirm: $_('common.discard'), cancel: $_('common.cancel'), danger: true })))) return;
     loading=true;error='';notice='';library=[];
     try {
       if(own) apply(board(await client.request('/games/me')));
@@ -56,7 +57,7 @@
     document.addEventListener('visibilitychange',hide);
     return ()=>{alive=false;client.dispose();flow=null;receipt='';library=[];clearTimeout(timer);document.removeEventListener('visibilitychange',hide);};
   });
-  function close() {if(!dirty || window.confirm($_('games_ws.confirm_discard'))) onclose();}
+  async function close() {if(!dirty || (await confirmAction({ ...splitQuestion($_('games_ws.confirm_discard')), confirm: $_('common.discard'), cancel: $_('common.cancel'), danger: true }))) onclose();}
   async function act(work:()=>Promise<void>) {
     if(busy || !client.active()) return;busy=true;error='';notice='';
     try {await work();} catch(e) {fail(e);} finally {if(alive) busy=false;}
@@ -89,7 +90,7 @@
       flow=null;receipt='';notice=$_('games_ws.steam_connected_notice');});
   }
   async function disconnect() {
-    if(!saved || dirty || !window.confirm($_('games_ws.confirm_disconnect'))) return;
+    if(!saved || dirty || !(await confirmAction({ ...splitQuestion($_('games_ws.confirm_disconnect')), confirm: $_('ask.disconnect'), cancel: $_('common.cancel'), danger: true }))) return;
     await act(async()=>{apply(board(await client.request('/steam/unlink','POST',{revision:saved!.revision})));flow=null;library=[];notice=$_('games_ws.steam_disconnected');});
   }
   async function loadLibrary() {
@@ -111,9 +112,9 @@
       matches=result.games;clearTimeout(timer);timer=setTimeout(()=>{matches=null;notice='Comparison expired. Compare again for current shared choices.';},30000);});
   }
   async function copy(text: string) {try {await navigator.clipboard.writeText(text);notice=$_('games_ws.copied');} catch {error=$_('games_ws.clipboard_failed');}}
-  function launch(key: string) {
+  async function launch(key: string) {
     const url=steamLaunchUrl(key);if(!url) return;
-    if(window.confirm($_('games_ws.confirm_launch'))) {window.location.href=url;notice=$_('games_ws.launch_requested');}
+    if((await confirmAction({ ...splitQuestion($_('games_ws.confirm_launch')), confirm: $_('ask.launch'), cancel: $_('common.cancel') }))) {window.location.href=url;notice=$_('games_ws.launch_requested');}
   }
   function setTags(game: GameSelection, raw: string) {game.tags=[...new Set(raw.split(',').map(s=>s.trim()).filter(Boolean))];}
 </script>
@@ -182,7 +183,7 @@
         {:else}
           <button class="primary" onclick={startLink} disabled={busy || !capabilities?.linking || dirty}><img src="/steam-sign-in.png" alt={$_('games_ws.steam_sign_in_alt')} width="180" height="35" /></button>
           {#if !capabilities?.linking}<p class="muted">{$_('games_ws.steam_not_ready')}</p>
-          {#if $currentUser?.highestRole === 'owner' || $currentUser?.highestRole === 'admin'}<button onclick={() => { if (dirty && !window.confirm($_('games_ws.discard_before_settings'))) return; onclose(); window.dispatchEvent(new CustomEvent('wabi:open-settings',{detail:{tab:'addons'}})); }}>{$_('games_ws.set_up_steam')}</button><p class="muted">{$_('games_ws.enable_steam_hint')}</p>{/if}{/if}
+          {#if $currentUser?.highestRole === 'owner' || $currentUser?.highestRole === 'admin'}<button onclick={async () => { if (dirty && !(await confirmAction({ ...splitQuestion($_('games_ws.discard_before_settings')), confirm: $_('common.discard'), cancel: $_('common.cancel'), danger: true }))) return; onclose(); window.dispatchEvent(new CustomEvent('wabi:open-settings',{detail:{tab:'addons'}})); }}>{$_('games_ws.set_up_steam')}</button><p class="muted">{$_('games_ws.enable_steam_hint')}</p>{/if}{/if}
         {/if}
         {#if flow}
           <div class="handoff"><h4>{$_('games_ws.finish_browser')}</h4><p>{$_('games_ws.finish_browser_desc')}</p>

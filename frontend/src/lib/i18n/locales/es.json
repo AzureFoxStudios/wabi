@@ -2004,7 +2004,9 @@
     "side_all_commits": "Todas las revisiones",
     "side_branches": "Ramas",
     "current_branch": "Rama actual",
-    "back_to_commits": "Volver a todas las revisiones"
+    "back_to_commits": "Volver a todas las revisiones",
+    "approve_now": "Aprobar",
+    "reject_now": "Rechazar"
   },
   "audio_settings": {
     "helper_name_required": "Elige un nombre de ayudante antes de usar el modo ayudante.",
@@ -2336,7 +2338,8 @@
     "keep_editing": "Seguir editando",
     "loading_file": "Cargando archivo…",
     "preview_unavailable": "Vista previa no disponible",
-    "preview_download_body": "Descarga este archivo o ábrelo desde tu carpeta conectada."
+    "preview_download_body": "Descarga este archivo o ábrelo desde tu carpeta conectada.",
+    "replace_now": "Reemplazar versión"
   },
   "server_policy": {
     "err_positive_mb": "Los límites deben ser valores positivos en MB o estar en blanco para ilimitado.",
@@ -2768,7 +2771,8 @@
     "bytes_missing": "Bytes ausentes",
     "revoked": "Revocado",
     "revoke": "Revocar",
-    "delete_bytes": "Eliminar bytes"
+    "delete_bytes": "Eliminar bytes",
+    "private_chat_title": "¿Quitar un archivo de un chat privado?"
   },
   "storage_settings": {
     "not_ready": "Aún no está listo. Vuelva a comprobar cuando {brand} se haya conectado.",
@@ -3074,7 +3078,7 @@
     "reset_confirm": "Restablecer diseño",
     "layout_copied": "Diseño copiado",
     "layout_copied_body": "El JSON del diseño está en tu portapapeles.",
-    "prompt_copy_json": "Copiar JSON del diseño:",
+    "prompt_copy_json": "Copiar JSON del diseño",
     "prompt_paste_json": "Pegar JSON del diseño",
     "import_fail_title": "No se pudo leer ese diseño",
     "import_fail_body": "Pega el JSON exactamente como se exportó. Tu diseño actual no ha cambiado.",
@@ -3420,7 +3424,7 @@
     "menu_set_nickname": "Definir apodo local",
     "menu_clear_nickname": "Borrar apodo local",
     "menu_reset_member": "Restablecer a miembro",
-    "prompt_nickname": "Definir apodo local (máximo {max} caracteres)",
+    "prompt_nickname": "Definir apodo local",
     "confirm_remove_friend": "¿Quitar a {name} de tus amigos?",
     "toast_removed": "Se quitó a {name} de tus amigos.",
     "toast_now_friends": "Tú y {name} ya sois amigos.",
@@ -6941,10 +6945,10 @@
     "deg_value": "{deg} grados"
   },
   "aao": {
-    "asset_url": "URL del recurso (imagen/GIF/vídeo):",
-    "asset_name": "Nombre del recurso:",
+    "asset_url": "URL del recurso (imagen/GIF/vídeo)",
+    "asset_name": "Nombre del recurso",
     "overlay_asset": "Recurso superpuesto",
-    "scene_name": "Nombre de la escena:",
+    "scene_name": "Nombre de la escena",
     "add_asset": "Añadir recurso",
     "save_scene": "Guardar escena",
     "hide_safe": "Ocultar zonas seguras",
@@ -7550,12 +7554,6 @@
     "unit_d": "d",
     "copied": "¡Copiado!",
     "general": "General",
-    "no_albums": "No se encontraron álbumes en este canal. Introduce un nombre nuevo para el álbum:",
-    "enter_new_name": "Introduce un nombre nuevo para el álbum:",
-    "album_option": "{n}. {name} ({count} elementos)",
-    "choose_album": "Elige un álbum:\n{options}{more}\n\nIntroduce un número o escribe \"new\" para crear uno.",
-    "more_albums": "\n...hay más álbumes que no se muestran",
-    "invalid_selection": "Selección de álbum no válida. Introduce un número entre 1 y {count}.",
     "login_albums": "Debes iniciar sesión para añadir archivos a los álbumes.",
     "scope_unknown": "No se puede determinar el ámbito del álbum activo.",
     "added_one": "Se añadió 1 archivo a \"{album}\".",
@@ -7573,8 +7571,8 @@
     "recreate_body": "Este álbum ya no existe aquí. Volver a crearlo hace un álbum nuevo con el mismo nombre para estos archivos.",
     "recreate_btn": "Volver a crear el álbum",
     "upload_failed_album": "No se pudo subir al álbum. Inténtalo de nuevo en un momento.",
-    "copy_quote": "Copiar cita:",
-    "copy_link": "Copiar enlace del mensaje:",
+    "copy_quote": "Copiar cita",
+    "copy_link": "Copiar enlace del mensaje",
     "translator_model": "Selecciona un modelo de traducción en Ajustes > Complementos > Asistente de traducción.",
     "translation_failed": "La traducción falló",
     "deletion_on_title": "¿Activar el modo de eliminación?",
@@ -9608,5 +9606,31 @@
     "status_kept": "se dejó como está",
     "unsaved_saving": "Se está guardando. Lo que ya se envió puede quedar guardado; el resto no. Lo que está en vigor se ve en {place}.",
     "moved": "La configuración se cerró porque cambió el servidor o la cuenta. Lo que no se guardó ahí se perdió."
+  },
+  "ask": {
+    "name": "Nombre",
+    "create": "Crear",
+    "remove": "Quitar",
+    "delete": "Eliminar",
+    "ban": "Expulsar",
+    "clear": "Vaciar cola",
+    "launch": "Abrir juego",
+    "launch_note": "Necesita Steam en este equipo. No es una invitación a una partida.",
+    "disconnect": "Desconectar",
+    "add": "Añadir",
+    "turn_on": "Activar",
+    "stay": "Quedarse",
+    "new_album": "Nuevo álbum",
+    "new_album_more": "Nuevo álbum…",
+    "choose_album": "Elige un álbum",
+    "which_file": "¿Qué archivo?",
+    "all_files": "Los {count} archivos",
+    "leave_recording": "¿Salir y detener la grabación?",
+    "leave_recording_body": "Hay una grabación de llamada en curso.",
+    "leave_and_stop": "Salir y detener",
+    "deletion_mode": "¿Activar el modo de eliminación?",
+    "deletion_mode_body": "El modo de eliminación borra mensajes al instante para todos.",
+    "payments_sign_in": "Inicia sesión con una cuenta registrada para crear pagos.",
+    "import": "Importar"
   }
 }

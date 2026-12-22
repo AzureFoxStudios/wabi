@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
+	import { confirmAction } from '$lib/confirm';
 	import { onMount, onDestroy, untrack } from 'svelte';
 	import { currentUser } from '$lib/socket';
 	import { getApiBase } from '$lib/api/utils';
@@ -39,15 +40,16 @@
 		const value = getAuthToken(server); if (!value) throw new Error($_('lore_roles.err_sign_in')); return value;
 	}
 	function apply(state: LoreRolesState) { roles = state.roles; policy = state.defaultPolicy; guestFiles = state.guestFileChanges; }
-	function choose(id: string, ask = true) {
-		if (busy || (ask && dirty && !window.confirm($_('lore_roles.confirm_discard_perm')))) return;
+	const mayDiscard = (title: string) => confirmAction({ title, confirm: $_('common.discard'), cancel: $_('common.cancel'), danger: true });
+	async function choose(id: string, ask = true) {
+		if (busy || (ask && dirty && !(await mayDiscard($_('lore_roles.confirm_discard_perm'))))) return;
 		selected = id; policyDraft = policy; guestFilesDraft = guestFiles;
 		const found = roles.find(item => item.id === id);
 		draft = found ? { name: found.name, description: found.description, capabilities: [...found.capabilities] } : { name: '', description: '', capabilities: [] };
 		error = ''; status = '';
 	}
 	async function load() {
-		if (busy || (dirty && !window.confirm($_('lore_roles.confirm_reload')))) return;
+		if (busy || (dirty && !(await mayDiscard($_('lore_roles.confirm_reload'))))) return;
 		loading = true; error = '';
 		try { const state = await fetchLoreRoles(token()); if (!active()) return; apply(state); choose(roles[0]?.id ?? '@new', false); }
 		catch (e) { if (alive) error = e instanceof Error ? e.message : $_('lore_roles.err_load'); }
@@ -88,15 +90,16 @@
 	}
 	async function remove() {
 		if (busy || !role || BUILT_IN_LORE_ROLES.includes(role.id)) return;
-		if (!window.confirm($_('lore_roles.confirm_delete', { values: { name: role.name } }))) return;
+		const doomed = role;
+		if (!(await confirmAction({ title: $_('lore_roles.confirm_delete', { values: { name: doomed.name } }), confirm: $_('lore_roles.delete_role'), cancel: $_('common.cancel'), danger: true })) || busy) return;
 		busy = true; error = '';
 		try {
-			const state = await deleteLoreRole(token(), role.id); if (!active()) return;
+			const state = await deleteLoreRole(token(), doomed.id); if (!active()) return;
 			apply(state); busy = false; choose(roles[0]?.id ?? '@new', false); status = $_('lore_roles.role_deleted');
 		} catch (e) { if (alive) error = e instanceof Error ? e.message : $_('lore_roles.err_delete'); }
 		finally { if (alive) busy = false; }
 	}
-	function close() { if (!busy && (!dirty || window.confirm($_('lore_roles.confirm_discard_perm')))) onClose(); }
+	async function close() { if (!busy && (!dirty || await mayDiscard($_('lore_roles.confirm_discard_perm')))) onClose(); }
 </script>
 
 <section class="roles-admin" aria-label={$_('lore_roles.editor_label')} aria-busy={busy || loading}>

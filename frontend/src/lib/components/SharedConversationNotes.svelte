@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { confirmAction, splitQuestion } from '$lib/confirm';
 	import { _ } from '$lib/i18n';
 	import { onMount, untrack } from 'svelte';
 	import { currentUser, serverMembers } from '$lib/presenceIdentity';
@@ -44,17 +45,17 @@
 		status = '';
 	}
 
-	function leaveDraft(): boolean {
-		return !changed || window.confirm($_('shared_notes.confirm_discard'));
+	async function leaveDraft(): Promise<boolean> {
+		return !changed || (await confirmAction({ ...splitQuestion($_('shared_notes.confirm_discard')), confirm: $_('common.discard'), cancel: $_('common.cancel'), danger: true }));
 	}
 
-	function select(note: SharedNote) {
-		if (!leaveDraft()) return;
+	async function select(note: SharedNote) {
+		if (!(await leaveDraft())) return;
 		useNote(note);
 	}
 
-	function startNew() {
-		if (!leaveDraft()) return;
+	async function startNew() {
+		if (!(await leaveDraft())) return;
 		selectedId = 'new';
 		title = '';
 		text = '';
@@ -118,8 +119,10 @@
 	}
 
 	async function remove() {
-		if (!selected || !canEdit || busy || !window.confirm($_('shared_notes.confirm_remove'))) return;
-		const room = channelId;
+		const room = channelId, note = selected;
+		if (!note || !canEdit || busy || !(await confirmAction({ ...splitQuestion($_('shared_notes.confirm_remove')), confirm: $_('ask.remove'), cancel: $_('common.cancel'), danger: true }))) return;
+		// Another note or conversation may have been opened while the question was up.
+		if (busy || room !== channelId || selected?.id !== note.id) return;
 		busy = true;
 		try {
 			await removeSharedNote(room, selected);

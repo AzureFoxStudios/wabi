@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
+	import { confirmAction as ask } from '$lib/confirm';
 	import { pendingNav, takePendingNav } from '$lib/pendingNav';
 	import { copyToClipboard } from '$lib/shareToChannel';
 	import { onMount, onDestroy } from 'svelte';
@@ -205,16 +206,19 @@
 		if (next === 'changes') localOpened = true;
 		if (next === 'history') historyOpened = true;
 	}
-	function canLeave() {
-		return !busy && (!(fileDirty || permissionDirty || reviewDirty) || window.confirm($_('lore_project.discard_leave')));
+	/** Unsaved words are only dropped on a clear yes. */
+	const mayDiscard = (title: string) => ask({ title, confirm: $_('common.discard'), cancel: $_('common.cancel'), danger: true });
+	async function canLeave() {
+		return !busy && (!(fileDirty || permissionDirty || reviewDirty) || await mayDiscard($_('lore_project.discard_leave')));
 	}
-	function chooseProject(event: Event) {
+	async function chooseProject(event: Event) {
 		const input = event.currentTarget as HTMLSelectElement;
-		if (canLeave()) onSelectProject?.(input.value); else input.value = channelKey;
+		const next = input.value;
+		if (await canLeave()) onSelectProject?.(next); else input.value = channelKey;
 	}
 	let linkedLines = $state<{ start: number; end: number } | null>(null);
 	async function openFile(path: string, lines: { start: number; end: number } | null = null) {
-		if (fileDirty && !window.confirm($_('lore_project.discard_editor'))) return;
+		if (fileDirty && !(await mayDiscard($_('lore_project.discard_editor')))) return;
 		const request = previews.begin();
 		linkedLines = lines; previewKey++; selectedPath = path; selectedContent = null; selectedMedia = null; fileLoading = true; fileError = ''; fileDirty = false; stalePreview = false; navigate('files');
 		const info = files.find(file => file.path === path), kind = previewKind(path);
@@ -285,10 +289,18 @@
 			notice = action.kind === 'detach' ? $_('lore_project.detached_notice') : $_('lore_project.change_done');
 		});
 	}
-	function settingsPane(next: 'general' | 'permissions') {
-		if (permissionDirty && next !== settingsSection && !window.confirm($_('lore_project.discard_perms'))) return;
+	async function settingsPane(next: 'general' | 'permissions') {
+		if (permissionDirty && next !== settingsSection && !(await mayDiscard($_('lore_project.discard_perms')))) return;
 		settingsSection = next;
+	}	async function decide(name: string, decision: 'approve' | 'reject') {
+		const approving = decision === 'approve';
+		if (!(await ask({
+			title: $_(approving ? 'lore_project.confirm_approve' : 'lore_project.confirm_reject', { values: { name } }),
+			confirm: $_(approving ? 'lore_project.approve_now' : 'lore_project.reject_now'), cancel: $_('common.cancel'), danger: !approving
+		}))) return;
+		await run($_(approving ? 'lore_project.busy_approving' : 'lore_project.busy_rejecting'), auth => reviewLoreBranch(auth, channelId, name, decision));
 	}
+
 </script>
 
 <section use:menuDismiss class="lore-workbench" aria-label={$_('lore_project.workspace_label', { values: { project: projectName } })}>
@@ -356,7 +368,7 @@
 			</section>
 			{#if localOpened}<section class="lw-panel lw-local" hidden={tab !== 'changes'} aria-label={$_('lore_project.local_changes')}>{#if accountId}<LoreLocalChanges channelId={channelKey} {projectName} {serverUrl} {accountId} onCounts={(value) => counts = value} {pullRequest} onView={(path) => void openFile(path)} canCommit={canEdit} />{:else}<p class="lw-empty-inline">{$_('lore_project.sign_in_local')}</p>{/if}</section>{/if}
 			{#if historyOpened}<section class="lw-panel" class:lw-scroll={!!historyPath} hidden={tab !== 'history'} aria-label={$_('lore_project.repository_history')}>{#if historyPath}<div class="lw-file-context"><button class="lw-text-button" onclick={() => historyPath = ''}>{$_('lore_project.back_to_commits')}</button></div><LoreHistoryBrowser {revisions} {files} {channelId} getToken={token} isActive={active} initialPath={historyPath} />{:else}<LoreCommitLog {revisions} branch={currentBranch} {channelId} getToken={token} isActive={active} onOpenFile={(path) => void openFile(path)} onFileHistory={comparePath} />{/if}</section>{/if}
-			<section class="lw-panel lw-scroll" hidden={tab !== 'review'} aria-label={$_('lore_project.review_queue')}><div class="lw-page"><p class="lw-eyebrow">{$_('lore_project.team_workflow')}</p><h2>{$_('lore_project.tab_review')}</h2><p class="lw-lead">{$_('lore_project.review_intro')}</p>{#each reviewQueue as branch (branch.name)}<article class="lw-review-card"><div><span class="lw-badge">{$_('lore_project.awaiting_review')}</span><h3>{branch.name.replace(/^uploads\//, '')}</h3><code>{branch.name}</code></div>{#if canEdit}<div class="lw-actions"><button class="lw-button" disabled={!!busy} onclick={() => { if (window.confirm($_('lore_project.confirm_reject', { values: { name: branch.name } }))) void run($_('lore_project.busy_rejecting'), auth => reviewLoreBranch(auth, channelId, branch.name, 'reject')); }}>{$_('lore_project.reject')}</button><button class="lw-button lw-primary" disabled={!!busy} onclick={() => { if (window.confirm($_('lore_project.confirm_approve', { values: { name: branch.name } }))) void run($_('lore_project.busy_approving'), auth => reviewLoreBranch(auth, channelId, branch.name, 'approve')); }}>{$_('lore_project.approve')}</button></div>{/if}</article>{:else}<div class="lw-empty-card"><LoreIcon name="review" size={28} /><h3>{$_('lore_project.no_uploads')}</h3><p>{repo.auto_branch_on_upload ? $_('lore_project.review_new_uploads') : $_('lore_project.review_optional')}</p></div>{/each}</div></section>
+			<section class="lw-panel lw-scroll" hidden={tab !== 'review'} aria-label={$_('lore_project.review_queue')}><div class="lw-page"><p class="lw-eyebrow">{$_('lore_project.team_workflow')}</p><h2>{$_('lore_project.tab_review')}</h2><p class="lw-lead">{$_('lore_project.review_intro')}</p>{#each reviewQueue as branch (branch.name)}<article class="lw-review-card"><div><span class="lw-badge">{$_('lore_project.awaiting_review')}</span><h3>{branch.name.replace(/^uploads\//, '')}</h3><code>{branch.name}</code></div>{#if canEdit}<div class="lw-actions"><button class="lw-button" disabled={!!busy} onclick={() => void decide(branch.name, 'reject')}>{$_('lore_project.reject')}</button><button class="lw-button lw-primary" disabled={!!busy} onclick={() => void decide(branch.name, 'approve')}>{$_('lore_project.approve')}</button></div>{/if}</article>{:else}<div class="lw-empty-card"><LoreIcon name="review" size={28} /><h3>{$_('lore_project.no_uploads')}</h3><p>{repo.auto_branch_on_upload ? $_('lore_project.review_new_uploads') : $_('lore_project.review_optional')}</p></div>{/each}</div></section>
 			<section class="lw-panel lw-scroll" hidden={tab !== 'settings'} aria-label={$_('lore_project.project_settings')}><div class="lw-page"><p class="lw-eyebrow">{$_('lore_project.project_configuration')}</p><h2>{$_('settings.title')}</h2><nav class="lw-settings-nav" aria-label={$_('lore_project.settings_sections')}><button class="lw-button" aria-pressed={settingsSection === 'general'} onclick={() => settingsPane('general')}>{$_('lore_project.general_workflow')}</button>{#if canManage}<button class="lw-button" aria-pressed={settingsSection === 'permissions'} onclick={() => settingsPane('permissions')}>{$_('lore_project.permissions')}</button>{/if}</nav>
 				{#if settingsSection === 'permissions'}<LoreRolesAdmin onClose={() => settingsPane('general')} onDirtyChange={(value) => permissionDirty = value} />{:else}
 					<section class="lw-settings-card"><h3>{$_('lore_project.repository_heading')}</h3><dl><dt>{$_('messages.viewer.details_name')}</dt><dd>{repo.repoName}</dd><dt>{$_('lore_project.channel_label')}</dt><dd>{projectName}</dd><dt>{$_('settings.tabs.storage')}</dt><dd>{readOnly ? $_('lore_project.read_only_external') : $_('lore_project.versioned_repo')}</dd>{#if repo.imported_from}<dt>{$_('lore_project.imported_from')}</dt><dd>{repo.imported_from}</dd>{/if}</dl><p class="lw-help">{$_('lore_project.repo_settings_note')}</p></section>

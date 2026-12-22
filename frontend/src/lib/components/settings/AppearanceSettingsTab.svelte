@@ -47,6 +47,7 @@
 	} from '$lib/accessibility';
 	import { getTauriPlatform } from '$lib/tauri-platform';
 	import { isTauriRuntime } from '$lib/mediaRuntime';
+	import { askText } from '$lib/ask';
 	import { confirmAction } from '$lib/confirm';
 	import type { VideoCompressionPresetId } from '$lib/video/videoCompressor';
 	import {
@@ -287,16 +288,16 @@
 		layoutStore.loadWorkspace(name);
 	}
 
-	function saveWorkspaceAsPrompt() {
+	async function saveWorkspaceAsPrompt() {
 		const suggested = `${$layoutStore.activeWorkspace}-copy`;
-		const name = window.prompt($t('appset.prompt_save_layout'), suggested);
+		const name = await askText({ title: $t('appset.prompt_save_layout'), label: $t('ask.name'), value: suggested, confirm: $t('common.save'), cancel: $t('common.cancel') });
 		if (!name) return;
 		layoutStore.saveWorkspace(name);
 	}
 
-	function renameWorkspacePrompt() {
+	async function renameWorkspacePrompt() {
 		const current = $layoutStore.activeWorkspace;
-		const nextName = window.prompt($t('appset.prompt_rename_layout'), current);
+		const nextName = await askText({ title: $t('appset.prompt_rename_layout'), label: $t('ask.name'), value: current, confirm: $t('common.save'), cancel: $t('common.cancel') });
 		if (!nextName) return;
 		layoutStore.renameWorkspace(current, nextName);
 	}
@@ -318,11 +319,11 @@
 			void confirmAction({ title: $t('appset.layout_copied'), body: $t('appset.layout_copied_body'), confirm: $t('login.wizard.step_done'), cancel: null });
 			return;
 		}
-		window.prompt($t('appset.prompt_copy_json'), json);
+		void askText({ title: $t('appset.prompt_copy_json'), value: json, multiline: true, readonly: true, confirm: $t('login.wizard.step_done'), cancel: $t('common.cancel') });
 	}
 
-	function importWorkspaceJsonPrompt() {
-		const pasted = window.prompt($t('appset.prompt_paste_json'));
+	async function importWorkspaceJsonPrompt() {
+		const pasted = await askText({ title: $t('appset.prompt_paste_json'), multiline: true, confirm: $t('ask.import'), cancel: $t('common.cancel') });
 		if (!pasted) return;
 		if (!layoutStore.importLayoutJson(pasted)) {
 			void confirmAction({

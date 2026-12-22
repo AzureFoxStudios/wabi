@@ -12,6 +12,8 @@
  */
 
 import { writable, get } from 'svelte/store';
+import { _ } from './i18n';
+import { confirmAction } from './confirm';
 import { getSocket } from './socket-manager';
 import type { CallRecordingScope } from './callRecordingPresence';
 import type {
@@ -288,12 +290,13 @@ export function formatRecordingElapsedForUi(elapsedMs: number): string {
  * proceed — i.e. no active recording, or the user explicitly confirmed the
  * recording will stop and save.
  */
-export function confirmLeaveWhileRecording(): boolean {
+export async function confirmLeaveWhileRecording(): Promise<boolean> {
 	const state = get(callRecordingState);
 	if (state.status !== 'recording' && state.status !== 'saving') return true;
-	const okToLeave = typeof window !== 'undefined'
-		? window.confirm('A call recording is in progress. Leave and stop the recording?')
-		: true;
+	const t = get(_);
+	const okToLeave = await confirmAction({
+		title: t('ask.leave_recording'), body: t('ask.leave_recording_body'), confirm: t('ask.leave_and_stop'), cancel: t('ask.stay'), danger: true
+	});
 	if (okToLeave) {
 		// Fire-and-forget: stopCallRecording finalizes artifacts and flips the
 		// banner to "saving" on its own.

@@ -13,6 +13,7 @@
 	import MessageItem from './MessageItem.svelte';
 	import { announcementMenuLimits } from './chat/composerPrivacy';
 	import MessageListOverlays from './message/MessageListOverlays.svelte';
+	import { askChoice, askText } from '$lib/ask';
 	import LorePromoteModal from './lore/LorePromoteModal.svelte';
 	import { hasAddonCapability } from '$lib/addonInventory';
 	import { fetchPromotesForMessage } from '$lib/lorePromoteCache';
@@ -870,44 +871,24 @@
 		scopeId: string
 	): Promise<{ id: number; name: string } | null> {
 		const albums = await listMediaAlbums(token, scopeType, scopeId, 200);
-		if (albums.length === 0) {
-			const name = prompt(get(_)('msgl.no_albums'), get(_)('msgl.general'));
-			if (!name || !name.trim()) return null;
-			const created = await createMediaAlbum(token, {
-				scopeType,
-				scopeId,
-				name: name.trim()
-			});
+		const t = get(_);
+		const makeOne = async () => {
+			const name = await askText({ title: t('ask.new_album'), label: t('ask.name'), value: t('msgl.general'), confirm: t('ask.create'), cancel: t('common.cancel') });
+			if (!name) return null;
+			const created = await createMediaAlbum(token, { scopeType, scopeId, name });
 			return { id: created.id, name: created.name };
-		}
-
-		const options = albums
-			.map((album, index) => get(_)('msgl.album_option', { values: { n: index + 1, name: album.name, count: album.itemCount } }))
-			.slice(0, 25)
-			.join('\n');
-		const raw = prompt(
-			get(_)('msgl.choose_album', { values: { options, more: albums.length > 25 ? get(_)('msgl.more_albums') : '' } }),
-			'1'
-		);
-		if (raw === null) return null;
-		const value = raw.trim().toLowerCase();
-		if (value === 'new' || value === 'n') {
-			const name = prompt(get(_)('msgl.enter_new_name'), get(_)('msgl.general'));
-			if (!name || !name.trim()) return null;
-			const created = await createMediaAlbum(token, {
-				scopeType,
-				scopeId,
-				name: name.trim()
-			});
-			return { id: created.id, name: created.name };
-		}
-
-		const index = Number.parseInt(value, 10);
-		if (!Number.isInteger(index) || index < 1 || index > albums.length) {
-			throw new Error(get(_)('msgl.invalid_selection', { values: { count: albums.length } }));
-		}
-		const selected = albums[index - 1];
-		return { id: selected.id, name: selected.name };
+		};
+		if (albums.length === 0) return makeOne();
+		const picked = await askChoice({
+			title: t('ask.choose_album'), cancel: t('common.cancel'),
+			choices: [
+				...albums.map((album) => ({ value: String(album.id), label: album.name, detail: String(album.itemCount) })),
+				{ value: 'new', label: t('ask.new_album_more') }
+			]
+		});
+		if (picked === 'new') return makeOne();
+		const album = albums.find((entry) => String(entry.id) === picked);
+		return album ? { id: album.id, name: album.name } : null;
 	}
 
 	function getAlbumScopeFromCurrentChannel(): { scopeType: MediaAlbumScopeType; scopeId: string } | null {
@@ -925,7 +906,7 @@
 		if (!contextMenuMessage) return;
 		try {
 			const attachmentItems = getMessageAttachmentActionItems(contextMenuMessage);
-			const selectedItems = selectAttachmentActionItems(attachmentItems);
+			const selectedItems = await selectAttachmentActionItems(attachmentItems);
 			if (!selectedItems || selectedItems.length === 0) return;
 			for (const item of selectedItems) {
 				await downloadAttachment(item.fileUrl, item.fileName, item.attachmentEncryption);
@@ -961,7 +942,7 @@
 			contextMenuVisible = false;
 			return;
 		}
-		const selectedItems = selectAttachmentActionItems(attachmentItems);
+		const selectedItems = await selectAttachmentActionItems(attachmentItems);
 		if (!selectedItems || selectedItems.length === 0) {
 			contextMenuVisible = false;
 			return;
@@ -1022,7 +1003,7 @@
 	let addToGalleryBusy = false;
 	$: galleryChoices = $channels.filter((channel) => channel.type === 'gallery');
 
-	function handleAddToGallery(): void {
+	async function handleAddToGallery(): Promise<void> {
 		const targetMessage = contextMenuMessage;
 		contextMenuVisible = false;
 		if (!targetMessage) return;
@@ -1037,7 +1018,7 @@
 			return;
 		}
 		const media = galleryAttachmentItems(getMessageAttachmentActionItems(targetMessage));
-		const selected = selectAttachmentActionItems(media);
+		const selected = await selectAttachmentActionItems(media);
 		if (!selected || selected.length === 0) return;
 		galleryTargetItems = selected;
 		galleryTargetPrivate = keepReasonFor(targetMessage, roomKeep) !== null;
@@ -1305,13 +1286,10 @@
 		);
 
 		try {
-			if (navigator.clipboard?.writeText) {
-				await navigator.clipboard.writeText(quoteText);
-			} else {
-				window.prompt(get(_)('msgl.copy_quote'), quoteText);
-			}
+			await navigator.clipboard.writeText(quoteText);
 		} catch {
-			window.prompt(get(_)('msgl.copy_quote'), quoteText);
+			// No clipboard here (plain http, or refused): show the text to copy by hand.
+			void askText({ title: get(_)('msgl.copy_quote'), value: quoteText, multiline: true, readonly: true, confirm: get(_)('login.wizard.step_done'), cancel: get(_)('common.cancel') });
 		} finally {
 			contextMenuVisible = false;
 		}
@@ -1321,13 +1299,10 @@
 		if (!contextMenuMessage) return;
 		const deepLink = `${window.location.origin}${window.location.pathname}#channel/${encodeURIComponent(activeChannelId)}/message/${encodeURIComponent(contextMenuMessage.id)}`;
 		try {
-			if (navigator.clipboard?.writeText) {
-				await navigator.clipboard.writeText(deepLink);
-			} else {
-				window.prompt(get(_)('msgl.copy_link'), deepLink);
-			}
+			await navigator.clipboard.writeText(deepLink);
 		} catch {
-			window.prompt(get(_)('msgl.copy_link'), deepLink);
+			// No clipboard here (plain http, or refused): show the text to copy by hand.
+			void askText({ title: get(_)('msgl.copy_link'), value: deepLink, multiline: true, readonly: true, confirm: get(_)('login.wizard.step_done'), cancel: get(_)('common.cancel') });
 		} finally {
 			contextMenuVisible = false;
 		}

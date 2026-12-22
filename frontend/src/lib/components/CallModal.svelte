@@ -614,15 +614,16 @@
 		cancelOutgoingCall($socket);
 	}
 
-	function handleEndCall() {
+	async function handleEndCall() {
 		if (stageSession) {
 			// Viewing a background call is not a request to hang up the
 			// foreground group/direct call. The shared action retains the
 			// recording guard and supports offline voice-intent cancellation.
-			if (!leaveViewedCall(stageSession)) return;
+			if (!(await leaveViewedCall(stageSession))) return;
 		} else {
+			if (!($socket || getSocket()) || !(await confirmLeaveWhileRecording())) return;
 			const sock = $socket || getSocket();
-			if (!sock || !confirmLeaveWhileRecording()) return;
+			if (!sock) return;
 			endCall(sock);
 		}
 		hatchOpen = false;

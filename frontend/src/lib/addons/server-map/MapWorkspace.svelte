@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { confirmAction, splitQuestion } from '$lib/confirm';
 	import { _ } from '$lib/i18n';
 	import { onMount, tick } from 'svelte';
 	import { hasAddonCapability } from '$lib/addonInventory';
@@ -318,9 +319,8 @@
 		setEditorSnapshot();
 	}
 
-	function maybeDiscardDraft(): boolean {
-		if (!editorDirty) return true;
-		return window.confirm($_('map.confirm_discard'));
+	async function maybeDiscardDraft(): Promise<boolean> {
+		return !editorDirty || (await confirmAction({ ...splitQuestion($_('map.confirm_discard')), confirm: $_('common.discard'), cancel: $_('common.cancel'), danger: true }));
 	}
 
 	async function hydrateWorkspace(): Promise<void> {
@@ -353,7 +353,7 @@
 		}
 	}
 	async function selectPlace(place: PlaceRecord): Promise<void> {
-		if (!maybeDiscardDraft()) return;
+		if (!(await maybeDiscardDraft())) return;
 		loadError = '';
 		try {
 			if (preview) previewPlace = place; else await focusMapPlace(place.id);
@@ -528,8 +528,8 @@
 		updateDraftField('mapRotation', String(viewRotation));
 	}
 
-	function beginNewPlace(): void {
-		if (!maybeDiscardDraft()) return;
+	async function beginNewPlace(): Promise<void> {
+		if (!(await maybeDiscardDraft())) return;
 		editorMode = 'new';
 		placeDraft = createEmptyPlaceDraft();
 		selectedDraftLayerIndex = -1;
@@ -539,9 +539,9 @@
 		setEditorSnapshot();
 	}
 
-	function beginEditingCurrentPlace(): void {
+	async function beginEditingCurrentPlace(): Promise<void> {
 		if (!activePlace) return;
-		if (!maybeDiscardDraft()) return;
+		if (!(await maybeDiscardDraft())) return;
 		editorMode = 'edit';
 		seedEditorFromPlace(activePlace);
 	}
@@ -580,8 +580,8 @@
 		latitudeInput?.select();
 	}
 
-	function cancelEditing(): void {
-		if (!maybeDiscardDraft()) return;
+	async function cancelEditing(): Promise<void> {
+		if (!(await maybeDiscardDraft())) return;
 		editorMode = 'view';
 		seedEditorFromPlace(activePlace);
 	}
@@ -609,14 +609,13 @@
 	}
 
 	async function deleteCurrentPlaceRecord(): Promise<void> {
-		if (!canManagePlaces || deleteBusy || !activePlace) return;
-		if (!window.confirm($_('map.confirm_delete', { values: { name: activePlace.name } }))) {
-			return;
-		}
+		const place = activePlace;
+		if (!canManagePlaces || deleteBusy || !place) return;
+		if (!(await confirmAction({ ...splitQuestion($_('map.confirm_delete', { values: { name: place.name } })), confirm: $_('ask.delete'), cancel: $_('common.cancel'), danger: true })) || deleteBusy) return;
 		deleteBusy = true;
 		loadError = '';
 		try {
-			await deletePlace(activePlace.id);
+			await deletePlace(place.id);
 			editorMode = 'view';
 			await loadPlaceRegistry(true);
 			const nextFocus = await ensureMapFocus(null);
@@ -666,10 +665,10 @@
 		syncPrimaryLayerFields();
 	}
 
-	function removeDraftMapLayer(index: number): void {
+	async function removeDraftMapLayer(index: number): Promise<void> {
 		const target = placeDraft.mapLayers[index];
 		if (!target) return;
-		if (!window.confirm($_('map.confirm_remove_layer', { values: { name: target.name || `#${index + 1}` } }))) return;
+		if (!(await confirmAction({ ...splitQuestion($_('map.confirm_remove_layer', { values: { name: target.name || `#${index + 1}` } })), confirm: $_('ask.remove'), cancel: $_('common.cancel'), danger: true }))) return;
 		const removedLayerId = normalizeKey(target.id || target.name || target.floor || '');
 		const nextLayers = placeDraft.mapLayers.slice();
 		nextLayers.splice(index, 1);
@@ -728,10 +727,10 @@
 		nextPois[index] = { ...nextPois[index], [field]: value };
 		placeDraft = { ...placeDraft, pois: nextPois };
 	}
-	function removeDraftPoi(index: number): void {
+	async function removeDraftPoi(index: number): Promise<void> {
 		const target = placeDraft.pois[index];
 		if (!target) return;
-		if (!window.confirm($_('map.confirm_remove_poi', { values: { name: target.name || `#${index + 1}` } }))) return;
+		if (!(await confirmAction({ ...splitQuestion($_('map.confirm_remove_poi', { values: { name: target.name || `#${index + 1}` } })), confirm: $_('ask.remove'), cancel: $_('common.cancel'), danger: true }))) return;
 		const nextPois = placeDraft.pois.slice();
 		nextPois.splice(index, 1);
 		placeDraft = { ...placeDraft, pois: nextPois };
