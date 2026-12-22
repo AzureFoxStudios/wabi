@@ -1721,6 +1721,83 @@ class WindowsEnvReadingTest(unittest.TestCase):
                     self.assertIn('The server refuses to start unless it is true or false', done.stderr)
                     self.assertFalse(changed, '.env changed although the script stopped')
 
+    # The relay key of an operator's own relay
+
+    OUTSIDE = 'turn:relay.example:3478'
+
+    def one_key(self, key: str, rest: str) -> str:
+        return f'JWT_SECRET={FAKE_JWT_SECRET}\nTURN_HMAC_KEY={key}\n{rest}'
+
+    def test_the_key_of_a_relay_set_by_hand_is_not_replaced(self):
+        # The server accepts such a key, and so may a relay on another machine.
+        refused = 'TURN_HMAC_KEY in .env has a character the bundled relay refuses.'
+        keys = {'q7#word-for-our-own-relay-2024': refused, '"q7 words for our own relay"': refused,
+                'q7-caf\u00e9-for-our-own-relay': refused, "'q7$word\"for-our-own-relay'": refused,
+                '<q7-for-our-own-relay-2024': "TURN_HMAC_KEY in .env starts with '<', like a placeholder."}
+        by_hand = f'WABI_TURN_ENABLED=true\nWABI_TURN_URI={self.OUTSIDE}\n'
+        own_switch = self.OWN_RELAY.replace(f'WABI_TURN_URI={self.URI}', f'WABI_TURN_URI={self.OUTSIDE}')
+        rests = {'switch by hand': by_hand, 'own switch, address by hand': own_switch,
+                 'switch not plain': by_hand.replace('=true', '=${RELAY}')}
+        cases = {f'{ascii(key)}, {name}, relay {"chosen" if turn else "not chosen"}':
+                 (words, turn, name, {'env': self.one_key(key, rest), 'enable_turn': turn})
+                 for key, words in keys.items() for name, rest in rests.items() for turn in (True, False)}
+        outs = self.run_all({name: case for name, (*_, case) in cases.items()})
+        for case, (words, turn, name, _) in cases.items():
+            with self.subTest(case=case):
+                out = self.ok(outs[case])
+                self.assertNotIn('Made a new TURN_HMAC_KEY', out['text'])
+                self.assertIn(words, out['text'])
+                self.assert_not_shown(out, 'q7')
+                if name == 'own switch, address by hand':
+                    # This script's own marks may go, and the operator's "no"
+                    # switches its own switch off.
+                    self.assertTrue(out['env'].splitlines()[1] == out['old'].splitlines()[1], 'the key changed')
+                    self.assertEqual(env_lines(out['env'])['WABI_TURN_URI'], [self.OUTSIDE])
+                    self.assertEqual(env_lines(out['env'])['WABI_TURN_ENABLED'], ['true' if turn else 'false'])
+                else:
+                    self.assert_kept(out)
+                    self.assert_no_relay_line_changed(out)
+                    self.assertEqual(out['result']['RelayOn'], name != 'switch not plain')
+
+    def test_a_relay_key_no_relay_should_have_is_still_replaced(self):
+        # Nothing there for an own relay to share, or a value everybody knows;
+        # and beside this script's own relay, a key coturn does not start with.
+        by_hand = f'WABI_TURN_ENABLED=true\nWABI_TURN_URI={self.OUTSIDE}\n'
+        cases = {'empty, by hand': ('', by_hand), 'example, by hand': ('REPLACE_ME_openssl_rand_base64_32', by_hand),
+                 'refused, own relay': ('q7#word', self.OWN_RELAY),
+                 'refused, no switch': ('q7#word', ''),
+                 'refused, off by hand': ('q7#word', by_hand.replace('=true', '=false'))}
+        outs = self.run_all({name: {'env': self.one_key(*case)} for name, case in cases.items()})
+        for name, out in outs.items():
+            with self.subTest(case=name):
+                self.ok(out)
+                self.assertIn('Made a new TURN_HMAC_KEY', out['text'])
+                self.assertFalse(out['env'].splitlines()[1] == out['old'].splitlines()[1], 'the key did not change')
+                self.assertRegex(out['env'].splitlines()[1], rb'^TURN_HMAC_KEY=[A-Za-z0-9+/=]{40,}$')
+                self.assertEqual(len(out['copies']), 1)
+                self.assert_not_shown(out, 'q7', 'REPLACE_ME')
+                self.assertEqual(out['result']['RelayOn'], name != 'refused, off by hand')
+
+    def test_a_new_relay_key_is_named_beside_a_relay_set_by_hand(self):
+        by_hand = f'WABI_TURN_ENABLED=true\nWABI_TURN_URI={self.OUTSIDE}\n'
+        named = ('This script made a new TURN_HMAC_KEY. If your relay runs on another machine and uses that key, '
+                 'give it the new one.')
+        own_switch = self.OWN_RELAY.replace(f'WABI_TURN_URI={self.URI}', f'WABI_TURN_URI={self.OUTSIDE}')
+        outs = self.run_all({
+            'no key': {'env': f'JWT_SECRET={FAKE_JWT_SECRET}\n{by_hand}'},
+            'example key': {'env': self.one_key('REPLACE_ME_openssl_rand_base64_32', by_hand)},
+            'example key, own switch': {'env': self.one_key('REPLACE_ME_openssl_rand_base64_32', own_switch)},
+            'no key, switch not plain': {'env': self.one_key('', by_hand.replace('=true', '=${RELAY}'))},
+            'a good key': {'env': self.KEYS + by_hand},
+            'own relay': {'env': self.one_key('', self.OWN_RELAY)},
+        })
+        for name, out in outs.items():
+            with self.subTest(case=name):
+                self.ok(out)
+                self.assertEqual(named in out['text'], name not in ('a good key', 'own relay'))
+                self.assertEqual('this script left the relay lines as they were.' in out['text'], name == 'a good key')
+                self.assertNotIn('this script changed no relay line in .env.', out['text'])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -169,21 +169,22 @@ makes a new one, and says so, only when the key is missing, a public example
 value or placeholder, or one the server or the bundled relay refuses; a new
 `JWT_SECRET` means everyone signs in again, and none is written when
 `WABI_JWT_KEY` is set or the server has its own key in
-`data/wabi-server/jwt_secret`. A key name on more than one line is never
-changed. Nor is one written without `=` (`NAME: value`, or only the name): the
-script names it and adds no line over it. A sign-in key line it cannot be sure
-Compose reads the same way (a `$`, a backslash inside quotes, an unclosed quote,
-or no `=`) is neither checked nor changed, and the script says so. It stops before writing anything
-when `WABI_JWT_KEY`, or a
-`JWT_SECRET` on more than one line, is one the server refuses, or when the
-server has data and no sign-in key in `.env` or in
-`data/wabi-server/jwt_secret`, and says how to put a key back. A value that
+`data/wabi-server/jwt_secret`. While you have the relay on with a switch or
+address you set yourself, it only warns about a `TURN_HMAC_KEY` that the bundled
+relay refuses or that looks like a placeholder, because a relay on another
+machine may use it. A key name on more than one line is never changed. Nor is
+one written without `=` (`NAME: value`, or only the name): the script names it
+and adds no line over it. A sign-in key line it cannot be sure Compose reads the
+same way (a `$`, a backslash inside quotes, an unclosed quote, or no `=`) is
+neither checked nor changed, and the script says so. It stops before writing
+anything when `WABI_JWT_KEY`, or a `JWT_SECRET` on more than one line, is one
+the server refuses, or when the server has data and no sign-in key in `.env` or
+in `data/wabi-server/jwt_secret`, and says how to put a key back. A value that
 follows the answers replaces one you edited by hand, such as a longer
 `ALLOWED_ORIGINS`. Before it changes `.env`, `frontend/.env` or `Caddyfile` it
-saves the old file as
-`<file>.bak-<UTC time>` and prints which keys changed; the copies hold your
-secrets, so delete them when you no longer need them. It keeps any
-`WABI_TURN_ENABLED`, `WABI_TURN_URI` or `WABI_TURN_SECRET` line you set
+saves the old file as `<file>.bak-<UTC time>` and prints which keys changed; the
+copies hold your secrets, so delete them when you no longer need them. It keeps
+any `WABI_TURN_ENABLED`, `WABI_TURN_URI` or `WABI_TURN_SECRET` line you set
 yourself, exactly as written, and lists the kept lines at the end. This has been
 run under PowerShell 7 on Linux only, never on Windows or under Windows
 PowerShell 5.1. It records the values it wrote itself in
