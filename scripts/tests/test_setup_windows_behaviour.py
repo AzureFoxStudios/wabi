@@ -2068,6 +2068,28 @@ class WindowsEnvReadingTest(unittest.TestCase):
         self.assertIn(f'Call relay: on at {self.URI}.', out['text'])
         self.assertIn('WABI_TURN_URI is on 2 lines in .env; this script changed none of them.', out['text'])
 
+    def test_an_address_marked_on_two_lines_counts_as_the_operators(self):
+        # This script writes one mark, so somebody changed these lines.
+        env = f'{self.KEYS}{self.OWN_RELAY}SETUP_WINDOWS_CALL_RELAY_URI={self.URI}\n'
+        out = self.ok(self.run_all({'one': {'env': env, 'public_ip': '198.51.100.4'}})['one'])
+        self.assert_no_relay_line_changed(out)
+        self.assertIn(f'Call relay: on at {self.URI}. WABI_TURN_URI in .env is set by you', out['text'])
+        self.assertIn('Kept as you wrote them in .env: WABI_TURN_URI.', out['text'])
+
+    def test_your_relay_address_is_listed_beside_a_line_that_is_not_plain(self):
+        address = f'WABI_TURN_URI={self.OUTSIDE}\n'
+        outs = self.run_all({
+            'switch': {'env': f'{self.KEYS}{address}WABI_TURN_ENABLED=${{RELAY}}\n'},
+            'secret': {'env': f'{self.KEYS}{address}WABI_TURN_SECRET=$NOPE\n'},
+            'no address': {'env': f'{self.KEYS}WABI_TURN_SECRET=$NOPE\n'},
+        })
+        kept = {'switch': 'WABI_TURN_ENABLED, WABI_TURN_URI', 'secret': 'WABI_TURN_URI, WABI_TURN_SECRET',
+                'no address': 'WABI_TURN_SECRET'}
+        for name, out in outs.items():
+            with self.subTest(case=name):
+                self.assert_left_to_the_server(out, 'WABI_TURN_ENABLED' if name == 'switch' else 'WABI_TURN_SECRET', False)
+                self.assertIn(f'Kept as you wrote them in .env: {kept[name]}.', out['text'])
+
     def test_a_relay_line_of_this_script_on_two_lines_is_not_removed(self):
         env = f'{self.KEYS}{self.OWN_RELAY}SETUP_WINDOWS_CALL_RELAY_URI={self.URI}\n'
         out = self.ok(self.run_all({'one': {'env': env, 'enable_turn': False}})['one'])
@@ -2216,6 +2238,26 @@ class WindowsEnvReadingTest(unittest.TestCase):
                 self.assertEqual(words in out['text'], bad)
                 if name.endswith('on'):
                     self.assert_no_relay_line_changed(out)
+
+    def test_a_private_address_is_said_to_be_private(self):
+        ip = '192.168.1.10'
+        outs = self.run_all({'private': {'env': self.KEYS, 'public_ip': ip}, 'loopback': {'env': self.KEYS, 'public_ip': '127.0.0.1'}})
+        for name, out in outs.items():
+            with self.subTest(case=name):
+                self.assertFalse(self.ok(out)['result']['RelayOn'])
+                self.assertEqual(f'Call relay: off. {ip} is a private address, so only devices on this network could '
+                                 'reach the relay.' in out['text'], name == 'private')
+                self.assertEqual('Call relay: off. 127.0.0.1 is not an address other devices can reach.' in out['text'],
+                                 name == 'loopback')
+
+    def test_the_realm_stays_beside_an_address_that_cannot_be_read(self):
+        # Nobody gave an address, so there is none to put in its place.
+        for line in ('TURN_EXTERNAL_IP=${HOST_IP}', f'TURN_EXTERNAL_IP="{self.PUBLIC}\\n"'):
+            with self.subTest(line=line):
+                env = f'{self.KEYS}{line}\nTURN_REALM={self.PUBLIC}\n'
+                out = self.ok(self.run_all({'one': {'env': env, 'public_ip': ''}})['one'])
+                self.assert_kept(out)
+                self.assertEqual(env_lines(out['env'])['TURN_REALM'], [self.PUBLIC])
 
     # Where the server answers
 
@@ -2408,6 +2450,21 @@ class WindowsEnvReadingTest(unittest.TestCase):
                 self.assertNotIn('to this PC', out['text'])
                 self.assert_not_shown(out, 'q7')
 
+    def test_a_relay_set_by_hand_with_another_secret_is_warned_about(self):
+        by_hand = f'WABI_TURN_ENABLED=true\nWABI_TURN_URI={self.OUTSIDE}\n'
+        outs = self.run_all({
+            'another secret': {'env': f'{self.KEYS}WABI_TURN_SECRET=q7-secret-of-another-relay\n{by_hand}'},
+            'same secret': {'env': f'{self.KEYS}WABI_TURN_SECRET={FAKE_RELAY_KEY}\n{by_hand}'},
+            'no secret': {'env': self.KEYS + by_hand},
+        })
+        for name, out in outs.items():
+            with self.subTest(case=name):
+                self.assert_kept(self.ok(out))
+                self.assertTrue(out['result']['RelayOn'])
+                self.assertEqual('Warning: WABI_TURN_SECRET in .env (set by you) differs from TURN_HMAC_KEY' in out['text'],
+                                 name == 'another secret')
+                self.assert_not_shown(out, 'q7', FAKE_RELAY_KEY)
+
     def test_only_a_relay_that_is_on_at_your_address_may_have_its_own_secret(self):
         secret = 'WABI_TURN_SECRET=q7-secret-of-another-relay\n'
         taken_over = self.OWN_RELAY.replace(f'WABI_TURN_URI={self.URI}', f'WABI_TURN_URI={self.OUTSIDE}')
@@ -2484,6 +2541,19 @@ class WindowsFailedWriteTest(unittest.TestCase):
         self.assertIn('Could not write .env', out['error'])
         # Said before the first write, so also when the write then fails.
         self.assertIn(self.ALL_SIGN_IN, out['stdout'])
+
+    def test_a_first_run_that_fails_leaves_no_new_file(self):
+        # A half-written .env would look like an install the next run must keep.
+        for folder, file_limit in (('Caddyfile', 0), ('', 600), ('', 1500)):
+            with self.subTest(folder=folder, file_limit=file_limit):
+                with tempfile.TemporaryDirectory(prefix='wabi-win-failed-') as tmp:
+                    root = make_root(pathlib.Path(tmp), None)
+                    if folder:
+                        (root / folder).mkdir()
+                    out = run_in_root(pathlib.Path(tmp), root, self.PUBLIC, True, file_limit=file_limit)
+                    self.assertNotEqual(out['code'], 0, 'the script did not stop')
+                    self.assertIn('No file was changed', ' '.join(re.sub(r'\x1b\[[0-9;]*m|\|', ' ', out['stderr']).split()))
+                    self.assertEqual([name for name in out['files'] if not name.endswith('/')], [])
 
     def test_a_copy_that_does_not_fit_is_not_left_half_written(self):
         out = self.run_failing(file_limit=1500, env=self.ENV + f'# {"x" * 2000}\n')
