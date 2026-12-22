@@ -381,7 +381,7 @@ describe('one persistent masthead (MainLayout → StageBar → folio)', () => {
 			expect(branch.split('layoutStore.closeRightPanel()').length - 1).toBe(1);
 		}
 		// Without the flag the DM route still closes the companion, as before.
-		expect(dmBranch).toContain('layoutStore.openCenterDm(detail.channelId, null);');
+		expect(dmBranch).toContain('layoutStore.openCenterDm(detail.channelId, detail.otherUser ?? null);');
 	});
 });
 

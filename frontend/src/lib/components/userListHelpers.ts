@@ -233,7 +233,9 @@ export function buildUserMenuItems(ctx: BuildMenuContext): ContextMenuItem[] {
 	];
 	// The server lets a guest neither start a conversation nor ring a person.
 	const viewerIsGuest = isGuestAccount(currentUser);
-	if (isSelf || !viewerIsGuest) {
+	// Nor can anyone start a private conversation with a guest, though they can ring one.
+	const noConversation = viewerIsGuest || isGuestAccount(contextMenuUser);
+	if (isSelf || !noConversation) {
 		items.push({
 			id: 'message',
 			label: isSelf ? 'Open Notes' : 'Message',
@@ -260,8 +262,10 @@ export function buildUserMenuItems(ctx: BuildMenuContext): ContextMenuItem[] {
 		}
 		items.push(
 			// A payment request opens a private conversation, which a guest cannot have.
+			...(noConversation ? [] : [
+				{ id: 'request-payment', label: 'Request Payment', icon: 'credit-card', disabled: !contextMenuUser?.dbUserId, onSelect: () => {} }
+			] satisfies ContextMenuItem[]),
 			...(viewerIsGuest ? [] : [
-				{ id: 'request-payment', label: 'Request Payment', icon: 'credit-card', disabled: !contextMenuUser?.dbUserId, onSelect: () => {} },
 				{ id: 'voice', label: 'Voice Call', icon: 'phone', onSelect: () => {} },
 				{ id: 'video', label: 'Video Call', icon: 'video', onSelect: () => {} }
 			] satisfies ContextMenuItem[]),

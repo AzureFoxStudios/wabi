@@ -158,9 +158,12 @@
 		{/if}
 	{:else}
 		{#if !viewerIsGuest}
-			<button type="button" class="w-btn w-btn--primary pop-actions__main" on:click={onOpenDM}>
-				<Icon name="chat" size={16} />{$_('user.popout.message')}
-			</button>
+			<!-- The server refuses a private chat with a guest; a guest can be called. -->
+			{#if !isGuestAccount(user)}
+				<button type="button" class="w-btn w-btn--primary pop-actions__main" on:click={onOpenDM}>
+					<Icon name="chat" size={16} />{$_('user.popout.message')}
+				</button>
+			{/if}
 			<button type="button" class="w-btn pop-actions__second" on:click={onVoiceCall}>
 				<Icon name="phone" size={16} />{$_('user.popout.call')}
 			</button>

@@ -13,6 +13,7 @@
 	import { staffPeerActions } from '$lib/staffPeerActions';
 	import { attachUserBanListeners, bannedUserIds } from '$lib/presenceStore';
 	import { showToast } from '$lib/toast';
+	import { dmRefusalKey } from '$lib/guestAccount';
 	import { layoutStore } from '$lib/layoutStore';
 	import { activeRightTab, activeWorkspace, centerDmChannelId, centerPanelView, rightPanelMode, selectedDmChannelId } from '$lib/layoutStoreStates';
 	import type { Channel, User } from '$lib/socket';
@@ -467,13 +468,15 @@
 			createDm: createDM
 		});
 		if (result.ok === false) {
-			showToast(result.error, 'error');
+			const refusal = dmRefusalKey(result.error);
+			showToast(refusal ? $_(refusal) : result.error, 'error');
 			return;
 		}
 
-		layoutStore.openCenterDm(result.channelId, user);
-		if ($layoutStore.isMobile) layoutStore.closeRightPanel();
-		joinChannel(result.channelId);
+		// The shell brings the chat in front of whatever workspace is on the stage.
+		window.dispatchEvent(new CustomEvent('wabi:navigate', {
+			detail: { view: 'dm', channelId: result.channelId, otherUser: user, preserveRightPanel: !$layoutStore.isMobile }
+		}));
 	}
 
 	function handleContextRequestPayment(): void {

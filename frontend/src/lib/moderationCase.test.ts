@@ -17,8 +17,10 @@ describe('what a report offers', () => {
 		for (const role of ['admin', 'owner']) expect(caseActionChoices(role)).toHaveLength(6);
 	});
 	test('a private conversation has no room timeouts or bans', () => {
-		const rooms = [{ id: 'ch_9', name: 'trip', type: 'group' }];
-		expect(caseActionChoices('mod', 'ch_9', rooms)).toEqual([]);
+		// Staff outside the group do not have it in their list: only its id tells.
+		const group = 'group-3f6c0b1e-trip';
+		expect(caseActionChoices('mod', group, [])).toEqual([]);
+		expect(caseActionChoices('mod', group, [{ id: group, name: 'trip', type: 'group' }])).toEqual([]);
 		expect(caseActionChoices('admin', 'dm-user-8-user-9', []).map((choice) => choice.kind)).toEqual(['server_ban', 'lift_server_ban']);
 	});
 	test('the room is shown by name, and never by its internal id', () => {
@@ -26,6 +28,7 @@ describe('what a report offers', () => {
 		expect(reportRoomLabel('ch_1a', rooms, t)).toBe('#general');
 		expect(reportRoomLabel('dm-user-1-user-2', rooms, t)).toBe('Private conversation');
 		expect(reportRoomLabel('dm-user-8-user-9', [], t)).toBe('Private conversation');
+		expect(reportRoomLabel('group-3f6c0b1e-trip', [], t)).toBe('Private conversation');
 		expect(reportRoomLabel('ch_99', rooms, t)).toBe('A room that was deleted or that you cannot see');
 		expect(center).not.toContain('#{report.channelId}');
 	});

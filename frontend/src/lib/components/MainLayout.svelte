@@ -814,10 +814,14 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		}
 		if (detail.view === 'dm' || detail.view === 'messages') {
 			activeView = 'dm';
+			// In front of Planner, Calls or any other workspace on the stage, as for a channel.
+			selectWorkspaceView('messages');
 			layoutStore.showMobileChannels.set(false);
 			if (detail.preserveRightPanel !== true) layoutStore.closeRightPanel();
 			if (typeof detail.channelId === 'string' && detail.channelId) {
-				layoutStore.openCenterDm(detail.channelId, null);
+				const group = $channels.find((channel) => channel.id === detail.channelId && channel.type === 'group');
+				if (group) layoutStore.openCenterGroupDm(group.id, group);
+				else layoutStore.openCenterDm(detail.channelId, detail.otherUser ?? null);
 				void joinChannel(detail.channelId);
 			}
 			return;
