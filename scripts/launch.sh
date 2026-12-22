@@ -234,8 +234,10 @@ upsert_env_file_key() {
     return
   fi
 
-  if grep -Eq "^${key}=" "$file"; then
-    sed -i.bak -E "s|^${key}=.*$|${key}=${value}|" "$file"
+  # LC_ALL=C: in a UTF-8 locale sed's "." does not match a byte that is not
+  # UTF-8, and the line would stay as it was.
+  if LC_ALL=C grep -aEq "^${key}=" "$file"; then
+    LC_ALL=C sed -i.bak -E "s|^${key}=.*$|${key}=${value}|" "$file"
     rm -f "${file}.bak"
     return
   fi
@@ -265,7 +267,7 @@ settle_call_relay_env() {
   local uri_present="" uri_certain="" uri_verdict="" uri_value="" uri_host="" uri_where="" shared_line=""
   local secret_present="" secret_certain="" secret_verdict="" secret_readings="" secret_key="" secret_match=""
   local mark_certain="" mark="" lines_certain=false crlf=false unsure_said=""
-  local hmac_key="" hmac_readings="" host="" reason="" hmac_generate=false hmac_placeholder="" reading=""
+  local hmac_key="" hmac_readings="" host="" reason="" hmac_generate=false hmac_placeholder="" placeholder="" reading=""
   local plan_enabled="" plan_uri="" plan_switch="" paused_uri="" secret_in_force=""
   local RELAY_PRESENT="" RELAY_READINGS="" RELAY_OPAQUE="" RELAY_VERDICTS="" RELAY_VERDICT="" RELAY_CERTAIN=""
   local crlf_warning='[launch] Warning: .env has Windows line endings (CR). coturn gets TURN_HMAC_KEY and TURN_EXTERNAL_IP through this script with the CR kept and will not start. Save .env with Unix line endings (for example: cp .env .env.crlf-copy && sed -i "s/\r$//" .env) and run again.'
@@ -282,22 +284,31 @@ settle_call_relay_env() {
       fi
     fi
   }
+  # Writes $1=$2 to .env, and gives coturn that value (through the shell) only
+  # when the line is there: the server reads .env. Returns 1 when it is not.
   _relay_write() {
     upsert_env_file_key "$ENV_FILE" "$1" "$2"
+    if ! LC_ALL=C grep -aqxF -- "$1=$2" "$ENV_FILE"; then
+      echo "[launch] Warning: launch.sh could not write the $1 line in .env, so it stopped changing the relay lines there. The call relay is as .env says, whatever is said above. Fix that line by hand and run again."
+      return 1
+    fi
     export "$1=$2"
   }
   # Writes the plan. Switching on: TURN_HMAC_KEY, WABI_TURN_URI,
   # LAUNCH_CALL_RELAY_SWITCH, then WABI_TURN_ENABLED=true last. Switching off:
   # WABI_TURN_ENABLED=false first. A run stopped between two writes leaves
-  # lines the server accepts.
+  # lines the server accepts, so the first line that is not written ends it.
+  # "|| return 0" also turns set -e off inside upsert_env_file_key: a sed that
+  # fails there no longer ends the script, _relay_write notices instead. When
+  # .env cannot be written at all, the later upsert calls still end the script.
   _relay_commit() {
     if [[ "$plan_enabled" == "false" ]]; then
-      _relay_write WABI_TURN_ENABLED false
-      [[ -z "$plan_switch" ]] || _relay_write LAUNCH_CALL_RELAY_SWITCH "$plan_switch"
+      _relay_write WABI_TURN_ENABLED false || return 0
+      [[ -z "$plan_switch" ]] || _relay_write LAUNCH_CALL_RELAY_SWITCH "$plan_switch" || true
       return 0
     fi
     if [[ "$hmac_generate" == "true" ]]; then
-      _relay_write TURN_HMAC_KEY "$hmac_key"
+      _relay_write TURN_HMAC_KEY "$hmac_key" || return 0
       call_relay_read "$ENV_FILE" TURN_SHARED_SECRET
       if [[ -n "$RELAY_READINGS" ]]; then
         echo "[launch] Wrote TURN_HMAC_KEY, the secret coturn and the server both read. TURN_SHARED_SECRET in .env was never read by anything; you may delete that line."
@@ -305,9 +316,9 @@ settle_call_relay_env() {
         echo "[launch] Wrote TURN_HMAC_KEY, the secret coturn and the server both read."
       fi
     fi
-    [[ -z "$plan_uri" ]] || _relay_write WABI_TURN_URI "$plan_uri"
-    [[ -z "$plan_switch" ]] || _relay_write LAUNCH_CALL_RELAY_SWITCH "$plan_switch"
-    [[ -z "$plan_enabled" ]] || _relay_write WABI_TURN_ENABLED "$plan_enabled"
+    [[ -z "$plan_uri" ]] || _relay_write WABI_TURN_URI "$plan_uri" || return 0
+    [[ -z "$plan_switch" ]] || _relay_write LAUNCH_CALL_RELAY_SWITCH "$plan_switch" || return 0
+    [[ -z "$plan_enabled" ]] || _relay_write WABI_TURN_ENABLED "$plan_enabled" || return 0
     return 0
   }
   # Sets secret_in_force to what the server will sign with once the plan is
@@ -349,7 +360,7 @@ settle_call_relay_env() {
   }
   # Prints the number of the line in .env that is in force (the last one).
   _relay_line_number() {
-    grep -nE "^$1=" "$ENV_FILE" 2>/dev/null | tail -n 1 | cut -d: -f1 || true
+    LC_ALL=C grep -anE "^$1=" "$ENV_FILE" 2>/dev/null | tail -n 1 | cut -d: -f1 || true
   }
   # The report for a relay address that certainly names another machine.
   _relay_elsewhere_line() {
@@ -392,8 +403,9 @@ settle_call_relay_env() {
 
   if [[ "$USE_TURN_PROFILE" == "true" ]]; then
     # coturn reads TURN_HMAC_KEY; write one only when the file certainly has
-    # none: no line, or a plain line whose every reading is empty or a
-    # placeholder (upsert_env_file_key then replaces that line in place).
+    # none: no line, a plain line whose every reading is empty or a
+    # placeholder, or a plain placeholder with any comment behind it
+    # (upsert_env_file_key then replaces that line in place).
     call_relay_verdict_of TURN_HMAC_KEY "$ENV_FILE"
     hmac_readings="$RELAY_READINGS"
     hmac_key="$(call_relay_first_reading)"
@@ -406,6 +418,16 @@ settle_call_relay_env() {
           hmac_placeholder=false
         fi
       done <<< "$RELAY_READINGS"
+    elif [[ "$RELAY_PRESENT" == "yes" ]]; then
+      # A comment that ends in a letter outside ASCII makes the reader unsure
+      # of the line, but no reading of it holds a key. The first pattern is
+      # call_relay_read's, so this looks at the line in force. A quote must be
+      # closed before the comment: an open one can run on to the next line.
+      placeholder='(REPLACE_ME|replace_with)[A-Za-z0-9_-]*'
+      if LC_ALL=C grep -aE '^[^[:graph:]]*(export[^[:graph:]]+)?TURN_HMAC_KEY[^[:graph:]]*[=:]' "$ENV_FILE" | tail -n 1 \
+        | LC_ALL=C grep -aqE "^TURN_HMAC_KEY=($placeholder|\"$placeholder\"|'$placeholder')[[:blank:]]+#"; then
+        hmac_placeholder=true
+      fi
     fi
     if [[ "$RELAY_PRESENT" == "no" || "$hmac_placeholder" == "true" ]]; then
       # To be generated: written by _relay_commit, never before an exit 1.

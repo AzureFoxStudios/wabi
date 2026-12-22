@@ -741,6 +741,108 @@ class LaunchShCallRelayTest(unittest.TestCase):
                     self.assertTrue(exports['TURN_HMAC_KEY'] == 'zq-operator-key', 'coturn gets another key')
                     self.assertNotIn('Wrote TURN_HMAC_KEY', output)
 
+    # launch.sh gives coturn a value only when that value is in .env.
+    IP_LINE = b'TURN_EXTERNAL_IP=203.0.113.7\n'
+    NOT_WRITTEN = 'could not write the {} line in .env'
+
+    @staticmethod
+    def key_lines(env_file: pathlib.Path) -> list:
+        return [line.split(b'=', 1)[1].decode('latin-1') for line in env_file.read_bytes().split(b'\n')
+                if line.startswith(b'TURN_HMAC_KEY=')]
+
+    @staticmethod
+    def said(output: str) -> str:
+        """What launch.sh said, without the EXPORT lines, which hold the key."""
+        return '\n'.join(line for line in output.splitlines() if not line.startswith('EXPORT '))
+
+    def assert_new_key_is_written_and_exported(self, env_file, code, output, exports):
+        said = self.said(output)
+        self.assertEqual(code, 0, said)
+        keys = self.key_lines(env_file)
+        self.assertEqual(len(keys), 1)
+        self.assertFalse(keys[0] == '' or keys[0].startswith(('REPLACE_ME', 'replace_with', '"', "'")),
+                         'the placeholder is still in .env')
+        self.assertNotIn('#', keys[0], 'the comment is still on the key line')
+        self.assertTrue(exports['TURN_HMAC_KEY'] == keys[0], 'coturn gets another key than .env holds')
+        self.assertTrue(keys[0] not in said, 'the key was printed')
+        self.assertIn('Wrote TURN_HMAC_KEY', said)
+        self.assertIn(b'\nWABI_TURN_ENABLED=true\n', env_file.read_bytes())
+
+    def test_a_key_is_named_only_when_it_was_written(self):
+        # In a UTF-8 locale sed's "." does not match a byte that is not UTF-8.
+        for lang in ('C', 'C.UTF-8'):
+            with self.subTest(lang=lang):
+                self.assert_new_key_is_written_and_exported(*self.run_settle(
+                    b'TURN_HMAC_KEY=REPLACE_ME # cl\xe9 x\n' + self.IP_LINE, profile=True, lang=lang))
+        # The line cannot be written: nothing says it was, and coturn gets no key.
+        env_file, code, output, exports = self.run_settle(
+            self.IP_LINE, profile=True, extra='upsert_env_file_key() { return 0; }')
+        self.assertEqual(code, 0, self.said(output))
+        self.assertEqual(env_file.read_bytes(), self.IP_LINE)
+        self.assertIn(self.NOT_WRITTEN.format('TURN_HMAC_KEY'), self.said(output))
+        self.assertNotIn('Wrote', self.said(output))
+        self.assertTrue(exports['TURN_HMAC_KEY'] == '', 'coturn gets a key that is not in .env')
+        self.assertEqual(exports['WABI_TURN_ENABLED'], '')
+
+    def test_a_line_that_cannot_be_written_stops_the_later_writes(self):
+        fresh = self.BASE.encode()
+        script_on = (fresh + b'WABI_TURN_ENABLED=true\nWABI_TURN_URI=turn:203.0.113.7:3478\n'
+                     b'LAUNCH_CALL_RELAY_SWITCH=on\n')
+        cases = [
+            # (the line that fails, .env, coturn, lines that must not be written after it)
+            ('WABI_TURN_URI', fresh, True, (b'LAUNCH_CALL_RELAY_SWITCH=', b'WABI_TURN_ENABLED=')),
+            ('LAUNCH_CALL_RELAY_SWITCH', fresh, True, (b'WABI_TURN_ENABLED=',)),
+            ('WABI_TURN_ENABLED', fresh, True, ()),
+            ('WABI_TURN_ENABLED', script_on, False, (b'LAUNCH_CALL_RELAY_SWITCH=paused',)),
+            ('LAUNCH_CALL_RELAY_SWITCH', script_on, False, ()),
+        ]
+        for name, text, profile, absent in cases:
+            with self.subTest(line=name, profile=profile):
+                env_file, code, output, exports = self.run_settle(text, profile=profile, extra=(
+                    'eval "original_$(declare -f upsert_env_file_key)"\n'
+                    f'upsert_env_file_key() {{ [[ "$2" == {name} ]] || original_upsert_env_file_key "$@"; }}'))
+                said = self.said(output)
+                self.assertEqual(code, 0, said)
+                self.assertEqual(said.count(self.NOT_WRITTEN.format(name)), 1, said)
+                written = env_file.read_bytes()
+                for line in absent:
+                    self.assertNotIn(line, written)
+                enabled = self.file_values(env_file).get('WABI_TURN_ENABLED', '')
+                self.assertEqual(exports['WABI_TURN_ENABLED'], enabled)
+
+    def test_a_placeholder_with_a_comment_that_is_not_ascii_is_replaced(self):
+        # Compose drops the comment whatever letters it holds, and a placeholder
+        # with an ASCII comment is replaced too
+        # (test_placeholder_secret_with_a_comment_is_replaced).
+        for line in (b'TURN_HMAC_KEY=REPLACE_ME # cl\xe9', b'TURN_HMAC_KEY=REPLACE_ME # cl\xc3\xa9',
+                     b'TURN_HMAC_KEY="replace_with_x"\t# cl\xe9'):
+            for lang in ('C', 'C.UTF-8'):
+                with self.subTest(line=line, lang=lang):
+                    self.assert_new_key_is_written_and_exported(*self.run_settle(
+                        line + b'\n' + self.IP_LINE, profile=True, lang=lang))
+        # Not a placeholder, or not certainly one: the line stays.
+        for line in (b'TURN_HMAC_KEY=zq-real-key # cl\xe9', b'TURN_HMAC_KEY=REPLACE_ME$X # cl\xe9',
+                     b'export TURN_HMAC_KEY=REPLACE_ME # cl\xe9',
+                     b'TURN_HMAC_KEY=REPLACE_ME # old\nexport TURN_HMAC_KEY=zq-real-key # cl\xe9',
+                     # An open quote runs on: replacing one line of two would break .env.
+                     b'TURN_HMAC_KEY="REPLACE_ME # cl\xe9\nzq-second-line"'):
+            for lang in ('C', 'C.UTF-8'):
+                with self.subTest(kept=line, lang=lang):
+                    text = b'X=\n' + line + b'\n' + self.IP_LINE
+                    env_file, code, output, _ = self.run_settle(text, profile=True, lang=lang)
+                    self.assertEqual(code, 0, self.said(output))
+                    self.assertTrue(env_file.read_bytes() == text, '.env was changed')
+                    self.assertNotIn('Wrote', self.said(output))
+
+    def test_a_stop_names_the_number_of_a_line_with_an_odd_byte(self):
+        text = self.BASE.encode() + b'WABI_TURN_ENABLED=tr\xe9e\n'
+        for lang in ('C', 'C.UTF-8'):
+            with self.subTest(lang=lang):
+                env_file, code, output, _ = self.run_settle(text, profile=True, lang=lang)
+                self.assertEqual(code, 1, output)
+                self.assertIn('WABI_TURN_ENABLED in .env is not true or false (line 3)', output)
+                self.assertEqual(env_file.read_bytes(), text)
+
     # Checks before it writes (f3c-launch-relay-checks-before-it-writes).
     PAUSED_LINES = ('WABI_TURN_ENABLED', 'WABI_TURN_URI', 'LAUNCH_CALL_RELAY_SWITCH')
 
