@@ -274,7 +274,7 @@ fn token_made_at(like: &str, issued: i64) -> String {
         &jsonwebtoken::Header::default(),
         &json!({
             "sub": user_id, "username": OWNER.0, "is_guest": false,
-            "iat": issued, "exp": chrono::Utc::now().timestamp() + 7200,
+            "iat": issued, "exp": (chrono::Utc::now().timestamp() + 7200).max(issued + 900),
             "jti": uuid::Uuid::new_v4().to_string(), "stepup": false, "token_type": "access",
         }),
         &jsonwebtoken::EncodingKey::from_secret(ENV_KEY.as_bytes()),

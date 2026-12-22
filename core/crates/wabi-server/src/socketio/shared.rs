@@ -1417,8 +1417,7 @@ fn socket_token_revoked_by(token: &str, secret: &str, revocations: &crate::state
             // A negative iat would wrap to u64 inside the floor comparison.
             if sub <= 0 || d.claims.iat < 0 { return true; }
             revocations.is_revoked(&d.claims.jti, sub, d.claims.iat)
-                || revocations.from_before_a_restore(
-                    sub, d.claims.iat, d.claims.exp, crate::auth_extractor::ACCESS_TTL_SECONDS)
+                || revocations.from_before_a_restore(sub, d.claims.iat, d.claims.exp, 0)
         }
         Err(_) => true,
     }

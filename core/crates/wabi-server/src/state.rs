@@ -1499,7 +1499,7 @@ impl AppState {
     pub(crate) async fn is_session_token_refused(&self, claims: &crate::auth_extractor::JwtClaims, sub: i64) -> bool {
         let revocations = self.revocations.read().await;
         revocations.is_revoked(&claims.jti, sub, claims.iat)
-            || revocations.from_before_a_restore(sub, claims.iat, claims.exp, claims.lifetime())
+            || revocations.from_before_a_restore(sub, claims.iat, claims.exp, claims.known_lifetime())
     }
 
     pub async fn is_token_revoked(&self, jti: &str, sub: i64, iat: i64) -> bool {

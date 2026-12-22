@@ -18,21 +18,22 @@ pub const STEPUP_HEADER: &str = "x-stepup-token";
 /// Lifetime of a step-up token, in seconds.
 pub const STEPUP_TTL_SECONDS: i64 = 600;
 
-/// Lifetimes of session tokens, in seconds. `JwtClaims::lifetime` works out from
-/// them when a token was made: change one and tokens already handed out may be
-/// refused once, if a sign-out time lies ahead of the clock.
+/// Lifetimes of session tokens, in seconds. `JwtClaims::known_lifetime` works out
+/// from them when a refresh token was made: with a shorter one, refresh tokens
+/// already handed out would be refused once.
 pub(crate) const ACCESS_TTL_SECONDS: i64 = 15 * 60;
 pub(crate) const REFRESH_TTL_SECONDS: i64 = 30 * 24 * 3600;
 pub(crate) const GUEST_REFRESH_TTL_SECONDS: i64 = 24 * 3600;
 
 impl JwtClaims {
-    /// How long a token of this kind lives from the moment it is made.
-    pub(crate) fn lifetime(&self) -> i64 {
-        match (self.stepup, self.token_type.as_str(), self.is_guest) {
-            (true, ..) => STEPUP_TTL_SECONDS,
-            (_, "refresh", true) => GUEST_REFRESH_TTL_SECONDS,
-            (_, "refresh", false) => REFRESH_TTL_SECONDS,
-            _ => ACCESS_TTL_SECONDS,
+    /// How long before its `exp` this token was certainly made. Exact for a
+    /// refresh token. 0 for access and step-up tokens, which are gone within
+    /// minutes: they stand out only when they claim to be made after they expire.
+    pub(crate) fn known_lifetime(&self) -> i64 {
+        match (self.token_type.as_str(), self.is_guest) {
+            ("refresh", true) => GUEST_REFRESH_TTL_SECONDS,
+            ("refresh", false) => REFRESH_TTL_SECONDS,
+            _ => 0,
         }
     }
 }
@@ -232,7 +233,7 @@ impl CurrentAuthorizationGuard {
             return Err(AppError::Unauthorized("Step-up proof expired".into()));
         }
         if guard.is_revoked(&claims.jti, expected_user_id, claims.iat)
-            || guard.from_before_a_restore(expected_user_id, claims.iat, claims.exp, claims.lifetime())
+            || guard.from_before_a_restore(expected_user_id, claims.iat, claims.exp, claims.known_lifetime())
         {
             return Err(AppError::Unauthorized(
                 "step-up token has been revoked; re-authenticate".into(),

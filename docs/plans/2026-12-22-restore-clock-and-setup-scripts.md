@@ -34,6 +34,8 @@ handed to later sign-ins as their time. If the same backup is then restored agai
 it names that first sign-out, and those sign-ins looked newer than the second one. So a token
 whose time was raised (its expiry tells when it was really made) is accepted only if this
 database knows a sign-out that late. This asks no clock and changes nothing for other tokens.
+Refresh tokens are judged exactly. An access token is refused when it claims to be made after
+it expires; one raised by less than its own 15 minutes is left to run out.
 A restore also goes a day past a sign-out in the data that lies ahead of the clock, and past
 the newest Lore connect token.
 

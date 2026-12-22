@@ -861,7 +861,7 @@ async fn handle_refresh(
     // Checked before the single-use record: this token is not one of this
     // database's, so its return says nothing about a stolen one.
     if claims.iat >= 0 && state.revocations.read().await
-        .from_before_a_restore(user_id, claims.iat, claims.exp, claims.lifetime())
+        .from_before_a_restore(user_id, claims.iat, claims.exp, claims.known_lifetime())
     {
         return Err(AppError::Unauthorized("Refresh token is no longer valid. Sign in again.".into()));
     }
@@ -2136,7 +2136,7 @@ mod tests {
                 sub: uid.to_string(),
                 username: "oldstyle".into(),
                 is_guest: false,
-                exp: now + 86_400,
+                exp: now + 30 * 86_400,
                 iat: now,
                 jti: uuid::Uuid::new_v4().to_string(),
                 stepup: false,
