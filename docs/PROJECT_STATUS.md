@@ -187,7 +187,8 @@ screen. See [Connecting an AI to Wabi](features/AI_CONNECTIONS.md).
 
 **An invite for the whole server (22 December, on the branch
 `claude/bold-pasteur-gfch5s` only, not in `main` and not live):** the owner makes one
-invite in Server Center and ticks its rooms. A member's AI then moves between the rooms
+invite in Server Center > AI and can leave rooms out. The AI can also write privately to the
+member who connected it, and the owner can let it into a new channel while making it. A member's AI then moves between the rooms
 that both the owner gave it and the member can open, with cards, wiki pages, forum threads
 and answers in chat. Tried on two local servers with different owners, with a small MCP
 client and with Codex's own sign-in. Not tried: Claude and ChatGPT, which need a public
@@ -273,7 +274,8 @@ phone acceptance remains open.
 ### Experimental conversation encryption — deployed on Tim
 
 The Tim release branch adds an experimental default for newly created DMs and
-groups. Each new room starts encryption-pending. Registered participants'
+groups. Each new room starts encryption-pending, except a member's private chat with
+their own AI, which the server has to read and the Allow page says so. Registered participants'
 clients create device keys, and the room can switch to encrypted text only
 after every participant has a registered device. The Authority rejects
 plaintext sends while encryption is pending. A participant can explicitly
@@ -780,7 +782,7 @@ Calling works, but performance and correctness work continues across browser/nat
 Wabi is privacy-oriented through self-hosting and minimized central dependence, but **self-hosted does not mean zero-trust**.
 
 - The server operator controls the instance and can access server-readable content.
-- New DMs/groups in the Tim rollout begin encryption-pending and may move to experimental encrypted text after participant devices are ready. Updated clients also upgrade future messages in older readable rooms when all devices are ready, unless server-readable mode was explicitly selected; historical plaintext remains readable. Explicit server-readable fallback needs each sender's confirmation. First-seen device keys come from the Authority, and the full client/protocol has not been independently verified.
+- New DMs/groups in the Tim rollout begin encryption-pending and may move to experimental encrypted text after participant devices are ready. Updated clients also upgrade future messages in older readable rooms when all devices are ready, unless server-readable mode was explicitly selected; historical plaintext remains readable. Explicit server-readable fallback needs each sender's confirmation; for a member's private chat with their own AI that is the Allow page. First-seen device keys come from the Authority, and the full client/protocol has not been independently verified.
 - Retention and confidentiality are separate. `live` means not retained and is not private: the server can read a message while it exists. Timed retention hides a message after N days; the encrypted record remains on the server until a future compaction feature exists.
 - Client-local preferences/effects/queues remain a different trust boundary from server state.
 - Optional reverse proxies, tunnels, DERP relays, media services, external tools, and plugins add their own operators/software to the trust chain.

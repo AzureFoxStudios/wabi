@@ -73,10 +73,12 @@ it. The member needs no @-mention.
   have separate chats.
 - A message reaches all of the member's devices, and wakes their phone if they allow
   notifications for private messages. The notification names the AI and holds no text.
-- The server reads this chat, and so does the AI app: it is not end-to-end encrypted. The
-  Allow page says so before the button. A chat that already exists keeps its mode, and while
+- The server, its owner and the AI app can read this chat: it is not end-to-end encrypted.
+  The Allow page says so before the button. The bot log the owner reads does not say whose
+  AI wrote there, and the word filters stay out unless they are on for private chats. A chat that already exists keeps its mode, and while
   encryption is pending there the AI is told that it cannot use it.
-- After six messages in an hour without an answer the AI is refused until the member writes.
+- After six messages in an hour without an answer the AI is refused until the member
+  writes or the hour has passed. Messages that were deleted meanwhile count too.
 - Deleting the chat stops it. The AI cannot make it again; messaging the AI does.
 - Wabi does not wake an AI. It sees an answer when it is running and looks.
 - Everything that stops the AI stops this too: pause, ban, sign out everywhere, a new bot
@@ -95,7 +97,7 @@ content from one room to another unasked. An AI can ignore those. The rooms are 
 |---|---|
 | Nothing is served at `/mcp` until an owner makes a connection. | `api/ai_connect.rs` |
 | Making one needs the owner's password from the last two minutes. | `create` |
-| The AI works as its own bot, one per app and Project, and one per app for the whole server. Nobody is given that bot's key. | `create`, `mcp` |
+| The AI works as its own bot, one per app and Project, and one per app for the whole server. Making an invite gives nobody that bot's key. The owner can still make a new key for the bot with their password, which ends the connection, and with it read what the bot can read, the private chats of members with this AI included. | `create`, `mcp` |
 | The bot rules for cards, wiki, chat and forum apply unchanged: the tools call the same handlers. | `api/ai_tools.rs` |
 | What an invite covers is set when it is made. No request, update or restart changes it. | `Reach` in `ai_connections.rs` |
 | For the whole server, every call asks again which rooms the bot may open and which of those the member may open. A room outside that overlap gets one answer, the same as a room that does not exist. | `rooms_shared_by` in `api/bots.rs` |

@@ -781,12 +781,15 @@ pub async fn ensure_hermes_bot(state: &AppState) -> Result<String> {
 /// from saying. The text is only refused: the member is not timed out or banned
 /// for words an AI chose. A filter that only flags lets it through, unflagged.
 /// The owner is not filtered in chat either.
-async fn require_unfiltered(state: &AppState, member: i64, content: &str) -> Result<()> {
+///
+/// The member's private chat with their AI counts as private: filters stay out of
+/// it unless the owner switched them on for private chats.
+async fn require_unfiltered(state: &AppState, member: i64, content: &str, private: bool) -> Result<()> {
     use super::server_center::SafetyAction;
     if state.is_owner(member).await {
         return Ok(());
     }
-    let rule = super::server_center::evaluate_safety_rules(&state.config.data_dir, content, false)
+    let rule = super::server_center::evaluate_safety_rules(&state.config.data_dir, content, private)
         .map_err(|error| AppError::Internal(format!("Safety policy is unreadable; bot post refused: {error}")))?;
     match rule {
         Some(rule) if !matches!(rule.action, SafetyAction::Flag) => {
@@ -823,7 +826,7 @@ async fn authorize_bot_post<'a>(
 )> {
     if let Some(member) = member {
         crate::channel_access::require_chat_participation(state, member.id, &req.channel_id).await?;
-        require_unfiltered(state, member.id, &req.content).await?;
+        require_unfiltered(state, member.id, &req.content, in_own_chat(auth.user_id as u64, &req.channel_id, Some(member))).await?;
     }
     let channel = crate::channel_access::require_participation(state, auth.user_id, &req.channel_id).await?;
     let blacklist = state

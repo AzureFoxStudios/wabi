@@ -97,7 +97,7 @@ async fn on_create_dm(socket: SocketRef, data: Value, state: SioState, io: Socke
         // they choose that here, as before.
         let data_dir = &state.app.config.data_dir;
         let prepared = if crate::api::ai_private_chat::is_own_ai(&state.app, my_user_id, parsed_target_user_id).await {
-            crate::api::e2ee::mark_new_room_readable(data_dir, &channel_id, my_user_id)
+            crate::api::e2ee::mark_new_room_readable(data_dir, &channel_id, my_user_id).map(|_| ())
         } else {
             crate::api::e2ee::mark_new_room_pending(data_dir, &channel_id)
         };
@@ -115,9 +115,12 @@ async fn on_create_dm(socket: SocketRef, data: Value, state: SioState, io: Socke
         .create_dm_channel(&channel_id, &format!("DM with {}", target_username), Some(&sorted), my_user_id)
         .await
     {
-        warn!("[sio] create-dm: failed to create channel {}: {}", channel_id, e);
-        let _ = socket.emit("dm-error", &json!({ "error": "Failed to create DM", "channelId": channel_id }));
-        return;
+        // The other side, or the member's AI, may have made it at this moment.
+        if !matches!(state.app.wdb.get_channel(&channel_id).await, Ok(Some(channel)) if channel.channel_kind == wabidb::domain::ChannelKind::Dm) {
+            warn!("[sio] create-dm: failed to create channel {}: {}", channel_id, e);
+            let _ = socket.emit("dm-error", &json!({ "error": "Failed to create DM", "channelId": channel_id }));
+            return;
+        }
     }}
 
     let dm_channel = json!({

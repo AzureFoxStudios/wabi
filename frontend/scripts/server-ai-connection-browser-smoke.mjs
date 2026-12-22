@@ -138,7 +138,7 @@ try {
 		await phone.getByRole('button', { name: 'Sign in' }).click();
 		await phone.getByRole('heading', { name: `Connect Codex to the whole Wabi server at ${new URL(base).host}?` }).waitFor();
 		assert.deepEqual(await phone.locator('.rooms li').allTextContents(), ['#Garden club', '#Kitchen table', '#Recipes']);
-		for (const text of ['It never reaches your other private chats, groups or human spaces.', 'The server and the AI app can read that chat.', 'under the name @codex, not yours', 'only if you started this just now on this computer', client.back]) await phone.getByText(text).first().waitFor();
+		for (const text of ['It never reaches your other private chats, groups or human spaces.', 'The server, its owner and the AI app can read that chat.', 'under the name @codex, not yours', 'only if you started this just now on this computer', client.back]) await phone.getByText(text).first().waitFor();
 		assert.equal(await fits(phone), true);
 		await phone.screenshot({ path: `${shots}/4-allow.png`, fullPage: true });
 		await phone.getByRole('button', { name: 'Allow', exact: true }).click();

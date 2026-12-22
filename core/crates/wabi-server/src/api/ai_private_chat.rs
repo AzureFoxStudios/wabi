@@ -10,7 +10,7 @@
 //! page says so. An existing chat keeps the mode it has. Deleting the chat stops
 //! the AI: it does not make it again, only the member does.
 
-use super::{ai_connect::Member, bots, e2ee, messages};
+use super::{ai_connect::{bot_works, Member}, bots, e2ee, messages};
 use crate::{
     ai_connections::Reach,
     auth_extractor::AuthUser,
@@ -38,10 +38,20 @@ pub(crate) fn chat_id(one: i64, other: i64) -> String {
     format!("dm-{}", ids.join("-"))
 }
 
-/// True when `member` signed an AI in that works as `bot` on the whole server.
+/// True when `member` signed an AI in that works as `bot` on the whole server,
+/// and that sign-in still holds.
 pub(crate) async fn is_own_ai(state: &AppState, member: i64, bot: i64) -> bool {
-    state.ai_connections.reaching(&Reach::WholeServer).await.iter()
-        .any(|(connection, sessions)| connection.bot_user_id as i64 == bot && sessions.iter().any(|session| session.user_id == member))
+    for (connection, sessions) in state.ai_connections.reaching(&Reach::WholeServer).await {
+        if connection.bot_user_id as i64 != bot || !matches!(bot_works(state, &connection).await, Ok(true)) {
+            continue;
+        }
+        for session in sessions.iter().filter(|session| session.user_id == member) {
+            if Member::of(session).is_allowed(state).await {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 async fn exists(state: &AppState, chat: &str) -> Result<bool> {
@@ -59,18 +69,25 @@ async fn open(state: &Arc<AppState>, bot: &AuthUser, member: Member, chat: &str)
     if e2ee::room_was_known(&state.config.data_dir, chat)? {
         return Err(AppError::BadRequest(CLOSED.into()));
     }
-    member.require_allowed(state).await?;
-    drop(bot.admit_current(state).await?);
     // A chat from before modes were kept may have been deleted and left messages.
     crate::api::retention_policy::sweep_expired_channel(state, chat, chrono::Utc::now().timestamp_micros(), 1000).await
         .map_err(|error| AppError::Internal(format!("private chat retention: {error}")))?;
-    e2ee::mark_new_room_readable(&state.config.data_dir, chat, member.id)?;
+    // Asked after every wait, so that a call refused later leaves no empty chat.
+    member.require_allowed(state).await?;
+    drop(bot.admit_current(state).await?);
+    let marked = e2ee::mark_new_room_readable(&state.config.data_dir, chat, member.id)?;
     let mut people = vec![format!("user-{}", member.id), format!("user-{}", bot.user_id)];
     people.sort();
     let name = format!("DM with {}", bot.username);
     if let Err(error) = state.wdb.create_dm_channel(chat, &name, Some(&people), bot.user_id).await {
+        // The member may have opened it in the app at the same moment.
+        if exists(state, chat).await? {
+            return Ok(());
+        }
         // Otherwise the next try would take it for a chat the member deleted.
-        e2ee::forget_new_room(&state.config.data_dir, chat)?;
+        if marked {
+            e2ee::forget_new_room(&state.config.data_dir, chat)?;
+        }
         return Err(error.into());
     }
     if let Some(io) = state.socket_io() {
@@ -100,11 +117,14 @@ pub(super) async fn write(state: Arc<AppState>, bot: AuthUser, member: Member, t
     let unanswered = latest.iter()
         .filter(|message| message.author_user_id as i64 == bot.user_id && message.created_at_micros > since.max(answered))
         .count();
+    let unanswered = unanswered.max(state.ai_connections.written_since(bot.user_id, member.id, since.max(answered)));
     if unanswered >= UNANSWERED {
         return Err(AppError::BadRequest(ENOUGH.into()));
     }
     let post = serde_json::from_value(json!({"channel_id": chat, "content": text})).map_err(|_| AppError::BadRequest("Invalid tool arguments".into()))?;
-    let Json(sent) = bots::post_as_bot(state, bot, post, Some(member)).await?;
+    let own = bot.user_id;
+    let Json(sent) = bots::post_as_bot(state.clone(), bot, post, Some(member)).await?;
+    state.ai_connections.note_written(own, member.id, chrono::Utc::now().timestamp_micros());
     Ok(json!({"messageId": sent.message_id}))
 }
 

@@ -512,11 +512,11 @@ pub(super) struct Member {
 }
 
 impl Member {
-    fn of(session: &Session) -> Self {
+    pub(super) fn of(session: &Session) -> Self {
         Self { id: session.user_id, approved_at: session.approved_at }
     }
 
-    async fn is_allowed(&self, state: &AppState) -> bool {
+    pub(super) async fn is_allowed(&self, state: &AppState) -> bool {
         !state.is_token_revoked("ai-session", self.id, self.approved_at).await
             && ensure_human_principal(state, self.id).await.is_ok()
             && match state.get_blacklist().await {

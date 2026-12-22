@@ -1406,6 +1406,41 @@ async fn an_ai_that_gets_no_answer_stops_writing() {
     r.tool("message_my_person", json!({"text": "Good"})).await;
 }
 
+/// What the owner can read says nothing about who talks with their AI, and the
+/// community's word filters stay out of it as out of other private chats.
+#[tokio::test]
+async fn the_owner_does_not_learn_who_has_a_private_chat() {
+    let r = rooms().await;
+    let w = &r.w;
+    let owner = token(&w.state, w.owner, false, false);
+    let rule = json!({"id": "r1", "enabled": true, "name": "No turnips", "pattern": "turnip", "match": "contains", "caseSensitive": false, "action": "delete"});
+    let (status, saved) = w.json(Method::PUT, "/api/server-center/safety", &owner, json!({"enabled": true, "rules": [rule]})).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    r.tool("message_my_person", json!({"text": "Turnip soup"})).await;
+    for n in 0..6 {
+        let (_, reply) = w.rpc(&r.id, &r.access, "tools/call", json!({"name": "message_my_person", "arguments": {"text": format!("turnip {n}")}})).await;
+        assert!(!reply.to_string().contains("No turnips"), "{reply}");
+    }
+    let log = w.json(Method::GET, &format!("/api/bot/audit?botUserId={}&limit=1000", r.bot), &owner, json!(null)).await.1;
+    let private: Vec<_> = log["entries"].as_array().unwrap().iter().filter(|line| line["privateChat"] == true).collect();
+    assert!(!private.is_empty(), "{log}");
+    for line in private {
+        assert!(line.get("actorUserId").is_none() && !line.to_string().contains("turnip"), "{line}");
+    }
+}
+
+/// Messages that a short retention removed still count.
+#[tokio::test]
+async fn removed_messages_still_count_towards_the_limit() {
+    let r = rooms().await;
+    let w = &r.w;
+    for n in 0..6 {
+        let sent = r.tool("message_my_person", json!({"text": format!("Hello {n}")})).await;
+        w.state.wdb.delete_message(sent["messageId"].as_str().unwrap(), r.bot).await.unwrap();
+    }
+    assert!(r.refused("message_my_person", &json!({"text": "Hello?"})).await.contains("without an answer"));
+}
+
 #[tokio::test]
 async fn a_deleted_private_chat_is_not_opened_again_by_the_ai() {
     let r = rooms().await;

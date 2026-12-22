@@ -160,6 +160,9 @@ pub struct AiConnections {
     data: Arc<RwLock<Data>>,
     healthy: Arc<AtomicBool>,
     codes: std::sync::Mutex<HashMap<String, (i64, Approval)>>,
+    /// (bot, member) -> when the AI wrote to its member, in microseconds. Memory
+    /// only: it counts what a short retention has already removed.
+    written: std::sync::Mutex<HashMap<(i64, i64), Vec<i64>>>,
     operations: crate::instance_operations::InstanceOperations,
 }
 
@@ -199,8 +202,25 @@ impl AiConnections {
             data: Arc::new(RwLock::new(data)),
             healthy: Arc::new(AtomicBool::new(true)),
             codes: Default::default(),
+            written: Default::default(),
             operations,
         })
+    }
+
+    /// How often this AI wrote to its member after `since`, forgetting the rest.
+    pub fn written_since(&self, bot: i64, member: i64, since: i64) -> usize {
+        let mut written = self.written.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(times) = written.get_mut(&(bot, member)) else { return 0 };
+        times.retain(|at| *at > since);
+        let left = times.len();
+        if left == 0 {
+            written.remove(&(bot, member));
+        }
+        left
+    }
+
+    pub fn note_written(&self, bot: i64, member: i64, at: i64) {
+        self.written.lock().unwrap_or_else(|e| e.into_inner()).entry((bot, member)).or_default().push(at);
     }
 
     pub async fn connection(&self, id: &str) -> Option<Connection> {

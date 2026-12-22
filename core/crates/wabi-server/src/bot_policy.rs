@@ -270,6 +270,10 @@ pub fn mask_private_chats(
                 Some(_) => true,
             };
             if private {
+                // Whose AI wrote there would say who has a private chat with it.
+                if matches!(entry.get("event").and_then(Value::as_str), Some("post" | "post_refused")) {
+                    entry.remove("actorUserId");
+                }
                 let mut kept = Map::new();
                 for key in ["atMicros", "botUserId", "event", "actorUserId", "reason"] {
                     if let Some(value) = entry.remove(key) {
