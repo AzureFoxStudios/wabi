@@ -11,7 +11,8 @@ use crate::projections::users::{decode_record as decode_user, encode_key as enco
 /// registration is a startup error), so this projection owns `user_deleted`
 /// and cascades the removal across every index that keys rows by user:
 ///
-/// - `users` — the account row itself.
+/// - `users` — the account row itself, and with it `game_profiles` and
+///   `user_layouts` (theme, layout, profile banner and overlay).
 /// - `channel_members` — memberships in every channel, in the SQLite read
 ///   model (scan + targeted remove; the key is `[len][channel_id][user_id LE]`
 ///   so it cannot be prefix-scanned by user), and the revision of each
@@ -39,6 +40,9 @@ impl Projection for UserDeletionProjection {
         state.remove("users", &encode_user_key(user_id));
 
         state.remove(crate::projections::game_profiles::INDEX, &user_id.to_be_bytes());
+
+        // The saved layout, which also holds the profile banner and overlay.
+        state.remove("user_layouts", &crate::projections::layouts::encode_key(user_id));
 
         // 2. Channel memberships across all channels. They live in the read
         // model; during startup replay it may already hold this commit.
@@ -104,6 +108,7 @@ mod tests {
         encode_key as encode_identity_key, encode_record as encode_identity,
         DmIdentityRecord,
     };
+    use crate::projections::layouts;
     use crate::projections::users::{encode_record as encode_user, UserRecord};
 
     fn deletion_event(user_id: u64) -> DurableEvent {
@@ -113,6 +118,18 @@ mod tests {
             event_type: "user_deleted".into(),
             payload: encode_payload(&UserDeleted { user_id }),
         }
+    }
+
+    #[test]
+    fn deletes_the_user_layout_row() {
+        let state = ProjectionState::new();
+        for user_id in [7, 8] {
+            seed_user(&state, user_id, &format!("Guest_{user_id}"));
+            state.insert("user_layouts", layouts::encode_key(user_id), b"a banner".to_vec(), 1);
+        }
+        UserDeletionProjection.apply(&deletion_event(7), &state).unwrap();
+        assert!(state.get("user_layouts", &layouts::encode_key(7)).is_none(), "the banner went with the guest");
+        assert!(state.get("user_layouts", &layouts::encode_key(8)).is_some(), "nobody else lost theirs");
     }
 
     fn seed_user(state: &ProjectionState, user_id: u64, username: &str) {

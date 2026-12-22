@@ -400,6 +400,8 @@ pub(crate) async fn delete_user_announcing_groups(
         Vec::new()
     });
     state.app.wdb.delete_user(user_id).await?;
+    // The banner went with the account; so does this copy of it.
+    state.app.profile_media_cache.write().await.remove(&user_id);
     for id in channels {
         match state.app.wdb.get_channel(&id).await {
             Ok(Some(channel)) if channel.channel_kind == wabidb::domain::ChannelKind::GroupDm => {}

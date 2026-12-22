@@ -119,3 +119,26 @@ async fn guest_tombstone_survives_engine_replay() {
         "deleted guest resurrected on replay: {users:?}"
     );
 }
+
+/// A guest's banner lives in its layout row. It goes with the guest, also from
+/// the server's memory of it, and does not come back when the log is replayed.
+#[tokio::test]
+async fn guest_banner_is_gone_after_the_guest_and_survives_no_replay() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (guest_id, member_id);
+    {
+        let state = open(tmp.path()).await;
+        guest_id = state.wdb.create_user("Guest_banner", None, "").await.unwrap();
+        member_id = state.wdb.create_user("ronin", None, "argon2:hash").await.unwrap();
+        let layout = serde_json::json!({"profile_media": {"banner_url": "https://pictures.example/b.png"}}).to_string();
+        for id in [guest_id, member_id] {
+            state.wdb.upsert_user_layout(id, &layout).await.unwrap();
+        }
+        state.wdb.delete_user(guest_id).await.unwrap();
+        assert!(state.wdb.get_user_layout(guest_id).await.unwrap().is_none());
+        assert!(state.wdb.get_user_layout(member_id).await.unwrap().is_some());
+    }
+    let reopened = Arc::new(writer_drain::app_state(&test_config(tmp.path())).await.unwrap());
+    assert!(reopened.wdb.get_user_layout(guest_id).await.unwrap().is_none());
+    assert!(reopened.wdb.get_user_layout(member_id).await.unwrap().is_some());
+}
