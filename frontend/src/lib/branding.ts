@@ -41,6 +41,17 @@ export const brandConfig: BrandConfig = {
 };
 
 /**
+ * The logo for a small spot. Wabi's own full-size picture is 548 KB, a third of
+ * the sign-in page, so the 256-pixel copy of the same drawing stands in for it.
+ * Servers from before 2026-12-22 name `/icon.png`, which no build contains.
+ * A community's own logo is returned as it is.
+ */
+export function smallBrandLogo(url: string | null | undefined): string {
+	const logo = url ?? '';
+	return /^\/(?:wabi-logo\.(?:png|webp)|icon\.png)(?:\?.*)?$/.test(logo) ? brandConfig.logoSmallUrl : logo;
+}
+
+/**
  * Neutral (unbranded) fallback glyph used when a community opts into the
  * strip-Wabi mode. Gray chat-bubble mark — no product identity baked in.
  */
