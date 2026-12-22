@@ -11,6 +11,7 @@ pub const MAX_FILE_BYTES: usize = 64 * 1024 * 1024;
 pub const NAMES: &[&str] = &[
     "addons.json",
     "admin_policies.json",
+    "ai_connections.json",
     "blacklist.txt",
     "blob_registry.json",
     "bot_post_policy.json",

@@ -1,0 +1,375 @@
+//! AI connections: which Projects an AI app may use, and who allowed it.
+//!
+//! The owner makes one connection for one Project and one AI app (with a
+//! password step-up). It has its own bot, whose key is thrown away when it is
+//! made: nobody ever holds it. A member of that Project then signs an AI app in
+//! by pressing Allow in Wabi. Each Allow is one session, recorded under the
+//! member who pressed it, and it stops working when that member loses the
+//! Project, is banned, or signs out everywhere.
+//!
+//! `<data_dir>/ai_connections.json` holds SHA-256 hashes of session tokens, never
+//! a token. With no connection in it, every `/mcp` address answers 404.
+
+use anyhow::{bail, Context, Result};
+use rand::RngCore;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashMap,
+    io::Write,
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+};
+use tokio::sync::RwLock;
+
+pub const FILE: &str = "ai_connections.json";
+pub const ACCESS_SECONDS: i64 = 60 * 60;
+pub const REFRESH_SECONDS: i64 = 60 * 24 * 60 * 60;
+/// An approval is redeemed by the waiting app at once, or never.
+pub const CODE_SECONDS: i64 = 60;
+const MAX_CONNECTIONS: usize = 512;
+const MAX_SESSIONS_PER_MEMBER: usize = 16;
+const MAX_CODES: usize = 256;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AiApp {
+    Codex,
+    Claude,
+    Chatgpt,
+    Other,
+}
+
+impl AiApp {
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::Codex => "codex",
+            Self::Claude => "claude",
+            Self::Chatgpt => "chatgpt",
+            Self::Other => "ai",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Connection {
+    pub id: String,
+    pub app: AiApp,
+    pub channel_id: String,
+    pub bot_user_id: u64,
+    /// Fingerprint of the bot key this connection was made with. Rotating or
+    /// disabling the bot therefore ends the connection too.
+    pub bot_key: String,
+    /// The address the owner's own browser used; never read from a request.
+    pub origin: String,
+    pub created_by: i64,
+    pub created_at: i64,
+}
+
+impl Connection {
+    pub fn issuer(&self) -> String {
+        format!("{}/mcp/{}", self.origin, self.id)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Session {
+    pub connection_id: String,
+    pub user_id: i64,
+    pub client: String,
+    pub approved_at: i64,
+    pub access_hash: String,
+    pub access_expires: i64,
+    pub refresh_hash: String,
+    pub refresh_expires: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Data {
+    version: u32,
+    connections: Vec<Connection>,
+    sessions: Vec<Session>,
+}
+
+impl Default for Data {
+    fn default() -> Self {
+        Self { version: 1, connections: vec![], sessions: vec![] }
+    }
+}
+
+/// One Allow, waiting for the app that asked. Memory only.
+#[derive(Debug, Clone)]
+pub struct Approval {
+    pub connection_id: String,
+    pub user_id: i64,
+    pub client: String,
+    pub redirect_uri: String,
+    pub challenge: String,
+    pub approved_at: i64,
+}
+
+pub struct Tokens {
+    pub access: String,
+    pub refresh: String,
+}
+
+pub struct AiConnections {
+    path: PathBuf,
+    data: Arc<RwLock<Data>>,
+    healthy: Arc<AtomicBool>,
+    codes: std::sync::Mutex<HashMap<String, (i64, Approval)>>,
+    operations: crate::instance_operations::InstanceOperations,
+}
+
+pub fn hash(secret: &str) -> String {
+    hex::encode(Sha256::digest(secret.as_bytes()))
+}
+
+fn secret() -> String {
+    let mut bytes = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut bytes);
+    hex::encode(bytes)
+}
+
+pub fn now() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+
+impl AiConnections {
+    /// Missing means no connections. A damaged file stops startup, like the
+    /// other registries: it is never silently replaced.
+    pub fn load(data_dir: &Path, operations: crate::instance_operations::InstanceOperations) -> Result<Self> {
+        let path = data_dir.join(FILE);
+        let data = match std::fs::read(&path) {
+            Ok(bytes) => {
+                let data: Data = serde_json::from_slice(&bytes)
+                    .with_context(|| format!("{} is damaged; restore it, or remove it to end every AI connection", path.display()))?;
+                if data.version != 1 {
+                    bail!("unsupported {FILE} version {}", data.version);
+                }
+                data
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Data::default(),
+            Err(error) => return Err(error).with_context(|| format!("read {}", path.display())),
+        };
+        Ok(Self {
+            path,
+            data: Arc::new(RwLock::new(data)),
+            healthy: Arc::new(AtomicBool::new(true)),
+            codes: Default::default(),
+            operations,
+        })
+    }
+
+    pub async fn connection(&self, id: &str) -> Option<Connection> {
+        self.data.read().await.connections.iter().find(|c| c.id == id).cloned()
+    }
+
+    pub async fn in_channel(&self, channel_id: &str) -> Vec<(Connection, Vec<Session>)> {
+        let data = self.data.read().await;
+        let now = now();
+        data.connections
+            .iter()
+            .filter(|c| c.channel_id == channel_id)
+            .map(|c| {
+                let sessions = data.sessions.iter()
+                    .filter(|s| s.connection_id == c.id && s.refresh_expires > now)
+                    .cloned()
+                    .collect();
+                (c.clone(), sessions)
+            })
+            .collect()
+    }
+
+    pub fn new_id() -> String {
+        secret()[..32].to_owned()
+    }
+
+    pub async fn insert(&self, connection: Connection) -> Result<()> {
+        self.change(move |data| {
+            if data.connections.len() >= MAX_CONNECTIONS {
+                bail!("too many AI connections");
+            }
+            data.connections.push(connection);
+            Ok(())
+        })
+        .await
+    }
+
+    /// Remove a connection and every session made with it.
+    pub async fn remove(&self, id: &str) -> Result<Option<Connection>> {
+        let id = id.to_owned();
+        self.change(move |data| {
+            let Some(at) = data.connections.iter().position(|c| c.id == id) else { return Ok(None) };
+            data.sessions.retain(|s| s.connection_id != id);
+            Ok(Some(data.connections.remove(at)))
+        })
+        .await
+    }
+
+    pub fn approve(&self, approval: Approval) -> Result<String> {
+        let code = secret();
+        let now = now();
+        let mut codes = self.codes.lock().unwrap_or_else(|e| e.into_inner());
+        codes.retain(|_, (expires, _)| *expires > now);
+        if codes.len() >= MAX_CODES {
+            bail!("too many sign-ins are waiting");
+        }
+        codes.insert(hash(&code), (now + CODE_SECONDS, approval));
+        Ok(code)
+    }
+
+    /// Take an approval. It is gone after the first try, right or wrong.
+    pub fn take(&self, code: &str) -> Option<Approval> {
+        let (expires, approval) = self.codes.lock().unwrap_or_else(|e| e.into_inner()).remove(&hash(code))?;
+        (expires > now()).then_some(approval)
+    }
+
+    pub async fn open(&self, approval: Approval) -> Result<Tokens> {
+        self.change(move |data| {
+            if !data.connections.iter().any(|c| c.id == approval.connection_id) {
+                bail!("connection removed");
+            }
+            let mine = |s: &Session| s.connection_id == approval.connection_id && s.user_id == approval.user_id;
+            // The oldest sign-in of the same member makes room.
+            while data.sessions.iter().filter(|s| mine(s)).count() >= MAX_SESSIONS_PER_MEMBER {
+                let oldest = data.sessions.iter().enumerate()
+                    .filter(|(_, s)| mine(s))
+                    .min_by_key(|(_, s)| s.refresh_expires)
+                    .map(|(at, _)| at)
+                    .expect("counted above");
+                data.sessions.remove(oldest);
+            }
+            let tokens = Tokens { access: secret(), refresh: secret() };
+            data.sessions.push(Session {
+                connection_id: approval.connection_id,
+                user_id: approval.user_id,
+                client: approval.client,
+                approved_at: approval.approved_at,
+                access_hash: hash(&tokens.access),
+                access_expires: now() + ACCESS_SECONDS,
+                refresh_hash: hash(&tokens.refresh),
+                refresh_expires: now() + REFRESH_SECONDS,
+            });
+            Ok(tokens)
+        })
+        .await
+    }
+
+    pub async fn by_access(&self, connection_id: &str, token: &str) -> Option<Session> {
+        let wanted = hash(token);
+        if !self.healthy.load(Ordering::Acquire) {
+            return None;
+        }
+        self.data.read().await.sessions.iter()
+            .find(|s| s.connection_id == connection_id && s.access_hash == wanted && s.access_expires > now())
+            .cloned()
+    }
+
+    pub async fn by_refresh(&self, connection_id: &str, token: &str) -> Option<Session> {
+        let wanted = hash(token);
+        if !self.healthy.load(Ordering::Acquire) {
+            return None;
+        }
+        self.data.read().await.sessions.iter()
+            .find(|s| s.connection_id == connection_id && s.refresh_hash == wanted && s.refresh_expires > now())
+            .cloned()
+    }
+
+    /// Exchange a refresh token for a new pair. The old pair ends at once.
+    pub async fn renew(&self, connection_id: &str, token: &str) -> Result<Option<Tokens>> {
+        let (id, wanted) = (connection_id.to_owned(), hash(token));
+        self.change(move |data| {
+            let Some(session) = data.sessions.iter_mut()
+                .find(|s| s.connection_id == id && s.refresh_hash == wanted && s.refresh_expires > now())
+            else {
+                return Ok(None);
+            };
+            let tokens = Tokens { access: secret(), refresh: secret() };
+            session.access_hash = hash(&tokens.access);
+            session.access_expires = now() + ACCESS_SECONDS;
+            session.refresh_hash = hash(&tokens.refresh);
+            session.refresh_expires = now() + REFRESH_SECONDS;
+            Ok(Some(tokens))
+        })
+        .await
+    }
+
+    /// Sign one app out, by either of its tokens.
+    pub async fn close(&self, connection_id: &str, token: &str) -> Result<()> {
+        let (id, wanted) = (connection_id.to_owned(), hash(token));
+        if !self.data.read().await.sessions.iter()
+            .any(|s| s.connection_id == id && (s.access_hash == wanted || s.refresh_hash == wanted))
+        {
+            return Ok(());
+        }
+        self.change(move |data| {
+            data.sessions.retain(|s| s.connection_id != id || (s.access_hash != wanted && s.refresh_hash != wanted));
+            Ok(())
+        })
+        .await
+    }
+
+    /// The file is written before memory changes, and by an owned task: a
+    /// caller that goes away cannot leave the two disagreeing.
+    async fn change<T, F>(&self, edit: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Data) -> Result<T> + Send + 'static,
+    {
+        let (path, data, healthy) = (self.path.clone(), self.data.clone(), self.healthy.clone());
+        self.operations
+            .spawn(async move {
+                let mut guard = data.write().await;
+                if !healthy.load(Ordering::Acquire) {
+                    bail!("the AI connection file is uncertain; restart and check it");
+                }
+                let mut candidate = guard.clone();
+                let now = now();
+                candidate.sessions.retain(|s| s.refresh_expires > now);
+                let result = edit(&mut candidate)?;
+                persist(&path, &candidate, &healthy)?;
+                *guard = candidate;
+                Ok(result)
+            })
+            .await
+            .context("AI connection write failed")?
+    }
+}
+
+fn persist(path: &Path, data: &Data, healthy: &AtomicBool) -> Result<()> {
+    let temporary = path.with_file_name(format!(".ai-connections-{}.tmp", uuid::Uuid::new_v4()));
+    let mut renamed = false;
+    let result = (|| -> Result<()> {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&temporary).context("create AI connection update")?;
+        file.write_all(&serde_json::to_vec_pretty(data)?)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&temporary, path).context("publish AI connection update")?;
+        renamed = true;
+        #[cfg(unix)]
+        std::fs::File::open(path.parent().expect("data directory"))?.sync_all()?;
+        Ok(())
+    })();
+    if result.is_err() {
+        if renamed {
+            healthy.store(false, Ordering::Release);
+        } else {
+            let _ = std::fs::remove_file(temporary);
+        }
+    }
+    result
+}

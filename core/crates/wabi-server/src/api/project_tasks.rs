@@ -222,7 +222,7 @@ pub(crate) fn write_error(error: ProjectTaskWriteError) -> AppError {
     }
 }
 
-async fn list_tasks(
+pub(super) async fn list_tasks(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
     Path(channel_id): Path<String>,
@@ -261,7 +261,7 @@ async fn list_members(
     Ok(Json(json!({ "members": members })))
 }
 
-async fn get_task(
+pub(super) async fn get_task(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
     Path((channel_id, task_id)): Path<(String, String)>,
@@ -279,13 +279,13 @@ async fn get_task(
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct CreateTaskPayload {
+pub(super) struct CreateTaskPayload {
     operation_id: String,
     #[serde(flatten)]
     fields: ProjectTaskFields,
 }
 
-async fn create_task(
+pub(super) async fn create_task(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
     Path(channel_id): Path<String>,
@@ -315,13 +315,13 @@ async fn create_task(
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct UpdateTaskPayload {
+pub(super) struct UpdateTaskPayload {
     expected_revision: u64,
     #[serde(flatten)]
     fields: ProjectTaskFields,
 }
 
-async fn update_task(
+pub(super) async fn update_task(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
     Path((channel_id, task_id)): Path<(String, String)>,
@@ -354,10 +354,10 @@ async fn update_task(
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct ClaimTask {
+pub(super) struct ClaimTask {
     expected_revision: u64,
 }
-async fn claim_task(
+pub(super) async fn claim_task(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
     Path((channel, id)): Path<(String, String)>,

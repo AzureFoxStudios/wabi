@@ -878,11 +878,20 @@ async fn serve_static(
             // SPA fallback — deep links (e.g. /channels/x) get the SAME
             // composed shell as "/", so branding never flickers on
             // non-root navigations.
-            (
+            let mut response = (
                 [(CONTENT_TYPE, "text/html"), (CACHE_CONTROL, "no-cache")],
                 composed_index_html(&state).await,
             )
-                .into_response()
+                .into_response();
+            // The Allow page grants access with one press: no other site may
+            // put it in a frame, and its address must not travel onward.
+            if path == "connect-ai" || path.starts_with("connect-ai/") {
+                let headers = response.headers_mut();
+                headers.insert(axum::http::header::X_FRAME_OPTIONS, "DENY".parse().unwrap());
+                headers.insert(axum::http::header::CONTENT_SECURITY_POLICY, "frame-ancestors 'none'".parse().unwrap());
+                headers.insert(axum::http::header::REFERRER_POLICY, "no-referrer".parse().unwrap());
+            }
+            response
         }
     }
 }
@@ -1084,6 +1093,8 @@ pub fn build_app_router(state: Arc<AppState>) -> Router {
                 .layer(axum::middleware::from_fn(metrics_middleware))
                 .layer(api_timeout_layer()),
         )
+        // AI connections: 404 until the owner makes one.
+        .merge(crate::api::ai_connect::public_routes(state.clone()).layer(api_timeout_layer()))
         // WebSocket endpoint (plain WS, kept for future use)
         .nest("/ws", crate::websocket::ws_router(state.clone()))
         // Uploaded media files

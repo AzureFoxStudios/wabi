@@ -58,6 +58,9 @@ pagination and actual snake-case wiki wire data. Run with
 runner reported the file as one aggregate case. Frontend check returned
 **0 errors, 90 pre-existing warnings** after removing a new captured-prop warning.
 
+> Replaced on 2026-12-22 by [AI invites](../features/AI_CONNECTIONS.md). What follows
+> describes the earlier panel.
+
 The owner-controlled `ProjectAIConnection.svelte` setup panel is implemented in
 the candidate and included in the Assistant tab. It creates/admit a new service,
 keeps the token in memory, explicitly downloads its private connection file,

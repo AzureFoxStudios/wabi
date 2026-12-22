@@ -234,6 +234,11 @@ Bots cannot open Socket.IO sessions (handshakes accept only account JWTs, and
 bot accounts cannot log in). Other workspace writes (wiki, cards, forum) are
 bounded by channel grants only.
 
+**AI connections.** A Project member can sign an AI app in to a connection the owner
+made (`/mcp/<id>`). It acts as that connection's bot and only while that member keeps
+access to the Project. Rules and the phishing case: `docs/features/AI_CONNECTIONS.md`.
+Contract: `tests/ai_connections_contract.rs`.
+
 **Bot audit log.** `<data_dir>/bot_audit.jsonl` records every bot post, every
 refused post with its reason, and owner grant/revoke/unprompted/rotate/disable
 actions; the owner reads it with `GET /api/bot/audit?botUserId=&limit=`.

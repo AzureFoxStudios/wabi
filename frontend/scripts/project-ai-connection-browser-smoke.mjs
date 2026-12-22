@@ -1,74 +1,162 @@
-// Actual component in a real headful browser; HTTP and account boundaries are
-// fixtures. This proves candidate rendering, not a deployed owner setup.
+// Connects an AI to a Project the way people do: the real app in a real browser, a real
+// (disposable) server and, when WABI_E2E_CODEX names the Codex command, Codex itself.
+//
+//   WABI_E2E_URL=http://127.0.0.1:3977 WABI_E2E_CODEX=codex node scripts/project-ai-connection-browser-smoke.mjs
+//
+// The server must be empty: this makes its owner account. Never point it at a server in use.
 import assert from 'node:assert/strict';
-import { fileURLToPath } from 'node:url';
-import { readFile, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { createServer } from 'vite';
-import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { chromium } from 'playwright';
-const root=fileURLToPath(new URL('../',import.meta.url));
-// Screenshots go to a temporary directory so a normal run leaves the tree clean. Set
-// WABI_UPDATE_SCREENSHOT_EVIDENCE=1 to overwrite the tracked evidence under docs/testing/screenshots.
-const evidence=fileURLToPath(new URL('../../docs/testing/screenshots/2026-09-30-codex-test/',import.meta.url));
-const out=process.env.WABI_UPDATE_SCREENSHOT_EVIDENCE==='1'?evidence:(await mkdtemp(tmpdir()+'/wabi-connect-screens-'))+'/';
-console.log(`Screenshots: ${out}`);
-const scratch=await mkdtemp(tmpdir()+'/wabi-connect-browser-');
-// ProjectAIConnection renews a stale sign-in through $lib/api/authRefresh before the password step, and that
-// module links against the names below as well. The fixture token is not a JWT and there is no refresh token,
-// so the renewal ends without a request and never replaces or clears the token.
-const renewalAuth='export const authSessionGeneration=()=>0;export const getPersistedRefreshToken=()=>null;export const getRememberedWebAuthPair=()=>null;export const setAuthToken=()=>{};export const clearAuthToken=()=>{};export const persistRememberedAuthAfterRefresh=()=>{};';
-const renewalServer='export const normalizeServerUrl=value=>{const text=String(value||"").trim();if(!text)return null;try{const url=new URL(/^https?:[/][/]/i.test(text)?text:"https://"+text);if(url.protocol!=="http:"&&url.protocol!=="https:")return null;return url.origin+(url.pathname==="/"?"":url.pathname.replace(/[/]+$/,""));}catch{return null;}};';
-const server=await createServer({root,configFile:false,resolve:{alias:{$lib:root+'src/lib'}},server:{host:'127.0.0.1',port:0,fs:{allow:[root]}},plugins:[svelte({configFile:false}),{
- name:'connection-fixtures',enforce:'pre',resolveId(id,importer){
-  if(id==='$app/environment')return '\0connect-environment';
-  const resolved=id.startsWith('.')&&importer?fileURLToPath(new URL(id,`file://${importer}`)):id;
-  const entry=resolved.replace(root+'src/lib/','$lib/').replace(/\.ts$/,'');
-  if(entry==='$lib/authSession')return '\0connect-auth';
-  if(entry==='$lib/serverUrl')return '\0connect-server';
-  if(entry==='$lib/presenceIdentity')return '\0connect-owner';
- },load(id){
-  if(id==='\0connect-environment')return 'export const browser=true;export const dev=true;export const building=false;';
-  if(id==='\0connect-auth')return 'const listeners=new Set(); window.__resetAuth=()=>{window.__token="changed";for(const fn of listeners)fn()}; export const getAuthToken=()=>window.__token||"fixture-owner-token"; export const onAuthSessionCleared=fn=>{listeners.add(fn);return()=>listeners.delete(fn)};'+renewalAuth;
-  if(id==='\0connect-server')return 'export const getServerUrl=()=>location.origin;'+renewalServer;
-  if(id==='\0connect-owner')return 'import {writable} from "svelte/store"; export const currentUser=writable({highestRole:"owner"});';
- },configureServer(vite){vite.middlewares.use((req,res,next)=>{if(req.url!=='/__project_ai_connect')return next();res.setHeader('Content-Type','text/html');res.end('<!doctype html><html><head><title>Wabi AI connection candidate</title><style>body{margin:0;padding:24px;background:#13151d;color:#f0f1f7;font:16px system-ui}#harness{max-width:900px;margin:auto}</style></head><body><div id="harness"></div><script type="module" src="/test/project-ai-connection-browser-harness.ts"></script></body></html>')})}
-}]});
-let browser;
-const requests=[];
-try{
- await server.listen();await mkdir(out,{recursive:true});browser=await chromium.launch({headless:false,...(process.env.WABI_BROWSER_EXECUTABLE?{executablePath:process.env.WABI_BROWSER_EXECUTABLE}:{})});
- const page=await browser.newPage({viewport:{width:1100,height:950},acceptDownloads:true});const errors=[];page.on('pageerror',e=>errors.push(e.message));
- // Only the server's /api/ paths: source modules such as src/lib/api/stepup.ts also contain /api/.
- await page.route(url=>url.pathname.startsWith('/api/'),async route=>{const req=route.request(),path=new URL(req.url()).pathname;requests.push({path,method:req.method(),body:req.method()==='POST'?req.postDataJSON():null,stepup:req.headers()['x-stepup-token']??null});
-  await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(path.endsWith('/create')?{botUserId:3190,botToken:'fixture-private-bot-token'}:path==='/api/auth/stepup'?{stepupToken:'fixture-stepup'}:{})});
- });
- await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/__project_ai_connect`);
- await page.getByRole('button',{name:/Connect Codex/}).click();
- await page.getByLabel('Connection name').fill('Ronin design chat');
- await page.getByText('Computer and workspace (optional)',{exact:true}).click();
- await page.getByLabel('Computer',{exact:true}).fill('dotRonin');await page.getByLabel('Local workspace',{exact:true}).fill('/home/operator/wabi');
- const create=page.getByRole('button',{name:'Create Project connection'});assert.equal(await create.isDisabled(),true);
- await page.getByRole('checkbox').check();await page.getByLabel(/Your password/).fill('fixture-owner-password');await create.click();
- await page.getByRole('status').filter({hasText:'Project access granted'}).waitFor();
- assert.deepEqual(requests.filter(r=>r.method==='POST').map(r=>r.path),['/api/auth/stepup','/api/bot/create','/api/bot/project-access']);
- const grant=requests.find(r=>r.path==='/api/bot/project-access');assert.equal(grant.body.channelId,'ch_test');assert.equal(grant.body.allow,true);
- assert.equal(requests.find(r=>r.path==='/api/bot/create').stepup,'fixture-stepup');assert.equal(grant.stepup,'fixture-stepup');
- assert.equal(await page.getByLabel(/Your password/).count(),0);
- assert.equal(await page.getByText('Existing chat using Project tools',{exact:true}).count(),1);
- assert.equal(await page.getByText('dotRonin',{exact:true}).count(),1);
- const pending=page.waitForEvent('download');await page.getByRole('button',{name:'Download connection file'}).click();const download=await pending;const file=scratch+'/connection.json';await download.saveAs(file);const connection=JSON.parse(await readFile(file,'utf8'));
- assert.equal(connection.runtime.harness,'codex');assert.equal(connection.runtime.mode,'existing_harness');assert.equal(connection.runtime.computer,'dotRonin');assert.equal(connection.botToken,'fixture-private-bot-token');
- assert(!await page.locator('body').innerText().then(text=>text.includes('fixture-private-bot-token')));
- await page.getByRole('button',{name:'Check Project access'}).click();await page.getByRole('status').filter({hasText:'read access checked'}).waitFor();
- assert.equal(requests.filter(r=>r.method==='GET').length,2);
- await page.screenshot({path:out+'connection-desktop.png',fullPage:true});
- await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
- await page.screenshot({path:out+'connection-mobile.png',fullPage:true});
- await page.getByRole('button',{name:'Revoke this connection'}).click();await create.waitFor();assert.equal(requests.at(-1).path,'/api/bot/disable');assert.equal(requests.at(-1).stepup,null);
- assert.equal(await page.getByLabel(/Your password/).inputValue(),'');
- await page.getByRole('checkbox').check();await page.getByLabel(/Your password/).fill('fixture-owner-password');await create.click();await page.getByRole('status').waitFor();
- await page.evaluate(()=>window.__resetAuth());await create.waitFor();assert.equal(await page.getByRole('button',{name:'Download connection file'}).count(),0);
- assert.deepEqual(errors,[]);
- console.log(JSON.stringify({passed:true,checks:['explicit harness and existing-chat mode','consent and scoped grant','downloaded runtime labels and private credential','read access distinguished from online chat','revoke','account-change clears connection','desktop/mobile rendering without horizontal overflow'],limits:['fixture HTTP/account boundaries','not deployed','no command forwarding or worker launch']}));
-}finally{await browser?.close();await server.close();await rm(scratch,{recursive:true,force:true});}
+
+const base = new URL(process.env.WABI_E2E_URL ?? '').origin;
+const shots = await mkdtemp(`${process.env.WABI_E2E_SHOTS ?? tmpdir()}/wabi-ai-shots-`);
+const home = await mkdtemp(`${tmpdir()}/wabi-ai-codex-`);
+const passed = [];
+const ok = (what) => { passed.push(what); console.log(`ok  ${what}`); };
+async function api(path, token, body, method = body ? 'POST' : 'GET') {
+	const response = await fetch(base + path, { method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
+	const data = await response.json().catch(() => null);
+	assert(response.ok, `${path}: ${response.status} ${JSON.stringify(data)}`);
+	return data;
+}
+assert.equal((await api('/api/setup/status')).setupRequired, true, 'this server already has an owner; use an empty one');
+const password = randomUUID();
+const owner = await api('/api/auth/register', null, { username: 'gardener', handle: 'gardener', password });
+const member = await api('/api/auth/register', null, { username: 'helper', handle: 'helper', password });
+const made = await api('/api/channels', owner.accessToken, { name: 'Garden club', channel_type: 'planning' });
+const channel = made.channelId ?? made.channel_id ?? made.id ?? made.channel?.channelId ?? made.channel?.id;
+assert(channel, JSON.stringify(made));
+await api(`/api/channels/${channel}/join`, member.accessToken, {});
+
+// A new account lands on Welcome, which can open just after the channel list does.
+async function openAssistant(page) {
+	const assistant = page.locator('.project-tabs').getByRole('button', { name: 'Assistant' });
+	for (let tries = 0; tries < 5 && !(await assistant.isVisible()); tries++) {
+		await page.getByText('Garden club', { exact: true }).first().click();
+		await assistant.waitFor({ timeout: 3000 }).catch(() => {});
+	}
+	await assistant.click();
+}
+const browser = await chromium.launch({ headless: process.env.WABI_E2E_HEADFUL !== '1', executablePath: process.env.WABI_BROWSER_EXECUTABLE || undefined });
+let codex;
+try {
+	const errors = [];
+	const open = async (viewport) => {
+		const context = await browser.newContext({ viewport, permissions: ['clipboard-read', 'clipboard-write'] });
+		const page = await context.newPage();
+		page.setDefaultTimeout(15000);
+		page.on('pageerror', (error) => errors.push(error.message));
+		return page;
+	};
+	const page = await open({ width: 1200, height: 950 });
+	try {
+		await page.goto(base);
+		await page.locator('input[autocomplete="username"]').first().fill('gardener');
+		await page.locator('input[type="password"]').first().fill(password);
+		await page.keyboard.press('Enter');
+		await openAssistant(page);
+		await page.getByRole('heading', { name: 'Connect an AI' }).waitFor();
+		assert.equal(await page.locator('.ai-connection input').count(), 1, 'one field: the password');
+		await page.locator('.ai-connection').screenshot({ path: `${shots}/1-create.png` });
+		await page.getByLabel('Your Wabi password').fill('not it');
+		await page.getByRole('button', { name: 'Create invite' }).click();
+		await page.getByRole('alert').filter({ hasText: 'was not accepted' }).waitFor();
+		await page.getByLabel('Your Wabi password').fill(password);
+		await page.getByRole('button', { name: 'Create invite' }).click();
+		await page.getByRole('button', { name: 'Copy invite' }).click();
+		await page.getByRole('button', { name: 'Copied' }).waitFor();
+		await page.locator('.ai-connection').screenshot({ path: `${shots}/2-invite.png` });
+	} catch (error) { await page.screenshot({ path: `${shots}/failed-owner.png` }); throw error; }
+	const invite = await page.evaluate(() => navigator.clipboard.readText());
+	const [, name, url] = invite.match(/codex mcp add (\S+) --url (\S+)/) ?? [];
+	assert.equal(name, 'wabi-garden-club');
+	assert(url.startsWith(`${base}/mcp/`) && !invite.includes('wbt_'), invite);
+	ok('the owner types one password and copies an invite with no secret in it');
+
+	// The invited person: another browser, signed out, on a phone-sized screen.
+	const guest = await open({ width: 390, height: 844 });
+	let start, finish;
+	if (process.env.WABI_E2E_CODEX) {
+		// Codex would otherwise keep the sign-in in this person's own keyring.
+		await writeFile(`${home}/config.toml`, 'mcp_oauth_credentials_store = "file"\n');
+		const env = { ...process.env, CODEX_HOME: home, BROWSER: '/bin/true' };
+		delete env.DISPLAY; delete env.WAYLAND_DISPLAY;
+		codex = spawn(process.env.WABI_E2E_CODEX, ['mcp', 'add', name, '--url', url], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+		let said = '';
+		const exit = new Promise((resolve) => codex.on('close', resolve));
+		start = await new Promise((resolve, reject) => {
+			const read = (chunk) => { said += chunk; const found = said.match(/https?:\/\/\S+\/connect-ai\/\S+/); if (found) resolve(found[0]); };
+			codex.stdout.on('data', read); codex.stderr.on('data', read);
+			exit.then(() => reject(new Error(`Codex stopped: ${said}`)));
+			setTimeout(() => reject(new Error(`Codex gave no address: ${said}`)), 20000).unref();
+		});
+		finish = async () => { assert.equal(await exit, 0, said); assert.match(said, /success/i); assert((await readFile(`${home}/.credentials.json`, 'utf8')).includes(name)); ok('Codex itself reports a successful sign-in'); };
+	} else {
+		const back = 'http://127.0.0.1:45999/callback', verifier = randomUUID() + randomUUID();
+		const { client_id } = await api(new URL(url).pathname + '/register', null, { client_name: 'Test', redirect_uris: [back] });
+		start = `${base}/connect-ai/${url.split('/').pop()}?${new URLSearchParams({ client_id, redirect_uri: back, response_type: 'code', state: 'x', code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256' })}`;
+		await guest.route(`${back}*`, (route) => route.fulfill({ body: 'back' }));
+		finish = async () => { await guest.waitForURL(/45999\/callback\?code=/); ok('the browser returns to the app with a code'); };
+	}
+	try {
+		await guest.goto(start);
+		await guest.getByRole('heading', { name: 'Sign in to Wabi' }).waitFor();
+		await guest.screenshot({ path: `${shots}/3-sign-in.png` });
+		await guest.locator('#ai-name').fill('helper');
+		await guest.locator('#ai-password').fill(password);
+		await guest.getByRole('button', { name: 'Sign in' }).click();
+		await guest.getByRole('heading', { name: 'Connect Codex to Garden club?' }).waitFor();
+		assert.equal(await guest.getByText(/only if you started this just now on this computer/).count(), 1);
+		assert.equal(await guest.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+		await guest.screenshot({ path: `${shots}/4-allow.png` });
+		await guest.getByRole('button', { name: 'Allow', exact: true }).click();
+		await finish();
+	} catch (error) { await guest.screenshot({ path: `${shots}/failed-allow.png` }); throw error; }
+	ok('a signed-out member signs in, sees who gets access and presses Allow');
+
+	if (process.env.WABI_E2E_CODEX) {
+		await page.reload();
+		await openAssistant(page);
+		await page.getByText('Connected by: helper').waitFor();
+		await page.locator('.ai-connection').screenshot({ path: `${shots}/5-connected.png` });
+		ok('the owner sees who connected');
+	}
+	// Someone already signed in goes straight to Allow, and can pick another account.
+	const back = 'http://127.0.0.1:45998/callback';
+	const { client_id } = await api(new URL(url).pathname + '/register', null, { client_name: 'Test', redirect_uris: [back] });
+	const tab = await open({ width: 1200, height: 800 });
+	await tab.goto(base);
+	await tab.locator('input[autocomplete="username"]').first().fill('gardener');
+	await tab.locator('input[type="password"]').first().fill(password);
+	await tab.keyboard.press('Enter');
+	await tab.getByText('Garden club', { exact: true }).first().waitFor();
+	await tab.route(`${back}*`, (route) => route.fulfill({ body: 'back' }));
+	await tab.goto(`${base}/connect-ai/${url.split('/').pop()}?${new URLSearchParams({ client_id, redirect_uri: back, response_type: 'code', state: 'x', code_challenge: 'a'.repeat(43), code_challenge_method: 'S256' })}`);
+	await tab.getByText('Signed in as gardener.').waitFor();
+	ok('someone already signed in goes straight to Allow');
+	await tab.getByRole('button', { name: 'Use another account' }).click();
+	await tab.locator('#ai-name').fill('helper');
+	await tab.locator('#ai-password').fill(password);
+	await tab.getByRole('button', { name: 'Sign in' }).click();
+	await tab.getByText('Signed in as helper.').waitFor();
+	await tab.getByRole('button', { name: 'Allow', exact: true }).click();
+	await tab.waitForURL(/45998\/callback\?code=/);
+	await tab.goto(base);
+	await tab.getByText('@gardener').first().waitFor().catch(async (error) => { await tab.screenshot({ path: `${shots}/failed-tab.png` }); throw error; });
+	ok('allowing with another account leaves the app signed in as before');
+
+	await page.getByRole('button', { name: 'Remove', exact: true }).click();
+	await page.getByRole('button', { name: 'Remove Codex for everyone' }).click();
+	await page.getByRole('button', { name: 'Create invite' }).waitFor();
+	assert.equal((await fetch(url, { method: 'POST', body: '{}' })).status, 404);
+	ok('removing it ends access');
+	assert.deepEqual(errors, []);
+	console.log(JSON.stringify({ passed, shots }));
+} finally {
+	codex?.kill();
+	await browser.close();
+	await rm(home, { recursive: true, force: true });
+}

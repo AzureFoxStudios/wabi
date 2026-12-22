@@ -156,6 +156,14 @@ Cards now have notes, stable-ID checklists, links to independent cards, and huma
 
 The September 30 candidate adds an optional, default-off AI Worker Connections addon with a Project-scoped computer roster and explicit manual/opt-in automatic recovery for bounded card/wiki runs. Registered workers use durable contact records, matched provider/model/harness, selected backups, a bounded recovery count and attempt fencing; uncertain pending edits block recovery. A real two-physical-computer trial interrupted the primary process, waited for actual expiry, resumed saved steps on the backup and rejected the returning primary with 409, leaving exactly one card. It used a deterministic provider stub, not a model or native harness. Eleven server contracts, eleven runner tests, four real engine admission/replay tests and old-run JSON compatibility pass; headful desktop/mobile UI acceptance passes. Native Codex chat, repository artifacts and uncommitted-code recovery remain unimplemented. No live deployment is claimed. See [Connections contract](features/PROJECT_CONNECTIONS.md) and [dated evidence](testing/PROJECT_WORKER_RECOVERY_2026-09-30.md).
 
+## AI invites — branch `feat/ai-invite`, not deployed
+
+The owner picks Codex, Claude or ChatGPT in a Project and gets an invite to send. The
+person who receives it signs in to Wabi and presses Allow. Wabi serves the connection
+itself, so there is no helper, credential file or code. Codex signed in for real against
+a disposable server; Claude and ChatGPT are untested. This replaces the connection-file
+screen. See [Connecting an AI to a Project](features/AI_CONNECTIONS.md).
+
 ## Direct assistant Project plugin — current worktree candidate, not installed
 
 An optional Node 22 gateway now exposes the existing Project card/wiki tools

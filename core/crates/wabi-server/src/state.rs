@@ -128,6 +128,8 @@ pub struct AppState {
     pub bot_registry: BotRegistry,
     /// Where bots may post without a trigger, and the bot audit log.
     pub bot_policy: crate::bot_policy::BotPolicy,
+    /// AI apps the owner connected to a Project, and who allowed them.
+    pub ai_connections: crate::ai_connections::AiConnections,
     /// Ownership registry for files under `/uploads/` (ops metadata, not authz)
     pub upload_registry: UploadRegistry,
     /// Media room routing registry (voice/video assignment to helper nodes)
@@ -542,6 +544,9 @@ impl AppState {
             PathBuf::from(&config.data_dir), instance_operations.clone(),
         )?;
         let bot_policy = crate::bot_policy::BotPolicy::load(PathBuf::from(&config.data_dir))?;
+        let ai_connections = crate::ai_connections::AiConnections::load(
+            std::path::Path::new(&config.data_dir), instance_operations.clone(),
+        )?;
         let upload_registry = UploadRegistry::new_for_authority(
             PathBuf::from(&config.data_dir),
             PathBuf::from(&config.uploads_dir),
@@ -790,6 +795,7 @@ impl AppState {
             blob_registry,
             bot_registry,
             bot_policy,
+            ai_connections,
             upload_registry,
             media_registry,
             sio: std::sync::RwLock::new(None),
