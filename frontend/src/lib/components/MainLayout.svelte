@@ -802,6 +802,8 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 			activeView = 'chat';
 			layoutStore.showMobileChannels.set(false);
 			if (detail.preserveRightPanel !== true) layoutStore.closeRightPanel();
+			// A chosen channel comes in front of Calls, Planner or any other workspace on the stage.
+			if (detail.stage === 'channel' || detail.channelId) selectWorkspaceView('messages');
 			if (typeof detail.channelId === 'string' && detail.channelId) {
 				layoutStore.closeCenterDm();
 				currentChannel.set(detail.channelId);

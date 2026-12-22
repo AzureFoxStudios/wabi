@@ -648,16 +648,18 @@ export class SocketManager {
 			try { sock.disconnect(); } catch { /* already down */ }
 			const server = getServerUrl();
 			const generation = authSessionGeneration(server);
+			const refused = (sock.auth as { token?: string } | undefined)?.token;
 			const refreshed = await tryRefresh();
 			// Signed out, or in as someone else, while that was running: not this session's business.
 			if (this.socketInstance !== sock || getServerUrl() !== server || authSessionGeneration(server) !== generation) return;
 			const outcome = authRejectionOutcome({
 				refreshed,
+				replaced: Boolean(refused) && getAuthToken() !== refused,
 				hasAccessToken: Boolean(getAuthToken()),
 				hasRefreshToken: Boolean(getRefreshToken()),
 				temporaryGuest: isTemporaryGuestSession()
 			});
-			if (outcome === 'reconnect') {
+			if (outcome === 'reconnect' || outcome === 'retry') {
 				this.authToken = getAuthToken() || this.authToken;
 				// Our own disconnect() above moved a live connection to 'disconnected', and nothing
 				// reconnects from there: the member would sit in a dead app with a good token.

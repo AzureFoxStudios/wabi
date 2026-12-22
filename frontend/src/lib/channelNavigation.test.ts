@@ -53,7 +53,7 @@ describe('opening a channel while a private chat is in the middle', () => {
 		expect(get(currentChannel)).toBe('ch_2');
 		expect(get(layoutStore.centerDmChannelId)).toBeNull();
 		// The shell's own DM view (the conversation list) gives way too.
-		expect(events).toEqual([{ view: 'chat', preserveRightPanel: true }]);
+		expect(events).toEqual([{ view: 'chat', stage: 'channel', preserveRightPanel: true }]);
 	});
 
 	test('choosing the channel already marked in the sidebar still closes the middle chat', () => {
@@ -76,7 +76,7 @@ describe('opening a channel while a private chat is in the middle', () => {
 		isMobile.set(true);
 		openChannel('ch_2');
 		isMobile.set(false);
-		expect(events).toEqual([{ view: 'chat', preserveRightPanel: false }]);
+		expect(events).toEqual([{ view: 'chat', stage: 'channel', preserveRightPanel: false }]);
 	});
 
 	test('a channel link inside the chat has the same outcome', async () => {
@@ -124,5 +124,7 @@ describe('every way to a channel uses the shared path', () => {
 	test('the shell closes the middle chat when it is asked for a named channel', () => {
 		const handler = source('components/MainLayout.svelte').match(/function handleWabiNavigate[\s\S]*?if \(detail\.view === 'dm'/)?.[0] ?? '';
 		expect(handler).toContain('layoutStore.closeCenterDm()');
+		// And brings it in front of Calls, Planner or another workspace (tried in a browser).
+		expect(handler).toContain("if (detail.stage === 'channel' || detail.channelId) selectWorkspaceView('messages');");
 	});
 });

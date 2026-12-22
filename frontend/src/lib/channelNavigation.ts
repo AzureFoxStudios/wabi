@@ -22,8 +22,9 @@ export function openChannel(channelId: string): void {
 	}
 	switchChannel(channelId);
 	layoutStore.closeCenterDm();
-	// MainLayout owns which view the stage shows (channel, conversation list, following feed).
-	navigateShell({ view: 'chat', preserveRightPanel });
+	// MainLayout owns which view the stage shows (channel, conversation list, following feed,
+	// calls, Planner and the other workspaces). `stage` asks it to put the channel in front.
+	navigateShell({ view: 'chat', stage: 'channel', preserveRightPanel });
 }
 
 function navigateShell(detail: Record<string, unknown>): void {
