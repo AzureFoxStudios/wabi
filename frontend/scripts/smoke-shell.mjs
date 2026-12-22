@@ -47,6 +47,18 @@ export function workspaceNavigation(page) {
  */
 export async function openWorkspace(page, { view, label, channel = 'general' }) {
 	await waitForAppShell(page);
+	// Just after a sign-in the masthead shows for a moment and then gives way to the server
+	// Welcome hub. A try that loses it that way starts over; any other failure is final.
+	for (let tries = 1; ; tries++) {
+		try {
+			return await switchWorkspace(page, view, label, channel, tries < 3 ? 5000 : 15000);
+		} catch (error) {
+			if (tries === 3 || await page.locator('.stage-bar').isVisible()) throw error;
+		}
+	}
+}
+
+async function switchWorkspace(page, view, label, channel, timeout) {
 	// A fresh owner lands on the server Welcome hub, which has no StageBar; open a text channel
 	// first, as a person would, so the workspace masthead is there to navigate from.
 	if (!(await page.locator('.stage-bar').isVisible())) {
@@ -57,23 +69,23 @@ export async function openWorkspace(page, { view, label, channel = 'general' }) 
 	}
 	const phoneTrigger = page.locator('.stage-bar .w-folio-trigger');
 	if (await phoneTrigger.isVisible()) {
-		await phoneTrigger.click();
+		await phoneTrigger.click({ timeout });
 		const sheet = page.getByRole('dialog', { name: 'Workspaces' });
-		await sheet.locator('.w-folio-sheet__row').filter({ has: page.locator('.w-folio-sheet__label', { hasText: new RegExp(`^${escape(label)}`) }) }).first().click();
+		await sheet.locator('.w-folio-sheet__row').filter({ has: page.locator('.w-folio-sheet__label', { hasText: new RegExp(`^${escape(label)}`) }) }).first().click({ timeout });
 		await sheet.waitFor({ state: 'hidden' });
 	} else {
 		const tab = page.locator(`.stage-bar .w-folio [role="tab"][data-view="${view}"]`);
 		if (await tab.isVisible()) {
-			await tab.click();
+			await tab.click({ timeout });
 		} else {
-			await page.locator('.stage-bar .w-folio__more-wrap button').first().click();
-			await page.getByRole('menuitemradio', { name: new RegExp(`^${escape(label)}`) }).click();
+			await page.locator('.stage-bar .w-folio__more-wrap button').first().click({ timeout });
+			await page.getByRole('menuitemradio', { name: new RegExp(`^${escape(label)}`) }).click({ timeout });
 		}
 	}
 	await page.waitForFunction(
 		(id) => document.querySelector('.stage-bar')?.getAttribute('data-view') === id,
 		view,
-		{ timeout: 15000 }
+		{ timeout }
 	);
 }
 

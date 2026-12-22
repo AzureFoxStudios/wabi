@@ -11,7 +11,7 @@
 // The full-app scripts start a disposable Authority from WABI_SMOKE_SERVER_BINARY (default
 // target/debug/wabi-server). WABI_SMOKE_CHROMIUM_PATH picks the browser (default: Playwright's).
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -49,6 +49,12 @@ const EXCLUDED = {
 	'volunteer-boosters-field.mjs': { reason: 'a field trial that needs a configuration file naming a second machine' }
 };
 
+/** Whether a step of the workflow starts the script; a comment or a path filter does not count. */
+function runsIn(workflow, name) {
+	return readFileSync(join(project, '.github/workflows', workflow), 'utf8').split('\n')
+		.some(line => line.replace(/(^|\s)#.*/, '').includes(`node scripts/${name}`));
+}
+
 function refuse(message) {
 	console.error(message);
 	process.exit(2);
@@ -67,12 +73,12 @@ while (args.length) {
 if (!Number.isInteger(jobs) || jobs < 1) refuse('--jobs needs a whole number of 1 or more');
 
 const found = readdirSync(here).filter(name => /\.(mjs|cjs|js|ts)$/.test(name)
-	&& /^(?!\s*(?:\*|\/\/)).*(?:from|import|require)\s*\(?\s*['"]playwright['"]/m.test(readFileSync(here + name, 'utf8'))
+	&& /^(?!\s*(?:\*|\/\/)).*(?:from|import|require)\s*\(?\s*['"]playwright(?:-core)?['"]/m.test(readFileSync(here + name, 'utf8'))
 	&& name !== 'run-browser-checks.mjs').sort();
 for (const [name, { workflow, reason }] of Object.entries(EXCLUDED)) {
 	if (!found.includes(name)) refuse(`EXCLUDED names ${name}, which is not a browser check script here. Remove the entry.`);
 	if (!workflow && !reason) refuse(`EXCLUDED needs a reason for ${name}`);
-	if (workflow && !readFileSync(join(project, '.github/workflows', workflow), 'utf8').includes(`scripts/${name}`)) {
+	if (workflow && !runsIn(workflow, name)) {
 		refuse(`EXCLUDED says ${workflow} runs ${name}, but it does not. Remove the entry so this run covers it.`);
 	}
 }
@@ -108,23 +114,26 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { for (cons
 function run(name, lane) {
 	return new Promise(resolve => {
 		const started = Date.now();
-		let output = '', timedOut = false;
+		let timedOut = false;
+		// A file, not a pipe: a script that prints a lot and then fails would lose its last lines.
+		const outputPath = join(scratch, `${name}.log`), outputFile = openSync(outputPath, 'w');
 		const command = [process.execPath, here + name];
 		if (ownDisplay) command.unshift('xvfb-run', '-a', '-n', String(100 + lane * 100)); // each lane searches its own numbers
 		const child = spawn(command[0], command.slice(1), {
-			cwd: join(here, '..'), detached: true, stdio: ['ignore', 'pipe', 'pipe'],
+			cwd: join(here, '..'), detached: true, stdio: ['ignore', outputFile, outputFile],
 			env: { ...shared, WABI_SMOKE_VITE_CACHE: join(scratch, `vite-${lane}`) }
 		});
 		running.add(child);
-		for (const stream of [child.stdout, child.stderr]) stream.setEncoding('utf8').on('data', chunk => { output += chunk; });
+		closeSync(outputFile);
 		const timer = setTimeout(() => { timedOut = true; stop(child); }, TIMEOUT_MS);
-		const done = code => {
+		const done = (code, note = '') => {
 			clearTimeout(timer); running.delete(child); stop(child);
+			let output = readFileSync(outputPath, 'utf8') + note;
 			if (timedOut) output += `\nStopped after ${TIMEOUT_MS / 60_000} minutes.`;
 			resolve({ name, passed: code === 0 && !timedOut, seconds: Math.round((Date.now() - started) / 1000), output });
 		};
-		child.on('error', error => { output += error.stack; done(1); });
-		child.on('exit', done);
+		child.on('error', error => done(1, error.stack));
+		child.on('exit', code => done(code));
 	});
 }
 

@@ -125,7 +125,6 @@ try {
     const centerWiki = page.locator('.main-content .wiki-channel');
     assert.equal(await textOf(centerWiki), 'Unsaved draft must survive refresh');
     assert.equal(await textOf(panelWiki), 'Independent panel draft');
-    assert.equal(await textOf(centerWiki), 'Unsaved draft must survive refresh');
     assert.equal(await panelWiki.evaluate(node => node.scrollWidth <= node.clientWidth + 1), true, 'panel Wiki has no horizontal overflow');
     await panelTree();
     const newPage = await panelWiki.getByRole('button', { name: 'New page', exact: true }).boundingBox();

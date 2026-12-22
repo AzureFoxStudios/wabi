@@ -113,6 +113,7 @@ export async function runAdminPolishChecks(page, scratch) {
   await trigger.click();
   const search = picker.getByRole('searchbox', { name: 'Search emoji', exact: true });
   assert.ok(await search.evaluate(node => node === document.activeElement));
+  await picker.locator('[data-emoji-option]').first().waitFor(); // the catalogue loads after the picker opens
   assert.equal(await picker.locator('[data-emoji-option]').count(), 40, 'initial emoji list is bounded');
   await search.fill('red heart');
   await page.keyboard.press('ArrowDown');
