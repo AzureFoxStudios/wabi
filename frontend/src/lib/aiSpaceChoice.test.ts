@@ -4,7 +4,7 @@ import es from './i18n/locales/es.json';
 import th from './i18n/locales/th.json';
 import {
 	canMarkRooms, canCarryMark, canReset, markWarning, parseRoomAiSpace, parseServerAiSpaces, planSave, resetAiSpaces, roomAiNotice,
-	roomChoiceOptions, roomsChangedByDefault, saveRoomAiSpace, saveServerAiSpaceDefault, type RoomAiSpace
+	roomChoiceOptions, roomsChangedByDefault, saveProblem, saveRoomAiSpace, saveServerAiSpaceDefault, type RoomAiSpace
 } from './aiSpaceChoice';
 
 type Locale = { ai_space: Record<string, string> };
@@ -73,7 +73,7 @@ describe('words before and after a change', () => {
 		expect(notice({}).body).toContain('runs this server');
 		expect(roomAiNotice(t, { state: 'unknown' })).toBeNull();
 		expect(roomAiNotice(t, { state: 'none' })).toBeNull();
-		for (const text of Object.values(words)) expect(text).not.toMatch(/\bno AI\b|AI-free|\bprivate\b|encrypted/i);
+		for (const text of Object.values(words)) expect(text).not.toMatch(/\bno AI\b|AI-free|\bprivate\b(?! chats)|encrypted/i);
 	});
 	test('every text exists in Spanish and Thai, translated', () => {
 		for (const other of [es, th] as unknown as Locale[]) {
@@ -87,6 +87,14 @@ describe('words before and after a change', () => {
 });
 
 describe('saving', () => {
+	test('a lost answer is not called a failure to save', () => {
+		expect(saveProblem(t, new TypeError('Failed to fetch'))).toContain('may or may not be saved');
+		expect(saveProblem(t, Object.assign(new Error('Only the server owner'), { status: 403 }))).toBe('Only the server owner');
+		expect(saveProblem(t, Object.assign(new Error(''), { status: 503 }))).toBe('The AI setting was not saved.');
+	});
+	test('opening many rooms, or a reset, says what becomes readable', () => {
+		for (const key of ['default_open', 'reset_body']) for (const part of ['wiki pages', 'cards', 'gallery works', 'files']) expect(words[key]).toContain(part);
+	});
 	test('without the confirmation nothing at all is saved', async () => {
 		expect(await planSave({ gate: true, mark: true, warning: 'careful' }, async () => false)).toBeNull();
 	});

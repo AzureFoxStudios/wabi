@@ -119,12 +119,20 @@ async fn lists_that_name_rooms_leave_human_spaces_out_for_ai_accounts() {
 }
 
 #[tokio::test]
-async fn an_ai_account_outside_the_room_learns_nothing_new() {
+async fn to_an_ai_account_outside_the_room_a_human_space_is_not_there() {
     let s = Server::start().await;
     let room = s.state.wdb.create_channel("not for the bot", ChannelKind::Text, s.owner, false).await.unwrap();
-    let before = s.get(&format!("/messages/{room}"), &s.bot_key).await;
-    s.mark(&room, json!("human")).await;
-    assert_eq!(s.get(&format!("/messages/{room}"), &s.bot_key).await, before);
+    let project = s.state.wdb.create_channel("nor this", ChannelKind::Planning, s.owner, false).await.unwrap();
+    for id in [&room, &project] { s.mark(id, json!("human")).await; }
+    for (method, before, after) in [("GET", "/channels/", ""), ("POST", "/channels/", "/join"), ("GET", "/messages/", ""), ("GET", "/wiki/", "/pages")] {
+        let mut answers = Vec::new();
+        for id in [room.as_str(), project.as_str(), "ch_ffffff"] {
+            let (status, body) = s.call(method, &format!("{before}{id}{after}"), &s.bot_key, json!(null)).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{method} {before}{id}{after}: {body}");
+            answers.push(body.to_string().replace(id, "ID"));
+        }
+        assert!(answers.iter().all(|answer| *answer == answers[0]), "{answers:?}");
+    }
 }
 
 #[tokio::test]
@@ -256,8 +264,8 @@ async fn files_first_tagged_with_a_human_space_are_closed_to_ai_accounts() {
     s.mark(&room, json!("human")).await;
     for path in paths(&tagged) {
         let (status, body) = s.get(&path, &s.bot_key).await;
-        assert_eq!(status, StatusCode::FORBIDDEN);
-        assert!(!body.to_string().contains("layoffs"));
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body, s.get("/blobs/absent", &s.bot_key).await.1);
         assert_eq!(s.get(&path, &member).await.0, StatusCode::OK);
     }
     for path in paths(&untagged) { assert_eq!(s.get(&path, &s.bot_key).await.0, StatusCode::OK); }
@@ -270,7 +278,28 @@ async fn files_first_tagged_with_a_human_space_are_closed_to_ai_accounts() {
     // A deleted room's files keep what the room was.
     s.mark(&room, json!("human")).await;
     s.state.wdb.delete_channel(&room, s.owner).await.unwrap();
-    for path in paths(&tagged) { assert_eq!(s.get(&path, &s.bot_key).await.0, StatusCode::FORBIDDEN); }
+    for path in paths(&tagged) { assert_eq!(s.get(&path, &s.bot_key).await.0, StatusCode::NOT_FOUND); }
+    // Also when it was one only through the voice room it sat in.
+    let voice = s.room("voice", ChannelKind::Voice).await;
+    let inner = s.room("inner", ChannelKind::Text).await;
+    s.state.wdb.update_channel(&inner, &json!({"parent_id": voice}), s.owner).await.unwrap();
+    let inside = upload(member.clone(), format!("originalName=inner.pdf&channelId={inner}"), "inside").await;
+    s.mark(&voice, json!("human")).await;
+    s.state.wdb.delete_channel(&inner, s.owner).await.unwrap();
+    for path in paths(&inside) { assert_eq!(s.get(&path, &s.bot_key).await.0, StatusCode::NOT_FOUND); }
+}
+
+#[tokio::test]
+async fn a_room_made_inside_a_human_voice_room_is_never_outside_it() {
+    let s = Server::start().await;
+    let voice = s.room("voice", ChannelKind::Voice).await;
+    s.mark(&voice, json!("human")).await;
+    let (status, made) = s.call("POST", "/channels", &s.bearer(s.owner), json!({"name": "born secret", "channel_type": "text", "parentId": voice})).await;
+    assert_eq!(status, StatusCode::OK, "{made}");
+    assert_eq!(made["parent_id"], json!(voice), "{made}");
+    let id = made["id"].as_str().unwrap();
+    assert_eq!(s.state.wdb.get_channel(id).await.unwrap().unwrap().parent_id, Some(voice));
+    assert!(!listed_rooms(&s, &s.bot_key).await.contains(&id.to_owned()));
 }
 
 #[tokio::test]

@@ -112,7 +112,12 @@ async fn get_channel(
         }
         // A room's name and description already say what it is about.
         if crate::channel_access::closed_to_ai_account(&state, auth.user_id, &channel).await {
-            return Err(crate::channel_access::human_space_refusal());
+            // To a bot that was never placed there, the room is not there.
+            return Err(if crate::channel_access::is_member(&state, auth.user_id, &id).await? {
+                crate::channel_access::human_space_refusal()
+            } else {
+                AppError::NotFound(format!("Channel {id} not found"))
+            });
         }
     }
     Ok(Json(channel_to_response(channel)))
@@ -319,7 +324,10 @@ async fn create_channel(
     // Reject damaged/invalid defaults before creating discoverable state.
     crate::api::retention_policy::all(&state.config.data_dir)?;
     let default_retention = crate::api::server_center::privacy_default_retention(&state.config.data_dir)?;
-    let channel_id = state.wdb.create_channel(&name, channel_kind, auth.user_id as u64, req.force_spoiler).await?;
+    // The parent is part of the first stored event: a room made inside a human
+    // voice room is never outside it, not even for a moment.
+    let new_parent = req.parent_id().map(str::trim).filter(|s| !s.is_empty()).map(|s| s.to_string());
+    let channel_id = state.wdb.create_channel_with_parent(&name, channel_kind, auth.user_id as u64, req.force_spoiler, new_parent.as_deref()).await?;
     if let Err(error) = apply_channel_retention(&state, &channel_id, &default_retention).await {
         if let Err(cleanup) = state.wdb.delete_channel(&channel_id, auth.user_id as u64).await {
             tracing::error!(%channel_id, %cleanup, "failed to remove channel after initial retention save failed");
@@ -331,17 +339,6 @@ async fn create_channel(
     }
     state.wdb.add_channel_member(&channel_id, auth.user_id as u64, wabidb::domain::MemberRole::Owner).await?;
     let _ = req.description;
-
-    let new_parent = req.parent_id().map(str::trim).filter(|s| !s.is_empty()).map(|s| s.to_string());
-    if let Some(parent) = new_parent.as_deref() {
-        if let Err(e) = state.wdb.update_channel(
-            &channel_id,
-            &serde_json::json!({ "parent_id": parent }),
-            auth.user_id as u64,
-        ).await {
-            tracing::warn!(channel_id, parent, error = %e, "failed to set parent_id on new channel");
-        }
-    }
 
     let lore_channel_id = channel_id.strip_prefix("ch_")
         .and_then(|hex| i64::from_str_radix(hex, 16).ok()).unwrap_or(0);
@@ -503,8 +500,8 @@ async fn delete_channel(
                     .filter(|c| c.is_active && c.parent_id.as_deref() == Some(id.as_str()))
                     .map(|c| (c.channel_id.as_str(), None))
                     .collect();
-                crate::ai_spaces::keep_across_moves(&state.config.data_dir, &all_channels, &moves, auth.user_id)
-                    .map_err(|error| AppError::Internal(format!("room AI settings: {error}")))?;
+                crate::ai_spaces::keep_across_moves(&state.config.data_dir, &all_channels, &moves, auth.user_id, true)
+                    .map_err(|refusal| AppError::Conflict(refusal.message().into()))?;
                 let mut root_position = all_channels
                     .iter()
                     .filter(|channel| channel.is_active && channel.parent_id.is_none())
@@ -599,6 +596,10 @@ async fn join_channel(
         None => return Err(AppError::NotFound(format!("Channel {id} not found"))),
     };
     let already_member = crate::channel_access::is_member(&state, user_id, &id).await?;
+    // Before the answers below, which tell a Project from another room.
+    if crate::channel_access::closed_to_ai_account(&state, user_id, &channel).await {
+        return Err(if already_member { crate::channel_access::human_space_refusal() } else { AppError::NotFound(format!("Channel {id} not found")) });
+    }
     let blacklist = state.get_blacklist().await.ok_or_else(|| AppError::Internal("Channel restriction enforcement unavailable".into()))?;
     if blacklist.is_channel_banned(&id, user_id).await.is_some() {
         return Err(AppError::Forbidden("Banned from this channel".into()));
@@ -606,10 +607,6 @@ async fn join_channel(
     if crate::channel_access::is_conversation(channel.channel_kind) {
         return if already_member { Ok(Json(serde_json::json!({ "joined": true, "channelId": id }))) }
             else { Err(AppError::Forbidden("Conversation membership required".into())) };
-    }
-    // Before the answers below, which tell a Project from another room.
-    if crate::channel_access::closed_to_ai_account(&state, user_id, &channel).await {
-        return Err(crate::channel_access::human_space_refusal());
     }
     // Bots never join by themselves: the owner grants each channel through
     // /api/bot/channel-access (or /api/bot/project-access for Projects). A bot

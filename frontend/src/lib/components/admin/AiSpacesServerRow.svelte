@@ -12,7 +12,7 @@
 	import { confirmAction } from '$lib/confirm';
 	import { watchAiSpaces } from '$lib/aiSpaceEvents';
 	import {
-		canReset, loadServerAiSpaces, resetAiSpaces, roomsChangedByDefault, saveServerAiSpaceDefault, spaceWord,
+		canReset, loadServerAiSpaces, resetAiSpaces, roomsChangedByDefault, saveProblem, saveServerAiSpaceDefault, spaceWord,
 		type AiSpaceRequest, type ServerAiSpaces, type SpaceMode
 	} from '$lib/aiSpaceChoice';
 	import Select from '../ui/Select.svelte';
@@ -70,8 +70,7 @@
 			if (server === $activeServerUrl) note = { text: $_('ai_space.saved'), error: false };
 		} catch (error) {
 			console.warn('[Admin] AI space setting save failed:', error);
-			const why = error instanceof Error ? error.message : '';
-			if (server === $activeServerUrl) note = { text: [$_('ai_space.save_failed'), why].filter(Boolean).join(' '), error: true };
+			if (server === $activeServerUrl) note = { text: saveProblem($_, error), error: true };
 		} finally {
 			saving = false;
 			if (server === $activeServerUrl) await refresh(server);
@@ -80,6 +79,7 @@
 
 	async function chooseDefault(value: string): Promise<void> {
 		const next = value as SpaceMode;
+		const server = $activeServerUrl;
 		if (!spaces || spaces.state !== 'ready' || spaces.default === next) return;
 		const count = roomsChangedByDefault(spaces, next);
 		const human = next === 'human';
@@ -88,13 +88,16 @@
 			body: $_(human ? 'ai_space.default_close' : 'ai_space.default_open', { values: { count } }),
 			confirm: $_(human ? 'ai_space.human' : 'ai_space.ai')
 		});
+		// Agreed for the server it was asked about, not one switched to meanwhile.
+		if (server !== $activeServerUrl) return;
 		if (confirmed) await save((request) => saveServerAiSpaceDefault(request, next));
 		else controlKey += 1;
 	}
 
 	async function reset(): Promise<void> {
+		const server = $activeServerUrl;
 		const confirmed = await confirmAction({ title: $_('ai_space.reset'), body: $_('ai_space.reset_body'), confirm: $_('ai_space.reset'), danger: true });
-		if (confirmed) await save((request) => resetAiSpaces(request));
+		if (confirmed && server === $activeServerUrl) await save((request) => resetAiSpaces(request));
 	}
 </script>
 

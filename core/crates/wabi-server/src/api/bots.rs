@@ -323,6 +323,9 @@ async fn set_bot_channel_access(
     }
     // Placing an AI account in a human space would promise access it does not
     // get. Taking one out always works.
+    if req.allow && crate::ai_spaces::load(&state.config.data_dir).is_err() {
+        return Err(AppError::Conflict("The human space settings cannot be read, so no bot can be let in; reset or repair them first".into()));
+    }
     if req.allow && crate::ai_spaces::is_human_space(&state, &channel).await {
         return Err(AppError::BadRequest("This is a human space; make it an AI space before letting a bot in".into()));
     }

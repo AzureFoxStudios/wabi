@@ -28,7 +28,7 @@
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import Select from '$lib/components/ui/Select.svelte';
 	import Switch from '$lib/components/ui/Switch.svelte';
-	import { canMarkRooms, effectiveChoice, loadRoomAiSpace, markWarning, planSave, roomChoiceOptions, saveRoomAiSpace, type RoomAiSpace, type RoomChoice } from '$lib/aiSpaceChoice';
+	import { canMarkRooms, effectiveChoice, loadRoomAiSpace, markWarning, planSave, roomChoiceOptions, saveProblem, saveRoomAiSpace, type RoomAiSpace, type RoomChoice } from '$lib/aiSpaceChoice';
 	import {
 		gateOptions,
 		canManageChannel,
@@ -626,6 +626,19 @@
 	async function handleSave(): Promise<void> {
 		if (saving || !dirty) return;
 		saveError = '';
+		if (aiEditable && aiBase !== null && tempAi !== aiBase) {
+			// Someone may have changed the room since this opened. Warn about what is true now.
+			saving = true;
+			const wanted = tempAi;
+			await loadAiSpace();
+			tempAi = wanted;
+			saving = false;
+			await tick();
+			if (aiStatus !== 'ready' || !aiEditable) {
+				activeTab = 'permissions';
+				return;
+			}
+		}
 		// Asked before anything is sent, so Cancel leaves the role gate alone too.
 		const opening = aiReady !== null && effectiveChoice(tempAi, aiReady.follows) === 'ai';
 		const steps = await planSave(
@@ -668,7 +681,7 @@
 				aiBase = tempAi;
 			} catch (error) {
 				console.warn('[channel-settings] AI space save failed', error);
-				aiProblem = error instanceof Error ? error.message : '';
+				aiProblem = saveProblem($_, error);
 				saveError = 'ai_space';
 				saving = false;
 				activeTab = 'permissions';
@@ -1063,7 +1076,7 @@
 								<Notice class="cs-notice" title={$_('ai_space.load_failed')} onretry={() => void loadAiSpace()} retryLabel={$_('ai_space.retry')} />
 							{/if}
 							{#if saveError === 'ai_space'}
-								<Notice class="cs-notice" title={$_('ai_space.save_failed')} text={aiProblem} />
+								<Notice class="cs-notice" title={$_('ai_space.label')} text={aiProblem} />
 							{/if}
 						{/if}
 					{/if}

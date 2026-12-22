@@ -1173,6 +1173,31 @@ async fn moving_a_room_out_of_a_human_voice_room_keeps_it_a_human_space() {
     admin.emit("update-channel-settings", json!({"channelId": topics, "settings": {"parentId": null}})).await;
     admin.event("channel-settings-updated").await;
     assert!(closed(topics.clone()).await);
+    // Someone who may mark can move a room in. People with it open are told.
+    let guest_room = state.wdb.create_channel("lounge", ChannelKind::Text, owner, false).await.unwrap();
+    admin.emit("reorder-channels", json!({"channels": [{"id": guest_room, "position": 0, "parentId": voice}]})).await;
+    loop {
+        let told = client.event("ai-space-updated").await;
+        if told["channelId"] == json!(guest_room) { assert_eq!(told["effective"], "human"); break; }
+    }
+
+    // The three ways a review got a room open: in and out in one batch, a
+    // parent that does not exist, and closing one without being allowed to.
+    let extra = state.wdb.create_channel("extra", ChannelKind::Text, owner, false).await.unwrap();
+    let inner = state.wdb.create_channel("inner", ChannelKind::Text, owner, false).await.unwrap();
+    state.wdb.update_channel(&inner, &json!({"parent_id": voice}), owner).await.unwrap();
+    for refused in [
+        json!([{"id": inner, "position": 1, "parentId": null}, {"id": inner, "position": 1, "parentId": voice}]),
+        json!([{"id": extra, "position": 1, "parentId": voice}]),
+    ] {
+        client.emit("reorder-channels", json!({"channels": refused})).await;
+        let error = client.event("reorder-channels-error").await;
+        assert!(error["error"].is_string(), "{error}");
+    }
+    admin.emit("update-channel-settings", json!({"channelId": inner, "settings": {"parentId": "ch_missing"}})).await;
+    admin.event("channel-settings-error").await;
+    assert_eq!(state.wdb.get_channel(&inner).await.unwrap().unwrap().parent_id.as_deref(), Some(voice.as_str()));
+    assert_eq!(state.wdb.get_channel(&extra).await.unwrap().unwrap().parent_id, None);
     let last = wabi_server::ai_spaces::load(dir.path().to_str().unwrap()).unwrap().changes.clone();
     assert_eq!(last.iter().map(|change| change.actor).collect::<Vec<_>>(), [owner as i64, moderator as i64, owner as i64]);
 }

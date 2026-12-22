@@ -5449,8 +5449,8 @@
     "confirm_open": "Make it an AI space",
     "human_body": "AI accounts cannot read or write here. Files attached here still open for anyone who has their link. People here can still use their own tools, such as AI tools or translators, on what they read. Whoever runs this server can read it.",
     "ai_body": "AI accounts can be let into this room. They can read what is written here and pass it to the service that runs them. Whoever runs this server can read it too.",
-    "unreadable": "The AI settings could not be read, so AI accounts are kept out of every room.",
-    "unreadable_owner": "The AI settings could not be read, so AI accounts are kept out of every room. Repair the file on the server, or reset the settings here.",
+    "unreadable": "The AI settings could not be read, so AI accounts are kept out of every room except the Welcome room, private chats and groups.",
+    "unreadable_owner": "The AI settings could not be read, so AI accounts are kept out of every room except the Welcome room, private chats and groups. Repair the file on the server, or reset the settings here.",
     "bots_in": "AI accounts here: {names}",
     "bots_out": "Kept out while this is a human space: {names}",
     "col": "AI accounts",
@@ -5464,13 +5464,14 @@
     "row_admins_hint": "When off, only you can change which rooms AI accounts may open.",
     "row_owner_only": "Only the owner changes this.",
     "default_close": "This makes {count} rooms human spaces. AI accounts will not be able to open them. People are not affected.",
-    "default_open": "This makes {count} rooms AI spaces. AI accounts let into them can open them again. Chat, forum posts and reactions written until now stay hidden from them.",
+    "default_open": "This makes {count} rooms AI spaces. AI accounts let into them can open them again. Chat, forum posts and reactions written until now stay hidden from them. Everything else already there becomes readable to them, such as wiki pages, cards, gallery works and files.",
     "reset": "Reset AI settings",
-    "reset_body": "Every room follows the server again, as an AI space. The marks you had set are lost; the unreadable file is kept on the server. What was written until now stays hidden from AI accounts.",
+    "reset_body": "Every room follows the server again, as an AI space, and the marks you had set are lost. The unreadable file is kept on the server. Chat, forum posts and reactions written until now stay hidden from AI accounts. Everything else becomes readable to AI accounts let into a room, such as wiki pages, cards, gallery works and files.",
     "on": "On",
     "off": "Off",
     "saving": "Saving…",
-    "saved": "Saved."
+    "saved": "Saved.",
+    "save_unknown": "The server did not answer, so the AI setting may or may not be saved. Check it before trying again."
   },
   "channel_access": {
     "sign_in_again": "Sign in again to manage channels.",

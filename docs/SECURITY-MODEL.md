@@ -243,9 +243,12 @@ be marked a human space. An AI account there (any bot key: the owner's own bots
 and the Project assistant's bot included) cannot read, write, vote, answer a
 call, or run or continue Project assistant steps; it cannot be let into the
 room, does not see it in its room list, and cannot download a file by
-fingerprint that was first uploaded with that room's tag. No webhook is sent for
-a message in the room. The refusal is one fixed sentence that does not say what
-the room is about. People's access never changes. How rooms are marked, and what
+fingerprint that was first uploaded with that room's tag: the answer is the one
+for a file that is not there. No webhook is sent for a message in the room. A
+bot that was let in earlier gets one fixed sentence that does not say what the
+room is about; to any other bot the room answers like one that does not exist.
+Files of deleted rooms are closed to AI accounts too, once any room on the
+server was ever marked. People's access never changes. How rooms are marked, and what
 happens when the marks cannot be read, is in `docs/architecture/POLICY_SYSTEM.md`.
 
 When a room opens to AI accounts again, they still cannot read the chat messages, forum threads, forum posts and reactions written while it was a human space; wiki pages, cards, gallery works, whiteboards, incidents, notes, Lore files and files become readable to them.

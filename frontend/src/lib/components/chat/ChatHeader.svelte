@@ -500,6 +500,8 @@
 			closePop(true);
 			return;
 		}
+		// Which bots are in the room can have changed since the room was opened.
+		if (kind === 'ai') void loadRoomAi(channelId, $activeServerUrl);
 		pop = kind;
 		popAnchor = anchor;
 		await tick();

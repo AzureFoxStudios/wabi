@@ -258,14 +258,13 @@ async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io
         );
         return;
     }
-    if let Err(error) = crate::ai_spaces::before_moves(&state.app, &changes, caller_id).await {
-        warn!("[sio] reorder-channels: AI space marks could not be kept: {error}");
-        let _ = socket.emit(
-            "reorder-channels-error",
-            &json!({"error": "The rooms' human space settings could not be saved, so nothing was moved"}),
-        );
-        return;
-    }
+    let ai_spaces = match crate::ai_spaces::before_moves(&state.app, &changes, caller_id).await {
+        Ok(before) => before,
+        Err(refusal) => {
+            let _ = socket.emit("reorder-channels-error", &json!({"error": refusal.message()}));
+            return;
+        }
+    };
     for entry in channels {
         let id = match entry.get("id").and_then(|v| v.as_str()) {
             Some(id) => id.to_string(),
@@ -309,6 +308,7 @@ async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io
         crate::api::server_center::evict_inherited_voice_policy(&io, &state.app, None).await;
     }
     drop(membership);
+    crate::ai_spaces::after_moves(&state.app, ai_spaces, caller_id).await;
 
     let reordered: Vec<Value> = channels.iter().map(|entry| {
         // Always include parentId (null clears folder membership). Omitting it

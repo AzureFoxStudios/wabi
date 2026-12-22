@@ -95,7 +95,8 @@ Project assistant's bot included. It never decides anything about a person.
 
 - Each room is a human space, an AI space, or has no mark of its own. A room
   without a mark follows the voice room it sits in, if that room or one above
-  it is marked; a folder does not count. Otherwise it follows the server-wide
+  it is marked; a folder does not count. A voice room whose parent is gone is
+  closed until it is marked itself. Otherwise it follows the server-wide
   choice, which is "AI space" until the owner changes it.
 - The owner can always mark a room and change it back. Admins can while the
   owner's setting "admins may mark rooms" (`ai_space_marking` in
@@ -107,18 +108,23 @@ Project assistant's bot included. It never decides anything about a person.
   community room is a human space for AI accounts. Changes are refused then
   (503) and the file is not written over. The owner can repair it, or reset it in
   Admin › Channels: the unreadable file is kept as `ai_spaces.json.bad-<seconds>`,
-  every room follows the server again as an AI space, and what was written before
-  the reset stays hidden from AI accounts.
+  every room follows the server again as an AI space, and chat, forum posts and
+  reactions from before the reset stay hidden from AI accounts. Everything else,
+  such as wiki pages and cards, becomes readable to AI accounts let into a room.
 - A change on disk is read at the next request; no restart is needed.
 - The last 500 changes are kept in the file with who made them and when
-  (`GET /api/server-center/ai-spaces-changes`, owner and admins), and each bot in
-  the room gets an `ai_space_closed` or `ai_space_opened` line in its log.
+  (`GET /api/server-center/ai-spaces-changes`, owner and admins). Each time a room
+  closes or opens, by a mark, the server-wide choice, a move or a reset, each bot
+  in it gets an `ai_space_closed` or `ai_space_opened` line in its log.
 - Moving a room out of a human voice room never opens it: the room keeps the
-  mark as its own. So a moderator, who may move rooms but not mark them, cannot
-  open one to AI accounts that way.
+  mark as its own, and that is recorded with who moved it. Moving a room into one
+  closes it, so only someone who may mark rooms can do that; for others the move
+  is refused. While the file cannot be read, no room moves into or out of a voice
+  room. Moves between folders are never affected.
 
-The rule is enforced in `channel_access::require_access`, last, after every check
-a person also passes. What it covers is in `docs/SECURITY-MODEL.md`.
+The rule is enforced in `channel_access::require_access`, before the checks a
+person also passes. To an AI account that was never let into a human space, the
+room answers like one that does not exist. What it covers is in `docs/SECURITY-MODEL.md`.
 
 ## Extending a policy
 

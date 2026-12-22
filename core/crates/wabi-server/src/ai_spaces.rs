@@ -170,7 +170,8 @@ impl AiSpaces {
         let after = next.effective(room, voice_parents);
         let mark = next.rooms.entry(room.to_owned()).or_default();
         if before.mode == SpaceMode::Human && after.mode == SpaceMode::Ai {
-            mark.since = Some(now);
+            // The later of the two, also after the server's clock went back.
+            mark.since = mark.since.max(before.hidden_before).max(Some(now));
         } else {
             // A cut-off the room had through what it followed stays with it:
             // its own mark must not bring closed chat back.
@@ -197,7 +198,7 @@ impl AiSpaces {
         let mut next = self.clone();
         next.default = mode;
         if mode == SpaceMode::Ai {
-            next.default_since = Some(now);
+            next.default_since = next.default_since.max(Some(now));
         }
         next.log(DEFAULT_TARGET, Some(mode), actor, now);
         next
@@ -205,17 +206,22 @@ impl AiSpaces {
 
     /// Moving a room must not open it to AI accounts, nor bring back chat they
     /// may not see. A room that was a human space through the voice room it
-    /// sat in keeps that as its own mark. `voice_parents` is where it was,
-    /// `new_voice_parents` where it goes.
+    /// sat in keeps that as its own mark. `voice_parents` is where it was
+    /// (`None`: could not be followed, so it was closed), `new_voice_parents`
+    /// where it goes.
     fn keep_across_move(
         &mut self,
         room: &str,
-        voice_parents: &[String],
+        voice_parents: Option<&[String]>,
         new_voice_parents: &[String],
         actor: i64,
         now: i64,
     ) {
-        let before = self.effective(room, voice_parents);
+        let before = match voice_parents {
+            Some(parents) => self.effective(room, parents),
+            None if self.own_mode(room).is_some() => return,
+            None => Effective { mode: SpaceMode::Human, hidden_before: Some(now) },
+        };
         let after = self.effective(room, new_voice_parents);
         if before.mode == SpaceMode::Human && after.mode == SpaceMode::Ai {
             self.rooms.entry(room.to_owned()).or_default().mode = Some(SpaceMode::Human);
@@ -284,9 +290,16 @@ fn read(path: &Path, stamp: Stamp) -> Result<AiSpaces, String> {
     Ok(data)
 }
 
+/// While a reset has the unreadable file set aside there is no file for a
+/// moment. That must not read as "nothing was ever marked".
+static RESETTING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// The current marks. Read again whenever the file on disk changed; an error
 /// is never remembered.
 pub fn load(data_dir: &str) -> Result<Arc<AiSpaces>, String> {
+    if RESETTING.load(Ordering::SeqCst) > 0 {
+        return Err("AI space file is being reset".into());
+    }
     let path = file_path(data_dir);
     let current = stamp(&path)?;
     {
@@ -374,21 +387,27 @@ pub fn reset_unreadable(data_dir: &str, actor: i64, now: i64) -> Result<Option<A
     if kept.exists() {
         kept = path.with_file_name(format!("{FILE}.bad-{seconds}-{}", uuid::Uuid::new_v4().simple()));
     }
-    // Write the new marks before the rename replaces anything: a crash in
-    // between leaves the unreadable file, never a missing one, which would
-    // open every room.
     let mut fresh = AiSpaces { default_since: Some(now), ..AiSpaces::default() };
     fresh.log(RESET_TARGET, None, actor, now);
-    let is_directory = std::fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_dir());
-    if is_directory {
-        std::fs::rename(&path, &kept).map_err(|error| format!("set the unreadable AI space file aside: {error}"))?;
-    } else {
-        std::fs::hard_link(&path, &kept)
-            .or_else(|_| std::fs::copy(&path, &kept).map(|_| ()))
-            .map_err(|error| format!("set the unreadable AI space file aside: {error}"))?;
+    // A second name for the same file is best: the new marks then replace the
+    // old in one step. A file this server may not read, or a directory, can
+    // only be renamed; until the new marks are there, every read fails.
+    if std::fs::hard_link(&path, &kept).is_ok() {
+        persist(&path, &fresh)?;
+        return Ok(Some(Arc::new(fresh)));
     }
-    persist(&path, &fresh)?;
-    Ok(Some(Arc::new(fresh)))
+    RESETTING.fetch_add(1, Ordering::SeqCst);
+    let result = std::fs::rename(&path, &kept)
+        .map_err(|error| format!("set the unreadable AI space file aside: {error}"))
+        .and_then(|()| {
+            persist(&path, &fresh).inspect_err(|_| {
+                if let Err(error) = std::fs::rename(&kept, &path) {
+                    tracing::error!(%error, "the unreadable AI space file could not be put back");
+                }
+            })
+        });
+    RESETTING.fetch_sub(1, Ordering::SeqCst);
+    result.map(|()| Some(Arc::new(fresh)))
 }
 
 // ─── Rooms ──────────────────────────────────────────────────────────────────
@@ -405,13 +424,14 @@ pub async fn voice_parents(state: &AppState, channel: &Channel) -> Result<Vec<St
     let mut parents = Vec::new();
     let mut seen = HashSet::from([channel.channel_id.clone()]);
     let mut next = channel.parent_id.clone();
+    let mut child_kind = channel.channel_kind;
     while let Some(id) = next {
-        let parent = state
-            .wdb
-            .get_channel(&id)
-            .await
-            .map_err(|error| error.to_string())?
-            .ok_or("voice parent is unavailable")?;
+        let parent = match state.wdb.get_channel(&id).await.map_err(|error| error.to_string())? {
+            Some(parent) => parent,
+            // Like access: a voice room depends on its parent, others do not.
+            None if child_kind != ChannelKind::Voice => break,
+            None => return Err("voice parent is unavailable".into()),
+        };
         if parent.channel_kind != ChannelKind::Voice {
             break;
         }
@@ -422,6 +442,7 @@ pub async fn voice_parents(state: &AppState, channel: &Channel) -> Result<Vec<St
             return Err("voice parents exceed the depth limit".into());
         }
         parents.push(id);
+        child_kind = parent.channel_kind;
         next = parent.parent_id;
     }
     Ok(parents)
@@ -432,8 +453,13 @@ fn listed_voice_parents(rooms: &HashMap<&str, (ChannelKind, Option<&str>)>, room
     let mut parents = Vec::new();
     let mut seen = HashSet::from([room]);
     let mut next = rooms.get(room).and_then(|(_, parent)| *parent);
+    let mut child_kind = rooms.get(room).map(|(kind, _)| *kind);
     while let Some(id) = next {
-        let (kind, parent) = rooms.get(id).ok_or("voice parent is unavailable")?;
+        let (kind, parent) = match rooms.get(id) {
+            Some(found) => found,
+            None if child_kind != Some(ChannelKind::Voice) => break,
+            None => return Err("voice parent is unavailable".into()),
+        };
         if *kind != ChannelKind::Voice {
             break;
         }
@@ -444,6 +470,7 @@ fn listed_voice_parents(rooms: &HashMap<&str, (ChannelKind, Option<&str>)>, room
             return Err("voice parents exceed the depth limit".into());
         }
         parents.push(id.to_owned());
+        child_kind = Some(*kind);
         next = *parent;
     }
     Ok(parents)
@@ -527,81 +554,162 @@ pub fn is_hidden(cutoff: Option<i64>, created_at_micros: i64) -> bool {
     cutoff.is_some_and(|cutoff| created_at_micros < cutoff)
 }
 
-/// `is_human_space` for a room known only by id, such as a file's room tag. A
-/// room that was deleted keeps what its mark, or the server-wide choice, says.
+/// `is_human_space` for a room known only by id, such as a file's room tag.
+/// What a deleted room was can no longer be told (it may have followed a voice
+/// room), so it counts as a human space once anything was ever marked here.
 pub async fn is_human_space_id(state: &AppState, channel_id: &str) -> bool {
     match state.wdb.get_channel(channel_id).await {
         Ok(Some(channel)) => is_human_space(state, &channel).await,
         Ok(None) if channel_id.starts_with("dm-") || channel_id.starts_with("group-") => false,
-        Ok(None) => load(&state.config.data_dir)
-            .map_or(true, |spaces| spaces.effective(channel_id, &[]).mode == SpaceMode::Human),
+        Ok(None) => load(&state.config.data_dir).map_or(true, |spaces| *spaces != AiSpaces::default()),
         Err(_) => true,
     }
 }
 
-/// Call before giving rooms other parents. Moving a room never opens it to AI
-/// accounts and never brings back chat hidden from them, for the moved rooms
-/// and everything inside them. With an unreadable file there is nothing to
-/// keep: every room is closed to AI accounts anyway.
+/// Why rooms may not be moved as asked. Nothing was written.
+#[derive(Debug, PartialEq, Eq)]
+pub enum MoveRefusal {
+    /// The marks cannot be read, so what the room was could not be kept.
+    Unreadable,
+    /// The move would close a room to AI accounts, and the actor may not mark.
+    WouldClose,
+    /// A room is listed twice, or is given a parent that does not exist.
+    Malformed,
+    Failed(String),
+}
+
+impl MoveRefusal {
+    /// What the person who tried is told.
+    pub fn message(&self) -> &'static str {
+        match self {
+            Self::Unreadable => "The human space settings cannot be read, so rooms cannot move into or out of a voice room; the owner can reset them",
+            Self::WouldClose => "That move would make a room a human space, which you may not do on this server",
+            Self::Malformed => "A room can only be moved once, into a room that exists",
+            Self::Failed(_) => "The rooms' human space settings could not be saved, so nothing was moved",
+        }
+    }
+}
+
+type Tree<'a> = HashMap<&'a str, (ChannelKind, Option<&'a str>)>;
+
+/// Call before giving rooms other parents, with the moves in the order they
+/// will be written. Moving a room never opens it to AI accounts, not even
+/// between two of the writes, and never brings back chat hidden from them: the
+/// moved rooms and everything inside them keep what they had as their own
+/// mark. Someone who may not mark rooms cannot close one by moving it either.
+/// Moves that change nothing for AI accounts, such as between folders, pass.
 pub fn keep_across_moves(
     data_dir: &str,
     channels: &[Channel],
     moves: &[(&str, Option<&str>)],
     actor: i64,
-) -> Result<(), String> {
-    let before: HashMap<&str, (ChannelKind, Option<&str>)> = channels
+    may_mark: bool,
+) -> Result<(), MoveRefusal> {
+    let mut tree: Tree = channels
         .iter()
         .map(|channel| (channel.channel_id.as_str(), (channel.channel_kind, channel.parent_id.as_deref())))
         .collect();
-    let mut after = before.clone();
-    let mut moved = false;
+    let mut listed = HashSet::new();
+    if moves.iter().any(|(id, _)| !listed.insert(*id)) {
+        return Err(MoveRefusal::Malformed);
+    }
+    let rooms: Vec<&str> = channels
+        .iter()
+        .filter(|channel| can_be_marked(channel.channel_kind))
+        .map(|channel| channel.channel_id.as_str())
+        .collect();
+    let first: HashMap<&str, Option<Vec<String>>> =
+        rooms.iter().map(|id| (*id, listed_voice_parents(&tree, id).ok())).collect();
+    // The voice parents every room has after each write that changes any.
+    let mut current = first.clone();
+    let mut steps = Vec::new();
     for (id, parent) in moves {
-        if let Some(entry) = after.get_mut(id) {
-            moved |= entry.1 != *parent;
+        if tree.get(id).is_none_or(|entry| entry.1 == *parent) {
+            continue;
+        }
+        if parent.is_some_and(|parent| !tree.contains_key(parent)) {
+            return Err(MoveRefusal::Malformed);
+        }
+        if let Some(entry) = tree.get_mut(id) {
             entry.1 = *parent;
         }
+        let mut changed = Vec::new();
+        for room in &rooms {
+            // A loop halfway through a batch closes the room by itself; the
+            // caller has checked that none is left at the end.
+            let Ok(goes) = listed_voice_parents(&tree, room) else { continue };
+            if current[room].as_ref() != Some(&goes) {
+                changed.push((*room, current.insert(*room, Some(goes.clone())).flatten(), goes));
+            }
+        }
+        // Outermost rooms first: a voice room that keeps its mark then covers
+        // everything inside it.
+        changed.sort_by_key(|(_, _, goes)| goes.len());
+        if !changed.is_empty() {
+            steps.push(changed);
+        }
     }
-    if !moved {
+    if steps.is_empty() {
         return Ok(());
     }
     let now = now_micros();
+    let mut would_close = false;
     let result = update(data_dir, |spaces| {
         let mut next = spaces.clone();
-        // Outermost rooms first: a voice room that keeps its mark then covers
-        // everything inside it.
-        let mut changed: Vec<_> = channels
-            .iter()
-            .filter(|channel| can_be_marked(channel.channel_kind))
-            .filter_map(|channel| {
-                let id = channel.channel_id.as_str();
-                let goes = listed_voice_parents(&after, id).ok()?;
-                let was = listed_voice_parents(&before, id);
-                (was.as_ref() != Ok(&goes)).then_some((id, was, goes))
-            })
-            .collect();
-        changed.sort_by_key(|(_, _, goes)| goes.len());
-        for (id, was, goes) in changed {
-            match was {
-                Ok(was) => next.keep_across_move(id, &was, &goes, actor, now),
-                // Its parents could not be followed, so it was closed to AI
-                // accounts. It can be told again; what it held stays hidden.
-                Err(_) => next.rooms.entry(id.to_owned()).or_default().since = Some(now),
-            }
+        for (id, was, goes) in steps.iter().flatten() {
+            next.keep_across_move(id, was.as_deref(), goes, actor, now);
         }
-        next
+        would_close = !may_mark
+            && rooms.iter().any(|id| {
+                let (Some(was), Some(goes)) = (&first[id], &current[id]) else { return false };
+                was != goes
+                    && spaces.effective(id, was).mode == SpaceMode::Ai
+                    && next.effective(id, goes).mode == SpaceMode::Human
+            });
+        if would_close { spaces.clone() } else { next }
     });
     match result {
-        Ok(_) | Err(SaveError::Unreadable(_)) => Ok(()),
-        Err(SaveError::Failed(error)) => Err(error),
+        Ok(_) if would_close => Err(MoveRefusal::WouldClose),
+        Ok(_) => Ok(()),
+        Err(SaveError::Unreadable(_)) => Err(MoveRefusal::Unreadable),
+        Err(SaveError::Failed(error)) => Err(MoveRefusal::Failed(error)),
     }
 }
 
 /// `keep_across_moves` over the server's current rooms. Call it before the
-/// first parent is written, so the room is never open in between. An error
-/// means the move must not go ahead.
-pub async fn before_moves(state: &AppState, moves: &[(&str, Option<&str>)], actor: i64) -> Result<(), String> {
-    let channels = state.wdb.list_channels(None).await.map_err(|error| error.to_string())?;
-    keep_across_moves(&state.config.data_dir, &channels, moves, actor)
+/// first parent is written, so the room is never open in between.
+///
+/// Give the answer to `after_moves` once the parents are written: it is what
+/// every room was before, or `None` when no parent changes.
+pub async fn before_moves(
+    state: &AppState,
+    moves: &[(&str, Option<&str>)],
+    actor: i64,
+) -> Result<Option<BTreeMap<String, Effective>>, MoveRefusal> {
+    let channels = state.wdb.list_channels(None).await.map_err(|error| MoveRefusal::Failed(error.to_string()))?;
+    let may_mark = may_mark_rooms(state, actor).await;
+    keep_across_moves(&state.config.data_dir, &channels, moves, actor, may_mark).inspect_err(|refusal| {
+        tracing::warn!(actor, ?refusal, "rooms not moved because of their human space marks");
+    })?;
+    let parent_changes = channels.iter().any(|channel| {
+        moves.iter().any(|(id, parent)| *id == channel.channel_id && *parent != channel.parent_id.as_deref())
+    });
+    Ok(parent_changes
+        .then(|| load(&state.config.data_dir).ok())
+        .flatten()
+        .map(|spaces| effective_rooms(&spaces, &channels)))
+}
+
+/// Tell the bots' log and the people who see a room when a move closed it.
+pub async fn after_moves(state: &AppState, was: Option<BTreeMap<String, Effective>>, actor: i64) {
+    let Some(was) = was else { return };
+    let (Ok(spaces), Ok(channels)) = (load(&state.config.data_dir), state.wdb.list_channels(None).await) else { return };
+    crate::api::server_center::announce_ai_spaces(state, actor, &was, &effective_rooms(&spaces, &channels), true).await;
+}
+
+/// The owner always; an admin while the owner's setting is on.
+pub async fn may_mark_rooms(state: &AppState, actor: i64) -> bool {
+    state.is_owner(actor).await || (state.is_admin(actor).await && state.admins_may_mark_ai_spaces().await)
 }
 
 pub fn now_micros() -> i64 {
@@ -685,6 +793,10 @@ mod tests {
         std::fs::write(&path, b"{broken").unwrap();
         reset_unreadable(&dir, 1, 5_000_000).unwrap().unwrap();
         assert_eq!(std::fs::read(tmp.path().join("ai_spaces.json.bad-5")).unwrap(), b"{broken");
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        reset_unreadable(&dir, 1, 5_000_000).unwrap().unwrap();
+        assert_eq!(RESETTING.load(Ordering::SeqCst), 0);
         let spaces = load(&dir).unwrap();
         assert_eq!(spaces.effective("room", &[]), Effective { mode: Ai, hidden_before: Some(5_000_000) });
         assert_eq!(
@@ -731,7 +843,8 @@ mod tests {
             channel("inner", ChannelKind::Text, Some("breakout")),
             channel("folder", ChannelKind::Category, None),
             channel("filed", ChannelKind::Text, Some("folder")),
-            channel("orphan", ChannelKind::Text, Some("gone")),
+            channel("orphan", ChannelKind::Voice, Some("gone")),
+            channel("loose", ChannelKind::Text, Some("gone")),
             channel("loop-a", ChannelKind::Voice, Some("loop-b")),
             channel("loop-b", ChannelKind::Voice, Some("loop-a")),
             channel("dm-1-2", ChannelKind::Dm, None),
@@ -742,6 +855,7 @@ mod tests {
             assert_eq!(rooms[closed].mode, Human, "{closed}");
         }
         assert_eq!(rooms["filed"].mode, Ai);
+        assert_eq!(rooms["loose"].mode, Ai, "a missing folder is no voice room");
         for never in ["folder", "dm-1-2", "welcome"] {
             assert!(!rooms.contains_key(never), "{never}");
         }
@@ -765,9 +879,9 @@ mod tests {
             channel("plain", ChannelKind::Text, None),
         ];
         let before = load(&dir).unwrap();
-        keep_across_moves(&dir, &channels, &[("plain", Some("folder")), ("inner", Some("breakout"))], 3).unwrap();
+        keep_across_moves(&dir, &channels, &[("plain", Some("folder")), ("inner", Some("breakout"))], 3, false).unwrap();
         assert_eq!(load(&dir).unwrap(), before, "a move between folders changes nothing");
-        keep_across_moves(&dir, &channels, &[("breakout", None), ("talk", Some("folder"))], 3).unwrap();
+        keep_across_moves(&dir, &channels, &[("breakout", None), ("talk", Some("folder"))], 3, false).unwrap();
         let after = load(&dir).unwrap();
         assert_eq!(after.own_mode("breakout"), Some(Human));
         assert_eq!(after.own_mode("inner"), None, "it still follows its voice room");
@@ -775,6 +889,46 @@ mod tests {
         assert_eq!(after.effective("talk", &[]), Effective { mode: Ai, hidden_before: Some(9) });
         let last = after.changes.last().unwrap();
         assert_eq!((last.target.as_str(), last.mode, last.actor), ("breakout", Some(Human), 3));
+    }
+
+    #[test]
+    fn a_batch_cannot_open_a_room_halfway_or_close_one_for_someone_who_may_not_mark() {
+        let (tmp, dir) = dir();
+        update(&dir, |spaces| mark(spaces.clone(), "human-voice", Some(Human), 1)).unwrap();
+        let channels = [
+            channel("human-voice", ChannelKind::Voice, None),
+            channel("other-voice", ChannelKind::Voice, None),
+            channel("inner", ChannelKind::Text, Some("human-voice")),
+            channel("plain", ChannelKind::Text, None),
+            channel("orphan", ChannelKind::Voice, Some("gone")),
+        ];
+        let before = load(&dir).unwrap();
+        // Out and back in one batch would be open between the two writes.
+        let twice = [("inner", None), ("inner", Some("human-voice"))];
+        assert_eq!(keep_across_moves(&dir, &channels, &twice, 3, true), Err(MoveRefusal::Malformed));
+        assert_eq!(keep_across_moves(&dir, &channels, &[("inner", Some("gone"))], 3, true), Err(MoveRefusal::Malformed));
+        assert_eq!(keep_across_moves(&dir, &channels, &[("plain", Some("human-voice"))], 3, false), Err(MoveRefusal::WouldClose));
+        assert_eq!(load(&dir).unwrap(), before, "a refused move writes nothing");
+        // Closed at the start and at the end, but open between the writes.
+        let through = [("inner", Some("other-voice")), ("other-voice", Some("human-voice"))];
+        keep_across_moves(&dir, &channels, &through, 3, true).unwrap();
+        assert_eq!(load(&dir).unwrap().own_mode("inner"), Some(Human));
+        // A room whose parent is gone was closed; it does not open by moving.
+        keep_across_moves(&dir, &channels, &[("orphan", None)], 3, false).unwrap();
+        assert_eq!(load(&dir).unwrap().own_mode("orphan"), Some(Human));
+
+        std::fs::write(tmp.path().join(FILE), b"{broken").unwrap();
+        assert_eq!(keep_across_moves(&dir, &channels, &[("inner", None)], 3, true), Err(MoveRefusal::Unreadable));
+        assert_eq!(keep_across_moves(&dir, &channels, &[("plain", None)], 3, false), Ok(()), "nothing moves");
+    }
+
+    #[test]
+    fn a_clock_that_went_back_never_shows_older_chat() {
+        let spaces = mark(mark(AiSpaces::default(), "room", Some(Human), 1), "room", Some(Ai), 100);
+        let spaces = mark(mark(spaces, "room", Some(Human), 50), "room", Some(Ai), 60);
+        assert_eq!(spaces.effective("room", &[]).hidden_before, Some(100));
+        let spaces = AiSpaces::default().with_default(Human, 1, 1).with_default(Ai, 1, 100);
+        assert_eq!(spaces.with_default(Human, 1, 50).with_default(Ai, 1, 60).default_since, Some(100));
     }
 
     #[test]

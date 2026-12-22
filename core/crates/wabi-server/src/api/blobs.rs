@@ -22,8 +22,8 @@
 //! whether a hash exists. There is no per-room check: a signed-in account can
 //! fetch any blob whose hash it knows. The owner can turn these two routes off
 //! for bots (`bot_blob_downloads`, on while nothing is saved); people, guests
-//! and helper nodes are not affected. A bot is also refused a file first
-//! uploaded with the tag of a human-space room (`crate::ai_spaces`); an
+//! and helper nodes are not affected. To a bot a file first
+//! uploaded with the tag of a human-space room (`crate::ai_spaces`) is not found; an
 //! untagged file, or one first tagged with another room, stays open to it.
 //!
 //! Phase 3: primary stores all blobs. Helper cache nodes mirror via jobs.
@@ -192,7 +192,9 @@ async fn belongs_to_human_space(state: &AppState, meta: &crate::blobs::BlobMeta)
 async fn readable_meta(state: &AppState, auth: &OptionalAuthUser, hash: &str) -> Result<crate::blobs::BlobMeta, BlobApiError> {
     let meta = state.blob_registry.get_meta(hash).await.ok_or(BlobApiError::NotFound)?;
     if auth.0.as_ref().is_some_and(|user| user.is_bot) && belongs_to_human_space(state, &meta).await {
-        return Err(BlobApiError::HumanSpace);
+        // The same answer as for a file that is not here: a bot that holds the
+        // bytes must not learn that people shared them there.
+        return Err(BlobApiError::NotFound);
     }
     Ok(meta)
 }
@@ -358,8 +360,6 @@ pub enum BlobApiError {
     TagUnavailable,
     /// The owner turned downloads by fingerprint off for bots.
     BotRefused,
-    /// The file was first uploaded with a human-space room's tag.
-    HumanSpace,
 }
 
 impl From<BlobRegistryError> for BlobApiError {
@@ -392,9 +392,6 @@ impl IntoResponse for BlobApiError {
             }
             BlobApiError::TagRefused => (StatusCode::FORBIDDEN, "channel tag refused"),
             BlobApiError::BotRefused => (StatusCode::FORBIDDEN, "bot downloads are off on this server"),
-            BlobApiError::HumanSpace => {
-                (StatusCode::FORBIDDEN, "This file belongs to a human space; AI accounts cannot open it")
-            }
             BlobApiError::TagUnavailable => {
                 (StatusCode::SERVICE_UNAVAILABLE, "the room could not be checked")
             }

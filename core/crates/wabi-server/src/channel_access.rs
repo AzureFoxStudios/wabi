@@ -180,6 +180,15 @@ pub async fn require_access(state: &AppState, user_id: i64, channel_id: &str) ->
         }
         None => return Err(AppError::NotFound("Channel not found".into())),
     };
+    // An AI account learns about a human space only if it was placed there, and
+    // then only one fixed sentence. To any other the room is not there.
+    if closed_to_ai_account(state, user_id, &channel).await {
+        return Err(if is_member(state, user_id, channel_id).await? {
+            human_space_refusal()
+        } else {
+            AppError::NotFound("Channel not found".into())
+        });
+    }
     let blacklist = state
         .get_blacklist()
         .await
@@ -201,11 +210,6 @@ pub async fn require_access(state: &AppState, user_id: i64, channel_id: &str) ->
     if is_member(state, user_id, channel_id).await?
         || (!is_conversation(channel.channel_kind) && user_id > 0 && state.is_admin(user_id).await)
     {
-        // Asked last, so an AI account learns only about a room it was placed
-        // in, and only this one fixed sentence.
-        if closed_to_ai_account(state, user_id, &channel).await {
-            return Err(human_space_refusal());
-        }
         return Ok(channel);
     }
     Err(AppError::Forbidden("Channel access denied".into()))

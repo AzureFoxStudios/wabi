@@ -62,11 +62,13 @@
 		catch (cause) { if (server === $activeServerUrl) error = cause instanceof Error ? cause.message : $_('channel_access.load_failed'); }
 		finally { if (server === $activeServerUrl) loading = false; }
 	}
+	let aiTicket = 0;
 	async function refreshAiSpaces(server = $activeServerUrl) {
+		const mine = ++aiTicket;
 		const token = getAuthToken(server);
 		if (!token) return;
-		try { const answer = await loadServerAiSpaces({ server, token }); if (server === $activeServerUrl) aiSpaces = answer; }
-		catch { if (server === $activeServerUrl) aiSpaces = { state: 'unknown' }; }
+		try { const answer = await loadServerAiSpaces({ server, token }); if (mine === aiTicket && server === $activeServerUrl) aiSpaces = answer; }
+		catch { if (mine === aiTicket && server === $activeServerUrl) aiSpaces = { state: 'unknown' }; }
 	}
 	function aiWord(channelId: string): string {
 		if (aiSpaces.state === 'unreadable') return spaceWord($_, 'human');

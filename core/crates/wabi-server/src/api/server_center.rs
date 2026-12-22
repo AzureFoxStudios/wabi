@@ -720,13 +720,19 @@ async fn get_ai_space(
     let read = crate::ai_spaces::load(&state.config.data_dir);
     let effective = crate::ai_spaces::room_state(&state, &channel).await;
     let parents = crate::ai_spaces::voice_parents(&state, &channel).await;
-    Ok(Json(match (read, effective, parents) {
-        (Ok(spaces), Ok(Some(effective)), Ok(parents)) => json!({
-            "follows": spaces.followed(&parents).0, "followsRoom": spaces.followed(&parents).1,
-            "channelId": channel_id, "mode": spaces.own_mode(&channel_id), "effective": effective.mode,
+    // A voice room whose parent is gone is closed until it is marked itself.
+    let follows = match (&read, &parents) {
+        (Ok(spaces), Ok(parents)) => spaces.followed(parents),
+        _ => (crate::ai_spaces::SpaceMode::Human, true),
+    };
+    let effective = effective.ok().flatten().map_or(crate::ai_spaces::SpaceMode::Human, |effective| effective.mode);
+    Ok(Json(match read {
+        Ok(spaces) => json!({
+            "follows": follows.0, "followsRoom": follows.1,
+            "channelId": channel_id, "mode": spaces.own_mode(&channel_id), "effective": effective,
             "default": spaces.default, "unreadable": false, "adminsMayMark": admins_may_mark, "bots": bots_json(&bots),
         }),
-        _ => json!({
+        Err(_) => json!({
             "channelId": channel_id, "mode": null, "effective": "human", "default": null, "unreadable": true,
             "adminsMayMark": admins_may_mark, "bots": bots_json(&bots),
         }),
@@ -789,7 +795,7 @@ async fn ai_space_marking_refusal(state: &AppState, actor: i64) -> Option<Respon
     if !state.is_admin(actor).await {
         return Some(json_error(StatusCode::FORBIDDEN, "Admin access required"));
     }
-    if !state.admins_may_mark_ai_spaces().await {
+    if !crate::ai_spaces::may_mark_rooms(state, actor).await {
         return Some(json_error(StatusCode::FORBIDDEN, "The owner has not allowed admins to mark rooms"));
     }
     None
@@ -901,37 +907,46 @@ async fn reset_ai_spaces(State(state): State<Arc<AppState>>, headers: HeaderMap)
         Err(error) => { tracing::error!(%error, "AI space reset failed"); return json_error(StatusCode::SERVICE_UNAVAILABLE, "Room AI settings could not be reset"); }
     }
     tracing::info!(actor, "unreadable AI space file set aside and reset");
+    // Until now every room was closed to AI accounts.
+    if let (Ok(spaces), Ok(channels)) = (crate::ai_spaces::load(&state.config.data_dir), state.wdb.list_channels(None).await) {
+        announce_ai_spaces(&state, actor, &Default::default(), &crate::ai_spaces::effective_rooms(&spaces, &channels), false).await;
+    }
     if let Some(io) = state.socket_io() {
         let _ = io.broadcast().emit("ai-space-default-updated", &json!({})).await;
     }
     Json(json!({ "reset": true, "default": crate::ai_spaces::SpaceMode::Ai })).into_response()
 }
 
-/// After a saved change, with no lock held: one bot log line for each bot in
-/// each room that opened or closed, and, with `name_rooms`, one signal to the
-/// people who can see that room. Returns the bots that lost or regained a room.
 async fn announce_ai_space_change(
     state: &Arc<AppState>, actor: i64, before: &crate::ai_spaces::AiSpaces, after: &crate::ai_spaces::AiSpaces,
     channels: &[wabidb::domain::Channel], name_rooms: bool,
 ) -> Vec<Value> {
-    let was = crate::ai_spaces::effective_rooms(before, channels);
+    announce_ai_spaces(state, actor, &crate::ai_spaces::effective_rooms(before, channels),
+        &crate::ai_spaces::effective_rooms(after, channels), name_rooms).await
+}
+
+/// After a saved change, with no lock held: one bot log line for each bot in
+/// each room that opened or closed, and, with `name_rooms`, one signal to the
+/// people who can see that room. Returns the bots that lost or regained a room.
+pub(crate) async fn announce_ai_spaces(
+    state: &AppState, actor: i64, was: &std::collections::BTreeMap<String, crate::ai_spaces::Effective>,
+    now: &std::collections::BTreeMap<String, crate::ai_spaces::Effective>, name_rooms: bool,
+) -> Vec<Value> {
     let mut affected: std::collections::BTreeMap<u64, String> = Default::default();
-    for (room, now) in crate::ai_spaces::effective_rooms(after, channels) {
-        let changed = was.get(&room).is_none_or(|was| was.mode != now.mode);
-        if changed {
-            let event = match now.mode {
-                crate::ai_spaces::SpaceMode::Human => "ai_space_closed",
-                crate::ai_spaces::SpaceMode::Ai => "ai_space_opened",
-            };
-            match room_bots(state, &room).await {
-                Ok(bots) => for (bot, name) in bots {
-                    state.bot_policy.record(crate::bot_policy::AuditEvent::new(bot, event).channel(&room).actor(actor)).await;
-                    affected.insert(bot, name);
-                },
-                Err(error) => tracing::warn!(%error, room, "AI space change saved, but the room's bots could not be listed for the bot log"),
-            }
+    for (room, now) in now {
+        if was.get(room).is_some_and(|was| was.mode == now.mode) { continue; }
+        let event = match now.mode {
+            crate::ai_spaces::SpaceMode::Human => "ai_space_closed",
+            crate::ai_spaces::SpaceMode::Ai => "ai_space_opened",
+        };
+        match room_bots(state, room).await {
+            Ok(bots) => for (bot, name) in bots {
+                state.bot_policy.record(crate::bot_policy::AuditEvent::new(bot, event).channel(room).actor(actor)).await;
+                affected.insert(bot, name);
+            },
+            Err(error) => tracing::warn!(%error, room, "AI space change saved, but the room's bots could not be listed for the bot log"),
         }
-        if name_rooms && (changed || before.own_mode(&room) != after.own_mode(&room)) {
+        if name_rooms {
             if let Some(io) = state.socket_io() {
                 crate::socketio::emit_to_channel_viewers(&io, state, &[room.as_str()], None, "ai-space-updated",
                     &json!({ "channelId": room, "effective": now.mode })).await;

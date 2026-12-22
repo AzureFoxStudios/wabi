@@ -144,6 +144,13 @@ export async function planSave(
 	return steps;
 }
 
+/** Why a save failed, in words: the server's refusal, or that nobody can tell. */
+export function saveProblem(t: Translate, error: unknown): string {
+	const status = record(error).status;
+	if (typeof status !== 'number') return t('ai_space.save_unknown');
+	return error instanceof Error && error.message ? error.message : t('ai_space.save_failed');
+}
+
 export type AiSpaceRequest = { server: string; token: string; fetch?: typeof fetch };
 
 async function call(request: AiSpaceRequest, path: string, init: RequestInit = {}): Promise<unknown> {
