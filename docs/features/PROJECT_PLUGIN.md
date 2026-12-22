@@ -411,6 +411,32 @@ connector stops when it is given this option.
 The Node versions (`scripts/wabi-project-mcp.mjs` and `scripts/wabi-project-plugin.mjs`)
 take the same option.
 
+### If Wabi is behind a reverse proxy
+
+Wabi limits requests per sender address and per route, before it looks at any sign-in.
+This connection asks for `/api/bot/rooms` before every call. If Wabi does not know your
+proxy, all visitors share one address with each other and with a connector on the same
+machine. A stranger who calls that route all the time then makes every call of the AI
+fail with "Wabi limits how many requests it takes (429)".
+
+So tell the Wabi server which proxy is yours, and restart it:
+
+```bash
+WABI_TRUSTED_PROXIES=127.0.0.1/32
+```
+
+- Use the address from which the proxy reaches Wabi. In Docker that is the proxy's
+  address on the container network. Separate more than one with commas.
+- Always write the part after the slash: `/32` for one IPv4 address, `/128` for one IPv6
+  address. Wabi ignores an entry without it, and says nothing about it.
+- The proxy must add the visitor's address to `X-Forwarded-For`. Caddy does; for nginx add
+  `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`. Wabi does not use
+  `X-Real-IP` for this.
+- List only proxies you run. Wabi believes what a listed proxy says about an address.
+
+People who reach Wabi from the same address as the connector, for example from the same
+home network, still share its limit.
+
 ### Not covered
 
 - private chats, the personal Planner, Lore files, a terminal;

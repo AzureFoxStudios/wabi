@@ -105,6 +105,9 @@ allowed the bot to post unasked), and use forum threads.
   and prints `Whole-server mode is on: ...` at the start.
 - The instructions to the AI are guidance. The server is the lock.
 - A Wabi server without `GET /api/bot/rooms` gets one sentence that says it is too old.
+- If Wabi is behind a reverse proxy, name that proxy in the server's
+  `WABI_TRUSTED_PROXIES`, with its `/32`. Otherwise a stranger can use up the request
+  limit that this connection needs.
 
 Read [what it reaches and what it does not](../../docs/features/PROJECT_PLUGIN.md#one-connection-for-a-whole-server-off-unless-you-add-it)
 before you turn it on.
@@ -159,6 +162,9 @@ Stdio retains all 10 tools; hosted MCP adds `connection_profile` (11 total). Wit
 MCP protocol versions, tool descriptions, schemas, annotations, errors, scoped
 Project paths, unverified runtime labels and code-link guidance are retained.
 Package creation refuses an existing output directory and embeds no credential.
+
+No write is sent twice. One exception is outside this code: the HTTP client inside Node
+repeats a request that is answered with status 421. Wabi never sends 421.
 
 The agent commands remain `list-cards`, `list-pages`, `create-card`,
 `set-card-status`, `claim-card`, `assign-card`, `create-page`, and `ping`.
