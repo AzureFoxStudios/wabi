@@ -27,7 +27,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Stands: Built. Fixed on the branch in cb1475b. Not merged, not deployed.
 - **channel-delete question.** May any admin delete a whole community channel, including the owner's?
   - Decided (your decision): In place today: any admin can still delete a whole community channel, including the owner's. This breaks the rank rule and was not fixed. The owner's later replies on 10 December settled the question; these lines do not say how.
-  - Stands: Not stated in the record. Said to be settled by the owner but still listed as not fixed. No build is named in these lines.
+  - Stands: Built (`3eb4dee`, 22 December; on the audit branch, not in `main`, not live). Only the owner deletes a community channel, unless the owner lets admins do it. See answer 47.
 - **Rank rule.** Who has the last word on a server, and who may use staff powers on whom?
   - You said: "if he doesn't want responsibility he should not be running the service; that's why there's a transfer ability / a private shouldn't be able to shut the president up by an order / standard logic and good leadership structuring"
   - Decided (your decision): The owner is the final authority on a server. The file reads the owner's words as six rules (next entries). The rules only add refusals. They give no account a new power, except through the owner's 'Admins can act on other admins' switch. This also settles two earlier open items: an admin removing another admin's role, and lifting a voice mute without a rank check.
@@ -69,10 +69,10 @@ Six readers drew these out of the working record. A second reader corrected the 
 - **Deleting a whole community channel.** Who may delete a whole community channel?
   - Decided (your decision): A setting the owner changes, so one owner can keep it to themselves and another can leave it to staff. The default is the agent's reading (next entry).
   - Then (the agent's choice, open to your correction): Agent's reading of the default: owner only, as rank rule 5 implies; the owner can open it to admins.
-  - Stands: Not stated in the record.
+  - Stands: Built (`3eb4dee`, 22 December; on the audit branch, not in `main`, not live). See answer 47.
 - **channel deletion.** Who may change the setting for deleting a whole community channel, and is a second password prompt needed?
   - Decided (the agent's choice, open to your correction): Only the owner changes it. There is no second password prompt.
-  - Stands: Not stated in the record. No commit named in these lines.
+  - Stands: Built (`3eb4dee`, 22 December; on the audit branch, not in `main`, not live): `q47-server-channel-deletion-switch` and `q47-ui-channel-deletion-switch`.
 
 ### The "admins can act on other admins" switch
 
@@ -128,7 +128,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Stands: Built. `641a114` and `c24e053`, repaired in `3a576f1`: a code made by an admin who has since been banned or is no longer an admin is refused too; on the audit branch since 22 December (merge `6f7ea70`), not live. Not tried with a real call machine.
 - **Where two plans disagreed: the 'Admins may delete channels' switch.** Where does the 'Admins may delete channels' switch sit?
   - Decided (the agent's choice, open to your correction): Settled by the agent: the switch is mounted in the Channels section only.
-  - Stands: Queued. Planned; nothing built is named.
+  - Stands: Built in Admin, Channels (`3eb4dee`, 22 December; on the audit branch, not in `main`, not live).
 - **D4.** Should adding call helper machines start at 'the owner with admins' or at 'the owner alone', and are paired machines kept when the owner switches to 'alone'?
   - You said: "D4a I don't get it. but it sounds pre-answered?"
   - Decided (your decision): (a), as planned: the owner and admins can add one, with a switch to 'the owner alone'. The file says the owner is right that this was already answered: 'hosting powers' stay with the owner and admins.
@@ -222,7 +222,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Decided (your decision): The owner's answer: a setting. The default is the agent's reading (next entry).
   - Then (the agent's choice, open to your correction): Agent's reading of the default: refuse look-alike names and list existing clashes for the owner; the owner can relax it to exact copies only. As built, a new name or handle, or a rename, that looks like another account's is refused on every path: registration, guest names, profile renames and bots. The service bot `hermes-bot` is checked only for an exact copy.
   - Then (the agent's choice, open to your correction): Only the owner sees the list of look-alike names. Only the owner relaxes the check.
-  - Stands: Partly built: 5 tasks; 1 built (8c2), 4 queued (8e, 8f). Round 8c2 (9363348). Repair 8b5be45 is partly fixed: the server hole closed, the web screen's refusal text not. Not merged, not deployed.
+  - Stands: Built: 5 tasks. The refusal in round 8c2 (9363348, in `main` and live); the setting, the list of look-alike names and the screens at `3eb4dee`, 22 December; on the audit branch, not in `main`, not live. Some country flags that are drawn alike are not found.
 - **Question 10.** What happens when staff reset a member's password?
   - Decided (your decision): The member is told that staff reset their password, and a record is kept (second reply). The admin reset stays the recovery path, because Wabi has no email on purpose. As built on the server, the reset is written to a file before the password changes; if it cannot be written, the reset is refused. Only the owner can list the record. No screen shows the notice, so today no member is actually told.
   - Then (the agent's choice, open to your correction): The agent's choice for 10: the record is kept in a sidecar file (`staff-password-resets-v1.json`), not in a stored database record. No entry is ever dropped.
@@ -300,13 +300,13 @@ Six readers drew these out of the working record. A second reader corrected the 
 
 - **Question 13.** What does a channel mute cover, and what comes after it?
   - Decided (the agent's choice, open to your correction): Agent's reading of an owner answer phrased as a question: a channel mute belongs to one channel and stops every kind of posting that channel offers. A timeout is the next step (all channels), then a ban.
-  - Stands: Queued: 2 tasks; 2 queued (8d).
+  - Stands: Built: 2 tasks (`776388b`, 22 December; on the audit branch, not in `main`, not live). A mute stops every kind of writing in its channel, a timeout in every community channel; a ban comes after that.
 - **Question 16.** Do the word filters apply to admins?
   - Decided (your decision): The owner's answer: a setting. The default is the agent's reading (next entry).
   - Then (the agent's choice, open to your correction): Agent's reading of the default, from the owner's view that staff should not fight their own structure: the word filters skip admins as they skip the owner. Stricter choices: block an admin's message only, or apply the full rule as for members.
   - Then (the agent's choice, open to your correction): No. Until someone saves the setting, the word filters skip admins.
   - Then (the agent's choice, open to your correction): Only the owner changes it. There is no second password prompt.
-  - Stands: Queued: 2 tasks; 2 queued (8e, 8f). No commit named in these lines.
+  - Stands: Built: 2 tasks (`776388b`, 22 December; on the audit branch, not in `main`, not live). The owner chooses in Admin, Safety: skip admins (used when nothing was saved), only block the message, or the full rule.
 - **Question 17.** Who sees reports, and who handles them?
   - Decided (your decision): Moderators keep seeing every report, as today. A setting chooses who handles reports: moderators and admins (the default) or admins only.
   - Then (the agent's choice, open to your correction): Moderators and admins handle reports until someone saves a different choice.
@@ -320,20 +320,20 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Stands: Built. Fixed on the branch. Not merged, not deployed.
 - **admins switch (known limit).** Can an admin still reach another admin through server safety rules?
   - Decided (the agent's choice, open to your correction): Known limit, older than the switch and unchanged by it: any admin can save a server safety rule whose Timeout or Ban action then applies to other admins who post a matching server-readable message. Only the owner's messages skip the safety rules.
-  - Stands: Not stated in the record. Left as it is; these lines plan no change. Row 16 is about word filters and admins, but these lines do not link the two.
+  - Stands: Settled by answer 16 (`776388b`, 22 December; on the audit branch, not in `main`, not live): with nothing saved, safety rules skip an admin's own messages, so a rule cannot be used against another admin unless the owner chooses "full rule".
 - **Fifth reply, question 2.** Does a timeout apply only where it was given, or everywhere?
   - You said: "2a"
   - Decided (your decision): (a): everywhere. Agent's reading: every community channel. Private chats are not touched, because server rank gives no power there (rank rule 7).
-  - Stands: Queued and held: 9 tasks; 8 queued (8e, 8f). Tasks are in the build order; nothing built is named. D3 in the eighth reply later released two held tasks and dropped one.
+  - Stands: Built (`776388b`, 22 December; on the audit branch, not in `main`, not live). A timeout given in one community channel holds in all of them. One task was dropped by D3 in the eighth reply.
 - **Timeouts (2).** How is a server-wide timeout enforced?
   - Decided (the agent's choice, open to your correction): Enforced when a write is checked. The stored one-channel lines are read as 'any community timeout', and nothing stored changes. Private chats are not touched.
-  - Stands: Queued. Planned; nothing built is named.
+  - Stands: Built (`776388b`, 22 December; on the audit branch, not in `main`, not live): one question, `channel_access::active_timeout`, that every write asks.
 - **Timeouts (2): word-filter timeouts.** Do word-filter timeouts become server-wide as well?
   - Decided (the agent's choice, open to your correction): Word-filter timeouts become server-wide too and are capped at seven days.
-  - Stands: Queued. Planned; nothing built is named. Also put to the owner as a question.
+  - Stands: Built (`776388b`, 22 December; on the audit branch, not in `main`, not live). They hold everywhere too, and last seven days at most.
 - **Timeouts (2): lifting from a report.** What does lifting a timeout from a report end?
   - Decided (the agent's choice, open to your correction): As first planned: lifting from a report still ends only that report's timeout, and the answer says how many others remain. The owner's D3 answer replaced this: lifting ends every community timeout on that member.
-  - Stands: Queued and held: 1 task; . Replaced by D3 in the eighth reply. The task f2-case-lift-reports-remaining is dropped.
+  - Stands: Built as D3 says (`776388b`, 22 December; on the audit branch, not in `main`, not live): one lift ends every community timeout of that member. The task f2-case-lift-reports-remaining is dropped.
 - **Found while planning: a voice-room ban names breakouts (real, low).** What is a person banned from a voice room through a report told about its breakouts?
   - Decided (the agent's choice, open to your correction): Today the banned person is sent the ids, not the names, of that room's breakouts, including ones they could no longer open. Fix planned: only breakouts they could open before the ban.
   - Stands: Queued: 1 task; 1 queued (8d). In the build order, not built yet.
@@ -343,12 +343,12 @@ Six readers drew these out of the working record. A second reader corrected the 
     - This replaces an earlier reading: Changes the agent's planning choice that lifting from a report ends only that report's timeout and says how many remain. The task f2-case-lift-reports-remaining is dropped, because after a lift nothing remains to report.
   - Then (the agent's choice, open to your correction): Staff who outrank a member see a small card in the member's profile while the member is timed out: until when, and whether a report or a safety rule was behind it. One button ends all of that member's community timeouts. Bans, channel mutes and private chats are not touched. The member gets no notice. Someone who cannot act on the member never sees the card.
   - Then (the agent's choice, open to your correction): With the admins switch on, an admin sees the card but cannot end a timeout the owner placed, or one with no record of who placed it.
-  - Stands: Queued and held: 5 tasks; 4 queued (8e, 8f). Part of the four d3- tasks; none built yet.
+  - Stands: Built: 4 tasks (`776388b`, 22 December; on the audit branch, not in `main`, not live). Staff above a member see and end their timeouts from the member's profile.
 - **V1.** Should a timeout take the person out of a voice call?
   - You said: "V1 I guess it depends. I read timeout as people are mad at the target and want them to be disciplined by isolation? there's enough tools to force them to not speak already so I guess it would in theory boot them from call? does that sound logical?"
   - Decided (your decision): The owner leans to yes; the agent answered in chat: yes, a timeout is isolation. Reading: while a community timeout is active, the person is taken out of community voice rooms and their breakouts, on the built-in relay and on LiveKit, and cannot join one. When it ends they may join again; nobody is put back automatically. Reading text channels is unchanged. DM and group calls are not touched.
     - This replaces an earlier reading: Replaces the earlier plan (f2- tasks), in which a timed-out person stayed in the call and could only listen. The owner's answer 19, "Timeout probably stops them being in call right?", had been read as "stops them speaking". The recommendation on L749 was to keep listening only.
-  - Stands: Queued: 2 tasks; 2 queued (8e). f2-livekit-grants-follow-timeout-everywhere and f2-voice-roster-follows-timeout are re-planned read-only, with a second reader, and are not built as they stand.
+  - Stands: Built (`776388b`, 22 December; on the audit branch, not in `main`, not live). A timed-out person is taken out of every community voice room and cannot come in, not even to listen, until it ends. It replaces f2-livekit-grants-follow-timeout-everywhere and f2-voice-roster-follows-timeout. LiveKit was tested against a stand-in only.
 
 ### Voice and calls
 
@@ -508,11 +508,11 @@ Six readers drew these out of the working record. A second reader corrected the 
 
 - **Question 23.** Who may pin in a private chat or group?
   - Decided (your decision): Everyone in a private chat or group can pin. An idea came with it: a group leader who controls a group. Planning checks whether groups already have a creator who could hold that; otherwise it is recorded only.
-  - Stands: Queued: 1 task; 1 queued (8d). This is the point left for the owner when pinning was narrowed on 9 December.
+  - Stands: Built (`2ecd7ea`, 22 December; on the audit branch, not in `main`, not live). Every participant of a DM or group may pin and unpin there.
 - **Question 24.** What does deleting a private chat do?
   - Decided (your decision): It removes the chat only for the person who deleted it, and it does not come back for them. The other person keeps their history until they delete it or it expires. Deleting a single message erases it on the server for everyone. Expired messages never return on reopen; that defect is fixed regardless. Nothing reaches into another person's device (second reply).
     - This replaces an earlier reading: The file marks the owner's answer as changed from the recommendation.
-  - Stands: Partly built: 5 tasks; 1 built (8c2), 4 queued (8d, 8f). Defect fix built in round 8c2 (d96d3e2). These lines call row 24 built 'in part'. Not merged, not deployed.
+  - Stands: Built: 5 tasks. The defect fix in round 8c2 (d96d3e2, in `main` and live); the rest at `2ecd7ea`, 22 December; on the audit branch, not in `main`, not live. Deleting a DM removes it for the person who deletes it; the server erases it once both have.
 - **empty recipient list guard.** What happens to a private message whose list of recipients ends up empty?
   - Decided (the agent's choice, open to your correction): It now goes to nobody. Before, it went to every connected socket. This guard is not an owner question; it was built with build round 8b1.
   - Stands: Built. Built in c60fe40 (round 8b1). Not merged, not deployed.
@@ -575,13 +575,13 @@ Six readers drew these out of the working record. A second reader corrected the 
 - **Question 14.** Who may post in Announcement channels?
   - Decided (your decision): Only moderators and above post in Announcement channels. Members read and react, nothing else. Built so far: only a moderator, an admin or the owner can send or edit a message, start or reply to a forum thread, edit a forum post or promote a message to Lore there. Members, guests and bots are refused. The admins switch does not change it.
     - This replaces an earlier reading: The fifth reply added to the first answer: members read and react, nothing else.
-  - Stands: Partly built: 8 tasks; 1 built (8b2), 7 queued (8d, 8e, 8f). Message part built in round 8b2 (2d6d247; a repair in 564a1ad). These lines name no other part as built. Not merged, not deployed.
+  - Stands: Built: 8 tasks. The message part in round 8b2 (2d6d247, in `main` and live); every other way of writing, and the screens, at `3eb4dee`, 22 December; on the audit branch, not in `main`, not live. No screen creates an Announcement channel yet.
 - **Question 25.** Who may send me direct file offers?
   - You said: "accepted friends"
   - Decided (your decision): A per-person setting: who may send me file offers. The choices are anybody, people I share a DM or group with, or nobody. The default is the agent's reading (next entry).
   - Then (the agent's choice, open to your correction): Agent's reading of the default: people I share a DM or group with.
   - Then (the agent's choice, open to your correction): The middle choice is accepted friends, the owner's own word. Wabi already has friend requests. It is the default.
-  - Stands: Queued: 2 tasks; 2 queued (8e, 8f). No commit named in these lines.
+  - Stands: Built: 2 tasks (`2ecd7ea`, 22 December; on the audit branch, not in `main`, not live). Anybody, accepted friends or nobody; accepted friends while nothing was chosen.
 - **Question 30.** Who may delete a wiki page?
   - Decided (your decision): Its author or a moderator and above. As built, only the author, or a server moderator, admin or the owner who strictly outranks the author, outside DMs and groups, can delete it. Guests and bots delete only their own pages. The admins switch does not reach it. Channel, project and channel-role creators without server staff rank lose the ability to delete other people's pages.
   - Stands: Built: 1 task; 1 built (8b2). Round 8b2 (fd06cd6), 11 December. Not merged, not deployed.
@@ -594,7 +594,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Stands: Partly built: 2 tasks; 1 built (8b2), 1 held. Settled in round 8b2 by leaving the route as it is (caa61e9).
 - **peer-to-peer file offers.** Peer-to-peer file offers are sent with no check that the two people have any relationship. Change it?
   - Decided (the agent's choice, open to your correction): Not asked on 8 December. Left unchanged and reported.
-  - Stands: Not stated in the record. These lines give no later status for it. Row 25 of the answers table (outside this part) looks like where it was later asked.
+  - Stands: Built as answer 25 (`2ecd7ea`, 22 December; on the audit branch, not in `main`, not live).
 - **L14.** An upload can be started without naming a channel. Change it?
   - Decided (the agent's choice, open to your correction): Not asked on 8 December. Left unchanged and reported.
   - Stands: Not stated in the record. These lines give no later status under this id.
@@ -604,10 +604,10 @@ Six readers drew these out of the working record. A second reader corrected the 
 - **Fifth reply, question 3.** What may members still do in an Announcement channel?
   - You said: "3a"
   - Decided (your decision): (a): read and react, nothing else.
-  - Stands: Queued: 6 tasks; 6 queued (8d, 8e, 8f). This released the held Announcement task. It is in the build order; nothing built is named.
+  - Stands: Built (`3eb4dee`, 22 December; on the audit branch, not in `main`, not live). Members read, react and remove their own things.
 - **Announcement channels (3).** What exactly may members, guests and bots do in an Announcement channel?
   - Decided (the agent's choice, open to your correction): Members, guests and bots read, react and remove their own earlier work. Everything that adds or changes content is for moderators and above: uploads, gallery, albums, wiki, forum posts and votes, boards, games, shares, and Lore writes in a repository bound to the channel, whatever Lore role or item grant the member holds.
-  - Stands: Queued. Planned; nothing built is named.
+  - Stands: Built (`3eb4dee`, 22 December; on the audit branch, not in `main`, not live). Every write check in the server is listed with its reason in `announcement_write_sites_contract.rs`, so a new one cannot be missed.
 - **Found while planning: an upload labelled with a room the uploader cannot open (real, low).** May someone upload a file labelled with a room they cannot open, or a made-up private chat?
   - Decided (the agent's choice, open to your correction): No. Such an upload through the fingerprint route now gets 403 'channel tag refused', the same for every reason, and nothing is stored. Before, the label decided nothing, but it would have hidden the file from admins once private-chat files are hidden. Blobs stored earlier keep their labels. Taken by the agent on the cautious side.
   - Stands: Built: 1 task; 1 built (8c1). Built in 158cef1. In `main` and live since 22 December. It was already in the backlog as blobs-sync-service-access#2.
@@ -685,7 +685,7 @@ Six readers drew these out of the working record. A second reader corrected the 
 - **Question 26.** Not spelled out in these lines. It concerns a bot adding notes, drawings and album items in a private chat.
   - Decided (your decision): The owner's answer: a toggle. How it works is the agent's reading (next entry).
   - Then (the agent's choice, open to your correction): Agent's reading: the toggle is per chat, off by default, and set by the people in the chat. A bot's notes, drawings and album items are logged as bot activity.
-  - Stands: Queued: 2 tasks; 2 queued (8e, 8f).
+  - Stands: Built: 2 tasks (`2ecd7ea`, 22 December; on the audit branch, not in `main`, not live). A switch in each DM and group, off until a person there turns it on.
 - **Question 29.** What does the owner see of the private chats a bot is in?
   - Decided (your decision): The owner's bot channel list names only ordinary channels and gives the DMs and groups the bot is in as one number. There is no bot settings page, and no screen calls this list. The owner receives the bot's key when creating or rotating it; with that key they can act as the bot and see every DM and group it is in. That cannot be hidden from the key holder.
   - Stands: Built: 1 task; 1 built (8a). Built 10 December, ba29587 to 99d2eb1. Full run after it: 1458 passed / 12 failed. Not merged, not deployed.

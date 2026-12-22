@@ -10,7 +10,7 @@ import { chromium } from 'playwright';
 import { io } from 'socket.io-client';
 import { createServer } from './browser-check-setup.mjs';
 import { emptyServer } from './disposable-server.mjs';
-import { waitForAppShell } from './smoke-shell.mjs';
+import { openAdmin as openAdminPages, openSettings, waitForAppShell } from './smoke-shell.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const password = 'Local-fixture-only-3200!';
@@ -149,9 +149,7 @@ try {
 
 	// ---- Deleting channels ----------------------------------------------------------------
 	async function openAdmin(page, name) {
-		await page.getByRole('button', { name: 'Settings', exact: true }).click();
-		await page.getByRole('dialog', { name: 'Settings', exact: true }).getByRole('tab', { name: 'Admin', exact: true }).click();
-		await page.locator('.admin-launcher .admin-destination').first().click();
+		await openAdminPages(page);
 		await adminTab(page, name);
 	}
 	async function adminTab(page, name) {
@@ -217,8 +215,7 @@ try {
 
 	// ---- The refusal says why -------------------------------------------------------------
 	const memberPage = await open(member, desktop);
-	await memberPage.getByRole('button', { name: 'Settings', exact: true }).click();
-	await memberPage.getByRole('dialog', { name: 'Settings', exact: true }).getByRole('tab', { name: 'Profile', exact: true }).click();
+	await openSettings(memberPage, 'Profile');
 	for (const taken of ['robin_fixture', 'rob\u0456n_fixture']) {
 		await memberPage.locator('#profile-display-name').fill(taken);
 		await memberPage.locator('.w-profile__savebar').getByRole('button', { name: 'Save', exact: true }).click();

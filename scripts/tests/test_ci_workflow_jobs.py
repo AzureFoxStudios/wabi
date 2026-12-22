@@ -65,6 +65,13 @@ class CiWorkflowJobsTest(unittest.TestCase):
         )
         self.assertIn(integration, block, 'features-full must run the feature-gated Lore integration tests')
         self.assertIn('core/crates/wabi-server/tests/lore_*.rs', block)
+        # Every test file with something behind the feature is in that loop: an
+        # ordinary run compiles those tests to nothing and still says "ok".
+        loop = re.search(r'for file in ((?:.|\\\n)*?); do', block).group(1).replace('\\\n', ' ').split()
+        run = {path for pattern in loop for path in ROOT.glob(pattern)}
+        gated = {path for path in (ROOT / 'core/crates/wabi-server/tests').glob('*.rs')
+                 if re.search(r'cfg!?\([^\n]*feature = "wabi-lore"', path.read_text())}
+        self.assertEqual({path.name for path in gated - run}, set(), 'Lore tests that no job runs')
         # rust-embed needs frontend/build before the server crate compiles.
         self.assertLess(build, block.index(check))
         self.assertLess(build, block.index(test))

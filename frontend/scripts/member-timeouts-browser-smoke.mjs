@@ -8,7 +8,7 @@ import { chromium } from 'playwright';
 import { io } from 'socket.io-client';
 import { createServer } from './browser-check-setup.mjs';
 import { emptyServer } from './disposable-server.mjs';
-import { waitForAppShell } from './smoke-shell.mjs';
+import { openAdmin, waitForAppShell } from './smoke-shell.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const server = await emptyServer();
@@ -77,12 +77,7 @@ try {
 
 	// ---- the owner: Admin
 	const admin = await open(owner);
-	await admin.getByRole('button', { name: 'Settings', exact: true }).click();
-	const settings = admin.getByRole('dialog', { name: 'Settings', exact: true });
-	await settings.getByRole('tab', { name: 'Admin', exact: true }).click();
-	await settings.locator('.admin-launcher .admin-destination').first().click();
-	const pages = admin.locator('.admin-center-stage nav button');
-	await pages.first().waitFor();
+	const pages = await openAdmin(admin);
 	const go = async (selector) => {
 		for (let index = 0; index < await pages.count(); index++) {
 			await pages.nth(index).click();

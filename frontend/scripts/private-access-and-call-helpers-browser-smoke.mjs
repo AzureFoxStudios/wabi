@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { createServer } from 'vite';
 import { emptyServer } from './disposable-server.mjs';
-import { waitForAppShell } from './smoke-shell.mjs';
+import { openAdmin, openSettings, waitForAppShell } from './smoke-shell.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const pictures = process.env.WABI_SMOKE_SCREENSHOTS;
@@ -93,12 +93,7 @@ try {
 		});
 	}, member.id);
 
-	await page.getByRole('button', { name: 'Settings', exact: true }).click();
-	const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
-	await settings.getByRole('tab', { name: 'Admin', exact: true }).click();
-	await settings.locator('.admin-launcher .admin-destination').first().click();
-	const pages = page.locator('.admin-center-stage nav button');
-	await pages.first().waitFor();
+	const pages = await openAdmin(page);
 	// Both panels are on this page. Its first opening compiles it, which takes long next to other checks.
 	const labels = (await pages.allInnerTexts()).map((text) => text.trim());
 	const infrastructure = labels.findIndex((text) => text.split('\n')[0].trim() === 'Infrastructure');
@@ -170,9 +165,7 @@ try {
 			};
 		}, 'a'.repeat(64)); // the owner's device
 		if (name === 'holder') await card.route('**/api/addons/tailcat/connect', (route) => route.fulfill({ json: { enabled: true, registered: false, address: null, pipePort: 1 } }));
-		await card.getByRole('button', { name: 'Settings', exact: true }).click();
-		const dialog = card.getByRole('dialog', { name: 'Settings', exact: true });
-		await dialog.getByRole('tab', { name: 'Privacy & security', exact: true }).click();
+		await openSettings(card, 'Privacy & security');
 		const section = card.locator('section.tailcat');
 		if (name === 'guest') {
 			await section.getByText('Private access is for registered members').waitFor();

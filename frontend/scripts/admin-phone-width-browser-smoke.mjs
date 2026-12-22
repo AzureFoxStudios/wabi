@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { createServer } from './browser-check-setup.mjs';
 import { emptyServer } from './disposable-server.mjs';
-import { waitForAppShell } from './smoke-shell.mjs';
+import { openAdmin, waitForAppShell } from './smoke-shell.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const server = await emptyServer();
@@ -37,12 +37,7 @@ try {
 	}, { backend, account });
 	await page.goto(`http://127.0.0.1:${vite.httpServer.address().port}`, { waitUntil: 'networkidle' });
 	await waitForAppShell(page);
-	await page.getByRole('button', { name: 'Settings', exact: true }).click();
-	const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
-	await settings.getByRole('tab', { name: 'Admin', exact: true }).click();
-	await settings.locator('.admin-launcher .admin-destination').first().click();
-	const pages = page.locator('.admin-center-stage nav button');
-	await pages.first().waitFor();
+	const pages = await openAdmin(page);
 	await page.setViewportSize({ width: 320, height: 740 });
 
 	const languages = await page.evaluate(async () => (await import('/src/lib/i18n/index.ts')).getAvailableLocales().map(({ code }) => code));

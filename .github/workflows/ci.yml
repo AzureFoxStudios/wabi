@@ -208,10 +208,15 @@ jobs:
 
       # The Lore integration tests are feature-gated (#![cfg(feature = "wabi-lore")]),
       # so `cargo test --workspace` compiles them to nothing. Run each file here.
+      # test_ci_workflow_jobs.py fails when a file with such a test is missing.
       # wabi_sync_contract.rs runs the wabi-sync client against the real router.
       - name: Lore integration tests
         run: |
-          for file in core/crates/wabi-server/tests/lore_*.rs core/crates/wabi-server/tests/wabi_sync_contract.rs; do
+          for file in core/crates/wabi-server/tests/lore_*.rs \
+            core/crates/wabi-server/tests/ai_space_lore_contract.rs \
+            core/crates/wabi-server/tests/authz_default_deny_contract.rs \
+            core/crates/wabi-server/tests/bots_paused_contract.rs \
+            core/crates/wabi-server/tests/wabi_sync_contract.rs; do
             cargo test --locked -p wabi-server --features wabi-lore --test "$(basename "$file" .rs)"
           done
 
