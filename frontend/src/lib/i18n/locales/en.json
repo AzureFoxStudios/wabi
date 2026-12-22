@@ -6377,7 +6377,8 @@
     "no_match": "No conversations match",
     "no_match_text": "Nothing here is called “{query}”. Try another name.",
     "clear_search": "Clear search",
-    "conversation_actions": "Conversation actions"
+    "conversation_actions": "Conversation actions",
+    "refused_guest_call": "Guests cannot start calls. You can join a call that a member has started, or register an account."
   },
   "theme_c": {
     "panel_server_rail": "Server Rail",

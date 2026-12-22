@@ -6377,7 +6377,8 @@
     "no_match": "Ninguna conversación coincide",
     "no_match_text": "Aquí no hay nada llamado “{query}”. Prueba con otro nombre.",
     "clear_search": "Borrar búsqueda",
-    "conversation_actions": "Acciones de la conversación"
+    "conversation_actions": "Acciones de la conversación",
+    "refused_guest_call": "Los invitados no pueden iniciar llamadas. Puedes unirte a una llamada que haya iniciado un miembro, o registrar una cuenta."
   },
   "theme_c": {
     "panel_server_rail": "Barra de servidores",

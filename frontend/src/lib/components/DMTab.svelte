@@ -3,7 +3,7 @@
 	import { openGames } from '$lib/games/navigation';
 	import { createEventDispatcher } from 'svelte';
 	import { channels, channelMessages, channelUnreadCounts, currentUser, users, serverMembers, connected, createDM, deleteDM, leaveGroup, socket, joinChannel } from '$lib/socket';
-	import { dmRefusalKey, isGuestAccount } from '$lib/guestAccount';
+	import { callRefusalKey, dmRefusalKey, isGuestAccount } from '$lib/guestAccount';
 	import { layoutStore } from '$lib/layoutStore';
 	import { brandName } from '$lib/branding';
 	import { showToast } from '$lib/toast';
@@ -366,16 +366,15 @@
 			});
 		} catch (error) {
 			console.warn(`[Call] group ${withVideo ? 'video' : 'voice'} call failed to start:`, error);
-			showToast(withVideo
-				? $_('dm.call_video_failed_perm')
-				: $_('dm.call_failed_perm'), 'error');
+			showToast($_(callRefusalKey(error)
+				?? (withVideo ? 'dm.call_video_failed_perm' : 'dm.call_failed_perm')), 'error');
 		}
 	}
 
 	function buildConversationActions(channel: Channel, other: User | null): ConversationAction[] {
 		const actions: ConversationAction[] = [];
 
-		if (channel.type === 'dm' && other) {
+		if (channel.type === 'dm' && other && !viewerIsGuest) {
 			actions.push(
 				{
 					id: 'voice',

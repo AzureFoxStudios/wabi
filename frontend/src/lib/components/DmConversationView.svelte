@@ -25,6 +25,7 @@
   import { normalizeMessageRetentionDuration } from '../../../../shared/messageRetention.js';
   import { brandName } from '$lib/branding';
   import { callMode, incomingCall, isInCall, outgoingCall } from '$lib/callingStateStores';
+  import { callRefusalKey, isGuestAccount } from '$lib/guestAccount';
   import { startCall, startGroupCall, type GroupCallRingingTarget } from '$lib/calling';
   import { getUserIdentityKey } from '$lib/localNicknames';
   import { showToast } from '$lib/toast';
@@ -491,7 +492,7 @@
   $: callWord = callActive ? (Boolean($outgoingCall) && !$isInCall ? $_('chat_header.calling') : $_('chat_header.call_active')) : '';
   $: callBlockedWord = callBlocked ? (callWord || $_('dmconv.another_call')) : '';
   $: callTarget = isGroup ? (channel?.name || $_('dmconv.the_group')) : channelDisplayName;
-  $: canCall = Boolean($socket) && (isGroup ? channel?.type === 'group' : Boolean(otherUser));
+  $: canCall = Boolean($socket) && (isGroup ? channel?.type === 'group' : Boolean(otherUser) && !isGuestAccount($currentUser));
 
   async function startConversationCall(withVideo: boolean): Promise<void> {
     const live = $socket;
@@ -523,7 +524,8 @@
       }
     } catch (error) {
       console.warn(`[Call] ${isGroup ? 'group' : 'DM'} ${withVideo ? 'video' : 'voice'} call failed to start:`, error);
-      showToast(dmCallStartError(error, withVideo), 'error');
+      const refused = callRefusalKey(error);
+      showToast(refused ? $_(refused) : dmCallStartError(error, withVideo), 'error');
     }
   }
 
