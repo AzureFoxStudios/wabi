@@ -94,38 +94,29 @@ WABI_HOST=100.x.x.x  # your tailscale IP
 
 ---
 
-## Scale 3: Named Tunnel (Domain, No Server)
+## Scale 3: A Domain Without Your Own Server Room
 
-**What:** Give your localhost/LAN setup a real domain name without hosting on a server.
+**What:** Give the machine at home a real domain name with HTTPS.
 
-**Stack:**
-- Cloudflare Tunnel (`cloudflared`) — free
-- OR: ngrok free tier
-- Your own domain (Cloudflare) or a generated subdomain
+**In this order** (the reasons are in [NETWORKING.md](../NETWORKING.md)):
 
-**Command (Cloudflare):**
+1. **Ports 80 and 443 forwarded to it:** go to Scale 5, the reverse proxy. Your home address
+   is then public.
+2. **No forwarded ports, or CGNAT:** a small rented relay that passes visitors home through
+   WireGuard: [RELAY_VPS_WIREGUARD.md](RELAY_VPS_WIREGUARD.md).
+3. **An option:** a Cloudflare tunnel, see [FRESH_INSTALL.md](FRESH_INSTALL.md#cloudflare-tunnel).
 
-```bash
-# Already exists in your docker-compose.yml under profiles:
-docker compose --profile tunnel --profile tunnel-quick up -d --build
+**What the relay and the tunnel hide:** your home address is not in DNS, and people who only
+open the site do not see it. The server's own outgoing requests, such as link previews, still
+come from it.
 
-# Or manually:
-cloudflared tunnel --no-autoupdate --url http://localhost:3000
-```
-
-**When:** You want a real URL to share, but still run on your machine.
-
-**Advantages:**
-- Real domain name (e.g. `wabi.yourdomain.com`)
-- Cloudflare provides SSL automatically
-- No server rental cost
-- DDoS protection from Cloudflare edge
+**What they do not hide:** HTTPS ends at the relay or at Cloudflare. Whoever runs that
+machine, a hosting company included, can read the web traffic, except what the app itself
+encrypts. Wabi's message encryption is experimental and not independently verified.
 
 **Limitations:**
-- Your machine must stay on
-- Cloudflare free tunnel gets a random subdomain unless you configure a named one
-- Bandwidth limits on free plan (100GB/mo — generous for chat)
-- Not "production" — if your machine sleeps, Wabi goes down
+- Your machine must stay on. If it sleeps, Wabi goes down.
+- A relay costs money every month. It has only the flood protection its provider gives.
 
 ---
 
@@ -180,11 +171,15 @@ docker-compose up -d --build
 **What:** Put Caddy, Nginx, or Traefik in front of Wabi. This gives you HTTPS, subdomain routing, and load balancing hooks.
 
 **Stack:**
-- Caddy (already in your docker-compose.yml as `caddy-tunnel`)
+- Caddy: `Caddyfile.proxy` with `docker-compose.proxy.yml`, ready to use
+  ([FRESH_INSTALL.md](FRESH_INSTALL.md#public-https))
 - OR: Nginx + certbot for Let's Encrypt
 - Domain pointed at your server IP
 
-**Caddyfile example:**
+**Your own Caddyfile:** normally Caddy gets the certificate by itself and needs no `tls`
+block. Only when port 80 and 443 cannot be reached does it need the DNS challenge. That takes
+a Caddy built with the plugin of your DNS provider; there is one for most providers.
+Cloudflare is only the example here:
 
 ```caddy
 wabi.yourdomain.com {
@@ -197,9 +192,9 @@ wabi.yourdomain.com {
 ```
 
 **Already in your repo:**
-- `Caddyfile.tunnel` — for Cloudflare tunnel
-- `Caddyfile.stdb` — for SpacetimeDB proxy
-- `Caddyfile.example` — general reference
+- `Caddyfile.proxy` — Wabi behind its own Caddy, also used on a rented relay
+- `Caddyfile.example` — for a Caddy installed on the machine
+- `Caddyfile.tunnel` — for the optional Cloudflare tunnel
 
 **When:** You want HTTPS, custom headers, rate limiting, or multiple services on one server.
 
@@ -244,6 +239,9 @@ PUBLIC_WS_URL=wss://api.wabi.yourdomain.com
 ---
 
 ## Scale 7: Edge-First / "Chocolate Coated Cloudflare"
+
+**This is a sketch and is not built.** Wabi has no code for any of it: no Workers, Durable
+Objects, R2 or Access. Do not plan a server around it.
 
 **What:** Push as much as possible to the edge: auth, routing, workers, Durable Objects, R2 storage.
 
@@ -328,15 +326,18 @@ Given that Wabi is:
 **The sweet spot is Scale 4 + Scale 5 + optionally Scale 6:**
 
 1. **VPS on Hetzner** ($3.79/mo CX11) or **home server**
-2. **Caddy reverse proxy** for auto-SSL (already in your compose)
-3. **Custom domain** pointed at VPS
-4. **Cloudflare DNS + proxy** for the domain (free plan — gives you DDoS + caching + SSL even before Caddy)
-5. **Tailscale** as a backup/admin access layer
-6. **Optional:** static frontend on Cloudflare Pages if you have global users
+2. **Custom domain** pointed at it
+3. **Reverse proxy:** `Caddyfile.proxy` with `docker-compose.proxy.yml`, which gets the
+   HTTPS certificate by itself
+4. **Home server behind CGNAT, or a home address you want out of DNS:** a small rented relay
+   in front ([RELAY_VPS_WIREGUARD.md](RELAY_VPS_WIREGUARD.md))
+5. **Private access** (Tailcat, or a private VPN) for a closed group, or for your own
+   administration
+6. **Last, if none of these fit:** a Cloudflare tunnel
 
 This gives you:
 - Real domain + HTTPS
-- $0-5/mo cost
+- $0-5/mo cost, plus the domain
 - Full control of data
 - WebRTC works with coturn in docker-compose
 - No K8s complexity

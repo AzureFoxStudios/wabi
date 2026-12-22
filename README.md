@@ -113,10 +113,10 @@ The native shell lives in [`src-tauri/`](src-tauri/). It provides desktop integr
 Start local and add networking only after the Authority is healthy.
 
 - **LAN / private overlay VPN** — simplest trusted-network access.
-- **Domain + HTTPS** — Caddy or another reverse proxy in front of Wabi.
-- **VPS reverse proxy** — useful when a home server is behind CGNAT and you do not want to expose the home IP.
-- **Cloudflare Tunnel** — optional convenience, not a Wabi requirement.
+- **Domain + HTTPS** — first choice for a public server: Wabi behind its own Caddy with `docker-compose.proxy.yml` ([how](docs/deployment/FRESH_INSTALL.md#public-https)).
+- **Small rented relay** — for a home server behind CGNAT, or to keep the home address out of DNS ([how](docs/deployment/RELAY_VPS_WIREGUARD.md)).
 - **Tailcat private access** — optional private reachability for supported desktop clients without a public inbound port.
+- **Cloudflare Tunnel** — last and optional, not a Wabi requirement.
 
 See [Networking](docs/NETWORKING.md) and [Fresh install](docs/deployment/FRESH_INSTALL.md).
 

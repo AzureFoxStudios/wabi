@@ -54,7 +54,7 @@ curl -s http://127.0.0.1:3000/ | grep -qi '<!doctype html' && echo "frontend OK"
 
 **Create the owner:** open `http://localhost:3000` (or `http://<this machine's address>:3000` from another computer on your network) in a browser. The first account created becomes the server owner; the setup screens then ask for starter rooms and whether anyone may register (**Open**) or nobody (**Closed**). See [Inviting someone](#inviting-someone) for what that choice means.
 
-**Prod front:** point Caddy (or cloudflared) at `127.0.0.1:3000`. Edit Caddyfile + `.env` only — no STDB, no node backend.
+**Public HTTPS:** point your own Caddy at `127.0.0.1:3000`, with `Caddyfile.example` as the start (change its port 3001 to 3000), start Wabi with `--host 127.0.0.1` so that nobody can go around Caddy, and set `WABI_TRUSTED_PROXIES=127.0.0.1/32`. With Docker, use `Caddyfile.proxy` and `docker-compose.proxy.yml` instead: [FRESH_INSTALL.md](FRESH_INSTALL.md#public-https). A Cloudflare tunnel is optional and the last choice.
 
 ---
 
@@ -62,7 +62,7 @@ curl -s http://127.0.0.1:3000/ | grep -qi '<!doctype html' && echo "frontend OK"
 
 ```bash
 docker compose up -d --build   # first build compiles frontend + server (~10+ min, cached after)
-# optional profiles: tunnel, tunnel-named, turn, sfu, ...
+# optional: turn, sfu, ...; your own domain: docker-compose.proxy.yml
 ```
 
 Compose prepares fresh bind-mount directory ownership with a short initializer, then runs the Authority as UID/GID 1000. Existing files are not recursively changed.
@@ -96,7 +96,7 @@ What exists today, plainly:
 - **Guests (joining without a password).** Since December 2026 (in `main` since 22 December 2026) guests are refused until the owner or an admin switches them on in Settings › Admin › Who can join, including on a server that never saved that setting; a server that already saved "allow guests" keeps it. The first-run setup screen's "Allow guest access" box starts unticked. Closing guest access signs out guests already inside, so a server that never saved the setting signs out its guests at its first start after the update.
 - **Invitation links are created only in the desktop app's hosting screen** (`/host`, Tauri builds). The browser app served by this server has no button for creating an invitation.
 - **Invite-only admission** (`auth_policy` mode `invite`) is not offered on the browser setup screen. **Closed** refuses every registration, invitations included.
-- **An invitation link only opens over HTTPS**, or over plain HTTP on `localhost` or a private LAN address (`10.x`, `172.16–31.x`, `192.168.x`). A friend on the internet therefore needs the server behind HTTPS (see *Prod front* above and [NETWORKING.md](../NETWORKING.md)).
+- **An invitation link only opens over HTTPS**, or over plain HTTP on `localhost` or a private LAN address (`10.x`, `172.16–31.x`, `192.168.x`). A friend on the internet therefore needs the server behind HTTPS (see *Public HTTPS* above and [NETWORKING.md](../NETWORKING.md)).
 
 To make a one-use invitation without the desktop app, from a terminal on the server (the password ends up in your shell history; clear it afterwards):
 
@@ -128,7 +128,8 @@ Update flow: `docker compose up -d --build wabi-server` (image rebuilds frontend
 
 | Profile / tool | When |
 |----------------|------|
-| Caddy / cloudflared | Public domain or HTTPS edge |
+| Caddy (`Caddyfile.proxy` + `docker-compose.proxy.yml`) | Your own domain with HTTPS |
+| cloudflared | Optional and last: a public address through Cloudflare |
 | coturn / LiveKit | Only if you enable P2P TURN or SFU |
 | Mesh env vars | Multi-node authority/anchor |
 
@@ -158,7 +159,7 @@ message data. `/metrics` itself carries only server-wide
 counters (request count, request latency histogram, socket gauge, uptime),
 labelled by `service` and `le`, with nothing per user or per conversation.
 
-Also standard: run behind HTTPS (Caddy/cloudflared profile), keep
+Also standard: run behind HTTPS (`Caddyfile.proxy` with `docker-compose.proxy.yml`; a Cloudflare tunnel is optional), keep
 `PLUGINS_ENABLED=false` unless you need plugins, and back up `data/`
 (see pitfalls #7).
 
@@ -176,7 +177,7 @@ Also standard: run behind HTTPS (Caddy/cloudflared profile), keep
 
 5. **`TURN_HMAC_KEY` is required when the turn profile runs.** The coturn entrypoint refuses to start without it (compose no longer fails interpolation for everyone else). Generate one: `openssl rand -base64 32`. `scripts/launch.sh` and `scripts/setup-forWindows.ps1` write it for you (older versions wrote `TURN_SHARED_SECRET`, which nothing reads). The bundled coturn refuses to relay to private, internal, loopback, link-local and multicast addresses; you can reopen chosen private addresses (10.x, 172.16-31.x, 192.168.x, 100.64-127.x, or fc00::/7) with `TURN_ALLOWED_PEER_IPS`, and any other value stops coturn; see [TURN_SETUP.md](TURN_SETUP.md#where-the-relay-may-send-traffic).
 
-6. **Cloudflare tunnel strips WebSocket upgrade.** If your app disconnects immediately behind CF, set `transports: ['websocket', 'polling']` in the socket.io client. See `docs/NETWORKING.md`.
+6. **Some proxies and tunnels drop WebSocket upgrades.** Caddy passes them on. If your app disconnects immediately behind another one, look for its WebSocket setting first, or set `transports: ['websocket', 'polling']` in the socket.io client. See `docs/NETWORKING.md`.
 
 7. **Back up the data dir — it holds the root key.** `data/wabi-server/wabidb/root_key` (auto-generated on first boot) encrypts the engine's stream keys. Losing it loses the data; it is not derivable from anywhere else. The whole `data/` directory is the backup unit.
 

@@ -1,7 +1,7 @@
 # Fresh Install
 
 **Status:** canonical clean single-Authority install  
-**Updated:** 2026-09-15
+**Updated:** 2026-12-22
 
 Start with one boring Wabi Authority on localhost. Do **not** begin by enabling old mesh/STDB settings, experimental replication, tunnels, or every optional media helper at once.
 
@@ -92,38 +92,116 @@ Simplest for trusted/local groups. Use LAN, WireGuard, Tailscale/Headscale, or e
 
 ### Public HTTPS
 
-Put Caddy/nginx/Traefik or another TLS reverse proxy in front of Wabi. A public origin should use HTTPS.
+The first choice for a server on the internet. New, on the branch only: tried on one Linux
+machine with a locally made certificate, not yet with a real domain.
 
-Behind a proxy, rate limiting and address bans see the real client only if you do both of these:
+Wabi runs behind its own Caddy, which gets the HTTPS certificate by itself. You need:
+
+- a **domain** (it costs a yearly fee) whose `A` record points at your public address;
+- ports **80** and **443** forwarded on your router to this machine (TCP, and UDP 443 for
+  faster connections);
+- an internet line with a public address of its own. If the address your router shows for
+  the internet differs from what `curl https://api.ipify.org` prints, your provider shares
+  one address among customers (CGNAT), and you need the relay below.
+
+Your home address is then public: anybody can look it up from your domain. If it changes now
+and then, use a dynamic DNS service.
+
+1. Put your domain in `.env`, in the Wabi folder:
+
+   ```dotenv
+   WABI_PROXY_DOMAIN=wabi.example
+   COMPOSE_FILE=docker-compose.yml:docker-compose.proxy.yml
+   COMPOSE_PROFILES=proxy
+   ```
+
+   The last two lines make every plain `docker compose` command use the proxy. Without
+   them, `docker compose up -d` would open port 3001 to everybody again. (Docker on Windows
+   without WSL: write `;` instead of `:`.)
+2. Start it. In full, the command is
+   `docker compose -f docker-compose.yml -f docker-compose.proxy.yml --profile proxy up -d`;
+   with the lines above this is enough:
+
+   ```bash
+   docker compose up -d
+   docker compose ps
+   ```
+
+   `wabi-server` must show `127.0.0.1:3001` and no `0.0.0.0`. If it shows `0.0.0.0:3001`,
+   your Docker Compose is older than 2.24.4: update it, or add `WABI_PORT_OUT=127.0.0.1:3001`
+   to `.env`.
+3. Open `https://wabi.example`. The first visit can take a minute. If it does not work, read
+   `docker compose logs caddy-proxy`. When it says it cannot get a certificate, the domain
+   does not point here yet, or port 80 or 443 does not reach this machine.
+4. Check that visitors are told apart. On a phone on mobile data, type a wrong password for a
+   made-up name six times, until it says to wait. Type the same name and a wrong password once
+   on another connection: it must say the password is wrong, not that you have to wait. Do
+   not ban any address before this works: when Wabi sees everybody as one address, that ban
+   locks everybody out, you included.
+
+With `scripts/launch.sh` instead: put `WABI_FRONT_DOOR=proxy` and `WABI_PROXY_DOMAIN` in
+`.env` (or `FRONT_DOOR=proxy` and `DOMAIN` in `wabi.config`) and run `bash scripts/launch.sh`.
+It keeps the choice, also with `--reconfigure`, and stops before starting anything if port
+3001 would be open to everybody. `scripts/deploy-clean.sh` follows the same lines.
+
+If step 4 fails, something hides the visitors before Caddy sees them. Docker does that when it
+runs without root rights, in Docker Desktop on Windows and Mac, and for visitors over IPv6 on
+a Docker network without IPv6 (so make no `AAAA` record unless you know it works). These cases
+are from general knowledge and were not tried here.
+
+If Docker says the network overlaps another one, set `WABI_EDGE_PREFIX` in `.env`, as
+`.env.example` explains. After you change `Caddyfile.proxy`, or after an update that changes
+it, run `docker compose up -d --force-recreate caddy-proxy`. Caddy keeps its certificate and
+its private key in `data/caddy`.
+
+**Your own proxy instead** (a Caddy already on the machine: `Caddyfile.example`; nginx,
+Traefik or another): rate limiting and address bans see the real client only if you do all of
+these.
 
 1. The proxy sets `X-Forwarded-For` on every request it relays. Caddy does this by default; nginx does not, so add `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`.
-2. Wabi knows the proxy: set `WABI_TRUSTED_PROXIES` to the address the proxy connects from and restart Wabi. For a proxy on the same host that reaches Wabi over `127.0.0.1`, that is `WABI_TRUSTED_PROXIES=127.0.0.1/32`. Write the part after the slash: Wabi ignores a plain `127.0.0.1` without a message.
+2. Nobody can go around the proxy: `WABI_PORT_OUT=127.0.0.1:3001` in `.env` when it runs on this machine.
+3. Wabi knows the proxy: set `WABI_TRUSTED_PROXIES` to the address the proxy connects from, with `/32` behind it, and restart Wabi. For Wabi without Docker and a proxy on the same machine, that is `127.0.0.1/32`. For Wabi in Docker it is an address of Docker's own network. After a sign-in through the proxy, Wabi's log names it: `docker compose exec wabi-server sh -c 'grep -h "Sign-ins arrive" /app/logs/*'`.
 
-Without the second step Wabi ignores the header. All visitors then share one rate limit, and a ban of one visitor's address has no effect. `X-Real-IP` alone does not help: Wabi does not use it for this. List only proxies you run.
+Without the third step Wabi ignores the header. All visitors then share one rate limit, and a ban of that one address bans everybody. `X-Real-IP` alone does not help: Wabi does not use it for this. List only proxies you run, never a whole network.
 
 The break-glass `/api/operator` routes are refused (403) on the main port whatever the proxy sends; they are served only on the operator port on `127.0.0.1` (`WABI_OPERATOR_PORT`, default 3091, opened only when `WABI_OPERATOR_SECRET` is set). Do not proxy or forward that port (see `docs/SECURITY-MODEL.md` §7).
 
-### Cloudflare Tunnel
+### A small rented relay
 
-Optional convenience profile; not required by Wabi.
-
-Quick tunnel example:
-
-```bash
-docker compose --profile tunnel --profile tunnel-quick up -d
-```
-
-Named tunnel example after setting `CLOUDFLARE_TUNNEL_TOKEN`:
-
-```bash
-docker compose --profile tunnel --profile tunnel-named up -d
-```
+The second choice: for a home server behind CGNAT, or when you do not want your home address
+in public DNS. It costs money every month. See
+[RELAY_VPS_WIREGUARD.md](RELAY_VPS_WIREGUARD.md).
 
 ### Tailcat private access
 
 Optional private-access transport for supported desktop/Tauri clients. Enable it intentionally after the normal server is healthy. It grants reachability, not Wabi membership.
 
 See [../features/PRIVATE_ACCESS_GUIDE.md](../features/PRIVATE_ACCESS_GUIDE.md).
+
+### Cloudflare Tunnel
+
+The last choice, and optional. Cloudflare then stands between you and your visitors and can
+read what browsers send, except what the app itself encrypts.
+
+Named tunnel, after setting `CLOUDFLARE_TUNNEL_TOKEN`:
+
+```bash
+docker compose --profile tunnel --profile tunnel-named up -d
+```
+
+Quick tunnel, for testing only. It puts your server on a public address that anybody can open:
+
+```bash
+docker compose --profile tunnel --profile tunnel-quick up -d caddy-tunnel cloudflared-quick
+```
+
+**Changed on 22 December 2026:** the quick tunnel starts only when `tunnel-quick` is named.
+Before, `--profile tunnel` alone started one as well. If you used that command to get a quick
+tunnel, use the one above. Named tunnels and `scripts/launch.sh` work as before.
+
+Behind the plain tunnel Wabi sees every visitor as one address, so rate limits and address
+bans cannot tell visitors apart. The optional `docker-compose.tunnel-edge.yml` repairs that;
+its header says how. It has not been tried with a real tunnel.
 
 For the full decision tree, see [../NETWORKING.md](../NETWORKING.md).
 
