@@ -9,6 +9,7 @@ const stored = new Map<string, string>();
 	removeItem: (key: string) => void stored.delete(key)
 };
 (globalThis as any).window ??= { location: { origin: 'https://a.example', hostname: 'a.example', protocol: 'https:' } };
+(globalThis as any).document ??= { documentElement: { setAttribute() {} } };
 const { passwordWaitText, passwordWaitOf } = await import('./passwordWait');
 const { deviceProofHeader, keepDeviceProof, signInRequest } = await import('./deviceProof');
 const { requestStepupToken } = await import('./api/stepup');
