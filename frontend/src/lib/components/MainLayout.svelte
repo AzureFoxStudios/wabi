@@ -598,7 +598,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	onMount(() => {
 		const openDesktopSettings = (event: Event) => {
 			openSettings();
-			const tab = (event as CustomEvent<{ tab?: string }>).detail?.tab;
+			const tab = (event as CustomEvent<{ tab?: typeof requestedSettingsTab }>).detail?.tab;
 			// Settings itself drops names it does not know (resolveSettingsRequest).
 			if (tab) requestedSettingsTab = tab;
 		};
@@ -1712,7 +1712,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 					{/if}
 				{:else if $activeWorkspaceView === 'lore'}
 					{#await import('./ProjectWorkspace.svelte')}
-						<div class="lazy-panel-placeholder" role="status">{$_('main_layout.loading_project')}</div>
+						<div class="lazy-panel-placeholder" aria-busy="true"><span class="w-loadline" role="progressbar" aria-label={$_('main_layout.loading_project')}></span></div>
 					{:then module}
 						<svelte:component this={module.default} />
 					{:catch}
@@ -1720,7 +1720,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 					{/await}
 				{:else if $activeWorkspaceView === 'files'}
 					{#await import('./FilesWorkspace.svelte')}
-						<div class="lazy-panel-placeholder" role="status">{$_('main_layout.loading_files')}</div>
+						<div class="lazy-panel-placeholder" aria-busy="true"><span class="w-loadline" role="progressbar" aria-label={$_('main_layout.loading_files')}></span></div>
 					{:then module}
 						<svelte:component this={module.default} />
 					{:catch}

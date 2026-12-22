@@ -32,5 +32,5 @@
 </script>
 <canvas bind:this={canvas} width="96" height="72" aria-hidden="true"></canvas>
 <style>
- canvas { display: block; width: 48px; height: 36px; border: 1px solid var(--border-subtle); border-radius: 5px; background-color: #fff; background-image: linear-gradient(45deg,#e5e7eb 25%,transparent 25%),linear-gradient(-45deg,#e5e7eb 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#e5e7eb 75%),linear-gradient(-45deg,transparent 75%,#e5e7eb 75%); background-size: 8px 8px; background-position: 0 0,0 4px,4px -4px,-4px 0; }
+ canvas { display: block; width: 48px; height: 36px; border: var(--w-bw) solid var(--w-line); border-radius: var(--radius-sm); background-color: #fff; background-image: linear-gradient(45deg,#e5e7eb 25%,transparent 25%),linear-gradient(-45deg,#e5e7eb 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#e5e7eb 75%),linear-gradient(-45deg,transparent 75%,#e5e7eb 75%); background-size: 8px 8px; background-position: 0 0,0 4px,4px -4px,-4px 0; }
 </style>

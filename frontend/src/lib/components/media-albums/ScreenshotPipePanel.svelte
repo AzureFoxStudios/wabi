@@ -115,3 +115,31 @@
 		<div class="error-banner">{errorMessage}</div>
 	{/if}
 </div>
+
+<style>
+	.screenshot-pipe-panel {
+		display: grid;
+		gap: 10px;
+		padding-block: 14px;
+		border-block: var(--w-bw) solid var(--w-line);
+	}
+	.screenshot-pipe-panel__header,
+	.screenshot-pipe-panel__actions,
+	.screenshot-pipe-panel__row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px;
+	}
+	.screenshot-pipe-panel__header {
+		justify-content: space-between;
+	}
+	.screenshot-pipe-panel__copy {
+		display: grid;
+		gap: 2px;
+	}
+	.screenshot-pipe-panel__copy span {
+		color: var(--w-mute);
+		font: var(--w-t-small);
+	}
+</style>

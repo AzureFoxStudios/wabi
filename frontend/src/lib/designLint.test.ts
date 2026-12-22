@@ -30,12 +30,9 @@ type Rule = keyof typeof RULES;
 // there is deliberately white (the counterpart of B): they are the room around the slide, not app chrome.
 const LEDGER: Record<string, Partial<Record<Rule, number>>> = {
 	'lib/components/FfxivReferencePanel.css': { hex: 10, rgb: 21, legacy: 27, frost: 1 },
-	'lib/components/WhiteboardCanvas.css': { hex: 17, rgb: 3, legacy: 13, frost: 1 },
+	'lib/components/WhiteboardCanvas.css': { hex: 2 },
 	'lib/components/ZipPreviewPanel.css': { hex: 16, rgb: 9, legacy: 17 },
 	'lib/components/lore/loreWorkspace.css': { hex: 16, legacy: 4 },
-	'lib/components/media-albums/MediaAlbumsTab.items.css': { hex: 2, rgb: 33, legacy: 38, named: 1, frost: 1 },
-	'lib/components/media-albums/MediaAlbumsTab.layout.css': { rgb: 30, legacy: 31, frost: 1 },
-	'lib/components/media-albums/MediaAlbumsTab.viewer.css': { rgb: 8, legacy: 11 },
 	'lib/components/plugins/LineDm.css': { hex: 8, rgb: 20, legacy: 1, frost: 2 },
 	'lib/components/plugins/YouTubeWatchEmbed.css': { hex: 16, rgb: 8, legacy: 9, named: 3 },
 	'lib/components/readerCode.css': { hex: 20, systemUi: 2 },
@@ -65,7 +62,7 @@ const LEDGER: Record<string, Partial<Record<Rule, number>>> = {
 	'styles/components/settings-mobile.css': { rgb: 1, legacy: 2 },
 	'styles/components/sidebar-profile.css': { hex: 8, rgb: 11, legacy: 4 },
 	'styles/components/steam-status.css': { hex: 11, rgb: 4, legacy: 3 },
-	'styles/components/surfaces.css': { hex: 1, legacy: 16 },
+	'styles/components/surfaces.css': { hex: 1, legacy: 15 },
 	'styles/neutral-branding.css': { rgb: 1, legacy: 2 },
 	'styles/polish.css': { legacy: 7 },
 	'styles/public-pages.css': { hex: 20, legacy: 27 },
