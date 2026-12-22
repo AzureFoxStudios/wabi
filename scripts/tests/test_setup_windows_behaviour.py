@@ -555,7 +555,7 @@ class WindowsRerunKeepsLinesTest(unittest.TestCase):
                 self.assertFalse(secret in text, 'the output holds a secret value')
 
     def test_rerun_keeps_unowned_lines_and_saves_one_copy(self):
-        old = '\n'.join(self.UNOWNED + ['FRONTEND_URL=http://localhost:3000']) + '\n'
+        old = '\n'.join(self.UNOWNED + ['FRONTEND_URL=http://localhost:3001']) + '\n'
         root = make_root(self.tmp, old)
         out = self.run_ok(root, self.PUBLIC)
         lines = self.lines(out['env'])
@@ -564,7 +564,7 @@ class WindowsRerunKeepsLinesTest(unittest.TestCase):
         kept = [l for l in lines if l in self.UNOWNED]
         self.assertEqual(kept, self.UNOWNED, 'kept lines changed order')
         self.assertTrue(lines[:len(self.UNOWNED)] == self.UNOWNED, 'kept lines moved')
-        self.assertEqual(env_lines(out['env'])['FRONTEND_URL'], ['http://localhost:3000'])
+        self.assertEqual(env_lines(out['env'])['FRONTEND_URL'], ['http://localhost:3001'])
         self.assertEqual(env_lines(out['env'])['TURN_EXTERNAL_IP'], [self.PUBLIC])
         copies = self.copies(root, '.env')
         self.assertEqual(len(copies), 1, [c.name for c in copies])
@@ -1223,8 +1223,8 @@ class WindowsEnvReadingTest(unittest.TestCase):
 
         A case holds env (the old .env, text or bytes) and, when they differ from a run
         at a public address with the relay chosen: files, public_ip,
-        enable_turn, podman (Podman runs the stack), no_domain_answer (nothing was
-        said about a domain), and runs (how often it runs; the last run is
+        enable_turn, podman (Podman runs the stack), domain, no_domain_answer
+        (nothing was said about a domain), and runs (how often it runs; the last run is
         returned).
         """
         with tempfile.TemporaryDirectory(prefix='wabi-win-reading-') as tmp:
@@ -1233,7 +1233,7 @@ class WindowsEnvReadingTest(unittest.TestCase):
             for number, (name, case) in enumerate(cases.items()):
                 (tmp_path / str(number)).mkdir()
                 roots[name] = make_root(tmp_path / str(number), case.get('env'), case.get('files'))
-                arguments = {'Root': str(roots[name]), 'ResolvedDomain': '',
+                arguments = {'Root': str(roots[name]), 'ResolvedDomain': case.get('domain', ''),
                              'ResolvedPublicIp': case.get('public_ip', self.PUBLIC),
                              'EnableTurn': case.get('enable_turn', True), 'ResolvedGiphyApiKey': ''}
                 if case.get('podman'):
@@ -1254,6 +1254,7 @@ class WindowsEnvReadingTest(unittest.TestCase):
                 out['copies'] = [p.name for p in root.glob('.env.bak-*')]
                 caddyfile = root / 'Caddyfile'
                 out['caddyfile'] = caddyfile.read_text() if caddyfile.is_file() else None
+                out['caddyfile_copies'] = [p.read_text() for p in root.glob('Caddyfile.bak-*')]
                 out['text'] = '\n'.join([*out['said'], *(step['Text'] for step in out['next_steps'])])
             return outs
 
@@ -1985,6 +1986,72 @@ class WindowsEnvReadingTest(unittest.TestCase):
         self.assertEqual(env_lines(out['env'])['FRONTEND_URL'], ['http://192.0.2.10:8000'])
         self.assertIn(':80 {', out['caddyfile'])
         self.assertIn('     http://192.0.2.10:8000', out['text'])
+
+    # Where the server answers
+
+    def test_every_address_is_the_one_compose_publishes(self):
+        # docker-compose.yml decides: one port, 3001 unless WABI_PORT_OUT is set.
+        compose = (ROOT / 'docker-compose.yml').read_text()
+        default = re.findall(r'"\$\{WABI_PORT_OUT:-(\d+)\}:3000"', compose)
+        self.assertEqual(len(default), 1, 'the published port of the server is not where this test looks')
+        ports = {'': f'localhost:{default[0]}', 'WABI_PORT_OUT=\n': f'localhost:{default[0]}',
+                 'WABI_PORT_OUT=8081\n': 'localhost:8081', 'export WABI_PORT_OUT = "8081" # mine\n': 'localhost:8081',
+                 'WABI_PORT_OUT=127.0.0.1:8081\n': 'localhost:8081', 'WABI_PORT_OUT=0.0.0.0:8081\n': 'localhost:8081',
+                 'WABI_PORT_OUT=[::1]:8081\n': 'localhost:8081', 'WABI_PORT_OUT=:8081\n': 'localhost:8081',
+                 'WABI_PORT_OUT=192.0.2.10:8081\n': '192.0.2.10:8081',
+                 'WABI_PORT_OUT=[2001:db8::7]:8081\n': '[2001:db8::7]:8081'}
+        cases = {f'{line!r}, {domain or "no domain"}': {'env': self.KEYS + line, 'domain': domain}
+                 for line in ports for domain in ('', 'chat.example.org')}
+        for (name, out), (case, address) in zip(self.run_all(cases).items(),
+                                                [(c, a) for a in ports.values() for c in ('', 'chat.example.org')]):
+            with self.subTest(case=name):
+                self.ok(out)
+                url = f'https://{case}' if case else f'http://{address}'
+                new = env_lines(out['env'])
+                self.assertEqual((new['FRONTEND_URL'], new['PUBLIC_URL']), ([url], [url]))
+                self.assertTrue(new['ALLOWED_ORIGINS'][0].startswith(f'{url},'))
+                self.assertIn(f'  2. Open the server:\n     {url}\n', out['text'])
+                # Everything goes to the server; only the media gateway has a port of its own.
+                sites = re.findall(r'^(\S+) \{\n((?:    .*\n)*)\}', out['caddyfile'], re.M)
+                self.assertEqual(sites, [(case or ':80', f'    reverse_proxy {address}\n')] +
+                                 ([(f'gateway.{case}', '    reverse_proxy localhost:8095\n')] if case else []))
+                self.assertNotIn('WABI_PORT_OUT', '\n'.join(out['said']))
+
+    def test_a_port_this_script_cannot_read_is_named(self):
+        for line in ('WABI_PORT_OUT=${PORT}', 'WABI_PORT_OUT=3001-3005', 'WABI_PORT_OUT: 8081'):
+            with self.subTest(line=line):
+                out = self.ok(self.run_all({'one': {'env': f'{self.KEYS}PORT=8081\n{line}\n'}})['one'])
+                self.assert_kept(out)
+                self.assertIn('This script cannot tell which port WABI_PORT_OUT in .env gives the server, so it used '
+                              '3001.', out['text'])
+
+    # What this script wrote as the Caddyfile while it still sent requests to two
+    # ports nothing listens on.
+    OLD_PROXY = ('    @backend {\n        path /socket.io/* /api/* /uploads/* /health /health/*\n    }\n'
+                 '    reverse_proxy @backend localhost:8080\n    reverse_proxy localhost:3000\n')
+    OLD_WITH_DOMAIN = ('chat.example.org {\n' + OLD_PROXY + '}\n\n'
+                       'gateway.chat.example.org {\n    reverse_proxy localhost:8095\n}\n')
+    OLD_WITHOUT_DOMAIN = (':80 {\n' + OLD_PROXY + '}\n\n# Optional gateway host template:\n'
+                          '# gateway.example.com {\n#     reverse_proxy localhost:8095\n# }\n')
+
+    def test_an_old_caddyfile_of_this_script_is_repaired_even_without_an_answer(self):
+        site = {'no_domain_answer': True, 'env': f'{self.KEYS}FRONTEND_URL=https://chat.example.org\n'}
+        local = {'no_domain_answer': True, 'env': f'{self.KEYS}FRONTEND_URL=http://localhost:3000\n'}
+        for bom in ('', '\ufeff'):
+            outs = self.run_all({
+                'domain': {**site, 'files': {'Caddyfile': bom + self.OLD_WITH_DOMAIN}},
+                'no domain': {**local, 'files': {'Caddyfile': bom + self.OLD_WITHOUT_DOMAIN.replace('\n', '\r\n')}},
+                'another domain': {**site, 'files': {'Caddyfile': self.OLD_WITHOUT_DOMAIN}},
+                'changed by the operator': {**site, 'files': {'Caddyfile': self.OLD_WITH_DOMAIN + '# mine\n'}},
+            })
+            for name, out in outs.items():
+                with self.subTest(case=name, bom=bool(bom)):
+                    self.ok(out)
+                    repaired = name in ('domain', 'no domain')
+                    self.assertEqual('localhost:3000' in out['caddyfile'], not repaired)
+                    self.assertEqual(len(out['caddyfile_copies']), int(repaired))
+                    self.assertEqual('the Caddyfile' in out['text'], not repaired)
+            self.assertEqual(env_lines(outs['no domain']['env'])['FRONTEND_URL'], ['http://localhost:3001'])
 
     # The relay key of an operator's own relay
 

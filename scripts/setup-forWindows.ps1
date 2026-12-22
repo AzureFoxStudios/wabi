@@ -1027,6 +1027,52 @@ function Get-WabiKeyPlan {
   }
 }
 
+# Where the server answers on this PC. docker-compose.yml publishes one port for
+# the whole site: "${WABI_PORT_OUT:-3001}:3000". WABI_PORT_OUT may name an address
+# too, as in 192.0.2.10:8081. Known is $false for a line this script cannot read.
+function Get-WabiServerAddress {
+  param([object[]]$Entries)
+  $lines = Get-WabiEnvKeyLines $Entries 'WABI_PORT_OUT'
+  $match = [regex]::Match([string]$lines.Value, '^(?:([0-9.]*|\[[0-9A-Fa-f:.]+\]):)?([0-9]+)\z')
+  $address = "localhost:3001"
+  if ($lines.Sure -and $match.Success) {
+    $address = $match.Groups[1].Value
+    if ($address -in @('', '0.0.0.0', '127.0.0.1', '[::]', '[::1]')) { $address = "localhost" }
+    $address += ":" + $match.Groups[2].Value
+  }
+  return [pscustomobject]@{
+    Address = $address
+    Known = $lines.Sure -and ($match.Success -or [string]::IsNullOrWhiteSpace($lines.Value))
+  }
+}
+
+# The Caddyfile for a domain, or for none. $Proxy holds the lines that send the
+# requests on.
+function Get-WabiCaddyfileText {
+  param([string]$SiteDomain, [string]$Proxy)
+  if ($SiteDomain) {
+    return @"
+$SiteDomain {
+$Proxy
+}
+
+gateway.$SiteDomain {
+    reverse_proxy localhost:8095
+}
+"@
+  }
+  return @"
+:80 {
+$Proxy
+}
+
+# Optional gateway host template:
+# gateway.example.com {
+#     reverse_proxy localhost:8095
+# }
+"@
+}
+
 # What to do with the site address when nobody answered the question about a
 # domain: a value that is there stays. What a run without a domain writes itself
 # (localhost, and this PC's address as the relay's name) is no such value, unless
@@ -1139,7 +1185,8 @@ function Write-WabiEnvFiles {
   $ipUnknown = $ipKept -and -not $externalIpLines.Sure
   if ($ipKept -and -not $ipUnknown) { $ResolvedPublicIp = $externalIpLines.Value }
 
-  $noDomainUrl = "http://localhost:3000"
+  $server = Get-WabiServerAddress $envEntries
+  $noDomainUrl = "http://$($server.Address)"
   $site = $null
   if (-not $DomainAnswered) {
     $site = Get-WabiKeptSite $envEntries
@@ -1405,36 +1452,15 @@ VITE_ENABLE_GOOGLE_STUN=true
 VITE_VIDEO_COMPRESSION_CLIENT_METRICS=false
 "@
 
-  if ($hasDomain) {
-    $caddyContent = @"
-$ResolvedDomain {
+  $caddyContent = Get-WabiCaddyfileText -SiteDomain $ResolvedDomain -Proxy "    reverse_proxy $($server.Address)"
+  # What earlier versions of this script wrote: two ports nothing listens on.
+  $oldCaddyContent = Get-WabiCaddyfileText -SiteDomain $ResolvedDomain -Proxy @"
     @backend {
         path /socket.io/* /api/* /uploads/* /health /health/*
     }
     reverse_proxy @backend localhost:8080
     reverse_proxy localhost:3000
-}
-
-gateway.$ResolvedDomain {
-    reverse_proxy localhost:8095
-}
 "@
-  } else {
-    $caddyContent = @"
-:80 {
-    @backend {
-        path /socket.io/* /api/* /uploads/* /health /health/*
-    }
-    reverse_proxy @backend localhost:8080
-    reverse_proxy localhost:3000
-}
-
-# Optional gateway host template:
-# gateway.example.com {
-#     reverse_proxy localhost:8095
-# }
-"@
-  }
 
   # .env: values that follow this run's answers change; every other key of the
   # template is added only when missing; every other line stays as written.
@@ -1491,7 +1517,8 @@ gateway.$ResolvedDomain {
   $frontendPlan = Get-WabiEnvKeysPlan -Path $frontendEnvPath -Label "frontend/.env" -Layout $frontendLayout `
     -Answers $frontendAnswers -Defaults $frontendDefaults
   $caddyPlan = Get-WabiWholeFilePlan -Path $caddyPath -Label "Caddyfile" -Text $caddyContent
-  $caddyKept = $null -ne $site -and $caddyPlan.Exists -and $caddyPlan.Differs
+  $caddyKept = $null -ne $site -and $caddyPlan.Exists -and $caddyPlan.Differs -and
+    -not (Test-WabiSameLines ([System.IO.File]::ReadAllLines($caddyPath)) @($oldCaddyContent -split "`r?`n"))
   if ($caddyKept) { $caddyPlan.Differs = $false }
 
   Save-WabiPlannedFiles -Plans @($frontendPlan, $caddyPlan, $envPlan) -BeforeWrite {
@@ -1510,6 +1537,9 @@ gateway.$ResolvedDomain {
   if ($caddyKept) { $kept += "the Caddyfile" }
   if ($kept.Count -gt 0) {
     Write-Host "  No domain was given, so this script left these as they are: $($kept -join ', '). To change them, run it again with -Domain <your domain>, or with -Domain no for $noDomainUrl."
+  }
+  if (-not $server.Known -and -not ($siteKept -and $caddyKept)) {
+    Write-Warn "This script cannot tell which port WABI_PORT_OUT in .env gives the server, so it used 3001. Write the port itself there (for example WABI_PORT_OUT=8081) and run this script again."
   }
   if ($ipKept -and -not (Test-WabiSameText $ResolvedPublicIp '127.0.0.1')) {
     $stays = if ($ipUnknown) { "stays as it is" } else { "stays $ResolvedPublicIp" }
