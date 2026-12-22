@@ -4,8 +4,8 @@ This records the opt-in `--loopback-callback` option of the Wabi Project gateway
 what was run, and what was not. The Rust gateway was changed on 18 December 2026
 (commit `dcca11b`), the Node gateway on 22 December (commit `f944532`). A first
 review that day found faults; the next change corrected them, and the results below
-are for the corrected version. Both gateways are candidates in source. Nothing was
-deployed, and no real Wabi server, account or credential was used.
+are for the corrected version. When this was written both gateways were candidates in
+source; the change is in `main` since 22 December. Nothing was deployed for these tests, and no real Wabi server, account or credential was used.
 
 Setup and limits: [Connect a native client](../features/PROJECT_PLUGIN.md#connect-a-native-client-codex-to-the-hosted-gateway).
 
@@ -27,8 +27,9 @@ did not start, and it did not say why.
 - Both gateways read one shared list: 6 return addresses to accept and 74 to
   refuse, 5 option values to accept and 50 to refuse.
 - Both gateways were sent the same requests and the same start commands, 1,571
-  comparisons in all. Status, headers, bodies and start-up messages agreed. This
-  includes each gateway against its earlier version without the option.
+  comparisons in all. Status, headers, bodies and start-up messages agreed. Each
+  gateway was also compared with its earlier version without the option, but only for
+  requests, not for start-up messages. One refusal at start now prints an extra hint line.
 - Node only: a copy of the gateway was broken on purpose in 63 ways, one at a time.
   The tests noticed each one.
 
@@ -125,6 +126,9 @@ Headless Chromium 158.0.8127.88 opened the connection page of both gateways on
 22 December, sent the form and arrived at `http://127.0.0.1:PORT/callback`. The
 program waiting there was a stand-in, not Codex.
 
+Codex and headless Chromium were also run together against both gateways on 22 December.
+A script drove the browser; no person took part.
+
 A Node prototype of 18 December had shown why the page needs its own policy header.
 With only the web callback in `form-action`, the same browser stopped the return and
 showed no message.
@@ -139,7 +143,7 @@ reported the start as failed, and the first service kept running.
 ## Not run
 
 - The Codex desktop app and the Codex extension for code editors.
-- Codex and a browser together, or a person doing the whole sign-in.
+- A person at a browser doing the whole sign-in with Codex.
 - Firefox and Safari. They may treat an IP address in `form-action` differently.
 - A real deployment: a public host name, a reverse proxy or tunnel, a service on a
   real machine, and the container.
