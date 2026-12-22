@@ -477,6 +477,23 @@ async fn handle_login(
                 .await
                 .map_err(|e| AppError::Internal(format!("wdb get_user_by_username: {e}")))?;
         }
+        // Keyboards differ in the hidden marks they add to an emoji. If no name
+        // matches as typed, take the one account whose name counts as the same.
+        if user.is_none() {
+            use wabidb::projections::users::{names_clash, Clash};
+            let accounts = state
+                .wdb
+                .list_users()
+                .await
+                .map_err(|e| AppError::Internal(format!("wdb list_users: {e}")))?;
+            let mut same = accounts
+                .into_iter()
+                .filter(|account| names_clash(&account.username, trimmed, false) == Some(Clash::Exact));
+            user = same.next();
+            if same.next().is_some() {
+                user = None;
+            }
+        }
         let user = user
             .ok_or_else(|| AppError::Unauthorized("Invalid username or password".into()))?;
         let watermark = revocations.account_watermark(user.user_id as i64);

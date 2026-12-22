@@ -46,16 +46,19 @@ pub(crate) fn profile_text(
 }
 
 /// Emoji whose encoding needs a character that draws nothing by itself: a
-/// style mark after a picture, a joiner between two pictures, or a keycap.
-/// Only complete sequences match, so a stray mark is still found. Names that
-/// differ only in these marks clash (`wabidb::projections::users`).
+/// style mark after a picture, a joiner between two pictures, a keycap, or the
+/// tags of the England, Scotland and Wales flags. Only complete sequences
+/// match, so a stray mark is still found. Names that differ only in these
+/// marks clash (`wabidb::projections::users`).
 fn emoji_sequences() -> &'static regex::Regex {
     static SEQUENCES: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     SEQUENCES.get_or_init(|| {
         const PICTURE: &str =
             r"\p{Extended_Pictographic}(?:\x{FE0F}|[\x{1F3FB}-\x{1F3FF}])?";
+        // A black flag, "gb", then "eng", "sct" or "wls", and the end tag.
+        const NATIONS: &str = r"\x{1F3F4}\x{E0067}\x{E0062}(?:\x{E0065}\x{E006E}\x{E0067}|\x{E0073}\x{E0063}\x{E0074}|\x{E0077}\x{E006C}\x{E0073})\x{E007F}";
         regex::Regex::new(&format!(
-            r"[0-9#*]\x{{FE0F}}\x{{20E3}}|{PICTURE}(?:\x{{200D}}{PICTURE})*"
+            r"[0-9#*]\x{{FE0F}}\x{{20E3}}|{NATIONS}|{PICTURE}(?:\x{{200D}}{PICTURE})*"
         ))
         .expect("constant emoji pattern")
     })
@@ -79,6 +82,7 @@ pub(crate) fn account_username(raw: &str) -> std::result::Result<String, String>
                 | '\u{200B}'..='\u{200F}'
                 | '\u{2028}'..='\u{202E}'
                 | '\u{2060}'..='\u{206F}'
+                | '\u{2800}'
                 | '\u{3164}'
                 | '\u{FE00}'..='\u{FE0F}'
                 | '\u{FEFF}'
@@ -88,6 +92,7 @@ pub(crate) fn account_username(raw: &str) -> std::result::Result<String, String>
                 | '\u{110CD}'
                 | '\u{13430}'..='\u{1343F}'
                 | '\u{1BCA0}'..='\u{1BCA3}'
+                | '\u{1D159}'
                 | '\u{1D173}'..='\u{1D17A}'
                 | '\u{E0000}'..='\u{E0FFF}'
         )

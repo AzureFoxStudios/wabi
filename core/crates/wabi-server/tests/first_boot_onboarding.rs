@@ -2020,6 +2020,7 @@ async fn new_names_may_hold_ordinary_emoji_but_not_a_hidden_twin() {
         ("/auth/register", "\u{1F3F3}\u{FE0F}\u{200D}\u{1F308} pride"),
         ("/auth/guest", "tea \u{2615}\u{FE0F}"),
         ("/auth/guest", "team 1\u{FE0F}\u{20E3}"),
+        ("/auth/guest", "leah \u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"),
     ] {
         let response = app.clone().oneshot(post(path, name)).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK, "{path} refused {name:?}");
@@ -2044,11 +2045,27 @@ async fn new_names_may_hold_ordinary_emoji_but_not_a_hidden_twin() {
         "\u{2615}\u{FE0E}",
         "\u{2615}\u{200D}",
         "m\u{200B}ia \u{2615}\u{FE0F}",
+        "mia \u{1F3F4}\u{E0067}\u{E0062}",
+        // Characters that are drawn as an empty space, and a second space.
+        "\u{2800}",
+        "mia\u{2800}",
+        "mia\u{1D159}",
+        "Rosa  \u{2764}\u{FE0F}",
     ] {
         let response = app.clone().oneshot(post("/auth/register", name)).await.unwrap();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST, "accepted {name:?}");
     }
     assert_eq!(account_names(&state).await, before);
+
+    // Keyboards differ in the marks they type, so sign-in does not need them.
+    for (typed, password, expected) in [
+        ("Rosa \u{2764}", "password123", StatusCode::OK),
+        ("Rosa \u{2764}", "password124", StatusCode::UNAUTHORIZED),
+        ("Rosa", "password123", StatusCode::UNAUTHORIZED),
+    ] {
+        let login = request_from("/auth/login", serde_json::json!({"username":typed,"password":password}), None, 200);
+        assert_eq!(app.clone().oneshot(login).await.unwrap().status(), expected, "sign-in as {typed:?}");
+    }
 
     // Renames, over REST and over the socket.
     let put = |body: serde_json::Value| {

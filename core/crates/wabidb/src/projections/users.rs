@@ -153,15 +153,44 @@ pub enum Clash {
 }
 
 /// NFKC of the trimmed name without emoji style marks (U+FE00..U+FE0F) and
-/// joiners (U+200D). They draw nothing, so two names that differ only in them
+/// joiners (U+200D), and with one space for each run of spaces. The marks and
+/// the further spaces are not drawn, so two names that differ only in them
 /// look the same and count as the same name.
 fn nfkc_trimmed(name: &str) -> String {
     use unicode_normalization::UnicodeNormalization;
-    name.trim()
+    let name: String = name
         .chars()
         .filter(|c| !matches!(c, '\u{200D}' | '\u{FE00}'..='\u{FE0F}'))
         .nfkc()
-        .collect()
+        .collect();
+    name.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The name with emoji that many devices draw alike made equal: every family
+/// becomes one picture, and the England, Scotland and Wales flags become the
+/// black flag that older fonts show for them.
+///
+/// Known limits: a few country flags are drawn alike (United States and its
+/// outlying islands, for example), and digits beside right-to-left letters can
+/// change places on screen. Such twins are not found.
+fn same_picture(name: &str) -> String {
+    const FAMILY: char = '\u{1F46A}';
+    let person = |c: char| matches!(c, '\u{1F466}'..='\u{1F469}');
+    let name: Vec<char> = name
+        .chars()
+        .filter(|c| !matches!(c, '\u{E0020}'..='\u{E007F}'))
+        .collect();
+    let mut out = String::with_capacity(name.len());
+    let mut i = 0;
+    while i < name.len() {
+        let start = i;
+        while person(name[i]) && name.get(i + 1) == Some(&'\u{200D}') && name.get(i + 2).is_some_and(|c| person(*c)) {
+            i += 2;
+        }
+        out.push(if i > start { FAMILY } else { name[i] });
+        i += 1;
+    }
+    out
 }
 
 /// Exact identity of a name: NFKC of the trimmed name, lowercased. Stricter
@@ -175,7 +204,7 @@ fn exact_key(name: &str) -> String {
 /// catches `R\u{043e}NIN`/`ronin`.
 pub fn name_keys(name: &str) -> [String; 2] {
     use unicode_security::confusable_detection::skeleton;
-    let name = nfkc_trimmed(name);
+    let name = nfkc_trimmed(&same_picture(name));
     let typed: String = skeleton(&name).collect();
     let lower: String = skeleton(&name.to_lowercase()).collect();
     [typed.to_lowercase(), lower.to_lowercase()]
@@ -769,6 +798,20 @@ mod tests {
         assert_eq!(names_clash("lris", "Iris", true), Some(Clash::LookAlike));
         assert_eq!(names_clash("r0nin", "ronin", true), Some(Clash::LookAlike));
         assert_eq!(names_clash("r0nin", "ronin", false), None);
+        // Nothing drawn tells these apart.
+        for (a, b) in [("Bea  Two", "Bea Two"), ("Bea\u{00A0}\u{2003}Two", "bea two"), ("Rosa \u{2764}\u{FE0F}", "Rosa \u{2764}")] {
+            assert_eq!(names_clash(a, b, false), Some(Clash::Exact), "{a:?} vs {b:?}");
+        }
+        // Many devices draw every family alike, and these flags as a black flag.
+        let family = "Rosa \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F466}";
+        let england = "Rosa \u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}";
+        for (a, b) in [(family, "Rosa \u{1F46A}"), (family, "Rosa \u{1F469}\u{200D}\u{1F467}"), (england, "Rosa \u{1F3F4}")] {
+            assert_eq!(names_clash(a, b, true), Some(Clash::LookAlike), "{a:?} vs {b:?}");
+            assert_eq!(names_clash(a, b, false), None, "{a:?} vs {b:?}");
+        }
+        for (a, b) in [("Rosa \u{1F468}", "Rosa \u{1F469}"), (family, "Rosa \u{1F468}"), ("BeaTwo", "Bea Two")] {
+            assert_eq!(names_clash(a, b, true), None, "{a:?} vs {b:?}");
+        }
         for (a, b) in [("ronin2", "ronin"), ("Irma", "Iris"), ("roman", "ronin"), ("Bea Two", "bea")] {
             assert_eq!(names_clash(a, b, true), None, "{a} vs {b}");
         }
