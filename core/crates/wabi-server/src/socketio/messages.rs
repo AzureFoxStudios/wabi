@@ -68,28 +68,22 @@ async fn apply_safety_rules(
 }
 
 /// Members to wake for a new channel message: everyone but the sender who
-/// switched this channel on, has a device, and can still open the channel. A
-/// channel ban (or a role gate) keeps the member row, so the row alone does not
-/// entitle an account to push. Fails closed per recipient when access cannot be
-/// checked. The stored opt-in is read first: it is one lookup, while the access
-/// check runs per account.
+/// switched this channel on, has a device, was not woken for it a moment ago,
+/// and is a member who can still open the channel. A channel ban (or a role
+/// gate) keeps the member row, so the row alone does not entitle an account to
+/// push. Fails closed per recipient when access cannot be checked. The access
+/// check runs per account, so it comes last: a large channel costs only the
+/// accounts that asked for push, not every member.
 pub async fn push_recipients(state: &AppState, channel_id: &str, sender: i64) -> Vec<i64> {
-    let candidates = state.push_store.accounts_with_push_channel(channel_id).await;
-    if candidates.iter().all(|account| *account == sender) {
-        return Vec::new();
-    }
-    let members = match state.wdb.list_channel_members(channel_id).await {
-        Ok(members) => members,
-        Err(error) => {
-            warn!("Failed to load channel push recipients for {}: {}", channel_id, error);
-            return Vec::new();
+    use crate::api::push::{woken_recently, PushKind};
+    let mut recipients = Vec::new();
+    for recipient in state.push_store.accounts_with_push_channel(channel_id).await {
+        if recipient == sender || woken_recently(recipient, PushKind::ChannelMessage, channel_id) {
+            continue;
         }
-    };
-    let mut recipients = Vec::with_capacity(candidates.len());
-    for member in members {
-        let recipient = member.user_id as i64;
-        if recipient != sender
-            && candidates.contains(&recipient)
+        // `require_access` also admits admins who never joined; push is for
+        // members only.
+        if matches!(crate::channel_access::is_member(state, recipient, channel_id).await, Ok(true))
             && crate::channel_access::require_access(state, recipient, channel_id).await.is_ok()
         {
             recipients.push(recipient);

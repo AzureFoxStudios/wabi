@@ -1354,6 +1354,105 @@ async fn channel_message_push_considers_only_members_who_switched_it_on() {
     assert_eq!(woken, vec![wants as i64]);
 }
 
+/// A real message reaches the push dispatcher for a member who asked for it,
+/// and never for one the channel's role gate or a channel ban shuts out, nor
+/// for an admin who can open the channel but never joined it.
+#[tokio::test]
+async fn a_sent_message_wakes_only_opted_in_members_who_can_open_the_channel() {
+    use wabi_server::api::push::{woken_recently, PushKind};
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let mut users = Vec::new();
+    for name in ["owner", "moderator", "plain", "banned", "admin_outside"] {
+        users.push(
+            state
+                .wdb
+                .create_user(name, None, "registered-test-hash")
+                .await
+                .unwrap(),
+        );
+    }
+    let [owner, moderator, plain, banned, admin_outside] = users[..] else {
+        unreachable!()
+    };
+    *state.owner_user_id.write().await = Some(owner as i64);
+    for (user, role) in [
+        (moderator, "Moderator"),
+        (banned, "Moderator"),
+        (admin_outside, "Admin"),
+    ] {
+        state
+            .wdb
+            .ingest_event(
+                "rbac",
+                "assign_role",
+                &json!({"userId": user, "workspaceId": "default-workspace", "role": role, "assignedBy": owner}),
+            )
+            .await
+            .unwrap();
+    }
+    assert!(state.is_admin(admin_outside as i64).await);
+    let room = state
+        .wdb
+        .create_channel("Push gate room", ChannelKind::Text, owner, false)
+        .await
+        .unwrap();
+    for user in [owner, moderator, plain, banned] {
+        state
+            .wdb
+            .add_channel_member(&room, user, MemberRole::Member)
+            .await
+            .unwrap();
+    }
+    for user in [owner, moderator, plain, banned, admin_outside] {
+        wants_channel_push(&state, user, &room).await;
+    }
+    let recipients = |sender: u64| wabi_server::socketio::push_recipients(&state, &room, sender as i64);
+    // Control: before the gate and the ban, every opted-in member is chosen.
+    let mut open = recipients(owner).await;
+    open.sort_unstable();
+    assert_eq!(open, vec![moderator as i64, plain as i64, banned as i64]);
+
+    let app = router(&state);
+    let gate = Request::put(format!("/server-center/channel-gates/{room}"))
+        .header("authorization", format!("Bearer {}", token(&state, owner)))
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"minRole": "moderator"}).to_string()))
+        .unwrap();
+    assert_eq!(app.clone().oneshot(gate).await.unwrap().status(), StatusCode::OK);
+    state
+        .get_blacklist()
+        .await
+        .unwrap()
+        .restrict_channel(&room, banned as i64, "safety ban", None)
+        .await
+        .unwrap();
+    assert_eq!(recipients(owner).await, vec![moderator as i64]);
+
+    let mut client = Client::connect(&app, &token(&state, owner)).await;
+    client
+        .emit(
+            "message",
+            json!({"channelId": room, "text": "wake up", "clientMessageId": "push-gate-1"}),
+        )
+        .await;
+    client.event("message-accepted").await;
+    let woken = |user: u64| woken_recently(user as i64, PushKind::ChannelMessage, &room);
+    for _ in 0..100 {
+        if woken(moderator) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(woken(moderator), "the message never reached the push dispatcher");
+    for user in [owner, plain, banned, admin_outside] {
+        assert!(!woken(user), "account {user} was woken");
+    }
+    // Within the minimum gap nobody is chosen again, so a burst of messages
+    // does not repeat the access checks.
+    assert!(recipients(owner).await.is_empty());
+}
+
 #[tokio::test]
 async fn a_channel_banned_group_member_gets_no_channel_message_push() {
     let dir = tempfile::tempdir().unwrap();

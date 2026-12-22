@@ -339,8 +339,8 @@ impl WebPushStore {
 
     /// Accounts that switched message push on for this channel and have a
     /// registered device: the only ones a channel message can wake. One pass
-    /// over the stored settings, so a sender in a large channel does not pay
-    /// for every member who never asked for push.
+    /// over the registered devices in memory. Says nothing about membership or
+    /// access.
     pub async fn accounts_with_push_channel(&self, channel_id: &str) -> BTreeSet<i64> {
         let guard = self.inner.read().await;
         if guard.push_channels.is_empty() {

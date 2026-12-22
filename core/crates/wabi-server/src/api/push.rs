@@ -474,6 +474,19 @@ fn take_gap(user_id: i64, key: String, now: Instant) -> bool {
     }
 }
 
+fn gap_key(kind: PushKind, channel_id: &str) -> String {
+    format!("{kind:?}:{channel_id}")
+}
+
+/// True while `take_gap` would refuse this event. Records nothing, so a caller
+/// can skip the work of choosing a recipient that would not be woken anyway.
+pub fn woken_recently(user_id: i64, kind: PushKind, channel_id: &str) -> bool {
+    let table = gap_table().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    table
+        .get(&(user_id, gap_key(kind, channel_id)))
+        .is_some_and(|at| at.elapsed() < MIN_PUSH_GAP)
+}
+
 /// Channel messages fire only for channels the account switched on in
 /// settings (the per-channel opt-in list). DMs and calls ignore that list:
 /// they are gated by their account-level switches alone, so a DM or a ringing
@@ -512,7 +525,7 @@ pub async fn notify_user(state: &AppState, user_id: i64, kind: PushKind, from: &
         debug!("push: skipped user={user_id} kind={kind:?} channel={channel_id} reason=channel_not_enabled");
         return;
     }
-    if !take_gap(user_id, format!("{kind:?}:{channel_id}"), Instant::now()) {
+    if !take_gap(user_id, gap_key(kind, channel_id), Instant::now()) {
         debug!("push: skipped user={user_id} kind={kind:?} channel={channel_id} reason=within_min_gap");
         return;
     }
@@ -536,7 +549,7 @@ pub async fn notify_user(state: &AppState, user_id: i64, kind: PushKind, from: &
         }
         _ => payload_for(kind, from, channel_id),
     };
-    let topic = web_push::topic_for(&format!("{kind:?}:{channel_id}"));
+    let topic = web_push::topic_for(&gap_key(kind, channel_id));
     send_push_to_user(state, user_id, &payload, Urgency::High, kind.ttl_secs(), Some(&topic)).await;
 }
 
