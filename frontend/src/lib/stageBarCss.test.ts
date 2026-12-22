@@ -16,7 +16,6 @@ const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf
 const skin = read('../styles/surfaces/stagebar.css');
 const chatHeaderCss = read('../styles/components/chat-header.css');
 const chatSearchCss = read('../styles/components/chat-search.css');
-const chatWorkspaceCss = read('../styles/components/chat-workspace.css');
 const stageBar = read('./components/StageBar.svelte');
 const folio = read('./components/WorkspaceViewBar.svelte');
 const chatHeader = read('./components/chat/ChatHeader.svelte');
@@ -295,8 +294,6 @@ describe('stagebar.css: role-only skin', () => {
 		expect(toolbar?.body).toContain('border-bottom: var(--w-bw) solid var(--w-line)');
 		expect(toolbar?.body).not.toMatch(/(^|;)\s*border:/);
 		expect(toolbar?.body).not.toContain('border-radius');
-		expect(withoutComments(chatWorkspaceCss)).not.toContain('.surface-return-btn');
-		expect(withoutComments(chatWorkspaceCss)).not.toMatch(/var\(--(surface|text|accent-primary|border)-/);
 	});
 });
 

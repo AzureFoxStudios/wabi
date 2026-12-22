@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
+	import { _ } from '$lib/i18n';
 	import { mapTokens, type MapToken } from './tokenStore';
 
 	export let placeId: string | null = null;
@@ -49,7 +50,7 @@
 		class="map-token"
 		class:dragging={dragging?.id === token.id}
 		style={`left:${token.x * 100}%;top:${token.y * 100}%;--token-color:${token.color};--counter-rotation:${-viewRotation}deg`}
-		title={Math.abs(viewRotation % 360) > 0.1 ? `${token.label} — reset North to drag` : `Drag ${token.label}`}
+		title={Math.abs(viewRotation % 360) > 0.1 ? $_('map_token.reset_north', { values: { name: token.label } }) : $_('map_token.drag', { values: { name: token.label } })}
 		on:pointerdown={(event) => beginDrag(event, token)}
 		on:click|stopPropagation
 	>
@@ -60,23 +61,39 @@
 
 <style>
 	.map-token {
-		position:absolute;
-		z-index:8;
-		transform:translate(-50%,-50%) rotate(var(--counter-rotation));
-		display:flex;
-		align-items:center;
-		gap:.3rem;
-		padding:.22rem .42rem .22rem .22rem;
-		border:1px solid color-mix(in srgb,var(--token-color) 70%,white 30%);
-		border-radius:999px;
-		background:color-mix(in srgb,var(--surface-base,#10131a) 84%,transparent);
-		color:var(--text-heading,#fff);
-		box-shadow:0 4px 14px rgba(0,0,0,.35);
-		cursor:grab;
-		user-select:none;
-		touch-action:none;
+		position: absolute;
+		z-index: 8;
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		padding: 2px 10px 2px 2px;
+		border: var(--w-bw) solid var(--w-line-strong);
+		border-radius: var(--w-pill);
+		background: var(--w-bg2);
+		color: var(--w-text);
+		font: var(--w-t-label-sm);
+		transform: translate(-50%, -50%) rotate(var(--counter-rotation));
+		cursor: grab;
+		user-select: none;
+		touch-action: none;
 	}
-	.map-token:active,.map-token.dragging { cursor:grabbing; z-index:12; }
-	.token-glyph { width:1.55rem;height:1.55rem;border-radius:50%;display:grid;place-items:center;background:var(--token-color);color:#111;font-weight:800; }
-	.token-label { max-width:10rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.72rem;font-weight:650; }
+	.map-token:active,
+	.map-token.dragging {
+		z-index: 12;
+		cursor: grabbing;
+	}
+	.token-glyph {
+		display: grid;
+		place-items: center;
+		width: 24px;
+		height: 24px;
+		border-radius: 50%;
+		background: color-mix(in srgb, var(--token-color) 32%, var(--w-bg));
+	}
+	.token-label {
+		max-width: 160px;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
 </style>

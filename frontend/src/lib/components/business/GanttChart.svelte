@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { _ } from '$lib/i18n';
+	import EmptyState from '$lib/components/ui/EmptyState.svelte';
 	import { projects, sprints, todos } from '$lib/business/store';
 	import type { Project, Sprint, Todo } from '$lib/business/types';
 	import PlannerAvatar from './PlannerAvatar.svelte';
@@ -10,503 +12,251 @@
 		parseAssigneeId
 	} from '$lib/business/plannerUsers';
 
-	export let selectedProjectId: string | null = null;
-	// Hosts that already title the chart (e.g. Insights "Timeline — all projects")
-	// can suppress the built-in header to avoid a double heading.
-	export let showHeader = true;
-
-	// Get the selected project or all projects
-	$: displayProjects = selectedProjectId
-		? $projects.filter(p => p.id === selectedProjectId)
-		: $projects.filter(p => !p.parentId); // Root projects only
-
-	let minDate = Date.now();
-	let maxDate = Date.now();
-	let monthLabels: Date[] = [];
-
-	function getProjectStartDate(project: Project): number {
-		return project.startDate || project.createdAt;
-	}
-
-	function getProjectEndDate(project: Project): number {
-		return project.targetEndDate || Date.now();
-	}
-
-	function startOfMonth(timestamp: number): number {
-		const d = new Date(timestamp);
-		return new Date(d.getFullYear(), d.getMonth(), 1).getTime();
-	}
-
-	function endOfMonth(timestamp: number): number {
-		const d = new Date(timestamp);
-		return new Date(d.getFullYear(), d.getMonth() + 1, 0, 23, 59, 59, 999).getTime();
-	}
-
-	function buildMonthLabels(start: number, end: number): Date[] {
-		const labels: Date[] = [];
-		const cursor = new Date(start);
-		cursor.setDate(1);
-		cursor.setHours(0, 0, 0, 0);
-
-		const hardStop = new Date(end);
-		hardStop.setDate(1);
-		hardStop.setHours(0, 0, 0, 0);
-
-		while (cursor.getTime() <= hardStop.getTime()) {
-			labels.push(new Date(cursor));
-			cursor.setMonth(cursor.getMonth() + 1);
-		}
-
-		return labels;
-	}
-
-	/** Tasks with a due date on a project — the bars that make Gantt useful. */
-	function getTasksForProject(projectId: string): Todo[] {
-		return $todos
-			.filter(t => t.projectId === projectId && t.dueDate && t.status !== 'archived')
-			.sort((a, b) => (a.dueDate || 0) - (b.dueDate || 0));
-	}
-
-	// Calculate timeline bounds from project bars, sprint bands and task due dates
-	$: {
-		const timelineDates: number[] = [];
-		for (const project of displayProjects) {
-			timelineDates.push(getProjectStartDate(project), getProjectEndDate(project));
-			for (const sprint of getSprintsForProject(project.id)) {
-				timelineDates.push(sprint.startDate, sprint.endDate);
-			}
-			for (const task of getTasksForProject(project.id)) {
-				timelineDates.push(task.dueDate as number);
-			}
-		}
-
-		if (timelineDates.length === 0) {
-			const now = Date.now();
-			minDate = startOfMonth(now) - 15 * 24 * 60 * 60 * 1000;
-			maxDate = endOfMonth(now) + 15 * 24 * 60 * 60 * 1000;
-		} else {
-			minDate = startOfMonth(Math.min(...timelineDates));
-			maxDate = endOfMonth(Math.max(...timelineDates));
-		}
-
-		monthLabels = buildMonthLabels(minDate, maxDate);
-	}
+	let {
+		selectedProjectId = null,
+		/** Off where the page already titles the chart. */
+		showHeader = true
+	}: { selectedProjectId?: string | null; showHeader?: boolean } = $props();
 
 	const DAY_MS = 24 * 60 * 60 * 1000;
+	const MAX_MARKS = 40;
 
-	// "Today" marker position (% of timeline)
-	$: todayPct = Math.min(100, Math.max(0, ((Date.now() - minDate) / Math.max(1, maxDate - minDate)) * 100));
-
-	// Format date for display
-	function formatDate(timestamp: number): string {
-		return new Date(timestamp).toLocaleDateString('en-US', {
-			month: 'short',
-			day: 'numeric'
-		});
+	interface Row {
+		project: Project;
+		start: number;
+		end: number;
+		sprints: Sprint[];
+		due: Todo[];
+		total: number;
+		percent: number;
 	}
 
-	// Calculate bar position and width (percent of timeline span)
-	function calculateBar(startDate: number | undefined, endDate: number | undefined) {
-		const start = startDate || minDate;
-		const end = endDate || start + DAY_MS; // point events still get a visible sliver
-		const totalRange = Math.max(1, maxDate - minDate);
-		const left = ((start - minDate) / totalRange) * 100;
-		const width = Math.min(100 - left, Math.max(1.2, ((Math.max(end, start) - start) / totalRange) * 100));
-		return { left, width };
-	}
-
-	// Task bar color by priority (progress color stays on the project bar)
-	function getTaskBarColor(todo: Todo): string {
-		switch (todo.priority) {
-			case 'urgent': return 'var(--priority-urgent, #ff4d4d)';
-			case 'high': return 'var(--priority-high, #f97316)';
-			case 'medium': return 'var(--priority-medium, #f59e0b)';
-			default: return 'var(--priority-low, #35d07f)';
+	// One pass over the tasks per change, shared by every row.
+	const rows = $derived.by<Row[]>(() => {
+		const byProject = new Map<string, Todo[]>();
+		for (const todo of $todos) {
+			if (!todo.projectId) continue;
+			const list = byProject.get(todo.projectId);
+			if (list) list.push(todo);
+			else byProject.set(todo.projectId, [todo]);
 		}
-	}
+		return $projects
+			.filter((project) => (selectedProjectId ? project.id === selectedProjectId : !project.parentId))
+			.map((project) => {
+				const tasks = byProject.get(project.id) ?? [];
+				const done = tasks.filter((task) => task.status === 'done').length;
+				return {
+					project,
+					start: project.startDate || project.createdAt,
+					end: project.targetEndDate || Date.now(),
+					sprints: $sprints.filter((sprint) => sprint.projectId === project.id),
+					due: tasks.filter((task) => task.dueDate && task.status !== 'archived').sort((a, b) => (a.dueDate || 0) - (b.dueDate || 0)),
+					total: tasks.length,
+					percent: tasks.length ? Math.round((done / tasks.length) * 100) : 0
+				};
+			});
+	});
 
-	// Get progress color for project bars
-	function getProgressColor(project: Project): string {
-		const projectTodos = $todos.filter(t => t.projectId === project.id);
-		if (projectTodos.length === 0) return '#8b5cf6';
-		const completed = projectTodos.filter(t => t.status === 'done').length;
-		const progress = (completed / projectTodos.length) * 100;
+	const span = $derived.by(() => {
+		const dates = rows.flatMap((row) => [row.start, row.end, ...row.sprints.flatMap((s) => [s.startDate, s.endDate]), ...row.due.map((t) => t.dueDate as number)]);
+		const from = new Date(dates.length ? Math.min(...dates) : Date.now());
+		const to = new Date(dates.length ? Math.max(...dates) : Date.now());
+		const min = new Date(from.getFullYear(), from.getMonth(), 1).getTime();
+		const max = new Date(to.getFullYear(), to.getMonth() + 1, 1).getTime();
+		const months: number[] = [];
+		for (const cursor = new Date(min); cursor.getTime() < max; cursor.setMonth(cursor.getMonth() + 1)) months.push(cursor.getTime());
+		return { min, max, months };
+	});
 
-		if (progress === 100) return '#10b981';
-		if (progress >= 75) return '#3b82f6';
-		if (progress >= 50) return '#f59e0b';
-		return '#ef4444';
-	}
-
-	// Get sprints for a project
-	function getSprintsForProject(projectId: string): Sprint[] {
-		return $sprints.filter(s => s.projectId === projectId);
-	}
-
-	// Calculate progress percentage
-	function getProgress(projectId: string): number {
-		const projectTodos = $todos.filter(t => t.projectId === projectId);
-		if (projectTodos.length === 0) return 0;
-		const completed = projectTodos.filter(t => t.status === 'done').length;
-		return Math.round((completed / projectTodos.length) * 100);
+	const at = (time: number): number => Math.min(100, Math.max(0, ((time - span.min) / (span.max - span.min)) * 100));
+	const place = (start: number, end: number): string => {
+		const left = at(start);
+		return `left:${left}%;width:${Math.min(100 - left, Math.max(1.2, at(Math.max(end, start + DAY_MS)) - left))}%`;
+	};
+	const day = (time: number): string => new Date(time).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+	const month = (time: number): string => {
+		const date = new Date(time);
+		return date.toLocaleDateString(undefined, { month: 'short', year: date.getMonth() === 0 ? '2-digit' : undefined });
+	};
+	const who = (todo: Todo) => parseAssigneeId(todo.assignedTo);
+	function dueWords(todo: Todo): string {
+		const id = who(todo);
+		return [todo.title, todo.status === 'done' && $_('gantt.done'), id && getPlannerUserName($plannerUserById, id), $_('gantt.due', { values: { date: day(todo.dueDate as number) } })].filter(Boolean).join(' · ');
 	}
 </script>
 
-<div class="gantt-container">
+<div class="gantt">
 	{#if showHeader}
-		<div class="gantt-header">
-			<h2>Project Timeline {selectedProjectId ? '(Gantt)' : '(All Projects)'}</h2>
-			<p class="gantt-info">
-				Bars show project spans; thin rows are task due dates by priority. Colors: green complete, blue on track, amber behind.
-			</p>
-		</div>
+		<header>
+			<h2>{$_('gantt.title')}</h2>
+			<p>{$_('gantt.hint')}</p>
+		</header>
 	{/if}
 
-	{#if displayProjects.length === 0}
-		<div class="empty-state">
-			<p>No projects to display</p>
-		</div>
+	{#if rows.length === 0}
+		<EmptyState as="p" icon="clock" title={$_('gantt.empty')} />
 	{:else}
-		<div class="gantt-chart" style="--pixels-per-day: 3px;">
-			<!-- Timeline header -->
-			<div class="gantt-timeline-header">
-				<div class="gantt-labels"></div>
-				<div class="gantt-bars">
-					<div class="timeline-months">
-						{#each monthLabels as monthDate}
-							<div class="month-label">
-								{monthDate.toLocaleDateString('en-US', {
-									month: 'short',
-									year: monthDate.getMonth() === 0 ? '2-digit' : undefined
-								})}
-							</div>
-						{/each}
-					</div>
+		<div class="scroll">
+			<div class="chart" style:min-width={`${180 + span.months.length * 88}px`}>
+				<div class="months">
+					{#each span.months as time (time)}<span style:left={`${at(time)}%`}>{month(time)}</span>{/each}
 				</div>
-			</div>
-
-			<!-- Project rows -->
-			{#each displayProjects as project (project.id)}
-				{@const projectBar = calculateBar(getProjectStartDate(project), getProjectEndDate(project))}
-				<div class="gantt-row">
-					<div class="gantt-label">
-						<div class="project-title">{project.name}</div>
-						<div class="project-meta">
-							{getProgress(project.id)}% - {$todos.filter(t => t.projectId === project.id).length} tasks
-						</div>
+				{#each rows as row (row.project.id)}
+					<div class="name">
+						<strong>{row.project.name}</strong>
+						<span>{$_('gantt.progress', { values: { percent: row.percent, count: row.total } })}</span>
 					</div>
-
-					<div class="gantt-bars">
-						<!-- Sprint bands (shaded ranges, name on hover) -->
-						{#each getSprintsForProject(project.id) as sprint (sprint.id)}
-							{@const band = calculateBar(sprint.startDate, sprint.endDate)}
-							<div
-								class="sprint-band"
-								style="left: {band.left}%; width: {band.width}%"
-								title="Sprint: {sprint.name} · {formatDate(sprint.startDate)} – {formatDate(sprint.endDate)}"
-							></div>
+					<div class="lane">
+						{#each span.months as time (time)}<i class="rule" style:left={`${at(time)}%`}></i>{/each}
+						{#each row.sprints as sprint (sprint.id)}
+							<div class="sprint" style={place(sprint.startDate, sprint.endDate)} title={$_('gantt.sprint', { values: { name: sprint.name, start: day(sprint.startDate), end: day(sprint.endDate) } })}></div>
 						{/each}
-
-						<!-- Main project bar -->
-						<div
-							class="gantt-bar-container"
-							style="left: {projectBar.left}%; width: {projectBar.width}%"
-						>
-							<div
-								class="gantt-bar"
-								class:complete={getProgress(project.id) === 100}
-								style="background-color: {getProgressColor(project)}"
-								title="{formatDate(getProjectStartDate(project))} -> {formatDate(getProjectEndDate(project))}"
-							>
-								<span class="progress-label">{getProgress(project.id)}%</span>
-							</div>
+						<div class="bar" class:complete={row.total > 0 && row.percent === 100} style={place(row.start, row.end)} title={`${day(row.start)} – ${day(row.end)}`}>
+							<span style:width={`${row.percent}%`}></span>
 						</div>
-
-						<!-- Task due-date bars under the project bar -->
-						{#if getTasksForProject(project.id).length > 0}
-							<div class="task-lane">
-								{#each getTasksForProject(project.id).slice(0, 40) as todo (todo.id)}
-									{@const bar = calculateBar(todo.dueDate, todo.dueDate)}
-									{@const aid = parseAssigneeId(todo.assignedTo)}
-									<div
-										class="task-tick"
-										style="left: {bar.left}%"
-										class:done={todo.status === 'done'}
-										title="{todo.title}{todo.status === 'done' ? ' ✓' : ''}{aid ? ` · ${getPlannerUserName($plannerUserById, aid)}` : ''} · due {formatDate(todo.dueDate as number)}"
-									>
-										<span class="task-stick" style="background: {getTaskBarColor(todo)}"></span>
-										<PlannerAvatar
-											name={getPlannerUserName($plannerUserById, aid)}
-											color={getPlannerUserColor($plannerUserById, aid)}
-											src={getPlannerUserAvatarUrl($plannerUserById, aid)}
-											size="xs"
-										/>
-									</div>
+						{#if row.due.length}
+							<div class="due">
+								{#each row.due.slice(0, MAX_MARKS) as todo (todo.id)}
+									<span class="mark mark--{todo.priority}" class:done={todo.status === 'done'} style:left={`${at(todo.dueDate as number)}%`} title={dueWords(todo)}>
+										<PlannerAvatar name={getPlannerUserName($plannerUserById, who(todo))} color={getPlannerUserColor($plannerUserById, who(todo))} src={getPlannerUserAvatarUrl($plannerUserById, who(todo))} size="xs" />
+									</span>
 								{/each}
 							</div>
 						{/if}
+						<i class="today" style:left={`${at(Date.now())}%`} title={$_('gantt.today')}></i>
 					</div>
-				</div>
-			{/each}
-
-			<!-- Today marker line spanning the chart body -->
-			<div class="today-marker" style="left: calc(180px + (100% - 180px) * {todayPct / 100})" title="Today"></div>
+				{/each}
+			</div>
 		</div>
 	{/if}
 </div>
 
 <style>
-	.gantt-container {
-		padding: 1rem;
-		background: var(--biz-bg-secondary, #1a2332);
-		border-radius: 8px;
-		overflow: hidden;
+	.gantt {
+		min-width: 0;
+		color: var(--w-text);
 	}
-
-	.gantt-header {
-		margin-bottom: 1.5rem;
+	header {
+		margin-bottom: 16px;
 	}
-
-	.gantt-header h2 {
-		margin: 0 0 0.5rem 0;
-		color: var(--biz-text-primary, #f1f5f9);
-		font-size: 1.25rem;
-	}
-
-	.gantt-info {
+	h2,
+	p {
 		margin: 0;
-		color: var(--biz-text-secondary, #94a3b8);
-		font-size: 0.875rem;
 	}
-
-	.empty-state {
-		padding: 2rem;
-		text-align: center;
-		color: var(--biz-text-secondary, #94a3b8);
+	h2 {
+		font: var(--w-t-heading);
 	}
-
-	.gantt-chart {
-		position: relative;
-		display: flex;
-		flex-direction: column;
-		gap: 0;
+	p {
+		margin-top: 2px;
+		color: var(--w-mute);
+		font: var(--w-t-small);
+	}
+	.scroll {
 		overflow-x: auto;
-		border: 1px solid var(--biz-border, #2d3a4d);
-		border-radius: 4px;
 	}
-
-	.gantt-timeline-header {
-		display: flex;
-		position: sticky;
-		top: 0;
-		z-index: 10;
-		background: var(--biz-bg-tertiary, #243044);
-		border-bottom: 2px solid var(--biz-border, #2d3a4d);
-	}
-
-	.gantt-labels {
-		min-width: 180px;
-		flex-shrink: 0;
-	}
-
-	.gantt-bars {
-		flex: 1;
-		position: relative;
-	}
-
-	.timeline-months {
-		display: flex;
-		height: 3rem;
-		border-left: 1px solid var(--biz-border, #2d3a4d);
-	}
-
-	.month-label {
-		flex: 1;
-		min-width: 100px;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		color: var(--biz-text-secondary, #94a3b8);
-		font-size: 0.75rem;
-		font-weight: 600;
-		text-transform: uppercase;
-		border-right: 1px solid var(--biz-border, #2d3a4d);
-		padding: 0 0.5rem;
-	}
-
-	.gantt-row {
-		display: flex;
-		flex-direction: column;
-		border-bottom: 1px solid var(--biz-border, #2d3a4d);
-		background: var(--biz-bg-secondary, #1a2332);
-	}
-
-	.gantt-row:hover {
-		background: var(--biz-bg-tertiary, #243044);
-	}
-
-	/* Top half of the row: label + project bar lane */
-	.gantt-row > .gantt-label {
-		display: none;
-	}
-
-	.gantt-row::before {
-		content: '';
-		order: -1;
-	}
-
-	/* Label column overlays via grid: keep DOM order but use a two-column grid */
-	.gantt-row {
+	.chart {
 		display: grid;
-		grid-template-columns: 180px 1fr;
+		grid-template-columns: 180px minmax(0, 1fr);
 	}
-
-	.gantt-row .gantt-label {
-		grid-row: 1 / span 2;
-		min-height: 64px;
-		padding: 0.75rem;
-		display: flex;
-		flex-direction: column;
-		justify-content: center;
-		gap: 0.25rem;
-		border-right: 1px solid var(--biz-border, #2d3a4d);
+	.months {
+		position: relative;
+		grid-column: 2;
+		height: 24px;
+		overflow: hidden;
+		color: var(--w-mute);
+		font: var(--w-t-mono);
 	}
-
-	.gantt-row > .gantt-bars {
-		grid-row: 1;
-		min-height: 44px;
-		display: flex;
-		align-items: center;
+	.months span {
+		position: absolute;
+		padding-left: 6px;
 	}
-
-	.project-title {
-		color: var(--biz-text-primary, #f1f5f9);
-		font-weight: 600;
-		font-size: 0.95rem;
-		white-space: nowrap;
+	.name,
+	.lane {
+		border-top: var(--w-bw) solid var(--w-line);
+	}
+	.name {
+		position: sticky;
+		left: 0;
+		z-index: 3;
+		display: grid;
+		align-content: center;
+		gap: 2px;
+		padding: 12px 12px 12px 0;
+		background: var(--w-bg);
+		font: var(--w-t-label);
+	}
+	.name strong {
 		overflow: hidden;
 		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
-
-	.project-meta {
-		color: var(--biz-text-secondary, #94a3b8);
-		font-size: 0.75rem;
+	.name span {
+		color: var(--w-mute);
+		font: var(--w-t-caption);
 	}
-
-	.gantt-bar-container {
-		position: absolute;
-		height: 22px;
-		display: flex;
-		align-items: center;
-		z-index: 2;
-	}
-
-	.gantt-bar {
-		width: 100%;
-		height: 100%;
-		border-radius: 4px;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		cursor: pointer;
-		transition: filter 0.2s;
-		border: 1px solid rgba(255, 255, 255, 0.2);
+	.lane {
 		position: relative;
-		overflow: hidden;
+		display: grid;
+		align-content: center;
+		gap: 8px;
+		min-height: 56px;
+		padding: 12px 0;
 	}
-
-	.gantt-bar:hover {
-		filter: brightness(1.15);
-	}
-
-	.gantt-bar.complete::after {
-		content: '✓';
-		position: absolute;
-		right: 4px;
-		color: white;
-		font-weight: bold;
-		font-size: 0.75rem;
-	}
-
-	.progress-label {
-		color: white;
-		font-size: 0.7rem;
-		font-weight: 600;
-		text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
-	}
-
-	/* Sprint bands: shaded full-height ranges */
-	.sprint-band {
+	.rule,
+	.today,
+	.sprint {
 		position: absolute;
 		top: 0;
 		bottom: 0;
-		background: color-mix(in srgb, #ffffff 7%, transparent);
-		border-left: 1px dashed color-mix(in srgb, #ffffff 35%, transparent);
-		border-right: 1px dashed color-mix(in srgb, #ffffff 20%, transparent);
-		z-index: 1;
 	}
-
-	/* Task lane: thin due-date ticks with avatars */
-	.task-lane {
-		position: relative;
-		grid-row: 2;
-		height: 30px;
-		border-top: 1px dashed color-mix(in srgb, var(--biz-border, #2d3a4d) 60%, transparent);
+	.rule {
+		width: var(--w-bw);
+		background: var(--w-line);
 	}
-
-	.task-tick {
-		position: absolute;
-		top: 3px;
-		transform: translateX(-50%);
-		display: flex;
-		align-items: center;
-		z-index: 3;
-		cursor: default;
-	}
-
-	.task-stick {
-		display: block;
-		width: 4px;
-		height: 16px;
-		border-radius: 2px;
-		margin-right: 2px;
-	}
-
-	.task-tick.done .task-stick {
-		opacity: 0.45;
-	}
-
-	.task-tick.done :global(.planner-avatar) {
-		opacity: 0.45;
-	}
-
-	/* Today marker */
-	.today-marker {
-		position: absolute;
-		top: 48px; /* below sticky header */
-		bottom: 0;
+	.today {
+		z-index: 2;
 		width: 2px;
-		background: linear-gradient(to bottom, transparent, var(--biz-warning, #f59e0b));
-		pointer-events: none;
-		z-index: 4;
+		background: var(--w-sig);
 	}
-
-	@media (max-width: 768px) {
-		.gantt-row {
-			grid-template-columns: 120px 1fr;
-		}
-
-		.gantt-row .gantt-label {
-			min-height: 56px;
-		}
-
-		.project-title {
-			font-size: 0.85rem;
-		}
-
-		.month-label {
-			min-width: 80px;
-			font-size: 0.65rem;
-		}
+	.sprint {
+		background: color-mix(in srgb, var(--w-text) 5%, transparent);
+	}
+	.bar {
+		position: relative;
+		z-index: 1;
+		height: 10px;
+		overflow: hidden;
+		border-radius: var(--w-pill);
+		background: color-mix(in srgb, var(--w-line-strong) 45%, var(--w-bg));
+	}
+	.bar span {
+		display: block;
+		height: 100%;
+		background: var(--w-accent);
+	}
+	.bar.complete span {
+		background: var(--w-ok);
+	}
+	.due {
+		position: relative;
+		z-index: 1;
+		height: 24px;
+	}
+	.mark {
+		position: absolute;
+		display: grid;
+		padding-bottom: 2px;
+		border-bottom: 2px solid var(--w-line-strong);
+		translate: -50% 0;
+	}
+	.mark--high {
+		border-color: var(--w-warn);
+	}
+	.mark--urgent {
+		border-color: var(--w-danger);
+	}
+	.mark.done {
+		border-color: var(--w-ok);
+		opacity: 0.6;
 	}
 </style>

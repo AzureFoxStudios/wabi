@@ -512,6 +512,6 @@
 	.message-opening .w-skel:nth-of-type(3) {
 		width: 52%;
 	}
-		.chat-citation-list { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-bottom: var(--space-1); }
+		.chat-citation-list { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
 	</style>
 </div>

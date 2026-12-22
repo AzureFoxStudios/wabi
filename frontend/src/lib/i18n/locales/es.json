@@ -8980,5 +8980,77 @@
     "view": "Ver",
     "stop": "Dejar de ver",
     "stop_title": "Dejar de recibir esta pantalla"
+  },
+  "auth_banner": {
+    "session": "La sesión caducó",
+    "guest": "Terminó la visita de invitado",
+    "connection": "Conexión perdida",
+    "other": "No se pudo iniciar sesión"
+  },
+  "addon_fallback": {
+    "message": "Este panel de complemento está registrado, pero su vista no está disponible.",
+    "plugin": "Complemento",
+    "settings": "Ajustes"
+  },
+  "unfurl": {
+    "forum": "Foro",
+    "wiki": "Wiki",
+    "gallery": "Galería",
+    "place": "Lugar",
+    "object": "Objeto"
+  },
+  "delivery": {
+    "queued": "En cola: se enviará al recuperar la conexión",
+    "sending": "Enviando…",
+    "unconfirmed": "Entrega sin confirmar. Revisa esta conversación antes de volver a enviar.",
+    "save_unconfirmed": "No se ha confirmado si se guardó antes.",
+    "check_history": "Revisa el historial de esta conversación antes de volver a enviar."
+  },
+  "lore_ref": {
+    "open": "Abrir {path} en los archivos del proyecto"
+  },
+  "share_preview": {
+    "live": "En vivo",
+    "sharing": "{name} comparte su pantalla",
+    "title": "Pantalla de {name}",
+    "join": "Únete a este canal de voz para ver la pantalla compartida.",
+    "muted": "Vista previa sin sonido · no entra en la llamada"
+  },
+  "channel_placeholder": {
+    "forum_heading": "Este foro se abre en su propia vista",
+    "forum_copy": "Vuelve a elegirlo en la lista de canales para leer y abrir hilos.",
+    "wiki_heading": "Esta wiki se abre en su propia vista",
+    "wiki_copy": "Vuelve a elegirla en la lista de canales para leer sus páginas.",
+    "stage_heading": "Los escenarios no tienen vista de sala en esta versión",
+    "stage_copy": "Los controles de ponentes y público aún no están disponibles en esta versión de Wabi. Usa un canal de voz para hablar.",
+    "other_heading": "Este canal no tiene vista en esta versión",
+    "other_copy": "Abre otro canal de la lista para continuar."
+  },
+  "map_token": {
+    "drag": "Arrastrar {name}",
+    "reset_north": "{name}: vuelve a orientar al norte para arrastrar"
+  },
+  "sig_row": {
+    "now": "ahora mismo",
+    "minutes": "hace {count} min",
+    "hours": "hace {count} h",
+    "days": "hace {count} d",
+    "signed_at": "Firmado el {time}",
+    "signed_legacy": "Firmado (formato antiguo)",
+    "remove": "Quitar tu nombre",
+    "attach": "Añadir tu nombre a este elemento",
+    "attached": "Nombre añadido",
+    "add": "Añadir mi nombre",
+    "explain": "Añade tu nombre a este elemento. No lo publica ni cambia quién puede verlo."
+  },
+  "gantt": {
+    "title": "Cronograma",
+    "hint": "Cada barra va del inicio a la fecha objetivo y se llena al completar tareas. Las caras marcan cuándo vence una tarea.",
+    "empty": "No hay proyectos que mostrar",
+    "progress": "{percent}% · {count, plural, one {# tarea} other {# tareas}}",
+    "sprint": "Sprint: {name} · {start} – {end}",
+    "today": "Hoy",
+    "due": "vence el {date}",
+    "done": "hecha"
   }
 }

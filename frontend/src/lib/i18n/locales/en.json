@@ -8980,5 +8980,77 @@
     "view": "View",
     "stop": "Stop viewing",
     "stop_title": "Stop receiving this screen"
+  },
+  "auth_banner": {
+    "session": "Session expired",
+    "guest": "Guest visit ended",
+    "connection": "Connection lost",
+    "other": "Couldn’t sign in"
+  },
+  "addon_fallback": {
+    "message": "This add-on panel is registered, but its view is not available.",
+    "plugin": "Plugin",
+    "settings": "Settings"
+  },
+  "unfurl": {
+    "forum": "Forum",
+    "wiki": "Wiki",
+    "gallery": "Gallery",
+    "place": "Place",
+    "object": "Object"
+  },
+  "delivery": {
+    "queued": "Queued — will send when online",
+    "sending": "Sending…",
+    "unconfirmed": "Delivery not confirmed. Check this conversation before sending again.",
+    "save_unconfirmed": "Earlier save status is unconfirmed.",
+    "check_history": "Check this conversation’s history before sending again."
+  },
+  "lore_ref": {
+    "open": "Open {path} in Project files"
+  },
+  "share_preview": {
+    "live": "Live",
+    "sharing": "{name} is sharing a screen",
+    "title": "{name}’s screen",
+    "join": "Join this voice channel to receive the screen share.",
+    "muted": "Muted preview · does not join the call"
+  },
+  "channel_placeholder": {
+    "forum_heading": "This forum opens in its own view",
+    "forum_copy": "Pick it again from the channel list to read and start threads.",
+    "wiki_heading": "This wiki opens in its own view",
+    "wiki_copy": "Pick it again from the channel list to read its pages.",
+    "stage_heading": "Stages have no room view in this version",
+    "stage_copy": "Speaker and audience controls for stages aren’t available yet in this version of Wabi. Use a voice channel to talk together.",
+    "other_heading": "This channel has no view in this version",
+    "other_copy": "Open another channel from the list to keep going."
+  },
+  "map_token": {
+    "drag": "Drag {name}",
+    "reset_north": "{name}: reset North to drag"
+  },
+  "sig_row": {
+    "now": "just now",
+    "minutes": "{count}m ago",
+    "hours": "{count}h ago",
+    "days": "{count}d ago",
+    "signed_at": "Signed {time}",
+    "signed_legacy": "Signed (legacy)",
+    "remove": "Remove your name",
+    "attach": "Attach your name to this item",
+    "attached": "Name attached",
+    "add": "Add my name",
+    "explain": "Adds your name to this item. It does not publish or change who can see it."
+  },
+  "gantt": {
+    "title": "Timeline",
+    "hint": "Each bar runs from start to target date and fills as tasks are done. Faces mark when a task is due.",
+    "empty": "No projects to display",
+    "progress": "{percent}% · {count, plural, one {# task} other {# tasks}}",
+    "sprint": "Sprint: {name} · {start} – {end}",
+    "today": "Today",
+    "due": "due {date}",
+    "done": "done"
   }
 }
