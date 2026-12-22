@@ -68,6 +68,11 @@ WATCH_MAX_PER_ROOM = 1024
 # about.
 VOUCH_SECONDS = 2 * WATCH_SECONDS
 MARK_SECONDS = VOUCH_SECONDS + CLOCK_DIFFERENCE_SECONDS
+# Marks one room holds. The Wabi server hands out 10 jobs a second to one address,
+# with a burst of 20 (its app_router.rs and rate_limit.rs), so with that limit no
+# more than 75,020 admissions are recorded in MARK_SECONDS and none is dropped
+# early. Every new socket is a new identity, so one member can cause many.
+MARKS_MAX_PER_ROOM = 80_000
 # Removal jobs waiting for the worker, and results that could not be delivered.
 MAX_QUEUED_REMOVALS = 1024
 MAX_KEPT_REPORTS = 1024
@@ -683,6 +688,20 @@ def _target_keys(identity: str) -> list[WatchKey]:
     return keys
 
 
+class Marks(dict[str, dict[str, tuple[int, int]]]):
+    """What Wabi said about one room's accounts or devices, {room: {key: mark}}.
+
+    A mark is the time Wabi gave, in unix milliseconds, and when this node recorded
+    it. `lost` is, for each room, the newest time in a mark that was dropped because
+    the room held too many: only a cut-off before that time can miss it, and only
+    in that room.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.lost: dict[str, int] = {}
+
+
 class RemovalReport(NamedTuple):
     """What report_job sends for one removal job."""
     success: bool
@@ -922,13 +941,11 @@ class AuthoritySession:
         # hide a return from the other two.
         self._watches = {"sign-out": self._sign_out_watch, "ban": self._ban_watch,
                          "kick": self._kick_watch}
-        # What Wabi said since: {room: {account: mark}} for a lifted ban, {room:
-        # {identity: mark}} for a device it let in. A mark is the time Wabi gave,
-        # in unix milliseconds, and when this node recorded it: a mark expires by
-        # the second, never by a time the job chose, or a stale cut-off would
-        # erase a release.
-        self._release_marks: dict[str, dict[str, tuple[int, int]]] = {}
-        self._mint_marks: dict[str, dict[str, tuple[int, int]]] = {}
+        # What Wabi said since: by account for a lifted ban, by identity for a
+        # device it let in. A mark expires by the time this node recorded it, never
+        # by the time the job chose, or a stale cut-off would erase a release.
+        self._release_marks = Marks()
+        self._mint_marks = Marks()
         self._marks_swept_at = 0
         # From which cut-off on this process has seen every admission (sign-out and
         # kick) or every release (ban). A process that ran before this one may have
@@ -1204,7 +1221,9 @@ class AuthoritySession:
             watches = [job] if job is not None else [
                 (kind, watch.get(room, {})) for kind, watch in self._watches.items()]
             for kind, targets in watches:
-                vouched_from = max(self._known_since_ms[kind], (now - VOUCH_SECONDS) * 1000)
+                marks = self._release_marks if kind == "ban" else self._mint_marks
+                vouched_from = max(self._known_since_ms[kind], marks.lost.get(room, 0),
+                                   (now - VOUCH_SECONDS) * 1000)
                 for key in _target_keys(identity):
                     target = targets.get(key)
                     if target is None or target.until <= now or tag in target.keep:
@@ -1261,13 +1280,12 @@ class AuthoritySession:
                     watch[room] = watched
 
     @staticmethod
-    def _mark_of(marks: dict[str, dict[str, tuple[int, int]]], room: str, key: WatchKey) -> int:
+    def _mark_of(marks: Marks, room: str, key: WatchKey) -> int:
         """The time a mark carries, or 0. The caller holds _room_lock."""
         return marks.get(room, {}).get(key, (0, 0))[0]
 
-    def _mark(self, marks: dict[str, dict[str, tuple[int, int]]], room: str, key: str,
-              value: int) -> bool:
-        """Keep the newest time for one key; False when a mark that still held had to go.
+    def _mark(self, marks: Marks, room: str, key: str, value: int) -> None:
+        """Keep the newest time for one key. Over the limit the oldest mark goes.
 
         The caller holds _room_lock. Expired marks are swept now and then and not
         on every join token, which must not pay for a walk through all of them.
@@ -1281,13 +1299,15 @@ class AuthoritySession:
                                   if mark[1] + MARK_SECONDS > now}
                     if not kept[name]:
                         del kept[name]
+                # Nothing is vouched for from before that time anyway.
+                kept.lost = {name: value for name, value in kept.lost.items()
+                             if value > (now - VOUCH_SECONDS) * 1000}
         held = marks.setdefault(room, {})
         # Taken out first, so that the dict stays in the order of recording.
         held[key] = (max(value, held.pop(key, (0, 0))[0]), now)
-        if len(held) <= WATCH_MAX_PER_ROOM:
-            return True
-        _value, recorded = held.pop(next(iter(held)))
-        return recorded + MARK_SECONDS <= now
+        if len(held) > MARKS_MAX_PER_ROOM:
+            lost, _recorded = held.pop(next(iter(held)))
+            marks.lost[room] = max(marks.lost.get(room, 0), lost)
 
     def _missed_something(self, *kinds: str) -> None:
         """This process can vouch again only for a cut-off well after this moment.
@@ -1312,8 +1332,7 @@ class AuthoritySession:
                     del watched[key]
                 if not watched:
                     self._ban_watch.pop(name, None)
-                if not self._mark(self._release_marks, name, account, cutoff):
-                    self._missed_something("ban")
+                self._mark(self._release_marks, name, account, cutoff)
 
     def note_admitted(self, payload: dict[str, Any]) -> None:
         """Record that Wabi admitted one device, after a token was signed.
@@ -1334,9 +1353,9 @@ class AuthoritySession:
             return
         usable = isinstance(admitted, int) and not isinstance(admitted, bool)
         with self._room_lock:
-            certain = usable and self._mark(self._mint_marks, room, identity, admitted) \
-                and abs(admitted - int(time.time() * 1000)) <= CLOCK_DIFFERENCE_SECONDS * 1000
-            if not certain:
+            if usable:
+                self._mark(self._mint_marks, room, identity, admitted)
+            if not usable or abs(admitted - int(time.time() * 1000)) > CLOCK_DIFFERENCE_SECONDS * 1000:
                 self._missed_something("kick", "sign-out")
             for watch in (self._kick_watch, self._sign_out_watch):
                 watched = watch.get(room, {})

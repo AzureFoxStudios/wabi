@@ -1828,8 +1828,9 @@ class MediaNodeRoomRemovalTests(unittest.TestCase):
                 session.watch_pass()
                 self.assertEqual(self.removed(attempts), [self.DEVICE])
 
+    @mock.patch.object(media_node, "MARKS_MAX_PER_ROOM", media_node.WATCH_MAX_PER_ROOM)
     def test_an_admission_ends_the_kick_for_good_also_when_it_is_forgotten(self):
-        """The node keeps 1024 admissions a room. A device whose own is forgotten
+        """The node keeps 1024 admissions a room in this test. A device whose own is forgotten
         must not be removed again by its name, whichever came first."""
         cutoff = 1_000_600
         for first in ("the kick", "the admission"):
@@ -2204,8 +2205,10 @@ class MediaNodeRoomRemovalTests(unittest.TestCase):
                 session.watch_pass()
                 self.assertEqual(self.removed(attempts), [self.DEVICE])
 
-    def test_admissions_and_releases_are_remembered_for_1024_devices_or_accounts_a_room(self):
-        """The oldest is forgotten, and from then on the join time decides again."""
+    @mock.patch.object(media_node, "MARKS_MAX_PER_ROOM", media_node.WATCH_MAX_PER_ROOM)
+    def test_over_the_limit_the_oldest_admission_or_release_is_forgotten(self):
+        """The room holds 1024 in this test. For a cut-off before the forgotten one
+        the join time decides again."""
         cutoff = 1_000_600
         for mode in ("kick", "ban"):
             people = {self.A: self.joined("user:42:device:before", at=cutoff - 100)
@@ -2225,6 +2228,70 @@ class MediaNodeRoomRemovalTests(unittest.TestCase):
                 self.assertEqual(len(marks[self.A]), media_node.WATCH_MAX_PER_ROOM)
                 session.remove_room_participants(self.job(mode=mode, cutoffAtMs=cutoff * 1000))
                 self.assertEqual(self.removed(attempts), ["user:42:device:before"])
+
+    def flood(self, session, now, room, start, end, mode="kick", count=1100):
+        """Between two moments Wabi lets `count` new devices of somebody else into
+        one room, or lifts the bans of that many accounts there."""
+        for number in range(count):
+            now.at = at = start + (end - start) * number / count
+            if mode == "ban":
+                session._release_rooms([room], f"user:{number + 100}:", int(at * 1000))
+            else:
+                session.note_admitted(dict(self.token(f"user:7:device:{number}", int(at * 1000)),
+                                           externalRoomName=room))
+
+    def test_many_admissions_never_let_a_removed_account_stay(self):
+        """Every new socket is a new identity, so one member can ask for thousands
+        of join tokens. That must not switch the account rule off, not in another
+        room and not in the same one, before the cut-off or after it."""
+        cutoff = 1_009_000
+        for limit in (None, 1000):  # as shipped, and a room that is full
+            for kind in ("kick", "sign-out", "ban"):
+                for flooded in (self.B, self.A):
+                    for name, start, end in (("before", cutoff - 3600, cutoff - 60),
+                                             ("after", cutoff + 2, cutoff + 540)):
+                        if limit and flooded == self.A and name == "after":
+                            continue  # the case below
+                        people = {self.A: []}
+                        with self.subTest(job=kind, limit=limit, flooded=flooded, when=name), \
+                                mock.patch.object(media_node, "MARKS_MAX_PER_ROOM", create=True,
+                                                  new=limit or getattr(media_node, "MARKS_MAX_PER_ROOM", None)), \
+                                self.clock(1_000_000) as now, permission_server(
+                                    rooms=[self.A], participants=people) as (endpoint, attempts):
+                            session = self.session(endpoint)
+                            if name == "before":
+                                self.flood(session, now, flooded, start, end, kind)
+                            now.at = cutoff + 1
+                            self.run_job(session, kind, **self.cut(kind, cutoff))
+                            if name == "after":
+                                self.flood(session, now, flooded, start, end, kind)
+                            self.assertEqual(self.returns(session, now, people, attempts, cutoff + 545,
+                                                          self.DEVICE, "user:7:device:1099"), [self.DEVICE])
+
+    def test_a_full_room_goes_back_to_the_join_time_until_the_cut_off_is_newer(self):
+        """An admission that was dropped after the cut-off may be this device's, so
+        only LiveKit's join time can tell. The room vouches again for later ones."""
+        cutoff = 1_009_000
+        people = {self.A: []}
+        with mock.patch.object(media_node, "MARKS_MAX_PER_ROOM", 1000), self.clock(1_000_000) as now, \
+                permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+            session = self.session(endpoint)
+            now.at = cutoff + 1
+            session.note_admitted(self.token(self.DEVICE, now.at * 1000))
+            self.flood(session, now, self.A, cutoff + 2, cutoff + 30)
+            self.run_job(session, "kick", **self.cut("kick", cutoff))
+            self.assertEqual(self.returns(session, now, people, attempts, cutoff + 40, self.DEVICE), [])
+            now.at = cutoff + 60
+            self.run_job(session, "kick", **self.cut("kick", cutoff + 60))
+            self.assertEqual(self.returns(session, now, people, attempts, cutoff + 80, self.DEVICE), [self.DEVICE])
+            now.at = cutoff + 3 * 3600
+            session.note_admitted(self.token(self.DEVICE, now.at * 1000))
+            self.assertEqual(session._mint_marks.lost, {})
+
+    def test_the_limit_is_above_what_the_wabi_server_lets_through(self):
+        """10 jobs a second with a burst of 20 (core/crates/wabi-server/src/
+        app_router.rs and rate_limit.rs), for as long as an admission is kept."""
+        self.assertGreaterEqual(media_node.MARKS_MAX_PER_ROOM, 10 * media_node.MARK_SECONDS + 20)
 
     def test_a_kick_takes_the_whole_accounts_devices_out_of_its_rooms_only(self):
         """(a) rule (ii): joined at or before the cut-off, and nothing in room B."""
@@ -2456,8 +2523,9 @@ class MediaNodeRoomRemovalTests(unittest.TestCase):
                     self.run_job(session, "sign-out", cutoffAt=cutoff, **change)
                     self.assertEqual(self.removed(attempts), [] if stays else [self.DEVICE])
 
+    @mock.patch.object(media_node, "MARKS_MAX_PER_ROOM", media_node.WATCH_MAX_PER_ROOM)
     def test_an_admission_ends_a_sign_out_for_good_also_when_it_is_forgotten(self):
-        """The node keeps 1024 admissions a room. A device whose own is forgotten
+        """The node keeps 1024 admissions a room in this test. A device whose own is forgotten
         must not be removed again by its name."""
         cutoff = 1_000_600
         people = {self.A: self.joined(self.DEVICE, at=cutoff - 100)}
