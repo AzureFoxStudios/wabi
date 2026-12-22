@@ -323,6 +323,18 @@ async fn handle_list_own_rooms(
     })))
 }
 
+/// No AI account is put in a human space, nor in any room while the marks
+/// cannot be read: it would look let in and still be refused everywhere.
+pub(super) async fn refuse_human_space(state: &AppState, channel: &wabidb::domain::Channel) -> Result<()> {
+    if crate::ai_spaces::load(&state.config.data_dir).is_err() {
+        return Err(AppError::Conflict("The human space settings cannot be read, so no bot can be let in; reset or repair them first".into()));
+    }
+    if crate::ai_spaces::is_human_space(state, channel).await {
+        return Err(AppError::BadRequest("This is a human space; make it an AI space before letting a bot in".into()));
+    }
+    Ok(())
+}
+
 async fn set_bot_channel_access(
     state: Arc<AppState>,
     auth: AuthUser,
@@ -361,11 +373,8 @@ async fn set_bot_channel_access(
     }
     // Placing an AI account in a human space would promise access it does not
     // get. Taking one out always works.
-    if req.allow && crate::ai_spaces::load(&state.config.data_dir).is_err() {
-        return Err(AppError::Conflict("The human space settings cannot be read, so no bot can be let in; reset or repair them first".into()));
-    }
-    if req.allow && crate::ai_spaces::is_human_space(&state, &channel).await {
-        return Err(AppError::BadRequest("This is a human space; make it an AI space before letting a bot in".into()));
+    if req.allow {
+        refuse_human_space(&state, &channel).await?;
     }
     let member = crate::channel_access::is_member(&state, req.bot_user_id as i64, &req.channel_id).await?;
     if req.allow && !member {

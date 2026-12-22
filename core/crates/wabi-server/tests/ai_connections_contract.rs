@@ -375,6 +375,79 @@ async fn a_member_who_may_not_write_cannot_write_through_their_ai() {
 }
 
 #[tokio::test]
+async fn a_human_space_keeps_a_connected_ai_out_and_takes_no_new_one() {
+    let w = world().await;
+    let id = w.connection().await;
+    let (_, tokens) = w.sign_in(&id).await;
+    let access = tokens["access_token"].as_str().unwrap();
+    let card = w.tool(&id, access, "create_card", json!({"operationId": uuid::Uuid::new_v4().to_string(), "title": "Plant beans"})).await;
+    let page = w.tool(&id, access, "create_wiki", json!({"title": "Secret beans", "body": "Sow in May"})).await;
+    let mark = format!("/api/server-center/ai-spaces/{}", w.project);
+    let owner = token(&w.state, w.owner, false, false);
+    let (status, marked) = w.json(Method::PUT, &mark, &owner, json!({"mode": "human"})).await;
+    assert_eq!((status, &marked["effective"]), (StatusCode::OK, &json!("human")), "{marked}");
+
+    let calls = [
+        ("project_brief", json!({})),
+        ("list_cards", json!({})),
+        ("read_card", json!({"taskId": card["taskId"]})),
+        ("claim_card", json!({"taskId": card["taskId"], "expectedRevision": card["revision"]})),
+        ("update_card", json!({"taskId": card["taskId"], "expectedRevision": card["revision"], "title": "Mine now"})),
+        ("create_card", json!({"operationId": uuid::Uuid::new_v4().to_string(), "title": "Plant peas"})),
+        ("list_wiki", json!({})),
+        ("read_wiki", json!({"pageId": page["pageId"]})),
+        ("update_wiki", json!({"pageId": page["pageId"], "expectedUpdatedAtMicros": page["updatedAtMicros"], "title": "Mine now"})),
+        ("create_wiki", json!({"title": "Peas", "body": "Sow in April"})),
+    ];
+    for (name, args) in &calls {
+        let (status, reply) = w.rpc(&id, access, "tools/call", json!({"name": name, "arguments": args})).await;
+        assert_eq!(status, StatusCode::OK, "{name}: {reply}");
+        assert_eq!(reply["result"]["isError"], true, "{name}: {reply}");
+        let text = reply.to_string();
+        assert!(text.contains("Access refused"), "{name}: {reply}");
+        for hidden in ["Garden club", "Plant beans", "Secret beans", "Sow in May"] {
+            assert!(!text.contains(hidden), "{name}: {reply}");
+        }
+    }
+
+    // The Allow page says why, and does not promise access the AI would not get.
+    let client = w.client(&id, BACK).await;
+    for step in ["review", "allow"] {
+        let path = format!("/api/ai-connections/{id}/{step}");
+        let (status, refused) = w.json(Method::POST, &path, &token(&w.state, w.member, false, false), w.ask(&id, &client)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{step}: {refused}");
+        assert!(refused.to_string().contains("human space"), "{step}: {refused}");
+    }
+
+    // A new connection would make a bot and put it in a room it may not open.
+    let accounts = w.state.wdb.list_users().await.unwrap().len();
+    let bearer = format!("Bearer {owner}");
+    let proof = token(&w.state, w.owner, false, true);
+    let ask = json!({"channelId": w.project, "app": "claude", "origin": ORIGIN}).to_string();
+    let headers = [("authorization", bearer.as_str()), ("x-stepup-token", proof.as_str())];
+    let (status, _, refused) = w.send(Method::POST, "/api/ai-connections", &headers, "application/json", ask.clone()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert!(refused.to_string().contains("human space"), "{refused}");
+    assert_eq!(w.state.wdb.list_users().await.unwrap().len(), accounts);
+
+    // While the marks cannot be read, no AI is let in either.
+    let marks = w._dir.path().join("ai_spaces.json");
+    let good = std::fs::read(&marks).unwrap();
+    std::fs::write(&marks, "{broken").unwrap();
+    let (status, _, refused) = w.send(Method::POST, "/api/ai-connections", &headers, "application/json", ask.clone()).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(w.state.wdb.list_users().await.unwrap().len(), accounts);
+    std::fs::write(&marks, good).unwrap();
+
+    // Opened again, the same sign-in works and a new connection can be made.
+    let (status, _) = w.json(Method::PUT, &mark, &owner, json!({"mode": "ai"})).await;
+    assert_eq!(status, StatusCode::OK);
+    w.tool(&id, access, "list_cards", json!({})).await;
+    let (status, _, made) = w.send(Method::POST, "/api/ai-connections", &headers, "application/json", ask).await;
+    assert_eq!(status, StatusCode::OK, "{made}");
+}
+
+#[tokio::test]
 async fn signing_out_everywhere_while_allow_is_still_arriving_stops_it() {
     let w = world().await;
     let id = w.connection().await;

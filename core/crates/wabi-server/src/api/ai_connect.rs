@@ -199,6 +199,7 @@ async fn create(
             if !matches!(channel.channel_kind, ChannelKind::Planning | ChannelKind::Lore) {
                 return Err(AppError::BadRequest("Connect an AI from a Project".into()));
             }
+            super::bots::refuse_human_space(&state, &channel).await?;
             for (old, _) in state.ai_connections.in_channel(&request.channel_id).await {
                 if old.app != request.app {
                     continue;
@@ -341,6 +342,8 @@ async fn check(state: &AppState, auth: &AuthUser, id: &str, request: &SignIn) ->
     }
     let channel = crate::channel_access::require_access(state, auth.user_id, &connection.channel_id).await
         .map_err(|_| AppError::Forbidden("You are not in this Project. Ask to be added, then try again".into()))?;
+    // Allow would promise reading and writing that the bot does not have here.
+    super::bots::refuse_human_space(state, &channel).await?;
     Ok(Checked { connection, client, place, project: channel.name })
 }
 

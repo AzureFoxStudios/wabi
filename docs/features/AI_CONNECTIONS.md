@@ -30,6 +30,7 @@ need a Wabi with a public https address. Codex also works with a private one.
 | A sign-in works only while the member who allowed it is still in the Project, not banned and not signed out everywhere. This is checked on every request. | `member_still_allowed` |
 | Each write also needs that member to be able to write: not timed out, rules accepted, and not changing a page that outranks them. | `api/ai_tools.rs` |
 | Rotating or disabling the bot ends the connection. | `live_connection` |
+| A Project marked as a human space takes no new connection and no new Allow. A connection made earlier is refused every card and wiki page until the Project is an AI space again. | `refuse_human_space`, `channel_access.rs` |
 | `<data_dir>/ai_connections.json` holds hashes of sign-in tokens, never a token. Sign-ins survive a restart. | `ai_connections.rs` |
 | Access tokens last an hour. Refresh tokens last 60 days and work once. | `ai_connections.rs` |
 
