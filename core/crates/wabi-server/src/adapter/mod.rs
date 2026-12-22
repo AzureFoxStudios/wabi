@@ -343,6 +343,11 @@ impl WdbAdapter {
         self.engine.projection_state().lookalike_names_refused()
     }
 
+    /// The rule a new account name meets, for a check before the write.
+    pub fn name_rule(&self) -> wabidb::projections::users::NameRule {
+        wabidb::projections::users::NameRule::current(&self.engine.projection_state())
+    }
+
     /// Choose whether look-alike account names are refused; exact copies are
     /// refused either way.
     pub fn set_lookalike_names_refused(&self, refuse: bool) {

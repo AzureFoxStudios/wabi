@@ -405,6 +405,24 @@ pub async fn require_announcement_poster(state: &AppState, user_id: i64, kind: C
     announcement_poster(state, user_id, false, kind).await
 }
 
+/// Creating or changing anything other readers of a community channel see:
+/// `require_participation`, and in an Announcement channel also staff rank
+/// (answer 14). Reactions and removing your own work do not use this.
+///
+/// `caller_is_bot` is true for a request that holds a bot credential
+/// (`auth.is_bot`): it ranks 0 without a rank read. Sockets hold none and
+/// pass false. Every call is listed in `tests/announcement_write_sites_contract.rs`.
+pub async fn require_contribution(
+    state: &AppState,
+    user_id: i64,
+    caller_is_bot: bool,
+    channel_id: &str,
+) -> Result<Channel> {
+    let channel = require_participation(state, user_id, channel_id).await?;
+    announcement_poster(state, user_id, caller_is_bot, channel.channel_kind).await?;
+    Ok(channel)
+}
+
 async fn announcement_poster(
     state: &AppState,
     user_id: i64,

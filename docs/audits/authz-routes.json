@@ -529,6 +529,13 @@
   },
   {
    "method": "GET",
+   "path": "/admin/users/name-clashes",
+   "handler": "list_name_clashes",
+   "source": "core/crates/wabi-server/src/api/admin.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
    "path": "/admin/users/password-resets",
    "handler": "super::staff_resets::list",
    "source": "core/crates/wabi-server/src/api/admin.rs",

@@ -83,17 +83,22 @@ pub(crate) fn account_username(raw: &str) -> std::result::Result<String, String>
                 | '\u{2028}'..='\u{202E}'
                 | '\u{2060}'..='\u{206F}'
                 | '\u{2800}'
+                | '\u{2D7F}'
                 | '\u{3164}'
                 | '\u{FE00}'..='\u{FE0F}'
                 | '\u{FEFF}'
                 | '\u{FFA0}'
                 | '\u{FFF0}'..='\u{FFFB}'
+                | '\u{10A3F}'
+                | '\u{1107F}'
                 | '\u{110BD}'
                 | '\u{110CD}'
                 | '\u{13430}'..='\u{1343F}'
+                | '\u{16FE4}'
+                | '\u{1BC9D}'..='\u{1BC9E}'
                 | '\u{1BCA0}'..='\u{1BCA3}'
                 | '\u{1D159}'
-                | '\u{1D173}'..='\u{1D17A}'
+                | '\u{1D165}'..='\u{1D182}'
                 | '\u{E0000}'..='\u{E0FFF}'
         )
     };
@@ -586,6 +591,9 @@ async fn update_settings(
         None
     };
     if !data.is_empty() {
+        if patch.username.is_some() {
+            state.sync_name_rule().await;
+        }
         state.wdb.update_user(auth.user_id as u64, patch).await?;
     }
     if let Some(root) = theme_patch {

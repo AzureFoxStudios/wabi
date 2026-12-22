@@ -16,12 +16,28 @@ Rules:
 - Staff give or take any listed role in People: on themselves, or on an account they strictly outrank (an admin cannot change the owner's or another admin's roles).
 - A room can **need a role**. Only holders see and use it. Moderators, admins and the owner can always open it. A room that moderators must not see uses the admin minimum rank instead (the owner can open everything).
 - Welcome lists a room behind a role to people who can open it, and to members when they may pick that role themselves. Guests and bots see it only when they can open it.
-- In an **Announcement channel** only moderators, admins and the owner post messages, edit messages, start or reply to forum threads and promote attachments to Lore; members, guests and bots cannot (owner's answer 14: members read and react). It is a rank threshold, so listed roles and the admins-on-admins switch do not change it.
+- In an **Announcement channel** only moderators, admins and the owner add or change anything (owner's answer 14). It is a rank threshold, so listed roles and the admins-on-admins switch do not change it.
+  - Everyone who can open the room reads it. Members and bots react and remove their own things (guests cannot react anywhere).
+  - In `main`: messages, message edits, forum threads and replies, and promoting an attachment to Lore.
+  - On the branch `claude/bold-pasteur-gfch5s` only: file uploads, gallery works and feedback, albums and album items, incidents, wiki pages, forum votes and solutions, whiteboards and CAD review markup, games, shared documents, sheets and decks (editing and review comments included, whatever grant the member holds), presentations (steering, pointing and questions included), and everything that adds, changes or removes content in a Lore repository bound to the channel (a holder of the Lore right can still let go of a lock). Members still end their own presentation, take their own item out of the channel and resign from a game.
+  - Bots and AI connections never contribute there, the owner's own included.
+  - A test (`tests/announcement_write_sites_contract.rs`) lists every call of the write checks, so a new way to write that skips the rule fails.
 - Signed-in members can see who holds which role (the profile card lists them). Guests cannot.
 
 ## Admins can act on other admins
 
 Staff ranks follow a strict ladder: an account uses a staff power only on an account it strictly outranks, so by default an admin cannot act on another admin. The owner has one switch under Admin, Roles, "Admins can act on other admins" (in `main` since 22 December 2026; not tried on real devices). It is off by default, only the owner can change it, and turning it on asks for the owner's password. While it is on, an admin can do these things to a different admin who is not the owner: give them the Moderator or Member role (which takes their admin role away); mute, deafen, kick or move them in voice channels and close breakout rooms they are in (not while the owner is in one or created one); lift a voice mute or deafen whose record names someone other than the current owner as the one who placed it; delete or pin their messages and delete their forum posts, gallery works, feedback on gallery works and albums in community channels (deleting their album or gallery work also removes what others, the owner included, added to it); and end their presentation in a community channel (not one the owner created or is presenting). Nobody but the owner makes anyone an admin, and an admin listed in the server configuration cannot be moved off Admin in the app. The switch gives no power inside DMs or groups, and nothing over the owner. Listed roles are not affected: the statements above about who gives or takes them stay as they are, switch or not. The full list of what stays the owner's is in the [authorization adjudication plan](../plans/2026-12-08-authorization-adjudication.md#the-admins-on-admins-switch-as-built-branch-2026-12-09).
+
+## Who deletes a channel
+
+On the branch `claude/bold-pasteur-gfch5s` only (owner's answer 47).
+
+- The owner always can.
+- An admin can only while the owner's switch "Admins may delete channels" is on (Admin, Channels). It is off until the owner turns it on, and no password is asked. A moderator or a member never can.
+- A setting that is missing, unreadable or damaged means only the owner.
+- Folders, voice rooms with breakout rooms and "keep the channels inside" follow the same rule.
+- When the owner is told it is off, no delete by an admin is still under way.
+- Closing breakout rooms is a different action. It is refused while another channel sits inside one of them, because that channel would then be closed to everyone.
 
 ## Voice rooms
 

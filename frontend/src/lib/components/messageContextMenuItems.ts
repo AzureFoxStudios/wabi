@@ -18,6 +18,8 @@ export interface MessageMenuInput {
 	isOwn: boolean;
 	canEdit: boolean;
 	canDelete: boolean;
+	/** False where this person cannot write (an Announcement channel): no Reply, no Quick mention. */
+	canRespond?: boolean;
 	hasFile: boolean;
 	canCopyText: boolean;
 	isPinned: boolean;
@@ -60,9 +62,10 @@ export interface MessageMenuInput {
 export function buildMessageMenu(input: MessageMenuInput): MenuEntry[] {
 	const { t } = input;
 
-	const respond: MenuEntry[] = [{ id: 'reply', label: t('context_menu.reply'), icon: 'reply', onSelect: input.onReply }];
+	const canRespond = input.canRespond ?? true;
+	const respond: MenuEntry[] = canRespond ? [{ id: 'reply', label: t('context_menu.reply'), icon: 'reply', onSelect: input.onReply }] : [];
 	if (input.onAddReaction) respond.push({ id: 'react', label: t('context_menu.add_reaction'), icon: 'smilePlus', onSelect: input.onAddReaction });
-	if (input.quickMentionEnabled && input.onQuickMention && !input.isOwn) {
+	if (canRespond && input.quickMentionEnabled && input.onQuickMention && !input.isOwn) {
 		respond.push({ id: 'quick-mention', label: t('context_menu.quick_mention'), icon: 'at', onSelect: input.onQuickMention });
 	}
 	if (input.translatorEnabled && input.onTranslate && input.canCopyText) {

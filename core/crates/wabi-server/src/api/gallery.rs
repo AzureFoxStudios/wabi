@@ -101,7 +101,7 @@ async fn upload_work(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            let channel = crate::channel_access::require_participation(&state, auth.user_id, &channel_id).await?;
+            let channel = crate::channel_access::require_contribution(&state, auth.user_id, auth.is_bot, &channel_id).await?;
             let _encryption_policy =
                 crate::api::e2ee::admit_readable_text(&state, &channel, auth.user_id, "Gallery works and feedback").await?;
             let work_id = state
@@ -160,7 +160,7 @@ async fn edit_work(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            let channel = crate::channel_access::require_participation(&state, auth.user_id, &channel_id).await?;
+            let channel = crate::channel_access::require_contribution(&state, auth.user_id, auth.is_bot, &channel_id).await?;
             let _encryption_policy =
                 crate::api::e2ee::admit_readable_text(&state, &channel, auth.user_id, "Gallery works and feedback").await?;
             let existing = state
@@ -260,7 +260,7 @@ async fn add_feedback(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            let channel = crate::channel_access::require_participation(&state, auth.user_id, &channel_id).await?;
+            let channel = crate::channel_access::require_contribution(&state, auth.user_id, auth.is_bot, &channel_id).await?;
             let _encryption_policy =
                 crate::api::e2ee::admit_readable_text(&state, &channel, auth.user_id, "Gallery works and feedback").await?;
             resolve_feedback_work(&state, &channel_id, &work_id).await?;

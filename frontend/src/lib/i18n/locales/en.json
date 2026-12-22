@@ -295,7 +295,8 @@
       "placeholder_channel": "Message #{channel}",
       "placeholder_dm": "Message {name}",
       "newline_hint": "Shift Enter for a new line",
-      "attach": "Attach a file"
+      "attach": "Attach a file",
+      "announcement_staff_only": "Only moderators and above post in this announcement channel. You can read and react."
     },
     "mentions": {
       "kind_mention": "Mention",
@@ -1816,7 +1817,8 @@
     "copy_look": "Copy look",
     "edits_still_here": "Your edits are still here.",
     "unsaved_region_aria": "Unsaved profile changes",
-    "preview_kicker": "How others see you"
+    "preview_kicker": "How others see you",
+    "name_taken": "That name is taken or looks too much like another account's name."
   },
   "jump_palette": {
     "ph_channels": "Search channels",
@@ -5534,7 +5536,9 @@
     "delete_text": "This removes the room and its messages for everyone. It cannot be undone.",
     "cancel": "Cancel",
     "deleting": "Deleting…",
-    "delete_channel": "Delete channel"
+    "delete_channel": "Delete channel",
+    "admins_delete": "Admins may delete channels",
+    "admins_delete_hint": "Off: only the owner deletes channels. On: every admin can. Deleting a folder also deletes the channels in it, unless they are kept."
   },
   "upf": {
     "size_small": "Small",
@@ -7122,7 +7126,8 @@
     "member_needed": "Member account needed",
     "role_unavailable": "Role unavailable",
     "reception_subtitle": "Read the rules, find rooms that fit you, and shape your view.",
-    "given_by_staff": "Given by staff"
+    "given_by_staff": "Given by staff",
+    "role_opens": "Opens these rooms:"
   },
   "et": {
     "saved": "Effect settings saved",
@@ -8756,7 +8761,8 @@
     "project": "Project",
     "planning": "Planning",
     "reception": "Reception",
-    "text": "Text"
+    "text": "Text",
+    "announcement": "Announcements"
   },
   "chset_model": {
     "title_text": "Channel settings",
@@ -9143,5 +9149,29 @@
     "staff_deafened_no": "Not deafened by staff",
     "staff_deafened_lift": "Lift the deafen put in {room}",
     "staff_deafened_where": "Deafened by staff in {room}"
+  },
+  "owner_switch": {
+    "saved": "Saved.",
+    "save_failed": "Not saved. Try again.",
+    "saving": "Saving…",
+    "on": "On",
+    "off": "Off",
+    "unknown": "Unknown",
+    "owner_only": "Only the owner can change this.",
+    "load_failed": "This setting could not be read. The strict rule applies.",
+    "retry": "Try again"
+  },
+  "acn": {
+    "title": "Account names",
+    "label": "Refuse names that look like another account's name",
+    "hint": "On: a new name may not be drawn like a name somebody already has, for example with a zero for an o. This applies to new names only.",
+    "hint_relaxed": "Off: only exact copies of a name are refused (upper and lower case, and wide letters, count as the same). Your own name and the service bot's name stay protected from look-alikes.",
+    "clashes": "Look-alike names",
+    "note": "These accounts already have names that look alike. Nobody is renamed. You can ask the people to choose another name.",
+    "none": "No accounts have names that look alike.",
+    "loading": "Looking for look-alike names…",
+    "load_failed": "The list could not be loaded.",
+    "number": "account {id}",
+    "inactive": "closed"
   }
 }

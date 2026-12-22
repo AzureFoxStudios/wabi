@@ -1,6 +1,6 @@
 import { getChannelTypeLabelKey } from './channelTypes';
 
-const DIRECTORY_CHANNEL_TYPES = ['public', 'text', 'voice', 'forum', 'gallery', 'wiki', 'stage', 'lore', 'planning', 'reception'] as const;
+const DIRECTORY_CHANNEL_TYPES = ['public', 'text', 'announcement', 'voice', 'forum', 'gallery', 'wiki', 'stage', 'lore', 'planning', 'reception'] as const;
 const directoryKinds = new Set<string>(DIRECTORY_CHANNEL_TYPES);
 type DirectoryChannelType = typeof DIRECTORY_CHANNEL_TYPES[number];
 type ChannelSource = { id: string; name: string; type?: string };

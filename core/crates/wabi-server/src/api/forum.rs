@@ -342,7 +342,7 @@ async fn vote_post(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            crate::channel_access::require_participation(&state, auth.user_id, &channel_id).await?;
+            crate::channel_access::require_contribution(&state, auth.user_id, auth.is_bot, &channel_id).await?;
             let _thread = thread_locks()
                 .lock(&format!("{channel_id}:{thread_id}"))
                 .await;
@@ -381,7 +381,7 @@ async fn mark_solution(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            crate::channel_access::require_participation(&state, auth.user_id, &channel_id).await?;
+            crate::channel_access::require_contribution(&state, auth.user_id, auth.is_bot, &channel_id).await?;
             let _thread = thread_locks()
                 .lock(&format!("{channel_id}:{thread_id}"))
                 .await;

@@ -95,11 +95,16 @@ async fn upload_blob(
         return Err(BlobApiError::Unauthorized);
     }
     // The room tag is a label, so this is the ordinary room access check, not
-    // the posting check. Every refusal gets the same answer, so the route
+    // the posting check; an Announcement channel takes labels from staff only,
+    // as it takes everything else. Every refusal gets the same answer, so the route
     // does not tell a caller whether a room exists.
     if let Some(channel_id) = q.channel_id.as_deref() {
-        match crate::channel_access::require_access(&state, auth.user_id, channel_id).await {
-            Ok(_) => {}
+        let tagged = async {
+            let channel = crate::channel_access::require_access(&state, auth.user_id, channel_id).await?;
+            crate::channel_access::require_announcement_poster(&state, auth.user_id, channel.channel_kind).await
+        };
+        match tagged.await {
+            Ok(()) => {}
             Err(crate::error::AppError::NotFound(_)) | Err(crate::error::AppError::Forbidden(_)) => {
                 return Err(BlobApiError::TagRefused);
             }

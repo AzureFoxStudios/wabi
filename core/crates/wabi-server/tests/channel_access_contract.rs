@@ -4605,10 +4605,18 @@ async fn admins_cannot_tell_an_existing_dm_from_a_missing_one() {
         .unwrap();
     let missing = format!("dm-user-{member}-user-{admin}");
     let token = jwt(&state, admin);
-    for (method, template, body) in [
-        (Method::DELETE, "/channels/{}", json!(null)),
-        (Method::PUT, "/server-center/channel-gates/{}", json!({"minRole": null})),
+    // Owner's answer 47: with the switch off an admin's delete stops before
+    // the conversation check, with it on it goes through that check. Neither
+    // may tell the two DMs apart.
+    let policies = dir.path().join("admin_policies.json");
+    let mut stored: serde_json::Value = serde_json::from_slice(&std::fs::read(&policies).unwrap()).unwrap();
+    for (method, template, body, admins_may_delete) in [
+        (Method::DELETE, "/channels/{}", json!(null), false),
+        (Method::DELETE, "/channels/{}", json!(null), true),
+        (Method::PUT, "/server-center/channel-gates/{}", json!({"minRole": null}), true),
     ] {
+        stored["channel_deletion"] = json!({"adminsMayDelete": admins_may_delete});
+        std::fs::write(&policies, stored.to_string()).unwrap();
         let (existing_status, existing_body) =
             request(&app, method.clone(), &template.replace("{}", &existing), &token, body.clone()).await;
         let (missing_status, missing_body) =

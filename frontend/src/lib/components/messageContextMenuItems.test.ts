@@ -69,6 +69,13 @@ function groups(entries: ReturnType<typeof buildMessageMenu>): string[][] {
 }
 
 describe('message menu (§8.9)', () => {
+	test('where a member cannot write, Reply, Quick mention and Edit go; React and Delete stay', () => {
+		const ids = buildMessageMenu(input({ canRespond: false, canEdit: false, canDelete: true, isOwn: true })).map((entry) => entry.id);
+		for (const gone of ['reply', 'quick-mention', 'edit']) expect(ids).not.toContain(gone);
+		for (const kept of ['react', 'copy', 'delete']) expect(ids).toContain(kept);
+		expect(buildMessageMenu(input({ canRespond: false })).map((entry) => entry.id)).not.toContain('quick-mention');
+	});
+
 	test('groups read respond · share · edit · moderate, with delete last', () => {
 		const menu = buildMessageMenu(input({ canEdit: true }));
 		expect(groups(menu)).toEqual([

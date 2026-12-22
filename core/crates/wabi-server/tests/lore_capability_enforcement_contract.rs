@@ -1158,6 +1158,83 @@ async fn a_member_cannot_promote_from_an_announcement_channel() {
     assert_eq!(body["chat_announcement_posted"], json!(true), "{body}");
 }
 
+/// Answer 14: in a repository bound to an Announcement channel a Lore role
+/// alone adds, changes and removes nothing. It only lets go of a lock.
+#[tokio::test]
+async fn a_member_cannot_add_to_a_lore_repo_bound_to_an_announcement_channel() {
+    let f = fixture().await;
+    let owner = f.state.owner_user_id.read().await.unwrap() as u64;
+    let news =
+        f.state.wdb.create_channel("news", ChannelKind::Announcement, owner, false).await.unwrap();
+    for who in ["owner", "locker", "almost-admin", "repo-admin"] {
+        let user = f.state.wdb.get_user_by_username(who).await.unwrap().unwrap().user_id;
+        f.state.wdb.add_channel_member(&news, user, MemberRole::Member).await.unwrap();
+    }
+    let repo = numeric(&news);
+    let lore = f.state.lore_service.read().await.clone().unwrap();
+    lore.create_repo(repo, owner as i64, "news").await.unwrap();
+    f.state.wdb.lore_create_repo(repo, "news", "embedded://news", owner as i64).await.unwrap();
+    let _ = std::fs::remove_file(&f.commit_log);
+    let lock = |file: &str| format!("/addons/lore/repos/{repo}/lock/{file}");
+
+    let adds: Vec<(&str, Method, String, Option<Value>)> = vec![
+        ("locker", Method::POST, lock("a.bin"), None),
+        ("almost-admin", Method::POST, lock("a.bin"), None),
+        ("almost-admin", Method::POST, format!("/addons/lore/repos/{repo}/branches"), Some(json!({"name": "b1"}))),
+        ("almost-admin", Method::POST, format!("/addons/lore/repos/{repo}/branches/b1/merge"), Some(json!({"target": "main"}))),
+        ("almost-admin", Method::POST, format!("/addons/lore/repos/{repo}/review/chat-u1/approve"), None),
+        ("almost-admin", Method::POST, format!("/addons/lore/repos/{repo}/review/chat-u1/reject"), None),
+        ("locker", Method::DELETE, format!("/addons/lore/repos/{repo}/files/rules.txt"), Some(json!({"message": "words of a member"}))),
+        ("almost-admin", Method::DELETE, format!("/addons/lore/binding/{repo}"), None),
+        ("repo-admin", Method::DELETE, format!("/addons/lore/repos/{repo}"), None),
+        ("repo-admin", Method::PATCH, format!("/addons/lore/repos/{repo}"), Some(json!({"auto_branch_on_upload": true}))),
+        ("almost-admin", Method::POST, "/addons/lore/promote/from-message".into(), Some(json!({
+            "message_id": f.message_id, "file_url": "/uploads/art.png", "repo_channel_id": repo, "path": "p", "mode": "direct",
+        }))),
+    ];
+    for (who, method, uri, body) in adds {
+        let (status, answer) = call(&f, who, method, &uri, body).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{who} {uri}: {answer}");
+        assert!(answer.to_string().contains("Only moderators and above"), "{who} {uri}: {answer}");
+    }
+    assert!(!f.commit_log.exists(), "a refused write reached the Lore CLI");
+
+    // The owner locks; the member with the Lore right still unlocks and reads.
+    let (status, body) = call(&f, "owner", Method::POST, &lock("a.bin"), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for (who, method, uri) in [
+        ("locker", Method::DELETE, lock("a.bin")),
+        ("locker", Method::GET, format!("/addons/lore/repos/{repo}")),
+    ] {
+        let (_, answer) = call(&f, who, method, &uri, None).await;
+        assert!(!answer.to_string().contains("Only moderators and above"), "{who} {uri}: {answer}");
+    }
+
+    // The same lock, by the same account as a moderator (a staff role replaces
+    // the Lore role slug, so the Moderator role gets the lock right).
+    f.state
+        .lore_roles
+        .upsert(LoreRoleDef {
+            id: "moderator".into(),
+            name: "moderator".into(),
+            description: String::new(),
+            capabilities: vec!["lore.lock".into()],
+        })
+        .unwrap();
+    let locker = f.state.wdb.get_user_by_username("locker").await.unwrap().unwrap().user_id;
+    f.state
+        .wdb
+        .ingest_event(
+            "rbac",
+            "assign_role",
+            &json!({"userId": locker, "workspaceId": "default-workspace", "role": "Moderator", "assignedBy": owner}),
+        )
+        .await
+        .unwrap();
+    let (status, body) = call(&f, "locker", Method::POST, &lock("b.bin"), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
 /// The origin check runs before the promote waits on the Lore CLI. A ban that
 /// lands while the commit is in flight must still keep the announcement out of
 /// the channel: the commit stands, the chat post does not happen.

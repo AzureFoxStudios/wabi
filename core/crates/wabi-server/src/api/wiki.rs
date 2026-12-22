@@ -99,7 +99,7 @@ pub(super) async fn create_page(
     Json(payload): Json<CreatePagePayload>,
 ) -> Result<Json<Value>, AppError> {
     let authorization = crate::channel_access::admit_mutation(&state, &auth).await?;
-    let channel = crate::channel_access::require_participation(&state, auth.user_id, &channel_id).await?;
+    let channel = crate::channel_access::require_contribution(&state, auth.user_id, auth.is_bot, &channel_id).await?;
     let operation_state = state.clone();
     authorization
         .run(&operation_state, async move {
@@ -175,7 +175,7 @@ pub(super) async fn update_page(
     Json(payload): Json<UpdatePagePayload>,
 ) -> Result<Json<Value>, AppError> {
     let authorization = crate::channel_access::admit_mutation(&state, &auth).await?;
-    let channel = crate::channel_access::require_participation(&state, auth.user_id, &channel_id).await?;
+    let channel = crate::channel_access::require_contribution(&state, auth.user_id, auth.is_bot, &channel_id).await?;
     let operation_state = state.clone();
     authorization
         .run(&operation_state, async move {

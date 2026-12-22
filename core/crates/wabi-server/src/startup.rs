@@ -522,6 +522,12 @@ pub async fn run_with_modules(
     if state.admin_peer_actions_granted().await {
         info!("staff_peer_actions: admins can act on other admins (owner switch is ON)");
     }
+    if state.admins_may_delete_channels().await {
+        info!("channel_deletion: admins may delete channels (owner setting)");
+    }
+    if !state.sync_name_rule().await {
+        info!("account_names: look-alike names allowed, exact copies refused (owner setting)");
+    }
     if state.bots_paused().await {
         info!("bots_paused: every bot is refused (the owner's switch is ON, or admin_policies.json cannot be read)");
     }

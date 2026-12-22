@@ -30,6 +30,8 @@ export type AdminPolicyKey =
 	| 'translator_assist'
 	| 'staff_peer_actions'
 	| 'ai_space_marking'
+	| 'channel_deletion'
+	| 'account_names'
 	| 'bot_activity_log'
 	| 'bot_wake'
 	| 'ai_conversation_limits'
@@ -187,6 +189,22 @@ export async function closeToGuests<T>(token: string, config: T, query: string):
 }
 
 /** `query` carries what belongs to this one save and is not stored with the setting (guestDeparture.ts). */
+export type NameClashGroup = { accounts: { userId: number; username: string; handle: string | null; isActive: boolean }[] };
+
+/** Existing accounts whose names look alike, in groups. The server answers only the owner; a refusal throws. */
+export async function listNameClashes(token: string): Promise<NameClashGroup[]> {
+	const res = await fetchWithTimeout(`${getApiBase()}/api/admin/users/name-clashes`, {
+		method: 'GET',
+		headers: { Authorization: `Bearer ${token}` },
+		credentials: 'include'
+	});
+	const data = (await safeJsonParse(res)) as { groups?: NameClashGroup[]; error?: string } | null;
+	if (!res.ok || !Array.isArray(data?.groups)) {
+		throw Object.assign(new Error(data?.error || 'Look-alike names could not be loaded'), { status: res.status });
+	}
+	return data.groups;
+}
+
 export async function saveAdminPolicy<T>(token: string, key: AdminPolicyKey, config: T, stepupToken?: string, query = '', onAnswer?: (answer: any) => void): Promise<T> {
 	const controller = new AbortController();
 	const timeout = setTimeout(() => controller.abort(), 8000);

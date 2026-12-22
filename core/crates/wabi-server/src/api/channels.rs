@@ -480,6 +480,15 @@ async fn delete_channel(
                     "only admins can delete channels".into(),
                 ));
             }
+            // Owner's answer 47. The owner is asked first, so no settings file
+            // can stop them. Read under the membership writer: the save that
+            // switches this off waits for it. Before the DM lookup, so staff
+            // still cannot tell an existing DM from a missing one.
+            if !state.is_owner(auth.user_id).await && !state.admins_may_delete_channels().await {
+                return Err(AppError::Forbidden(
+                    "Only the server owner can delete channels on this server".into(),
+                ));
+            }
             let all_channels = state.wdb.list_channels(None).await?;
             // A missing DM id answers like someone else's DM, so staff cannot
             // learn who has a DM with whom.

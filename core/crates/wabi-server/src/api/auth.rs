@@ -352,16 +352,22 @@ async fn handle_register(
     // Same rule as the WabiDB identity preflight, checked before an invite is
     // redeemed so a predictable name clash cannot burn the grant. The
     // preflight stays the authoritative check against concurrent admission.
-    let refuse_lookalikes = state.wdb.lookalike_names_refused();
+    state.sync_name_rule().await;
+    let rule = state.wdb.name_rule();
     let accounts = state.wdb.list_users().await?;
     for (name, field) in [(&username, "Username"), (&handle, "Handle")] {
-        use wabidb::projections::users::{names_clash, Clash};
+        use wabidb::projections::users::Clash;
         let clashes: Vec<Clash> = accounts
             .iter()
-            .flat_map(|user| std::iter::once(user.username.as_str()).chain(user.handle.as_deref()))
-            .filter_map(|other| names_clash(name, other, refuse_lookalikes))
+            .flat_map(|user| {
+                std::iter::once(user.username.as_str())
+                    .chain(user.handle.as_deref())
+                    .filter_map(|other| rule.clash(name, user.user_id, &user.username, other))
+            })
             .collect();
-        if clashes.contains(&Clash::Exact) {
+        // Relaxed, only the owner's and the service bot's names still refuse a
+        // look-alike. It is answered like a copy, so it does not say so.
+        if clashes.contains(&Clash::Exact) || (rule.relaxed() && !clashes.is_empty()) {
             return Err(AppError::BadRequest(format!("{field} already taken")));
         }
         if !clashes.is_empty() {
@@ -1014,6 +1020,7 @@ async fn handle_guest(
     // window between its name checks and its account creation.
     let user_id_u64 = {
         let _grants_guard = super::invites::GRANTS.lock().await;
+        state.sync_name_rule().await;
         state.wdb.create_user(&username, None, "").await?
     };
     let user_id = user_id_u64 as i64;

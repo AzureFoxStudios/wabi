@@ -66,6 +66,20 @@ The same `admin_policies.json` can hold `bot_activity_log`, on the audit branch 
 
 On the branch `claude/bold-pasteur-gfch5s` only. The same `admin_policies.json` can hold two more owner settings: `bot_wake` (may AIs answer each other in rooms marked as an AI space) and `ai_conversation_limits` (when they have to stop). With nothing saved AIs may, within the usual limits. When the file or a value cannot be read they may not, and each limit is 1. Restoring an older copy can bring back older numbers, or turn the switch on again: check Server Center › AI after a restore. An older version of Wabi ignores both keys and keeps them in the file; there no AI answers another. Its Admin screen does not show them. How far a conversation had come is never stored: after any restart a person has to call an AI again.
 
+## Deleting channels, and look-alike names
+
+On the branch `claude/bold-pasteur-gfch5s` only. The same `admin_policies.json` holds two more settings that only the owner changes:
+
+| Key | Value that relaxes it | Missing, unreadable or damaged |
+|---|---|---|
+| `channel_deletion` | `{"adminsMayDelete": true}`: admins delete channels too | Only the owner deletes channels |
+| `account_names` | `{"refuseLookAlikes": false}`: only exact copies of a name are refused | A name that looks like another account's is refused |
+
+- **After a restore.** An older copy, or an experimental standby you promote, can bring a relaxed answer back. Check Admin, Channels and Admin, People. The server logs `channel_deletion: admins may delete channels (owner setting)` or `account_names: look-alike names allowed, exact copies refused (owner setting)` at startup while one is relaxed.
+- **A file that cannot be read.** Both strict rules apply, the owner can still delete channels, and the switches cannot be changed until the file is repaired. The server never writes over a file it cannot read.
+- **An older Wabi version** ignores both keys. There every admin can delete channels again, whatever the switch said, and look-alike names are refused. The keys stay in the file, so a newer version finds them again.
+- **After an upgrade**, admins (the accounts in the operator's `admin_user_ids` list included) can no longer delete channels until the owner turns the switch on. A server with no owner account cannot delete channels until ownership is given to somebody, or until the operator writes `channel_deletion` into the file while the server is stopped.
+
 ## AI connections
 
 `ai_connections.json` in the data directory holds the AI invites and hashes of their sign-ins. A missing file means no AI connections. A damaged one stops the start: restore it, or remove it, which ends every AI connection. An older copy can bring back an invite you removed since, but not its access if `bots.json` is newer: the bot of a removed invite is switched off there. Restore the two files together, and check Server Center › AI afterwards.

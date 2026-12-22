@@ -266,6 +266,7 @@ async fn make(state: Arc<AppState>, auth: AuthUser, headers: HeaderMap, app: AiA
             let project_name = project.as_ref().map(|channel| channel.name.as_str());
             let name = (0..50).map(|attempt| bot_name(app, project_name, attempt)).find(|name| !taken(name))
                 .ok_or_else(|| AppError::Conflict("Too many AIs with this name".into()))?;
+            state.sync_name_rule().await;
             let bot_user_id = state.wdb.create_user(&name, Some(&name), &dummy).await?;
             // The key itself is dropped here. Only its fingerprint is used.
             let (_, record) = state.bot_registry.create(bot_user_id).await?;

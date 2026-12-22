@@ -42,6 +42,7 @@
 	export let roomKeepReason: KeepReason | null = null;
 	export let canManageOwnMessage: boolean | null = null;
 	export let canDeleteMessage: boolean | null = null;
+	export let canRespond = true;
 
 	function getCurrentIdentityIds(): string[] {
 		if (!$currentUser) return [];
@@ -80,6 +81,7 @@
 			isOwn: isOwnMessageByIdentity,
 			canEdit: canEditMessage,
 			canDelete: canDeleteResolved,
+			canRespond,
 			hasFile,
 			canCopyText,
 			isPinned: !!message.isPinned,
