@@ -2581,6 +2581,23 @@ class MediaNodeRoomRemovalTests(unittest.TestCase):
                     for part in (str(now + 301), "user:", self.A):
                         self.assertNotIn(part, text, "the refusal repeats the job")
 
+    def test_a_cut_off_in_seconds_is_refused_and_not_reported_as_done(self):
+        """Read as milliseconds it is in January 1970. The kick or the ban would
+        remove nobody, and the release would leave the ban in place."""
+        now = int(time.time())
+        people = {self.A: self.joined(self.DEVICE, at=now - 600)}
+        with permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+            for mode in ("kick", "ban", "release"):
+                for cutoff in (now, now + 290, now - 30 * 86_400, 1_000_000_000):
+                    with self.subTest(mode=mode, cutoff=cutoff), self.assertRaisesRegex(
+                            media_node.ControllerError, "send unix milliseconds") as refused:
+                        self.session(endpoint).remove_room_participants(self.job(mode=mode, cutoffAtMs=cutoff))
+                    self.assertNotIn(str(cutoff), str(refused.exception))
+            self.assertEqual(attempts, [], "a refused room job reached LiveKit")
+            # A real one stays accepted, however late the job is.
+            for cutoff in (now, now - 400 * 86_400):
+                self.session(endpoint).remove_room_participants(self.job(mode="ban", cutoffAtMs=cutoff * 1000))
+
     def test_a_room_entry_may_carry_more_than_the_node_reads(self):
         """A server may send its whole room object."""
         people = {self.A: [{"identity": "user:42:device:a", "joinedAt": 990}]}

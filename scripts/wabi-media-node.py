@@ -646,6 +646,10 @@ def validate_room_removal_payload(payload: dict[str, Any]) -> dict[str, Any]:
                   "remove_room_participants job needs a unix cutoffAtMs")
     # Whole seconds: dividing a very large integer into a float would raise.
     _refuse_future(cutoff // 1000, "cutoffAtMs", "milliseconds")
+    # The opposite mistake. A present time in seconds reads as January 1970: nobody
+    # joined before it and it ends no ban, and the job would still be reported done.
+    _refuse_shape(1_000_000_000 <= cutoff <= int(time.time()) + CLOCK_DIFFERENCE_SECONDS,
+                  "cutoffAtMs looks like seconds: send unix milliseconds")
 
     prefix = _account_prefix(payload.get("accountPrefix"))
 
