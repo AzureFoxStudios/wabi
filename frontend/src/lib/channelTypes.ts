@@ -20,6 +20,7 @@ export function getChannelTypeLabelKey(type: string | null | undefined): string 
 		case 'group':
 		case 'voice':
 		case 'public':
+		case 'announcement':
 		case 'forum':
 		case 'gallery':
 		case 'wiki':

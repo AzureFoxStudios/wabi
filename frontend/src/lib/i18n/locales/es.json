@@ -295,7 +295,8 @@
       "placeholder_channel": "Mensaje a #{channel}",
       "placeholder_dm": "Mensaje a {name}",
       "newline_hint": "Shift Enter para una línea nueva",
-      "attach": "Adjuntar un archivo"
+      "attach": "Adjuntar un archivo",
+      "announcement_staff_only": "Solo los moderadores y cargos superiores publican en este canal de anuncios. Puedes leer y reaccionar."
     },
     "mentions": {
       "kind_mention": "Mención",
@@ -1816,7 +1817,8 @@
     "copy_look": "Copiar apariencia",
     "edits_still_here": "Tus cambios siguen aquí.",
     "unsaved_region_aria": "Cambios de perfil sin guardar",
-    "preview_kicker": "Cómo te ven los demás"
+    "preview_kicker": "Cómo te ven los demás",
+    "name_taken": "Ese nombre ya está en uso o se parece demasiado al de otra cuenta."
   },
   "jump_palette": {
     "ph_channels": "Buscar canales",
@@ -5530,7 +5532,9 @@
     "delete_text": "Esto elimina la sala y sus mensajes para todos. No se puede deshacer.",
     "cancel": "Cancelar",
     "deleting": "Eliminando…",
-    "delete_channel": "Eliminar canal"
+    "delete_channel": "Eliminar canal",
+    "admins_delete": "Los administradores pueden eliminar canales",
+    "admins_delete_hint": "Desactivado: solo el propietario elimina canales. Activado: cualquier administrador puede hacerlo. Al eliminar una carpeta también se eliminan sus canales, salvo que se conserven."
   },
   "upf": {
     "size_small": "Pequeño",
@@ -7102,7 +7106,8 @@
     "member_needed": "Se necesita una cuenta de miembro",
     "role_unavailable": "Rol no disponible",
     "reception_subtitle": "Lee las reglas, encuentra salas que te encajen y personaliza tu vista.",
-    "given_by_staff": "Asignado por el equipo"
+    "given_by_staff": "Asignado por el equipo",
+    "role_opens": "Abre estas salas:"
   },
   "et": {
     "saved": "Ajustes de efecto guardados",
@@ -8727,7 +8732,8 @@
     "project": "Proyecto",
     "planning": "Planificación",
     "reception": "Recepción",
-    "text": "Texto"
+    "text": "Texto",
+    "announcement": "Anuncios"
   },
   "chset_model": {
     "title_text": "Configuración del canal",
@@ -9084,5 +9090,29 @@
     "staff_deafened_no": "El equipo no ensordeció a esta persona",
     "staff_deafened_lift": "Quitar el ensordecimiento puesto en {room}",
     "staff_deafened_where": "Ensordecimiento del equipo puesto en {room}"
+  },
+  "owner_switch": {
+    "saved": "Guardado.",
+    "save_failed": "No se guardó. Inténtalo de nuevo.",
+    "saving": "Guardando…",
+    "on": "Activado",
+    "off": "Desactivado",
+    "unknown": "Desconocido",
+    "owner_only": "Solo el propietario puede cambiarlo.",
+    "load_failed": "No se pudo leer este ajuste. Se aplica la regla estricta.",
+    "retry": "Reintentar"
+  },
+  "acn": {
+    "title": "Nombres de cuenta",
+    "label": "Rechazar nombres que se parezcan al de otra cuenta",
+    "hint": "Activado: un nombre nuevo no puede verse igual que uno que ya existe, por ejemplo con un cero en lugar de una o. Solo afecta a los nombres nuevos.",
+    "hint_relaxed": "Desactivado: solo se rechazan las copias exactas (mayúsculas, minúsculas y letras anchas cuentan como iguales). El nombre del propietario y el del bot de servicio siguen protegidos.",
+    "clashes": "Nombres parecidos",
+    "note": "Estas cuentas ya tienen nombres parecidos. No se cambia el nombre de nadie. Puedes pedirles que elijan otro.",
+    "none": "Ninguna cuenta tiene un nombre parecido al de otra.",
+    "loading": "Buscando nombres parecidos…",
+    "load_failed": "No se pudo cargar la lista.",
+    "number": "cuenta {id}",
+    "inactive": "cerrada"
   }
 }

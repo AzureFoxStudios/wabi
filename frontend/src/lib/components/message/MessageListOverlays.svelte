@@ -45,6 +45,9 @@
 
 	export let isOwnMessage: (message: Message) => boolean;
 	export let canDeleteMessage: (message: Message) => boolean = (message) => isOwnMessage(message);
+	/** False where this person cannot write: no Edit, Reply, Quick mention or Add to album. */
+	export let canEdit = true;
+	export let canRespond = true;
 	export let isPersonalPinnedMessage: (messageId: string) => boolean;
 	export let getDeleteConfirmMessage: (message: Message | null) => string;
 	export let handleOpenFullProfile: (event: CustomEvent<any>) => void;
@@ -58,7 +61,7 @@
 	export let handleQuickMention: (message?: Message) => void;
 	export let handleTogglePersonalPin: (message?: Message) => void;
 	export let handleDownload: () => void;
-	export let handleAddToAlbum: () => void;
+	export let handleAddToAlbum: (() => void) | undefined = undefined;
 	export let handleAddToGallery: () => void;
 	export let albumsAgreed = false;
 	export let handlePromoteToLore: (() => void) | undefined = undefined;
@@ -118,8 +121,9 @@
 {#if contextMenuMessage}
 	<MessageContextMenu
 		message={contextMenuMessage}
-		canManageOwnMessage={isOwnMessage(contextMenuMessage)}
+		canManageOwnMessage={isOwnMessage(contextMenuMessage) && canEdit}
 		canDeleteMessage={canDeleteMessage(contextMenuMessage)}
+		{canRespond}
 		bind:visible={contextMenuVisible}
 		x={contextMenuX}
 		y={contextMenuY}

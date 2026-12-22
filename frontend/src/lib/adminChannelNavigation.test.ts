@@ -5,10 +5,10 @@ import { createWorkspaceNavigation } from './workspaceNavigation';
 import { mobileTabQueue } from './mobileTabQueue';
 
 test('directory includes supported server channel kinds with human labels, never private conversations or folders', () => {
-	const types = ['public', 'text', 'voice', 'forum', 'gallery', 'wiki', 'stage', 'lore', 'planning', 'reception', 'dm', 'group', 'thread', 'thread_public', 'thread_private', 'category', 'unknown', 'constructor'];
+	const types = ['public', 'text', 'announcement', 'voice', 'forum', 'gallery', 'wiki', 'stage', 'lore', 'planning', 'reception', 'dm', 'group', 'thread', 'thread_public', 'thread_private', 'category', 'unknown', 'constructor'];
 	const directory = adminChannelDirectory(types.map(type => ({ id: type, name: type, type })));
-	expect(directory.map(channel => String(channel.type))).toEqual(types.slice(0, 10));
-	expect(directory.map(channel => channel.typeLabelKey)).toEqual(['channel_type.public', 'channel_type.text', 'channel_type.voice', 'channel_type.forum', 'channel_type.gallery', 'channel_type.wiki', 'channel_type.stage', 'channel_type.project', 'channel_type.planning', 'channel_type.reception']);
+	expect(directory.map(channel => String(channel.type))).toEqual(types.slice(0, 11));
+	expect(directory.map(channel => channel.typeLabelKey)).toEqual(['channel_type.public', 'channel_type.text', 'channel_type.announcement', 'channel_type.voice', 'channel_type.forum', 'channel_type.gallery', 'channel_type.wiki', 'channel_type.stage', 'channel_type.project', 'channel_type.planning', 'channel_type.reception']);
 	expect(adminChannelDirectory([{ id: 'missing-kind', name: 'Unknown' }])).toEqual([]);
 });
 

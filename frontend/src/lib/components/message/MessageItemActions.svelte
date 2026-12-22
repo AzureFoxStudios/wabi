@@ -87,6 +87,9 @@
 	export let canReact = true;
 	/** False when the server would refuse this person's pin or unpin of this message. */
 	export let canPin = true;
+	/** False where this person cannot write (an Announcement channel). */
+	export let canEdit = true;
+	export let canRespond = true;
 	export let mobileActionsMessageId: string | null;
 	export let displayEnhancementSettingsStore: any;
 	export let onReply: (message: Message) => void;
@@ -267,9 +270,11 @@
 		</button>
 	{/if}
 
-	<button type="button" class="action-btn w-ibtn" title={$_('messages.actions.reply')} aria-label={$_('messages.actions.reply')} on:click={() => onReply(message)}>
-		<Icon name="reply" size={16} />
-	</button>
+	{#if canRespond}
+		<button type="button" class="action-btn w-ibtn" title={$_('messages.actions.reply')} aria-label={$_('messages.actions.reply')} on:click={() => onReply(message)}>
+			<Icon name="reply" size={16} />
+		</button>
+	{/if}
 
 	<button
 		type="button"
@@ -286,8 +291,8 @@
 
 	<!-- Settings › Chat › MessageUtilities adds its own group; every one of these is also in More. -->
 	{#if displayEnhancementSettingsStore.messageUtilitiesEnabled}
-		<span class="w-tool__sep" aria-hidden="true"></span>
-		{#if displayEnhancementSettingsStore.quickMentionEnabled && !ownMessage}
+		{#if canPin || (ownMessage ? canEdit : displayEnhancementSettingsStore.quickMentionEnabled && canRespond)}<span class="w-tool__sep" aria-hidden="true"></span>{/if}
+		{#if displayEnhancementSettingsStore.quickMentionEnabled && !ownMessage && canRespond}
 			<button type="button" class="action-btn utility-btn w-ibtn" title={$_('context_menu.quick_mention')} aria-label={$_('context_menu.quick_mention')} on:click={() => onQuickMention(message)}>
 				<Icon name="at" size={16} />
 			</button>
@@ -303,7 +308,7 @@
 				<Icon name="pin" size={16} />
 			</button>
 		{/if}
-		{#if ownMessage}
+		{#if ownMessage && canEdit}
 			<button type="button" class="action-btn utility-btn w-ibtn" title={$_('context_menu.edit_message')} aria-label={$_('context_menu.edit_message')} on:click={() => onHandleUtilityEdit(message)}>
 				<Icon name="pencil" size={16} />
 			</button>
