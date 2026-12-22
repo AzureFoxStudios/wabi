@@ -85,8 +85,8 @@ setup scripts wrote `VITE_TURN_SERVER` and `VITE_TURN_PORT` into `frontend/.env`
 - Windows: run `setup-forWindows.ps1` again. It removes those lines and
   `VITE_USE_TURNS`, keeps your sign-in and relay keys, and saves a dated copy of
   the old file. When the file also has a `VITE_TURN_USERNAME` or
-  `VITE_TURN_PASSWORD`, somebody put a relay into the app on purpose: then it
-  leaves the lines in `frontend/.env` and says so.
+  `VITE_TURN_PASSWORD`, or a name instead of an IP address in `VITE_TURN_SERVER`,
+  somebody put a relay or STUN server into the app on purpose: then it leaves the lines in `frontend/.env` and says so.
 - `launch.sh`: delete those lines and `VITE_USE_TURNS` by hand. The script names
   them on each run and changes nothing. Do not run `launch.sh --reconfigure` just
   for this: it makes new sign-in and relay secrets, which signs everyone out.
@@ -319,8 +319,7 @@ What it leaves to you:
   internet has. IPv6 in capitals or with leading zeros is fine.
 - When the script switched the relay on, and you then pointed `WABI_TURN_URI` at
   a relay on another machine, the switch still counts as the script's. A later
-  run with `-DisableTurn`, with no at the TURN question, or with a `-PublicIp`
-  other devices cannot reach switches that relay off. To prevent it, delete the
+  run with `-DisableTurn`, or with no at the TURN question, switches that relay off. To prevent it, delete the
   `SETUP_WINDOWS_CALL_RELAY_SWITCH` line: the switch then counts as yours.
 - The one exception to "your line stays": a `WABI_TURN_ENABLED=false` that the
   script wrote itself, and nobody changed, is switched on by a later run that keeps

@@ -101,6 +101,21 @@ class WindowsTurnUriRuleTest(RelayRules):
                 self.assertEqual(out['result']['RelayReason'], 'hand-off')
                 self.assert_not_shown(out, 'q7')
 
+    def test_a_refused_address_with_a_matching_mark_is_checked_too(self):
+        bad = 'turn:user:q7-password@turn.example.com'
+        marks = f'SETUP_WINDOWS_CALL_RELAY_SWITCH=true\nWABI_TURN_URI={bad}\nSETUP_WINDOWS_CALL_RELAY_URI={bad}\n'
+        outs = self.run_all({
+            'by hand': {'env': f'{self.KEYS}WABI_TURN_ENABLED=TRUE\n{marks}'},
+            'no answer': {'env': f'{self.KEYS}WABI_TURN_ENABLED=true\n{marks}', 'public_ip': ''},
+            'own switch': {'env': f'{self.KEYS}WABI_TURN_ENABLED=true\n{marks}'}})
+        for name, out in outs.items():
+            with self.subTest(case=name):
+                self.assert_not_shown(out, 'q7')
+                if name == 'own switch':
+                    self.assertEqual(base.env_lines(self.ok(out)['env'])['WABI_TURN_URI'], [self.URI])
+                else:
+                    self.assert_stopped(out, 'WABI_TURN_URI in .env is not one the server accepts')
+
     def test_nobody_is_told_to_switch_a_refused_address_on(self):
         marks = 'SETUP_WINDOWS_CALL_RELAY_SWITCH=true\nWABI_TURN_ENABLED=true\n'
         outs = self.run_all({uri: {'env': f'{self.KEYS}{marks}WABI_TURN_URI={uri}\n', 'enable_turn': False}
@@ -198,6 +213,14 @@ class WindowsSwitchOwnerTest(RelayRules):
                                   "machine's bundled relay, calls through it will fail; if it is another relay, this is "
                                   'expected.', out['text'])
 
+    def test_a_relay_elsewhere_does_not_depend_on_this_pcs_address(self):
+        env = self.KEYS + self.OUTSIDE_SECRET + self.taken_over
+        for address, out in self.run_all({ip: {'env': env, 'public_ip': ip} for ip in (PRIVATE, '127.0.0.1')}).items():
+            with self.subTest(address=address):
+                self.ok(out)
+                self.assertTrue(out['result']['RelayOn'])
+                self.assertEqual(base.env_lines(out['env'])['WABI_TURN_ENABLED'], ['true'])
+
     def test_a_secret_beside_this_scripts_own_address_is_judged_as_before(self):
         out = self.ok(self.run_all({'one': {'env': self.KEYS + self.OUTSIDE_SECRET + self.OWN_RELAY}})['one'])
         self.assertEqual(out['result']['RelayReason'], 'secret-differs')
@@ -249,7 +272,9 @@ class WindowsStartCommandTest(RelayRules):
             'not chosen': ({'env': None, 'enable_turn': False}, False, None),
             'on by hand, not chosen': ({'env': f'{by_hand}{self.URI}\n', 'enable_turn': False}, False, self.CHOSE_NOT),
             'on by hand elsewhere, private address': (
-                {'env': f'{by_hand}{self.OUTSIDE}\n', 'public_ip': PRIVATE}, False, self.CANNOT_USE),
+                {'env': f'{by_hand}turn:198.51.100.9:3478\n', 'public_ip': PRIVATE}, False, self.CANNOT_USE),
+            # A name may be this PC's, so the command goes on starting coturn.
+            'on by hand at a name': ({'env': f'{by_hand}turn:wabi.example:3478\n', 'public_ip': PRIVATE}, True, None),
             # These relays run on this PC today: the command must go on starting them.
             'on by hand at this private address': (
                 {'env': f'{by_hand}turn:{PRIVATE}:3478\n', 'public_ip': PRIVATE}, True, None),

@@ -1247,11 +1247,15 @@ configure_defaults() {
 
   front_door_lines_to_keep
   # Said before anything is written. The server signs with WABI_JWT_KEY when there
-  # is one, and that line is kept.
-  front_door_value WABI_JWT_KEY "$ENV_FILE" || true
-  if [[ -z "$FRONT_DOOR_VALUE" ]]; then
-    front_door_value JWT_SECRET "$ENV_FILE" || true
-    [[ -z "$FRONT_DOOR_VALUE" ]] || echo "[launch] The new .env gets a new sign-in key (JWT_SECRET): everyone signs in again once the server runs with it. The old key stays in the copy of .env below."
+  # is one, and a WABI_JWT_KEY=value line is kept. It signs with its own file when
+  # .env has no key, and data this script cannot look into may hold that file.
+  local own_key="$ROOT_DIR/data/wabi-server/jwt_secret"
+  if ! LC_ALL=C grep -aqE '^[[:space:]]*(export[[:space:]]+)?WABI_JWT_KEY[[:space:]]*=[[:space:]]*['\''"]?[^[:space:]'\''"]' "$ENV_FILE" 2>/dev/null; then
+    if LC_ALL=C grep -aqE '^[[:space:]]*(export[[:space:]]+)?(WABI_JWT_KEY|JWT_SECRET)([[:space:]]*[=:][[:space:]]*[^[:space:]]|[[:space:]]*$)' "$ENV_FILE" 2>/dev/null; then
+      echo "[launch] The new .env gets a new sign-in key (JWT_SECRET): everyone signs in again once the server runs with it. The old key stays in the copy of .env below."
+    elif [[ -e "$own_key" || -L "$own_key" ]] || { [[ -d "${own_key%/*}" ]] && [[ ! -x "${own_key%/*}" ]]; }; then
+      echo "[launch] The new .env gets a sign-in key (JWT_SECRET), and the server uses it instead of its own in data/wabi-server/jwt_secret: everyone signs in again once the server runs with it. To keep everyone signed in, delete the JWT_SECRET value this run writes and put the text of that file there before you start the server again."
+    fi
   fi
   keep_copy "$ENV_FILE"
   keep_copy "$FRONTEND_ENV_FILE"

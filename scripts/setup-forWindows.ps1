@@ -1303,10 +1303,12 @@ function Write-WabiEnvFiles {
   $uriByHand = (-not $uriLines.Sure) -or ($hasUri -and ($uriLines.Count -gt 1 -or [string]::IsNullOrEmpty($markUri) -or
     -not [string]::Equals($uriText, $markUri, [System.StringComparison]::OrdinalIgnoreCase)))
   $uriHandText = $uriByHand -and ((-not $uriLines.Sure) -or -not [string]::IsNullOrWhiteSpace($uriText))
-  # Why the server refuses the operator's address; "" when it does not, or when this
+  # Why the server refuses the address in .env; "" when it does not, or when this
   # script cannot be sure what the line holds. The server reads the address only
-  # while the relay is on.
-  $uriFault = if ($uriHandText -and $uriLines.Sure) { Test-WabiTurnUri $uriText } else { "" }
+  # while the relay is on. $uriFault is that of an address of the operator; this
+  # script's own is written again unless its line stays as it is.
+  $uriRefused = if ($uriLines.Sure -and -not [string]::IsNullOrWhiteSpace($uriText)) { Test-WabiTurnUri $uriText } else { "" }
+  $uriFault = if ($uriHandText) { $uriRefused } else { "" }
   # True when the operator set the relay's address, also while the relay is off,
   # or when .env has the relay on, or perhaps on, and the operator set its switch:
   # the relay may then run elsewhere, with this key.
@@ -1476,8 +1478,11 @@ function Write-WabiEnvFiles {
     if (-not ($hasUri -and -not $uriByHand)) { $relayDrop += 'SETUP_WINDOWS_CALL_RELAY_URI' }
     $relayReason = if ($relayOn) { "hand-on" } else { "hand-off" }
   } else {
-    # This script owns the switch.
-    $relayOn = $serverRelayOn
+    # This script owns the switch. A relay it switched on, at an address the
+    # operator then put there, may run elsewhere: this PC's own address does not
+    # decide about it.
+    $relayElsewhere = $EnableTurn -and $uriHandText -and $hasEnabled -and $markSwitch -ceq 'true'
+    $relayOn = $serverRelayOn -or $relayElsewhere
     # Beside an address of the operator the relay may run on another machine, with a
     # secret of its own: that one is only pointed out, never judged.
     if ($EnableTurn -and $uriFault) {
@@ -1535,8 +1540,8 @@ function Write-WabiEnvFiles {
     if ($uriLines.Sure -and [string]::IsNullOrWhiteSpace($uriText)) {
       throw "WABI_TURN_ENABLED is true in .env but WABI_TURN_URI is empty or missing, and the server refuses to start like that. Set WABI_TURN_URI (for example turn:<public IP>:3478) or set WABI_TURN_ENABLED=false, and run this script again."
     }
-    if ($uriFault) {
-      throw "WABI_TURN_URI in .env is not one the server accepts ($uriFault), and the server will not start with WABI_TURN_ENABLED on. Fix WABI_TURN_URI or set WABI_TURN_ENABLED=false, and run this script again."
+    if ($uriRefused) {
+      throw "WABI_TURN_URI in .env is not one the server accepts ($uriRefused), and the server will not start with WABI_TURN_ENABLED on. Fix WABI_TURN_URI or set WABI_TURN_ENABLED=false, and run this script again."
     }
     if ($hasSecret -and $secretLines.Sure -and [string]::IsNullOrWhiteSpace($secretText)) {
       throw "WABI_TURN_ENABLED is true in .env but WABI_TURN_SECRET is empty, and the server refuses to start like that. Delete the WABI_TURN_SECRET line (TURN_HMAC_KEY is used instead) or set WABI_TURN_ENABLED=false, and run this script again."
@@ -1558,11 +1563,12 @@ function Write-WabiEnvFiles {
 
   # The bundled coturn is started when it was chosen and the address is one it can
   # use. It is also started when a relay that is on may be this PC's own: at the
-  # address given now, or while this script changed nothing. Leaving it out would
-  # end calls that work today.
+  # address given now, at a name (which may be this PC's), or while this script
+  # changed nothing. Leaving it out would end calls that work today.
   $relayHere = $relayOn -and ((-not $uriHandText) -or
-    ($relayParsed -and (-not $uriFault) -and $uriLines.Sure -and
-      (Get-WabiTurnEndpoint $uriText).Server.Trim([char[]]'[]') -eq $relayAddress.ToString()))
+    ((-not $uriFault) -and $uriLines.Sure -and
+      ((Get-WabiTurnEndpoint $uriText).Server -cmatch '^[^\[].*[a-z]' -or
+        ($relayParsed -and (Get-WabiTurnEndpoint $uriText).Server.Trim([char[]]'[]') -eq $relayAddress.ToString()))))
   $relayStart = $EnableTurn -and ($relayUsable -or $relayHere -or $relayReason -eq "unsure")
 
   $envContent = @"
@@ -1666,7 +1672,8 @@ VITE_VIDEO_COMPRESSION_CLIENT_METRICS=false
   # after sign-in. Nothing reads these names in .env.
   $envRetired = @('VITE_TURN_SERVER', 'VITE_TURN_PORT', 'VITE_USE_TURNS')
   # No version of this script wrote a relay user name or password for the app, so
-  # where there is one, somebody set up a relay in the app on purpose.
+  # where there is one, somebody set up a relay in the app on purpose. None wrote a
+  # name as the address either: that is a STUN server somebody chose.
   $frontendRetired = $envRetired
   $appRelay = $false
   if (Test-Path -LiteralPath $frontendEnvPath -PathType Leaf) {
@@ -1674,6 +1681,8 @@ VITE_VIDEO_COMPRESSION_CLIENT_METRICS=false
       $lines = Get-WabiEnvKeyLines @(Read-WabiEnvLines $frontendEnvPath) $name
       if ($lines.OtherForm -or -not [string]::IsNullOrWhiteSpace($lines.Value)) { $appRelay = $true }
     }
+    $lines = Get-WabiEnvKeyLines @(Read-WabiEnvLines $frontendEnvPath) 'VITE_TURN_SERVER'
+    if ($lines.Value -cmatch '[^0-9A-Fa-f:./]') { $appRelay = $true }
   }
   if ($appRelay) { $frontendRetired = @() }
   $envLayout = [System.Collections.Generic.List[object]]::new()
@@ -1743,7 +1752,7 @@ VITE_VIDEO_COMPRESSION_CLIENT_METRICS=false
     Write-Host "  No public address was given or found, so TURN_EXTERNAL_IP in .env $stays. To change it, run this script again with -PublicIp <your public IP>."
   }
   if ($appRelay) {
-    Write-Warn "frontend/.env has a relay user name or password (VITE_TURN_USERNAME, VITE_TURN_PASSWORD), so this script left the VITE_TURN lines in frontend/.env as they are. Anyone who downloads an app built from this folder can read them."
+    Write-Warn "frontend/.env has a relay or STUN server you set for the app (a name in VITE_TURN_SERVER, or VITE_TURN_USERNAME or VITE_TURN_PASSWORD), so this script left the VITE_TURN lines in frontend/.env as they are. Anyone who downloads an app built from this folder can read them."
   }
   # What happened to the sign-in key and the relay key. Never a value.
   foreach ($note in @($keyPlan.Notes)) {
@@ -1782,7 +1791,7 @@ VITE_VIDEO_COMPRESSION_CLIENT_METRICS=false
     RelayUnsure = @($relayUnsure | ForEach-Object { [pscustomobject]@{ Name = $_.Name; Why = $_.Why; Text = $_.Text } })
     # The script's own address, left behind by a run that changed no relay line.
     RelayOldUri = $(if (($relayReason -eq "unsure" -or ($relayReason -eq "hand-on" -and $generatedTurnUri)) -and $relayOn -and (-not $uriByHand) -and
-      -not (Test-WabiSameText $uriText $generatedTurnUri)) { $uriText } else { "" })
+      -not (Test-WabiSameText $uriText $generatedTurnUri)) { if ($uriRefused) { "one the server does not accept" } else { Format-WabiTurnEndpoint $uriText } } else { "" })
     RelaySwitch = $(if (-not $enabledLines.Sure) { "" } elseif (-not $hasEnabled) { "not set" } elseif ($relayOn) { "on" } else { "off" })
   }
 }

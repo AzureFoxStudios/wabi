@@ -87,6 +87,27 @@ class LaunchShRelayAddressTest(Install):
                 self.assertEqual(code, 0, output)
                 self.assertNotIn(words, output)
 
+    def test_a_sign_in_key_kept_anywhere_else_is_said_too(self):
+        words = 'everyone signs in again'
+        colon = READY.replace('JWT_SECRET=', 'WABI_JWT_KEY: ')
+        own = {'own key, no .env': (None, ()), 'own key, .env without one': (
+            ''.join(line for line in READY.splitlines(True) if 'JWT' not in line), ('--reconfigure',))}
+        for name, (env, args) in {**own, 'colon form': (colon, ('--reconfigure',))}.items():
+            with self.subTest(case=name):
+                root = self.install(env)
+                if name in own:
+                    (root / 'data/wabi-server').mkdir(parents=True)
+                    (root / 'data/wabi-server/jwt_secret').write_text('q7' * 32)
+                _, output, _ = self.run_script(root, *args)
+                self.assertIn(words, output)
+                self.assertLess(output.index(words), output.index('[launch] Generated config:'))
+                self.assertNotIn('q7q7', output)
+        _, output, _ = self.run_script(self.install(READY + 'WABI_JWT_KEY=""\n'), '--reconfigure')
+        self.assertIn(words, output)
+        kept = READY + 'WABI_JWT_KEY=' + 'k' * 40 + '\n'
+        _, output, _ = self.run_script(self.install(kept), '--reconfigure')
+        self.assertNotIn(words, output)
+
     def test_compose_image_never_reads_frontend_env(self):
         # Why a server built by docker compose never carried the address.
         ignored = read('.dockerignore').splitlines()
@@ -148,7 +169,8 @@ class WindowsSetupRelayAddressTest(unittest.TestCase):
 
     def test_a_relay_set_up_in_the_app_on_purpose_stays(self):
         # No script ever wrote a user name or a password for the app.
-        for line in ('VITE_TURN_USERNAME=calls\n', "export VITE_TURN_PASSWORD='q7-password'\n", 'VITE_TURN_USERNAME: calls\n'):
+        # And none wrote a name in place of an address: a STUN server of its own.
+        for line in ('VITE_TURN_USERNAME=calls\n', "export VITE_TURN_PASSWORD='q7-password'\n", 'VITE_TURN_USERNAME: calls\n', ''):
             with self.subTest(line=line.partition('=')[0]):
                 frontend = self.OLD.replace('203.0.113.5', 'turn.example.com') + line
                 out = self.run_twice(self.KEYS + self.OLD, frontend)
@@ -156,6 +178,9 @@ class WindowsSetupRelayAddressTest(unittest.TestCase):
                 self.assert_no_address(out['env'])
                 self.assertIn('left the VITE_TURN lines in frontend/.env as they are', out['stdout'])
                 self.assertNotIn('q7', out['stdout'])
+        for own in ('2001:db8::1', '203.0.113.5/192.0.2.4'):
+            out = self.run_twice(self.KEYS, self.OLD.replace('203.0.113.5', own))
+            self.assert_no_address(out['frontend_env'])
         out = self.run_twice(self.KEYS, self.OLD + 'VITE_TURN_USERNAME=\nVITE_TURN_PASSWORD=""\n')
         self.assert_no_address(out['frontend_env'])
 
