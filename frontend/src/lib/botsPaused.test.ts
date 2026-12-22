@@ -84,8 +84,8 @@ describe('the switch is where the owner looks, and its words are true', () => {
 	test('it is mounted once, above the rooms a bot may use', () => {
 		const admin = read('components/AdminWorkspace.svelte');
 		expect(admin.split('<BotsPausedRow').length).toBe(2);
-		const channels = admin.slice(admin.indexOf("{:else if section === 'channels'}"), admin.indexOf("{:else if section === 'gates'}"));
-		expect(channels).toMatch(/<BotsPausedRow \/>[\s\S]*<BotRoomsPanel \/>/);
+		const ai = admin.slice(admin.indexOf("{:else if section === 'ai'}"), admin.indexOf("{:else if section === 'gates'}"));
+		expect(ai).toMatch(/<ServerAiPanel \/>[\s\S]*<BotsPausedRow \/>[\s\S]*<BotRoomsPanel \/>/);
 	});
 
 	test('only the resume asks for the password, and only the owner counts', () => {

@@ -92,8 +92,7 @@ try {
 		await settings.getByRole('tablist').getByRole('tab', { name: 'Admin', exact: true }).click();
 		await settings.locator('.admin-destination').first().click();
 		await admin.waitFor();
-		await admin.getByRole('navigation', { name: 'Server Center sections', exact: true }).getByRole('button', { name: 'Channels', exact: true }).click();
-		await panel.locator('summary').click();
+		await admin.getByRole('navigation', { name: 'Server Center sections', exact: true }).getByRole('button', { name: 'AI', exact: true }).click();
 	};
 	let invite;
 	try {
@@ -102,18 +101,20 @@ try {
 		await page.locator('input[type="password"]').first().fill(password);
 		await page.keyboard.press('Enter');
 		await openChannels();
-		await panel.getByLabel('#Garden club').waitFor();
-		await panel.screenshot({ path: `${shots}/1-empty.png` });
-		for (const name of ['Garden club', 'Kitchen table', 'Recipes', 'Cellar', 'Diary']) await panel.getByLabel(`#${name}`, { exact: true }).check();
+		await panel.getByText(/^All \d+ rooms/).waitFor();
+		await page.screenshot({ path: `${shots}/1-empty.png` });
+		await panel.locator('.which summary').click();
+		for (const name of ['Garden club', 'Kitchen table', 'Recipes', 'Cellar', 'Diary']) assert.equal(await panel.getByLabel(`#${name}`, { exact: true }).isChecked(), true, name);
+		await panel.locator('.which summary').click();
 		await panel.getByLabel('Your Wabi password').fill('not it');
 		await panel.getByRole('button', { name: 'Create invite' }).click();
 		await panel.getByRole('alert').filter({ hasText: 'was not accepted' }).waitFor();
-		assert.equal(await panel.getByLabel('#Garden club', { exact: true }).isChecked(), true, 'the ticks stay after a wrong password');
 		await panel.getByLabel('Your Wabi password').fill(password);
 		await panel.screenshot({ path: `${shots}/2-rooms.png` });
 		await panel.getByRole('button', { name: 'Create invite' }).click();
-		await panel.getByRole('alert').filter({ hasText: 'It is a human space' }).waitFor();
-		await panel.getByText('Rooms it may use: #Cellar, #Garden club, #Kitchen table, #Recipes').waitFor();
+		await panel.getByText('Human spaces were left out.').waitFor();
+		await panel.getByText(/Rooms it may use: .*#Cellar.*#Garden club.*#Kitchen table.*#Recipes/).waitFor();
+		assert.doesNotMatch(await panel.innerText(), /#Diary/);
 		await panel.getByRole('button', { name: 'Copy invite' }).click();
 		await panel.getByRole('button', { name: 'Copied' }).waitFor();
 		await panel.screenshot({ path: `${shots}/3-invite.png` });
@@ -121,8 +122,8 @@ try {
 	} catch (error) { await page.screenshot({ path: `${shots}/failed-owner.png` }); throw error; }
 	const [, name, url] = invite.match(/codex mcp add (\S+) --url (\S+)/) ?? [];
 	assert(url.startsWith(`${base}/mcp/`) && !invite.includes('wbt_'), invite);
-	ok('the owner ticks rooms, types one password and copies an invite with no secret in it');
-	ok('a human space is named as not added; the other rooms are saved');
+	ok('Admin has an AI page; with every room chosen the owner types one password and copies an invite with no secret in it');
+	ok('human spaces stay out; every other room is saved');
 
 	// The invited person: another browser, signed out, on a phone-sized screen.
 	const phone = await open({ width: 390, height: 844 });
@@ -209,7 +210,8 @@ try {
 		await page.screenshot({ path: `${shots}/6-change-rooms.png` });
 		await rooms.getByRole('button', { name: 'Save', exact: true }).click();
 		await rooms.getByText('Saved.').waitFor();
-		await panel.getByText('Rooms it may use: #Cellar, #Garden club, #Recipes').waitFor();
+		await panel.getByText(/Rooms it may use: .*#Cellar.*#Garden club.*#Recipes/).waitFor();
+		assert.doesNotMatch(await panel.innerText(), /#Kitchen table/);
 	} catch (error) { await page.screenshot({ path: `${shots}/failed-rooms.png` }); throw error; }
 	assert.equal((await client.tool('read_chat', { roomId: room['Kitchen table'] })).refused, nowhere);
 	ok('a room the owner takes away is closed at the next call');
@@ -219,7 +221,7 @@ try {
 	assert.equal(await fits(page), true);
 	await panel.screenshot({ path: `${shots}/7-phone.png` });
 	await panel.getByRole('button', { name: 'Claude', exact: true }).click();
-	await panel.getByLabel('#Garden club', { exact: true }).waitFor();
+	await panel.getByText(/^All \d+ rooms/).waitFor();
 	await panel.screenshot({ path: `${shots}/8-phone-empty.png` });
 	assert.equal(await fits(page), true);
 	await panel.getByRole('button', { name: 'Codex', exact: true }).click();

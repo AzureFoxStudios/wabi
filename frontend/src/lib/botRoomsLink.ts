@@ -1,5 +1,5 @@
 /**
- * Between two panels of Server Center › Channels: the AI panel sends the owner to "Rooms a bot
+ * Between two panels of Server Center › AI: the AI panel sends the owner to "Rooms a bot
  * may use" with its bot chosen, and that panel says when it has saved.
  */
 import { writable } from 'svelte/store';

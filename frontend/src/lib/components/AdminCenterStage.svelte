@@ -28,7 +28,7 @@
 
 	const icons: Partial<Record<AdminSection, IconName>> = {
 		overview: 'activity', moderation: 'admin', safety: 'admin', privacy: 'settings', runtime: 'activity', users: 'users', roles: 'admin',
-		channels: 'messages', storage: 'box', infrastructure: 'activity', branding: 'media', settings: 'settings', payments: 'box',
+		channels: 'messages', ai: 'users', storage: 'box', infrastructure: 'activity', branding: 'media', settings: 'settings', payments: 'box',
 	};
 	let snapshot = $state.raw(emptyAdminSnapshot());
 	let now = $state(Date.now());
@@ -38,8 +38,8 @@
 	const sections = $derived(adminSectionsFor(role));
 	const section = $derived(resolveAdminSection($adminSection, role));
 	const selected = $derived(sections.find(item => item.id === section));
-	const knownAdminSections = new Set(['all', 'users', 'roles', 'channels', 'gates', 'payments', 'runtime', 'branding', 'settings']);
-	const workspaceSection = $derived<'all' | 'users' | 'roles' | 'channels' | 'gates' | 'payments' | 'runtime' | 'branding' | 'settings'>(knownAdminSections.has(section as string) ? (section as any) : 'all');
+	const knownAdminSections = new Set(['all', 'users', 'roles', 'channels', 'ai', 'gates', 'payments', 'runtime', 'branding', 'settings']);
+	const workspaceSection = $derived<'all' | 'users' | 'roles' | 'channels' | 'ai' | 'gates' | 'payments' | 'runtime' | 'branding' | 'settings'>(knownAdminSections.has(section as string) ? (section as any) : 'all');
 	const stale = $derived(Boolean(snapshot.stats && (snapshot.error || !snapshot.receivedAt || now - snapshot.receivedAt > 90_000)));
 
 	$effect(() => {

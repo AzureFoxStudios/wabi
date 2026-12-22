@@ -8680,7 +8680,9 @@
     "payments_desc": "Who can create payment requests",
     "group_server": "Server",
     "group_people": "People",
-    "group_safety": "Safety"
+    "group_safety": "Safety",
+    "ai": "AI",
+    "ai_desc": "Connect an AI to the server, pause bots, and choose where they may go"
   },
   "channel_type": {
     "dm": "DM",
@@ -8979,11 +8981,11 @@
     "unsure": "The server did not answer, so this may or may not be saved. Look at the state above before you try again."
   },
   "server_ai": {
-    "title": "Connect an AI to the whole server",
+    "title": "Connect an AI to this server",
     "owner_only": "Only the server owner can connect an AI to the whole server.",
     "loading": "Loading…",
     "load_failed": "This could not be loaded.",
-    "what": "One invite for every room you tick here. {app} can move between those rooms, read everything in them, and write cards, wiki pages and forum threads. In chat it answers only when someone calls it.",
+    "what": "{app} joins the server with one invite. It can read the rooms you give it and write cards, wiki pages and forum threads there. In chat it answers only when someone calls it.",
     "limits": "Each person who connects it gives it only the rooms they can open themselves. It never reaches private chats, groups or human spaces. New rooms are never added by themselves.",
     "rooms_label": "Rooms {app} may use",
     "none_ticked": "No room is ticked. You can create the invite now and choose rooms later; until then the AI can do nothing.",
@@ -8997,6 +8999,12 @@
     "rooms_unread": "Its rooms could not be loaded.",
     "change_rooms": "Choose its rooms",
     "not_added": "The invite is ready, but these rooms were not added:",
-    "rooms_not_sent": "The invite is ready, but its rooms were not saved. Choose them below."
+    "rooms_not_sent": "The invite is ready, but its rooms were not saved. Choose them below.",
+    "human_left_out": "Human spaces were left out. No AI may enter those.",
+    "all_rooms": "All {count} rooms",
+    "some_rooms": "{count} of {all} rooms",
+    "change": "Change",
+    "tick_all": "All rooms",
+    "tick_none": "None"
   }
 }

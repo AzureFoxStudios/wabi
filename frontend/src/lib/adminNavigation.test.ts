@@ -11,6 +11,7 @@ describe('one canonical Admin navigation', () => {
 			'users',
 			'roles',
 			'channels',
+			'ai',
 			'storage',
 			'infrastructure',
 			'runtime',

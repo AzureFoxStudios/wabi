@@ -27,9 +27,9 @@ need a Wabi with a public https address. Codex also works with a private one.
 
 ## An invite for the whole server
 
-1. The server owner opens **Server Center > Channels > Connect an AI to the whole
-   server**, picks the AI app, ticks the rooms it may use and types their Wabi password
-   once.
+1. The server owner opens **Server Center > AI > Connect an AI to this
+   server**, picks the AI app and types their Wabi password once. Every room is chosen to
+   begin with, except human spaces; **Change** lets the owner pick fewer.
 2. **Copy invite** gives a message to send. It holds an address, no secret.
 3. The person who gets it follows it, signs in to Wabi as themselves if needed, reads
    which rooms the AI will reach, and presses **Allow**.
