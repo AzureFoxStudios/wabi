@@ -301,6 +301,9 @@ impl JobQueue {
         }
         job.completed_at = Some(Utc::now());
         let updated = job.clone();
+        if let Some(warning) = removal_set_aside_warning(&updated) {
+            tracing::warn!("{warning}");
+        }
         self.persist_locked(&data).await.ok();
         Ok(updated)
     }
@@ -396,6 +399,9 @@ impl JobQueue {
             } else {
                 job.status = JobStatus::Pending;
             }
+            if let Some(warning) = removal_set_aside_warning(job) {
+                tracing::warn!("{warning}");
+            }
             requeued.push(job.clone());
         }
         if !requeued.is_empty() {
@@ -462,6 +468,22 @@ fn map_node_auth_error(error: NodeRegistryError) -> JobQueueError {
         NodeRegistryError::NodeRevoked => JobQueueError::NodeRevoked,
         _ => JobQueueError::InvalidNodeSecret,
     }
+}
+
+/// What to log when a removal is given up, or `None` for any other job. It names no
+/// person: the job id leads an operator to the job.
+fn removal_set_aside_warning(job: &Job) -> Option<String> {
+    if job.status != JobStatus::DeadLettered || !is_removal(job) {
+        return None;
+    }
+    let node = job.payload.get("assignedNodeId").and_then(|value| value.as_str()).unwrap_or("unknown");
+    let error = job.error_message.as_deref().unwrap_or("the Media Node stopped answering");
+    Some(format!(
+        "a LiveKit removal was not carried out; the person may still be in a LiveKit call. If the \
+         error says unsupported media operation, update the Media Node program \
+         (scripts/wabi-media-node.py) to match this Wabi server. Job {}, node {node}, error: {error}",
+        job.job_id
+    ))
 }
 
 fn new_job(req: SubmitJobRequest) -> Job {
@@ -815,6 +837,35 @@ mod tests {
             ("mint_token".into(), JobStatus::Completed),
             (op, JobStatus::Pending),
         ]);
+    }
+
+    #[tokio::test]
+    async fn a_removal_that_is_set_aside_says_so_and_names_nobody() {
+        let q = test_queue();
+        let reg = test_registry("ignored");
+        let node = pair_node(&reg, "media", vec![NodeCapability::MediaRelay]).await;
+        q.submit_removals(vec![serde_json::json!({
+            "operation": REMOVE_PARTICIPANTS, "assignedNodeId": node.node.node_id,
+            "accountPrefixes": ["user:42:"], "identities": ["user:42"],
+        })])
+        .await
+        .unwrap();
+        let mut last = q.list_jobs(None).await.remove(0);
+        for _ in 0..3 {
+            assert_eq!(removal_set_aside_warning(&last), None, "{:?}", last.status);
+            let job = claim(&q, &reg, &node).await.unwrap();
+            last = q.report_result(&reg, &job.job_id, result_from(&node, false)).await.unwrap();
+        }
+        assert_eq!(last.status, JobStatus::DeadLettered);
+        let warning = removal_set_aside_warning(&last).unwrap();
+        for part in ["may still be in a LiveKit call", "update the Media Node", &last.job_id, &node.node.node_id,
+            "unsupported media operation: remove_participants"] {
+            assert!(warning.contains(part), "no {part:?} in: {warning}");
+        }
+        assert!(!warning.contains("user:"), "{warning}");
+
+        last.payload = serde_json::json!({"operation": "mint_token"});
+        assert_eq!(removal_set_aside_warning(&last), None);
     }
 
     fn result_from(node: &crate::nodes::JoinNodeResponse, success: bool) -> JobResultRequest {
