@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { createServer } from 'vite';
+import { appPage, createServer } from './browser-check-setup.mjs';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { chromium } from 'playwright';
 
@@ -62,7 +62,7 @@ export async function leaveFieldSession(id,signal){ready(signal);session.partici
 export async function endFieldSession(id,signal){ready(signal);session=null;return {ok:true};}
 export async function revokeFieldParticipant(id,userId,signal){ready(signal);session.participants=session.participants.filter(p=>p.userId!==userId);return {session:visible()};}
 `;
-const entry = `import { mount } from 'svelte'; import FieldPilotWorkspace from '/src/lib/addons/server-map/FieldPilotWorkspace.svelte'; mount(FieldPilotWorkspace,{target:document.querySelector('#fixture')}); window.fixtureReady=true;`;
+const entry = `import '${appPage}'; import { mount } from 'svelte'; import FieldPilotWorkspace from '/src/lib/addons/server-map/FieldPilotWorkspace.svelte'; mount(FieldPilotWorkspace,{target:document.querySelector('#fixture')}); window.fixtureReady=true;`;
 const plugin = {
   name:'field-pilot-synthetic-boundaries', enforce:'pre',
   resolveId(id) {
@@ -89,7 +89,7 @@ const plugin = {
 };
 
 async function shot(name){const path=`${scratch}/${name}.png`;await page.screenshot({path,fullPage:true});report.screenshots.push(path);}
-async function check(name, action){try{await action();report.assertions.push({name,status:'PASS'});}catch(error){report.assertions.push({name,status:'FAIL',error:error.stack});await shot(`failure-${report.assertions.length}`);}await writeFile(`${scratch}/results.json`,JSON.stringify(report,null,2));console.log(`${report.assertions.at(-1).status}: ${name}`);}
+async function check(name, action){try{await action();report.assertions.push({name,status:'PASS'});}catch(error){report.assertions.push({name,status:'FAIL',error:error.stack});await shot(`failure-${report.assertions.length}`);}await writeFile(`${scratch}/results.json`,JSON.stringify(report,null,2));console.log(`${report.assertions.at(-1).status}: ${name}${report.assertions.at(-1).error ? `\n${report.assertions.at(-1).error}` : ''}`);}
 
 try {
   vite=await createServer({root,configFile:false,cacheDir:`${scratch}/vite-cache`,resolve:{alias:[
