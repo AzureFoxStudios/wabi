@@ -624,7 +624,7 @@ mod tests {
         // waiting behind the admitted reader, not merely spawned.
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
             loop {
-                let reader = state.bot_registry.is_bot(bot);
+                let reader = state.bot_registry.authenticate("wbt_queue_probe");
                 tokio::pin!(reader);
                 if futures::poll!(reader.as_mut()).is_pending() {
                     break;
@@ -658,6 +658,159 @@ mod tests {
         assert!(human_guard.is_bot_user(&state, bot).await);
         assert!(human_guard.is_bot_user(&state, disabled).await);
         assert!(!human_guard.is_bot_user(&state, human).await);
+    }
+
+    /// Every role and access check asks whether an account is a bot. A bot's
+    /// request asks while it holds its own credential (a registry reader), so
+    /// that question must never wait on the registry lock: behind a queued
+    /// rotation it would wait for ever, and every later sign-in with it.
+    #[tokio::test]
+    async fn bot_status_reads_never_wait_behind_a_rotation_queued_on_a_held_bot_credential() {
+        use wabidb::domain::{ChannelKind, MemberRole};
+        let (_directory, state) = state("nested-bot-status-fixture").await;
+        let state = Arc::new(state);
+        let human = state.wdb.create_user("nested-human", None, "hash").await.unwrap();
+        let bot = state.wdb.create_user("nested-bot", None, "dummy-bot-hash").await.unwrap();
+        let (opaque, _) = state.bot_registry.create(bot).await.unwrap();
+        let outside = state.wdb.create_channel("outside", ChannelKind::Text, human, false).await.unwrap();
+        let room = state.wdb.create_channel("bot-room", ChannelKind::Text, human, false).await.unwrap();
+        state.wdb.add_channel_member(&room, bot, MemberRole::Member).await.unwrap();
+
+        let auth = bot_auth_user(&state, &opaque).await.unwrap().unwrap();
+        let admission = auth.admit_current(&state).await.unwrap();
+        let writer_state = state.clone();
+        let rotation = tokio::spawn(async move { writer_state.bot_registry.rotate(bot).await });
+        // A new registry reader waits only once the rotation is queued.
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let reader = state.bot_registry.authenticate("wbt_queue_probe");
+                tokio::pin!(reader);
+                if futures::poll!(reader.as_mut()).is_pending() {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the rotation never queued behind the held credential");
+
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            assert!(state.bot_registry.is_bot(bot).await);
+            assert!(!state.bot_registry.is_bot(human).await);
+            assert!(!state.is_admin(bot as i64).await);
+            assert!(!state.has_role(bot as i64, "Moderator").await);
+            assert_eq!(state.staff_rank(bot as i64).await, Some(0));
+            assert!(matches!(
+                crate::channel_access::require_access(&state, bot as i64, &outside).await,
+                Err(AppError::Forbidden(message)) if message == "Channel access denied"
+            ));
+            assert!(crate::channel_access::require_access(&state, bot as i64, &room).await.is_ok());
+            assert!(matches!(
+                crate::api::gallery::require_author_or_moderator(&state, &auth, &room, human, None).await,
+                Err(AppError::Forbidden(message))
+                    if message.contains("Only the author or a moderator of higher rank")
+            ));
+            // A person's sign-in is not stuck behind the bot's request either.
+            assert!(ensure_human_principal(&state, human as i64).await.is_ok());
+            assert!(ensure_human_principal(&state, bot as i64).await.is_err());
+        })
+        .await
+        .expect("a bot status read waited behind the queued rotation");
+        assert!(!rotation.is_finished(), "the rotation overtook the held bot credential");
+        drop(admission);
+        assert!(tokio::time::timeout(std::time::Duration::from_secs(5), rotation)
+            .await
+            .expect("the rotation never finished")
+            .unwrap()
+            .unwrap()
+            .is_some());
+        assert!(state.bot_registry.is_bot(bot).await);
+    }
+
+    /// The same rule through the real routes: a bot reads a room that needs a
+    /// role, and the owner renews the bot's key between the route layer's
+    /// admission and its access check. The read must answer, then the renewal.
+    #[tokio::test]
+    async fn a_bot_read_of_a_role_gated_room_answers_while_a_rotation_waits() {
+        use axum::{body::{to_bytes, Body}, http::{Request, StatusCode}};
+        use std::time::Duration;
+        use tower::ServiceExt;
+        use wabidb::domain::{ChannelKind, MemberRole};
+        let secret = "gated-bot-read-fixture";
+        let (_directory, state) = state(secret).await;
+        let state = Arc::new(state);
+        let owner = state.wdb.create_user("gated-owner", None, "hash").await.unwrap();
+        state.wdb.claim_owner(owner).await.unwrap();
+        *state.owner_user_id.write().await = Some(owner as i64);
+        let app = crate::api::routes::create_api_router(state.clone()).with_state(state.clone());
+        for (kind, prefix, list, key) in [
+            (ChannelKind::Forum, "forum", "/threads", "threads"),
+            (ChannelKind::Wiki, "wiki", "/pages", "pages"),
+            (ChannelKind::Gallery, "gallery", "/works", "works"),
+            (ChannelKind::Incident, "incidents", "", "incidents"),
+        ] {
+            let room = state.wdb.create_channel(&format!("gated-{prefix}"), kind, owner, false).await.unwrap();
+            let gate = Request::put(format!("/server-center/channel-gates/{room}"))
+                .header("authorization", format!("Bearer {}", make_token(secret, &owner.to_string(), false)))
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"minRole":"member"}"#))
+                .unwrap();
+            assert_eq!(app.clone().oneshot(gate).await.unwrap().status(), StatusCode::OK, "{prefix} gate");
+            let bot = state.wdb.create_user(&format!("gated-bot-{prefix}"), None, "dummy-bot-hash").await.unwrap();
+            let (opaque, _) = state.bot_registry.create(bot).await.unwrap();
+            state.wdb.add_channel_member(&room, bot, MemberRole::Member).await.unwrap();
+
+            // Park the read on the room's role gate, which it reads after the
+            // route layer admitted it and took the bot's credential.
+            let gates = state.server_center.write().await;
+            let read = Request::get(format!("/{prefix}/{room}{list}"))
+                .header("authorization", format!("Bot {opaque}"))
+                .body(Body::empty())
+                .unwrap();
+            let read = tokio::spawn(app.clone().oneshot(read));
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while !state.bot_registry.credential_write_blocked() {
+                    assert!(!read.is_finished(), "the bot's {prefix} read ended before its role check");
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("the bot's read never took its credential");
+            let writer_state = state.clone();
+            let rotation = tokio::spawn(async move { writer_state.bot_registry.rotate(bot).await });
+            tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    let reader = state.bot_registry.authenticate("wbt_queue_probe");
+                    tokio::pin!(reader);
+                    if futures::poll!(reader.as_mut()).is_pending() {
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("the rotation never queued behind the held credential");
+            assert!(!rotation.is_finished(), "the rotation overtook the bot's {prefix} read");
+            drop(gates);
+
+            let response = tokio::time::timeout(Duration::from_secs(5), read)
+                .await
+                .unwrap_or_else(|_| panic!("the bot's {prefix} read hung behind a queued rotation"))
+                .unwrap()
+                .unwrap();
+            let status = response.status();
+            let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+            assert_eq!(status, StatusCode::OK, "{prefix}: {}", String::from_utf8_lossy(&body));
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(body[key], serde_json::json!([]), "{prefix}: {body}");
+            assert!(tokio::time::timeout(Duration::from_secs(5), rotation)
+                .await
+                .expect("the rotation stayed blocked after the read ended")
+                .unwrap()
+                .unwrap()
+                .is_some());
+            assert!(bot_auth_user(&state, &opaque).await.unwrap().is_none(), "the old key must be refused");
+        }
     }
 
     #[tokio::test]

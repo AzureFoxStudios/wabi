@@ -2097,7 +2097,7 @@ async fn a_bot_cannot_delete_a_page_it_did_not_write() {
 /// The refusal above must not read the bot registry a second time while the
 /// bot's own credential (a registry reader) is held: with a rotation of any
 /// bot queued behind that reader, a second read waits for ever, and every
-/// later registry reader (is_admin for every account) waits behind it.
+/// later registry reader (every bot sign-in) waits behind it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bot_refused_a_page_delete_does_not_wait_behind_a_queued_bot_rotation() {
     let dir = tempfile::tempdir().unwrap();
@@ -2159,7 +2159,7 @@ async fn a_bot_refused_a_page_delete_does_not_wait_behind_a_queued_bot_rotation(
     // A new reader queues only once the rotation waits behind the held reader.
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
-            let reader = state.bot_registry.is_bot(other);
+            let reader = state.bot_registry.authenticate("wbt_queue_probe");
             tokio::pin!(reader);
             if futures::poll!(reader.as_mut()).is_pending() {
                 break;

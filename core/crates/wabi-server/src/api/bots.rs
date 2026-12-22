@@ -488,10 +488,8 @@ async fn handle_send_message(
     // The bot token was checked before the wait above. Recheck it and hold
     // it to the commit, so a disable or rotation that has returned is never
     // followed by a post from the old token. Lock order is membership ->
-    // retention -> credential: holders of the retention lock read the bot
-    // registry (`is_admin`, `require_access`), so a post must never wait on
-    // retention while it holds a registry reader that a queued rotation or
-    // disable is waiting behind.
+    // retention -> credential, so a rotation or disable never waits on a post
+    // that is itself waiting for retention.
     // Reuse the same WDB write path as REST /api/messages.
     let (credential, retention_guard) = match authorize_bot_post(&state, &auth, &req).await {
         Ok(admitted) => admitted,
@@ -632,12 +630,12 @@ pub async fn ensure_hermes_bot(state: &AppState) -> Result<String> {
 /// moderation, the current credential, encryption, retention mode, and the
 /// trigger rule. Call under the membership gate. On success the caller holds
 /// the returned credential and retention guards until the commit. Retention
-/// is taken before the credential: other holders of that lock read the bot
-/// registry, so waiting on it with the credential held would deadlock against
-/// a rotation or disable queued on the held reader. Once the
-/// credential is held, nothing here may read the bot registry again (directly
-/// or through `is_admin`/`has_role`): that reader would wait for ever behind a
-/// rotation or disable queued on the held one.
+/// is taken before the credential, so a rotation or disable never waits on a
+/// post that is itself waiting for retention. Once the credential is held,
+/// nothing here may take the bot registry lock again (`admit_current`,
+/// `BotRegistry::authenticate`): that reader would wait for ever behind a
+/// rotation or disable queued on the held one. `is_bot`, and the role checks
+/// that use it, do not take that lock.
 async fn authorize_bot_post<'a>(
     state: &'a AppState,
     auth: &AuthUser,
@@ -661,7 +659,7 @@ async fn authorize_bot_post<'a>(
         ));
     }
     // Answer 14: bots hold no staff rank, so they never post in an
-    // Announcement channel. Reads the bot registry: keep before admit_current.
+    // Announcement channel.
     crate::channel_access::require_announcement_poster(state, auth.user_id, channel.channel_kind).await?;
     let retention_guard = state.retention_policy_lock.lock().await;
     let credential = auth.admit_current(state).await?;
