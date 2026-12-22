@@ -614,6 +614,16 @@ def is_server_room_id(room_id: str) -> bool:
     return room_id.startswith(ROOM_ID_PREFIX) and bool(rest) and ROOM_ID_PREFIX not in rest
 
 
+# Sent to the refused Wabi server and shown in its log, so it names no community,
+# no room and no local path. handle_job cuts an error at 500 characters.
+OTHER_COMMUNITY_REFUSAL = (
+    "this pairing is bound to another community. If the Wabi server lost its media room file and "
+    "has a new community id, the node operator stops the node, runs it once with "
+    "--clear-community and this Authority's address, and starts it again "
+    "(docs/deployment/SHARED_MEDIA_NODE_SETUP.md, section 4a)"
+)
+
+
 def saved_tenant(pairing: Any) -> str | None:
     """The community a pairings.json entry is bound to, or None when unbound.
 
@@ -639,7 +649,7 @@ class PairingStore:
             }
         try:
             value = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise ControllerError(f"cannot read pairing state {self.path}: {exc}") from exc
         if not isinstance(value, dict) or not isinstance(value.get("pairings"), dict):
             raise ControllerError(f"invalid pairing state in {self.path}")
@@ -674,6 +684,19 @@ class PairingStore:
             except OSError as exc:
                 return type(exc).__name__
             return None
+
+    def clear_tenant(self, authority_url: str) -> bool:
+        """Forget one pairing's community and nothing else; False if none was saved."""
+        with self._lock:
+            entry = self.data["pairings"].get(authority_url)
+            if not isinstance(entry, dict):
+                raise ControllerError(f"no saved pairing for {authority_url}")
+            if "tenantNamespace" not in entry:
+                return False
+            self.data["pairings"][authority_url] = {
+                key: value for key, value in entry.items() if key != "tenantNamespace"}
+            atomic_write_private_json(self.path, self.data)
+            return True
 
 
 class AuthoritySession:
@@ -792,7 +815,7 @@ class AuthoritySession:
         the form the server writes, room-<id>: anything freer could carry part of
         another community's tenant and rebuild its room name. The first community
         seen is saved in the pairing, and a later, different one is refused: the
-        node operator clears tenantNamespace in pairings.json to move it.
+        node operator clears it with --clear-community while the node is stopped.
         Refusals name the Authority, never the room, which may identify someone.
         """
         tenant = payload.get("tenantNamespace")
@@ -818,9 +841,7 @@ class AuthoritySession:
         with self._bind_lock:
             saved = saved_tenant(self.pairing) or self._bound_tenant
             if saved is not None and saved != tenant:
-                raise RoomOwnershipError(
-                    f"{self.label}: this pairing is bound to another community; the node operator clears "
-                    "tenantNamespace in pairings.json if the Wabi server was reset")
+                raise RoomOwnershipError(f"{self.label}: {OTHER_COMMUNITY_REFUSAL}")
             if saved is not None and not self._binding_unsaved:
                 return
             if self.store is not None:
@@ -1390,6 +1411,45 @@ def validate_config(config: dict[str, Any]) -> tuple[MediaProfile, list[dict[str
     return profile, normalized
 
 
+def keep_owner(path: Path, before: os.stat_result) -> None:
+    """Give a rewritten file back to the user and group that owned it.
+
+    The write replaces the file. After a run as root the private file would
+    belong to root, and the node could not start for any community.
+    """
+    now = path.stat()
+    if (now.st_uid, now.st_gid) != (before.st_uid, before.st_gid):
+        os.chown(path, before.st_uid, before.st_gid)
+
+
+def clear_community(path: Path, authority: str) -> int:
+    """--clear-community: forget which community one pairing serves, then exit."""
+    try:
+        url = normalize_base_url(authority)
+        if not path.exists():
+            raise ControllerError(f"no pairing state at {path}")
+        before = path.stat()
+        cleared = PairingStore(path).clear_tenant(url)
+    except ControllerError as exc:
+        log(str(exc))
+        return 2
+    except OSError as exc:
+        log(f"could not write {path}: {type(exc).__name__}; nothing was changed")
+        return 1
+    if not cleared:
+        log(f"{url}: no community was saved; nothing to clear")
+        return 0
+    try:
+        keep_owner(path, before)
+    except OSError as exc:
+        log(f"{url}: community cleared, but the owner of {path} changed and could not be set back "
+            f"({type(exc).__name__}). The node may not be able to read the file; correct its owner "
+            "before you start the node")
+        return 1
+    log(f"{url}: community cleared; its next job decides it again. Start the node now")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run one Wabi Media Node for many Authorities")
     parser.add_argument("--config", default="wabi.media-node.json", help="media-node JSON config")
@@ -1399,7 +1459,15 @@ def main() -> int:
         help="private local state directory (default: data/wabi-media-node)",
     )
     parser.add_argument("--check", action="store_true", help="validate config and exit")
+    parser.add_argument(
+        "--clear-community",
+        metavar="AUTHORITY_URL",
+        help="with the node stopped: forget which community this Authority's pairing serves, then exit",
+    )
     args = parser.parse_args()
+
+    if args.clear_community is not None:
+        return clear_community(Path(args.state_dir) / "pairings.json", args.clear_community)
 
     try:
         config = load_json(Path(args.config))
@@ -1423,7 +1491,11 @@ def main() -> int:
         return 2
 
     state_dir = Path(args.state_dir)
-    store = PairingStore(state_dir / "pairings.json")
+    try:
+        store = PairingStore(state_dir / "pairings.json")
+    except ControllerError as exc:
+        log(str(exc))
+        return 2
     if not store.path.exists():
         atomic_write_private_json(store.path, store.data)
 

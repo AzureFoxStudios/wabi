@@ -12,9 +12,11 @@ import os
 from pathlib import Path
 import pathlib
 import subprocess
+import sys
 import tempfile
 import time
 import threading
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 import uuid
@@ -816,6 +818,126 @@ class MediaNodeOwnCommunityTests(unittest.TestCase):
         self.assertEqual(len(refused), 1, self.lines)
         for secret in (A_ROOM, B_ROOM, A_HEX, B_HEX):
             self.assertNotIn(secret, refused[0])
+
+    def run_main(self, *arguments):
+        with mock.patch.object(sys, "argv", ["wabi-media-node.py", *map(str, arguments)]):
+            return media_node.main()
+
+    def test_clear_community_forgets_only_that_pairings_community(self):
+        store = self.store()
+        self.paired(store, A_URL, "node-a").mint_token(
+            self.server_mint(A_NS, A_ROOM_ID, A_ROOM, "node-a"))
+        self.paired(store, B_URL, "node-b", name="Beta").mint_token(
+            self.server_mint(B_NS, B_ROOM_ID, B_ROOM, "node-b"))
+        expected = json.loads(store.path.read_text(encoding="utf-8"))
+        del expected["pairings"][A_URL]["tenantNamespace"]
+
+        self.assertEqual(self.run_main("--state-dir", store.path.parent,
+                                       "--clear-community", f"{A_URL}/"), 0)
+        self.assertEqual(json.loads(store.path.read_text(encoding="utf-8")), expected)
+        if os.name == "posix":
+            self.assertEqual(store.path.stat().st_mode & 0o777, 0o600)
+        for line in self.lines:
+            for secret in (A_HEX, B_HEX, "secret-of-node-a", "secret-of-node-b"):
+                self.assertNotIn(secret, line)
+
+        restarted = media_node.PairingStore(store.path)
+        self.session(restarted, A_URL).mint_token(self.server_mint(
+            "tenant-new", A_ROOM_ID, f"wabi-tenant-new-{A_ROOM_ID}", "node-a"))
+        saved = media_node.PairingStore(store.path)
+        self.assertEqual(saved.get(A_URL)["tenantNamespace"], "tenant-new")
+        self.assertEqual(saved.get(B_URL)["tenantNamespace"], B_NS)
+
+    def test_clear_community_refuses_what_it_cannot_do(self):
+        store = self.store()
+        self.paired(store, A_URL, "node-a").mint_token(
+            self.server_mint(A_NS, A_ROOM_ID, A_ROOM, "node-a"))
+        self.paired(store, B_URL, "node-b", name="Beta")
+        folder, before = store.path.parent, store.path.read_bytes()
+
+        def clear(url, state_dir=folder):
+            return self.run_main("--state-dir", state_dir, "--clear-community", url)
+
+        self.assertEqual(clear("https://unknown.example.test"), 2)
+        self.assertEqual(clear("a.example.test"), 2)
+        # An empty value (an unset shell variable) must not start the node.
+        self.assertEqual(clear(""), 2)
+        self.assertIn("Authority URL must use", self.lines[-1])
+        self.assertEqual(store.path.read_bytes(), before)
+
+        self.assertEqual(clear(B_URL), 0)
+        self.assertIn("nothing to clear", self.lines[-1])
+        self.assertEqual(store.path.read_bytes(), before)
+
+        with mock.patch.object(media_node, "atomic_write_private_json",
+                               side_effect=OSError(28, "No space left on device")):
+            self.assertEqual(clear(A_URL), 1)
+        self.assertIn("nothing was changed", self.lines[-1])
+        self.assertEqual(store.path.read_bytes(), before)
+
+        missing = folder / "missing"
+        self.assertEqual(clear(A_URL, missing), 2)
+        self.assertFalse(missing.exists())
+
+        for damaged in (b"{", b"[]", b"\xff\xfe{"):
+            with self.subTest(damaged=damaged):
+                store.path.write_bytes(damaged)
+                self.assertEqual(clear(A_URL), 2)
+                self.assertEqual(store.path.read_bytes(), damaged)
+
+    def test_clear_community_keeps_the_files_owner(self):
+        """A run as root must not leave a file the node's own user cannot read."""
+        store = self.store()
+        self.paired(store, A_URL, "node-a").mint_token(
+            self.server_mint(A_NS, A_ROOM_ID, A_ROOM, "node-a"))
+        with mock.patch.object(media_node.os, "chown", create=True) as chown:
+            media_node.keep_owner(store.path, store.path.stat())
+            chown.assert_not_called()
+            media_node.keep_owner(store.path, SimpleNamespace(st_uid=12345, st_gid=12346))
+            chown.assert_called_once_with(store.path, 12345, 12346)
+
+        with mock.patch.object(media_node, "keep_owner") as kept:
+            before = store.path.stat()
+            self.assertEqual(media_node.clear_community(store.path, A_URL), 0)
+        kept.assert_called_once()
+        self.assertEqual((kept.call_args.args[1].st_uid, kept.call_args.args[1].st_ino),
+                         (before.st_uid, before.st_ino), "the owner was read after the write")
+
+        self.write_saved_community(store.path, A_URL, A_NS)
+        with mock.patch.object(media_node, "keep_owner", side_effect=PermissionError(1, "no")):
+            self.assertEqual(media_node.clear_community(store.path, A_URL), 1)
+        self.assertIn("owner", self.lines[-1])
+        self.assertNotIn("tenantNamespace", media_node.PairingStore(store.path).get(A_URL))
+
+    def test_an_unreadable_pairing_file_is_reported_not_a_traceback(self):
+        folder = self.store().path.parent
+        config = folder / "wabi.media-node.json"
+        config.write_text(json.dumps({
+            "provider": "livekit", "sfuEndpoint": "wss://calls.example.test",
+            "authorities": [{"url": A_URL}]}), encoding="utf-8")
+        for damaged in (b"{", b"\xff\xfe{"):
+            with self.subTest(damaged=damaged):
+                (folder / "pairings.json").write_bytes(damaged)
+                with mock.patch.dict(os.environ, {
+                    "LIVEKIT_API_KEY": "test-key", "LIVEKIT_API_SECRET": "test-secret"
+                }):
+                    self.assertEqual(
+                        self.run_main("--config", config, "--state-dir", folder), 2)
+                self.assertIn("cannot read pairing state", self.lines[-1])
+
+    def test_the_refusal_says_stop_clear_start(self):
+        store = self.store()
+        label = "A" * 40
+        session = self.paired(store, A_URL, "node-a", name=label)
+        session.mint_token(self.server_mint(A_NS, A_ROOM_ID, A_ROOM, "node-a"))
+        success, _result, error = self.report_of(
+            session, self.server_mint(B_NS, B_ROOM_ID, B_ROOM, "node-a"))
+        self.assertFalse(success)
+        for step in ("stops the node", "--clear-community", "starts it again"):
+            self.assertIn(step, error)
+        for secret in (A_HEX, B_HEX, A_ROOM_ID, B_ROOM_ID, str(store.path.parent)):
+            self.assertNotIn(secret, error)
+        self.assertLess(len(error), 500, "handle_job cuts the text at 500 characters")
 
 
 class MediaNodeRemovalTests(unittest.TestCase):
