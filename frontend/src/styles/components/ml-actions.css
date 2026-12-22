@@ -10,19 +10,8 @@
    Touch opens it by long-press (.mobile-visible, ml-mobile.css), which this placement skips.
    ========================================================================== */
 
-/* Reaction picker anchored to the clicked key. The wrapper is fixed at the click point; the
-   picker inside becomes a compact popover. */
-.reaction-picker-anchor {
-	position: fixed;
-	z-index: var(--z-popover, 500);
-	transform: translate(-50%, 8px);
-}
+/* The reaction picker at a message: ReactionPickerPopover places it, EmojiPicker sizes it. */
 .reaction-picker-anchor .emoji-picker {
-	position: static;
-	bottom: auto;
-	right: auto;
-	width: 340px;
-	height: 380px;
 	border: var(--w-bw) solid var(--w-line-strong);
 	box-shadow: var(--w-shadow);
 }
