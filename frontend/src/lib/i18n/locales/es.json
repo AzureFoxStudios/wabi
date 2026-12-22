@@ -8847,6 +8847,11 @@
     "action_changed": "Cambiado",
     "action_deleted": "Eliminado"
   },
+  "password_wait": {
+    "moment": "Se han probado demasiadas contraseñas incorrectas aquí. Espera un momento y vuelve a intentarlo.",
+    "seconds": "Se han probado demasiadas contraseñas incorrectas aquí. Espera {count} segundos y vuelve a intentarlo.",
+    "minutes": "Se han probado demasiadas contraseñas incorrectas aquí. Espera {count} minutos y vuelve a intentarlo."
+  },
   "role_stepup": {
     "prompt": "Escribe tu contraseña para hacer administrador a {name}",
     "password": "Tu contraseña",

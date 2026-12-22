@@ -29,6 +29,7 @@
 	let saving = $state(false);
 	let loadProblem = $state<BotRoomReason | 'unread' | null>(null);
 	let sendProblem = $state<NotSentReason | null>(null);
+	let sendWait = $state('');
 	let failed = $state.raw<(BotRoomFailure & { name: string })[]>([]);
 	let saved = $state(false);
 	let epoch = 0;
@@ -117,6 +118,7 @@
 		saving = false;
 		if (result.kind === 'notSent') {
 			sendProblem = result.reason;
+			sendWait = result.wait ?? '';
 		} else {
 			choices = {};
 			access = result.kind === 'done' ? result.access : null;
@@ -184,7 +186,7 @@
 								{#if planned.add.length}<p>{$_('bot_rooms.to_add', { values: { rooms: names(planned.add) } })}</p>{/if}
 								{#if planned.remove.length}<p>{$_('bot_rooms.to_remove', { values: { rooms: names(planned.remove) } })}</p>{/if}
 							</div>
-							{#if sendProblem}<p class="note problem" role="alert" id="{uid}-problem">{$_(`bot_rooms.ns_${sendProblem}`)}</p>{/if}
+							{#if sendProblem}<p class="note problem" role="alert" id="{uid}-problem">{sendWait || $_(`bot_rooms.ns_${sendProblem}`)}</p>{/if}
 							{#if planned.add.length}
 								<label class="field">
 									<span>{$_('bot_rooms.password')}</span>

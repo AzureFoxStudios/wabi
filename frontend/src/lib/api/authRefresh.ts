@@ -1,6 +1,7 @@
 const browser: boolean = typeof window !== 'undefined' && typeof document !== 'undefined';
 import { getAuthToken, setAuthToken, clearAuthToken, authSessionGeneration, persistRememberedAuthAfterRefresh, getPersistedRefreshToken, getRememberedWebAuthPair } from '../authSession';
 import { getServerUrl, normalizeServerUrl } from '../serverUrl';
+import { keepDeviceProof } from '../deviceProof';
 
 // Refresh tokens are stored server-scoped, session-scoped (cleared when the
 // tab closes), mirroring the access-token storage convention in authSession.ts.
@@ -137,6 +138,7 @@ export async function tryRefresh(serverUrl?: string | null): Promise<boolean> {
 			setAuthToken(newAccess, base);
 			// Rotate: a fresh refresh token comes back; if absent, keep the old.
 			if (data.refreshToken) setRefreshToken(data.refreshToken, base);
+			keepDeviceProof(data, base);
 			persistRememberedAuthAfterRefresh(base);
 			return true;
 		} catch {

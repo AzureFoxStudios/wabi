@@ -8847,6 +8847,11 @@
     "action_changed": "Changed",
     "action_deleted": "Deleted"
   },
+  "password_wait": {
+    "moment": "Too many wrong passwords were tried here. Wait a moment, then try again.",
+    "seconds": "Too many wrong passwords were tried here. Wait {count} seconds, then try again.",
+    "minutes": "Too many wrong passwords were tried here. Wait {count} minutes, then try again."
+  },
   "role_stepup": {
     "prompt": "Enter your password to make {name} an administrator",
     "password": "Your password",

@@ -4,6 +4,8 @@
 	import { page } from '$app/stores';
 	import { getAuthToken } from '$lib/authSession';
 	import { ensureFreshAccessToken } from '$lib/api/authRefresh';
+	import { keepDeviceProof, signInRequest } from '$lib/deviceProof';
+	import { passwordWaitText } from '$lib/passwordWait';
 	import { aiAppName } from '$lib/aiConnections';
 	import { initializeTheme } from '$lib/theme/initTheme';
 	import '../../../styles/components/desktop-hosting.css';
@@ -53,9 +55,10 @@
 		if (busy || !username || !password) return;
 		busy = true; error = '';
 		try {
-			const response = await fetch(`${server}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password }) });
+			const response = await signInRequest(server, (proof) => fetch(`${server}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...proof }, body: JSON.stringify({ username, password }) }));
 			const data = await response.json().catch(() => null);
-			if (!response.ok) throw new Error(data?.error ?? $_('connect_ai.failed'));
+			if (!response.ok) throw new Error(passwordWaitText(response.status, data) ?? data?.error ?? $_('connect_ai.failed'));
+			keepDeviceProof(data, server);
 			password = '';
 			signedInHere = data.accessToken;
 			await start();
