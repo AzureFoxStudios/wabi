@@ -868,6 +868,12 @@ only. A kick spares a device Wabi admitted after its cut-off, a ban does not, a 
 lifts that account's bans in those rooms, and each watch lasts an hour so a returning device is removed again. A
 stale cut-off had been erasing a release, found by test (f) and fixed. The rest of round 8d is not built.
 
+Owner, 2026-12-22, on the Project connector: "please make sure the MCP is for ANY wabi and not *ONLY MY WABI*", then "wait wait it's still only projects? shouldn't it be general server so it can swap between channels? And *we* use instruction safeguards pushing it away from human channels?"
+
+- Any Wabi: it already was; checked with two fresh servers, and a test now refuses names of one particular server in the connector's files.
+- One connection for a whole server: not planned until now. The AI design above covers the server only; the connector was still tied to one Project. It is built next, as an option that is off unless the operator types it, so running connectors do not gain reach by an update. The AI sees the rooms the owner let its bot into, can switch between them, and can use cards, wiki, chat and forum threads there. Private chats and groups are left out.
+- Human rooms: both kinds of guard (agent's reading of "instruction safeguards" together with K1 and K4). The instructions tell the AI which rooms it may use and to stay out of the rest. The server refuses it as well, because an instruction can be ignored, or talked away by a message the AI reads. Today that refusal is the owner's list of rooms per bot; the "human space" mark (`ai-21`, `ai-22`) adds to it later.
+
 ## Rules for this work
 
 - A finding counts only when it names the attacker, the request and what they gain. "Looks unguarded" is not a finding.
