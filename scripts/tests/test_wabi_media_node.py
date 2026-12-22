@@ -529,6 +529,12 @@ class MediaNodeOwnCommunityTests(unittest.TestCase):
     no LiveKit runs here.
     """
 
+    def setUp(self):
+        self.lines = []
+        capture = mock.patch.object(media_node, "log", self.lines.append)
+        capture.start()
+        self.addCleanup(capture.stop)
+
     def profile(self, endpoint="wss://calls.example.test"):
         with mock.patch.dict(os.environ, {
             "LIVEKIT_API_KEY": "test-key", "LIVEKIT_API_SECRET": "test-secret"
@@ -575,11 +581,17 @@ class MediaNodeOwnCommunityTests(unittest.TestCase):
     def report_of(self, session, payload):
         """What the Authority is told about one job, as (success, result, error)."""
         with mock.patch.object(session, "report_job") as report:
-            with suppress(media_node.ControllerError):
+            with suppress(Exception):  # handle_job reports it, then raises it again
                 session.handle_job({"jobId": "job-1", "kind": "media_relay", "payload": payload})
         report.assert_called_once()
         return (report.call_args.args[1], report.call_args.kwargs.get("result_payload"),
                 report.call_args.kwargs.get("error_message"))
+
+    def write_saved_community(self, path, url, value):
+        """Change one saved community in the file, as a hand edit would."""
+        content = json.loads(path.read_text(encoding="utf-8"))
+        content["pairings"][url]["tenantNamespace"] = value
+        path.write_text(json.dumps(content), encoding="utf-8")
 
     def test_a_room_id_cannot_carry_part_of_another_communitys_name(self):
         """A roomId is a room, never the tail of another community's namespace."""
@@ -704,6 +716,106 @@ class MediaNodeOwnCommunityTests(unittest.TestCase):
                                 self.assertNotIn(secret, str(refused.exception))
             self.assertNotIn("tenantNamespace", store.get(A_URL))
             self.assertEqual(received, [])
+
+    def test_an_emptied_binding_is_unbound_after_a_restart(self):
+        # None already worked; a number or a list is no community either.
+        for emptied in ("", 0, False, [], None, 5, ["tenant"]):
+            with self.subTest(emptied=emptied):
+                store = self.store()
+                self.paired(store, A_URL, "node-a").mint_token(
+                    self.server_mint(A_NS, A_ROOM_ID, A_ROOM, "node-a"))
+                self.write_saved_community(store.path, A_URL, emptied)
+                restarted = media_node.PairingStore(store.path)
+                self.session(restarted, A_URL).mint_token(
+                    self.server_mint(B_NS, B_ROOM_ID, B_ROOM, "node-a"))
+                reopened = media_node.PairingStore(store.path)
+                self.assertEqual(reopened.get(A_URL)["tenantNamespace"], B_NS)
+
+    def test_an_edit_while_the_node_runs_changes_nothing(self):
+        store = self.store()
+        session = self.paired(store, A_URL, "node-a")
+        session.mint_token(self.server_mint(A_NS, A_ROOM_ID, A_ROOM, "node-a"))
+        self.write_saved_community(store.path, A_URL, "")
+        with self.assertRaises(media_node.ControllerError):
+            session.mint_token(self.server_mint(B_NS, B_ROOM_ID, B_ROOM, "node-a"))
+        session.mint_token(self.server_mint(A_NS, A_ROOM_ID, A_ROOM, "node-a"))
+
+    def test_a_saved_binding_is_honoured_after_a_restart(self):
+        store = self.store()
+        self.paired(store, A_URL, "node-a").mint_token(
+            self.server_mint(A_NS, A_ROOM_ID, A_ROOM, "node-a"))
+
+        # As main() does it: read the file, find the saved pairing, serve it.
+        restarted = media_node.PairingStore(store.path)
+        with mock.patch.object(media_node, "http_json") as asked:
+            pairing = media_node.pair_authority({"url": A_URL}, self.profile(), restarted)
+        asked.assert_not_called()
+        session = media_node.AuthoritySession(
+            {"name": "Alpha"}, pairing, self.profile(), threading.Event(), restarted)
+        with self.assertRaises(media_node.ControllerError):
+            session.mint_token(self.server_mint(B_NS, B_ROOM_ID, B_ROOM, "node-a"))
+        session.mint_token(self.server_mint(A_NS, A_ROOM_ID, A_ROOM, "node-a"))
+
+    def test_an_older_nodes_pairing_file_binds_on_its_first_job(self):
+        """An older node wrote five keys and no community; an entry may be damaged."""
+        store = self.store()
+        self.paired(store, A_URL, "node-a")
+        content = json.loads(store.path.read_text(encoding="utf-8"))
+        self.assertNotIn("tenantNamespace", content["pairings"][A_URL])
+        content["pairings"]["https://odd.example.test"] = 5
+        store.path.write_text(json.dumps(content), encoding="utf-8")
+        restarted = media_node.PairingStore(store.path)
+        self.session(restarted, A_URL).mint_token(
+            self.server_mint(A_NS, A_ROOM_ID, A_ROOM, "node-a"))
+        saved = json.loads(store.path.read_text(encoding="utf-8"))["pairings"]
+        self.assertEqual(saved[A_URL], dict(content["pairings"][A_URL], tenantNamespace=A_NS))
+        self.assertEqual(saved["https://odd.example.test"], 5)
+
+    def test_a_binding_that_cannot_be_saved_names_no_path(self):
+        store = self.store()
+        session = self.paired(store, A_URL, "node-a")
+        own_job = self.server_mint(A_NS, A_ROOM_ID, A_ROOM, "node-a")
+        no_space = OSError(28, "No space left on device", str(store.path))
+        with mock.patch.object(media_node, "atomic_write_private_json", side_effect=no_space):
+            for _ in range(2):
+                success, result, error = self.report_of(session, own_job)
+                self.assertTrue(success, error)
+                self.assertNotIn(str(store.path.parent), json.dumps(result))
+            other = self.server_mint(B_NS, B_ROOM_ID, B_ROOM, "node-a")
+            success, _result, error = self.report_of(session, other)
+            self.assertFalse(success, "a community held in memory only was not kept")
+            self.assertNotIn("No space left", error)
+            self.assertNotIn(str(store.path.parent), error)
+        self.assertEqual(len([line for line in self.lines if "could not save" in line]), 1)
+        self.assertFalse([line for line in self.lines if "is saved in" in line])
+        self.assertNotIn(A_NS, store.path.read_text(encoding="utf-8"))
+
+        success, _result, error = self.report_of(session, own_job)
+        self.assertTrue(success, error)
+        self.assertEqual(
+            media_node.PairingStore(store.path).get(A_URL)["tenantNamespace"], A_NS)
+        self.assertEqual(len([line for line in self.lines if "is saved in" in line]), 1)
+        for line in self.lines:
+            self.assertNotIn(str(store.path.parent), line)
+            self.assertNotIn(A_HEX, line)
+
+    def test_a_refused_removal_job_says_why_in_the_log(self):
+        store = self.store()
+        session = self.paired(store, A_URL, "node-a")
+        payload = {"operation": "remove_participants", "assignedNodeId": "node-a",
+                   "cutoffAt": 1_000, "accountPrefixes": ["user:7:"],
+                   "rooms": [{"tenantNamespace": A_NS, "roomId": A_ROOM_ID,
+                              "externalRoomName": B_ROOM}]}
+        session._removal_jobs.put(("job-1", payload))
+        with mock.patch.object(session, "report_job",
+                               side_effect=lambda *_a, **_k: session.stop.set()) as report:
+            session.removal_worker()
+        report.assert_called_once()
+        self.assertFalse(report.call_args.args[1])
+        refused = [line for line in self.lines if "removal job refused" in line]
+        self.assertEqual(len(refused), 1, self.lines)
+        for secret in (A_ROOM, B_ROOM, A_HEX, B_HEX):
+            self.assertNotIn(secret, refused[0])
 
 
 class MediaNodeRemovalTests(unittest.TestCase):

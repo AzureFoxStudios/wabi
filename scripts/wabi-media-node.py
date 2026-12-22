@@ -614,6 +614,16 @@ def is_server_room_id(room_id: str) -> bool:
     return room_id.startswith(ROOM_ID_PREFIX) and bool(rest) and ROOM_ID_PREFIX not in rest
 
 
+def saved_tenant(pairing: Any) -> str | None:
+    """The community a pairings.json entry is bound to, or None when unbound.
+
+    Only a non-empty string binds. An emptied value, a value of another type and
+    an entry that is not an object all mean that no community is saved.
+    """
+    value = pairing.get("tenantNamespace") if isinstance(pairing, dict) else None
+    return value if isinstance(value, str) and value else None
+
+
 class PairingStore:
     def __init__(self, path: Path):
         self.path = path
@@ -651,6 +661,20 @@ class PairingStore:
             self.data["pairings"][authority_url] = pairing
             atomic_write_private_json(self.path, self.data)
 
+    def bind_tenant(self, authority_url: str, pairing: dict[str, Any], tenant: str) -> str | None:
+        """Save the community one pairing serves; None means it is on disk.
+
+        A failed write returns the error's class name, never its text, which
+        holds the path. The entry stays in memory, so a later write saves it.
+        """
+        with self._lock:
+            self.data["pairings"][authority_url] = dict(pairing, tenantNamespace=tenant)
+            try:
+                atomic_write_private_json(self.path, self.data)
+            except OSError as exc:
+                return type(exc).__name__
+            return None
+
 
 class AuthoritySession:
     def __init__(
@@ -667,6 +691,9 @@ class AuthoritySession:
         # binds in memory only and never writes a file.
         self.store = store
         self._bound_tenant: str | None = None
+        # The main loop and the removal worker can both bring the first job.
+        self._bind_lock = threading.Lock()
+        self._binding_unsaved = False
         self.profile = profile
         self.stop = stop
         # s1-node-removes-livekit-participants. Removals run on their own
@@ -783,22 +810,29 @@ class AuthoritySession:
         self._bind_tenant(tenant)
 
     def _bind_tenant(self, tenant: str) -> None:
-        """Save the community on first use; refuse a different one afterwards."""
-        saved = self.pairing.get("tenantNamespace")
-        if saved is None and self._bound_tenant is None:
+        """Save the community on first use; refuse a different one afterwards.
+
+        A save that fails does not fail the job, or a full disk would refuse
+        every call. The community is held in memory and the next job saves again.
+        """
+        with self._bind_lock:
+            saved = saved_tenant(self.pairing) or self._bound_tenant
+            if saved is not None and saved != tenant:
+                raise RoomOwnershipError(
+                    f"{self.label}: this pairing is bound to another community; the node operator clears "
+                    "tenantNamespace in pairings.json if the Wabi server was reset")
+            if saved is not None and not self._binding_unsaved:
+                return
+            if self.store is not None:
+                failure = self.store.bind_tenant(self.url, self.pairing, tenant)
+                if failure is None:
+                    log(f"{self.label}: this pairing's community is saved in pairings.json")
+                elif not self._binding_unsaved:
+                    log(f"{self.label}: could not save this pairing's community to pairings.json "
+                        f"({failure}); it is held in memory and saving is tried again with the next job")
+                self._binding_unsaved = failure is not None
             self.pairing["tenantNamespace"] = tenant
             self._bound_tenant = tenant
-            if self.store is not None:
-                self.store.put(self.url, dict(self.pairing))
-            return
-        if saved is not None and saved != tenant:
-            raise ControllerError(
-                f"{self.label}: this pairing is bound to another community; the node operator clears "
-                "tenantNamespace in pairings.json if the Wabi server was reset")
-        if saved is None and self._bound_tenant is not None and self._bound_tenant != tenant:
-            raise ControllerError(
-                f"{self.label}: this pairing is bound to another community; the node operator clears "
-                "tenantNamespace in pairings.json if the Wabi server was reset")
 
     def activate_room(self, payload: dict[str, Any]) -> dict[str, Any]:
         self._validate_target(payload)
@@ -1012,7 +1046,11 @@ class AuthoritySession:
                           else self.remove_livekit_participants(payload))
             except Exception as exc:  # one bad job must not stop the worker
                 self._report_removal(job_id, False, error_message=str(exc)[:500])
-                log(f"{self.label}: removal job failed: {type(exc).__name__}")
+                if isinstance(exc, RoomOwnershipError):
+                    # Its text is this node's own and names no room.
+                    log(f"{self.label}: removal job refused: {exc}")
+                else:
+                    log(f"{self.label}: removal job failed: {type(exc).__name__}")
             else:
                 self._report_removal(job_id, True, result)
                 log(f"{self.label}: removal pass checked {result['roomsChecked']} rooms, "
