@@ -40,6 +40,7 @@
 	display: inline-flex;
 	align-items: center;
 	gap: 8px;
+	min-width: 44px;
 	min-height: 44px;
 	text-decoration: none;
 }
@@ -131,6 +132,9 @@
 	flex-wrap: wrap;
 	gap: 8px;
 	margin-top: 28px;
+}
+.public-actions > * {
+	min-height: 44px;
 }
 
 .public-skip {

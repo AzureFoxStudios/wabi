@@ -28,7 +28,7 @@
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		min-height: 100vh;
+		min-height: 100dvh;
 		margin: 0;
 		color: var(--text-muted, #9999ff);
 		font-family: var(--font-sans, sans-serif);

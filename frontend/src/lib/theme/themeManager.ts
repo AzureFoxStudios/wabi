@@ -144,6 +144,18 @@ const SEMANTIC_MAP: Record<string, string> = {
  * Apply a theme to the document root.
  * Sets legacy, color-namespace, and semantic tokens.
  */
+/** The page colours app.html boots with, and the last one set here: anything else is the operator's brand. */
+const ownBarColors = new Set(['#101315', '#faf9f6']);
+
+/** The phone's browser bar and the installed app's title bar follow the page, unless the operator branded them. */
+export function paintBrowserBar(page: string): void {
+	const meta = document.querySelector?.('meta[data-wabi-theme-color]');
+	const current = meta?.getAttribute('content')?.toLowerCase();
+	if (!meta || !page || !current || !ownBarColors.has(current)) return;
+	ownBarColors.add(page.toLowerCase());
+	meta.setAttribute('content', page);
+}
+
 export function applyTheme(theme: Theme, backgroundImage?: BackgroundImage): void {
 	const root = document.documentElement;
 
@@ -220,7 +232,7 @@ export function applyTheme(theme: Theme, backgroundImage?: BackgroundImage): voi
 	);
 
 	// === 8b. Design roles (--w-*) + character (data-char) ===
-	applyRoles(theme, root);
+	paintBrowserBar(applyRoles(theme, root)['--w-bg']);
 
 	// === 9. Data attribute + accessibility ===
 	root.setAttribute('data-theme', theme.id);

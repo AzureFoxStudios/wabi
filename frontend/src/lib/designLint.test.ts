@@ -50,7 +50,7 @@ const LEDGER: Record<string, Partial<Record<Rule, number>>> = {
 	'styles/components/settings-mobile.css': { rgb: 1 },
 	'styles/neutral-branding.css': { rgb: 1, legacy: 2 },
 	'styles/polish.css': { legacy: 1 },
-	'styles/tokens.css': { hex: 28, rgb: 19, legacy: 58 },
+	'styles/tokens.css': { hex: 18, rgb: 17, legacy: 57 },
 	'styles/typography.css': { systemUi: 2 },
 };
 
