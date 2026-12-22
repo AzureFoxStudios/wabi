@@ -59,6 +59,10 @@
 	margin: 0;
 	font: inherit;
 }
+/* In a narrow window the badge gives way before the name does. */
+.float__head .w-panel__tag {
+	flex-shrink: 100;
+}
 .float__handle {
 	display: flex;
 	align-items: center;

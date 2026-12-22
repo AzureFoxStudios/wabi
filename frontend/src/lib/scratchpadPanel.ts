@@ -41,12 +41,12 @@ function corner(): Rect {
 	return { x: area.x + area.width - WIDTH - 24, y: area.y + area.height - HEIGHT - FOOT - 16, width: WIDTH, height: HEIGHT };
 }
 
-/** Lift the pad out over the page. `from`: where it was (the tray), otherwise where it last floated. */
-export function floatScratchpad(from?: Rect): void {
+/** Lift the pad out over the page. `from`: the tray it leaves, otherwise where it last floated. */
+export function floatScratchpad(from?: Pick<Rect, 'x' | 'y'>): void {
 	if (!get(stubStrip).includes(SCRATCHPAD_PANEL)) broughtStub = true;
 	caretWanted = true;
 	if (get(isMobile)) openRightPanel(SCRATCHPAD_PANEL);
-	else floatPanel(SCRATCHPAD_PANEL, from ?? lastPlace ?? corner());
+	else floatPanel(SCRATCHPAD_PANEL, from ? { ...corner(), x: from.x, y: Math.min(from.y, corner().y) } : lastPlace ?? corner());
 }
 
 /** Put the pad away; the tray has it again. A rail stub that only came along with it leaves too. */

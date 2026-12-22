@@ -176,6 +176,9 @@ try {
 	await tray.getByRole('button', { name: 'Float the scratchpad over the page' }).click();
 	await pad.locator('textarea').waitFor();
 	assert.equal(await pad.locator('textarea').inputValue(), 'Cone 9 on Thursday');
+	await page.waitForTimeout(400);
+	const lifted = await pad.boundingBox();
+	assert.ok(lifted.y + lifted.height <= 900 - 80, `it lands above the footer band: ${JSON.stringify(lifted)}`);
 	await page.screenshot({ path: `${scratch}/scratchpad.png` });
 	await page.keyboard.press('Control+Shift+N');
 	await pad.waitFor({ state: 'detached' });

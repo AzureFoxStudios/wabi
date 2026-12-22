@@ -166,8 +166,8 @@
 
 	let tray: HTMLElement;
 	function liftOut(): void {
-		const { left, top, width } = tray.getBoundingClientRect();
-		floatScratchpad({ x: left - ($layoutStore.stubSide === 'left' ? -24 : 24), y: top - 24, width: Math.max(320, width), height: 340 });
+		const { left, top } = tray.getBoundingClientRect();
+		floatScratchpad({ x: left + ($layoutStore.stubSide === 'left' ? 24 : -24), y: top - 24 });
 	}
 
 	function putBack(): void {
