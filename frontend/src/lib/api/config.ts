@@ -26,6 +26,8 @@ export interface SetupStatus {
 }
 
 import { getApiBase } from './utils';
+import { getAuthToken } from '../authSession';
+import { ensureFreshAccessToken } from './authRefresh';
 
 // Same-page-load request dedupe for public config endpoints. Module state →
 // per page-load only; no persistence, no cross-user leakage (responses are
@@ -71,8 +73,12 @@ export async function getLaunchPageConfigFrom(baseUrl?: string | null): Promise<
 }
 
 export async function getPublicFrontendAppMetadata(baseUrl?: string | null): Promise<FrontendAppMetadataPolicy | null> {
+	// Anyone may ask; the Reference Desk can be for people signed in only, so say who asks.
+	await ensureFreshAccessToken(baseUrl);
+	const token = getAuthToken(baseUrl);
 	const res = await fetchWithTimeout(`${getApiBaseFor(baseUrl)}/api/public/frontend-app-metadata`, {
 		method: 'GET',
+		headers: token ? { Authorization: `Bearer ${token}` } : undefined,
 		timeoutMs: LAUNCH_PAGE_TIMEOUT_MS,
 		retries: 2
 	});

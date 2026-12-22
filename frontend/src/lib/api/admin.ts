@@ -35,7 +35,9 @@ export type AdminPolicyKey =
 	| 'ai_conversation_limits'
 	| 'call_helper_machines'
 	| 'guest_profile_images'
-	| 'guest_default_media';
+	| 'guest_default_media'
+	| 'report_handling'
+	| 'reference_desk_visibility';
 
 export async function listAdminRelays(token: string | null | undefined): Promise<AdminRelayNode[]> {
 	const res = await fetchWithTimeout(`${getApiBase()}/api/relays/admin`, {

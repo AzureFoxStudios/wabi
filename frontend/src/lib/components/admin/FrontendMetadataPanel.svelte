@@ -8,6 +8,7 @@
 	import { channels } from '$lib/socket';
 	import { DISPLAY_FONTS } from '$lib/theme/displayFonts';
 	import { sanitizeAccentColor } from '$lib/cssSanitize';
+	import DeskVisibilityRow from './DeskVisibilityRow.svelte';
 
 	let {
 		frontendAppMetadata, publishedFrontendAppMetadata, frontendMetadataLoaded,
@@ -168,6 +169,7 @@
 				<p class="branding-help">{$_('fmp.upload_help')}</p>
 				<section class="desk-branding" aria-label={$_('fmp.desk_title')}>
 					<h3>{$_('fmp.desk_title')}</h3>
+					<DeskVisibilityRow />
 					<label>{$_('fmp.welcome_msg')}<textarea rows="4" maxlength="2000" value={frontendAppMetadata.deskWelcomeText ?? ''} placeholder={$_('fmp.welcome_ph')} oninput={event => setText('deskWelcomeText', event.currentTarget.value)}></textarea></label>
 					<label class="branding-checkbox"><input type="checkbox" checked={frontendAppMetadata.deskFocusedWelcome === true} onchange={event => onMetadataChange({ ...frontendAppMetadata, deskFocusedWelcome: event.currentTarget.checked })} /><span>{$_('fmp.focus_welcome')} <small>{$_('fmp.focus_desc')}</small></span></label>
 					<label>{$_('fmp.start_room')}<select value={frontendAppMetadata.deskStartingRoomId || ''} onchange={event => onMetadataChange({ ...frontendAppMetadata, deskStartingRoomId: event.currentTarget.value || null })}><option value="">{$_('fmp.first_room')}</option>{#each $channels.filter(channel => channel.type === 'text') as channel (channel.id)}<option value={channel.id}>#{channel.name}</option>{/each}</select></label>

@@ -1842,6 +1842,9 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 
 </div>
 
+{/if}
+
+<!-- Outside the branch above: it also opens over the Admin area, whose Rules overview leads here. -->
 {#if showSettings}
 	{#if SettingsCmp}
 		<svelte:component
@@ -1855,7 +1858,6 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	{:else}
 		<div class="lazy-panel-placeholder" aria-busy="true"><span class="w-loadline" role="progressbar" aria-label={$_('common.loading')}></span></div>
 	{/if}
-{/if}
 {/if}
 
 <InstallAppBanner />
