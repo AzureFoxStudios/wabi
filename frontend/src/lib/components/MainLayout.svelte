@@ -90,6 +90,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import MobileNav from '$lib/components/MobileNav.svelte';
 	import YouPage from '$lib/components/YouPage.svelte';
 	import type { SettingsRequest } from '$lib/components/settings/settingsFrame';
+	import { VOICE_REMOVED_EVENT, voiceRemovedText } from '$lib/voiceRemovedNotice';
 	import { showToast, toast, type ToastHandle } from '$lib/toast';
 	import { workspaceViewSelect, workspaceActivityBadge } from '$lib/workspaceViewBridge';
 
@@ -901,6 +902,15 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		window.addEventListener('wabi-reaction-role-changed', announceReactionRole);
 		return () => window.removeEventListener('wabi-reaction-role-changed', announceReactionRole);
 	});
+
+	onMount(() => {
+		window.addEventListener(VOICE_REMOVED_EVENT, announceVoiceRemoval);
+		return () => window.removeEventListener(VOICE_REMOVED_EVENT, announceVoiceRemoval);
+	});
+
+	function announceVoiceRemoval(event: Event): void {
+		showToast(voiceRemovedText((event as CustomEvent<{ channelId: string }>).detail.channelId, $channels, $_), 'info', 12000);
+	}
 
 	// A reaction gave or took a role: the reaction alone does not say so.
 	function announceReactionRole(event: Event): void {

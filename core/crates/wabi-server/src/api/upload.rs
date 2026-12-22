@@ -46,6 +46,8 @@ pub struct UploadSession {
     pub mime_type: String,
     #[allow(dead_code)]
     pub channel_id: String,
+    /// The file is for an album of the room, so the room's album rule decides.
+    pub for_album: bool,
     pub uploaded_bytes: u64,
     pub upload_token: String,
     /// Absolute path to the temp file while upload is in progress
@@ -91,6 +93,9 @@ struct InitUploadRequest {
     file_size: u64,
     mime_type: String,
     channel_id: String,
+    /// The file will become an album item of `channel_id`.
+    #[serde(default)]
+    for_album: bool,
 }
 
 /// Init upload response
@@ -180,7 +185,12 @@ async fn init_upload(
         let channel = crate::channel_access::require_participation(&state, auth.user_id, &req.channel_id).await?;
         // Before any session, temp file or log line exists: a conversation that
         // is encrypted or pending accepts only client-encrypted opaque files.
-        drop(crate::api::e2ee::admit_channel_upload(&state, &channel, auth.user_id, &req.file_name, &req.mime_type).await?);
+        // An album file is readable by design and follows the album rule instead.
+        if req.for_album {
+            drop(crate::api::e2ee::admit_album_write(&state, &channel, auth.user_id).await?);
+        } else {
+            drop(crate::api::e2ee::admit_channel_upload(&state, &channel, auth.user_id, &req.file_name, &req.mime_type).await?);
+        }
     }
     let uploads_dir = PathBuf::from(&state.config.uploads_dir);
 
@@ -242,6 +252,7 @@ async fn init_upload(
         file_size: req.file_size,
         mime_type: req.mime_type.clone(),
         channel_id: req.channel_id.clone(),
+        for_album: req.for_album,
         uploaded_bytes: 0,
         upload_token: upload_token.clone(),
         temp_path: temp_path.clone(),
@@ -448,10 +459,14 @@ async fn complete_upload(
             .await?;
         // The room may have become encrypted since init: re-check before the
         // name is recorded or the bytes are published.
-        drop(
-            crate::api::e2ee::admit_channel_upload(&state, &channel, auth.user_id, &session.file_name, &session.mime_type)
-                .await?,
-        );
+        if session.for_album {
+            drop(crate::api::e2ee::admit_album_write(&state, &channel, auth.user_id).await?);
+        } else {
+            drop(
+                crate::api::e2ee::admit_channel_upload(&state, &channel, auth.user_id, &session.file_name, &session.mime_type)
+                    .await?,
+            );
+        }
     }
     if session.uploaded_bytes != session.file_size {
         return Err(anyhow::anyhow!("Upload is incomplete").into());

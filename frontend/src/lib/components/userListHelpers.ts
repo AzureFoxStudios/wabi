@@ -1,3 +1,4 @@
+import { isGuestAccount } from '$lib/guestAccount';
 import type { User } from '$lib/socket';
 import type { ContextMenuItem } from '$lib/context-menu/types';
 import { isTrackedPersonStatusAlertsEnabled, rememberPeople, toggleTrackedPersonStatusAlerts } from '$lib/peopleTracker';
@@ -229,13 +230,17 @@ export function buildUserMenuItems(ctx: BuildMenuContext): ContextMenuItem[] {
 			icon: 'user',
 			onSelect: () => {}
 		},
-		{
+	];
+	// The server lets a guest neither start a conversation nor ring a person.
+	const viewerIsGuest = isGuestAccount(currentUser);
+	if (isSelf || !viewerIsGuest) {
+		items.push({
 			id: 'message',
 			label: isSelf ? 'Open Notes' : 'Message',
 			icon: 'message-circle',
 			onSelect: () => {}
-		},
-	];
+		});
+	}
 
 	if (!isSelf) {
 		if (ctx.friendsAvailable && canFriendUser(contextMenuUser)) {
@@ -255,8 +260,10 @@ export function buildUserMenuItems(ctx: BuildMenuContext): ContextMenuItem[] {
 		}
 		items.push(
 			{ id: 'request-payment', label: 'Request Payment', icon: 'credit-card', disabled: !contextMenuUser?.dbUserId, onSelect: () => {} },
-			{ id: 'voice', label: 'Voice Call', icon: 'phone', onSelect: () => {} },
-			{ id: 'video', label: 'Video Call', icon: 'video', onSelect: () => {} },
+			...(viewerIsGuest ? [] : [
+				{ id: 'voice', label: 'Voice Call', icon: 'phone', onSelect: () => {} },
+				{ id: 'video', label: 'Video Call', icon: 'video', onSelect: () => {} }
+			] satisfies ContextMenuItem[]),
 			{
 				id: 'track-status',
 				label: isTrackedPersonStatusAlertsEnabled(contextMenuUser) ? 'Stop Status Alerts' : 'Track Status Alerts',

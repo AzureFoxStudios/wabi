@@ -3,6 +3,7 @@
 	import { openGames } from '$lib/games/navigation';
 	import { createEventDispatcher } from 'svelte';
 	import { channels, channelMessages, channelUnreadCounts, currentUser, users, serverMembers, connected, createDM, deleteDM, leaveGroup, socket, joinChannel } from '$lib/socket';
+	import { dmRefusalKey, isGuestAccount } from '$lib/guestAccount';
 	import { layoutStore } from '$lib/layoutStore';
 	import { brandName } from '$lib/branding';
 	import { showToast } from '$lib/toast';
@@ -72,6 +73,8 @@
 	let conversationQuery = '';
 	let conversationFilter: ConversationFilter = 'all';
 	let showNewDM = false;
+	/** The server lets only registered members start conversations or groups. */
+	$: viewerIsGuest = isGuestAccount($currentUser);
 	let creatingDmKey: string | null = null;
 	let createDmError = '';
 	let showCreateGroup = false;
@@ -285,9 +288,11 @@
 			return;
 		}
 
+		const serverError = result.ok ? '' : (result as { ok: false; error: string }).error;
+		const refusal = dmRefusalKey(serverError);
 		createDmError = result.ok
 			? 'The conversation was created, but the server did not send it back yet. Try opening it again in a moment.'
-			: (result as { ok: false; error: string }).error;
+			: refusal ? $_(refusal) : serverError;
 		showNewDM = true;
 	}
 
@@ -652,9 +657,11 @@
 				>
 					<Icon name="sliders" />
 				</Menu>
-				<Menu items={newConversationItems} label={$_('dm.new_conversation')} triggerLabel={$_('dm.new_conversation')} class="w-ibtn w-ibtn--edge dm-ibtn" align="end" heading={$_('dm.new_conversation')}>
-					<Icon name="plus" />
-				</Menu>
+				{#if !viewerIsGuest}
+					<Menu items={newConversationItems} label={$_('dm.new_conversation')} triggerLabel={$_('dm.new_conversation')} class="w-ibtn w-ibtn--edge dm-ibtn" align="end" heading={$_('dm.new_conversation')}>
+						<Icon name="plus" />
+					</Menu>
+				{/if}
 			</div>
 			{#if filterApplied}
 				<div class="dm-chips">
@@ -770,8 +777,8 @@
 							as="p"
 							icon="dm"
 							title={$_('dm.empty_none_title')}
-							text={$_('dm.empty_none_text')}
-							action={$_('panels.new_message')}
+							text={viewerIsGuest ? $_('dm_hub.guest_text') : $_('dm.empty_none_text')}
+							action={viewerIsGuest ? undefined : $_('panels.new_message')}
 							onaction={() => { showNewDM = true; }}
 						/>
 					{/if}

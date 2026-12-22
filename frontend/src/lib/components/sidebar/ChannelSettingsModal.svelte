@@ -41,6 +41,8 @@
 		persistToggleTab,
 		retentionChoiceFor,
 		retentionOptions,
+		retentionProblem,
+		type RetentionProblem,
 		retentionValue,
 		type ChannelDraftBaseline,
 		type ChannelSettingsTab,
@@ -129,7 +131,7 @@
 	// ---------------------------------------------------------------- current message lifetime
 	let currentRetention: string | null = null;
 	let retentionReady = false;
-	let retentionError: '' | 'signin' | 'invalid' | 'failed' = '';
+	let retentionError: '' | RetentionProblem = '';
 	let retentionRequestKey = '';
 	let retentionAbort: AbortController | null = null;
 	$: {
@@ -158,7 +160,15 @@
 			const response = await fetch(`${server}/api/privacy/channels/${encodeURIComponent(id)}`, {
 				headers: { Authorization: `Bearer ${token}` }, credentials: 'include', signal: abort.signal
 			});
-			if (!response.ok) throw new Error(`lifetime check failed (${response.status})`);
+			if (!response.ok) {
+				const refusal = await response.json().catch(() => null);
+				if (abort.signal.aborted || retentionRequestKey !== key) return;
+				if (retentionProblem(response.status, refusal?.error, isConversation) === 'unopened') {
+					retentionError = 'unopened';
+					return;
+				}
+				throw new Error(`lifetime check failed (${response.status})`);
+			}
 			const label = currentRetentionFromPrivacy(await response.json(), id);
 			if (abort.signal.aborted || retentionRequestKey !== key || getAuthToken(server) !== token || $activeServerUrl !== server) return;
 			if (label === null) {
@@ -180,7 +190,9 @@
 			? $_('chset.signin_check')
 			: retentionError === 'invalid'
 				? $_('chset.unknown_lifetime')
-				: $_('chset.until_confirmed');
+				: retentionError === 'unopened'
+					? $_('chset.unopened_text')
+					: $_('chset.until_confirmed');
 
 	/** Unsaved lifetime choice; undefined while the room keeps its current one. */
 	let draftRetention: RetentionChoice | undefined = undefined;
@@ -997,9 +1009,9 @@
 					{#if retentionError}
 						<Notice
 							class="cs-notice"
-							title={$_('chset.lifetime_check_title')}
+							title={retentionError === 'unopened' ? $_('chset.unopened_title') : $_('chset.lifetime_check_title')}
 							text={retentionErrorText}
-							onretry={() => void loadCurrentRetention($activeServerUrl, channel.id, retentionRequestKey)}
+							onretry={retentionError === 'unopened' ? undefined : () => void loadCurrentRetention($activeServerUrl, channel.id, retentionRequestKey)}
 							retryLabel={$_('chset.retry_lifetime')}
 						/>
 					{/if}

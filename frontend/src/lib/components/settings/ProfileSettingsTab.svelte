@@ -44,6 +44,7 @@
 	import Icon from '../ui/Icon.svelte';
 	import Segmented from '../ui/Segmented.svelte';
 	import Select from '../ui/Select.svelte';
+	import { handleLabel, knownHandle, userHandles } from '$lib/userHandles';
 	import { mediaUrl } from '$lib/mediaUrl';
 	import {
 		PROFILE_LIMITS,
@@ -621,7 +622,7 @@
 	// ── Preview ──
 	const previewName = $derived(draft.name.trim() || $currentUser?.username || 'You');
 	const previewHandle = $derived(
-		$currentUser?.handle ? `@${$currentUser.handle}` : $currentUser?.dbUserId ? $_('profile_settings.registered_account') : $_('profile_settings.local_account')
+		knownHandle($currentUser, $userHandles) ? handleLabel($currentUser, $userHandles) : $currentUser?.dbUserId ? $_('profile_settings.registered_account') : $_('profile_settings.local_account')
 	);
 	const previewJoined = $derived(
 		$currentUser?.joinedAt

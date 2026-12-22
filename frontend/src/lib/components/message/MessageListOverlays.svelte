@@ -2,6 +2,7 @@
 	import type { KeepReason } from '$lib/privacy/contentEgress';
 	import { _ } from '$lib/i18n';
 	import type { Message, User } from '$lib/socket';
+	import ReactionPickerPopover from './ReactionPickerPopover.svelte';
 	import MessageContextMenu from '../MessageContextMenu.svelte';
 	import ReportMessageDialog from '../ReportMessageDialog.svelte';
 	import ForwardDialog from '../ForwardDialog.svelte';
@@ -105,26 +106,13 @@
 {/if}
 
 {#if showReactionPicker}
-	{#if EmojiPickerComponent}
-		<!-- Reaction picker is anchored to the clicked message's action bar
-		     (Discord-style popover). The raw EmojiPicker CSS is composed
-		     bottom-right; this fixed wrapper re-anchors it at the click point
-		     so it visibly spawns below/above the message instead of opening
-		     somewhere near the composer. -->
-		<div
-			class="reaction-picker-anchor"
-			style="left: {reactionPickerX}px; top: {reactionPickerY}px;"
-			role="presentation"
-		>
-			<svelte:component
-				this={EmojiPickerComponent}
-				on:select={handleReactionSelect}
-				on:close={closeReactionPicker}
-			/>
-		</div>
-	{:else}
-		<div class="emoji-picker-loading">{$_('emoji_picker.loading')}</div>
-	{/if}
+	<ReactionPickerPopover
+		{EmojiPickerComponent}
+		x={reactionPickerX}
+		y={reactionPickerY}
+		onSelect={handleReactionSelect}
+		onClose={closeReactionPicker}
+	/>
 {/if}
 
 {#if contextMenuMessage}

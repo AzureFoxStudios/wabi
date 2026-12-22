@@ -551,7 +551,9 @@
 		display: flex;
 	}
 
+	/* At a message the popover places the picker; the corner placement above is the composer's. */
 	:global(.reaction-picker-anchor) .emoji-picker {
+		position: static;
 		width: min(440px, calc(100vw - 24px));
 		height: min(500px, calc(100dvh - 88px));
 		max-height: calc(100dvh - 88px);

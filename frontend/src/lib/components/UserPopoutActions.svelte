@@ -15,7 +15,8 @@
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Menu from '$lib/components/ui/Menu.svelte';
 
-	import type { User } from '$lib/socket';
+	import { currentUser, type User } from '$lib/socket';
+	import { isGuestAccount } from '$lib/guestAccount';
 	import { canFriendUser as isFriendEligible, friendshipRelation } from '$lib/friendshipRelation';
 	import { acceptFriendship, dismissFriendship, friendships, removeFriendship, requestFriendship, startFriendshipSync } from '$lib/friendships';
 	import { buildProfileMenu } from './userPopoutModel';
@@ -46,6 +47,9 @@
 	export let banActionStatus = '';
 	export let onBanUser: () => void = () => {};
 	export let onUnbanUser: () => void = () => {};
+
+	/** A guest can neither start a conversation nor ring a person; the server refuses both. */
+	$: viewerIsGuest = isGuestAccount($currentUser);
 
 	let friendActionBusy = false;
 	let friendActionError = '';
@@ -106,6 +110,7 @@
 		hasAccount: Boolean(user?.dbUserId),
 		profileExpanded,
 		inSidePanel,
+		canCall: !viewerIsGuest,
 		friendsReady: $friendships.ready,
 		canFriend: canFriendUser,
 		friendState,
@@ -152,12 +157,14 @@
 			</Menu>
 		{/if}
 	{:else}
-		<button type="button" class="w-btn w-btn--primary pop-actions__main" on:click={onOpenDM}>
-			<Icon name="chat" size={16} />{$_('user.popout.message')}
-		</button>
-		<button type="button" class="w-btn pop-actions__second" on:click={onVoiceCall}>
-			<Icon name="phone" size={16} />{$_('user.popout.call')}
-		</button>
+		{#if !viewerIsGuest}
+			<button type="button" class="w-btn w-btn--primary pop-actions__main" on:click={onOpenDM}>
+				<Icon name="chat" size={16} />{$_('user.popout.message')}
+			</button>
+			<button type="button" class="w-btn pop-actions__second" on:click={onVoiceCall}>
+				<Icon name="phone" size={16} />{$_('user.popout.call')}
+			</button>
+		{/if}
 		<Menu items={menuItems} label="More for {displayName}" triggerLabel="More for {displayName}" class="w-ibtn pop-actions__more" align="end" heading={displayName} data-profile-expand>
 			<Icon name="more" size={18} />
 		</Menu>

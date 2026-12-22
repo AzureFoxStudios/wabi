@@ -34,6 +34,7 @@ import { channelAccessPolicyVersion } from './channelAccessPolicyVersion';
 import { refreshRoleHolders } from './serverRoles';
 import { upsertBreakoutRooms, removeBreakoutRooms } from './breakoutChannels';
 import { SURFACED_SOCKET_ERRORS } from './surfacedSocketErrors';
+import { roomLeftByModerator, VOICE_REMOVED_EVENT } from './voiceRemovedNotice';
 import { channelMessages, _incrementUnreadCount, _updateOptimisticMessage, _removeOptimisticMessage, rejectPendingEdit, settlePendingEdit, rejectPendingDelete, settlePendingDelete } from './messageStore';
 import {
 	loadDmPreview, _completeHistoryRequest, _failHistoryRequests, _resetHistoryRequests,
@@ -1429,6 +1430,9 @@ export class SocketManager {
 
 		on('voice-self-kicked', (payload: { channelId?: string; userId?: string }) => {
 			if (!payload?.channelId) return;
+			// The shell tells the person; this module raises no toasts.
+			const channelId = roomLeftByModerator(payload);
+			if (channelId && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(VOICE_REMOVED_EVENT, { detail: { channelId } }));
 			void import('./calling').then(({ handleForcedVoiceLeave }) =>
 				currentConnection() ? handleForcedVoiceLeave(sock, payload.channelId!) : undefined
 			).catch((error) => console.warn('[Socket] Failed to handle voice kick:', error));
